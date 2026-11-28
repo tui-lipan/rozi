@@ -904,6 +904,9 @@ A command segment times out after 5 seconds and keeps at most 64 KiB from each o
 | `mode` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. |
 | `paint` | string | `"background"` | `"background"` or `"text"`. |
 
+A marked tab takes the state's color from [`[pane.alert]`](#pane-alert), so it matches the pane
+border. A bell is marked in the error color.
+
 ## `[logging]`
 
 | Key | Type | Default | Constraints and behavior |

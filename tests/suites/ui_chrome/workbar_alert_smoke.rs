@@ -127,9 +127,13 @@ fn a_marked_tab_paints_a_background_no_quiet_tab_uses() {
             .terminal
             .error_unseen = true;
         let error_row = row_backgrounds(&mut error);
-        assert_eq!(
+        assert_ne!(
+            error_row, quiet_row,
+            "an unseen error on a background workspace must mark its tab"
+        );
+        assert_ne!(
             error_row, alert_row,
-            "an unseen error on a background workspace must paint the error role on its tab"
+            "a blocked tab must not take the error color"
         );
         error.state_mut().config.workbar.alert.error = false;
         assert_eq!(

@@ -107,7 +107,8 @@ impl CatalogEntry {
     pub(crate) fn is_trusted(&self) -> bool {
         matches!(
             self.repository.as_str(),
-            "tui-lipan/claude-rozi-sessions"
+            "tui-lipan/antigravity-rozi-sessions"
+                | "tui-lipan/claude-rozi-sessions"
                 | "tui-lipan/codex-rozi-sessions"
                 | "tui-lipan/rozi-finder"
                 | "tui-lipan/rozi-terminal-browser"

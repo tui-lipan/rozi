@@ -3,7 +3,7 @@ use tui_lipan::{CapSides, CapStyle, DragReorderMode, PointerShape, StatusBarItem
 
 use crate::config::{BadgeColor, InputConfig, WorkbarAlertConfig, WorkbarItem, WorkbarSegment};
 use crate::input::Action;
-use crate::state::{AlertMode, AlertPaint, Mode, Pane, WORKBAR_HEIGHT, Workspace};
+use crate::state::{AlertMode, AlertPaint, Pane, WORKBAR_HEIGHT, Workspace};
 use crate::{AppRoot, Msg};
 
 use super::animation;
@@ -68,6 +68,15 @@ pub(crate) fn workbar(ctx: &Context<AppRoot>, width: u16) -> Element {
     let right_cap_color = trailing
         .last()
         .map_or(center_right_color, |entry| entry.item.edge_color(panel_bg));
+    let pulse_right_cap = trailing.last().is_some_and(|entry| {
+        matches!(
+            entry.item,
+            TrailingChip::Badge {
+                mode_pulse: true,
+                ..
+            }
+        )
+    });
     for entry in left {
         if let Some(element) = left_segment_element(ctx, entry.item) {
             bar = bar.left(sized_workbar_element(
@@ -100,7 +109,13 @@ pub(crate) fn workbar(ctx: &Context<AppRoot>, width: u16) -> Element {
         bar = bar.right(cluster);
     }
 
-    workbar_with_caps(ctx, bar.into(), left_cap_color, right_cap_color)
+    workbar_with_caps(
+        ctx,
+        bar.into(),
+        left_cap_color,
+        right_cap_color,
+        pulse_right_cap,
+    )
 }
 
 fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
@@ -117,8 +132,14 @@ fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
     if ctx.command_chord_pending() {
         chips.push(badge(" PREFIX ", theme.status.warning));
     }
-    if let Some((label, color)) = mode_chip(state.mode, theme) {
-        chips.push(badge(label, color));
+    if let Some((label, color)) = animation::mode_chip(state.mode, theme) {
+        chips.push(TrailingChip::Badge {
+            label: label.into(),
+            text_fg: crate::ops::theme::chrome_label_fg(theme, color),
+            bg: color,
+            on_click: None,
+            mode_pulse: state.mode.shows_shortcut_feedback(),
+        });
     }
     for (shown, label, color) in [
         (state.sidebar.focused, " SIDEBAR ", theme.status.info),
@@ -146,15 +167,6 @@ fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
         ));
     }
     chips
-}
-
-fn mode_chip(mode: Mode, theme: &Theme) -> Option<(&'static str, Color)> {
-    match mode {
-        Mode::Resize => Some((" RESIZE ", theme.status.success)),
-        Mode::Copy => Some((" COPY ", theme.status.info)),
-        Mode::Hint => Some((" HINT ", theme.status.info)),
-        _ => None,
-    }
 }
 
 /// One item before fitting; retained entries carry their allocated width in `preferred`.
@@ -399,6 +411,7 @@ enum TrailingChip {
         text_fg: Color,
         bg: Color,
         on_click: Option<Action>,
+        mode_pulse: bool,
     },
     Flex(Box<Element>),
 }
@@ -410,6 +423,7 @@ impl TrailingChip {
             text_fg,
             bg,
             on_click: None,
+            mode_pulse: false,
         }
     }
 
@@ -419,6 +433,7 @@ impl TrailingChip {
             text_fg,
             bg,
             on_click: Some(action),
+            mode_pulse: false,
         }
     }
 
@@ -483,6 +498,7 @@ fn trailing_cluster(
                 text_fg,
                 bg,
                 on_click,
+                mode_pulse,
             } => {
                 let (cap_sides, same_color) = if powerline && prev_was_badge && prev_bg == bg {
                     (CapSides::Left, true)
@@ -497,7 +513,14 @@ fn trailing_cluster(
                 );
                 prev_bg = if powerline { bg } else { panel_bg };
                 prev_was_badge = true;
-                badge
+                if mode_pulse {
+                    EffectScope::new()
+                        .tint_by(ctx.state.theme.surface.backdrop, animation::mode_pulse(ctx))
+                        .child(badge)
+                        .into()
+                } else {
+                    badge
+                }
             }
             TrailingChip::Flex(element) => {
                 prev_bg = panel_bg;
@@ -597,6 +620,7 @@ fn workbar_with_caps(
     row: Element,
     left_color: Color,
     right_color: Color,
+    pulse_right_cap: bool,
 ) -> Element {
     let Some((left, right)) = ctx
         .state
@@ -607,23 +631,25 @@ fn workbar_with_caps(
         return row;
     };
     let backdrop = ctx.state.theme.surface.backdrop;
-    let cap = |glyph: char, color: Color| {
+    let cap = |glyph: char, color: Color, pulse: bool| {
+        let mut style = Style::new()
+            .fg(color)
+            .bg(backdrop)
+            .contrast_policy(ContrastPolicy::Off);
+        if pulse {
+            style = style.transform_fg(animation::mode_border_pulse(ctx));
+        }
         Text::new(String::from(glyph))
-            .style(
-                Style::new()
-                    .fg(color)
-                    .bg(backdrop)
-                    .contrast_policy(ContrastPolicy::Off),
-            )
+            .style(style)
             .width(Length::Px(1))
             .height(Length::Px(WORKBAR_HEIGHT))
     };
     let caps_overlay = HStack::new()
         .width(Length::Flex(1))
         .height(Length::Px(WORKBAR_HEIGHT))
-        .child(cap(left, left_color))
+        .child(cap(left, left_color, false))
         .child(Spacer::new())
-        .child(cap(right, right_color));
+        .child(cap(right, right_color, pulse_right_cap));
     Frame::new()
         .border(false)
         .padding(0)

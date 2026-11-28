@@ -1,5 +1,7 @@
+use std::time::Duration;
+
 use crate::pane::id::PaneId;
-use tui_lipan::TerminalCopyMode;
+use tui_lipan::{ChordMatcher, TerminalCopyMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -7,6 +9,18 @@ pub enum Mode {
     Resize,
     Copy,
     Hint,
+}
+
+impl Mode {
+    pub(crate) fn shows_shortcut_feedback(self) -> bool {
+        matches!(self, Self::Copy | Self::Resize)
+    }
+}
+
+pub(crate) struct BlockedShortcuts {
+    pub mode: Mode,
+    pub matcher: ChordMatcher<()>,
+    pub pending_since: Option<Duration>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

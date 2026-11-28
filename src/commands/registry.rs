@@ -7,7 +7,7 @@ use tui_lipan::prelude::*;
 
 use crate::config::Config;
 use crate::input::Action;
-use crate::state::{Mode, Pane, State, cap_style_label};
+use crate::state::{BlockedShortcuts, Mode, Pane, State, cap_style_label};
 use crate::{AppRoot, Msg};
 
 use super::catalog::*;
@@ -94,7 +94,13 @@ fn commands_active_without_scratchpad(state: &State) -> bool {
 /// to evaluate, so it is compared against what the registry was last built with rather than trusted
 /// to a flag. Anything that opens or closes an overlay is then covered whether it remembers or not.
 pub(crate) fn needs_sync(state: &State) -> bool {
-    state.commands_dirty || state.commands_gate != commands_active(state)
+    state.commands_dirty
+        || state.commands_gate != commands_active(state)
+        || state.blocked_shortcuts.as_ref().map(|keys| keys.mode) != shortcut_feedback_mode(state)
+}
+
+fn shortcut_feedback_mode(state: &State) -> Option<Mode> {
+    (state.mode.shows_shortcut_feedback() && !state.has_modal_overlay()).then_some(state.mode)
 }
 
 /// Register (or re-register, replacing by id) every command from the current `State`: builtin
@@ -128,7 +134,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         let hint = builtin_keybinding_hint(config, id, command.default_keys);
         let label = resolved_label(command.action, command.label, state);
         let action = command.action;
-        let enabled = command_available(action, state) && active;
+        let enabled = command_available(action, state);
         let link = ctx.link().clone();
         entries.push(
             CommandEntry::builder(id)
@@ -142,13 +148,30 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         );
     }
 
-    push_forward_prefix_command(ctx, &mut entries, config, active);
-    push_workspace_commands(ctx, &mut entries, config, active);
-    push_named_commands(ctx, &mut entries, config, active);
-    push_user_commands(ctx, &mut entries, config, active);
-    push_session_actions(ctx, &mut entries, active);
+    push_forward_prefix_command(ctx, &mut entries, config);
+    push_workspace_commands(ctx, &mut entries, config);
+    push_named_commands(ctx, &mut entries, config);
+    push_user_commands(ctx, &mut entries, config);
+    push_session_actions(ctx, &mut entries);
+
+    let mode = shortcut_feedback_mode(state);
+    if state.blocked_shortcuts.as_ref().map(|keys| keys.mode) != mode {
+        crate::view::animation::clear_mode_pulse(ctx);
+    }
+    ctx.state.blocked_shortcuts = mode.map(|mode| BlockedShortcuts {
+        mode,
+        matcher: tui_lipan::ChordMatcher::new(
+            entries
+                .iter()
+                .filter(|entry| entry.enabled)
+                .flat_map(|entry| entry.shortcuts.iter().cloned().map(|binding| (binding, ())))
+                .collect(),
+        ),
+        pending_since: None,
+    });
     // Registration needs the context mutably, so it follows the reads that build the entries.
-    for entry in entries {
+    for mut entry in entries {
+        entry.enabled &= active;
         ctx.register_command(entry);
     }
 }
@@ -167,7 +190,7 @@ pub(crate) fn offered_session_actions(
     attachment.session_actions.clone()
 }
 
-fn push_session_actions(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>, active: bool) {
+fn push_session_actions(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>) {
     const PREFIX: &str = "session-action.";
     let actions = offered_session_actions(ctx.state.current());
     let registry = ctx.command_registry();
@@ -188,7 +211,6 @@ fn push_session_actions(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>,
             CommandEntry::builder(format!("{PREFIX}{}", action.id))
                 .label(action.title)
                 .category("Session")
-                .enabled(active)
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunPaletteAction(action.id.clone()))
                 }))
@@ -201,7 +223,6 @@ fn push_forward_prefix_command(
     ctx: &Context<AppRoot>,
     entries: &mut Vec<CommandEntry>,
     config: &Config,
-    active: bool,
 ) {
     let (shortcuts, prefix_key) = prefix_forward_binding(config)
         .map(|(binding, key)| (KeyBindings::from_bindings([binding]), Some(key)))
@@ -210,7 +231,6 @@ fn push_forward_prefix_command(
     entries.push(
         CommandEntry::builder(FORWARD_PREFIX_COMMAND_ID)
             .shortcuts(shortcuts)
-            .enabled(active)
             .handler(Callback::new(move |_| {
                 if let Some(key) = prefix_key {
                     link.send(Msg::ForwardPrefix(key));
@@ -230,7 +250,6 @@ fn push_workspace_commands(
     ctx: &Context<AppRoot>,
     entries: &mut Vec<CommandEntry>,
     config: &Config,
-    active: bool,
 ) {
     for index in 0..9 {
         let digit = WORKSPACE_DIGITS[index];
@@ -241,7 +260,6 @@ fn push_workspace_commands(
             entries,
             &format!("workspace.switch.{}", index + 1),
             default_shortcuts_for(config, &[digit]),
-            active,
             Action::SwitchWorkspace(index),
         );
         push_workspace_command(
@@ -249,7 +267,6 @@ fn push_workspace_commands(
             entries,
             &format!("workspace.move.{}", index + 1),
             default_shortcuts_for(config, &[symbol.to_string(), format!("shift-{digit}")]),
-            active,
             Action::MoveToWorkspace(index),
         );
         push_workspace_command(
@@ -260,7 +277,6 @@ fn push_workspace_commands(
                 config,
                 &[format!("ctrl-{symbol}"), format!("ctrl-shift-{digit}")],
             ),
-            active,
             Action::RelocateWorkspace(index),
         );
     }
@@ -271,7 +287,6 @@ fn push_workspace_command(
     entries: &mut Vec<CommandEntry>,
     id: &str,
     shortcuts: Vec<KeyBinding>,
-    active: bool,
     action: Action,
 ) {
     let link = ctx.link().clone();
@@ -279,18 +294,12 @@ fn push_workspace_command(
         CommandEntry::builder(id.to_string())
             .category("Workspaces")
             .shortcuts(KeyBindings::from_bindings(shortcuts))
-            .enabled(active)
             .handler(Callback::new(move |_| link.send(Msg::RunAction(action))))
             .build(),
     );
 }
 
-fn push_user_commands(
-    ctx: &Context<AppRoot>,
-    entries: &mut Vec<CommandEntry>,
-    config: &Config,
-    active: bool,
-) {
+fn push_user_commands(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>, config: &Config) {
     for (index, command) in config.user_commands.iter().enumerate() {
         let id = format!("user.{index}");
         let link = ctx.link().clone();
@@ -300,7 +309,6 @@ fn push_user_commands(
                 .category("Custom")
                 .keybinding_hint(command.hint.clone())
                 .shortcuts(KeyBindings::from_bindings(command.bindings.iter().cloned()))
-                .enabled(active)
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunAction(Action::RunUserCommand(index)))
                 }))
@@ -326,12 +334,7 @@ fn push_user_commands(
     }
 }
 
-fn push_named_commands(
-    ctx: &Context<AppRoot>,
-    entries: &mut Vec<CommandEntry>,
-    config: &Config,
-    active: bool,
-) {
+fn push_named_commands(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>, config: &Config) {
     for (index, command) in config.commands.iter().enumerate() {
         let registry_id = format!("command.{}", command.id);
         // An extension's suggested chord is a default, so it behaves like one: `[keys]` still wins,
@@ -359,7 +362,6 @@ fn push_named_commands(
                 .category(command.category.clone())
                 .keybinding_hint_opt(hint)
                 .shortcuts(shortcuts)
-                .enabled(active)
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunAction(Action::RunNamedCommand(index)))
                 }))

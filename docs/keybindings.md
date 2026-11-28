@@ -174,6 +174,9 @@ To run an action from a script, use `rozi run-action <id>`. Built-in actions and
 
 ## Resize mode
 
+In Resize and Copy modes, the focused pane border matches the mode badge. When a shortcut is
+blocked, they pulse together if focus animations are enabled.
+
 After the `r` command key:
 
 | Key | Action |

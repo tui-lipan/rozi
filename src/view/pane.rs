@@ -329,8 +329,12 @@ pub(crate) fn pane_frame_chrome(
         }
         PaneKind::Tiled => ctx.state.config.pane.border_style.to_border_style(),
     };
-    let alert = border_mode
-        .draws_frames()
+    let mode_color = (focused
+        && kind != PaneKind::Popup
+        && ctx.state.focused_pane_target() == Some((pane.id, kind == PaneKind::Scratch)))
+    .then(|| animation::mode_border_color(ctx))
+    .flatten();
+    let alert = (border_mode.draws_frames() && mode_color.is_none())
         .then(|| {
             pane_border_alert(
                 pane,
@@ -375,13 +379,15 @@ pub(crate) fn pane_frame_chrome(
             )
         })
     });
-    let frame_fg_target = pane_frame_foreground_target(
-        theme,
-        alert,
-        carried_by_other_client,
-        focused,
-        ctx.state.config.pane.highlight_focused_border,
-    );
+    let frame_fg_target = mode_color.unwrap_or_else(|| {
+        pane_frame_foreground_target(
+            theme,
+            alert,
+            carried_by_other_client,
+            focused,
+            ctx.state.config.pane.highlight_focused_border,
+        )
+    });
     // A breathing border's colour lives entirely in its pulse, over a fixed peak, and its chrome
     // fade is not asked for while it breathes, so the animation registry lets it go. When the alert
     // clears, the fade comes back new at the colour the border has now and the border snaps there,
@@ -394,6 +400,11 @@ pub(crate) fn pane_frame_chrome(
             ChromeSlot::FrameFg,
             frame_fg_target,
         )),
+    };
+    let frame_fg_style = if mode_color.is_some() {
+        frame_fg_style.transform_fg(animation::mode_border_pulse(ctx))
+    } else {
+        frame_fg_style
     };
     let frame_bg_target = crate::ops::theme::pane_frame_background(
         theme,
@@ -1358,7 +1369,11 @@ pub(crate) fn pane_element(
     if let Some(blinking) = ctx.state.config.cursor.blink.override_blinking() {
         terminal_widget = terminal_widget.cursor_blinking(blinking);
     }
-    if let Some(caret_color) = theme.caret.color {
+    let caret_color = copy_cursor
+        .is_some()
+        .then_some(theme.status.info)
+        .or(theme.caret.color);
+    if let Some(caret_color) = caret_color {
         terminal_widget = terminal_widget.caret_color(caret_color);
     }
     if terminal_ready {

@@ -1369,7 +1369,11 @@ pub(crate) fn pane_element(
     if let Some(blinking) = ctx.state.config.cursor.blink.override_blinking() {
         terminal_widget = terminal_widget.cursor_blinking(blinking);
     }
-    if let Some(caret_color) = theme.caret.color {
+    let caret_color = copy_cursor
+        .is_some()
+        .then_some(theme.status.info)
+        .or(theme.caret.color);
+    if let Some(caret_color) = caret_color {
         terminal_widget = terminal_widget.caret_color(caret_color);
     }
     if terminal_ready {

@@ -2155,9 +2155,10 @@ mod tests {
     }
 
     #[test]
-    fn catalog_trust_identifies_only_the_authors_four_repositories() {
+    fn catalog_trust_identifies_only_the_authors_listed_repositories() {
         let mut entry = catalog_entry();
         for repository in [
+            "tui-lipan/antigravity-rozi-sessions",
             "tui-lipan/claude-rozi-sessions",
             "tui-lipan/codex-rozi-sessions",
             "tui-lipan/rozi-terminal-browser",

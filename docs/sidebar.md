@@ -182,8 +182,9 @@ focused pane. As in Activity, a run its program keeps in the background has an i
 
 A finished run reads `Done` with a filled `●` until you look at the agent: focus its pane, or for
 one of several sessions in a pane, switch to that session. Looking at an agent anywhere counts
-everywhere, whichever session or host it runs in. Runs that finished before rozi attached or
-connected do not read `Done`.
+everywhere, whichever session or host it runs in. An agent that reports `done` itself still reads
+`Done` once you have looked, with a `✓` in the muted colour. Runs that finished before rozi attached
+or connected do not read `Done`.
 
 Select a checkout, or an agent with several runs, to fold it. A folded row counts the agents it
 hides by state, such as `▲1 ⠋2 ○1`, and its arrow takes the colour of the most urgent. It stays

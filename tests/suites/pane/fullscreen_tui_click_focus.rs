@@ -38,6 +38,7 @@ fn backend_with_tracking_pane() -> TestBackend<AppRoot> {
 }
 
 fn backend_with_tracking_pane_hover(focus_on_hover: bool) -> TestBackend<AppRoot> {
+    rozi::test_support::isolate_user_dirs();
     let mut backend = TestBackend::new(AppRoot::default());
     backend.set_viewport(VIEWPORT);
     {

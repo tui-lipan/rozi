@@ -28,6 +28,7 @@ fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
 }
 
 fn backend() -> TestBackend<AppRoot> {
+    rozi::test_support::isolate_user_dirs();
     let app = App::new()
         .key_dispatch_policy(KeyDispatchPolicy::AppCommandsFirst)
         .terminal_key_policy(TerminalKeyPolicy::AppCommandsThenTerminal);

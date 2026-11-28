@@ -30,6 +30,51 @@ use rozi::session::remote::{connect_remote, parse_remote_target};
 
 use common::unique_session_name;
 
+/// Run `child_test` in a bounded subprocess with `ROZI_REMOTE_BINARY` removed so a developer's
+/// ambient upload override can never bypass `binary_path` or `RemoteInstallPolicy::Never` and
+/// install onto a host during a test run.
+fn run_without_remote_binary_override(child_test: &str, guard_env: &str) {
+    let logs = tempfile::tempdir().expect("create child log dir");
+    let stdout_path = logs.path().join("stdout.log");
+    let stderr_path = logs.path().join("stderr.log");
+    let stdout_file = std::fs::File::create(&stdout_path).expect("create stdout log");
+    let stderr_file = std::fs::File::create(&stderr_path).expect("create stderr log");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", child_test, "--nocapture"])
+        .env(guard_env, "1")
+        .env_remove("ROZI_REMOTE_BINARY")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(stdout_file))
+        .stderr(std::process::Stdio::from(stderr_file))
+        .spawn()
+        .unwrap_or_else(|err| panic!("spawn {child_test}: {err}"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child
+            .try_wait()
+            .unwrap_or_else(|err| panic!("poll {child_test}: {err}"))
+        {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "{child_test} timed out\nstdout:\n{}\nstderr:\n{}",
+                std::fs::read_to_string(&stdout_path).unwrap_or_default(),
+                std::fs::read_to_string(&stderr_path).unwrap_or_default(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        status.success(),
+        "{child_test} failed ({status}):\nstdout:\n{}\nstderr:\n{}",
+        std::fs::read_to_string(&stdout_path).unwrap_or_default(),
+        std::fs::read_to_string(&stderr_path).unwrap_or_default(),
+    );
+}
+
 /// Isolate local runtime/state directories (including OpenSSH `ControlPath` sockets) unless the
 /// opt-in `ROZI_TEST_REMOTE_ALIAS` test is reading a caller-supplied `ROZI_CONFIG`.
 fn isolate_unless_real_remote() {
@@ -205,12 +250,30 @@ impl Drop for IsolatedLocalhostRemote {
 #[cfg(unix)]
 #[test]
 fn attaches_to_a_real_session_over_ssh_to_localhost() {
-    use rozi::session::protocol::PROTOCOL_VERSION;
-
     if !localhost_ssh_available() {
         eprintln!("skipping: key-based ssh to localhost is not available");
         return;
     }
+
+    run_without_remote_binary_override(
+        "attaches_to_a_real_session_over_ssh_to_localhost_child",
+        "ROZI_LOCALHOST_ATTACH_CHILD",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn attaches_to_a_real_session_over_ssh_to_localhost_child() {
+    use rozi::session::protocol::PROTOCOL_VERSION;
+
+    if std::env::var_os("ROZI_LOCALHOST_ATTACH_CHILD").is_none() {
+        return;
+    }
+    isolate_unless_real_remote();
+    assert!(
+        std::env::var_os("ROZI_REMOTE_BINARY").is_none(),
+        "ROZI_REMOTE_BINARY must stay unset so connect_remote cannot upload onto localhost"
+    );
 
     let session = unique_session_name();
     let target = parse_remote_target("ssh://localhost").expect("parse target");
@@ -464,47 +527,9 @@ fn refuses_to_install_on_the_host_when_the_policy_forbids_it() {
         return;
     }
 
-    // Run in a dedicated subprocess with `ROZI_REMOTE_BINARY` removed so a developer's ambient
-    // upload override can never bypass `RemoteInstallPolicy::Never` and install onto localhost.
-    let logs = tempfile::tempdir().expect("create child log dir");
-    let stdout_path = logs.path().join("stdout.log");
-    let stderr_path = logs.path().join("stderr.log");
-    let stdout_file = std::fs::File::create(&stdout_path).expect("create stdout log");
-    let stderr_file = std::fs::File::create(&stderr_path).expect("create stderr log");
-    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args([
-            "--exact",
-            "refuses_to_install_on_the_host_when_the_policy_forbids_it_child",
-            "--nocapture",
-        ])
-        .env("ROZI_REFUSE_INSTALL_CHILD", "1")
-        .env_remove("ROZI_REMOTE_BINARY")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(stdout_file))
-        .stderr(std::process::Stdio::from(stderr_file))
-        .spawn()
-        .expect("spawn refuse-install child");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("poll refuse-install child") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!(
-                "refuse-install child timed out\nstdout:\n{}\nstderr:\n{}",
-                std::fs::read_to_string(&stdout_path).unwrap_or_default(),
-                std::fs::read_to_string(&stderr_path).unwrap_or_default(),
-            );
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    assert!(
-        status.success(),
-        "refuse-install child failed ({status}):\nstdout:\n{}\nstderr:\n{}",
-        std::fs::read_to_string(&stdout_path).unwrap_or_default(),
-        std::fs::read_to_string(&stderr_path).unwrap_or_default(),
+    run_without_remote_binary_override(
+        "refuses_to_install_on_the_host_when_the_policy_forbids_it_child",
+        "ROZI_REFUSE_INSTALL_CHILD",
     );
 }
 
@@ -552,10 +577,27 @@ fn refuses_to_install_on_the_host_when_the_policy_forbids_it_child() {
 /// Pin `binary_path` in that config: this test asserts nothing is installed on the host.
 #[test]
 fn attaches_to_a_configured_real_remote() {
-    let Ok(alias) = std::env::var("ROZI_TEST_REMOTE_ALIAS") else {
+    if std::env::var_os("ROZI_TEST_REMOTE_ALIAS").is_none() {
         eprintln!("skipping: set ROZI_CONFIG and ROZI_TEST_REMOTE_ALIAS");
         return;
-    };
+    }
+
+    run_without_remote_binary_override(
+        "attaches_to_a_configured_real_remote_child",
+        "ROZI_REAL_REMOTE_ATTACH_CHILD",
+    );
+}
+
+#[test]
+fn attaches_to_a_configured_real_remote_child() {
+    if std::env::var_os("ROZI_REAL_REMOTE_ATTACH_CHILD").is_none() {
+        return;
+    }
+    assert!(
+        std::env::var_os("ROZI_REMOTE_BINARY").is_none(),
+        "ROZI_REMOTE_BINARY must stay unset so connect_remote cannot upload onto the real host"
+    );
+    let alias = std::env::var("ROZI_TEST_REMOTE_ALIAS").expect("ROZI_TEST_REMOTE_ALIAS");
 
     let config = rozi::config::load_config().config.remote;
     assert!(

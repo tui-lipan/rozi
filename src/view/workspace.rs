@@ -9,6 +9,7 @@ use crate::layout::tiling::PanePlacement;
 use crate::layout::{
     ordered_panes, placement_for, workspace_target_rects_excluding_with_visible_and_float_bounds,
 };
+use crate::pane::chrome::PaneTitlebarMode;
 use crate::pane::id::PaneId;
 use crate::state::ChromeSlot;
 
@@ -235,6 +236,8 @@ pub(crate) fn render_workspace_panes(
     let mut divider_title_panes = Vec::new();
     let mut divider_alerts = Vec::new();
     let mut seam_titles: Vec<(FloatRect, Element)> = Vec::new();
+    let mut resize_titles = Vec::new();
+    let resize_strips_enabled = tiled_resize_strips_enabled(ctx, layer);
     let mut animating_tiles: Vec<(FloatRect, Element)> = Vec::new();
     let mut dragged_tiles: Vec<(FloatRect, Element)> = Vec::new();
     let mut closing_tiles: Vec<(FloatRect, Element)> = Vec::new();
@@ -470,6 +473,7 @@ pub(crate) fn render_workspace_panes(
             (0.0, 0.0)
         };
         let mut chrome = pane_frame_chrome(ctx, pane, focused_pane, kind);
+        let show_border = chrome.show_border;
         chrome.show_border &= scales;
         let element = clipped_pane_element(
             element,
@@ -506,15 +510,35 @@ pub(crate) fn render_workspace_panes(
             }),
         );
         if title_on_seam && let Some(seam) = seam_title_element(ctx, pane, focused_pane) {
-            seam_titles.push((
-                FloatRect {
-                    x: render_rect.x + seam.inset,
-                    y: render_rect.y,
-                    w: (render_rect.w - seam.inset * 2.0).max(0.0),
-                    h: 1.0,
-                },
-                seam.element,
-            ));
+            let title_rect = FloatRect {
+                x: render_rect.x + seam.inset,
+                y: render_rect.y,
+                w: (render_rect.w - seam.inset * 2.0).max(0.0),
+                h: 1.0,
+            };
+            seam_titles.push((title_rect, seam.element));
+            if resize_strips_enabled && !pane.closing {
+                resize_titles.push((pane.id, title_rect.to_rect()));
+            }
+        } else if resize_strips_enabled
+            && settled
+            && !pane.closing
+            && !pane.floating
+            && !pane.fullscreen
+            && moving.is_none()
+            && pane_config.show_titles
+            && !title_on_divider
+        {
+            let mut title_rect = render_rect.to_rect();
+            if pane_config.titlebar == PaneTitlebarMode::Inset && show_border {
+                title_rect = title_rect.inset(Padding::BORDER);
+            }
+            if left_seam && super::pane::title_cap_style(ctx).chars().is_none() {
+                title_rect.x += 1;
+                title_rect.w = title_rect.w.saturating_sub(1);
+            }
+            title_rect.h = title_rect.h.min(1);
+            resize_titles.push((pane.id, title_rect));
         }
         // Closing tiles finish above the live tiled layout. Backdrop-aware reveal effects let
         // the expanding neighbor show through wherever the closing effect has erased content.
@@ -571,6 +595,7 @@ pub(crate) fn render_workspace_panes(
             )
         });
         for divider in dividers {
+            let divider_rect = canvas_rect_to_root(divider.rect, top_offset).to_rect();
             let accent =
                 highlight_focused && focused_pane.is_some_and(|id| divider.touches_pane(id));
             let alert = divider_alerts
@@ -594,6 +619,9 @@ pub(crate) fn render_workspace_panes(
                         && let Some(pane) = workspace.panes.iter().find(|pane| pane.id == below)
                         && let Some(label) = divider_title_element(ctx, pane, focused_pane)
                     {
+                        if resize_strips_enabled {
+                            resize_titles.push((below, divider_rect));
+                        }
                         line = match pane_config.titlebar {
                             // Embed the title in the line, like a Frame border header: one leading
                             // `─` after any `├` junction, and no trailing gap before the line
@@ -626,10 +654,7 @@ pub(crate) fn render_workspace_panes(
                     line.into()
                 }
             };
-            canvas = canvas.child_at(
-                canvas_rect_to_root(divider.rect, top_offset).to_rect(),
-                element,
-            );
+            canvas = canvas.child_at(divider_rect, element);
         }
     }
 
@@ -643,11 +668,11 @@ pub(crate) fn render_workspace_panes(
         canvas = canvas.child_at(rect.to_rect(), element);
     }
     // Inert follower hitboxes can erase partially clipped frame rows with their empty widgets.
-    if tiled_resize_strips_enabled(ctx, layer) {
+    if resize_strips_enabled {
         // Draggable strips sit above every tiled pane but below floating/fullscreen panes, so a
         // floating pane occludes split handles underneath it instead of passing drag events through.
-        for (rect, element) in tiled_resize_strips(ctx, &placements, workspace) {
-            canvas = canvas.child_at(canvas_rect_to_root(rect, top_offset).to_rect(), element);
+        for (rect, element) in tiled_resize_strips(ctx, &placements, workspace, &resize_titles) {
+            canvas = canvas.child_at(rect, element);
         }
     }
     let canvas = paint_only_pane_layer(canvas, closing_tiles);

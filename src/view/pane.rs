@@ -272,7 +272,7 @@ pub(crate) fn fullscreen_pane(workspace: &Workspace) -> Option<&Pane> {
         .find(|pane| pane.fullscreen && !pane.closing)
 }
 
-fn title_cap_style(ctx: &Context<AppRoot>) -> CapStyle {
+pub(crate) fn title_cap_style(ctx: &Context<AppRoot>) -> CapStyle {
     ctx.state
         .config
         .effective_cap_style(ctx.state.config.pane.title_style)
@@ -2080,7 +2080,8 @@ pub(crate) fn tiled_resize_strips(
     ctx: &Context<AppRoot>,
     placements: &[PanePlacement],
     workspace: &Workspace,
-) -> Vec<(FloatRect, Element)> {
+    titles: &[(PaneId, Rect)],
+) -> Vec<(Rect, Element)> {
     let master = matches!(workspace.layout_kind, LayoutKind::Master);
     if !master && workspace.layout_kind != LayoutKind::Dwindle {
         return Vec::new();
@@ -2107,22 +2108,34 @@ pub(crate) fn tiled_resize_strips(
         resize_strip_hitboxes(&tiled, gap, master, title_row);
     // Junction segment lookup compares the drag origin against canvas-space starts, so shift by
     // the chrome offsets the same way event coordinates are rooted.
-    let top_offset = f32::from(ctx.state.content_top_offset());
+    let top_offset = ctx.state.content_top_offset();
     let left_offset = f32::from(ctx.state.terminal_content_left_offset(ctx.viewport()));
+    let positioned = |rect| super::canvas_rect_to_root(rect, top_offset).to_rect();
 
     // Aligning or separating dividers changes the hitbox list mid-drag. Key the handles so
     // the captured mouse region keeps its identity when its position in the list changes.
     let mut strips = Vec::new();
-    for strip in &vertical_strips {
-        strips.push((strip.rect, resize_strip_element(ctx, strip, true)));
-    }
-    for strip in &horizontal_strips {
-        strips.push((strip.rect, resize_strip_element(ctx, strip, false)));
+    for (horizontal_split, axis_strips) in [(true, &vertical_strips), (false, &horizontal_strips)] {
+        for strip in axis_strips {
+            let rect = positioned(strip.rect);
+            strips.push((
+                rect,
+                resize_strip_element(ctx, strip, horizontal_split, rect, titles),
+            ));
+        }
     }
     for junction in resize_junction_hitboxes(&vertical_strips, &horizontal_strips) {
+        let rect = positioned(junction.rect);
         strips.push((
-            junction.rect,
-            resize_junction_element(ctx, junction, left_offset, top_offset),
+            rect,
+            resize_junction_element(
+                ctx,
+                junction,
+                left_offset,
+                f32::from(top_offset),
+                rect,
+                titles,
+            ),
         ));
     }
     strips
@@ -2332,29 +2345,73 @@ fn resize_junction_hitboxes(
     junctions
 }
 
-/// Which pane owns the cell a pointer is over inside a resize strip. `boundary` is the far pane's
-/// first row/column on the strip's axis, so a pointer at or past it sits on the far pane's leading
-/// chrome (its separate titlebar row, when present); anything before it is still the near pane's
-/// trailing border. Kept for unit tests of the ownership rule; live strips leave focus alone.
-#[cfg(test)]
-fn strip_pointer_owner(near: PaneId, far: PaneId, boundary: u16, along: u16) -> PaneId {
-    if along >= boundary { far } else { near }
+/// A handle overlays its titlebars and dividers. Only a completed left click on a title focuses
+/// its pane; the same press can instead turn into a resize as soon as it moves a cell.
+fn resize_handle_content(
+    ctx: &Context<AppRoot>,
+    mut handle: MouseRegion,
+    rect: Rect,
+    titles: &[(PaneId, Rect)],
+) -> Element {
+    let mut content: Element = Text::new("")
+        .width(Length::Flex(1))
+        .height(Length::Flex(1))
+        .into();
+    let titles: Vec<_> = titles
+        .iter()
+        .rev()
+        .filter_map(|&(id, title)| {
+            let mut overlap = rect.intersection(&title);
+            if overlap.w == 0 || overlap.h == 0 {
+                return None;
+            }
+            overlap.x -= rect.x;
+            overlap.y -= rect.y;
+            Some((id, overlap))
+        })
+        .collect();
+    if !titles.is_empty() {
+        let titles = std::sync::Arc::new(titles);
+        let title_at = move |x: u16, y: u16| {
+            titles
+                .iter()
+                .find(|(_, title)| title.contains(x as i16, y as i16))
+                .map(|&(id, _)| id)
+        };
+        let click_title = title_at.clone();
+        handle = handle.on_click(ctx.link().callback_opt(move |event: MouseRegionEvent| {
+            click_title(event.local_x, event.local_y).map(Msg::FocusPane)
+        }));
+        if ctx.state.config.mouse.context_menus {
+            // Restrict the right-click hitbox to titles without shrinking the left drag hitbox.
+            let hit_title = title_at.clone();
+            content = MouseRegion::new()
+                .hit_test(move |x, y| hit_title(x, y).is_some())
+                .on_context_menu(ctx.link().callback_opt(move |event: MouseRegionEvent| {
+                    let id = title_at(event.local_x, event.local_y)?;
+                    Some(Msg::ContextMenu(ContextMenuMsg::Pane {
+                        id,
+                        anchor: (event.x, event.y),
+                    }))
+                }))
+                .child(content)
+                .into();
+        }
+    }
+    handle.child(content).into()
 }
 
-/// A resize strip sits *above* the panes it separates. Clicks and hover leave focus alone - a
-/// press on a divider is almost always the start of a drag, not a request to select the pane
-/// under it - so only a drag resizes the split.
 fn resize_strip_element(
     ctx: &Context<AppRoot>,
     strip: &ResizeStripHitbox,
     horizontal_split: bool,
+    rect: Rect,
+    titles: &[(PaneId, Rect)],
 ) -> Element {
     let pane_id = strip.pane_id;
 
-    MouseRegion::new()
-        // A divider has no click gesture to tell a drag apart from, so it tracks the pointer from
-        // its first cell. On the default threshold a left/right drag ignored two columns and then
-        // arrived three out at once, which reads as a dead zone followed by a jump.
+    let handle = MouseRegion::new()
+        // Track from the first cell so the divider moves without a dead zone.
         .drag_threshold(1, 1)
         .on_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
             Msg::BeginResizeSplit(pane_id, horizontal_split, event.from_x, event.from_y)
@@ -2369,8 +2426,8 @@ fn resize_strip_element(
                 event.y,
             )
         }))
-        .on_drag_end(ctx.link().callback(move |_| Msg::EndResizeSplit))
-        .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1)))
+        .on_drag_end(ctx.link().callback(move |_| Msg::EndResizeSplit));
+    resize_handle_content(ctx, handle, rect, titles)
         .pointer_shape(if horizontal_split {
             PointerShape::EwResize
         } else {
@@ -2387,12 +2444,14 @@ fn resize_junction_element(
     junction: ResizeJunctionHitbox,
     left_offset: f32,
     top_offset: f32,
+    rect: Rect,
+    titles: &[(PaneId, Rect)],
 ) -> Element {
     let horizontal_targets = junction.horizontal_targets;
     let vertical_targets = junction.vertical_targets;
     // The drag session keeps the segments grabbed at the origin even when the junction's
     // segments change as dividers align.
-    MouseRegion::new()
+    let handle = MouseRegion::new()
         .drag_threshold(1, 1)
         .on_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
             Msg::BeginResizeSplitJunction(
@@ -2405,8 +2464,8 @@ fn resize_junction_element(
         .on_drag(ctx.link().callback(move |event: MouseDragEvent| {
             Msg::ResizeSplitJunction(event.from_x, event.from_y, event.x, event.y)
         }))
-        .on_drag_end(ctx.link().callback(move |_| Msg::EndResizeSplit))
-        .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1)))
+        .on_drag_end(ctx.link().callback(move |_| Msg::EndResizeSplit));
+    resize_handle_content(ctx, handle, rect, titles)
         .pointer_shape(PointerShape::AllScroll)
         .key(junction.key)
 }
@@ -3013,29 +3072,6 @@ mod tests {
         assert_eq!(vertical[0].rect, rect(9.0, 0.0, 1.0, 10.0));
     }
 
-    /// `boundary` is canvas-space and the pointer is root-space, so `tiled_resize_strips` shifts
-    /// it by the chrome offset first. Without that a left sidebar pushed every strip cell past
-    /// the boundary, and a press beside the near pane's border focused the pane on the far side.
-    #[test]
-    fn strip_ownership_is_decided_in_root_space() {
-        let (near, far, boundary, sidebar) = (1, 2, 11u16, 32u16);
-
-        assert_eq!(strip_pointer_owner(near, far, boundary, 10), near);
-        assert_eq!(strip_pointer_owner(near, far, boundary, 11), far);
-
-        // The same two cells arrive shifted by the sidebar; the boundary has to shift with them.
-        assert_eq!(
-            strip_pointer_owner(near, far, boundary + sidebar, 10 + sidebar),
-            near
-        );
-        assert_eq!(
-            strip_pointer_owner(near, far, boundary + sidebar, 11 + sidebar),
-            far
-        );
-        // Leaving the boundary in canvas space is what the bug looked like: both read as `far`.
-        assert_eq!(strip_pointer_owner(near, far, boundary, 10 + sidebar), far);
-    }
-
     /// With no titlebar row there is nothing between the panes to grab - a stacked gap is zero
     /// even with separate borders - so the strip straddles the two touching border rows.
     #[test]
@@ -3100,9 +3136,6 @@ mod tests {
         let strip = horizontal[0];
         assert_eq!(strip.rect, rect(0.0, 10.0, 10.0, 1.0));
         assert_eq!(strip.pane_id, 1);
-
-        // Every cell of the strip is the lower pane's own bar, so a press there focuses it.
-        assert_eq!(strip_pointer_owner(1, 2, 10, 10), 2);
     }
 
     /// Dividers mode leaves a gap row above a bar titlebar for the drawn divider. Both that gap
@@ -3123,10 +3156,6 @@ mod tests {
         let strip = horizontal[0];
         assert_eq!(strip.rect, rect(0.0, 10.0, 10.0, 2.0));
         assert_eq!(strip.pane_id, 1);
-
-        let owner = |y| strip_pointer_owner(1, 2, 11, y);
-        assert_eq!(owner(10), 1, "the divider row focuses the upper pane");
-        assert_eq!(owner(11), 2, "the titlebar row focuses the lower pane");
     }
 
     /// Dividers without a bar: only the gap is the handle - never a content row of either pane.
@@ -3148,7 +3177,7 @@ mod tests {
     }
 
     #[test]
-    fn side_by_side_strip_routes_the_seam_column_to_the_right_pane() {
+    fn side_by_side_strip_covers_the_shared_seam_column() {
         let gap = TileGap {
             horizontal: -1.0,
             vertical: 0.0,
@@ -3162,14 +3191,6 @@ mod tests {
         assert_eq!(vertical.len(), 1);
         assert_eq!(vertical[0].pane_id, 1);
         assert_eq!(vertical[0].rect, rect(9.0, 0.0, 1.0, 10.0));
-
-        let owner = |x| strip_pointer_owner(1, 2, 9, x);
-        assert_eq!(owner(8), 1, "left pane keeps its own right border");
-        assert_eq!(
-            owner(9),
-            2,
-            "the shared seam cell belongs to the right pane"
-        );
     }
 
     fn recording_backend() -> tui_lipan::TestBackend<AppRoot> {

@@ -7,8 +7,9 @@ use rozi::layout::model::SplitAxis;
 use rozi::layout::tiling::build_dwindle_tree;
 use rozi::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use rozi::pane::id::PaneId;
-use rozi::state::{MoveSession, Pane, PaneBorderStyle, Workspace};
-use tui_lipan::{CapStyle, FloatRect, Rect};
+use rozi::state::{ContextMenuTarget, MoveSession, Pane, PaneBorderStyle, Workspace};
+use tui_lipan::core::event::{MouseButton, MouseKind};
+use tui_lipan::{CapStyle, FloatRect, KeyCode, KeyEvent, KeyMods, MouseEvent, Rect};
 use tui_lipan::{CapturedFrame, TestBackend};
 
 fn backend(mode: PaneBorderMode, pane_count: usize) -> TestBackend<AppRoot> {
@@ -41,6 +42,96 @@ fn backend(mode: PaneBorderMode, pane_count: usize) -> TestBackend<AppRoot> {
         state.current_mut().focused_pane = ids.first().copied();
     }
     backend
+}
+
+#[test]
+fn stacked_resize_handle_distinguishes_title_clicks_from_drags() {
+    rozi::test_support::on_deeper_stack(|| {
+        for (border, titlebar) in [
+            (PaneBorderMode::Separate, PaneTitlebarMode::Bar),
+            (PaneBorderMode::Dividers, PaneTitlebarMode::Bar),
+            (PaneBorderMode::Dividers, PaneTitlebarMode::Integrated),
+            (PaneBorderMode::Merged, PaneTitlebarMode::Border),
+        ] {
+            let mut backend = backend(border, 2);
+            let state = backend.state_mut();
+            state.config.pane.show_titles = true;
+            state.config.pane.titlebar = titlebar;
+            state.config.pane.focus_on_hover = false;
+            state.config.mouse.context_menus = true;
+            let workspace = &mut state.current_mut().workspaces[0];
+            workspace.start_axis = SplitAxis::Vertical;
+            workspace.tile_tree = build_dwindle_tree(&[10, 11], SplitAxis::Vertical, &[]);
+            workspace.panes[1].set_custom_title("lower title");
+            backend.render();
+            let title_row = |backend: &TestBackend<AppRoot>| {
+                backend
+                    .capture_frame()
+                    .to_fixed_grid_lines()
+                    .iter()
+                    .position(|line| line.contains("lower title"))
+                    .expect("lower titlebar must be visible") as u16
+            };
+            let y = title_row(&backend);
+            let mouse = |backend: &mut TestBackend<AppRoot>, y, kind| {
+                backend
+                    .send_mouse(MouseEvent {
+                        x: 8,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            };
+
+            if border == PaneBorderMode::Dividers && titlebar == PaneTitlebarMode::Bar {
+                mouse(&mut backend, y - 1, MouseKind::Down(MouseButton::Right));
+                mouse(&mut backend, y - 1, MouseKind::Up(MouseButton::Right));
+                mouse(&mut backend, y - 1, MouseKind::Down(MouseButton::Left));
+                mouse(&mut backend, y - 1, MouseKind::Up(MouseButton::Left));
+                assert!(
+                    backend.state().context_menu.is_none(),
+                    "bare gutter has no menu"
+                );
+                assert_eq!(backend.state().current().focused_pane, Some(10));
+            }
+
+            mouse(&mut backend, y, MouseKind::Down(MouseButton::Right));
+            let menu = backend.state().context_menu.as_ref().expect("pane menu");
+            assert!(matches!(
+                menu.target,
+                ContextMenuTarget::Pane { id: 11, .. }
+            ));
+            assert_eq!(menu.anchor, (8, y));
+            assert_eq!(backend.state().current().focused_pane, Some(10));
+            mouse(&mut backend, y, MouseKind::Up(MouseButton::Right));
+            backend
+                .send_key(KeyEvent {
+                    code: KeyCode::Esc,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+
+            mouse(&mut backend, y, MouseKind::Down(MouseButton::Left));
+            mouse(&mut backend, y + 1, MouseKind::Drag(MouseButton::Left));
+            mouse(&mut backend, y + 1, MouseKind::Up(MouseButton::Left));
+            assert_eq!(
+                title_row(&backend),
+                y + 1,
+                "drag resizes from the first cell"
+            );
+            assert_eq!(backend.state().current().focused_pane, Some(10));
+
+            mouse(&mut backend, y + 1, MouseKind::Down(MouseButton::Left));
+            mouse(&mut backend, y + 1, MouseKind::Up(MouseButton::Left));
+            assert_eq!(
+                backend.state().current().focused_pane,
+                Some(11),
+                "{border:?}/{titlebar:?}"
+            );
+            assert_eq!(title_row(&backend), y + 1);
+        }
+    });
 }
 
 #[test]

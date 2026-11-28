@@ -33,19 +33,28 @@ use common::unique_session_name;
 /// Run `child_test` in a bounded subprocess with `ROZI_REMOTE_BINARY` removed so a developer's
 /// ambient upload override can never bypass `binary_path` or `RemoteInstallPolicy::Never` and
 /// install onto a host during a test run.
-fn run_without_remote_binary_override(child_test: &str, guard_env: &str) {
+fn run_without_remote_binary_override(
+    child_test: &str,
+    guard_env: &str,
+    extra_env: &[(&str, &str)],
+) {
     let logs = tempfile::tempdir().expect("create child log dir");
     let stdout_path = logs.path().join("stdout.log");
     let stderr_path = logs.path().join("stderr.log");
     let stdout_file = std::fs::File::create(&stdout_path).expect("create stdout log");
     let stderr_file = std::fs::File::create(&stderr_path).expect("create stderr log");
-    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
         .args(["--exact", child_test, "--nocapture"])
         .env(guard_env, "1")
         .env_remove("ROZI_REMOTE_BINARY")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(stdout_file))
-        .stderr(std::process::Stdio::from(stderr_file))
+        .stderr(std::process::Stdio::from(stderr_file));
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    let mut child = command
         .spawn()
         .unwrap_or_else(|err| panic!("spawn {child_test}: {err}"));
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -139,8 +148,8 @@ struct IsolatedLocalhostRemote {
     root: std::path::PathBuf,
     runtime: std::path::PathBuf,
     config_path: std::path::PathBuf,
+    wrapper_path: String,
     session: String,
-    remote_config: RemoteConfig,
 }
 
 #[cfg(unix)]
@@ -196,29 +205,14 @@ impl IsolatedLocalhostRemote {
         std::fs::write(&wrapper, script).expect("write isolated localhost wrapper");
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
             .expect("chmod isolated localhost wrapper");
-        let binary_path = wrapper.to_string_lossy().into_owned();
+        let wrapper_path = wrapper.to_string_lossy().into_owned();
 
-        let mut hosts = HashMap::new();
-        hosts.insert(
-            "localhost".to_string(),
-            RemoteHostConfig {
-                binary_path: Some(binary_path),
-                ..RemoteHostConfig::default()
-            },
-        );
-        let remote_config = RemoteConfig {
-            hosts,
-            // Belt and braces: even if the pin were ignored, this refuses to mutate the host.
-            install: RemoteInstallPolicy::Never,
-            connection_timeout_secs: 10,
-            ..RemoteConfig::default()
-        };
         Self {
             root,
             runtime,
             config_path,
+            wrapper_path,
             session,
-            remote_config,
         }
     }
 
@@ -233,9 +227,23 @@ impl IsolatedLocalhostRemote {
             .env("XDG_DATA_HOME", self.root.join("data"))
             .env("APPDATA", self.root.join("AppData").join("Roaming"))
             .env("LOCALAPPDATA", self.root.join("AppData").join("Local"))
-            .env("ROZI_CONFIG", &self.config_path);
+            .env("ROZI_CONFIG", &self.config_path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
         common::isolate_shell_env(&mut command, &self.root.join("home"));
-        let _ = command.output();
+        let Ok(mut child) = command.spawn() else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -255,9 +263,17 @@ fn attaches_to_a_real_session_over_ssh_to_localhost() {
         return;
     }
 
+    // Keep session identity and cleanup ownership in the parent so `lab`'s Drop still kills the
+    // detached server and removes its temp root even if the child times out and is force-killed.
+    let session = unique_session_name();
+    let lab = IsolatedLocalhostRemote::new(session.clone());
     run_without_remote_binary_override(
         "attaches_to_a_real_session_over_ssh_to_localhost_child",
         "ROZI_LOCALHOST_ATTACH_CHILD",
+        &[
+            ("ROZI_TEST_SESSION", &session),
+            ("ROZI_TEST_LOCALHOST_WRAPPER", &lab.wrapper_path),
+        ],
     );
 }
 
@@ -275,10 +291,26 @@ fn attaches_to_a_real_session_over_ssh_to_localhost_child() {
         "ROZI_REMOTE_BINARY must stay unset so connect_remote cannot upload onto localhost"
     );
 
-    let session = unique_session_name();
+    let session = std::env::var("ROZI_TEST_SESSION").expect("ROZI_TEST_SESSION");
+    let wrapper_path =
+        std::env::var("ROZI_TEST_LOCALHOST_WRAPPER").expect("ROZI_TEST_LOCALHOST_WRAPPER");
     let target = parse_remote_target("ssh://localhost").expect("parse target");
-    let lab = IsolatedLocalhostRemote::new(session.clone());
-    let config = &lab.remote_config;
+    let mut hosts = HashMap::new();
+    hosts.insert(
+        "localhost".to_string(),
+        RemoteHostConfig {
+            binary_path: Some(wrapper_path),
+            ..RemoteHostConfig::default()
+        },
+    );
+    let config = RemoteConfig {
+        hosts,
+        // Belt and braces: even if the pin were ignored, this refuses to mutate the host.
+        install: RemoteInstallPolicy::Never,
+        connection_timeout_secs: 10,
+        ..RemoteConfig::default()
+    };
+    let config = &config;
 
     // First connect: no server for this name yet, so the proxy must autostart one and say so.
     let (stream, preamble) = connect_remote(&target, &session, config)
@@ -530,6 +562,7 @@ fn refuses_to_install_on_the_host_when_the_policy_forbids_it() {
     run_without_remote_binary_override(
         "refuses_to_install_on_the_host_when_the_policy_forbids_it_child",
         "ROZI_REFUSE_INSTALL_CHILD",
+        &[],
     );
 }
 
@@ -575,29 +608,28 @@ fn refuses_to_install_on_the_host_when_the_policy_forbids_it_child() {
 /// localhost test can stand in for, such as a Windows session server.
 ///
 /// Pin `binary_path` in that config: this test asserts nothing is installed on the host.
-#[test]
-fn attaches_to_a_configured_real_remote() {
-    if std::env::var_os("ROZI_TEST_REMOTE_ALIAS").is_none() {
-        eprintln!("skipping: set ROZI_CONFIG and ROZI_TEST_REMOTE_ALIAS");
-        return;
-    }
+/// Parent-owned teardown for [`attaches_to_a_configured_real_remote`] so a timed-out child still
+/// kills the test session on the remote host under a bounded SSH deadline.
+struct RealRemoteSessionGuard {
+    target: rozi::session::remote::RemoteTarget,
+    session: String,
+    config: RemoteConfig,
+}
 
-    run_without_remote_binary_override(
-        "attaches_to_a_configured_real_remote_child",
-        "ROZI_REAL_REMOTE_ATTACH_CHILD",
-    );
+impl Drop for RealRemoteSessionGuard {
+    fn drop(&mut self) {
+        let mut teardown = self.config.clone();
+        teardown.connection_timeout_secs = teardown.connection_timeout_secs.clamp(1, 10);
+        let _ = rozi::session::remote::kill_remote_session(&self.target, &self.session, &teardown);
+    }
 }
 
 #[test]
-fn attaches_to_a_configured_real_remote_child() {
-    if std::env::var_os("ROZI_REAL_REMOTE_ATTACH_CHILD").is_none() {
+fn attaches_to_a_configured_real_remote() {
+    let Ok(alias) = std::env::var("ROZI_TEST_REMOTE_ALIAS") else {
+        eprintln!("skipping: set ROZI_CONFIG and ROZI_TEST_REMOTE_ALIAS");
         return;
-    }
-    assert!(
-        std::env::var_os("ROZI_REMOTE_BINARY").is_none(),
-        "ROZI_REMOTE_BINARY must stay unset so connect_remote cannot upload onto the real host"
-    );
-    let alias = std::env::var("ROZI_TEST_REMOTE_ALIAS").expect("ROZI_TEST_REMOTE_ALIAS");
+    };
 
     let config = rozi::config::load_config().config.remote;
     assert!(
@@ -611,6 +643,42 @@ fn attaches_to_a_configured_real_remote_child() {
 
     let target = parse_remote_target(&alias).expect("parse alias");
     let session = unique_session_name();
+    let _guard = RealRemoteSessionGuard {
+        target,
+        session: session.clone(),
+        config,
+    };
+
+    run_without_remote_binary_override(
+        "attaches_to_a_configured_real_remote_child",
+        "ROZI_REAL_REMOTE_ATTACH_CHILD",
+        &[("ROZI_TEST_SESSION", &session)],
+    );
+}
+
+#[test]
+fn attaches_to_a_configured_real_remote_child() {
+    if std::env::var_os("ROZI_REAL_REMOTE_ATTACH_CHILD").is_none() {
+        return;
+    }
+    assert!(
+        std::env::var_os("ROZI_REMOTE_BINARY").is_none(),
+        "ROZI_REMOTE_BINARY must stay unset so connect_remote cannot upload onto the real host"
+    );
+    let alias = std::env::var("ROZI_TEST_REMOTE_ALIAS").expect("ROZI_TEST_REMOTE_ALIAS");
+    let session = std::env::var("ROZI_TEST_SESSION").expect("ROZI_TEST_SESSION");
+
+    let config = rozi::config::load_config().config.remote;
+    assert!(
+        config.hosts.contains_key(&alias),
+        "alias `{alias}` is not in the config named by ROZI_CONFIG"
+    );
+    assert!(
+        config.hosts[&alias].binary_path.is_some(),
+        "pin binary_path for `{alias}`: this test must never install onto a real host"
+    );
+
+    let target = parse_remote_target(&alias).expect("parse alias");
 
     let (stream, preamble) =
         connect_remote(&target, &session, &config).expect("connect to configured remote");

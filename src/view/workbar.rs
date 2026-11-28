@@ -1138,7 +1138,7 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
             if let Some(marker) = marker
                 && idx != state.current().active_workspace
             {
-                let role = workspace_marker_color(marker);
+                let role = workspace_marker_color(marker, &state.config.pane.alert_colors);
                 let paint = state.config.workbar.alert.paint;
                 let animations = state.config.animations;
                 let pulses = state.config.workbar.alert.mode == AlertMode::Pulse
@@ -1297,7 +1297,8 @@ fn workspace_tab_label(slot: usize, identity: &str) -> String {
 /// Fixed sidebar-compatible workspace marker vocabulary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorkspaceMarker {
-    Attention,
+    Bell,
+    Blocked,
     Error,
     Finished,
     Working,
@@ -1308,7 +1309,7 @@ impl WorkspaceMarker {
     /// Whether this marker breathes at the slower calm rate. Mirrors `PaneAlert::is_calm`: only
     /// something asking for an answer, or a failure, gets the urgent rate.
     const fn is_calm(self) -> bool {
-        !matches!(self, Self::Attention | Self::Error)
+        !matches!(self, Self::Bell | Self::Blocked | Self::Error)
     }
 }
 
@@ -1316,8 +1317,8 @@ fn live_pane(pane: &Pane) -> bool {
     !pane.closing && !matches!(pane.terminal.status, ManagedTerminalStatus::Exited(_))
 }
 
-/// The marker for a workspace, driven only by `[workbar.alert]`. Bell/blocked is actionable and
-/// therefore wins, then an unseen error, finished, and the ambient working/idle markers - the same
+/// The marker for a workspace, driven only by `[workbar.alert]`. A bell and a blocked pane are
+/// actionable and therefore win, then an unseen error, finished, and the ambient working/idle markers - the same
 /// order as pane alerts.
 ///
 /// `mode` is checked here rather than at the call sites so `off` suppresses the glyph, its color,
@@ -1331,14 +1332,16 @@ pub(crate) fn workspace_marker(
         return None;
     }
     let mut panes = workspace.panes.iter().filter(|pane| live_pane(pane));
-    if (alert.bell && panes.clone().any(|pane| pane.activity.bell))
-        || (alert.blocked
-            && panes.clone().any(|pane| {
-                pane.awaits_input()
-                    || pane.unseen_program_status() == Some(tui_lipan::ProgramStatusState::Blocked)
-            }))
+    if alert.bell && panes.clone().any(|pane| pane.activity.bell) {
+        return Some(WorkspaceMarker::Bell);
+    }
+    if alert.blocked
+        && panes.clone().any(|pane| {
+            pane.awaits_input()
+                || pane.unseen_program_status() == Some(tui_lipan::ProgramStatusState::Blocked)
+        })
     {
-        return Some(WorkspaceMarker::Attention);
+        return Some(WorkspaceMarker::Blocked);
     }
     if alert.error && panes.clone().any(Pane::error_unseen) {
         return Some(WorkspaceMarker::Error);
@@ -1385,13 +1388,22 @@ pub(crate) fn has_inactive_marked_workspace(state: &crate::state::State) -> bool
         })
 }
 
-pub(crate) fn workspace_marker_color(marker: WorkspaceMarker) -> BadgeColor {
-    match marker {
-        WorkspaceMarker::Attention | WorkspaceMarker::Error => BadgeColor::Error,
-        WorkspaceMarker::Finished => BadgeColor::Success,
-        WorkspaceMarker::Working => BadgeColor::Info,
-        WorkspaceMarker::Idle => BadgeColor::Neutral,
-    }
+/// The colour of a workspace marker: the `[pane.alert]` colour of the state it marks, so a tab
+/// matches the border of the pane that marked it. A state whose pane alert is turned off keeps its
+/// own colour on the tab, which `[workbar.alert]` still marks; a bell has no pane alert colour.
+pub(crate) fn workspace_marker_color(
+    marker: WorkspaceMarker,
+    colors: &crate::config::PaneAlertColors,
+) -> BadgeColor {
+    let (configured, fallback) = match marker {
+        WorkspaceMarker::Bell => (None, BadgeColor::Error),
+        WorkspaceMarker::Blocked => (colors.blocked, BadgeColor::Warning),
+        WorkspaceMarker::Error => (colors.error, BadgeColor::Error),
+        WorkspaceMarker::Finished => (colors.finished, BadgeColor::Success),
+        WorkspaceMarker::Working => (colors.working, BadgeColor::Info),
+        WorkspaceMarker::Idle => (colors.idle, BadgeColor::Neutral),
+    };
+    configured.unwrap_or(fallback)
 }
 
 /// Number of workspace tabs to show: at least 5, growing to include the active
@@ -1758,7 +1770,7 @@ mod tests {
         let alert = WorkbarAlertConfig::default();
         assert_eq!(
             workspace_marker(&workspace, &alert, &Default::default()),
-            Some(WorkspaceMarker::Attention)
+            Some(WorkspaceMarker::Bell)
         );
 
         workspace.panes[0].activity.bell = false;
@@ -1802,7 +1814,7 @@ mod tests {
         workspace.panes[0].terminal.program_status_attention = true;
         assert_eq!(
             workspace_marker(&workspace, &alert, &Default::default()),
-            Some(WorkspaceMarker::Attention)
+            Some(WorkspaceMarker::Blocked)
         );
         workspace.panes[0].terminal.program_status_attention = false;
         workspace.panes[0].closing = true;
@@ -1834,19 +1846,20 @@ mod tests {
             "static still marks; it only stops the tab from breathing"
         );
         workspace.panes[0].closing = true;
+        let mut colors = crate::config::PaneAlertColors {
+            blocked: Some(BadgeColor::Info),
+            ..Default::default()
+        };
         assert_eq!(
-            workspace_marker_color(WorkspaceMarker::Attention),
-            BadgeColor::Error
+            workspace_marker_color(WorkspaceMarker::Blocked, &colors),
+            BadgeColor::Info
         );
+        colors.blocked = None;
         assert_eq!(
-            workspace_marker_color(WorkspaceMarker::Error),
-            BadgeColor::Error
+            workspace_marker_color(WorkspaceMarker::Blocked, &colors),
+            BadgeColor::Warning
         );
-        assert_eq!(
-            workspace_marker_color(WorkspaceMarker::Finished),
-            BadgeColor::Success
-        );
-        assert!(!WorkspaceMarker::Attention.is_calm());
+        assert!(!WorkspaceMarker::Blocked.is_calm());
         assert!(!WorkspaceMarker::Error.is_calm());
         assert!(WorkspaceMarker::Finished.is_calm());
 
@@ -1869,7 +1882,7 @@ mod tests {
                 &WorkbarAlertConfig::default(),
                 &Default::default()
             ),
-            Some(WorkspaceMarker::Attention)
+            Some(WorkspaceMarker::Blocked)
         );
     }
 

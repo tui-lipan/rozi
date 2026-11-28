@@ -459,7 +459,7 @@ fn inactive_tab_marker_can_pulse(state: &State) -> bool {
                 &state.agent_attention,
             )
         })
-        .map(crate::view::workspace_marker_color)
+        .map(|marker| crate::view::workspace_marker_color(marker, &state.config.pane.alert_colors))
         .any(|color| {
             crate::ops::theme::tab_alert_can_pulse(
                 &state.theme,

@@ -602,15 +602,7 @@ pub(crate) fn status_glyph(value: &str, theme: &Theme) -> (&'static str, Color) 
     } else if value.eq_ignore_ascii_case(pane_status::DONE) {
         ("✓", theme.status.success)
     } else if value.eq_ignore_ascii_case(pane_status::IDLE) {
-        (
-            "○",
-            theme
-                .muted
-                .fg
-                .or(theme.primary.fg)
-                .map(|paint| paint.color())
-                .unwrap_or(Color::Reset),
-        )
+        ("○", settled_color(theme))
     } else {
         (
             "•",
@@ -622,6 +614,16 @@ pub(crate) fn status_glyph(value: &str, theme: &Theme) -> (&'static str, Color) 
                 .unwrap_or(Color::Reset),
         )
     }
+}
+
+/// The color of a row that asks nothing of the user: an idle agent, or a finished run already seen.
+fn settled_color(theme: &Theme) -> Color {
+    theme
+        .muted
+        .fg
+        .or(theme.primary.fg)
+        .map(|paint| paint.color())
+        .unwrap_or(Color::Reset)
 }
 
 /// Compact elapsed time for the sidebar's narrow detail line: one unit, no padding. Resolution
@@ -1006,7 +1008,8 @@ pub(crate) fn row_status_label(status: &str, finished_unseen: bool) -> String {
 }
 
 /// The glyph and color a row shows: the plain status glyph, except a finished-unseen agent shows a
-/// filled success-colored dot. `bool` is whether the working spinner should animate.
+/// filled success-colored dot. Success color means a finish to look at, so a finished run already
+/// seen keeps its check in the settled color. `bool` is whether the working spinner should animate.
 pub(crate) fn row_glyph(
     status: &str,
     finished_unseen: bool,
@@ -1017,6 +1020,11 @@ pub(crate) fn row_glyph(
     }
     let working = status.trim().eq_ignore_ascii_case(pane_status::WORKING);
     let (glyph, color) = status_glyph(status, theme);
+    let color = if normalized_status(status).eq_ignore_ascii_case(pane_status::DONE) {
+        settled_color(theme)
+    } else {
+        color
+    };
     (glyph.to_string(), color, working)
 }
 
@@ -2258,6 +2266,11 @@ mod tests {
         assert!(row_glyph("working", true, &theme).2);
         // Without the flag the glyph is unchanged.
         assert_eq!(row_glyph("idle", false, &theme).0, "○");
+        // A finished run already seen keeps its check but gives up the success color, which is
+        // what tells it apart from one still to look at.
+        let (glyph, color, _) = row_glyph("done", false, &theme);
+        assert_eq!(glyph, "✓");
+        assert_eq!(color, row_glyph("idle", false, &theme).1);
     }
 
     #[test]

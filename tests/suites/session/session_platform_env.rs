@@ -150,8 +150,9 @@ fn isolated_rozi_builds_can_start_the_same_name_with_different_first_panes() {
     let shell_config = crate::common::isolated_shell_config_prefix();
     if !shell_config.is_empty() {
         for isolated in [&left, &right] {
+            rozi::platform::fs_security::ensure_private_dir(isolated).unwrap();
             let config_dir = isolated.join("config");
-            std::fs::create_dir_all(&config_dir).unwrap();
+            rozi::platform::fs_security::ensure_private_dir(&config_dir).unwrap();
             std::fs::write(config_dir.join("config.toml"), &shell_config).unwrap();
         }
     }

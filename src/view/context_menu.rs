@@ -3,6 +3,8 @@
 
 mod sidebar;
 
+use std::time::Duration;
+
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
@@ -80,6 +82,7 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
         .disabled_style(fg(&theme.muted))
         .destructive_style(Style::new().fg(theme.status.error))
         .submenu_indicator_style(fg(&theme.muted))
+        .submenu_delay(Duration::from_millis(200))
         .item_horizontal_padding((0, 1))
         .header_horizontal_padding((0, 1))
         .on_action(

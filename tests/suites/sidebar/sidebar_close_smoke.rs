@@ -33,6 +33,7 @@ fn panes_sidebar_lines(
     setup: impl FnOnce(&mut rozi::state::State) + Send + 'static,
 ) -> Vec<String> {
     rozi::test_support::on_large_stack(move || {
+        rozi::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(AppRoot::default());
         backend.set_viewport(Rect {
             x: 0,
@@ -103,6 +104,7 @@ fn the_close_affordance_is_revealed_by_hover_and_hidden_at_rest() {
 #[test]
 fn hovering_the_x_keeps_the_row_hover_and_adds_the_x_hover() {
     rozi::test_support::on_large_stack(|| {
+        rozi::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(AppRoot::default());
         backend.set_viewport(Rect {
             x: 0,

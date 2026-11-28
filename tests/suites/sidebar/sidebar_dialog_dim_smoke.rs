@@ -11,6 +11,7 @@ const SIDEBAR_CELL: (u16, u16) = (2, 6);
 const WORKSPACE_CELL: (u16, u16) = (35, 0);
 
 fn backend() -> TestBackend<AppRoot> {
+    rozi::test_support::isolate_user_dirs();
     let mut backend = TestBackend::new(AppRoot::default());
     backend.set_viewport(Rect {
         x: 0,

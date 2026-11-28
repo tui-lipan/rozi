@@ -609,7 +609,7 @@ fn rozi_theme() -> Theme {
     };
     theme.splitter = SplitterPalette {
         hover: violet,
-        active: rose,
+        active: Color::hex_u24(0x7CBF9E),
     };
     // Chrome is the same rose as `accent`. Call sites that mean headers and persistent styling
     // read this extension; focus and active state keep reading `accent`.

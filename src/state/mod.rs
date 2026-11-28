@@ -610,6 +610,7 @@ pub struct State {
     /// PREFIX mode. Recording what the registry actually believes lets the gate correct itself
     /// whichever overlay opened, including one written after this.
     pub commands_gate: bool,
+    pub(crate) blocked_shortcuts: Option<BlockedShortcuts>,
 }
 
 pub struct PendingAgentReportReply {
@@ -907,6 +908,7 @@ impl State {
             next_parked_seq: 0,
             commands_dirty: false,
             commands_gate: true,
+            blocked_shortcuts: None,
         }
     }
 

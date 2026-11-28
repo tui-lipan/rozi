@@ -156,26 +156,23 @@ pub(crate) fn expire_copy_feedback(
     Update::full()
 }
 
-/// Route a key while in copy mode. Returns `(handled, update)`; every key is consumed so
-/// nothing leaks to the PTY, mirroring resize mode.
-pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> (bool, Update) {
+/// Handle copy controls. The mode router consumes even the keys ignored here.
+pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<Update> {
     if key.is(KeyCode::Char('/')) {
-        return (true, crate::ops::search::open_search_from_copy_mode(ctx));
+        return Some(crate::ops::search::open_search_from_copy_mode(ctx));
     }
-    // Match on `key.code` (not `key.is`) so Shift+N still works under Kitty keyboard protocol.
-    if matches!(key.code, KeyCode::Char('n')) {
-        return (true, cycle_copy_search(ctx, false));
+    if key.is(KeyCode::Char('n')) {
+        return Some(cycle_copy_search(ctx, false));
     }
-    if matches!(key.code, KeyCode::Char('N')) {
-        return (true, cycle_copy_search(ctx, true));
+    // Kitty reports Shift alongside the uppercase character.
+    if key.is(KeyCode::Char('N')) || key.is_with(KeyCode::Char('N'), KeyMods::SHIFT) {
+        return Some(cycle_copy_search(ctx, true));
     }
     if key.is(KeyCode::Char('o')) {
-        return (true, crate::ops::last_output::copy_last_output(ctx));
+        return Some(crate::ops::last_output::copy_last_output(ctx));
     }
 
-    let Some(target) = ctx.state.copy_mode.as_ref().map(|copy| copy.target) else {
-        return (true, Update::none());
-    };
+    let target = ctx.state.copy_mode.as_ref()?.target;
     let cursor_row = ctx
         .state
         .copy_mode
@@ -183,9 +180,7 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> (boo
         .map(|copy| copy.navigation.cursor().0)
         .unwrap_or(0);
     let (rows, cols, total_scrollback_rows, row_text, prompt_lines) = {
-        let Some(pane) = find_pane_mut(&mut ctx.state, target) else {
-            return (true, Update::none());
-        };
+        let pane = find_pane_mut(&mut ctx.state, target)?;
         let snapshot = pane.terminal.snapshot();
         let row_text = snapshot
             .text
@@ -224,8 +219,8 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> (boo
         .as_mut()
         .map(|copy| copy.navigation.handle_key(key, grid));
     match action {
-        Some(CopyModeAction::RequestCopy) => (true, exit(ctx, true)),
-        Some(CopyModeAction::Cancel) => (true, exit(ctx, false)),
+        Some(CopyModeAction::RequestCopy) => Some(exit(ctx, true)),
+        Some(CopyModeAction::Cancel) => Some(exit(ctx, false)),
         Some(CopyModeAction::Moved | CopyModeAction::SelectionChanged) => {
             crate::ops::focus::acknowledge_pane_input(&mut ctx.state, target);
             let offset = ctx
@@ -237,9 +232,9 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> (boo
             if let Some(pane) = find_pane_mut(&mut ctx.state, target) {
                 pane.terminal.set_scrollback(offset);
             }
-            (true, Update::full())
+            Some(Update::full())
         }
-        Some(CopyModeAction::Ignored) | None => (true, Update::none()),
+        Some(CopyModeAction::Ignored) | None => None,
     }
 }
 

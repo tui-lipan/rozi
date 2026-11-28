@@ -1,3 +1,4 @@
+use tui_lipan::ChordResult;
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
@@ -89,17 +90,58 @@ pub(crate) fn handle_key_routing(
             }
             (false, Update::none())
         }
-        Mode::Resize => handle_resize_mode_key(ctx, key),
-        Mode::Copy => {
-            // While a copy-mode `/` search overlay is open, let the focused search input handle
-            // keys instead of consuming them in handle_copy_key.
-            if ctx.state.search.is_some() {
-                (false, Update::none())
-            } else {
-                crate::input::copy_mode::handle_copy_key(ctx, key)
-            }
-        }
+        Mode::Resize | Mode::Copy => handle_mode_key(ctx, key),
         Mode::Hint => crate::ops::hints::handle_hint_key(ctx, key),
+    }
+}
+
+fn handle_mode_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> (bool, Update) {
+    // The copy-mode search field owns its own input.
+    if ctx.state.mode == Mode::Copy && ctx.state.search.is_some() {
+        return (false, Update::none());
+    }
+
+    let now = ctx.elapsed();
+    let continuing = ctx.state.blocked_shortcuts.as_mut().is_some_and(|keys| {
+        if keys
+            .pending_since
+            .is_some_and(|start| now - start < std::time::Duration::from_secs(1))
+            && !key.is(KeyCode::Esc)
+        {
+            return true;
+        }
+        keys.matcher.reset();
+        keys.pending_since = None;
+        false
+    });
+    if continuing && let Some(update) = check_blocked_shortcut(ctx, key) {
+        return (true, update);
+    }
+
+    let update = match ctx.state.mode {
+        Mode::Resize => handle_resize_mode_key(ctx, key),
+        _ => crate::input::copy_mode::handle_copy_key(ctx, key),
+    };
+    let update = update.or_else(|| {
+        if continuing {
+            None
+        } else {
+            check_blocked_shortcut(ctx, key)
+        }
+    });
+    (true, update.unwrap_or_else(Update::none))
+}
+
+/// Observe the same configured shortcuts as Normal mode, but never dispatch their actions.
+fn check_blocked_shortcut(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<Update> {
+    let now = ctx.elapsed();
+    let keys = ctx.state.blocked_shortcuts.as_mut()?;
+    let result = keys.matcher.feed(&key);
+    keys.pending_since = matches!(result, ChordResult::Pending).then_some(now);
+    match result {
+        ChordResult::Matched(_) => Some(crate::view::animation::pulse_mode_chrome(ctx)),
+        ChordResult::Pending => Some(Update::none()),
+        ChordResult::None => None,
     }
 }
 
@@ -214,28 +256,26 @@ fn tree_tab_active(ctx: &Context<AppRoot>) -> bool {
     )
 }
 
-fn handle_resize_mode_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> (bool, Update) {
+fn handle_resize_mode_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<Update> {
     if key.is(KeyCode::Esc) || key.is(KeyCode::Enter) {
         ctx.state.mode = Mode::Normal;
         ctx.state.commands_dirty = true;
         request_current_pane_focus(ctx);
-        return (true, Update::full());
+        return Some(Update::full());
     }
 
+    if !key.mods.is_empty() && key.mods != KeyMods::SHIFT {
+        return None;
+    }
     let direction = match key.code {
         KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Left => Some(Direction::Left),
         KeyCode::Char('j') | KeyCode::Char('J') | KeyCode::Down => Some(Direction::Down),
         KeyCode::Char('k') | KeyCode::Char('K') | KeyCode::Up => Some(Direction::Up),
         KeyCode::Char('l') | KeyCode::Char('L') | KeyCode::Right => Some(Direction::Right),
         _ => None,
-    };
-
-    if let Some(direction) = direction {
-        resize_focused_in_direction(ctx, direction);
-        return (true, Update::full());
-    }
-
-    (true, Update::none())
+    }?;
+    resize_focused_in_direction(ctx, direction);
+    Some(Update::full())
 }
 
 pub(crate) fn framework_focus_entered_pane(

@@ -5,7 +5,7 @@ use tui_lipan::{
 
 use crate::AppRoot;
 use crate::layout::anim;
-use crate::state::{ChromeSlot, Pane, WorkspaceSlide};
+use crate::state::{ChromeSlot, Mode, Pane, WorkspaceSlide};
 
 /// Modal lifecycle is owned by the renderer: no view/layout work on animation ticks.
 /// Keyed portals retain closing content, disable its input, and reverse safely on reopening.
@@ -350,6 +350,57 @@ pub(crate) fn focus_chrome_transition_config(ctx: &Context<AppRoot>) -> Transiti
     } else {
         anim::instant_transition()
     }
+}
+
+pub(super) fn mode_chip(mode: Mode, theme: &Theme) -> Option<(&'static str, Color)> {
+    match mode {
+        Mode::Resize => Some((" RESIZE ", theme.splitter.active)),
+        Mode::Copy => Some((" COPY ", theme.status.info)),
+        Mode::Hint => Some((" HINT ", theme.status.info)),
+        Mode::Normal => None,
+    }
+}
+
+pub(super) fn mode_border_color(ctx: &Context<AppRoot>) -> Option<Color> {
+    let mode = ctx.state.mode;
+    mode_chip(mode, &ctx.state.theme)
+        .filter(|_| mode.shows_shortcut_feedback())
+        .map(|(_, color)| color)
+}
+
+const MODE_PULSE: &str = "rozi-blocked-shortcut-pulse";
+
+fn mode_pulse_transition() -> TransitionConfig {
+    TransitionConfig {
+        duration: std::time::Duration::from_millis(340),
+        easing: Easing::EaseOutQuad,
+    }
+}
+
+pub(crate) fn pulse_mode_chrome(ctx: &mut Context<AppRoot>) -> Update {
+    let animations = ctx.state.config.animations;
+    if !animations.enabled || !animations.focus_chrome {
+        return Update::none();
+    }
+    ctx.restart_transition_from(MODE_PULSE, 0.55_f32, 0.0, mode_pulse_transition());
+    Update::paint()
+}
+
+pub(crate) fn clear_mode_pulse(ctx: &mut Context<AppRoot>) {
+    ctx.snap_transition(MODE_PULSE, 0.0_f32);
+}
+
+pub(super) fn mode_pulse(ctx: &Context<AppRoot>) -> EffectAmount {
+    let animations = ctx.state.config.animations;
+    if animations.enabled && animations.focus_chrome {
+        ctx.animated_amount(MODE_PULSE, 0.0, mode_pulse_transition())
+    } else {
+        0.0.into()
+    }
+}
+
+pub(super) fn mode_border_pulse(ctx: &Context<AppRoot>) -> ColorTransform {
+    ColorTransform::tint(ctx.state.theme.surface.backdrop, mode_pulse(ctx))
 }
 
 /// One breath of an alert, from `peak` to `trough` and back, as a pulse the animation registry

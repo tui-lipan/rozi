@@ -182,6 +182,21 @@ mod tests {
             backend
                 .dispatch(Msg::RunAction(Action::EnterResizeMode))
                 .expect("enter resize mode");
+            // The second key of a blocked focus chord is also a valid resize key on its own.
+            for (code, mods) in [
+                (KeyCode::Char('a'), KeyMods::CTRL),
+                (KeyCode::Char('l'), KeyMods::NONE),
+            ] {
+                backend
+                    .send_key(KeyEvent { code, mods })
+                    .expect("try focus-right chord");
+            }
+            assert_eq!(backend.state().focused_pane(), Some(1));
+            assert_eq!(
+                crate::ops::resize_move::test_util::root_ratio(&backend.state().scratch),
+                before,
+                "the blocked focus chord must not resize the split"
+            );
             backend
                 .send_key(KeyEvent {
                     code: KeyCode::Char('l'),

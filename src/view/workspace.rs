@@ -566,17 +566,24 @@ pub(crate) fn render_workspace_panes(
         let normal_style = Style::new().fg(crate::ops::theme::pane_frame_foreground(
             theme, false, false,
         ));
-        let focused_style = if highlight_focused {
-            let target = crate::ops::theme::pane_frame_foreground(theme, true, true);
-            let fg = focused_pane
-                .and_then(|id| crate::pane::lifecycle::find_pane(&ctx.state, id))
-                .map_or(Paint::Solid(target), |pane| {
-                    animation::chrome_color(ctx, pane, ChromeSlot::DividerFg, target)
-                });
-            Style::new().fg(fg)
-        } else {
-            normal_style
-        };
+        let mode_color = focused_pane
+            .filter(|id| ctx.state.focused_pane_target() == Some((*id, layer.scratch)))
+            .and_then(|_| animation::mode_border_color(ctx));
+        let target = mode_color.unwrap_or_else(|| {
+            crate::ops::theme::pane_frame_foreground(theme, true, highlight_focused)
+        });
+        let fg = focused_pane
+            .and_then(|id| {
+                crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, layer.scratch)
+            })
+            .map_or(Paint::Solid(target), |pane| {
+                animation::chrome_color(ctx, pane, ChromeSlot::DividerFg, target)
+            });
+        let mut focused_style = Style::new().fg(fg);
+        if mode_color.is_some() {
+            focused_style = focused_style.transform_fg(animation::mode_border_pulse(ctx));
+        }
+        let highlight_focused = highlight_focused || mode_color.is_some();
         let title_on_dividers = pane_config.show_titles
             && matches!(
                 pane_config.titlebar,
@@ -596,13 +603,12 @@ pub(crate) fn render_workspace_panes(
         });
         for divider in dividers {
             let divider_rect = canvas_rect_to_root(divider.rect, top_offset).to_rect();
-            let accent =
-                highlight_focused && focused_pane.is_some_and(|id| divider.touches_pane(id));
+            let touches_focus = focused_pane.is_some_and(|id| divider.touches_pane(id));
             let alert = divider_alerts
                 .iter()
                 .find(|(id, _)| divider.touches_pane(*id))
                 .map(|(_, color)| *color);
-            let divider_style = if accent {
+            let divider_style = if touches_focus && (highlight_focused || alert.is_none()) {
                 focused_style
             } else if let Some(color) = alert {
                 Style::new().fg(crate::ops::theme::pane_frame_alert_foreground(theme, color))

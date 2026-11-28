@@ -10306,6 +10306,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history() {
         .env("ROZI_ISOLATION_CHILD", "1")
         .env("HOME", &fake_home)
         .env("HISTFILE", &history)
+        .env("ROZI_RUNTIME_DIR", root.join("contaminated-runtime"))
         .env("ZDOTDIR", &zdotdir)
         .env("ROZI_ORIG_ZDOTDIR", &zdotdir)
         .env("ENV", root.join("posix_env.sh"))
@@ -10382,7 +10383,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
         1,
         false,
         1,
-        b"printf 'ISOLATED|%s|%s|%s|%s|%s|%s|END\\n' \"$HOME\" \"${HISTFILE-unset}\" \"${ZDOTDIR-unset}\" \"${ENV-unset}\" \"${BASH_ENV-unset}\" \"${XDG_DATA_DIRS-unset}\"; exit\r",
+        b"printf 'ISOLATED|%s|%s|%s|%s|%s|%s|%s|END\\n' \"$HOME\" \"${HISTFILE-unset}\" \"${ROZI_RUNTIME_DIR-unset}\" \"${ZDOTDIR-unset}\" \"${ENV-unset}\" \"${BASH_ENV-unset}\" \"${XDG_DATA_DIRS-unset}\"; exit\r",
         true,
     );
     wait_until(&mut server, |server| {
@@ -10390,7 +10391,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
             && pane_text(server, None, 1).contains(&format!("ISOLATED|{expected_home}|"))
     });
     let text = pane_text(&mut server, None, 1);
-    let expected = format!("ISOLATED|{expected_home}||unset|unset|unset|unset|END");
+    let expected = format!("ISOLATED|{expected_home}||unset|unset|unset|unset|unset|END");
     assert!(
         text.contains(&expected),
         "expected `{expected}` in interactive pane output:\n{text}"

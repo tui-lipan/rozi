@@ -289,6 +289,7 @@ impl Isolated {
             .env("LOCALAPPDATA", self.root.join("AppData").join("Local"))
             .env("ROZI_CONFIG", &self.config_path)
             .env("HISTFILE", "")
+            .env_remove("ROZI_RUNTIME_DIR")
             .env_remove("ZDOTDIR")
             .env_remove("ROZI_ORIG_ZDOTDIR")
             .env_remove("ENV")
@@ -345,7 +346,7 @@ impl Isolated {
         }
         script.push_str(
             "export HISTFILE=''\n\
-             unset ZDOTDIR ROZI_ORIG_ZDOTDIR ENV BASH_ENV XDG_DATA_DIRS \
+             unset ROZI_RUNTIME_DIR ZDOTDIR ROZI_ORIG_ZDOTDIR ENV BASH_ENV XDG_DATA_DIRS \
              ROZI_PANE ROZI_SESSION ROZI_SESSION_INSTANCE \
              ROZI_SOCKET ROZI_BIN ROZI_EXTENSION ROZI_EXTENSION_ID ROZI_EXTENSION_GENERATION \
              ROZI_AGENT\n",

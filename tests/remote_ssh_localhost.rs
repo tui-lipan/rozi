@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use rozi::config::{RemoteConfig, RemoteHostConfig, RemoteInstallPolicy};
 use rozi::session::client::SessionClient;
-use rozi::session::protocol::{PROTOCOL_VERSION, ServerMessage};
+use rozi::session::protocol::ServerMessage;
 use rozi::session::remote::forward::{ForwardEvent, ForwardHost, ForwardSpec, start_forward};
 use rozi::session::remote::{connect_remote, parse_remote_target};
 
@@ -86,6 +86,10 @@ fn pinned_config() -> RemoteConfig {
 /// Isolated directories and wrapped `binary_path` for `ssh localhost` so the remote session server
 /// runs in a private temp runtime/state/home root rather than appearing in the developer's live
 /// Rozi or writing snapshots into their state directory.
+///
+/// Unix-only because the `binary_path` wrapper is a POSIX shell script; Windows coverage of the
+/// `--remote-serve` proxy path runs through [`remote_serve_proxies_a_session_over_pipes`].
+#[cfg(unix)]
 struct IsolatedLocalhostRemote {
     root: std::path::PathBuf,
     runtime: std::path::PathBuf,
@@ -94,14 +98,18 @@ struct IsolatedLocalhostRemote {
     remote_config: RemoteConfig,
 }
 
+#[cfg(unix)]
 impl IsolatedLocalhostRemote {
     fn new(session: String) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
         let root = common::private_temp_dir();
         let runtime = root.join("run");
         let config_dir = root.join("config");
         let home = root.join("home");
         for dir in [&runtime, &config_dir, &home] {
-            std::fs::create_dir_all(dir).expect("create isolated localhost remote dir");
+            rozi::platform::fs_security::ensure_private_dir(dir)
+                .expect("create isolated localhost remote dir");
         }
         let config_path = config_dir.join("config.toml");
         std::fs::write(
@@ -113,43 +121,37 @@ impl IsolatedLocalhostRemote {
         )
         .expect("write isolated localhost remote config");
 
-        #[cfg(unix)]
-        let binary_path = {
-            use std::os::unix::fs::PermissionsExt;
-            let quote = |path: &std::path::Path| {
-                let text = path.to_str().expect("isolated remote path is utf-8");
-                format!("'{}'", text.replace('\'', "'\\''"))
-            };
-            let wrapper = root.join("rozi-wrap");
-            let mut script = String::from("#!/bin/sh\n");
-            for (key, value) in [
-                ("HOME", home.as_path()),
-                ("XDG_CONFIG_HOME", config_dir.as_path()),
-                ("XDG_STATE_HOME", root.join("state").as_path()),
-                ("XDG_DATA_HOME", root.join("data").as_path()),
-                ("XDG_CACHE_HOME", root.join("cache").as_path()),
-                ("XDG_RUNTIME_DIR", runtime.as_path()),
-                ("ROZI_CONFIG", config_path.as_path()),
-            ] {
-                script.push_str(&format!("export {key}={}\n", quote(value)));
-            }
-            script.push_str(
-                "export HISTFILE=''\n\
-                 unset ZDOTDIR ROZI_ORIG_ZDOTDIR ENV BASH_ENV XDG_DATA_DIRS \
-                 ROZI_PANE ROZI_SESSION ROZI_SESSION_INSTANCE ROZI_SOCKET ROZI_BIN \
-                 ROZI_EXTENSION ROZI_EXTENSION_ID ROZI_EXTENSION_GENERATION ROZI_AGENT\n",
-            );
-            script.push_str(&format!(
-                "exec {} \"$@\"\n",
-                quote(std::path::Path::new(env!("CARGO_BIN_EXE_rozi")))
-            ));
-            std::fs::write(&wrapper, script).expect("write isolated localhost wrapper");
-            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
-                .expect("chmod isolated localhost wrapper");
-            wrapper.to_string_lossy().into_owned()
+        let quote = |path: &std::path::Path| {
+            let text = path.to_str().expect("isolated remote path is utf-8");
+            format!("'{}'", text.replace('\'', "'\\''"))
         };
-        #[cfg(not(unix))]
-        let binary_path = env!("CARGO_BIN_EXE_rozi").to_string();
+        let wrapper = root.join("rozi-wrap");
+        let mut script = String::from("#!/bin/sh\n");
+        for (key, value) in [
+            ("HOME", home.as_path()),
+            ("XDG_CONFIG_HOME", config_dir.as_path()),
+            ("XDG_STATE_HOME", root.join("state").as_path()),
+            ("XDG_DATA_HOME", root.join("data").as_path()),
+            ("XDG_CACHE_HOME", root.join("cache").as_path()),
+            ("XDG_RUNTIME_DIR", runtime.as_path()),
+            ("ROZI_CONFIG", config_path.as_path()),
+        ] {
+            script.push_str(&format!("export {key}={}\n", quote(value)));
+        }
+        script.push_str(
+            "export HISTFILE=''\n\
+             unset ROZI_RUNTIME_DIR ZDOTDIR ROZI_ORIG_ZDOTDIR ENV BASH_ENV XDG_DATA_DIRS \
+             ROZI_PANE ROZI_SESSION ROZI_SESSION_INSTANCE ROZI_SOCKET ROZI_BIN \
+             ROZI_EXTENSION ROZI_EXTENSION_ID ROZI_EXTENSION_GENERATION ROZI_AGENT\n",
+        );
+        script.push_str(&format!(
+            "exec {} \"$@\"\n",
+            quote(std::path::Path::new(env!("CARGO_BIN_EXE_rozi")))
+        ));
+        std::fs::write(&wrapper, script).expect("write isolated localhost wrapper");
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod isolated localhost wrapper");
+        let binary_path = wrapper.to_string_lossy().into_owned();
 
         let mut hosts = HashMap::new();
         hosts.insert(
@@ -192,6 +194,7 @@ impl IsolatedLocalhostRemote {
     }
 }
 
+#[cfg(unix)]
 impl Drop for IsolatedLocalhostRemote {
     fn drop(&mut self) {
         self.kill_session();
@@ -199,8 +202,11 @@ impl Drop for IsolatedLocalhostRemote {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn attaches_to_a_real_session_over_ssh_to_localhost() {
+    use rozi::session::protocol::PROTOCOL_VERSION;
+
     if !localhost_ssh_available() {
         eprintln!("skipping: key-based ssh to localhost is not available");
         return;
@@ -290,9 +296,11 @@ fn remote_serve_proxies_a_session_over_pipes() {
     let session = unique_session_name();
     let root = common::private_temp_dir();
     let runtime_base = root.join("run");
+    let contaminated_runtime = root.join("contaminated-runtime");
     let home = root.join("home");
-    std::fs::create_dir_all(&runtime_base).expect("create isolated runtime dir");
-    std::fs::create_dir_all(&home).expect("create isolated home dir");
+    for dir in [&runtime_base, &contaminated_runtime, &home] {
+        rozi::platform::fs_security::ensure_private_dir(dir).expect("create isolated proxy dir");
+    }
     let config_path = root.join("config.toml");
     std::fs::write(
         &config_path,
@@ -304,7 +312,10 @@ fn remote_serve_proxies_a_session_over_pipes() {
     .expect("write isolated proxy config");
 
     let apply_env = |command: &mut Command| {
+        // Deliberately seed `ROZI_RUNTIME_DIR` first so this verifies `isolate_shell_env` clears
+        // it rather than letting an inherited `--runtime-dir` hijack the proxy's endpoint root.
         command
+            .env("ROZI_RUNTIME_DIR", &contaminated_runtime)
             .env("XDG_RUNTIME_DIR", &runtime_base)
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
@@ -418,6 +429,22 @@ fn remote_serve_proxies_a_session_over_pipes() {
         "an already-running session must not report server_started"
     );
 
+    assert_eq!(
+        std::fs::read_dir(&contaminated_runtime)
+            .expect("read contaminated runtime dir")
+            .count(),
+        0,
+        "inherited ROZI_RUNTIME_DIR must never receive a test session endpoint"
+    );
+    #[cfg(unix)]
+    assert!(
+        runtime_base
+            .join("rozi")
+            .join(format!("session-{session}.sock"))
+            .exists(),
+        "proxy session endpoint must live inside the isolated runtime dir"
+    );
+
     client.detach();
     drop(client);
     drop(second);
@@ -437,8 +464,63 @@ fn refuses_to_install_on_the_host_when_the_policy_forbids_it() {
         return;
     }
 
-    // No `binary_path`, `install = "never"`, and a probe-only check so this never starts a live
-    // session server in the developer's real runtime directory when `rozi` is already on PATH.
+    // Run in a dedicated subprocess with `ROZI_REMOTE_BINARY` removed so a developer's ambient
+    // upload override can never bypass `RemoteInstallPolicy::Never` and install onto localhost.
+    let logs = tempfile::tempdir().expect("create child log dir");
+    let stdout_path = logs.path().join("stdout.log");
+    let stderr_path = logs.path().join("stderr.log");
+    let stdout_file = std::fs::File::create(&stdout_path).expect("create stdout log");
+    let stderr_file = std::fs::File::create(&stderr_path).expect("create stderr log");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "refuses_to_install_on_the_host_when_the_policy_forbids_it_child",
+            "--nocapture",
+        ])
+        .env("ROZI_REFUSE_INSTALL_CHILD", "1")
+        .env_remove("ROZI_REMOTE_BINARY")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(stdout_file))
+        .stderr(std::process::Stdio::from(stderr_file))
+        .spawn()
+        .expect("spawn refuse-install child");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll refuse-install child") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "refuse-install child timed out\nstdout:\n{}\nstderr:\n{}",
+                std::fs::read_to_string(&stdout_path).unwrap_or_default(),
+                std::fs::read_to_string(&stderr_path).unwrap_or_default(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        status.success(),
+        "refuse-install child failed ({status}):\nstdout:\n{}\nstderr:\n{}",
+        std::fs::read_to_string(&stdout_path).unwrap_or_default(),
+        std::fs::read_to_string(&stderr_path).unwrap_or_default(),
+    );
+}
+
+#[test]
+fn refuses_to_install_on_the_host_when_the_policy_forbids_it_child() {
+    if std::env::var_os("ROZI_REFUSE_INSTALL_CHILD").is_none() {
+        return;
+    }
+    isolate_unless_real_remote();
+    assert!(
+        std::env::var_os("ROZI_REMOTE_BINARY").is_none(),
+        "ROZI_REMOTE_BINARY must stay unset so ensure_remote_binary cannot upload"
+    );
+
+    // No `binary_path`, `install = "never"`, and `ROZI_REMOTE_BINARY` unset: probes localhost over
+    // real SSH without starting a session server or installing anything onto the host.
     let mut config = RemoteConfig {
         install: RemoteInstallPolicy::Never,
         connection_timeout_secs: 10,

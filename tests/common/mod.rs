@@ -480,6 +480,7 @@ pub(crate) fn isolate_shell_env(command: &mut std::process::Command, home: &std:
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("HISTFILE", "")
+        .env_remove("ROZI_RUNTIME_DIR")
         .env_remove("ZDOTDIR")
         .env_remove("ROZI_ORIG_ZDOTDIR")
         .env_remove("ENV")

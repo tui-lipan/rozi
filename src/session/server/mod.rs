@@ -2707,6 +2707,7 @@ fn pty_config(
         }
         config = config
             .env("HISTFILE", "")
+            .env_remove("ROZI_RUNTIME_DIR")
             .env_remove("ZDOTDIR")
             .env_remove("ROZI_ORIG_ZDOTDIR")
             .env_remove("ENV")

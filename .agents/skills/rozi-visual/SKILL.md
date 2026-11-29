@@ -83,6 +83,16 @@ rozi send-keys --target <ID> m --settle 500ms --timeout 10s --capture text
 rozi capture-pane --target <ID> --render png --output /absolute/scratch/open.png
 ```
 
+For mouse-driven app checks, locate the control in a pane capture and use its zero-based
+column and row:
+
+```sh
+rozi send-mouse --target <ID> click 10 5 --settle 500ms --timeout 10s --capture text
+```
+
+`send-mouse` delivers input to the pane's application. To test rozi's own mouse handling,
+run rozi as the application in a test pane and target that outer pane.
+
 An animation with a continuously updating clock may never settle. Use recognizable text for
 readiness and a recording for motion. A settled screenshot establishes the final screen, not
 whether opening or closing was smooth. Re-read IDs after a session or layout change.

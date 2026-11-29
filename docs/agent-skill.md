@@ -12,7 +12,7 @@ a real terminal:
 - list panes, read the layout, and capture pane output as text or as an image;
 - split panes, run commands in them, send keys, and wait for the output;
 - show you a live preview of an app in a pane beside your work;
-- test a terminal app by pressing keys and checking what the screen shows;
+- test a terminal app with keyboard and mouse input and check what the screen shows;
 - record a pane or the whole UI and export the recording;
 - start coding agents in other panes, prompt them, wait for them, and read their answers through
   `rozi agents`, or ask them a question and answer theirs without waiting;

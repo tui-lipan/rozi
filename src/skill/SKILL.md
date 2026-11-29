@@ -19,7 +19,7 @@ single command, needs keystrokes, or its result is what the screen looks like.
 | Goal | Start with |
 | --- | --- |
 | Keep a dev server, watcher, REPL, or debugger running while you work | [your own session](#work-in-your-own-session), then `send-keys … --wait-for` |
-| Test a terminal app as a user would: press keys, read the screen, check colors and layout | `send-keys`, then `capture-pane --render png` or `--render spans` |
+| Test a terminal app with keyboard or mouse input and inspect the result | `send-keys` or `send-mouse`, then `capture-pane --render png` or `--render spans` |
 | Show the user a live preview beside their work | [`split` in their session](#show-the-user-a-preview) |
 | Screenshot a pane or the whole UI for a report or pull request | `capture-pane --render png`, `capture-ui --render png` |
 | Record a flow and export it as frames, video input, or an asciinema cast | [`record`](#record-a-pane-or-the-ui) |

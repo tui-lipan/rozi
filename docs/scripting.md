@@ -45,6 +45,8 @@ pane=$("$ROZI_CMD" list-panes --format json | jq -r '.data[0].id')
 
 `send-text` types literal text. `send-keys` sends named keys such as `Enter`, `C-c`, and `F2`, and
 can mix them with text: `send-keys --target "$pane" 'cargo test' Enter`.
+For mouse-driven tests, use [`send-mouse`](control.md#sending-keys-and-capturing-output) to send
+clicks, scrolling, pointer moves, or drags to the pane's application.
 
 ## Open a pane that runs a program
 

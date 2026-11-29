@@ -98,6 +98,7 @@ pub(crate) fn acknowledge_pane_input_in_namespace(
     for key in active_rows {
         if let Some(ui) = pane.terminal.published_row_ui.get_mut(&key) {
             row_cleared |= std::mem::replace(&mut ui.finished_unseen, false);
+            row_cleared |= std::mem::replace(&mut ui.error_unseen, false);
         }
     }
 

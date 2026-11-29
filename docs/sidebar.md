@@ -125,6 +125,7 @@ runs by state, such as `▲1 ⠋2 ✓1`, leaving idle ones out.
 
 A run that its program keeps in the background, such as a background session of Claude Code, has an
 italic title and `⧉` on its second line. Focusing its pane does not show it; selecting the row does.
+When it finishes, fails, or waits on you, it marks its row and workspace tab, not its pane's border.
 
 Each row shows `Blocked`, `Working`, `Done`, `Error`, or `Idle` in its configured status colour.
 Blocked rows use `▲` in the warning colour and failed ones `×` in the error colour. A finished run

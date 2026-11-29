@@ -328,12 +328,23 @@ impl Pane {
         if failures.is_empty() {
             self.terminal.error_unseen = false;
         }
+        // A row that no longer fails has nothing left to look at.
+        for (key, ui) in &mut self.terminal.published_row_ui {
+            if !failures
+                .iter()
+                .any(|failure| failure.slot.as_ref() == Some(key))
+            {
+                ui.error_unseen = false;
+            }
+        }
         let rows = &self.terminal.published_rows;
+        // Only an agent's conversations can be behind the one on screen; an activity row has no
+        // screen of its own, so its failure is the pane's.
         let shown = |failure: &Failure| {
-            failure
-                .slot
-                .as_ref()
-                .is_none_or(|key| rows.iter().any(|row| row.has_key(key) && row.active))
+            failure.slot.as_ref().is_none_or(|key| {
+                rows.iter()
+                    .any(|row| row.has_key(key) && (row.active || !row.is_agent()))
+            })
         };
         failures.sort_by_key(|failure| !shown(failure));
         let mut new: Vec<Failure> = Vec::new();
@@ -346,8 +357,22 @@ impl Pane {
                 new.push(failure);
             }
         }
-        if !new.is_empty() {
+        // The pane's alert is for what it shows. A failure behind it is its row's, so focusing the
+        // pane, which cannot show that row, is not asked to clear it.
+        let background: Vec<_> = new
+            .iter()
+            .filter(|failure| !shown(failure))
+            .filter_map(|failure| failure.slot.clone())
+            .collect();
+        if new.len() > background.len() {
             self.terminal.error_unseen = true;
+        }
+        for key in background {
+            self.terminal
+                .published_row_ui
+                .entry(key)
+                .or_default()
+                .error_unseen = true;
         }
         new
     }
@@ -396,12 +421,34 @@ impl Pane {
             .flatten()
     }
 
-    /// Whether this pane has an error nobody has looked at: a failure it latched, or a program's
+    /// Whether this pane shows an error nobody has looked at: a failure it latched, or a program's
     /// own error status. Both clear once the user uses the pane, even while the failure lasts.
-    /// Drives the pane's error alert and its workspace's marker.
+    /// Drives the pane's error alert.
     pub fn error_unseen(&self) -> bool {
         self.terminal.error_unseen
             || self.unseen_program_status() == Some(tui_lipan::ProgramStatusState::Error)
+    }
+
+    /// [`Self::error_unseen`], or a run behind the pane that failed unseen. Drives its workspace's
+    /// marker, which says where to go, not what is on screen there.
+    pub fn any_error_unseen(&self) -> bool {
+        self.error_unseen()
+            || self
+                .terminal
+                .published_row_ui
+                .values()
+                .any(|ui| ui.error_unseen)
+    }
+
+    /// [`Self::finished_unseen`], or a run behind the pane that finished unseen. Drives its
+    /// workspace's marker.
+    pub fn any_finished_unseen(&self, attention: &crate::state::AgentAttention) -> bool {
+        self.finished_unseen(attention)
+            || self
+                .terminal
+                .published_rows
+                .iter()
+                .any(|row| self.row_finished_unseen(&row.key(), attention))
     }
 
     /// Whether one published row finished something nobody has looked at: by `attention` for an
@@ -661,9 +708,18 @@ impl Pane {
 
     /// Whether this pane is blocked and still worth acting on. See [`Self::agent_blocked`].
     pub fn awaits_input(&self) -> bool {
-        !self.closing
-            && !matches!(self.terminal.status, ManagedTerminalStatus::Exited(_))
-            && self.agent_blocked()
+        self.live() && self.agent_blocked()
+    }
+
+    /// Whether what this pane shows waits on the user: [`Self::awaits_input`] without the
+    /// conversations a program keeps behind the one on screen. Drives the pane's blocked alert,
+    /// since focusing the pane cannot answer a conversation it does not show.
+    pub fn awaits_input_on_screen(&self) -> bool {
+        self.live() && !self.blockers(true).is_empty()
+    }
+
+    fn live(&self) -> bool {
+        !self.closing && !matches!(self.terminal.status, ManagedTerminalStatus::Exited(_))
     }
 
     /// Whether anything in this pane waits on the user: its own status, or any agent it runs. The
@@ -705,11 +761,11 @@ impl Pane {
         }
     }
 
-    /// Whether the user has acted on everything this pane is blocked on. Its alert then holds
+    /// Whether the user has acted on everything this pane shows blocked. Its alert then holds
     /// still: it still says the pane waits, but it is no longer news. A program's own blocked
     /// report nobody has looked at is news of its own.
     pub fn blocked_seen(&self) -> bool {
-        let blockers = self.blockers(false);
+        let blockers = self.blockers(true);
         !blockers.is_empty()
             && self.unseen_program_status() != Some(tui_lipan::ProgramStatusState::Blocked)
             && blockers
@@ -980,5 +1036,9 @@ mod tests {
 
         assert!(!pane.terminal.is_blocked(), "the hooks' row is done");
         assert!(pane.awaits_input());
+        assert!(
+            !pane.awaits_input_on_screen(),
+            "the blocked conversation is not the one the pane shows"
+        );
     }
 }

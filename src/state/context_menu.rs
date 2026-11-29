@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{AgentLocation, SessionIdentity, WorkspaceId};
 use crate::config::{SidebarPosition, SidebarTabId};
 use crate::pane::id::PaneId;
@@ -39,4 +41,21 @@ pub enum ContextMenuTarget {
     },
     SidebarTab(SidebarTabId),
     SidebarPanel(SidebarPosition, usize),
+    SidebarFile(SidebarFileMenu),
+    SidebarWorktree {
+        path: String,
+        target: Option<crate::session::remote::RemoteTarget>,
+        root: String,
+        epoch: super::AttachmentId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarFileMenu {
+    pub tab: SidebarTabId,
+    pub root: String,
+    pub path: Arc<str>,
+    pub directory: bool,
+    pub epoch: super::AttachmentId,
+    pub config_epoch: u64,
 }

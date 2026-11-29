@@ -43,6 +43,7 @@ pub enum ContextMenuMsg {
         anchor: (u16, u16),
     },
     SidebarRow(crate::state::RowTarget, (u16, u16)),
+    SidebarFile(crate::state::SidebarFileMenu, (u16, u16)),
     SidebarTab(crate::config::SidebarTabId, (u16, u16)),
     SidebarPanel(crate::config::SidebarPosition, usize, (u16, u16)),
     EmptyWorkspace(crate::state::WorkspaceId, (u16, u16)),
@@ -61,6 +62,9 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
             open(ctx, agent_target(&ctx.state, location, false), anchor)
         }
         ContextMenuMsg::SidebarRow(row, anchor) => open_sidebar_row(ctx, row, anchor),
+        ContextMenuMsg::SidebarFile(file, anchor) => {
+            open(ctx, ContextMenuTarget::SidebarFile(file), anchor)
+        }
         ContextMenuMsg::SidebarTab(id, anchor) => {
             open(ctx, ContextMenuTarget::SidebarTab(id), anchor)
         }
@@ -183,6 +187,17 @@ fn open_sidebar_row(
         RowTarget::Pane(id) => return open_pane(ctx, id, anchor, true),
         RowTarget::Agent(location) => agent_target(&ctx.state, location, true),
         RowTarget::Session(entry) => session_target(&entry, true),
+        RowTarget::Worktree(path) => {
+            let Some((target, root)) = ctx.state.sidebar.worktrees.source.clone() else {
+                return Update::none();
+            };
+            ContextMenuTarget::SidebarWorktree {
+                path,
+                target,
+                root,
+                epoch: ctx.state.runtime_epoch,
+            }
+        }
         _ => return Update::none(),
     };
     open(ctx, target, anchor)
@@ -292,6 +307,25 @@ pub(crate) fn target_live(state: &State, target: &ContextMenuTarget) -> bool {
         }
         ContextMenuTarget::SidebarTab(id) => sidebar_tab_position(state, id)
             .is_some_and(|(panel, _)| state.sidebar_panel_visible(panel)),
+        ContextMenuTarget::SidebarFile(file) => sidebar::file_live(state, file),
+        ContextMenuTarget::SidebarWorktree {
+            path,
+            target,
+            root,
+            epoch,
+        } => {
+            state.runtime_epoch == *epoch
+                && sidebar_tab_visible(state, "worktrees")
+                && crate::ops::worktrees::repository_scope_ref(state)
+                    .is_ok_and(|(cwd, host)| cwd == root && host == target.as_ref())
+                && state
+                    .sidebar
+                    .worktrees
+                    .source
+                    .as_ref()
+                    .is_some_and(|(host, cwd)| cwd == root && host == target)
+                && sidebar::worktree_row(state, path).is_some()
+        }
         ContextMenuTarget::SidebarPanel(side, home) => {
             state
                 .sidebar
@@ -418,6 +452,10 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
             location, sidebar, ..
         } => agent_entry(ctx, location, sidebar, entry),
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_entry(ctx, id, entry),
+        ContextMenuTarget::SidebarFile(file) => sidebar::file_entry(ctx, file, entry),
+        ContextMenuTarget::SidebarWorktree { path, .. } => {
+            sidebar::worktree_entry(ctx, path, entry)
+        }
         ContextMenuTarget::SidebarPanel(side, home) => sidebar::panel_entry(ctx, side, home, entry),
     };
     update.merge(Update::full())

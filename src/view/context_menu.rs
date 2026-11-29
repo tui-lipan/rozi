@@ -35,6 +35,8 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
         ContextMenuTarget::Agent { location, .. } => agent_menu(ctx, location),
         ContextMenuTarget::EmptyWorkspace(_) => empty_workspace_menu(ctx),
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_menu(&ctx.state, id),
+        ContextMenuTarget::SidebarFile(file) => sidebar::file_menu(&ctx.state, file),
+        ContextMenuTarget::SidebarWorktree { path, .. } => sidebar::worktree_menu(&ctx.state, path),
         ContextMenuTarget::SidebarPanel(_, _) => sidebar::panel_menu(&ctx.state),
     };
     let theme = &ctx.state.theme;

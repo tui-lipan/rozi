@@ -2,7 +2,45 @@ use tui_lipan::prelude::*;
 
 use crate::config::{SidebarPosition, SidebarTabId};
 use crate::ops::context_menu::{sidebar::*, sidebar_tab_position};
-use crate::state::State;
+use crate::state::{SidebarFileMenu, State};
+
+pub(super) fn file_menu(state: &State, file: &SidebarFileMenu) -> Vec<ContextMenuEntry> {
+    let mut entries = vec![
+        ContextMenuEntry::action(COPY_PATH, "Copy path"),
+        ContextMenuEntry::action(INSERT_PATH, "Insert path into pane")
+            .disabled(state.focused_pane().is_none()),
+    ];
+    if can_toggle_directory(file) {
+        let label = if directory_expanded(state, file) {
+            "Collapse"
+        } else {
+            "Expand"
+        };
+        entries.push(ContextMenuEntry::action(TOGGLE_DIRECTORY, label));
+    }
+    if can_view_diff(file) {
+        entries.insert(
+            0,
+            ContextMenuEntry::action(VIEW_DIFF, "View diff")
+                .disabled(state.current().session_client.is_none()),
+        );
+    }
+    entries
+}
+
+pub(super) fn worktree_menu(state: &State, path: &str) -> Vec<ContextMenuEntry> {
+    let Some(tree) = worktree_row(state, path) else {
+        return Vec::new();
+    };
+    let unavailable = tree.bare || tree.prunable;
+    vec![
+        ContextMenuEntry::action(OPEN_SESSION, "Open session").disabled(unavailable),
+        ContextMenuEntry::action(OPEN_PANE, "Open in new pane")
+            .disabled(unavailable || !crate::ops::worktrees::can_spawn_pane(state)),
+        ContextMenuEntry::separator(),
+        ContextMenuEntry::action(COPY_PATH, "Copy checkout path"),
+    ]
+}
 
 pub(super) fn tab_menu(state: &State, id: &SidebarTabId) -> Vec<ContextMenuEntry> {
     let Some((panel, index)) = sidebar_tab_position(state, id) else {

@@ -514,6 +514,16 @@ pub(crate) fn open_from_sidebar(
     path: String,
     alternate: bool,
 ) -> Update {
+    let open = ctx.state.config.worktrees.sidebar_open;
+    let open = if alternate { open.other() } else { open };
+    open_from_sidebar_as(ctx, path, open)
+}
+
+pub(crate) fn open_from_sidebar_as(
+    ctx: &mut Context<AppRoot>,
+    path: String,
+    open: crate::config::WorktreeOpen,
+) -> Update {
     let listing = &ctx.state.sidebar.worktrees;
     let Some((target, _)) = listing.source.clone() else {
         return Update::none();
@@ -530,10 +540,6 @@ pub(crate) fn open_from_sidebar(
     else {
         return Update::none();
     };
-    let mut open = ctx.state.config.worktrees.sidebar_open;
-    if alternate {
-        open = open.other();
-    }
     if open == crate::config::WorktreeOpen::Pane {
         return open_pane_from_sidebar(ctx, tree, target);
     }

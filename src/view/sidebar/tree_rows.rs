@@ -244,6 +244,7 @@ pub(super) fn tab(
             tab,
             crate::config::SidebarTab::Panes
                 | crate::config::SidebarTab::Sessions
+                | crate::config::SidebarTab::Worktrees
                 | crate::config::SidebarTab::Agents { .. }
         ))
     .then(|| {

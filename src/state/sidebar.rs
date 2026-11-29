@@ -507,6 +507,17 @@ pub struct SidebarState {
 }
 
 impl SidebarState {
+    pub(crate) fn tree_root(&self, root: crate::config::SidebarTreeRoot) -> Option<&str> {
+        match root {
+            crate::config::SidebarTreeRoot::Cwd => self.tree_cwd.as_deref(),
+            crate::config::SidebarTreeRoot::Repo => {
+                self.tree_repo.as_deref().or(self.tree_cwd.as_deref())
+            }
+        }
+    }
+}
+
+impl SidebarState {
     pub fn new(config: &SidebarConfig) -> Self {
         let panels = resolved_panels(config);
         let mut state = Self {

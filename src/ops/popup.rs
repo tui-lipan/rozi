@@ -37,12 +37,31 @@ pub(crate) fn open(
     keep_open: bool,
     env: Vec<(String, String)>,
 ) -> std::result::Result<Update, String> {
-    if ctx.state.popup_is_present() {
-        return Err("a popup is already open".to_string());
-    }
     if command.trim().is_empty() {
         return Err("popup command must not be empty".to_string());
     }
+    let identity = PaneIdentity {
+        launch: Some(crate::pane::launch::PaneLaunch::shell(command)),
+        cwd,
+        keep_open,
+        env,
+        custom_title: title,
+        ..PaneIdentity::default()
+    };
+    open_with_identity(ctx, identity, width, height)
+}
+
+pub(crate) fn open_with_identity(
+    ctx: &mut Context<AppRoot>,
+    mut identity: PaneIdentity,
+    width: Option<f32>,
+    height: Option<f32>,
+) -> std::result::Result<Update, String> {
+    if ctx.state.popup_is_present() {
+        return Err("a popup is already open".to_string());
+    }
+    // A popup runs where the user is looking unless the caller named a directory.
+    identity.cwd = identity.cwd.or_else(|| focused_spawn_cwd(&ctx.state));
     let rect = popup_rect(
         ctx.state
             .canvas_bounds_from_terminal_viewport(ctx.viewport()),
@@ -56,16 +75,7 @@ pub(crate) fn open(
     ctx.state.next_local_pty_generation = generation.saturating_add(1);
     let mut pane = Pane::new_local(POPUP_PANE_ID, ctx.state.config.scrollback, rect);
     pane.pty_generation = generation;
-    pane.identity = PaneIdentity {
-        launch: Some(crate::pane::launch::PaneLaunch::shell(command)),
-        // A popup runs where the user is looking, not where the server happens to live; an explicit
-        // cwd from the control socket still wins.
-        cwd: cwd.or_else(|| focused_spawn_cwd(&ctx.state)),
-        keep_open,
-        env,
-        custom_title: title,
-        ..PaneIdentity::default()
-    };
+    pane.identity = identity;
     pane.terminal.bind_server_backend(POPUP_PANE_ID, generation);
     let palette = TerminalColorPalette::from_theme(
         &ctx.state.theme,

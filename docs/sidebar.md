@@ -41,7 +41,7 @@ were open when you left; `b` brings them back either way.
 </CaptureGallery>
 
 Clicking a row runs its action and leaves keyboard focus in the pane. Right-click a Panes, Sessions,
-or Agents row for actions on that row.
+Agents, Files, Git, or Worktrees row for actions on that row.
 
 ## Navigate a focused sidebar
 
@@ -279,6 +279,8 @@ is, and does not expand or collapse directories.
 
 A symlink shows its target, as in `guide-link.md → AGENTS.md`. A linked directory does not expand.
 
+Right-click a row to copy or insert its path, or to expand or collapse a directory.
+
 Hidden entries, whose names start with a dot, appear dimmed in Files and Git. Turn off the tab's
 **Hidden files** setting to leave them out. Entries that Git ignores, such as a `target/` build
 directory and everything in it, are dimmed too.
@@ -298,6 +300,8 @@ have already expanded.
 Git shows changed files for the repository that contains the focused pane's working directory, with
 status markers and line-change counts when available. It always shows the whole repository, even
 when the pane is in a subdirectory.
+
+Right-click a changed file to view its diff in a popup. Git rows also let you copy or insert a path.
 
 When all of a directory's changes are inside one subdirectory, the two share a row, as in
 `src/view/sidebar`. Turn off the tab's **Compact directories** setting to always give each
@@ -344,6 +348,8 @@ sidebar, the right edge changes to what activating it does: `open`, `switch`, `c
 
 Activating a checkout opens its session. If several sessions use it, you choose one. If none do,
 rozi creates a session whose first shell starts in the checkout.
+
+Right-click a checkout to open its session, open a new pane there, or copy its path.
 
 Ctrl+click, or `Ctrl+Enter` on the selected row, opens a shell in the checkout as a new pane of the
 current session instead; it needs a client that may change the layout. Set

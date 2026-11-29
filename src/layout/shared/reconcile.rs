@@ -1956,6 +1956,34 @@ mod reconciler_tests {
     }
 
     #[test]
+    fn follower_fullscreen_pane_is_centered_at_the_controller_size() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            let viewport = Rect {
+                w: 140,
+                h: 45,
+                ..VIEWPORT
+            };
+            backend.set_viewport(viewport);
+            let (client, _rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            let mut layout = layout_with_panes(&[(1, 1), (2, 1)]);
+            // The controller hides its workbar while this follower shows one.
+            layout.pane_geometry.workbar_rows = Some(0);
+            layout.workspaces[0].panes[1].fullscreen = true;
+            commit(&mut backend, 1, layout);
+            backend.render();
+            backend.advance(std::time::Duration::from_secs(1));
+            let rects = crate::view::settled_active_pane_rects(backend.state(), viewport);
+            let fullscreen = rects.iter().find(|(id, _)| *id == 2).unwrap().1;
+            assert_eq!(
+                (fullscreen.x, fullscreen.y, fullscreen.w, fullscreen.h),
+                (20.0, 9.0, 100.0, 28.0)
+            );
+        });
+    }
+
+    #[test]
     fn follower_additions_use_open_lifecycle_after_the_initial_seed() {
         in_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());

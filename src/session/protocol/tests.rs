@@ -97,7 +97,8 @@ fn golden_layout_commit_json_shape() {
                     "border_mode": "separate",
                     "keep_special_borders": true,
                     "padding": [0, 0, 0, 0],
-                    "top_gap": 1
+                    "top_gap": 1,
+                    "workbar_rows": 1
                 },
                 "canvas_cols": 120,
                 "canvas_rows": 40,

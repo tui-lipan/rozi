@@ -9,7 +9,7 @@
 mod catalog;
 mod definition;
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 mod process;
 mod spec;
 
@@ -50,6 +50,38 @@ pub fn agent_program_status<'a>(
                 .app_for(record)
                 .is_some_and(|app| program_status_names_agent(app, agent_id))
     }))
+}
+
+/// Claude can keep reporting `working` over OSC 7501 while a background shell outlives
+/// its turn. Require the live prompt, its shell counter, and the just-finished summary
+/// together: a shell counter also appears during active turns, and old summaries remain
+/// in the transcript.
+pub(crate) fn claude_finished_with_background_shell(
+    snapshot: &tui_lipan::TerminalRenderSnapshot,
+    title: &str,
+) -> bool {
+    static FINISHED: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(concat!(
+            r"(?m)^✻ [^\n]+ · (?:done \d{1,2}:\d{2}(?: [AP]M)? · )?[1-9]\d* shells? still running[ \t]*\n",
+            r"(?:[ \t]*\n)*(?:※ recap:[^\n]*\n(?:[ \t]*\n)*)?",
+            r"─{8,}[^\n]*\n❯[ \t\u{a0}]*\n─{8,}[ \t]*\n",
+            r"[ \t]*[⏸⏵›»]+[^\n]* · [1-9]\d* shells?\b[^\n]*\s*\z",
+        ))
+        .expect("valid Claude background shell prompt pattern")
+    });
+    let active_title = title
+        .chars()
+        .next()
+        .is_some_and(|ch| matches!(ch, '◐'..='◓' | '\u{2800}'..='\u{28ff}'));
+    let screen = logical_screen_text(snapshot);
+    !active_title
+        && !screen
+            .lines()
+            .rfind(|line| !line.trim().is_empty())
+            .is_some_and(|footer| {
+                footer.contains("esc to interrupt") || footer.contains("esc to cancel")
+            })
+        && FINISHED.is_match(&screen)
 }
 
 /// What one detection sweep saw.

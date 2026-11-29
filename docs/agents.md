@@ -13,7 +13,8 @@ a build that sets `rozi status`, and lists the session's agents too when its **A
 on; see [Activities and agents](control-protocol.md#activities-and-agents).
 
 An agent that reports its own state over [OSC 7501](terminal.md#program-status), as Claude Code
-does, is shown in that state rather than in the one rozi reads on its screen.
+does, is usually shown in that state. When Claude finishes a turn and returns to its prompt,
+a background shell such as a dev server can keep running while the agent is shown as done.
 
 rozi ships definitions for common agent CLIs in
 [`src/agent_detection/builtin.toml`](../src/agent_detection/builtin.toml). Add an `[[agents]]` entry

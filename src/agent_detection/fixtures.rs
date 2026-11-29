@@ -46,6 +46,19 @@ fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents")
 }
 
+/// A captured screen used by a session-level regression test.
+#[cfg(unix)]
+pub(crate) fn captured_screen(agent: &str, name: &str) -> String {
+    let text = std::fs::read_to_string(corpus().join(format!("{agent}.toml"))).unwrap();
+    let fixture: Fixture = toml::from_str(&text).unwrap();
+    fixture
+        .cases
+        .into_iter()
+        .find(|case| case.name == name)
+        .unwrap_or_else(|| panic!("missing {agent} fixture {name}"))
+        .screen
+}
+
 /// Every fixture file in the corpus, as `(agent id, parsed fixture)`.
 fn fixtures() -> Vec<(String, Fixture)> {
     let mut found = Vec::new();

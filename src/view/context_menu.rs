@@ -120,16 +120,17 @@ fn pane_menu(
     has_selection: bool,
 ) -> Vec<ContextMenuEntry> {
     use pane_entries::*;
-    let mut entries = Vec::new();
-    if sidebar {
-        entries.push(ContextMenuEntry::action(GO, "Go to pane"));
+    if sidebar && ctx.state.scratch_visible {
+        return vec![ContextMenuEntry::action(GO, "Go to pane")];
     }
     let Some(pane) = crate::ops::context_menu::visible_pane(&ctx.state, id) else {
-        return entries;
+        return if sidebar {
+            off_workspace_pane_menu(ctx, id)
+        } else {
+            Vec::new()
+        };
     };
-    if sidebar {
-        entries.push(ContextMenuEntry::separator());
-    }
+    let mut entries = Vec::new();
     let action = |entry_id: &'static str, label: &'static str, action: Action| {
         with_shortcut(ctx, ContextMenuEntry::action(entry_id, label), action)
     };
@@ -168,42 +169,60 @@ fn pane_menu(
         Action::ToggleFloat,
     ));
     if !scratch {
-        entries.push(ContextMenuEntry::submenu(
-            MOVE_TO,
-            "Move to workspace",
-            move_to_entries(ctx),
-        ));
+        entries.push(move_to_menu(ctx, ctx.state.current().active_workspace));
     }
     entries.push(ContextMenuEntry::separator());
-    entries.push(
-        ContextMenuEntry::action(OPEN_DIRECTORY, "Open directory")
-            .disabled(crate::ops::context_menu::pane_directory(&ctx.state, id).is_none()),
-    );
-    entries.push(ContextMenuEntry::action(COPY_ID, "Copy pane ID"));
+    entries.extend(pane_details(ctx, id));
     entries.push(ContextMenuEntry::separator());
     entries.push(action(CLOSE, "Close", Action::Close).destructive(true));
     entries
 }
 
-fn move_to_entries(ctx: &Context<AppRoot>) -> Vec<ContextMenuEntry> {
+fn off_workspace_pane_menu(ctx: &Context<AppRoot>, id: PaneId) -> Vec<ContextMenuEntry> {
+    use pane_entries::*;
+    let Some(source) = crate::ops::context_menu::sidebar_pane_workspace(&ctx.state, id) else {
+        return Vec::new();
+    };
+    let mut entries = vec![
+        ContextMenuEntry::action(GO, "Go to pane"),
+        ContextMenuEntry::separator(),
+        ContextMenuEntry::action(RENAME, "Rename"),
+        move_to_menu(ctx, source),
+        ContextMenuEntry::separator(),
+    ];
+    entries.extend(pane_details(ctx, id));
+    entries
+}
+
+fn pane_details(ctx: &Context<AppRoot>, id: PaneId) -> [ContextMenuEntry; 2] {
+    [
+        ContextMenuEntry::action(pane_entries::OPEN_DIRECTORY, "Open directory")
+            .disabled(crate::ops::context_menu::pane_directory(&ctx.state, id).is_none()),
+        ContextMenuEntry::action(pane_entries::COPY_ID, "Copy pane ID"),
+    ]
+}
+
+fn move_to_menu(ctx: &Context<AppRoot>, source: usize) -> ContextMenuEntry {
     let attachment = ctx.state.current();
-    attachment
+    let entries = attachment
         .workspaces
         .iter()
         .enumerate()
-        .filter(|(slot, _)| *slot != attachment.active_workspace)
+        .filter(|(slot, _)| *slot != source)
         .map(|(slot, workspace)| {
             let label = match workspace.name.as_deref().filter(|name| !name.is_empty()) {
                 Some(name) => format!("{}:{name}", slot + 1),
                 None => (slot + 1).to_string(),
             };
-            with_shortcut(
-                ctx,
-                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label),
-                Action::MoveToWorkspace(slot),
-            )
-        })
-        .collect()
+            let entry =
+                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label);
+            if source == attachment.active_workspace {
+                with_shortcut(ctx, entry, Action::MoveToWorkspace(slot))
+            } else {
+                entry
+            }
+        });
+    ContextMenuEntry::submenu(pane_entries::MOVE_TO, "Move to workspace", entries)
 }
 
 fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> {

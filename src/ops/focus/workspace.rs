@@ -228,6 +228,21 @@ pub(crate) fn move_pane_to_workspace(state: &mut State, focused: PaneId, target_
     emit_workspace_switched(state, target_index);
 }
 
+/// Move a sidebar pane without following it, and repair the focus remembered by its old workspace.
+pub(crate) fn move_off_workspace_pane(state: &mut State, id: PaneId, source: usize, target: usize) {
+    if !transfer_pane(state, id, source, target) {
+        return;
+    }
+    let attachment = state.current_mut();
+    let left = &mut attachment.workspaces[source];
+    if left.focused_pane == Some(id) {
+        left.focused_pane = super::first_visible_pane(left);
+    }
+    crate::layout::shared::edit_live_workspace(&mut attachment.workspaces[target], |layout| {
+        layout.set_pinned(id, false)
+    });
+}
+
 /// Move pane `id` from workspace `source` to the end of workspace `target`, leaving focus and the
 /// active workspace alone. A tiled pane joins the end of the target's tiling order - appended to
 /// the target's settled tree, as a session server appends it to the shared document - and a

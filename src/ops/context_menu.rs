@@ -243,6 +243,15 @@ fn menu_pane(state: &State, id: PaneId, sidebar: bool) -> Option<&crate::state::
     }
 }
 
+pub(crate) fn sidebar_pane_workspace(state: &State, id: PaneId) -> Option<usize> {
+    state.current().workspaces.iter().position(|workspace| {
+        workspace
+            .panes
+            .iter()
+            .any(|pane| pane.id == id && !pane.closing)
+    })
+}
+
 fn sidebar_tab_visible(state: &State, id: &str) -> bool {
     state
         .visible_sidebar_tabs()
@@ -379,11 +388,17 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
     }
     let update = match menu.target {
         ContextMenuTarget::Pane { id, sidebar, .. } => {
-            if sidebar && entry == pane_entries::GO {
+            let visible =
+                (!sidebar || !ctx.state.scratch_visible) && visible_pane(&ctx.state, id).is_some();
+            if visible {
+                pane_entry(ctx, id, entry, menu.pane_selection.as_deref(), None)
+            } else if sidebar && entry == pane_entries::GO {
                 return crate::update::sidebar::focus_pane(ctx, id).merge(Update::full());
-            }
-            if visible_pane(&ctx.state, id).is_some() {
-                pane_entry(ctx, id, entry, menu.pane_selection.as_deref())
+            } else if sidebar
+                && !ctx.state.scratch_visible
+                && let Some(source) = sidebar_pane_workspace(&ctx.state, id)
+            {
+                pane_entry(ctx, id, entry, None, Some(source))
             } else {
                 Update::full()
             }
@@ -445,6 +460,7 @@ fn pane_entry(
     id: PaneId,
     entry: &str,
     selection: Option<&str>,
+    off_workspace: Option<usize>,
 ) -> Update {
     use pane_entries::*;
     if let Some(slot) = entry
@@ -452,12 +468,25 @@ fn pane_entry(
         .and_then(|slot| slot.parse::<usize>().ok())
     {
         return admitted(ctx, Action::MoveToWorkspace(slot), |ctx| {
-            crate::ops::focus::move_pane_to_workspace(&mut ctx.state, id, slot);
-            crate::ops::focus::request_current_pane_focus(ctx);
+            if let Some(source) = off_workspace {
+                crate::ops::focus::move_off_workspace_pane(&mut ctx.state, id, source, slot);
+            } else {
+                crate::ops::focus::move_pane_to_workspace(&mut ctx.state, id, slot);
+                crate::ops::focus::request_current_pane_focus(ctx);
+            }
             Update::full()
         });
     }
     match entry {
+        RENAME => admitted(ctx, Action::RenamePane, |ctx| {
+            crate::ops::identity::open_rename_pane_for(ctx, id)
+        }),
+        OPEN_DIRECTORY => match pane_directory(&ctx.state, id) {
+            Some(directory) => crate::ops::links::open_path(ctx, id, &directory),
+            None => Update::full(),
+        },
+        COPY_ID => copy_text(ctx, Some(&id.to_string())),
+        _ if off_workspace.is_some() => Update::full(),
         COPY => copy_text(ctx, selection),
         PASTE => crate::actions::paste_into_pane(ctx, id),
         SEARCH => admitted(ctx, Action::OpenSearch, |ctx| {
@@ -466,9 +495,6 @@ fn pane_entry(
         SPLIT_RIGHT => split(ctx, id, Some(SplitAxis::Horizontal)),
         SPLIT_DOWN => split(ctx, id, Some(SplitAxis::Vertical)),
         NEW_PANE => split(ctx, id, None),
-        RENAME => admitted(ctx, Action::RenamePane, |ctx| {
-            crate::ops::identity::open_rename_pane_for(ctx, id)
-        }),
         ZOOM => admitted(ctx, Action::ToggleFullscreen, |ctx| {
             crate::ops::resize_move::toggle_fullscreen_for(ctx, id)
         }),
@@ -476,11 +502,6 @@ fn pane_entry(
             crate::ops::resize_move::toggle_tiling_for(ctx, id);
             Update::full()
         }),
-        OPEN_DIRECTORY => match pane_directory(&ctx.state, id) {
-            Some(directory) => crate::ops::links::open_path(ctx, id, &directory),
-            None => Update::full(),
-        },
-        COPY_ID => copy_text(ctx, Some(&id.to_string())),
         CLOSE => admitted(ctx, Action::Close, |ctx| {
             crate::ops::exit::clear_pending(ctx);
             crate::pane::lifecycle::close_pane(ctx, id)
@@ -865,6 +886,53 @@ mod tests {
                 .expect("stale zoom");
             assert!(backend.state().context_menu.is_none());
             assert!(pane(&backend, 2).fullscreen, "a stale entry does nothing");
+        });
+    }
+
+    #[test]
+    fn sidebar_menu_moves_an_off_workspace_pane_without_following_it() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 30,
+            });
+            let state = backend.state_mut();
+            state.sidebar.shown = [true, false];
+            state.sidebar.panels[0].active_tab = Some(crate::config::SidebarTabId::new("panes"));
+            let focused = state.focused_pane().expect("focused pane");
+            let other = focused + 1;
+            let source = &mut state.current_mut().workspaces[1];
+            source
+                .panes
+                .push(Pane::new(other, 100, FloatRect::default()));
+            append_tiled_window(source, other);
+            source.focused_pane = Some(other);
+
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::SidebarRow(
+                    crate::state::RowTarget::Pane(other),
+                    (12, 7),
+                )))
+                .expect("open the off-workspace pane's menu");
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::Activate(
+                    "move-to:0".into(),
+                )))
+                .expect("move the pane into the active workspace");
+
+            let attachment = backend.state().current();
+            assert_eq!(attachment.active_workspace, 0);
+            assert_eq!(attachment.focused_pane, Some(focused));
+            assert_eq!(attachment.workspaces[1].focused_pane, None);
+            assert!(
+                attachment.workspaces[0]
+                    .panes
+                    .iter()
+                    .any(|pane| pane.id == other)
+            );
         });
     }
 }

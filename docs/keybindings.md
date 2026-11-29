@@ -16,6 +16,9 @@ For example, close a pane with `Ctrl+A`, then `w`, or with `Alt+W`.
 - Press `Ctrl+A` twice to send a literal `Ctrl+A` to the focused pane.
 - `Esc` cancels a pending prefix.
 - A key with no binding ends prefix mode and is not sent to the pane.
+- Holding a command key runs the command once. **Grow split**, **Shrink split**, `send` bindings,
+  and **Move** and **Swap** on a floating pane repeat while held. In terminals without the Kitty
+  keyboard protocol, each repeat counts as a new press.
 
 Set `[input] prefix`, `[input] modifier`, or `[input] modifier_shortcuts` to change this scheme.
 With `modifier_shortcuts = false`, prefix commands keep working and held-modifier chords go to the

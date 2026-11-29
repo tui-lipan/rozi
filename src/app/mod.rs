@@ -1405,6 +1405,28 @@ mod tests {
     }
 
     #[test]
+    fn holding_a_shortcut_runs_its_action_once() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            let alt_enter = KeyEvent {
+                code: KeyCode::Enter,
+                mods: KeyMods::ALT,
+            };
+            let panes = |backend: &TestBackend<AppRoot>| {
+                backend.state().current().workspaces[0].panes.len()
+            };
+            let before = panes(&backend);
+
+            backend.send_key(alt_enter).expect("press");
+            for _ in 0..3 {
+                assert!(backend.send_key_repeat(alt_enter).expect("repeat"));
+            }
+
+            assert_eq!(panes(&backend), before + 1);
+        });
+    }
+
+    #[test]
     fn command_palette_sidebar_query_selects_live_toggle_first() {
         crate::test_support::on_large_stack(|| {
             for initially_visible in [false, true] {

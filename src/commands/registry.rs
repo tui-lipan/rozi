@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tui_lipan::prelude::*;
 
-use crate::config::Config;
+use crate::config::{Config, UserCommandAction};
 use crate::input::Action;
 use crate::state::{BlockedShortcuts, Mode, Pane, State, cap_style_label};
 use crate::{AppRoot, Msg};
@@ -120,6 +120,12 @@ pub(crate) fn sync_if_needed(ctx: &mut Context<AppRoot>) {
     sync(ctx);
 }
 
+/// Holding a shortcut runs an action once, as Hyprland's `bind` does: a held focus key would
+/// otherwise spin through every pane. Growing a split is the exception, like `binde`.
+fn repeats_while_held(action: Action) -> bool {
+    matches!(action, Action::AdjustRatio(_))
+}
+
 pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     let mut entries = Vec::new();
     let state = &ctx.state;
@@ -143,6 +149,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
                 .keybinding_hint_opt(hint)
                 .shortcuts(shortcuts)
                 .enabled(enabled)
+                .repeatable(repeats_while_held(action))
                 .handler(Callback::new(move |_| link.send(Msg::RunAction(action))))
                 .build(),
         );
@@ -211,6 +218,7 @@ fn push_session_actions(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>)
             CommandEntry::builder(format!("{PREFIX}{}", action.id))
                 .label(action.title)
                 .category("Session")
+                .repeatable(false)
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunPaletteAction(action.id.clone()))
                 }))
@@ -294,6 +302,7 @@ fn push_workspace_command(
         CommandEntry::builder(id.to_string())
             .category("Workspaces")
             .shortcuts(KeyBindings::from_bindings(shortcuts))
+            .repeatable(false)
             .handler(Callback::new(move |_| link.send(Msg::RunAction(action))))
             .build(),
     );
@@ -309,6 +318,8 @@ fn push_user_commands(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>, c
                 .category("Custom")
                 .keybinding_hint(command.hint.clone())
                 .shortcuts(KeyBindings::from_bindings(command.bindings.iter().cloned()))
+                // A `send` binding stands in for the keys it types, so it repeats like them.
+                .repeatable(matches!(command.action, UserCommandAction::Send(_)))
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunAction(Action::RunUserCommand(index)))
                 }))
@@ -362,6 +373,7 @@ fn push_named_commands(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>, 
                 .category(command.category.clone())
                 .keybinding_hint_opt(hint)
                 .shortcuts(shortcuts)
+                .repeatable(false)
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunAction(Action::RunNamedCommand(index)))
                 }))

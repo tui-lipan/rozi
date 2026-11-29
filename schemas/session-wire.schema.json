@@ -8881,6 +8881,16 @@
           "maximum": 127,
           "minimum": -128,
           "type": "integer"
+        },
+        "workbar_rows": {
+          "description": "Rows the controller's workbar takes from its content area. A fullscreen pane covers them\ntoo, so a follower needs them to size it. Absent from older controllers.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

@@ -268,6 +268,7 @@ fn strip_unsupported_pane_geometry(
         keep_special_borders: _,
         padding: _,
         top_gap: _,
+        workbar_rows: _,
     } = geometry;
     match titlebar {
         PaneTitlebarMode::Bar

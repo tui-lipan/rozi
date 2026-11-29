@@ -19,6 +19,11 @@ impl SharedPaneGeometry {
             keep_special_borders: pane.keep_special_borders,
             padding: pane.padding,
             top_gap,
+            workbar_rows: Some(if pane.show_workbar {
+                crate::state::WORKBAR_HEIGHT
+            } else {
+                0
+            }),
         }
     }
 

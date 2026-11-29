@@ -1521,6 +1521,14 @@ impl State {
     /// workbar sits above the panes, and 0 when it sits below them (the panes start at the first
     /// row and the workbar is drawn on the last row). Used to translate between root and
     /// canvas-local space.
+    /// The workbar rows of the content area whose terminal sizes the panes use: the controller's
+    /// for a follower, this client's own otherwise.
+    pub fn canonical_workbar_rows(&self) -> u16 {
+        self.follower_pane_geometry()
+            .and_then(|geometry| geometry.workbar_rows)
+            .unwrap_or_else(|| self.top_chrome_height())
+    }
+
     pub fn content_top_offset(&self) -> u16 {
         if self.config.pane.show_workbar && !self.config.pane.workbar_at_bottom {
             WORKBAR_HEIGHT

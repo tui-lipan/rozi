@@ -1027,7 +1027,7 @@ pub(crate) fn workspace_page_boxes(
     WorkspacePageBoxes {
         bounds: super::follower_letterbox_bounds(state, viewport),
         local_bounds: state.canvas_bounds_from_terminal_viewport(viewport),
-        fullscreen_bounds: super::viewport_bounds(state.content_viewport(viewport)),
+        fullscreen_bounds: super::follower_fullscreen_bounds(state, viewport),
     }
 }
 

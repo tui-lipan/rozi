@@ -693,6 +693,25 @@ pub(crate) fn follower_letterbox_bounds(state: &crate::state::State, viewport: R
     }
 }
 
+/// The root-space rect a fullscreen pane of the active workspace fills. A follower centers the
+/// controller's whole content area (canvas plus workbar rows) the same way
+/// [`follower_letterbox_bounds`] centers its canvas, so a pane keeps the controller's terminal size
+/// and stays centered when it goes fullscreen. Everyone else fills their own content area.
+pub(crate) fn follower_fullscreen_bounds(state: &crate::state::State, viewport: Rect) -> FloatRect {
+    let local = viewport_bounds(state.content_viewport(viewport));
+    let Some((cols, rows)) = state.follower_canonical_canvas() else {
+        return local;
+    };
+    let w = f32::from(cols.max(1));
+    let h = f32::from(rows.max(1).saturating_add(state.canonical_workbar_rows()));
+    FloatRect {
+        x: local.x + ((local.w - w) / 2.0).round(),
+        y: local.y + ((local.h - h) / 2.0).round(),
+        w,
+        h,
+    }
+}
+
 pub(crate) fn integrated_scrollbar_config() -> ScrollbarConfig {
     ScrollbarConfig::new()
         .variant(ScrollbarVariant::Integrated)

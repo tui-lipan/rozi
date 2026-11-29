@@ -62,6 +62,10 @@ pub struct SharedPaneGeometry {
     pub keep_special_borders: bool,
     pub padding: (u16, u16, u16, u16),
     pub top_gap: i8,
+    /// Rows the controller's workbar takes from its content area. A fullscreen pane covers them
+    /// too, so a follower needs them to size it. Absent from older controllers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbar_rows: Option<u16>,
 }
 
 impl Default for SharedPaneGeometry {
@@ -74,6 +78,7 @@ impl Default for SharedPaneGeometry {
             keep_special_borders: true,
             padding: (0, 0, 0, 0),
             top_gap: 1,
+            workbar_rows: Some(1),
         }
     }
 }

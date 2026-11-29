@@ -3705,6 +3705,44 @@ mod tests {
                 .is_some_and(|report| report.integration
                     == super::super::runtime::PROGRAM_STATUS_INTEGRATION)
         );
+
+        // Claude's foreground turn can end while both its root and a background shell
+        // still report working. Only the conversation at the prompt has completed.
+        server
+            .panes
+            .get_mut(&7)
+            .unwrap()
+            .screen_mut()
+            .resize(24, 100);
+        let prompt = crate::agent_detection::fixtures::captured_screen(
+            "claude",
+            "idle-with-background-shell",
+        );
+        let shell = "\x1b]7501;state=working:id=dev-server:app=claude-code\x07";
+        let draw = |server: &mut SessionServer, frame: &str| {
+            print(
+                server,
+                format!("\x1b[2J\x1b[H{shell}{}", frame.replace('\n', "\r\n")).as_bytes(),
+            );
+        };
+        draw(&mut server, &prompt);
+        assert_eq!(
+            states(&server),
+            [
+                (Some("shown".into()), protocol::AgentState::Done),
+                (Some("other".into()), Blocked)
+            ]
+        );
+        let interrupt = prompt.replace(" · ↓ to manage", " · esc to interrupt · ↓ to manage");
+        draw(&mut server, &interrupt);
+        assert_eq!(
+            states(&server),
+            [
+                (Some("shown".into()), Working),
+                (Some("other".into()), Blocked)
+            ]
+        );
+
         // A client showing none of its conversations: nothing to attach the report to.
         server.panes.get_mut(&7).unwrap().runtime.rows =
             vec![row("shown", false), row("other", false)];

@@ -745,9 +745,8 @@ impl ProgramFence {
 /// report.
 ///
 /// The agent's own word is the most precise one there is, so it speaks for the pane exactly like
-/// a hook report: it outranks screen detection, and drives the agent row on screen when the pane
-/// publishes rows. A pane with agent rows but none on screen has no conversation to attach it to,
-/// so it reports nothing. Only a hook, which claims the pane explicitly, outranks it.
+/// a hook report: it drives the agent row on screen when the pane publishes rows. A pane with
+/// agent rows but none on screen has no conversation to attach it to, so it reports nothing.
 fn program_report(
     pane: &mut ServerPane,
     pane_ref: protocol::PaneRef,
@@ -774,6 +773,15 @@ fn program_report(
     };
     let state = match record.state {
         tui_lipan::ProgramStatusState::Idle => protocol::AgentState::Idle,
+        tui_lipan::ProgramStatusState::Working
+            if detected.agent.id == "claude"
+                && crate::agent_detection::claude_finished_with_background_shell(
+                    &pane.screen_without_change().render_snapshot(),
+                    pane.effective_title().as_deref().unwrap_or_default(),
+                ) =>
+        {
+            protocol::AgentState::Done
+        }
         tui_lipan::ProgramStatusState::Working => protocol::AgentState::Working,
         tui_lipan::ProgramStatusState::Blocked => protocol::AgentState::Blocked,
         tui_lipan::ProgramStatusState::Done => protocol::AgentState::Done,

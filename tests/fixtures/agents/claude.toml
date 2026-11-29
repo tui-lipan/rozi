@@ -4,7 +4,23 @@
 # `src/agent_detection/mod.rs`, where they can also be run against another agent's rules.
 source = "capture"
 captured_at = "2026-08-20..2026-11-20"
-notes = "Claude Code v2.1.237 first-launch cases; queued-input screen added 2026-09-01; v2.1.294 unnumbered trust dialog added 2026-10-12; v2.1.329 usage-limit pause added 2026-11-20"
+notes = "Claude Code v2.1.237 first-launch cases; queued-input screen added 2026-09-01; v2.1.294 unnumbered trust dialog added 2026-10-12; v2.1.329 usage-limit pause added 2026-11-20; v2.1.332 background shell captured 2026-11-30"
+
+# Claude's OSC records for the conversation and dev server both still said working on this screen.
+# Its recap and conversation name are scrubbed, and the full-width dividers shortened for replay.
+[[case]]
+name = "idle-with-background-shell"
+state = "idle"
+screen = '''
+✻ Crunched for 1m 6s · done 11:43 PM · 1 shell still running
+
+※ recap: The website is running. Next: have a look.
+
+──────────────────────────────────────────────────────────────────────── Conversation ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · ← 1 agent · PR #512 · 1 shell · ↓ to manage
+'''
 
 # Caught, where Codex's and Copilot's equivalents were not: the option cursor starts its line, which
 # is the shape Claude's own rule looks for. Kept because a first-run dialog is the single screen a

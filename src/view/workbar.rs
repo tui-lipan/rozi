@@ -1343,10 +1343,14 @@ pub(crate) fn workspace_marker(
     {
         return Some(WorkspaceMarker::Blocked);
     }
-    if alert.error && panes.clone().any(Pane::error_unseen) {
+    if alert.error && panes.clone().any(Pane::any_error_unseen) {
         return Some(WorkspaceMarker::Error);
     }
-    if alert.finished && panes.clone().any(|pane| pane.finished_unseen(attention)) {
+    if alert.finished
+        && panes
+            .clone()
+            .any(|pane| pane.any_finished_unseen(attention))
+    {
         return Some(WorkspaceMarker::Finished);
     }
     if alert.working && panes.clone().any(|pane| pane.terminal.is_working()) {
@@ -1757,6 +1761,45 @@ mod tests {
                 h: 24.0,
             },
         )
+    }
+
+    /// A run its program keeps behind the one on screen cannot be seen by looking at the pane, so
+    /// its finish marks the workspace and leaves the pane's border alone.
+    #[test]
+    fn a_background_run_finishing_marks_its_workspace_but_not_its_pane() {
+        use crate::session::protocol::{AgentRecord, AgentRef, RowKey};
+        let row = |id: &str, status: &str, active: bool| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "publisher": "sessions", "kind": "agent", "title": id,
+                "status": status, "active": active
+            }))
+            .unwrap()
+        };
+        let mut workspace = Workspace::new(0);
+        let mut pane = marker_pane(1);
+        let _ = pane.terminal.apply_rows(
+            vec![row("shown", "idle", true), row("behind", "done", false)],
+            None,
+            &[],
+        );
+        pane.agents = ["shown", "behind"]
+            .into_iter()
+            .map(|id| AgentRecord {
+                completions: u64::from(id == "behind"),
+                ..AgentRef::for_test(1, 0, Some(RowKey::new("sessions", id))).into()
+            })
+            .collect();
+        let mut attention = crate::state::AgentAttention::default();
+        attention.observe_records(&pane.agents, crate::state::FirstSighting::New);
+        assert_eq!(
+            crate::view::pane_alert(&pane, false, &Default::default(), &attention),
+            None
+        );
+        workspace.panes.push(pane);
+        assert_eq!(
+            workspace_marker(&workspace, &WorkbarAlertConfig::default(), &attention),
+            Some(WorkspaceMarker::Finished)
+        );
     }
 
     #[test]

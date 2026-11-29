@@ -474,6 +474,9 @@ pub struct PublishedRowUiState {
     /// which means the pane is focused *and* the publisher has this row on screen. An agent row's
     /// finishes are [`crate::state::AgentAttention`]'s instead.
     pub finished_unseen: bool,
+    /// This row failed off screen and nobody has looked at it since. Cleared the same way as
+    /// `finished_unseen`; a failure on screen is the pane's own `error_unseen` instead.
+    pub error_unseen: bool,
     /// How long this row's last run lasted, captured as it ended.
     pub last_run: Option<std::time::Duration>,
 }

@@ -1291,9 +1291,10 @@ fn a_conversation_the_hooks_do_not_follow_raises_the_blocked_edge() {
     );
 }
 
-/// A conversation that fails behind the one on screen marks its pane once. Looking at the pane
-/// answers it for as long as that failure lasts, so the mark does not come back every time focus
-/// leaves; another failure, or the same conversation failing again later, raises it again.
+/// A conversation that fails behind the one on screen is marked once, on its row and not on the
+/// pane, which does not show it. Looking at it answers it for as long as that failure lasts, so the
+/// mark does not come back; another failure, or the same conversation failing again later, raises
+/// it again.
 #[test]
 fn a_failure_marks_its_pane_until_seen_and_again_only_when_new() {
     use crate::session::protocol::{AgentRecord, AgentRef, PublishedRow, PublisherKind, RowKey};
@@ -1329,13 +1330,18 @@ fn a_failure_marks_its_pane_until_seen_and_again_only_when_new() {
     let mut pane = crate::state::Pane::new(1, 100, tui_lipan::FloatRect::default());
     let apply = |pane: &mut crate::state::Pane, first: &str, second: &str| {
         apply_pane_runtime_state(pane, records(), runtime(first, second));
-        pane.terminal.error_unseen
+        assert!(!pane.error_unseen(), "the pane does not show a failure");
+        pane.any_error_unseen()
+    };
+    let look = |pane: &mut crate::state::Pane| {
+        for ui in pane.terminal.published_row_ui.values_mut() {
+            ui.error_unseen = false;
+        }
     };
 
     assert!(!apply(&mut pane, "working", "idle"));
     assert!(apply(&mut pane, "error", "idle"), "a failure is news");
-    // Looked at.
-    pane.terminal.error_unseen = false;
+    look(&mut pane);
     assert!(
         !apply(&mut pane, "error", "idle"),
         "the same failure is not news again"
@@ -1344,7 +1350,7 @@ fn a_failure_marks_its_pane_until_seen_and_again_only_when_new() {
         apply(&mut pane, "error", "error"),
         "another conversation failing is"
     );
-    pane.terminal.error_unseen = false;
+    look(&mut pane);
     assert!(!apply(&mut pane, "working", "idle"));
     assert!(
         apply(&mut pane, "error", "idle"),
@@ -1401,9 +1407,11 @@ fn a_hook_report_of_a_seen_failure_does_not_raise_it_again() {
 
     apply_pane_runtime_state(&mut pane, records(), runtime("working", None));
     apply_pane_runtime_state(&mut pane, records(), runtime("error", None));
-    assert!(pane.terminal.error_unseen);
+    assert!(pane.any_error_unseen());
     // Looked at.
-    pane.terminal.error_unseen = false;
+    for ui in pane.terminal.published_row_ui.values_mut() {
+        ui.error_unseen = false;
+    }
     let reported = apply_pane_runtime_state(
         &mut pane,
         records(),
@@ -1420,10 +1428,7 @@ fn a_hook_report_of_a_seen_failure_does_not_raise_it_again() {
             .collect::<Vec<_>>(),
         [Some(RowKey::new("threads", "conversation"))]
     );
-    assert!(
-        !pane.terminal.error_unseen,
-        "the same failure, reported twice"
-    );
+    assert!(!pane.any_error_unseen(), "the same failure, reported twice");
 }
 
 /// A failure is announced once, as the alert is raised: a conversation behind the one on screen by
@@ -1609,13 +1614,15 @@ fn a_standing_failure_is_not_new_when_its_conversation_moves_process() {
             ..PaneRuntimeState::default()
         },
     );
-    assert!(pane.terminal.error_unseen);
+    assert!(pane.any_error_unseen());
     // Looked at.
-    pane.terminal.error_unseen = false;
+    for ui in pane.terminal.published_row_ui.values_mut() {
+        ui.error_unseen = false;
+    }
     for (step, (records, runtime)) in steps.into_iter().enumerate() {
         let applied = apply_pane_runtime_state(&mut pane, records, runtime);
         assert!(
-            !pane.terminal.error_unseen && !applied.edges.failed && applied.failed_rows.is_empty(),
+            !pane.any_error_unseen() && !applied.edges.failed && applied.failed_rows.is_empty(),
             "step {step}: the same failure"
         );
     }

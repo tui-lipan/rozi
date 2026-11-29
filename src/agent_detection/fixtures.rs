@@ -47,6 +47,7 @@ fn corpus() -> PathBuf {
 }
 
 /// A captured screen used by a session-level regression test.
+#[cfg(unix)]
 pub(crate) fn captured_screen(agent: &str, name: &str) -> String {
     let text = std::fs::read_to_string(corpus().join(format!("{agent}.toml"))).unwrap();
     let fixture: Fixture = toml::from_str(&text).unwrap();

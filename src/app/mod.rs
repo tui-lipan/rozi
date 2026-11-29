@@ -1427,6 +1427,64 @@ mod tests {
     }
 
     #[test]
+    fn holding_move_or_swap_keeps_sliding_a_floating_pane() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 40,
+            });
+            let alt_shift = KeyMods {
+                shift: true,
+                ..KeyMods::ALT
+            };
+            backend
+                .send_key(KeyEvent {
+                    code: KeyCode::Enter,
+                    mods: alt_shift,
+                })
+                .expect("open a floating pane");
+            let focused = backend
+                .state()
+                .focused_pane()
+                .expect("floating pane focused");
+            let rect = |backend: &TestBackend<AppRoot>| {
+                backend
+                    .state()
+                    .active_workspace_ref()
+                    .panes
+                    .iter()
+                    .find(|pane| pane.id == focused && pane.floating)
+                    .expect("floating pane")
+                    .floating_rect
+            };
+            let move_right = KeyEvent {
+                code: KeyCode::Right,
+                mods: KeyMods {
+                    ctrl: true,
+                    ..KeyMods::ALT
+                },
+            };
+            let swap_down = KeyEvent {
+                code: KeyCode::Char('j'),
+                mods: alt_shift,
+            };
+
+            backend.send_key(move_right).expect("press move");
+            let after_press = rect(&backend);
+            backend.send_key_repeat(move_right).expect("repeat move");
+            assert!(rect(&backend).x > after_press.x);
+
+            backend.send_key(swap_down).expect("press swap");
+            let after_press = rect(&backend);
+            backend.send_key_repeat(swap_down).expect("repeat swap");
+            assert!(rect(&backend).y > after_press.y);
+        });
+    }
+
+    #[test]
     fn command_palette_sidebar_query_selects_live_toggle_first() {
         crate::test_support::on_large_stack(|| {
             for initially_visible in [false, true] {

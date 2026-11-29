@@ -96,6 +96,7 @@ fn commands_active_without_scratchpad(state: &State) -> bool {
 pub(crate) fn needs_sync(state: &State) -> bool {
     state.commands_dirty
         || state.commands_gate != commands_active(state)
+        || state.commands_float_movement != focused_pane_can_slide(state)
         || state.blocked_shortcuts.as_ref().map(|keys| keys.mode) != shortcut_feedback_mode(state)
 }
 
@@ -120,10 +121,14 @@ pub(crate) fn sync_if_needed(ctx: &mut Context<AppRoot>) {
     sync(ctx);
 }
 
-/// Holding a shortcut runs an action once, as Hyprland's `bind` does: a held focus key would
-/// otherwise spin through every pane. Growing a split is the exception, like `binde`.
-fn repeats_while_held(action: Action) -> bool {
-    matches!(action, Action::AdjustRatio(_))
+fn focused_pane_can_slide(state: &State) -> bool {
+    state.focused_pane().is_some_and(|focused| {
+        state
+            .active_workspace_ref()
+            .panes
+            .iter()
+            .any(|pane| pane.id == focused && pane.floating && !pane.fullscreen)
+    })
 }
 
 pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
@@ -131,6 +136,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     let state = &ctx.state;
     let config = &state.config;
     let active = commands_active(state);
+    let float_movement = focused_pane_can_slide(state);
     for command in BUILTIN_COMMANDS {
         let id = command
             .action
@@ -149,7 +155,10 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
                 .keybinding_hint_opt(hint)
                 .shortcuts(shortcuts)
                 .enabled(enabled)
-                .repeatable(repeats_while_held(action))
+                .repeatable(
+                    matches!(action, Action::AdjustRatio(_))
+                        || (float_movement && matches!(action, Action::Move(_) | Action::Swap(_))),
+                )
                 .handler(Callback::new(move |_| link.send(Msg::RunAction(action))))
                 .build(),
         );
@@ -165,6 +174,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     if state.blocked_shortcuts.as_ref().map(|keys| keys.mode) != mode {
         crate::view::animation::clear_mode_pulse(ctx);
     }
+    ctx.state.commands_float_movement = float_movement;
     ctx.state.blocked_shortcuts = mode.map(|mode| BlockedShortcuts {
         mode,
         matcher: tui_lipan::ChordMatcher::new(

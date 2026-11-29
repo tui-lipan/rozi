@@ -610,6 +610,8 @@ pub struct State {
     /// PREFIX mode. Recording what the registry actually believes lets the gate correct itself
     /// whichever overlay opened, including one written after this.
     pub commands_gate: bool,
+    /// Whether the registry allows directional move and swap shortcuts to repeat.
+    pub(crate) commands_float_movement: bool,
     pub(crate) blocked_shortcuts: Option<BlockedShortcuts>,
 }
 
@@ -908,6 +910,7 @@ impl State {
             next_parked_seq: 0,
             commands_dirty: false,
             commands_gate: true,
+            commands_float_movement: false,
             blocked_shortcuts: None,
         }
     }

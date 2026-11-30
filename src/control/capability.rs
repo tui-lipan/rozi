@@ -136,7 +136,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 48] = [
+    pub const ALL: [ControlCapability; 49] = [
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
         ControlCapability::AgentPromptResults,

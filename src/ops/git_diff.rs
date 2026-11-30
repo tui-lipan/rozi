@@ -1,5 +1,7 @@
 use tui_lipan::prelude::*;
 
+use tui_lipan::DiffViewMode;
+
 use crate::session::protocol::{Capability, GitDiffPatches};
 use crate::state::git_diff::{DiffSection, GitDiff};
 use crate::state::{AttachmentId, SidebarFileMenu, State};
@@ -18,7 +20,7 @@ pub enum Message {
     Hunk {
         forward: bool,
     },
-    Scrolled(usize),
+    Scrolled(DiffViewMode, usize),
     Close,
 }
 
@@ -63,7 +65,7 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>, file: SidebarFileMenu) -> Update 
         request_id,
         active: 0,
         hunk: None,
-        split_scroll: None,
+        scroll: None,
         result: (!sent).then(|| Err("Could not send the Git diff request".into())),
     });
     if !sent {
@@ -101,7 +103,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, message: Message) -> Update {
         {
             diff.active = index;
             diff.hunk = None;
-            diff.split_scroll = None;
+            diff.scroll = None;
             ctx.request_focus(crate::view::GIT_DIFF_CONTENT);
         }
         Message::Hunk { forward } => {
@@ -122,10 +124,10 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, message: Message) -> Update {
                 return Update::none();
             };
             diff.hunk = Some(next);
-            diff.split_scroll = None;
+            diff.scroll = None;
         }
-        Message::Scrolled(offset) => {
-            if diff.split_scroll.replace(offset) == Some(offset) {
+        Message::Scrolled(mode, row) => {
+            if diff.scroll.replace((mode, row)) == Some((mode, row)) {
                 return Update::none();
             }
         }

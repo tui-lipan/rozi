@@ -71,32 +71,30 @@ pub(crate) fn git_diff_overlay(ctx: &Context<AppRoot>, diff: &GitDiff) -> Elemen
                         .child(Text::new(section.metadata.as_str()).style(fg_only(&theme.muted)));
                 }
                 let split = !section.one_sided && modal_width >= SPLIT_MIN_WIDTH;
+                let mode = if split {
+                    DiffViewMode::Split
+                } else {
+                    DiffViewMode::Unified
+                };
                 let mut view = DiffView::new()
                     .with_shared_diff(section.data.clone())
-                    .mode(if split {
-                        DiffViewMode::Split
-                    } else {
-                        DiffViewMode::Unified
-                    })
+                    .mode(mode)
                     .document_view(document)
                     .diff_style(theme.diff)
                     .line_numbers(true)
-                    .panels_border(false);
+                    .panels_border(false)
+                    .single_scrollbar(true)
+                    .vertical_separator(true)
+                    .vertical_separator_style(fg_only(&theme.muted))
+                    .on_scroll(ctx.link().callback(move |event: DiffScrollEvent| {
+                        Msg::GitDiff(Message::Scrolled(mode, event.scroll.offset))
+                    }));
                 if let Some(hunk) = diff.hunk {
                     view = view.scroll_to_hunk(hunk);
                 }
-                if split {
-                    view = view
-                        .single_scrollbar(true)
-                        .vertical_separator(true)
-                        .vertical_separator_style(fg_only(&theme.muted))
-                        .on_scroll(ctx.link().callback(|event: DiffScrollEvent| {
-                            Msg::GitDiff(Message::Scrolled(event.scroll.offset))
-                        }));
-                    // Both panes follow whichever one scrolled.
-                    if let Some(offset) = diff.split_scroll {
-                        view = view.scroll_offset(offset);
-                    }
+                // Controlled, so both split panes follow whichever one scrolled.
+                if let Some((from, row)) = diff.scroll {
+                    view = view.scroll_offset(section.matching_row(row, from, mode));
                 }
                 view.into()
             };

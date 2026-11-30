@@ -138,7 +138,8 @@ fn patch(
     let output = command::run(root, &args, BROWSE_TIMEOUT)?;
     match output.status {
         Some(0) => (),
-        Some(1) if options.contains(&"--no-index") => (),
+        // `--no-index` exits 1 both for a difference and for a path it could not access.
+        Some(1) if options.contains(&"--no-index") && !output.stdout.is_empty() => (),
         _ => {
             let error = String::from_utf8_lossy(&output.stderr);
             return Err(error
@@ -158,6 +159,22 @@ fn patch(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_vanished_untracked_file_is_an_error_not_an_empty_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.txt");
+        let read = || {
+            patch(
+                dir.path(),
+                &["--no-index"],
+                ["/dev/null".into(), path.as_os_str().to_owned()],
+            )
+        };
+        assert!(read().is_err());
+        fs::write(&path, "").unwrap();
+        assert!(read().unwrap().contains("new file mode"));
+    }
 
     #[test]
     fn index_worktree_and_untracked_patches_keep_their_own_changes() {

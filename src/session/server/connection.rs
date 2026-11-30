@@ -1378,6 +1378,19 @@ impl SessionServer {
                 .request_browse(BrowseRequest::Changes { client_id, root })
                 .map(|message| vec![(Target::Client(client_id), message)])
                 .unwrap_or_default(),
+            ClientMessage::ReadGitDiff {
+                request_id,
+                root,
+                path,
+            } => self
+                .request_browse(BrowseRequest::GitDiff {
+                    client_id,
+                    request_id,
+                    root,
+                    path,
+                })
+                .map(|message| vec![(Target::Client(client_id), message)])
+                .unwrap_or_default(),
             ClientMessage::Worktree {
                 request_id,
                 request,
@@ -1509,6 +1522,9 @@ impl SessionServer {
 
     fn request_browse(&mut self, request: BrowseRequest) -> Option<ServerMessage> {
         if request.path_len() > MAX_BROWSE_PATH_BYTES {
+            if matches!(request, BrowseRequest::GitDiff { .. }) {
+                return Some(request.error_response("Git diff path exceeds the server limit"));
+            }
             return Some(ServerMessage::Error {
                 code: "browse-path-too-long".to_string(),
                 message: "browse path exceeds the server limit".to_string(),
@@ -1638,6 +1654,10 @@ impl SessionServer {
                 changes: Vec::new(),
                 error: Some("browse result was too large for the protocol".to_string()),
             },
+            ServerMessage::GitDiff { request_id, .. } => git_diff_reply(
+                request_id,
+                Err("Git diff was too large for the protocol".into()),
+            ),
             _ => ServerMessage::Error {
                 code: "browse-result-encode-failed".to_string(),
                 message: "browse result could not be encoded".to_string(),
@@ -2045,6 +2065,9 @@ fn permission_refusal_for_request_message(message: &ClientMessage) -> Option<Ser
             changes: Vec::new(),
             error: Some("permission denied".to_string()),
         }),
+        ClientMessage::ReadGitDiff { request_id, .. } => {
+            Some(git_diff_reply(*request_id, Err("permission denied".into())))
+        }
         _ => None,
     }
 }

@@ -20,6 +20,7 @@ mod drag;
 mod drag_and_drop;
 mod extension_runtime;
 mod extension_workers;
+pub(crate) mod git_diff;
 mod identity;
 mod keybindings;
 mod menu_streams;
@@ -377,6 +378,8 @@ pub struct State {
     pub show_profile_picker: bool,
     pub profile_picker: Option<ProfilePickerState>,
     pub worktree_picker: Option<WorktreePickerState>,
+    pub(crate) git_diff: Option<git_diff::GitDiff>,
+    pub(crate) next_git_diff_request: u64,
     /// Started creates, removals, and unlocks, oldest first. Only the front one has been sent to
     /// its host; the rest wait their turn.
     pub worktree_operations: std::collections::VecDeque<WorktreeOperation>,
@@ -825,6 +828,8 @@ impl State {
             show_profile_picker: false,
             profile_picker: None,
             worktree_picker: None,
+            git_diff: None,
+            next_git_diff_request: 0,
             worktree_operations: std::collections::VecDeque::new(),
             worktree_lists: WorktreeListCache::default(),
             worktree_statuses: WorktreeStatusCache::default(),
@@ -1473,6 +1478,7 @@ impl State {
                 "session-picker",
             ),
             (self.worktree_picker.is_some(), "worktree-picker"),
+            (self.git_diff.is_some(), "git-diff"),
             (self.show_profile_picker, "profile-picker"),
             (self.recording_mark.is_some(), "recording-mark"),
             (self.save_profile_prompt.is_some(), "save-profile"),

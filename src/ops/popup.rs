@@ -48,14 +48,7 @@ pub(crate) fn open(
         custom_title: title,
         ..PaneIdentity::default()
     };
-    open_with_identity(ctx, identity, width, height, false)
-}
-
-pub(crate) fn open_document(
-    ctx: &mut Context<AppRoot>,
-    identity: PaneIdentity,
-) -> std::result::Result<Update, String> {
-    open_with_identity(ctx, identity, Some(0.8), Some(0.8), true)
+    open_with_identity(ctx, identity, width, height)
 }
 
 fn open_with_identity(
@@ -63,7 +56,6 @@ fn open_with_identity(
     mut identity: PaneIdentity,
     width: Option<f32>,
     height: Option<f32>,
-    document: bool,
 ) -> std::result::Result<Update, String> {
     if ctx.state.popup_is_present() {
         return Err("a popup is already open".to_string());
@@ -84,7 +76,6 @@ fn open_with_identity(
     let mut pane = Pane::new_local(POPUP_PANE_ID, ctx.state.config.scrollback, rect);
     pane.pty_generation = generation;
     pane.identity = identity;
-    pane.popup_document = document;
     pane.terminal.bind_server_backend(POPUP_PANE_ID, generation);
     let palette = TerminalColorPalette::from_theme(
         &ctx.state.theme,
@@ -172,10 +163,6 @@ pub(crate) fn handle_exit(ctx: &mut Context<AppRoot>) -> Update {
         if let Some((cols, rows)) = pane.popup_viewport {
             pane.terminal.apply_server_resize(cols, rows);
         }
-        if pane.popup_document {
-            pane.terminal
-                .set_scrollback(pane.terminal.total_scrollback_rows());
-        }
         return Update::full();
     }
 
@@ -255,7 +242,7 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
         pane,
         rect,
         Some(POPUP_PANE_ID),
-        (!pane.popup_document).then_some("P"),
+        Some("P"),
         crate::view::PaneKind::Popup,
         crate::view::PaneMerge::default(),
         false,
@@ -344,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn a_diff_that_exits_before_the_resize_reply_uses_the_full_viewport() {
+    fn a_popup_that_exits_before_the_resize_reply_uses_the_full_viewport() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
             let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
@@ -372,13 +359,11 @@ mod tests {
             popup.pty_generation = 1;
             popup.opening = false;
             popup.terminal_active = true;
-            popup.popup_document = true;
             popup.identity.keep_open = true;
-            popup.identity.custom_title = Some("Git diff · src/main.rs".into());
             for row in 1..=90 {
                 popup
                     .terminal
-                    .process_server_output(format!("diff line {row}\r\n").as_bytes());
+                    .process_server_output(format!("output line {row}\r\n").as_bytes());
             }
             state.popup = Some(popup);
             backend.render();
@@ -402,14 +387,7 @@ mod tests {
             let popup = backend.state().popup.as_ref().unwrap();
             assert_eq!(popup.terminal.rows, rows);
             let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
-            assert!(
-                frame.contains("Git diff · src/main.rs") && !frame.contains("[exited 0]"),
-                "{frame}"
-            );
-            assert!(
-                frame.contains("diff line 1 ") && frame.contains("diff line 40 "),
-                "{frame}"
-            );
+            assert!(frame.contains("output line 90"), "{frame}");
         });
     }
 

@@ -301,8 +301,11 @@ Git shows changed files for the repository that contains the focused pane's work
 status markers and line-change counts when available. It always shows the whole repository, even
 when the pane is in a subdirectory.
 
-Right-click a changed file to view its staged, unstaged, or untracked changes in a popup. Git rows
-also let you copy or insert a path.
+Right-click a changed file and choose **View diff** for a read-only diff with line numbers,
+side by side when the terminal is wide enough.
+Staged, unstaged, and untracked changes use separate tabs when more than one applies. Press
+`Tab` or `Shift+Tab` to switch sections, `n` or `p` to jump between hunks, and `Esc` to close.
+Git rows also let you copy or insert a path.
 
 When all of a directory's changes are inside one subdirectory, the two share a row, as in
 `src/view/sidebar`. Turn off the tab's **Compact directories** setting to always give each

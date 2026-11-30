@@ -1616,12 +1616,27 @@ enum ServerEvent {
         changes: Vec<protocol::WireChange>,
         error: Option<String>,
     },
+    GitDiff {
+        client_id: ClientId,
+        request_id: u64,
+        result: std::result::Result<protocol::GitDiffPatches, String>,
+    },
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum BrowseRequestKey {
-    Directory { client_id: ClientId, path: String },
-    Changes { client_id: ClientId, root: String },
+    Directory {
+        client_id: ClientId,
+        path: String,
+    },
+    Changes {
+        client_id: ClientId,
+        root: String,
+    },
+    GitDiff {
+        client_id: ClientId,
+        request_id: u64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1634,6 +1649,12 @@ enum BrowseRequest {
     Changes {
         client_id: ClientId,
         root: String,
+    },
+    GitDiff {
+        client_id: ClientId,
+        request_id: u64,
+        root: String,
+        path: String,
     },
 }
 
@@ -1650,12 +1671,22 @@ impl BrowseRequest {
                 client_id: *client_id,
                 root: root.clone(),
             },
+            Self::GitDiff {
+                client_id,
+                request_id,
+                ..
+            } => BrowseRequestKey::GitDiff {
+                client_id: *client_id,
+                request_id: *request_id,
+            },
         }
     }
 
     fn client_id(&self) -> ClientId {
         match self {
-            Self::Directory { client_id, .. } | Self::Changes { client_id, .. } => *client_id,
+            Self::Directory { client_id, .. }
+            | Self::Changes { client_id, .. }
+            | Self::GitDiff { client_id, .. } => *client_id,
         }
     }
 
@@ -1663,6 +1694,7 @@ impl BrowseRequest {
         match self {
             Self::Directory { path, .. } => path.len(),
             Self::Changes { root, .. } => root.len(),
+            Self::GitDiff { root, path, .. } => root.len().max(path.len()),
         }
     }
 
@@ -1678,6 +1710,7 @@ impl BrowseRequest {
                 changes: Vec::new(),
                 error: Some(error.to_string()),
             },
+            Self::GitDiff { request_id, .. } => git_diff_reply(*request_id, Err(error.into())),
         }
     }
 
@@ -1706,7 +1739,35 @@ impl BrowseRequest {
                     error,
                 }
             }
+            Self::GitDiff {
+                client_id,
+                request_id,
+                root,
+                path,
+            } => ServerEvent::GitDiff {
+                client_id,
+                request_id,
+                result: crate::git::diff::read(
+                    std::path::Path::new(&root),
+                    std::path::Path::new(&path),
+                ),
+            },
         }
+    }
+}
+
+fn git_diff_reply(
+    request_id: u64,
+    result: std::result::Result<protocol::GitDiffPatches, String>,
+) -> ServerMessage {
+    let (patches, error) = match result {
+        Ok(patches) => (patches, None),
+        Err(error) => (protocol::GitDiffPatches::default(), Some(error)),
+    };
+    ServerMessage::GitDiff {
+        request_id,
+        patches,
+        error,
     }
 }
 
@@ -1796,6 +1857,14 @@ impl ServerEvent {
                 error,
                 ..
             } => retained_change_bytes(root, changes, error),
+            Self::GitDiff { result, .. } => match result {
+                Ok(patches) => {
+                    patches.staged.capacity()
+                        + patches.unstaged.capacity()
+                        + patches.untracked.capacity()
+                }
+                Err(error) => error.capacity(),
+            },
         }
     }
 
@@ -1820,6 +1889,15 @@ impl ServerEvent {
                 root,
                 changes: Vec::new(),
                 error: Some(error.to_string()),
+            },
+            Self::GitDiff {
+                client_id,
+                request_id,
+                ..
+            } => Self::GitDiff {
+                client_id,
+                request_id,
+                result: Err(error.into()),
             },
             other => other,
         }

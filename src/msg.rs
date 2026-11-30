@@ -14,6 +14,7 @@ pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdate
 
 #[derive(Clone)]
 pub enum Msg {
+    GitDiff(crate::ops::git_diff::Message),
     #[cfg(feature = "ghostty-engine")]
     IdleCompressionTick,
     CommandLinkReady(CommandLink<Msg>),

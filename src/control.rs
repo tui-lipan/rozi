@@ -3705,7 +3705,8 @@ mod tests {
                 | crate::session::protocol::Capability::AgentAskNoReply
                 | crate::session::protocol::Capability::AgentSessionReports
                 | crate::session::protocol::Capability::SendMouse => "0.1.2",
-                crate::session::protocol::Capability::SplitDirection => "0.2.2",
+                crate::session::protocol::Capability::GitDiff
+                | crate::session::protocol::Capability::SplitDirection => "0.2.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

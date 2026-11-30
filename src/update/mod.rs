@@ -431,6 +431,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::ProfilePickerOpenAs => prompts::profile_picker_open_as(ctx),
         Msg::ProfilePickerNew => prompts::profile_picker_new(ctx),
         Msg::SelectProfile(index) => prompts::select_profile(ctx, index),
+        Msg::GitDiff(message) => crate::ops::git_diff::handle(ctx, message),
         Msg::CloseWorktrees => crate::ops::worktrees::close(ctx),
         Msg::WorktreeQueryChanged(query) => crate::ops::worktrees::query_changed(ctx, query),
         Msg::WorktreeSelect(index) => crate::ops::worktrees::select(ctx, index),
@@ -1324,6 +1325,9 @@ fn post_update_sync(
     // Repairs: a context menu whose target closed, respawned, moved off screen, or left its picker,
     // or that `[mouse] context_menus` has since turned off.
     if crate::ops::context_menu::sync(&mut ctx.state) {
+        update = update.merge(Update::full());
+    }
+    if crate::ops::git_diff::sync(&mut ctx.state) {
         update = update.merge(Update::full());
     }
     // Repairs: the alert pulse chain, armed when a pane or tab gains an alert and left to cancel

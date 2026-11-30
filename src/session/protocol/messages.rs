@@ -446,6 +446,11 @@ pub enum ClientMessage {
     ListChanges {
         root: String,
     },
+    ReadGitDiff {
+        request_id: u64,
+        root: String,
+        path: String,
+    },
     /// Run Git worktree operations on this session server's host.
     Worktree {
         request_id: u64,
@@ -639,6 +644,15 @@ pub struct WireChange {
     pub state: WireChangeState,
     #[serde(default)]
     pub staged: bool,
+}
+
+/// Raw unified Git patches, kept separate so the index and working tree cannot cancel out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct GitDiffPatches {
+    pub staged: String,
+    pub unstaged: String,
+    pub untracked: String,
 }
 
 /// Why the layout-control lease moved. Carried by [`ServerMessage::ControllerChanged`].
@@ -971,6 +985,11 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    GitDiff {
+        request_id: u64,
+        patches: GitDiffPatches,
+        error: Option<String>,
+    },
     /// Reply to [`ClientMessage::Worktree`], matched by request ID after asynchronous execution.
     WorktreeResult {
         request_id: u64,
@@ -1054,6 +1073,7 @@ impl ClientMessage {
             | ClientMessage::Shutdown
             | ClientMessage::ShutdownForRestart => None,
             ClientMessage::RequestRuntimeMetrics => Some(super::Capability::RuntimeMetrics),
+            ClientMessage::ReadGitDiff { .. } => Some(super::Capability::GitDiff),
             ClientMessage::PrepareHandoff { .. }
             | ClientMessage::CommitHandoff { .. }
             | ClientMessage::DepartForHandoff { .. }
@@ -1136,6 +1156,7 @@ impl ClientMessage {
             | ClientMessage::ShutdownForRestart => Permission::Admin,
             ClientMessage::ListDirectory { .. }
             | ClientMessage::ListChanges { .. }
+            | ClientMessage::ReadGitDiff { .. }
             | ClientMessage::Worktree { .. } => Permission::HostFiles,
         }
     }
@@ -1186,6 +1207,7 @@ impl ServerMessage {
             | ServerMessage::SessionEvent { .. }
             | ServerMessage::SessionSubscribeRecord { .. } => None,
             ServerMessage::RuntimeMetrics { .. } => Some(super::Capability::RuntimeMetrics),
+            ServerMessage::GitDiff { .. } => Some(super::Capability::GitDiff),
             ServerMessage::HandoffPrepared { .. }
             | ServerMessage::HandoffCommitted { .. }
             | ServerMessage::HandoffAborted { .. } => Some(super::Capability::ClientHandoff),

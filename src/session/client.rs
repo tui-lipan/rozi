@@ -828,6 +828,15 @@ impl SessionClient {
         self.send_control(ClientMessage::ListChanges { root });
     }
 
+    pub(crate) fn read_git_diff(&self, request_id: u64, root: String, path: String) -> bool {
+        self.supports(protocol::Capability::GitDiff)
+            && self.send_control(ClientMessage::ReadGitDiff {
+                request_id,
+                root,
+                path,
+            })
+    }
+
     pub fn spawn_pane(&self, request: SpawnPaneRequest) {
         self.send_control(ClientMessage::SpawnPane {
             placement: request.placement,

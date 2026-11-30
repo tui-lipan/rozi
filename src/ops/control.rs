@@ -2462,6 +2462,10 @@ fn new_pane(
     };
     let workspace = workspace.or(target_workspace);
     let into_scratch = scratch_source || (ctx.state.scratch_visible && source.is_none());
+    // Settling a drag can change which pane an untargeted split would divide.
+    if !into_scratch && (split.split_ratio.is_some() || split.direction.is_some()) {
+        crate::ops::resize_move::finish_shared_pointer_gesture(ctx);
+    }
     if let Err(response) =
         check_spawn_split(ctx, split, into_scratch, source, &launch, focus, workspace)
     {
@@ -2527,8 +2531,7 @@ fn new_pane(
 }
 
 /// Refuse `--split-ratio` and `--direction` where the new pane would have no split to size or tile
-/// to divide, before it exists: the layout it lands in, and whether a rule floats it, are resolved exactly as the spawn resolves
-/// them.
+/// to divide. Resolve where the pane lands and whether a rule floats it the same way spawn does.
 fn check_spawn_split(
     ctx: &Context<AppRoot>,
     split: crate::control::SplitPlacement,
@@ -3660,6 +3663,46 @@ mod tests {
                     .collect();
                 assert_eq!(before, after, "{case} opened a pane");
             }
+        });
+    }
+
+    #[test]
+    fn a_directional_split_uses_focus_after_finishing_a_float_drag() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = settled_backend();
+            let outbound = attach_test_session(&mut backend);
+            let active = backend.state().current().active_workspace;
+            let tiled = workspace_ids(&backend, active)[0];
+            dispatch_new_pane(&mut backend, |_| {});
+            let before = workspace_ids(&backend, active);
+            let (floating, rect) = {
+                let workspace = &mut backend.state_mut().current_mut().workspaces[active];
+                let pane = workspace.panes.last_mut().expect("the second pane");
+                pane.floating = true;
+                let (id, rect) = (pane.id, pane.floating_rect);
+                crate::layout::tiling::remove_tiled_window(workspace, id);
+                (id, rect)
+            };
+            backend
+                .dispatch(crate::Msg::BeginMove(floating, rect, 0, 0, 1, 1, true))
+                .expect("grab the floating pane");
+            assert!(dispatch(&mut backend, ControlCommand::Focus { target: tiled }).ok);
+            assert_eq!(backend.state().focused_pane(), Some(tiled));
+            assert!(backend.state().moving_pane.is_some());
+            outbound.try_iter().for_each(drop);
+
+            let response = dispatch_new_pane(&mut backend, |command| {
+                set_direction(command, SplitDirection::Down);
+            });
+            assert_eq!(workspace_ids(&backend, active), before, "opened a pane");
+            assert_eq!(
+                response.try_recv().expect("refused immediately").code,
+                Some(ControlErrorCode::Unsupported)
+            );
+            assert!(!outbound.try_iter().any(|message| matches!(
+                message,
+                ClientOutbound::Control(ClientMessage::SpawnPane { .. })
+            )));
         });
     }
 

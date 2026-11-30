@@ -11,11 +11,11 @@ pub(super) fn file_menu(state: &State, file: &SidebarFileMenu) -> Vec<ContextMen
             .disabled(state.focused_pane().is_none()),
     ];
     if can_view_diff(file) {
-        entries.insert(
-            0,
-            ContextMenuEntry::action(VIEW_DIFF, "View diff")
-                .disabled(state.current().session_client.is_none()),
-        );
+        let mut entry = ContextMenuEntry::action(VIEW_DIFF, "View diff");
+        if let Some(reason) = crate::ops::git_diff::unavailable_reason(state) {
+            entry = entry.disabled(true).detail(reason);
+        }
+        entries.insert(0, entry);
     }
     entries
 }

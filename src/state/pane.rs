@@ -20,8 +20,6 @@ pub struct Pane {
     pub pty_generation: u64,
     pub title: String,
     pub identity: PaneIdentity,
-    /// A command result displayed as a document uses the supplied title without pane metadata.
-    pub(crate) popup_document: bool,
     /// Latest actual terminal allocation, including reports while a popup's command is running.
     pub(crate) popup_viewport: Option<(u16, u16)>,
     /// The selection reported by the current terminal widget, and the history it referred to.
@@ -228,7 +226,6 @@ impl Pane {
             pty_generation: 0,
             title: "shell".to_string(),
             identity: PaneIdentity::default(),
-            popup_document: false,
             popup_viewport: None,
             mouse_selection: None,
             floating: false,
@@ -261,11 +258,6 @@ impl Pane {
 
     /// The titlebar's display title including local exit/log markers.
     pub(crate) fn status_title(&self, remote_attached: bool) -> String {
-        if self.popup_document
-            && let Some(title) = &self.identity.custom_title
-        {
-            return title.clone();
-        }
         let mut title = self.titlebar_title(remote_attached);
         if self.closing {
             return title;

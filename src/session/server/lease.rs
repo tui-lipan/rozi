@@ -723,6 +723,10 @@ impl SessionServer {
                 | BrowseRequestKey::Changes {
                     client_id: key_client_id,
                     ..
+                }
+                | BrowseRequestKey::GitDiff {
+                    client_id: key_client_id,
+                    ..
                 } => *key_client_id == client_id,
             };
             if !belongs_to_client {

@@ -1023,6 +1023,16 @@ pub(crate) fn server_message_to_msg(epoch: u64, frame: Frame<ServerMessage>) -> 
                 request_id,
                 result,
             },
+            ServerMessage::GitDiff {
+                request_id,
+                patches,
+                error,
+            } => Msg::GitDiff(crate::ops::git_diff::Message::Loaded {
+                epoch,
+                request_id,
+                patches,
+                error,
+            }),
             ServerMessage::Resized {
                 pane_id,
                 local,

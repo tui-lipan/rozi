@@ -5,6 +5,7 @@ mod context_menu;
 pub(crate) mod exit;
 pub(crate) mod keys_display;
 mod overlays;
+pub(crate) use overlays::GIT_DIFF_CONTENT;
 mod pane;
 pub(crate) mod pane_particles;
 mod pane_reveal;
@@ -614,6 +615,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.show_profile_picker {
         root = root.child(profile_picker_overlay(ctx));
+    }
+    if let Some(diff) = ctx.state.git_diff.as_ref() {
+        root = root.child(overlays::git_diff_overlay(ctx, diff));
     }
     if ctx.state.worktree_picker.is_some() {
         root = root.child(worktree_overlay(ctx));

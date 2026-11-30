@@ -88,11 +88,13 @@ pub enum Capability {
     /// The server encodes and delivers synthetic mouse gestures through
     /// [`super::ClientMessage::SendMouse`] and the `send-mouse` control command.
     SendMouse,
+    /// Read-only Git patches for the sidebar diff viewer.
+    GitDiff,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 19] = [
+    pub const ALL: [Capability; 20] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -104,6 +106,7 @@ impl Capability {
         Capability::AgentSummaries,
         Capability::ClientHandoff,
         Capability::DragAndDrop,
+        Capability::GitDiff,
         Capability::GraphicsRootFrameEdits,
         Capability::PaneProgramTitle,
         Capability::ProjectSummaries,
@@ -136,6 +139,7 @@ impl Capability {
             Capability::AgentAskNoReply => "agent-ask-no-reply",
             Capability::AgentSessionReports => "agent-session-reports",
             Capability::SendMouse => "send-mouse",
+            Capability::GitDiff => "git-diff",
         }
     }
 
@@ -159,6 +163,7 @@ impl Capability {
             | Self::AgentAskNoReply
             | Self::AgentSessionReports
             | Self::SendMouse => "0.1.2",
+            Self::GitDiff => "0.2.2",
         }
     }
 

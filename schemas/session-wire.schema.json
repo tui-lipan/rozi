@@ -2393,6 +2393,32 @@
           "type": "object"
         },
         {
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "root": {
+              "type": "string"
+            },
+            "type": {
+              "const": "read-git-diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "root",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Run Git worktree operations on this session server's host.",
           "properties": {
             "request": {
@@ -5129,6 +5155,26 @@
         "y",
         "width",
         "height"
+      ],
+      "type": "object"
+    },
+    "GitDiffPatches": {
+      "description": "Raw unified Git patches, kept separate so the index and working tree cannot cancel out.",
+      "properties": {
+        "staged": {
+          "type": "string"
+        },
+        "unstaged": {
+          "type": "string"
+        },
+        "untracked": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "staged",
+        "unstaged",
+        "untracked"
       ],
       "type": "object"
     },
@@ -8233,6 +8279,34 @@
           "type": "object"
         },
         {
+          "properties": {
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patches": {
+              "$ref": "#/$defs/GitDiffPatches"
+            },
+            "request_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "git-diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "patches"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Reply to [`ClientMessage::Worktree`], matched by request ID after asynchronous execution.",
           "properties": {
             "request_id": {
@@ -9921,6 +9995,7 @@
     "agent-summaries",
     "client-handoff",
     "drag-and-drop",
+    "git-diff",
     "graphics-root-frame-edits",
     "pane-program-title",
     "project-summaries",

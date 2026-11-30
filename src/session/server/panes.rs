@@ -600,6 +600,21 @@ impl SessionServer {
                 self.retry_browse_requests();
                 None
             }
+            ServerEvent::GitDiff {
+                client_id,
+                request_id,
+                result,
+            } => {
+                let key = BrowseRequestKey::GitDiff {
+                    client_id,
+                    request_id,
+                };
+                if self.browse_in_flight.remove(&key).is_some() {
+                    self.enqueue_browse_response(client_id, git_diff_reply(request_id, result));
+                }
+                self.retry_browse_requests();
+                None
+            }
             ServerEvent::MediaBarrier { client_id, message } => {
                 if self.client_attached(client_id) {
                     self.process_client_control_now(client_id, *message);

@@ -54,6 +54,9 @@ impl PaneMerge {
 }
 
 fn pane_icon(ctx: &Context<AppRoot>, pane: &Pane) -> &'static str {
+    if pane.popup_document {
+        return "";
+    }
     ctx.state
         .config
         .pane_title_icon(pane.fullscreen, pane.floating, pane.pinned)

@@ -112,8 +112,7 @@ pub(crate) fn tree_activate(
     })
 }
 
-/// Record a directory the user expanded or collapsed, so the tab reopens it the next time the tree
-/// mounts. The widget owns the live expansion; this only mirrors it, and is fed back as the seed.
+/// Remember a directory the user expanded or collapsed for the next FileTree mount.
 ///
 /// A collapse forgets that directory alone. What was expanded *inside* it keeps its entry, which is
 /// what makes reopening a directory restore the shape it had rather than a single flat level.
@@ -129,7 +128,6 @@ pub(crate) fn tree_toggle(
     } else {
         remembered.remove(&path);
     }
-    // Nothing on screen depends on this: the tree already drew the toggle itself.
     Update::none()
 }
 

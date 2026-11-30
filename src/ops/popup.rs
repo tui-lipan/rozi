@@ -37,12 +37,39 @@ pub(crate) fn open(
     keep_open: bool,
     env: Vec<(String, String)>,
 ) -> std::result::Result<Update, String> {
-    if ctx.state.popup_is_present() {
-        return Err("a popup is already open".to_string());
-    }
     if command.trim().is_empty() {
         return Err("popup command must not be empty".to_string());
     }
+    let identity = PaneIdentity {
+        launch: Some(crate::pane::launch::PaneLaunch::shell(command)),
+        cwd,
+        keep_open,
+        env,
+        custom_title: title,
+        ..PaneIdentity::default()
+    };
+    open_with_identity(ctx, identity, width, height, false)
+}
+
+pub(crate) fn open_document(
+    ctx: &mut Context<AppRoot>,
+    identity: PaneIdentity,
+) -> std::result::Result<Update, String> {
+    open_with_identity(ctx, identity, Some(0.8), Some(0.8), true)
+}
+
+fn open_with_identity(
+    ctx: &mut Context<AppRoot>,
+    mut identity: PaneIdentity,
+    width: Option<f32>,
+    height: Option<f32>,
+    document: bool,
+) -> std::result::Result<Update, String> {
+    if ctx.state.popup_is_present() {
+        return Err("a popup is already open".to_string());
+    }
+    // A popup runs where the user is looking unless the caller named a directory.
+    identity.cwd = identity.cwd.or_else(|| focused_spawn_cwd(&ctx.state));
     let rect = popup_rect(
         ctx.state
             .canvas_bounds_from_terminal_viewport(ctx.viewport()),
@@ -56,16 +83,8 @@ pub(crate) fn open(
     ctx.state.next_local_pty_generation = generation.saturating_add(1);
     let mut pane = Pane::new_local(POPUP_PANE_ID, ctx.state.config.scrollback, rect);
     pane.pty_generation = generation;
-    pane.identity = PaneIdentity {
-        launch: Some(crate::pane::launch::PaneLaunch::shell(command)),
-        // A popup runs where the user is looking, not where the server happens to live; an explicit
-        // cwd from the control socket still wins.
-        cwd: cwd.or_else(|| focused_spawn_cwd(&ctx.state)),
-        keep_open,
-        env,
-        custom_title: title,
-        ..PaneIdentity::default()
-    };
+    pane.identity = identity;
+    pane.popup_document = document;
     pane.terminal.bind_server_backend(POPUP_PANE_ID, generation);
     let palette = TerminalColorPalette::from_theme(
         &ctx.state.theme,
@@ -148,10 +167,39 @@ pub(crate) fn handle_exit(ctx: &mut Context<AppRoot>) -> Update {
     if let Some(pane) = ctx.state.popup.as_mut()
         && pane.identity.keep_open
     {
+        // An exit can beat the debounced resize to the server. A completed popup has no PTY
+        // left to resize, but its client-owned screen still has to fill the viewport.
+        if let Some((cols, rows)) = pane.popup_viewport {
+            pane.terminal.apply_server_resize(cols, rows);
+        }
+        if pane.popup_document {
+            pane.terminal
+                .set_scrollback(pane.terminal.total_scrollback_rows());
+        }
         return Update::full();
     }
 
     close(ctx)
+}
+
+pub(crate) fn report_viewport(
+    state: &mut crate::state::State,
+    cols: u16,
+    rows: u16,
+) -> Option<Update> {
+    let popup = state.popup.as_mut()?;
+    if popup.closing {
+        return Some(Update::none());
+    }
+    popup.popup_viewport = Some((cols, rows));
+    if matches!(popup.terminal.status, ManagedTerminalStatus::Exited(_)) {
+        return Some(if popup.terminal.apply_server_resize(cols, rows) {
+            Update::full()
+        } else {
+            Update::none()
+        });
+    }
+    None
 }
 
 pub(crate) fn dismisses_completed(key: KeyEvent) -> bool {
@@ -207,7 +255,7 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
         pane,
         rect,
         Some(POPUP_PANE_ID),
-        Some("P"),
+        (!pane.popup_document).then_some("P"),
         crate::view::PaneKind::Popup,
         crate::view::PaneMerge::default(),
         false,
@@ -293,6 +341,76 @@ mod tests {
             )
             .w <= 95.0
         );
+    }
+
+    #[test]
+    fn a_diff_that_exits_before_the_resize_reply_uses_the_full_viewport() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 180,
+                h: 72,
+            });
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            let (client, _outbound) = crate::session::client::SessionClient::test_channel();
+            state.current_mut().session_client = Some(client);
+            let epoch = state.runtime_epoch;
+            let mut popup = crate::state::Pane::new_local(
+                POPUP_PANE_ID,
+                100,
+                FloatRect {
+                    x: 20.0,
+                    y: 6.0,
+                    w: 140.0,
+                    h: 60.0,
+                },
+            );
+            popup.pty_generation = 1;
+            popup.opening = false;
+            popup.terminal_active = true;
+            popup.popup_document = true;
+            popup.identity.keep_open = true;
+            popup.identity.custom_title = Some("Git diff · src/main.rs".into());
+            for row in 1..=90 {
+                popup
+                    .terminal
+                    .process_server_output(format!("diff line {row}\r\n").as_bytes());
+            }
+            state.popup = Some(popup);
+            backend.render();
+            backend
+                .pump()
+                .expect("report the viewport before any server resize reply");
+            let popup = backend.state().popup.as_ref().unwrap();
+            assert_eq!(popup.terminal.rows, 32);
+            let (_, rows) = popup.popup_viewport.expect("reported popup viewport");
+            assert!(rows > 40);
+
+            backend
+                .dispatch(crate::Msg::SessionExited {
+                    epoch,
+                    pane_id: POPUP_PANE_ID,
+                    local: true,
+                    generation: 1,
+                    code: 0,
+                })
+                .expect("receive the exit before the resize reply");
+            let popup = backend.state().popup.as_ref().unwrap();
+            assert_eq!(popup.terminal.rows, rows);
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("Git diff · src/main.rs") && !frame.contains("[exited 0]"),
+                "{frame}"
+            );
+            assert!(
+                frame.contains("diff line 1 ") && frame.contains("diff line 40 "),
+                "{frame}"
+            );
+        });
     }
 
     /// Off is not a Scale inset. An opening popup is full size and already readable.

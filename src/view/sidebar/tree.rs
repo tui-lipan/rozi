@@ -30,6 +30,7 @@ pub(super) fn tree_tab(
     };
     let changed_only = view == SidebarTreeView::Changes;
     let tab_id = crate::config::SidebarTabId::new(view.id());
+    let menu_tab = tab_id.clone();
     let toggle_tab_id = tab_id.clone();
     let insert_tab_id = tab_id.clone();
     let config_epoch = ctx.state.sidebar.config_epoch;
@@ -144,11 +145,28 @@ pub(super) fn tree_tab(
             },
         ));
 
-    // Expansion is the app's to remember, because the widget's own cannot survive: the tab keys on
-    // its root, so every pane in another directory remounts the tree from nothing. Recording each
-    // toggle and seeding the next mount from it is what makes a re-rooted or reopened tab come back
-    // the shape it was left in. The seed is only read on mount and on a root change, so writing to
-    // it here never fights the expansion on screen.
+    if ctx.state.config.mouse.context_menus {
+        let menu_root = root.clone();
+        let epoch = ctx.state.runtime_epoch;
+        tree = tree.on_context_menu(ctx.link().callback(
+            move |(event, mouse): (FileTreeEvent, MouseEvent)| {
+                Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SidebarFile(
+                    crate::state::SidebarFileMenu {
+                        tab: menu_tab.clone(),
+                        root: menu_root.clone(),
+                        path: event.path,
+                        directory: event.kind == FileKind::Directory,
+                        epoch,
+                        config_epoch,
+                    },
+                    (mouse.x, mouse.y),
+                ))
+            },
+        ));
+    }
+
+    // Keep expansion owned by FileTree so the explorer can temporarily expand matches and
+    // leave the matching directory open when its search clears.
     tree = tree
         .on_toggle(crate::view::sidebar::callback(
             ctx,
@@ -269,14 +287,7 @@ pub(super) fn tree_root(ctx: &Context<AppRoot>, config: &SidebarTreeConfig) -> O
 /// The directory a tab is rooted at. `Repo` falls back to the working directory when it is not
 /// inside a repository, so the Changes tab degrades to "nothing changed here" instead of vanishing.
 fn root_for(ctx: &Context<AppRoot>, root: SidebarTreeRoot) -> Option<String> {
-    let sidebar = &ctx.state.sidebar;
-    match root {
-        SidebarTreeRoot::Cwd => sidebar.tree_cwd.clone(),
-        SidebarTreeRoot::Repo => sidebar
-            .tree_repo
-            .clone()
-            .or_else(|| sidebar.tree_cwd.clone()),
-    }
+    ctx.state.sidebar.tree_root(root).map(str::to_owned)
 }
 
 /// Why there is no tree to show. A focused pane whose directory is not on this client (OSC7

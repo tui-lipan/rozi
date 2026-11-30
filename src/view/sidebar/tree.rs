@@ -165,22 +165,18 @@ pub(super) fn tree_tab(
         ));
     }
 
-    // Files shares expansion with its row menu. Git keeps widget-owned expansion so it can
-    // automatically open the changed directories on mount.
-    tree = tree.on_toggle(crate::view::sidebar::callback(
-        ctx,
-        move |event: FileTreeToggleEvent| Msg::SidebarTreeToggle {
-            tab_id: toggle_tab_id.clone(),
-            path: event.path.to_string(),
-            expanded: event.expanded,
-        },
-    ));
-    let expanded = remembered_expanded(ctx, view);
-    tree = if changed_only {
-        tree.initial_expanded_paths(expanded)
-    } else {
-        tree.expanded_paths(expanded)
-    };
+    // Keep expansion owned by FileTree so the explorer can temporarily expand matches and
+    // leave the matching directory open when its search clears.
+    tree = tree
+        .on_toggle(crate::view::sidebar::callback(
+            ctx,
+            move |event: FileTreeToggleEvent| Msg::SidebarTreeToggle {
+                tab_id: toggle_tab_id.clone(),
+                path: event.path.to_string(),
+                expanded: event.expanded,
+            },
+        ))
+        .initial_expanded_paths(remembered_expanded(ctx, view));
 
     // Under `--remote` the files are on the server's host, so the widget cannot enumerate them
     // itself. Serve listings from state instead and let it ask for what it is missing; local

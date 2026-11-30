@@ -112,8 +112,7 @@ pub(crate) fn tree_activate(
     })
 }
 
-/// Record a directory the user expanded or collapsed. Files reads this as its live expansion;
-/// Git uses it as a seed when the widget mounts.
+/// Remember a directory the user expanded or collapsed for the next FileTree mount.
 ///
 /// A collapse forgets that directory alone. What was expanded *inside* it keeps its entry, which is
 /// what makes reopening a directory restore the shape it had rather than a single flat level.
@@ -124,16 +123,12 @@ pub(crate) fn tree_toggle(
     expanded: bool,
 ) -> Update {
     let remembered = ctx.state.sidebar.tree_expanded.entry(tab_id).or_default();
-    let changed = if expanded {
-        remembered.insert(path)
+    if expanded {
+        remembered.insert(path);
     } else {
-        remembered.remove(&path)
-    };
-    if changed {
-        Update::full()
-    } else {
-        Update::none()
+        remembered.remove(&path);
     }
+    Update::none()
 }
 
 /// The file tree needs a directory it has no listing for. Ask the session server to read it.

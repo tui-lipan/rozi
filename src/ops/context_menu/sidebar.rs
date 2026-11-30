@@ -17,7 +17,6 @@ pub(crate) const HIDE_DOCK: &str = "hide-dock";
 pub(crate) const MAX_PANELS: usize = 3;
 pub(crate) const COPY_PATH: &str = "copy-path";
 pub(crate) const INSERT_PATH: &str = "insert-path";
-pub(crate) const TOGGLE_DIRECTORY: &str = "toggle-directory";
 pub(crate) const VIEW_DIFF: &str = "view-diff";
 pub(crate) const OPEN_SESSION: &str = "open-session";
 pub(crate) const OPEN_PANE: &str = "open-pane";
@@ -32,18 +31,6 @@ pub(super) fn file_live(state: &State, file: &SidebarFileMenu) -> bool {
         })
 }
 
-pub(crate) fn can_toggle_directory(file: &SidebarFileMenu) -> bool {
-    file.tab.as_str() == "files" && file.directory && file.path.as_ref() != file.root
-}
-
-pub(crate) fn directory_expanded(state: &State, file: &SidebarFileMenu) -> bool {
-    state
-        .sidebar
-        .tree_expanded
-        .get(&file.tab)
-        .is_some_and(|expanded| expanded.contains(file.path.as_ref()))
-}
-
 pub(crate) fn can_view_diff(file: &SidebarFileMenu) -> bool {
     file.tab.as_str() == "git" && !file.directory
 }
@@ -54,10 +41,6 @@ pub(super) fn file_entry(ctx: &mut Context<AppRoot>, file: SidebarFileMenu, entr
         INSERT_PATH => {
             sidebar::tree_insert_path(ctx, file.config_epoch, file.tab, file.path.to_string())
         }
-        TOGGLE_DIRECTORY if can_toggle_directory(&file) => {
-            let expanded = directory_expanded(&ctx.state, &file);
-            sidebar::tree_toggle(ctx, file.tab, file.path.to_string(), !expanded)
-        }
         VIEW_DIFF if can_view_diff(&file) && ctx.state.current().session_client.is_some() => {
             view_git_diff(ctx, file)
         }
@@ -65,24 +48,129 @@ pub(super) fn file_entry(ctx: &mut Context<AppRoot>, file: SidebarFileMenu, entr
     }
 }
 
-fn view_git_diff(ctx: &mut Context<AppRoot>, file: SidebarFileMenu) -> Update {
-    // Git runs its own shell aliases on the session host. The path remains a single argv item
-    // even for a remote checkout, and literal pathspecs keep Git from expanding glob characters.
-    const DIFF_ALIAS: &str = r#"alias.rozi-view-diff=!f() {
-        diff() { git --no-pager --literal-pathspecs diff --color=always --no-ext-diff --no-textconv "$@"; }
-        if { test -e "$1" || test -L "$1"; } &&
-            ! git --literal-pathspecs ls-files --error-unmatch -- "$1" >/dev/null 2>&1; then
-            diff --no-index -- /dev/null "$1" || test "$?" -eq 1
-        elif git rev-parse --verify HEAD >/dev/null 2>&1; then
-            diff HEAD -- "$1"
-        else
-            diff --cached -- "$1" && diff -- "$1"
+// Git runs shell aliases at the repository root on the session host. Keep filenames in argv,
+// use literal pathspecs, and keep rename records NUL-delimited even for filenames with newlines.
+// The trailing dot protects newlines from shell command substitution.
+const GIT_DIFF_ALIAS: &str = r#"alias.rozi-view-diff=!f() {
+    diff() { git --no-pager --literal-pathspecs diff --color=always --no-ext-diff --no-textconv "$@"; }
+    section() {
+        heading=$1
+        shift
+        diff --quiet "$@" && return 0
+        printf '\n%s\n' "$heading"
+        diff "$@"
+    }
+    rename_source() {
+        git diff -M --name-status --diff-filter=R -z "$@" -- |
+            xargs -0 -n 3 sh -c '
+                if [ "$#" -eq 3 ] && [ "$3" = "$ROZI_DIFF_DEST" ]; then
+                    printf "%s." "$2"
+                fi
+            ' sh
+    }
+    renamed_section() {
+        heading=$1
+        shift
+        source=
+        if [ -n "$ROZI_DIFF_DEST" ]; then
+            source=$(rename_source "$@") || return
         fi
-    }; f"#;
+        if [ -n "$source" ]; then
+            section "$heading" -M "$@" -- "$path" "${source%.}"
+        else
+            section "$heading" -M "$@" -- "$path"
+        fi
+    }
+    path=$1
+    dest=$(git --literal-pathspecs ls-files --full-name -z -- "$path" |
+        xargs -0 sh -c 'if [ "$#" -ge 1 ]; then printf "%s." "$1"; fi' sh) || return
+    ROZI_DIFF_DEST=${dest%.}
+    export ROZI_DIFF_DEST
+    renamed_section 'Staged changes' --cached || return
+    renamed_section 'Unstaged changes' || return
+    if [ -z "$ROZI_DIFF_DEST" ] && { test -e "$path" || test -L "$path"; }; then
+        printf '\nUntracked file\n'
+        diff --no-index -- /dev/null "$path" || test "$?" -eq 1
+    fi
+}; f"#;
+
+#[cfg(all(test, unix))]
+#[test]
+fn git_sidebar_diff_preserves_index_changes_and_rename_sources() {
+    use std::{fs, process::Command};
+
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {:?}", output);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let old = "old [file]\n";
+    let new = "new [file]\n";
+    let write = |path, text| fs::write(repo.path().join(path), text).unwrap();
+    let diff = |path| {
+        let absolute = repo.path().join(path);
+        git(&[
+            "-c",
+            GIT_DIFF_ALIAS,
+            "rozi-view-diff",
+            absolute.to_str().unwrap(),
+        ])
+    };
+
+    git(&["init", "-q"]);
+    write(old, "original\n");
+    git(&["add", "--", old]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+
+    write(old, "staged\n");
+    git(&["add", "--", old]);
+    write(old, "original\n");
+    let output = diff(old);
+    assert!(
+        output.contains("Staged changes") && output.contains("Unstaged changes"),
+        "{output}"
+    );
+
+    git(&["add", "--", old]);
+    git(&["mv", "--", old, new]);
+    write(new, "edited after rename\n");
+    let output = diff(new);
+    assert!(
+        output.contains("rename from") && output.contains("rename to"),
+        "{output}"
+    );
+    assert!(!output.contains("new file mode"), "{output}");
+
+    git(&["mv", "--", new, old]);
+    git(&["rm", "-f", "--", old]);
+    write(old, "recreated\n");
+    let output = diff(old);
+    assert!(
+        output.contains("deleted file mode") && output.contains("Untracked file"),
+        "{output}"
+    );
+}
+
+fn view_git_diff(ctx: &mut Context<AppRoot>, file: SidebarFileMenu) -> Update {
     let argv = vec![
         "git".to_string(),
         "-c".to_string(),
-        DIFF_ALIAS.to_string(),
+        GIT_DIFF_ALIAS.to_string(),
         "rozi-view-diff".to_string(),
         file.path.to_string(),
     ];

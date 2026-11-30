@@ -279,7 +279,7 @@ is, and does not expand or collapse directories.
 
 A symlink shows its target, as in `guide-link.md → AGENTS.md`. A linked directory does not expand.
 
-Right-click a row to copy or insert its path, or to expand or collapse a directory.
+Right-click a row to copy or insert its path.
 
 Hidden entries, whose names start with a dot, appear dimmed in Files and Git. Turn off the tab's
 **Hidden files** setting to leave them out. Entries that Git ignores, such as a `target/` build
@@ -301,7 +301,8 @@ Git shows changed files for the repository that contains the focused pane's work
 status markers and line-change counts when available. It always shows the whole repository, even
 when the pane is in a subdirectory.
 
-Right-click a changed file to view its diff in a popup. Git rows also let you copy or insert a path.
+Right-click a changed file to view its staged, unstaged, or untracked changes in a popup. Git rows
+also let you copy or insert a path.
 
 When all of a directory's changes are inside one subdirectory, the two share a row, as in
 `src/view/sidebar`. Turn off the tab's **Compact directories** setting to always give each

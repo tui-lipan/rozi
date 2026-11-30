@@ -10,14 +10,6 @@ pub(super) fn file_menu(state: &State, file: &SidebarFileMenu) -> Vec<ContextMen
         ContextMenuEntry::action(INSERT_PATH, "Insert path into pane")
             .disabled(state.focused_pane().is_none()),
     ];
-    if can_toggle_directory(file) {
-        let label = if directory_expanded(state, file) {
-            "Collapse"
-        } else {
-            "Expand"
-        };
-        entries.push(ContextMenuEntry::action(TOGGLE_DIRECTORY, label));
-    }
     if can_view_diff(file) {
         entries.insert(
             0,

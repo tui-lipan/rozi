@@ -58,9 +58,7 @@
         color-mix(in srgb, #982bf2 35%, transparent) 55%,
         var(--vp-c-divider)
     );
-    box-shadow:
-        0 24px 60px -24px color-mix(in srgb, #982bf2 45%, transparent),
-        0 10px 30px -18px color-mix(in srgb, #fd4a80 40%, transparent);
+    box-shadow: var(--rz-window-glow);
 }
 .rz-gallery-bar {
     display: flex;
@@ -218,8 +216,8 @@
 }
 /* Every clip's video is stacked in the stage; the first one sizes it. The
    selected clip settles in from a touch closer and out of focus while the one
-   it replaces drifts back and fades. A player with `sheen` also sweeps a light
-   in the brand hues across the frame on each switch. */
+   it replaces drifts back and fades. A player with `sheen` wipes instead; see
+   --wipe below. */
 .rz-clips .rz-clips-stage video {
     position: absolute;
     inset: 0;
@@ -260,26 +258,159 @@
 .rz-clips .rz-clips-stage video.active {
     animation: rz-stage-in 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.rz-stage-sheen {
+/* A frameless clip draws its own windows on the page's background. While it
+   plays, the frame around the stage goes away but keeps its size, so the page
+   does not move, and the clip's edges fade into the page. Everything that
+   goes - the ring, the glow, the title bar - fades over the same 0.7s as the
+   clips crossfade, so the switch reads as one dissolve. For that the ring
+   moves to a layer of its own, since a gradient background cannot fade. */
+.rz-clips .rz-gallery-window {
+    background: none;
+    transition: box-shadow 0.7s ease;
+}
+.rz-clips .rz-gallery-window::before {
+    content: "";
     position: absolute;
     inset: 0;
-    z-index: 2;
-    pointer-events: none;
+    border-radius: inherit;
     background: linear-gradient(
-        105deg,
-        transparent 30%,
-        color-mix(in srgb, #fd4a80 22%, transparent) 45%,
-        color-mix(in srgb, #982bf2 26%, transparent) 55%,
-        transparent 70%
+        160deg,
+        color-mix(in srgb, #fd4a80 55%, transparent),
+        color-mix(in srgb, #982bf2 35%, transparent) 55%,
+        var(--vp-c-divider)
     );
-    mix-blend-mode: screen;
-    transform: translateX(-100%);
-    animation: rz-stage-sheen 0.9s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    pointer-events: none;
+    transition: opacity 0.7s ease;
 }
-@keyframes rz-stage-sheen {
-    to {
-        transform: translateX(100%);
-    }
+.rz-clips .rz-gallery-bar {
+    position: relative;
+    transition:
+        background-color 0.7s ease,
+        border-color 0.7s ease;
+}
+.rz-clips .rz-gallery-bar > * {
+    transition: opacity 0.5s ease;
+}
+.rz-clips .rz-gallery-stage {
+    transition: background-color 0.7s ease;
+}
+.rz-clips-frameless .rz-gallery-window {
+    box-shadow: none;
+}
+.rz-clips-frameless .rz-gallery-window::before {
+    opacity: 0;
+}
+.rz-clips-frameless .rz-gallery-bar {
+    background-color: transparent;
+    border-bottom-color: transparent;
+}
+.rz-clips-frameless .rz-gallery-bar > * {
+    opacity: 0;
+    pointer-events: none;
+}
+.rz-clips-frameless .rz-gallery-stage {
+    background-color: transparent;
+}
+.rz-clips .rz-clips-stage video.frameless {
+    --edge: 2%;
+    background: transparent;
+    mask-image:
+        linear-gradient(to right, transparent, #000 var(--edge), #000 calc(100% - var(--edge)), transparent),
+        linear-gradient(to bottom, transparent, #000 var(--edge), #000 calc(100% - var(--edge)), transparent);
+    mask-composite: intersect;
+}
+
+/* The showcase (`sheen`) switches with a wipe rather than a crossfade. One
+   registered property, --wipe, carries the edge from 0% to 100% across the
+   stage; ClipGallery animates it. The incoming clip shows left of the edge and
+   the outgoing one right of it, and the frame's ring and title bar are cut
+   along the same line when only one of the two clips is frameless. The glow
+   around the frame cannot be cut: it would outline the space the frame left
+   as an empty rectangle. So it goes at once when the wipe starts, and comes
+   back only after the wipe that brings the frame has finished. */
+@property --wipe {
+    syntax: "<percentage>";
+    inherits: true;
+    initial-value: 100%;
+}
+.rz-clips-wipe .rz-clips-stage video {
+    opacity: 0;
+    transform: none;
+    filter: none;
+    transition: none;
+    animation: none;
+}
+.rz-clips-wipe .rz-clips-stage video.active {
+    opacity: 1;
+    z-index: 2;
+    clip-path: inset(0 calc(100% - var(--wipe)) 0 0);
+    animation: none;
+}
+.rz-clips-wipe .rz-clips-stage video.leaving {
+    opacity: 1;
+    z-index: 1;
+    clip-path: inset(0 0 0 var(--wipe));
+}
+.rz-clips-wipe .rz-gallery-window::before,
+.rz-clips-wipe .rz-gallery-bar,
+.rz-clips-wipe .rz-gallery-bar > *,
+.rz-clips-wipe .rz-gallery-stage {
+    transition: none;
+}
+.rz-clips-wipe .rz-gallery-window {
+    box-shadow: none;
+}
+.rz-clips-wipe .rz-gallery-window::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: var(--rz-window-glow);
+    transition: opacity 0.25s ease 0.55s;
+}
+.rz-clips-wipe.rz-clips-frameless .rz-gallery-window::after {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+/* Into a frameless clip: the frame stays right of the edge. */
+.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-window::before,
+.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-bar {
+    opacity: 1;
+    mask-image: linear-gradient(to right, transparent var(--wipe), #000 var(--wipe));
+}
+.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-bar {
+    background-color: #0b0d1c;
+    border-bottom-color: #1b1e36;
+}
+.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-bar > * {
+    opacity: 1;
+}
+/* Out of one: the frame arrives left of the edge. */
+.rz-clips-wipe.rz-from-frameless:not(.rz-clips-frameless) .rz-gallery-window::before,
+.rz-clips-wipe.rz-from-frameless:not(.rz-clips-frameless) .rz-gallery-bar {
+    mask-image: linear-gradient(to right, #000 var(--wipe), transparent var(--wipe));
+}
+/* The edge itself: a thin line in the brand hues with light spilling back
+   over the clip it has just revealed. */
+.rz-stage-edge {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--wipe);
+    z-index: 3;
+    width: 140px;
+    transform: translateX(-100%);
+    pointer-events: none;
+    background:
+        linear-gradient(180deg, #fd4a80, #982bf2) right / 2px 100% no-repeat,
+        linear-gradient(
+            90deg,
+            transparent,
+            color-mix(in srgb, #fd4a80 10%, transparent) 60%,
+            color-mix(in srgb, #982bf2 28%, transparent)
+        );
+    mix-blend-mode: screen;
 }
 .rz-clips-title-enter-active,
 .rz-clips-title-leave-active {
@@ -544,7 +675,7 @@
     .lp-proof i {
         animation: none;
     }
-    .rz-stage-sheen {
+    .rz-stage-edge {
         display: none;
     }
 }

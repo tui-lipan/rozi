@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { useData } from "vitepress";
 
 /**
@@ -57,6 +57,35 @@ const sort = ref<"stars" | "updated" | "title">("stars");
 const shown = reactive<Record<string, number>>({});
 const copied = ref<string | null>(null);
 
+/* The extension shown in the details dialog, and which of its screenshots. The page's address
+   carries its id as the hash, so a link can open straight to it. */
+const dialog = ref<HTMLDialogElement>();
+const opened = ref<Entry | null>(null);
+const shot = ref(0);
+
+async function openDetails(entry: Entry) {
+  opened.value = entry;
+  shot.value = shown[entry.repository] ?? 0;
+  await nextTick();
+  if (!dialog.value?.open) dialog.value?.showModal();
+  history.replaceState(history.state, "", `#${entry.id}`);
+}
+
+function closeDetails() {
+  dialog.value?.close();
+}
+
+/* The dialog element fills the viewport behind its panel, so a click on it, rather than in the
+   panel, is a click outside. */
+function onDialogClick(event: MouseEvent) {
+  if (event.target === dialog.value) closeDetails();
+}
+
+function onDialogClose() {
+  opened.value = null;
+  if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
+}
+
 onMounted(async () => {
   try {
     const response = await fetch(index.url);
@@ -66,7 +95,10 @@ onMounted(async () => {
     status.value = "ready";
   } catch {
     status.value = "failed";
+    return;
   }
+  const linked = entries.value.find((entry) => `#${entry.id}` === location.hash);
+  if (linked) openDetails(linked);
 });
 
 const trusted = (entry: Entry) => index.trusted.includes(entry.repository);
@@ -118,6 +150,11 @@ function homepage(entry: Entry): string | null {
   return entry.homepage && entry.homepage.replace(/\/$/, "") !== repository ? entry.homepage : null;
 }
 
+/** The manifest at the indexed commit: what to read before installing. */
+function manifestUrl(entry: Entry): string {
+  return `https://github.com/${entry.repository}/blob/${entry.commit}/extension.toml`;
+}
+
 function installCommand(entry: Entry): string {
   return `rozi extensions install https://github.com/${entry.repository}.git`;
 }
@@ -138,18 +175,32 @@ async function copy(entry: Entry) {
 <template>
   <div class="rz-extensions">
     <div class="rz-extensions-controls">
-      <input
-        v-model="query"
-        class="rz-extensions-search"
-        type="search"
-        placeholder="Filter extensions"
-        aria-label="Filter extensions"
-      />
-      <select v-model="sort" class="rz-extensions-sort" aria-label="Sort extensions">
-        <option value="stars">Most stars</option>
-        <option value="updated">Recently updated</option>
-        <option value="title">Name</option>
-      </select>
+      <label class="rz-extensions-field rz-extensions-filter">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="M10.5 10.5L14 14" />
+        </svg>
+        <input
+          v-model="query"
+          class="rz-extensions-search"
+          type="search"
+          placeholder="Filter extensions"
+          aria-label="Filter extensions"
+        />
+      </label>
+      <label class="rz-extensions-field">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.5 2.5v11M2 11l2.5 2.5L7 11M11.5 13.5v-11M9 5l2.5-2.5L14 5" />
+        </svg>
+        <select v-model="sort" class="rz-extensions-sort" aria-label="Sort extensions">
+          <option value="stars">Most stars</option>
+          <option value="updated">Recently updated</option>
+          <option value="title">Name</option>
+        </select>
+        <svg class="rz-extensions-chevron" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4 6l4 4 4-4" />
+        </svg>
+      </label>
     </div>
 
     <p v-if="status === 'loading'" class="rz-extensions-note">Loading the extension index…</p>
@@ -165,10 +216,11 @@ async function copy(entry: Entry) {
       <article v-for="entry in visible" :key="entry.repository" class="rz-extension">
         <div class="rz-extension-media">
           <template v-if="entry.screenshots?.length">
-            <a
-              :href="screenshotUrl(entry, entry.screenshots[shown[entry.repository] ?? 0])"
-              target="_blank"
-              rel="noopener"
+            <button
+              type="button"
+              class="rz-extension-open"
+              :aria-label="`Details of ${entry.title}`"
+              @click="openDetails(entry)"
             >
               <img
                 :src="screenshotUrl(entry, entry.screenshots[shown[entry.repository] ?? 0])"
@@ -176,7 +228,7 @@ async function copy(entry: Entry) {
                 loading="lazy"
                 decoding="async"
               />
-            </a>
+            </button>
             <div v-if="entry.screenshots.length > 1" class="rz-extension-dots">
               <button
                 v-for="(path, i) in entry.screenshots"
@@ -188,18 +240,22 @@ async function copy(entry: Entry) {
               />
             </div>
           </template>
-          <div v-else class="rz-extension-placeholder" aria-hidden="true">
+          <button
+            v-else
+            type="button"
+            class="rz-extension-open rz-extension-placeholder"
+            :aria-label="`Details of ${entry.title}`"
+            @click="openDetails(entry)"
+          >
             <span class="rz-extension-prompt">❯</span> {{ entry.id }}
-          </div>
+          </button>
         </div>
 
         <div class="rz-extension-body">
           <header class="rz-extension-head">
             <!-- Not an <h3>: the site styles doc headings with `!important`. -->
             <div class="rz-extension-title" role="heading" aria-level="3">
-              <a :href="`https://github.com/${entry.repository}`" target="_blank" rel="noopener">
-                {{ entry.title }}
-              </a>
+              <a :href="`#${entry.id}`" @click.prevent="openDetails(entry)">{{ entry.title }}</a>
             </div>
             <span class="rz-extension-version">{{ entry.version }}</span>
           </header>
@@ -228,5 +284,87 @@ async function copy(entry: Entry) {
         </div>
       </article>
     </div>
+
+    <dialog
+      ref="dialog"
+      class="rz-extension-dialog"
+      :aria-label="opened ? `${opened.title} details` : undefined"
+      @click="onDialogClick"
+      @close="onDialogClose"
+    >
+      <div v-if="opened" class="rz-extension-panel">
+        <header class="rz-extension-panel-head">
+          <div>
+            <div class="rz-extension-panel-title" role="heading" aria-level="2">
+              {{ opened.title }}
+              <span class="rz-extension-version">{{ opened.version }}</span>
+            </div>
+            <div class="rz-extension-byline">
+              <span>{{ opened.repository }}</span>
+              <span v-if="trusted(opened)" class="rz-extension-trusted">Trusted</span>
+            </div>
+          </div>
+          <button type="button" class="rz-extension-close" aria-label="Close" @click="closeDetails">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </header>
+
+        <figure v-if="opened.screenshots?.length" class="rz-extension-shot">
+          <a :href="screenshotUrl(opened, opened.screenshots[shot])" target="_blank" rel="noopener">
+            <img
+              :src="screenshotUrl(opened, opened.screenshots[shot])"
+              :alt="`${opened.title} screenshot ${shot + 1}`"
+              decoding="async"
+            />
+          </a>
+          <div v-if="opened.screenshots.length > 1" class="rz-extension-thumbs">
+            <button
+              v-for="(path, i) in opened.screenshots"
+              :key="path"
+              type="button"
+              :class="{ active: shot === i }"
+              :aria-label="`Screenshot ${i + 1} of ${opened.screenshots.length}`"
+              @click="shot = i"
+            >
+              <img :src="screenshotUrl(opened, path)" alt="" loading="lazy" decoding="async" />
+            </button>
+          </div>
+        </figure>
+
+        <p class="rz-extension-panel-description">{{ opened.description }}</p>
+
+        <dl class="rz-extension-facts">
+          <template v-if="contributions(opened).length">
+            <dt>Adds</dt>
+            <dd>{{ contributions(opened).join(" · ") }}</dd>
+          </template>
+          <dt>Runs on</dt>
+          <dd>{{ platforms(opened) }}</dd>
+          <template v-if="updated(opened)">
+            <dt>Updated</dt>
+            <dd>{{ updated(opened) }}</dd>
+          </template>
+          <dt>Stars</dt>
+          <dd>★ {{ opened.stars }}</dd>
+        </dl>
+
+        <div class="rz-extension-install rz-extension-install-full">
+          <code>{{ installCommand(opened) }}</code>
+          <button type="button" @click="copy(opened)">
+            {{ copied === opened.repository ? "Copied" : "Copy" }}
+          </button>
+        </div>
+
+        <footer class="rz-extension-links">
+          <a :href="`https://github.com/${opened.repository}`" target="_blank" rel="noopener"
+            >Repository ↗</a
+          >
+          <a :href="manifestUrl(opened)" target="_blank" rel="noopener">extension.toml ↗</a>
+          <a v-if="homepage(opened)" :href="homepage(opened)!" target="_blank" rel="noopener"
+            >Homepage ↗</a
+          >
+        </footer>
+      </div>
+    </dialog>
   </div>
 </template>

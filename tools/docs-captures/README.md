@@ -40,6 +40,8 @@ checkout are never read or written.
 | --- | --- |
 | `scenes.sh` | The scene and clip list: name, viewport, settle time, script, and extra config |
 | `clip.py` | Plays a clip's script in real time against rozi running in a pane of a private, detached rozi session |
+| `duo.py` | `clip.py` for two windows: two rozi clients side by side, each recorded as its pane draws it |
+| `duo-frame.sh` | Draws a `duo` clip as two titled windows wired to one pill naming their session |
 | `frame.sh` | Encodes a clip as a terminal window: an MP4 with a title bar, or a GIF that adds a shadow and glow |
 | `sandbox/profiles/` | Workspaces the scenes launch: `demo` (the README and landing page demo), `dev` (the workspace shot), `agents` (coding agents), `api` (overlays), `web` (layouts), `workspaces` (workspace switching), `media` (images) |
 | `sandbox/nvim`, `btop`, `lazygit` | Program configs that use ANSI colors, so each rozi theme recolors them |
@@ -88,6 +90,13 @@ repository path to also write the clip as a GIF, which carries the whole window,
 itself. The `hero` clip uses both: its MP4 plays on the landing page and `assets/demo.gif` is the
 repository README's demo. A blinking dot may be in its off phase at a given second, so check the poster in
 `/tmp/rzc-preview` after each run.
+
+For a shared session, `duo NAME VIEWPORT SETTLE_MS STEPS TITLE_A TITLE_B [EXTRA_CONFIG] [CONFIG_B]`
+attaches two clients to the session `SETUP` starts: window A takes control and window B follows,
+with `CONFIG_B` appended to its own copy of the config. Put `a:` or `b:` in front of a `key:` or
+`type:` step to send it to one window. `duo-frame.sh` turns the two recordings into one
+2560x1440 MP4: two windows titled `TITLE_A` and `TITLE_B`, wired to the session they share. Use a
+square viewport such as `80x40`. `together` is the example.
 
 rozi runs in a pane of a second rozi session, started detached with `sessions new --detach` and
 sized exactly with `split --size`. That pane answers terminal queries as a terminal emulator does;

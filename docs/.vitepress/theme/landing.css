@@ -12,6 +12,7 @@
     min-height: 100vh;
     display: flex;
     flex-direction: column;
+    font-size: 15px;
     background: var(--vp-c-bg);
     /* The anchor for `.lp-bg`, which spans the whole page behind it. */
     position: relative;
@@ -184,7 +185,8 @@
     border-radius: 5px;
 }
 .lp-brand-name {
-    font-size: 15px;
+    font-family: var(--rozi-font-display);
+    font-size: 17px;
     font-weight: 700;
     letter-spacing: -0.02em;
     color: var(--vp-c-brand-1);
@@ -210,7 +212,8 @@
     align-items: center;
     gap: 5px;
     padding: 5px 10px;
-    font-size: 12px;
+    font-size: 13.5px;
+    font-weight: 500;
     white-space: nowrap;
     color: var(--vp-c-text-2);
     text-decoration: none;
@@ -218,6 +221,9 @@
     transition:
         color 0.15s,
         background 0.15s;
+}
+.lp-top-link.current {
+    color: var(--vp-c-brand-1);
 }
 .lp-top-link:hover {
     color: var(--vp-c-text-1);
@@ -234,9 +240,10 @@
     flex: none;
     margin-left: 6px;
     padding: 5px 10px;
-    font-size: 12px;
+    font-size: 13.5px;
+    font-weight: 500;
     white-space: nowrap;
-    color: var(--vp-c-text-3);
+    color: var(--vp-c-text-2);
     text-decoration: none;
     border: 1px solid var(--vp-c-divider);
     border-radius: var(--rz-radius);
@@ -264,7 +271,14 @@
     padding: 0 var(--lp-edge);
 }
 .lp-section {
-    padding: 52px 0 0;
+    padding: 96px 0 0;
+}
+/* One focus ring for every link and control on the page, in the accent. */
+.lp a:focus-visible,
+.lp button:focus-visible {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: 3px;
+    border-radius: 2px;
 }
 
 /* Section heading and its one-line note on the same rule, title left and note
@@ -279,31 +293,38 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 4px 24px;
-    margin: 0 0 20px;
-    padding-top: 26px;
-    border-top: 1px solid var(--vp-c-divider);
+    margin: 0 0 28px;
 }
 .lp-head h2 {
     margin: 0;
-    font-size: 21px;
+    font-family: var(--rozi-font-display);
+    font-size: 34px;
     font-weight: 700;
-    letter-spacing: -0.02em;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
     color: var(--vp-c-text-1);
+    text-wrap: balance;
 }
 .lp-head-note {
     margin: 0;
-    font-size: 12px;
+    font-size: 13.5px;
     color: var(--vp-c-text-3);
 }
 /* Only inside the two-column band, where the column is already the measure. */
 .lp-lead {
-    font-size: 13px;
+    font-size: 15.5px;
     line-height: 1.7;
     color: var(--vp-c-text-2);
     margin: 0 0 18px;
+    text-wrap: pretty;
+}
+.lp-lead b {
+    font-weight: 600;
+    color: var(--vp-c-text-1);
 }
 .lp-lead code {
-    font-size: 12px;
+    font-family: var(--vp-font-family-mono);
+    font-size: 13px;
     color: #b98cf5;
     background: var(--vp-c-bg);
     border: 1px solid var(--vp-c-border);
@@ -311,12 +332,11 @@
     padding: 1px 5px;
 }
 .lp-h3 {
-    margin: 0 0 10px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--vp-c-text-3);
+    margin: 0 0 12px;
+    font-family: var(--rozi-font-display);
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--vp-c-text-1);
 }
 .lp-h3:not(:first-child) {
     margin-top: 26px;
@@ -324,7 +344,8 @@
 .lp-more {
     display: inline-block;
     margin-top: 16px;
-    font-size: 12.5px;
+    font-size: 14.5px;
+    font-weight: 500;
     color: var(--vp-c-brand-1);
     text-decoration: none;
 }
@@ -339,7 +360,7 @@
     max-width: 880px;
     margin: 0 auto;
     text-align: center;
-    padding: 64px 0 4px;
+    padding: 80px 0 4px;
 }
 /* Wider than the copy, so the recording's terminal text stays readable, with room for its glow. */
 .lp-hero-stage {
@@ -353,10 +374,9 @@
    recording light the frames' badges carry. */
 .lp-proof {
     max-width: 640px;
-    margin: -46px auto 34px;
+    margin: -46px auto 0;
     padding: 0 16px;
-    font-family: var(--vp-font-family-mono);
-    font-size: 11.5px;
+    font-size: 13px;
     line-height: 1.7;
     color: var(--vp-c-text-3);
     text-align: center;
@@ -420,37 +440,22 @@
     outline: 2px solid var(--vp-c-brand-1);
     outline-offset: 2px;
 }
-.lp-spot-tab .lp-eyebrow {
-    margin-bottom: 8px;
-}
-.lp-spot-tab.active .lp-eyebrow {
-    color: var(--vp-c-brand-1);
-}
-.lp-spot-num {
-    position: absolute;
-    top: 14px;
-    right: 18px;
-    font-size: 28px;
-    font-weight: 800;
-    line-height: 1;
-    letter-spacing: -0.04em;
-    color: var(--vp-c-divider);
-}
-.lp-spot-tab.active .lp-spot-num {
-    background: var(--rozi-gradient);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+/* The short name the tab carries on a phone, where the title does not fit. */
+.lp-spot-label {
+    display: none;
 }
 .lp-spot-tab b {
-    font-size: 16px;
-    line-height: 1.35;
+    font-family: var(--rozi-font-display);
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
     color: var(--vp-c-text-1);
 }
 .lp-spot-blurb {
     margin-top: 6px;
-    font-size: 12.5px;
-    line-height: 1.6;
+    font-size: 14px;
+    line-height: 1.55;
 }
 /* The progress rule along the card's foot, the same track the gallery steps
    fill. Only the playing card shows it. */
@@ -478,37 +483,41 @@
     margin: 0;
 }
 /* What the stage is showing, in a sentence or three, under the frame. */
+.lp-spot-captions {
+    display: grid;
+    margin: 28px 0 0;
+}
 .lp-spot-caption {
-    display: flex;
-    align-items: baseline;
-    gap: 32px;
-    max-width: 980px;
-    margin: 22px auto 0;
+    grid-area: 1 / 1;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+    gap: 48px;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(6px);
+    transition:
+        opacity 0.25s ease,
+        transform 0.25s ease,
+        visibility 0s 0.25s;
+}
+.lp-spot-caption.active {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition:
+        opacity 0.3s ease 0.1s,
+        transform 0.3s ease 0.1s;
 }
 .lp-spot-caption p {
     flex: 1;
     margin: 0;
-    font-size: 14px;
+    font-size: 15.5px;
     line-height: 1.75;
     color: var(--vp-c-text-2);
 }
 .lp-spot-caption .lp-more {
-    margin: 0;
-    white-space: nowrap;
-}
-.lp-spot-swap-enter-active,
-.lp-spot-swap-leave-active {
-    transition:
-        opacity 0.25s ease,
-        transform 0.25s ease;
-}
-.lp-spot-swap-enter-from {
-    opacity: 0;
-    transform: translateY(6px);
-}
-.lp-spot-swap-leave-to {
-    opacity: 0;
-    transform: translateY(-6px);
+    margin-top: 14px;
 }
 /* The playing card's title, repeated over the caption - for phones, where
    the cards shrink to a number and a name. */
@@ -517,7 +526,7 @@
 }
 @media (max-width: 760px) {
     /* Three stacked cards pushed the recording a screen down. Stay one row:
-       the number and the eyebrow name the clip, and the title moves under
+       its short label names the clip, and the title moves under
        the frame, next to what it describes. */
     .lp-spot-tabs {
         gap: 6px;
@@ -531,40 +540,33 @@
     .lp-spot-tab.active {
         transform: none;
     }
-    .lp-spot-num {
-        position: static;
-        margin-bottom: 4px;
-        font-size: 20px;
+    .lp-spot-label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
     }
-    .lp-spot-tab .lp-eyebrow {
-        margin: 0;
-        font-size: 9.5px;
-        letter-spacing: 0.08em;
+    .lp-spot-tab.active .lp-spot-label {
+        color: var(--vp-c-text-1);
     }
     .lp-spot-tab b,
     .lp-spot-blurb {
         display: none;
     }
-    .lp-spot-caption {
-        flex-direction: column;
-        gap: 10px;
+    .lp-spot-captions {
         margin-top: 16px;
+    }
+    .lp-spot-caption {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
     }
     .lp-spot-title {
         display: block;
         margin: 0;
-        font-size: 17px;
+        font-family: var(--rozi-font-display);
+        font-size: 21px;
         line-height: 1.35;
         color: var(--vp-c-text-1);
     }
-}
-.lp-eyebrow {
-    margin: 0 0 14px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--vp-c-text-3);
 }
 .lp-lockup {
     display: flex;
@@ -581,10 +583,13 @@
 }
 .lp-wordmark {
     margin: 0;
-    font-size: 84px;
-    font-weight: 800;
+    font-family: var(--rozi-font-display);
+    font-size: 92px;
+    font-weight: 700;
     line-height: 1;
-    letter-spacing: -0.045em;
+    letter-spacing: -0.05em;
+    /* Space Grotesk's descender-free lowercase sits high in its em box. */
+    padding-bottom: 0.08em;
     /* Shallower than --rozi-gradient so all four glyphs travel the full
        rose-to-violet run rather than sitting in the rose end. */
     background: linear-gradient(100deg, #fd4a80 5%, #982bf2 92%);
@@ -593,23 +598,25 @@
     color: transparent;
 }
 .lp-tagline {
-    margin: 18px auto 0;
-    font-size: 19px;
-    font-weight: 500;
-    line-height: 1.45;
-    letter-spacing: -0.015em;
+    margin: 28px auto 0;
+    font-family: var(--rozi-font-display);
+    font-size: 40px;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.035em;
     color: var(--vp-c-text-1);
     /* One line on desktop; a narrow screen breaks it evenly rather than
        leaving one word alone on the second line. */
-    max-width: 48ch;
+    max-width: 24ch;
     text-wrap: balance;
 }
 .lp-sub {
-    margin: 14px auto 0;
-    font-size: 13px;
-    line-height: 1.75;
+    margin: 18px auto 0;
+    font-size: 17px;
+    line-height: 1.65;
     color: var(--vp-c-text-2);
-    max-width: 76ch;
+    max-width: 54ch;
+    text-wrap: balance;
 }
 
 .lp-install {
@@ -790,10 +797,9 @@
     align-items: center;
     justify-content: center;
     min-height: 40px;
-    padding: 9px 18px;
+    padding: 9px 22px;
     overflow: hidden;
-    font-family: var(--vp-font-family-mono);
-    font-size: 12.5px;
+    font-size: 14.5px;
     font-weight: 600;
     color: var(--vp-c-text-2);
     background: transparent;
@@ -852,89 +858,79 @@
     background: var(--vp-c-bg);
 }
 
-/* ── Facts strip ─────────────────────────────────────────────────────── */
+/* ── Showcase points: a claim in bold, then the rest of the sentence ──── */
 
-/* Number over label rather than one small sentence per pill. These are the
-   page's only hard numbers and they were being read as fine print.
-   Flat, with hairline separators: a filled box with a border and a radius is
-   this page's card, and a card is a thing you click. Seven of them holding
-   static numbers read as a row of keycaps nobody could press - the same
-   recipe `.lp kbd` uses, which is exactly why. Static data gets rules; only
-   links get cards. */
-.lp-facts {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+.lp-points {
     list-style: none;
-    margin: 18px 0 0;
+    margin: 0 0 4px;
     padding: 0;
 }
-.lp-facts li {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 24px;
+.lp-points li {
+    position: relative;
+    padding: 12px 0 12px 20px;
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--vp-c-text-2);
+    border-top: 1px solid var(--vp-c-divider);
+    text-wrap: pretty;
 }
-.lp-facts li + li {
-    border-left: 1px solid var(--vp-c-divider);
+.lp-points li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 21px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vp-c-brand-1);
 }
-.lp-facts b {
-    font-size: 22px;
-    font-weight: 800;
-    line-height: 1.1;
-    letter-spacing: -0.03em;
-    background: var(--rozi-gradient);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-}
-.lp-facts span {
-    font-size: 11.5px;
-    color: var(--vp-c-text-3);
-    text-align: center;
+.lp-points b {
+    font-weight: 600;
+    color: var(--vp-c-text-1);
 }
 
-/* ── Feature cards ───────────────────────────────────────────────────── */
+/* ── Also built in ───────────────────────────────────────────────────── */
 
+/* Open columns on hairlines rather than boxes: none of these is a control,
+   and the link under each is the only thing to press. */
 .lp-features {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-    margin-top: 22px;
+    gap: 44px 40px;
 }
 .lp-feature {
-    padding: 20px;
-    background: var(--vp-c-bg-alt);
-    border: 1px solid var(--vp-c-divider);
-    border-radius: var(--rz-radius);
-    transition: border-color 0.15s;
-}
-.lp-feature:hover {
-    border-color: var(--rz-ring);
+    display: flex;
+    flex-direction: column;
+    padding-top: 20px;
+    border-top: 1px solid var(--vp-c-divider);
 }
 .lp-feature h3 {
     margin: 0 0 10px;
-    font-size: 14px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    color: var(--vp-c-brand-1);
+    font-family: var(--rozi-font-display);
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--vp-c-text-1);
 }
 .lp-feature p {
+    flex: 1;
     margin: 0;
-    font-size: 12.5px;
-    line-height: 1.75;
+    font-size: 15px;
+    line-height: 1.7;
     color: var(--vp-c-text-2);
+    text-wrap: pretty;
 }
 .lp-feature a {
-    display: inline-block;
+    align-self: flex-start;
     margin-top: 14px;
-    font-size: 12px;
-    color: var(--vp-c-text-3);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--vp-c-brand-1);
     text-decoration: none;
 }
 .lp-feature a:hover {
-    color: var(--vp-c-brand-1);
+    text-decoration: underline;
 }
 
 /* ── Captures: copy beside the clip ──────────────────────────────────── */
@@ -947,6 +943,9 @@
 .lp-more-next {
     margin-left: 20px;
 }
+.lp-after-table {
+    margin-top: 20px;
+}
 /* ── Two-column band: keys + config ──────────────────────────────────── */
 
 .lp-two {
@@ -958,7 +957,7 @@
 .lp-keytable {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12.5px;
+    font-size: 14.5px;
 }
 .lp-keytable th {
     padding: 0 16px 8px 0;
@@ -996,7 +995,7 @@
 .lp kbd {
     display: inline-block;
     font-family: var(--vp-font-family-mono);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.4;
     color: var(--vp-c-text-1);
     background: var(--vp-c-bg-alt);
@@ -1008,7 +1007,7 @@
     margin-left: 4px;
 }
 .lp-lead kbd {
-    font-size: 11px;
+    font-size: 12.5px;
 }
 
 /* ── TOML tokens ─────────────────────────────────────────────────────── */
@@ -1199,9 +1198,7 @@
     color: var(--vp-c-text-1);
 }
 .lp-flow span {
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    font-size: 12.5px;
     color: var(--vp-c-text-3);
 }
 
@@ -1227,7 +1224,7 @@
 }
 .lp-defs {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 14px;
 }
 .lp-defs dt {
     margin-top: 12px;
@@ -1242,9 +1239,9 @@
 }
 .lp-defs dd {
     margin: 3px 0 0;
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.6;
-    color: var(--vp-c-text-3);
+    color: var(--vp-c-text-2);
 }
 
 .lp-examples {
@@ -1276,7 +1273,7 @@
     color: var(--vp-c-text-1);
 }
 .lp-example span {
-    font-size: 11.5px;
+    font-size: 13px;
     line-height: 1.5;
     color: var(--vp-c-text-3);
 }
@@ -1299,13 +1296,14 @@
 }
 .lp-area-head h3 {
     margin: 0 0 4px;
-    font-size: 13.5px;
-    font-weight: 700;
+    font-family: var(--rozi-font-display);
+    font-size: 17px;
+    font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--vp-c-text-1);
 }
 .lp-area-head a {
-    font-size: 12px;
+    font-size: 13.5px;
     color: var(--vp-c-brand-1);
     text-decoration: none;
 }
@@ -1314,7 +1312,7 @@
 }
 .lp-area-names {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 14.5px;
     line-height: 1.9;
     color: var(--vp-c-text-2);
 }
@@ -1366,12 +1364,11 @@
     margin-bottom: 26px;
 }
 .lp-doc-group h3 {
-    margin: 0 0 10px;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--vp-c-text-3);
+    margin: 0 0 12px;
+    font-family: var(--rozi-font-display);
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--vp-c-text-1);
 }
 .lp-doc-group ul {
     list-style: none;
@@ -1382,7 +1379,7 @@
     margin-top: 8px;
 }
 .lp-doc-group a {
-    font-size: 12.5px;
+    font-size: 14px;
     color: var(--vp-c-text-2);
     text-decoration: none;
     transition: color 0.15s;
@@ -1409,7 +1406,7 @@
     max-width: var(--lp-max);
     margin: 0 auto;
     padding: 18px var(--lp-edge);
-    font-size: 11.5px;
+    font-size: 13px;
     color: var(--vp-c-text-3);
 }
 .lp-footer a {
@@ -1432,6 +1429,9 @@
     .lp-two.lp-capture {
         grid-template-columns: minmax(0, 1fr);
         gap: 40px;
+    }
+    .lp-features {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .lp-ext {
         grid-template-columns: minmax(0, 1fr);
@@ -1498,31 +1498,23 @@
         height: 68px;
     }
     .lp-tagline {
-        font-size: 17px;
+        font-size: 28px;
+    }
+    .lp-sub {
+        font-size: 16px;
     }
     /* The authored scene leaves 260px around its 1400px terminal plate. Scale
        the scene past the viewport and let .lp clip those decorative margins,
        so the terminal itself fills roughly 93% of a phone screen. */
+    .lp-features {
+        gap: 32px;
+    }
     .lp-features,
     .lp-examples {
         grid-template-columns: minmax(0, 1fr);
     }
     .lp-doc-index {
         column-count: 2;
-    }
-    /* Separators only survive a single row. Wrapped, the second row's first
-       item keeps a rule with nothing to its left, so drop them and space the
-       items instead. */
-    .lp-facts {
-        gap: 14px 0;
-    }
-    /* Three to a row, so five read as 3 + 2 rather than leaving one alone. */
-    .lp-facts li {
-        flex: 0 0 33.3%;
-        padding: 2px 4px;
-    }
-    .lp-facts li + li {
-        border-left: none;
     }
     .lp-flow {
         border-bottom: none;
@@ -1566,13 +1558,10 @@
         font-size: 11px;
     }
     .lp-section {
-        padding-top: 40px;
+        padding-top: 64px;
     }
-    .lp-features {
-        gap: 10px;
-    }
-    .lp-feature {
-        padding: 16px;
+    .lp-head h2 {
+        font-size: 27px;
     }
     /* Two keys and a description do not fit across a phone: the keys take
        one line and the description the line under them. */
@@ -1684,12 +1673,14 @@
 
 /* ── Make it yours ───────────────────────────────────────────────────── */
 
-.lp-capture + .lp-capture,
-.lp-capture + .lp-stack {
+.lp-capture + .lp-capture {
     margin-top: 44px;
 }
 .lp-capture .rz-gallery {
     margin: 0;
+}
+.lp-capture-side .lp-code {
+    margin-top: 20px;
 }
 
 /* The themes gallery's config lines move into the copy column, which has room
@@ -1723,44 +1714,5 @@
     }
     .lp-themes .rz-gallery-caption {
         display: block;
-    }
-}
-
-/* ── Stacked band: copy across the top, the picture full width ──────────── */
-
-.lp-stack-copy {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 48px;
-    margin-bottom: 22px;
-}
-/* The band's own title, at the weight the showcase cards give theirs - the
-   small uppercase .lp-h3 is a label, and read as one here. */
-.lp-stack-head {
-    grid-column: 1 / -1;
-    margin-bottom: 14px;
-}
-.lp-stack-head .lp-eyebrow {
-    margin-bottom: 8px;
-    color: var(--vp-c-brand-1);
-}
-.lp-stack-head h3 {
-    margin: 0;
-    font-size: 22px;
-    line-height: 1.3;
-    letter-spacing: -0.01em;
-    color: var(--vp-c-text-1);
-}
-.lp-stack-copy .lp-more {
-    display: block;
-    width: fit-content;
-    margin-top: 14px;
-}
-.lp-stack .rz-gallery {
-    margin: 0;
-}
-@media (max-width: 1000px) {
-    .lp-stack-copy {
-        grid-template-columns: minmax(0, 1fr);
     }
 }

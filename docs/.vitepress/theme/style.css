@@ -24,9 +24,9 @@
     --vp-c-border: #343858;
 
     /* Text */
-    --vp-c-text-1: #ccd0e6;
-    --vp-c-text-2: #8e93b4;
-    --vp-c-text-3: #5c6185;
+    --vp-c-text-1: #e2e4f2;
+    --vp-c-text-2: #a3a8c6;
+    --vp-c-text-3: #7d82a6;
 
     /* Brand ── the icon gradient: rose into violet */
     --vp-c-brand-1: #fd4a80;
@@ -51,6 +51,14 @@
         transparent 74%
     );
     --rz-picked: var(--rz-rule), var(--rz-glow), var(--vp-c-bg-alt);
+
+    /* The faint light around a framed screenshot or clip: even on every side,
+       rose toward the top left and violet toward the bottom right, like the
+       gradient on the frame's ring. tools/docs-captures/duo-frame.sh draws
+       the same around the windows in its clips. */
+    --rz-window-glow:
+        -6px -6px 28px -12px color-mix(in srgb, #fd4a80 35%, transparent),
+        6px 6px 30px -12px color-mix(in srgb, #982bf2 43%, transparent);
 
     /* Semantic blocks */
     --vp-c-tip-1: #fd4a80;
@@ -91,7 +99,7 @@
     /* Leading for body copy. Doc prose runs the full content column rather
        than a narrower measure - see the block above the heading scale - and a
        line that long needs the extra air between rows to stay trackable. */
-    --rozi-prose-leading: 1.85;
+    --rozi-prose-leading: 1.75;
 
     /* Layout sizing - exact landing values */
     --vp-nav-height: 48px;
@@ -105,11 +113,15 @@
        the end of the file narrows it; nothing else may set its own. */
     --doc-edge: 24px;
 
-    /* Font */
+    /* Fonts: the brand's three. Inter carries prose and interface text,
+       Space Grotesk the headings, and JetBrains Mono only what is typed or
+       shown in a terminal - commands, keys, config, and code. */
     --vp-font-family-base:
-        "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+        "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     --vp-font-family-mono:
         "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --rozi-font-display:
+        "Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
 /* ── Global - 14px base, matches landing --font-size ─────────────────── */
@@ -900,14 +912,14 @@ body {
     padding-top: 32px !important;
 }
 .VPDoc .content-container {
-    max-width: 860px !important;
+    max-width: 800px !important;
 }
 
 /* Measure. Everything in a doc page shares the content column: one left edge,
    one right edge, prose included.
 
    Body copy used to stop at 680px - about eighty characters, a comfortable
-   measure - inside an 860px column. That is the textbook call and it looked
+   measure - inside an 800px column. That is the textbook call and it looked
    wrong here, because the things it does not apply to are boxes: every code
    block, table, and callout ran 180px past the paragraph above it, so the
    right side of a page was a ragged alternation between two edges rather than
@@ -918,11 +930,19 @@ body {
    grows past ~900px, revisit this: the trade stops paying somewhere.
    Nothing gets a max-width here on purpose. */
 
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4 {
+    font-family: var(--rozi-font-display);
+    text-wrap: balance;
+}
+
 /* Headings - a ~1.22 step per level. The previous scale ran 13/14/17, which
    left h3 a bold recolour of body text and h4 identical to it. */
 .vp-doc h1 {
-    font-size: 31px !important;
-    font-weight: 800 !important;
+    font-size: 34px !important;
+    font-weight: 700 !important;
     color: var(--vp-c-text-1) !important;
     letter-spacing: -0.025em;
     line-height: 1.15;
@@ -970,7 +990,8 @@ body {
    height or consecutive paragraphs read as one block. */
 .vp-doc p,
 .vp-doc summary {
-    font-size: 14px;
+    font-size: 15px;
+    text-wrap: pretty;
     color: var(--vp-c-text-2);
     line-height: var(--rozi-prose-leading);
     margin-bottom: 24px;
@@ -980,7 +1001,7 @@ body {
    colour instead. */
 .vp-doc strong {
     color: var(--vp-c-text-1);
-    font-weight: 700;
+    font-weight: 600;
 }
 .vp-doc ul,
 .vp-doc ol {
@@ -988,7 +1009,7 @@ body {
     margin-bottom: 24px;
 }
 .vp-doc li {
-    font-size: 14px;
+    font-size: 15px;
     color: var(--vp-c-text-2);
     line-height: var(--rozi-prose-leading);
     margin-bottom: 8px;
@@ -1238,7 +1259,7 @@ body {
 .vp-doc table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 14px;
     margin: 24px 0;
     display: table;
 }

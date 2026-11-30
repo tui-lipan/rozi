@@ -1,8 +1,7 @@
 /* ── Extension gallery ────────────────────────────────────────────────
-   `ExtensionGallery.vue`: the public extension index as cards. The gallery
-   sits in a doc page, so every rule is scoped under `.rz-extensions`: that
-   outranks the doc's own heading, paragraph, list, and link rules, such as
-   `.vp-doc li + li`, and each card draws its own. */
+   `ExtensionGallery.vue`: the public extension index as cards, on the page
+   `ExtensionsPage.vue` draws. Every rule is scoped under `.rz-extensions`, so
+   the page's own heading, paragraph, and link rules never reach a card. */
 
 .rz-extensions {
     margin: 24px 0 40px;
@@ -26,9 +25,45 @@
     border-radius: var(--rz-radius);
     transition: border-color 0.15s;
 }
-.rz-extensions .rz-extensions-search {
+/* Each control sits in a field that carries its icon: a magnifier for the
+   filter, up and down arrows and a chevron for the sort. */
+.rz-extensions .rz-extensions-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+.rz-extensions .rz-extensions-filter {
     flex: 1 1 220px;
     min-width: 0;
+}
+.rz-extensions .rz-extensions-field svg {
+    position: absolute;
+    left: 11px;
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: var(--vp-c-text-3);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+.rz-extensions .rz-extensions-field svg.rz-extensions-chevron {
+    left: auto;
+    right: 10px;
+    width: 13px;
+    height: 13px;
+}
+.rz-extensions .rz-extensions-search {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    padding-left: 34px;
+}
+.rz-extensions .rz-extensions-sort {
+    padding: 0 32px 0 34px;
+    appearance: none;
+    cursor: pointer;
 }
 .rz-extensions .rz-extensions-search:focus,
 .rz-extensions .rz-extensions-sort:focus {
@@ -76,11 +111,24 @@
     background: #04050c;
     border-bottom: 1px solid var(--vp-c-divider);
 }
-.rz-extensions .rz-extension-media a,
+.rz-extensions .rz-extension-open,
 .rz-extensions .rz-extension-media img {
     display: block;
     width: 100%;
     height: 100%;
+}
+/* The picture opens the details, as the title does. */
+.rz-extensions .rz-extension-open {
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+.rz-extensions .rz-extension-open:focus-visible {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: -2px;
 }
 .rz-extensions .rz-extension-media img {
     object-fit: cover;
@@ -88,6 +136,7 @@
 }
 .rz-extensions .rz-extension-placeholder {
     display: flex;
+    width: 100%;
     align-items: flex-end;
     height: 100%;
     padding: 16px 18px;
@@ -259,4 +308,280 @@
 }
 .rz-extensions .rz-extension-install button:hover {
     color: var(--vp-c-text-1);
+}
+
+/* ── Details ─────────────────────────────────────────────────────────
+   One extension in a modal dialog: its screenshots at full width, the whole
+   description, what it adds, the full install command, and links to its
+   repository and manifest. The dialog element fills the viewport, so a click
+   on it outside the panel closes it. */
+
+.rz-extensions .rz-extension-dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    max-height: none;
+    margin: 0;
+    padding: 24px;
+    overflow-y: auto;
+    color: inherit;
+    background: transparent;
+    border: none;
+}
+.rz-extensions .rz-extension-dialog::backdrop {
+    background: rgb(4 5 12 / 0.72);
+    backdrop-filter: blur(6px);
+}
+.rz-extensions .rz-extension-dialog[open] {
+    display: grid;
+    place-items: center;
+}
+.rz-extensions .rz-extension-panel {
+    width: min(880px, 100%);
+    padding: 26px 28px 24px;
+    background: var(--vp-c-bg-alt);
+    border: 1px solid var(--rz-ring);
+    border-radius: 12px;
+    box-shadow: var(--rz-window-glow), 0 30px 80px -30px rgb(0 0 0 / 0.8);
+    animation: rz-extension-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes rz-extension-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.985);
+    }
+}
+.rz-extensions .rz-extension-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+}
+.rz-extensions .rz-extension-panel-title {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 6px;
+    font-family: var(--rozi-font-display);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--vp-c-text-1);
+}
+.rz-extensions .rz-extension-close {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    color: var(--vp-c-text-2);
+    background: none;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 8px;
+    cursor: pointer;
+    transition:
+        color 0.15s,
+        border-color 0.15s;
+}
+.rz-extensions .rz-extension-close:hover {
+    color: var(--vp-c-text-1);
+    border-color: var(--vp-c-border);
+}
+.rz-extensions .rz-extension-close svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+}
+.rz-extensions .rz-extension-shot {
+    margin: 0 0 20px;
+}
+.rz-extensions .rz-extension-shot > a {
+    display: block;
+    overflow: hidden;
+    background: #04050c;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 8px;
+    cursor: zoom-in;
+}
+.rz-extensions .rz-extension-shot > a img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.rz-extensions .rz-extension-thumbs {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+.rz-extensions .rz-extension-thumbs button {
+    width: 96px;
+    padding: 0;
+    overflow: hidden;
+    aspect-ratio: 16 / 10;
+    background: #04050c;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 6px;
+    opacity: 0.6;
+    cursor: pointer;
+    transition:
+        opacity 0.15s,
+        border-color 0.15s;
+}
+.rz-extensions .rz-extension-thumbs button:hover {
+    opacity: 0.9;
+}
+.rz-extensions .rz-extension-thumbs button.active {
+    opacity: 1;
+    border-color: var(--vp-c-brand-1);
+}
+.rz-extensions .rz-extension-thumbs img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top left;
+}
+.rz-extensions .rz-extension-panel-description {
+    max-width: none;
+    margin: 0 0 18px;
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--vp-c-text-1);
+}
+.rz-extensions .rz-extension-facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 8px 20px;
+    margin: 0 0 20px;
+    font-size: 14px;
+}
+.rz-extensions .rz-extension-facts dt {
+    color: var(--vp-c-text-3);
+}
+.rz-extensions .rz-extension-facts dd {
+    margin: 0;
+    color: var(--vp-c-text-2);
+}
+/* The full command, wrapped rather than cut off. */
+.rz-extensions .rz-extension-install-full code {
+    padding: 10px 12px;
+    font-size: 13px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.rz-extensions .rz-extension-install-full button {
+    padding: 0 16px;
+    font-size: 12px;
+}
+.rz-extensions .rz-extension-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    margin-top: 18px;
+    font-size: 14px;
+}
+.rz-extensions .rz-extension-links a {
+    color: var(--vp-c-brand-1);
+    text-decoration: none;
+}
+.rz-extensions .rz-extension-links a:hover {
+    text-decoration: underline;
+}
+.rz-extensions .rz-extension-dialog :is(a, button):focus-visible {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: 2px;
+}
+@media (max-width: 640px) {
+    .rz-extensions .rz-extension-dialog {
+        padding: 12px;
+    }
+    .rz-extensions .rz-extension-panel {
+        padding: 20px 18px 18px;
+    }
+    .rz-extensions .rz-extension-panel-title {
+        font-size: 22px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .rz-extensions .rz-extension-panel {
+        animation: none;
+    }
+}
+
+/* ── The gallery page ─────────────────────────────────────────────────
+   `ExtensionsPage.vue` renders extension-gallery.md in the landing page's
+   chrome: the heading and lead set like a landing section, the gallery at the
+   page's full width, and the closing section under it. */
+
+.xp-content {
+    padding: 72px 0 96px;
+}
+.xp-content h1 {
+    margin: 0 0 18px;
+    font-family: var(--rozi-font-display);
+    font-size: 48px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+    color: var(--vp-c-text-1);
+}
+.xp-content h2 {
+    margin: 72px 0 12px;
+    font-family: var(--rozi-font-display);
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--vp-c-text-1);
+}
+.xp-content p {
+    max-width: 72ch;
+    margin: 0 0 14px;
+    font-size: 16px;
+    line-height: 1.7;
+    color: var(--vp-c-text-2);
+    text-wrap: pretty;
+}
+.xp-content strong {
+    font-weight: 600;
+    color: var(--vp-c-text-1);
+}
+.xp-content p a {
+    color: var(--vp-c-brand-1);
+    text-decoration: none;
+}
+.xp-content p a:hover {
+    text-decoration: underline;
+}
+.xp-content p code {
+    padding: 1px 5px;
+    font-family: var(--vp-font-family-mono);
+    font-size: 13.5px;
+    color: #b98cf5;
+    background: var(--vp-c-bg);
+    border: 1px solid var(--vp-c-border);
+    border-radius: 2px;
+}
+/* VitePress's anchor link beside each heading belongs to the docs. */
+.xp-content .header-anchor {
+    display: none;
+}
+.xp-content .rz-extensions {
+    margin: 36px 0 0;
+}
+@media (max-width: 720px) {
+    .xp-content {
+        padding: 48px 0 72px;
+    }
+    .xp-content h1 {
+        font-size: 36px;
+    }
+    .xp-content h2 {
+        margin-top: 56px;
+        font-size: 24px;
+    }
 }

@@ -2,6 +2,7 @@
 import DefaultTheme from "vitepress/theme";
 import { useRoute } from "vitepress";
 import { computed } from "vue";
+import ExtensionsPage from "./ExtensionsPage.vue";
 import Landing from "./Landing.vue";
 import NavGitHubLink from "./NavGitHubLink.vue";
 import NavTitleMeta from "./NavTitleMeta.vue";
@@ -10,16 +11,19 @@ const { Layout: DefaultLayout } = DefaultTheme;
 const route = useRoute();
 
 /**
- * `/` is the landing page, which owns its own chrome rather than reusing the
- * docs navbar and sidebar. Every other route is a normal VitePress doc page.
+ * `/` is the landing page and `/extension-gallery` the gallery; both own their
+ * chrome rather than reusing the docs navbar and sidebar. Every other route is
+ * a normal VitePress doc page.
  */
 const isLanding = computed(
   () => route.path === "/" || route.path === "/index.html",
 );
+const isGallery = computed(() => /^\/extension-gallery(\.html)?$/.test(route.path));
 </script>
 
 <template>
   <Landing v-if="isLanding" />
+  <ExtensionsPage v-else-if="isGallery" />
   <template v-else>
     <!-- The landing page's decoration, quieter and kept out of the reading
          column - see `.doc-bg` in style.css. Fixed, so it costs no layout. -->

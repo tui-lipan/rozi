@@ -187,7 +187,7 @@ export default defineConfig({
       "link",
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700;800&family=Space+Grotesk:wght@500;600;700&display=swap",
       },
     ],
   ],
@@ -341,7 +341,6 @@ export default defineConfig({
           { text: "Hooks", link: "/hooks" },
           { text: "Agent skill", link: "/agent-skill" },
           { text: "Extensions", link: "/extensions" },
-          { text: "Extension gallery", link: "/extension-gallery" },
           { text: "Write an extension", link: "/writing-extensions" },
           { text: "Extension testing", link: "/extension-testing" },
           { text: "Automation recipes", link: "/recipes" },

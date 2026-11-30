@@ -4,6 +4,8 @@ import { computed, ref } from "vue";
 import ClipGallery from "./ClipGallery.vue";
 import ConfigTabs from "./ConfigTabs.vue";
 import InstallTabs from "./InstallTabs.vue";
+import SiteFooter from "./SiteFooter.vue";
+import SiteTop from "./SiteTop.vue";
 import { highlightToml } from "./toml";
 import heroClip from "../../assets/captures/hero.mp4";
 import heroPoster from "../../assets/captures/hero-poster.webp";
@@ -11,8 +13,8 @@ import clipAgents from "../../assets/captures/agents.mp4";
 import posterAgents from "../../assets/captures/agents-poster.webp";
 import clipSessions from "../../assets/captures/sessions.mp4";
 import posterSessions from "../../assets/captures/sessions-poster.webp";
-import clipWorktrees from "../../assets/captures/worktrees.mp4";
-import posterWorktrees from "../../assets/captures/worktrees-poster.webp";
+import clipTogether from "../../assets/captures/together.mp4";
+import posterTogether from "../../assets/captures/together-poster.webp";
 import clipGraphics from "../../assets/captures/graphics.mp4";
 import posterGraphics from "../../assets/captures/graphics-poster.webp";
 import captureClip from "../../assets/captures/record-demo.mp4";
@@ -42,7 +44,6 @@ import posterImages from "../../assets/captures/image-effects-poster.webp";
 const { theme } = useData();
 
 const GITHUB = "https://github.com/tui-lipan/rozi";
-const SPONSOR = "https://github.com/sponsors/Razuer";
 const EXAMPLES = `${GITHUB}/tree/master/examples/extensions`;
 
 /* Counted out of the source at build time by config.ts, not typed here. The
@@ -50,25 +51,20 @@ const EXAMPLES = `${GITHUB}/tree/master/examples/extensions`;
    literal. */
 const stats = theme.value.roziFacts;
 
-/* Split rather than pre-joined: the number carries the weight in the chip and
-   the label sits under it, which is what makes the strip readable at a glance
-   instead of a row of small sentences. */
-const facts: [string, string][] = [
-  ["7", "layouts"],
-  [String(stats.commands), "rebindable commands"],
-  [String(stats.agents), "agents detected"],
-  [String(stats.hookEvents), "hook events"],
-  ["3", "supported platforms"],
-];
-
-/* The four things a screenshot of panes cannot show, each recorded working. They share one
-   stage: the cards above it are its tabs, and the clips play through in turn. */
+/* The four things only rozi does, each recorded working. They share one wide
+   stage, so the terminal text in each clip stays readable: the cards above it
+   are its tabs, and the clips play through in turn. Each says one thing once. */
 const showcase = [
   {
-    eyebrow: "Coding agents",
-    title: "See which agent needs you",
+    label: "Agents",
+    title: "Know which agent needs you",
     blurb: "Working, blocked, or done, on every pane at a glance.",
-    body: `rozi reads what coding-agent CLIs draw and marks each pane working, blocked, or done, on this machine and on every connected host. The Agents view, on Alt+A, lists the one waiting on you first, and Enter takes you there. Agents can use rozi too: one can ask another a question and wait for its answer. ${stats.agents} agents are built in.`,
+    lead: `rozi reads what coding-agent CLIs draw and marks each pane working, blocked, or done. ${stats.agents} agents are built in.`,
+    points: [
+      ["The Agents view", "lists the one waiting on you first, and Enter takes you there."],
+      ["Every connected host", "reports its agents too, with a notification when one is blocked."],
+      ["Agents can use rozi:", "one can ask another a question and wait for its answer."],
+    ],
     link: "/agents",
     linkText: "Agent detection",
     window: "~/src — agents",
@@ -80,40 +76,56 @@ const showcase = [
     },
   },
   {
-    eyebrow: "Sessions",
-    title: "Here or over SSH",
-    blurb: "Local and SSH sessions in one picker, still running when you return.",
-    body: "Named sessions keep their panes running after you leave, and Sessions switches between them without closing any. Hosts reached over SSH sit beside your local sessions. The panes run on the host; your theme, keys, and clipboard stay with you, a file path you click there opens on your machine, and a localhost link opens through a forwarded port.",
+    label: "Remote",
+    title: "Other machines, in the same window",
+    blurb: "SSH sessions beside local ones, with your theme, keys, and clipboard.",
+    lead: "Over plain SSH, rozi runs your sessions on another machine and installs itself there when it is missing. Local and remote sessions share one picker, and a dropped connection reconnects in place.",
+    points: [
+      ["Paste a screenshot", "into an agent on the host: rozi uploads it and pastes its path."],
+      ["Open the dev server on the host", "from its localhost link: rozi forwards the port over SSH, and Ports… lists every tunnel."],
+      ["Click a file path", "the host prints and it opens on your machine."],
+    ],
     link: "/remote",
     linkText: "Remote sessions",
     window: "~/src/rozi — live",
     clip: {
       src: clipSessions,
       poster: posterSessions,
-      label: "Sessions",
+      label: "Remote",
       alt: "A live session with a server log, btop, and test watchers. Remote hosts connects to workbox and attaches to its api session over SSH, with lazygit and a git log running on that host. Sessions then switches to a local notes session: yazi, the README in an editor, and a guide.",
     },
   },
   {
-    eyebrow: "Worktrees",
-    title: "A session for every branch",
-    blurb: "Each Git worktree gets its own panes and processes.",
-    body: "Open a worktree from the Worktrees tab or picker and rozi gives it a named session of its own, with its own shells and running processes. Move between branches without stashing; each row shows the branch's pull request and CI status.",
-    link: "/worktrees",
-    linkText: "Worktrees",
-    window: "~/src/rozi — worktrees",
+    label: "Together",
+    title: "Work on it together",
+    blurb: "Two windows or two people on one session, each with their own view.",
+    lead: "Attach a second window, or a teammate, to the same session. Everyone sees the same panes, and each keeps their own focus, theme, and scrollback.",
+    points: [
+      ["One arranges, the others follow:", "the workbar shows CTRL or FOLLOW, and Ctrl+A then g takes control."],
+      ["Share with another account", "on Linux and macOS as a viewer, editor, or controller; over SSH they log in as themselves."],
+      ["Watch without touching:", "--read-only joins without typing or changing the layout."],
+    ],
+    link: "/shared-sessions",
+    linkText: "Shared sessions",
+    window: "two windows, one session",
     clip: {
-      src: clipWorktrees,
-      poster: posterWorktrees,
-      label: "Worktrees",
-      alt: "The Worktrees sidebar lists master and three feature branches with their pull request status. The Worktrees picker opens feat/agent-handoffs, and rozi switches to its own session with lazygit, a test watcher, and a shell in that checkout.",
+      src: clipTogether,
+      poster: posterTogether,
+      label: "Together",
+      frameless: true,
+      alt: "Two rozi windows attached to one session named dev: alice in the rozi theme, controlling the layout, and bob in the Ayu Dark theme, following. alice opens a pane and runs git log, and the pane appears in both windows. bob moves his own focus to it and types git status, which alice sees. bob then takes layout control, the CTRL and FOLLOW labels swap, and his switch to the master layout rearranges alice's window too.",
     },
   },
   {
-    eyebrow: "Real pixels",
-    title: "Images and a whole browser, in a pane",
-    blurb: "Real pictures from any program that speaks the Kitty protocol.",
-    body: "Programs that draw with the Kitty graphics protocol show real images: plots, previews, even terminal-browser. They stay in place under overlays and follow the pane when it moves or fills the screen. On terminals such as Ghostty, rozi hands pictures straight through, so a live web page keeps up; others get iTerm2, sixel, or text-cell images.",
+    label: "Graphics",
+    title: "Real pictures, even a browser",
+    blurb: "Images from any program that speaks the Kitty graphics protocol.",
+    lead: "Programs that draw with the Kitty graphics protocol show real images in a pane: plots, previews, even terminal-browser.",
+    points: [
+      ["Pictures stay put", "under overlays and follow the pane when it moves or fills the screen."],
+      ["On Ghostty and similar terminals,", "rozi hands pictures straight through, so a live web page keeps up."],
+      ["Other terminals", "get iTerm2, sixel, or text-cell images."],
+    ],
     link: "/terminal",
     linkText: "Terminal features",
     window: "~/src/rozi — media",
@@ -139,31 +151,19 @@ const features = [
   },
   {
     title: "Sessions keep running",
-    body: "Detach and your shells, editors, and servers carry on. Come back later, from another window, to the same panes and scrollback. After a reboot, rozi restores the layout, the commands, and their history.",
+    body: "Detach and your shells, editors, and servers carry on; after a reboot, rozi restores the layout, the commands, and their history. Save a layout as a profile and rozi dev brings it back.",
     link: "/sessions",
     linkText: "Sessions",
   },
   {
-    title: "SSH without the friction",
-    body: "rozi installs itself on a host, uses your OpenSSH config, and reconnects when the link drops. Click a file path in a remote pane and it opens on your machine; paste or drop files onto it and they are uploaded.",
-    link: "/remote",
-    linkText: "Remote sessions",
-  },
-  {
-    title: "Share a session",
-    body: "Several clients can attach to one named session and see the same panes and layout, while each keeps its own focus, theme, and scrollback. One controls the layout and the others follow, or join read-only, including from another account on the same machine.",
-    link: "/shared-sessions",
-    linkText: "Shared sessions",
-  },
-  {
-    title: "Save a workspace as a profile",
-    body: "Arrange your panes once and save them with Ctrl+A, then O. rozi dev attaches to the dev session when it is running, or starts it from the profile: the same commands, directories, and layout.",
-    link: "/profiles",
-    linkText: "Profiles",
+    title: "A session for every branch",
+    body: "Open a Git worktree from the Worktrees tab and rozi gives it a session of its own, with its own shells and processes. Each row shows the branch's pull request and CI status.",
+    link: "/worktrees",
+    linkText: "Worktrees",
   },
   {
     title: "A complete terminal in every pane",
-    body: "True color, Kitty graphics, mouse support, drag and drop, scrollback search, and a vi-style copy mode. With shell integration, new panes open in the directory you are working in.",
+    body: "True color, mouse support, drag and drop, scrollback search, and a vi-style copy mode. With shell integration, new panes open in the directory you are working in.",
     link: "/terminal",
     linkText: "Terminal features",
   },
@@ -218,39 +218,44 @@ const catalog: {
     ],
   },
   {
-    title: "The terminal itself",
-    link: "/terminal",
-    linkText: "Terminal features",
+    title: "Remote hosts",
+    link: "/remote",
+    linkText: "Remote sessions",
     names: [
-      "True color",
-      "inline images",
-      "mouse reporting",
-      "scrollback search",
-      "vi copy mode",
-      "clipboard and OSC 52",
-      "drag and drop",
-      "clickable file paths",
-      "hints",
-      "edit scrollback",
-      "shell integration",
-      "pane logging",
-      "synchronized typing",
+      "Installs itself on the host",
+      "local and remote sessions in one picker",
+      "reconnect in place",
+      "hosts watched in the background",
+      "agents on hosts you are not in",
+      "open remote files locally",
+      "upload on paste and drop",
+      "localhost links forwarded",
+      "Files and Git sidebar on the host",
+      "extensions on the remote host",
+      "worktrees on remote hosts",
     ],
   },
   {
-    title: "Sessions and sharing",
+    title: "Sharing",
+    link: "/shared-sessions",
+    linkText: "Shared sessions",
+    names: [
+      "Several windows per session",
+      "own focus, theme, and scrollback",
+      "layout control and follow",
+      "read-only attach",
+      "share with other accounts",
+      "viewer, editor, and controller roles",
+      "Collaborators list",
+    ],
+  },
+  {
+    title: "Sessions",
     link: "/sessions",
     linkText: "Sessions",
     names: [
       "Named sessions",
       "temporary sessions",
-      "several windows per session",
-      "shared sessions",
-      "share with other accounts",
-      "remote over SSH",
-      "open remote files locally",
-      "upload on paste",
-      "SSH port forwarding",
       "worktree sessions",
       "restore after reboot",
       "autosave",
@@ -273,6 +278,26 @@ const catalog: {
       "resume after restore",
       "keep the system awake",
       "agent skill",
+    ],
+  },
+  {
+    title: "The terminal itself",
+    link: "/terminal",
+    linkText: "Terminal features",
+    names: [
+      "True color",
+      "inline images",
+      "mouse reporting",
+      "scrollback search",
+      "vi copy mode",
+      "clipboard and OSC 52",
+      "drag and drop",
+      "clickable file paths",
+      "hints",
+      "edit scrollback",
+      "shell integration",
+      "pane logging",
+      "synchronized typing",
     ],
   },
   {
@@ -314,7 +339,6 @@ const catalog: {
       "services",
       "user commands",
       "extensions",
-      "extensions on the remote host",
       "extension gallery",
       "Vim and Neovim navigation",
     ],
@@ -526,19 +550,6 @@ const CAPTURE_CLIP = [
   },
 ];
 
-const CONFIG_SAMPLE = highlightToml(`[theme]
-name = "catppuccin-mocha"
-
-[input]
-prefix = "ctrl-a"           # the key that starts a command
-modifier = "alt"            # or "super"
-
-[layout]
-default = "dwindle"         # how new workspaces arrange panes
-
-[pane]
-border_style = "rounded"`);
-
 const EXTENSION_SAMPLE = highlightToml(`[extension]
 id = "git-tools"
 title = "Git tools"
@@ -572,56 +583,11 @@ restart = "on-failure"`);
       <span class="lp-bg-mark m3"></span>
     </div>
 
-    <!-- Every link stays on the bar at every width; the 720px block in
-         landing.css tightens them until they fit rather than hiding them
-         behind a button. -->
-    <header class="lp-top">
-      <a class="lp-brand" :href="withBase('/')">
-        <img :src="withBase('/logo.svg')" alt="" width="24" height="24" />
-        <span class="lp-brand-name">rozi</span>
-        <span class="lp-chip">v{{ theme.roziVersion }}</span>
-      </a>
-      <span class="lp-top-spacer" />
-      <a class="lp-top-link" :href="withBase('/getting-started')">Docs</a>
-      <a class="lp-top-link" :href="withBase('/extension-gallery')">Extensions</a>
-      <a
-        class="lp-top-link"
-        href="https://tui-lipan.dev"
-        target="_blank"
-        rel="noopener noreferrer"
-        >tui-lipan ↗</a
-      >
-      <a
-        class="lp-top-link lp-sponsor"
-        :href="SPONSOR"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="M8 14.25s-5.5-3.4-5.5-7.5a3.25 3.25 0 0 1 5.5-2.35A3.25 3.25 0 0 1 13.5 6.75c0 4.1-5.5 7.5-5.5 7.5z"
-          />
-        </svg>
-        <span>Sponsor</span>
-      </a>
-      <a
-        class="lp-top-github"
-        :href="GITHUB"
-        target="_blank"
-        rel="noopener noreferrer"
-        >GitHub ↗</a
-      >
-    </header>
+    <SiteTop />
 
     <main class="lp-main">
       <section class="lp-hero">
         <div class="lp-hero-copy">
-          <p class="lp-eyebrow">Tiling terminal multiplexer</p>
           <div class="lp-lockup">
             <img
               class="lp-mark"
@@ -636,10 +602,9 @@ restart = "on-failure"`);
             Your terminals, tiled like a window manager.
           </p>
           <p class="lp-sub">
-            rozi arranges panes as you open them, keeps named sessions running
-            after you leave, works on other machines over SSH as if they were
-            here, and shows which of your coding agents need you. Change any of
-            it live, from inside rozi. On Linux, macOS, and Windows.
+            A terminal multiplexer that arranges panes as you open them, runs
+            sessions on other machines as if they were here, lets others join
+            them, and shows which coding agent needs you.
           </p>
 
           <InstallTabs />
@@ -649,13 +614,6 @@ restart = "on-failure"`);
               >Get started →</a
             >
             <a class="lp-cta-btn" :href="withBase('/overview')">What it does</a>
-            <a
-              class="lp-cta-btn"
-              :href="GITHUB"
-              target="_blank"
-              rel="noopener noreferrer"
-              >Source ↗</a
-            >
           </div>
         </div>
       </section>
@@ -676,16 +634,10 @@ restart = "on-failure"`);
         <a :href="withBase('/recording')">See how →</a>
       </p>
 
-      <ul class="lp-facts">
-        <li v-for="[value, label] in facts" :key="label">
-          <b>{{ value }}</b><span>{{ label }}</span>
-        </li>
-      </ul>
-
       <section class="lp-section lp-showcase">
         <header class="lp-head">
           <h2>See it work</h2>
-          <p class="lp-head-note">Recorded by rozi · real panes, real programs</p>
+          <p class="lp-head-note">Real panes, real programs</p>
         </header>
         <!-- The cards are the stage's tabs. The playing one fills its rule as
              the clip runs, then hands over to the next. -->
@@ -700,8 +652,7 @@ restart = "on-failure"`);
             :aria-selected="index === showClip"
             @click="showClip = index"
           >
-            <span class="lp-spot-num">0{{ index + 1 }}</span>
-            <span class="lp-eyebrow">{{ item.eyebrow }}</span>
+            <span class="lp-spot-label">{{ item.label }}</span>
             <b>{{ item.title }}</b>
             <span class="lp-spot-blurb">{{ item.blurb }}</span>
             <span class="lp-spot-rule" aria-hidden="true">
@@ -722,18 +673,33 @@ restart = "on-failure"`);
           sheen
           @progress="showProgress = $event"
         />
-        <Transition name="lp-spot-swap" mode="out-in">
-          <div :key="showClip" class="lp-spot-caption">
-            <h3 class="lp-spot-title">{{ showItem.title }}</h3>
-            <p>{{ showItem.body }}</p>
-            <a class="lp-more" :href="withBase(showItem.link)">{{ showItem.linkText }} →</a>
+        <!-- Every caption is rendered into one grid cell, so the tallest sets
+             the height and the autoplaying stage never moves the page below. -->
+        <div class="lp-spot-captions">
+          <div
+            v-for="(item, index) in showcase"
+            :key="item.title"
+            class="lp-spot-caption"
+            :class="{ active: index === showClip }"
+            :aria-hidden="index !== showClip"
+          >
+            <div class="lp-spot-copy">
+              <h3 class="lp-spot-title">{{ item.title }}</h3>
+              <p>{{ item.lead }}</p>
+              <a class="lp-more" :href="withBase(item.link)">{{ item.linkText }} →</a>
+            </div>
+            <ul class="lp-points">
+              <li v-for="[head, rest] in item.points" :key="head">
+                <b>{{ head }}</b> {{ rest }}
+              </li>
+            </ul>
           </div>
-        </Transition>
+        </div>
       </section>
 
       <section class="lp-section">
         <header class="lp-head">
-          <h2>Included features</h2>
+          <h2>Also built in</h2>
           <p class="lp-head-note">All of it works out of the box</p>
         </header>
         <div class="lp-features">
@@ -757,11 +723,8 @@ restart = "on-failure"`);
               frames, or the layout change behind the picker as you go.
               <kbd>Enter</kbd> keeps a value and writes it to
               <code>config.toml</code>; <kbd>Esc</kbd> puts the old one back.
-            </p>
-            <p class="lp-lead">
-              Every tab here is the same workspace. Only the lines under the
-              picture differ, and the programs in the panes pick up the theme
-              too.
+              Every tab here is the same workspace with different lines of
+              config.
             </p>
             <a class="lp-more" :href="withBase('/customize')">Customize rozi →</a>
             <a class="lp-more lp-more-next" :href="withBase('/themes')"
@@ -790,37 +753,6 @@ restart = "on-failure"`);
               :data-label="shot.label"
               :data-code="shot.code"
             />
-          </CaptureGallery>
-        </div>
-
-        <!-- Copy across the top, the flow full width under it: a step
-             through four screens reads best large, and it breaks up the
-             side-by-side bands around it. -->
-        <div class="lp-stack">
-          <div class="lp-stack-copy">
-            <div class="lp-stack-head">
-              <p class="lp-eyebrow">Keybindings</p>
-              <h3>Rebind keys without a manual</h3>
-            </div>
-            <p class="lp-lead">
-              <kbd>Ctrl+A</kbd> then <kbd>?</kbd> lists every key in effect.
-              Pick a command, press the new chord, and rozi shows it before
-              saving, including any command that already uses it. The binding
-              works the moment you confirm.
-            </p>
-            <p class="lp-lead">
-              The prefix and the held modifier are rows in the same list, so
-              moving from <kbd>Alt</kbd> to <kbd>Super</kbd> takes one change.
-              <a class="lp-more" :href="withBase('/keybindings#edit-keybindings-in-rozi')"
-                >Edit keybindings →</a
-              >
-            </p>
-          </div>
-          <CaptureGallery mode="steps" title="Keybindings">
-            <img src="../../assets/captures/keys-find.webp" alt="The Keybindings overlay filtered to new pane" data-label="Find it">
-            <img src="../../assets/captures/keys-record.webp" alt="The recording card showing the chord Ctrl+Alt+N" data-label="Press a key">
-            <img src="../../assets/captures/keys-conflict.webp" alt="The recording card warning that Alt+W is already bound to Close pane" data-label="See conflicts">
-            <img src="../../assets/captures/keys-saved.webp" alt="The Keybindings list showing New pane bound to Ctrl+Alt+N" data-label="Saved">
           </CaptureGallery>
         </div>
       </section>
@@ -880,69 +812,61 @@ restart = "on-failure"`);
         </div>
       </section>
 
-      <section class="lp-section lp-two">
-        <div>
-          <header class="lp-head">
-            <h2>First five minutes</h2>
-          </header>
-          <p class="lp-lead">
-            Every command works two ways: press the prefix, then a key, or
-            hold <kbd>Alt</kbd> and press the key. Rebind either, or hold
-            <kbd>Super</kbd> instead.
-          </p>
-          <table class="lp-keytable">
-            <thead>
-              <tr>
-                <th>Prefix, then a key</th>
-                <th class="lp-modhead">Hold Alt</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in firstKeys" :key="row.what">
-                <td class="lp-keycell">
-                  <kbd>Ctrl+A</kbd><kbd>{{ row.key }}</kbd>
-                </td>
-                <td class="lp-keycell">
-                  <kbd class="mod">{{ row.mod }}</kbd>
-                </td>
-                <td>{{ row.what }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <a class="lp-more" :href="withBase('/keybindings')"
-            >Full key reference →</a
-          >
-        </div>
-
-        <div>
-          <header class="lp-head">
-            <h2>Configuration file</h2>
-          </header>
-          <p class="lp-lead">
-            Everything Settings changes lives in one file,
-            <code>~/.config/rozi/config.toml</code> on Linux and macOS. rozi
-            applies it when you save, without closing a pane, and a mistake
-            never takes it down: a bad value falls back to its default with a
-            warning.
-          </p>
-          <div class="lp-code">
-            <pre><code v-html="CONFIG_SAMPLE"></code></pre>
-          </div>
-          <a class="lp-more" :href="withBase('/configuration')"
-            >Every setting →</a
-          >
-        </div>
-      </section>
-
       <section class="lp-section">
         <header class="lp-head">
-          <h2>Configuration examples</h2>
+          <h2>First five minutes</h2>
           <p class="lp-head-note">
             One file · live reload · {{ stats.commands }} rebindable commands
           </p>
         </header>
-        <ConfigTabs />
+        <div class="lp-two lp-keys">
+          <div>
+            <p class="lp-lead">
+              Every command works two ways: press the prefix, then a key, or
+              hold <kbd>Alt</kbd> and press the key. Rebind either, or hold
+              <kbd>Super</kbd> instead.
+            </p>
+            <table class="lp-keytable">
+              <thead>
+                <tr>
+                  <th>Prefix, then a key</th>
+                  <th class="lp-modhead">Hold Alt</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in firstKeys" :key="row.what">
+                  <td class="lp-keycell">
+                    <kbd>Ctrl+A</kbd><kbd>{{ row.key }}</kbd>
+                  </td>
+                  <td class="lp-keycell">
+                    <kbd class="mod">{{ row.mod }}</kbd>
+                  </td>
+                  <td>{{ row.what }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="lp-lead lp-after-table">
+              <kbd>Ctrl+A</kbd> then <kbd>?</kbd> lists every key in effect.
+              Pick a command and press a new chord to rebind it; rozi shows
+              any command that already uses it before saving.
+            </p>
+            <a class="lp-more" :href="withBase('/keybindings#edit-keybindings-in-rozi')"
+              >Edit keybindings →</a
+            >
+            <a class="lp-more lp-more-next" :href="withBase('/keybindings')"
+              >Full key reference →</a
+            >
+          </div>
+          <div>
+            <p class="lp-lead">
+              Everything Settings changes lives in
+              <code>~/.config/rozi/config.toml</code>. rozi applies it when you
+              save, and a bad value falls back to its default with a warning.
+            </p>
+            <ConfigTabs />
+          </div>
+        </div>
       </section>
 
       <section class="lp-section">
@@ -1012,10 +936,15 @@ restart = "on-failure"`);
               window instead for a demo, then replay it in a terminal or export a
               GIF, a video, or an asciinema cast.
             </p>
-            <p class="lp-lead">
-              <b>This page is the demo:</b> every picture and recording on it
-              came out of these commands.
-            </p>
+            <a class="lp-more" :href="withBase('/control#capturing-the-whole-ui')"
+              >Capturing the screen →</a
+            >
+            <a class="lp-more lp-more-next" :href="withBase('/recording')"
+              >Recording →</a
+            >
+          </div>
+          <div class="lp-capture-side">
+            <ClipGallery :clips="CAPTURE_CLIP" title="~/src/rozi — api" />
             <div class="lp-code">
               <pre><code><span class="tk-comment"># one pane, as text with its colors</span>
 rozi capture-pane --target 3 --render ansi
@@ -1027,14 +956,7 @@ rozi record stop
 rozi record play ~/demo.rozirec --speed 2
 rozi record export ~/demo.rozirec --to png-frames frames</code></pre>
             </div>
-            <a class="lp-more" :href="withBase('/control#capturing-the-whole-ui')"
-              >Capturing the screen →</a
-            >
-            <a class="lp-more lp-more-next" :href="withBase('/recording')"
-              >Recording →</a
-            >
           </div>
-          <ClipGallery :clips="CAPTURE_CLIP" title="~/src/rozi — api" />
         </div>
       </section>
 
@@ -1082,17 +1004,6 @@ rozi record export ~/demo.rozirec --to png-frames frames</code></pre>
       </section>
     </main>
 
-    <footer class="lp-footer">
-      <div class="lp-footer-inner">
-        <span
-          >rozi, built on
-          <a href="https://tui-lipan.dev" target="_blank" rel="noopener noreferrer"
-            >tui-lipan</a
-          ></span
-        >
-        <span class="lp-top-spacer" />
-        <span>MPL-2.0 · © Adam Mikołajczyk</span>
-      </div>
-    </footer>
+    <SiteFooter />
   </div>
 </template>

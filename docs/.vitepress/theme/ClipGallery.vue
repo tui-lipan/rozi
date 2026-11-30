@@ -20,13 +20,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
  * `v-model:active` shares the selected clip's index, so a page can show its config beside the frame.
  *
  * `bare` drops the window frame and tabs, for a single clip that was recorded with its own window.
+ * A clip marked `frameless` draws its own windows, so while it plays the frame around the stage
+ * fades away and leaves its space, and the clip's edges blend into the page.
  *
  * `advance` plays each clip once and moves on to the next, like a slideshow, and reports how far
  * the current one has played through `progress`. `tabs: false` hides the tab row, for a page that
- * draws its own. `sheen` sweeps a light across the stage on each switch, for the one showcase
- * that should feel like a show.
+ * draws its own. `sheen` switches with a wipe instead of a crossfade, for the one showcase that
+ * should feel like a show: a lit edge sweeps across the stage, revealing the next clip behind it
+ * and cutting the last one away in front of it, frame and all.
  */
-type Clip = { src: string; poster: string; label: string; alt: string };
+type Clip = { src: string; poster: string; label: string; alt: string; frameless?: boolean };
 
 const props = withDefaults(
   defineProps<{
@@ -60,8 +63,12 @@ const still = ref(true);
 const inView = ref(false);
 /* Set the first time the frame is on screen; until then only the first clip loads anything. */
 const warm = ref(false);
-/* The sheen across the stage marks a switch, so it waits for the first one. */
-const switched = ref(false);
+/* A wipe in progress: the clip it is cutting away, and whether that one was frameless, so the
+   frame can be cut along the same edge. */
+const wiping = ref(false);
+const leaving = ref(-1);
+const fromFrameless = ref(false);
+let wipe: Animation | undefined;
 
 function playing(el: HTMLVideoElement | undefined, on: boolean) {
   if (!el) return;
@@ -119,10 +126,30 @@ function onEnded(index: number) {
 
 /* Matches the crossfade in gallery.css: the outgoing clip keeps its frame while it fades. */
 const FADE_MS = 700;
+/* Keep in step with the glow's delay in gallery.css. */
+const WIPE_MS = 550;
+
+/* Drives --wipe, the edge's position across the stage, which gallery.css registers so it can be
+   animated; every part of the wipe reads it. */
+function startWipe(before: number) {
+  if (!props.sheen || still.value || !root.value) return;
+  wipe?.cancel();
+  leaving.value = before;
+  fromFrameless.value = !!props.clips[before]?.frameless;
+  wiping.value = true;
+  wipe = root.value.animate([{ "--wipe": "0%" }, { "--wipe": "100%" }], {
+    duration: WIPE_MS,
+    easing: "cubic-bezier(0.65, 0, 0.35, 1)",
+  });
+  wipe.onfinish = () => {
+    wiping.value = false;
+    leaving.value = -1;
+  };
+}
 
 watch(active, (now, before) => {
   emit("progress", 0);
-  switched.value = true;
+  startWipe(before);
   const next = videos[now];
   if (next) next.currentTime = 0;
   sync();
@@ -177,7 +204,17 @@ onBeforeUnmount(() => observer?.disconnect());
       @loadeddata="sync"
     ></video>
   </figure>
-  <figure v-else ref="root" class="rz-gallery rz-clips">
+  <figure
+    v-else
+    ref="root"
+    class="rz-gallery rz-clips"
+    :class="{
+      'rz-clips-frameless': current.frameless,
+      'rz-clips-wipe': sheen,
+      'rz-wiping': wiping,
+      'rz-from-frameless': wiping && fromFrameless,
+    }"
+  >
     <div v-if="tabs && clips.length > 1" class="rz-gallery-tabs" role="tablist" :aria-label="title">
       <button
         v-for="(clip, index) in clips"
@@ -222,7 +259,11 @@ onBeforeUnmount(() => observer?.disconnect());
           v-for="(clip, index) in clips"
           :key="clip.src"
           :ref="(el) => (videos[index] = el as HTMLVideoElement)"
-          :class="{ active: index === active }"
+          :class="{
+            active: index === active,
+            leaving: index === leaving,
+            frameless: clip.frameless,
+          }"
           :src="clip.src"
           :poster="still ? clip.poster : undefined"
           :aria-label="clip.alt"
@@ -238,7 +279,7 @@ onBeforeUnmount(() => observer?.disconnect());
           @timeupdate="onTime(index)"
           @ended="onEnded(index)"
         ></video>
-        <span v-if="sheen && switched" :key="active" class="rz-stage-sheen" aria-hidden="true"></span>
+        <span v-if="wiping" class="rz-stage-edge" aria-hidden="true"></span>
       </div>
     </div>
   </figure>

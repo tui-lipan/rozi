@@ -198,6 +198,53 @@ EOF
   fi
 }
 
+# [VAR=value ...] duo NAME VIEWPORT SETTLE_MS STEPS TITLE_A TITLE_B [EXTRA_CONFIG] [CONFIG_B]
+#
+# Two rozi clients side by side on one session, for a clip of a shared session. duo.py runs window
+# A as `rozi sessions attach $SESSION` and window B as the same with `--follow`, each in a pane of
+# VIEWPORT, and records both panes. B reads its own config directory: the scene's config.toml with
+# CONFIG_B appended, so the two can differ in theme. STEPS use duo.py's syntax, with `a:` or `b:`
+# in front of a step for one window. duo-frame.sh draws the two as windows titled TITLE_A and
+# TITLE_B, wired to one pill naming the session, in a 2560x1440 MP4 with a poster. Use a square
+# VIEWPORT such as 80x40. SETUP must start the session named by SESSION (default `dev`); POSTER
+# is as in `clip`.
+duo() {
+  local name=$1 viewport=$2 settle=$3 steps=$4 title_a=$5 title_b=$6 extra=${7:-} config_b=${8:-}
+  [[ $only == "  " || $only == *" $name "* ]] || return 0
+  prepare_scene "$extra"
+  local session=${SESSION:-dev} config_b_dir=$sandbox/config-b
+  mkdir -p "$config_b_dir"
+  cp -r "$sandbox/config/." "$config_b_dir/"
+  printf '\n%s\n' "$config_b" >>"$config_b_dir/rozi/config.toml"
+
+  local work=$sandbox/duo
+  mkdir -p "$work"
+  sandbox_env timeout 300 python3 "$here/duo.py" "$sandbox/terminal" \
+    "${viewport%x*}" "${viewport#*x}" "$settle" "$steps" "$work/a.rozirec" "$work/b.rozirec" \
+    -- "$bin" sessions attach "$session" \
+    -- env XDG_CONFIG_HOME="$config_b_dir" "$bin" sessions attach "$session" --follow \
+    >"$sandbox/run.log" 2>&1 || { cat "$sandbox/run.log" >&2; exit 1; }
+  stop_sessions
+
+  local side
+  for side in a b; do
+    sandbox_env "$bin" record export "$work/$side.rozirec" --to png-frames "$work/$side" --scale 2 \
+      >/dev/null 2>&1
+  done
+
+  "$here/duo-frame.sh" "$work/a/frames.ffconcat" "$work/b/frames.ffconcat" "$out/$name.mp4" \
+    "$title_a" "$title_b" "$session"
+  if [[ -n ${POSTER:-} ]]; then
+    ffmpeg -loglevel error -y -ss "$POSTER" -i "$out/$name.mp4" -frames:v 1 "$sandbox/poster.png"
+  else
+    ffmpeg -loglevel error -y -sseof -0.1 -i "$out/$name.mp4" -frames:v 1 -update 1 "$sandbox/poster.png"
+  fi
+  magick "$sandbox/poster.png" -quality 90 -define webp:method=6 "$out/$name-poster.webp"
+  mkdir -p "$preview"
+  cp "$out/$name.mp4" "$preview/" && cp "$sandbox/poster.png" "$preview/$name-poster.png"
+  echo "recorded $name"
+}
+
 source "$here/scenes.sh"
 stop_sessions
 rm -rf "$sandbox"

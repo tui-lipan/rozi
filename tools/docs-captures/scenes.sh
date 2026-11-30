@@ -353,6 +353,35 @@ install = "never"
 [remote.hosts.workbox]
 host = "workbox"'
 
+# Two people on one session. alice attaches first and controls the layout; bob follows in his own
+# window and theme. alice opens a pane and runs a command, and both windows show it; bob moves his
+# own focus to that pane and types into it, then takes control and changes the layout, which
+# alice's window follows.
+together_setup='
+rozi --session dev --server >/dev/null 2>&1 &
+sleep 1.5
+rozi --session dev split --argv nvim src/layout/mod.rs >/dev/null
+rozi --session dev split >/dev/null
+sleep 0.5
+'
+SETUP=$together_setup POSTER=12.5 duo together 80x40 2500 "sleep:1000
+a:key:M-Enter
+sleep:1200
+a:type:git --no-pager log --oneline -6
+a:key:Enter
+sleep:1600
+b:key:M-j
+sleep:900
+b:type:git status --short
+b:key:Enter
+sleep:2000
+b:key:C-a
+b:type:g
+sleep:2200
+b:key:M-m
+sleep:3000" "alice — rozi sessions attach dev" "bob — rozi sessions attach dev --follow" "" '[theme]
+name = "ayu-dark"'
+
 # Real pixels in a pane: the rozi logo as an image beside the live website in terminal-browser. The
 # page scrolls, both pictures dim behind the command palette, and the browser fills the screen and
 # renders again at the new size. The logo pane is never hidden and shown again, which re-shows its

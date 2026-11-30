@@ -36,8 +36,10 @@ page renamed out from under a cross-reference.
 | `repoLinks.ts` | Rewrites links that leave `docs/` into GitHub URLs (see below) |
 | `theme/style.css` | Doc-page theme; palette derived from the app icon |
 | `theme/landing.css` | Landing page chrome |
-| `theme/Layout.vue` | Sends `/` to the landing, everything else to the default doc layout plus `.doc-bg` |
-| `theme/Landing.vue` | The landing page, including its own topbar |
+| `theme/Layout.vue` | Sends `/` to the landing and `/extension-gallery` to the gallery page, everything else to the default doc layout plus `.doc-bg` |
+| `theme/Landing.vue` | The landing page |
+| `theme/ExtensionsPage.vue` | The extension gallery in the landing's chrome; its text comes from `extension-gallery.md` |
+| `theme/SiteTop.vue`, `theme/SiteFooter.vue` | The topbar and footer those two pages share |
 | `theme/InstallTabs.vue` | The hero's tabbed install box — see below |
 | `theme/ConfigTabs.vue` | The landing's tabbed `config.toml` samples — see below |
 | `theme/toml.ts` | Colours the landing's TOML samples, which Shiki never sees |

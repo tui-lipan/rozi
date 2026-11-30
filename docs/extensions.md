@@ -2,7 +2,8 @@
 
 An extension adds features to `rozi` without changing `rozi` itself: commands, background services,
 link handlers, sidebar tabs, coding-agent definitions, and suggested keybindings. This page covers
-finding, installing, and managing extensions. To make your own, see
+finding, installing, and managing extensions. Browse public ones in the
+[Extension gallery](extension-gallery.md); to make your own, see
 [Write an extension](writing-extensions.md).
 
 An extension is a directory containing an `extension.toml` manifest and, usually, the programs that

@@ -285,6 +285,11 @@ pub(super) fn pane_resize(ctx: &mut Context<AppRoot>, id: PaneId, cols: u16, row
     if let Some(pane) = find_pane_mut(&mut ctx.state, id) {
         pane.mouse_selection = None;
     }
+    if id == crate::pane::id::POPUP_PANE_ID
+        && let Some(update) = crate::ops::popup::report_viewport(&mut ctx.state, cols, rows)
+    {
+        return update;
+    }
     handle_pane_resize(ctx, id, cols, rows)
 }
 

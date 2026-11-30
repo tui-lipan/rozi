@@ -86,18 +86,22 @@ fn view_git_diff(ctx: &mut Context<AppRoot>, file: SidebarFileMenu) -> Update {
         "rozi-view-diff".to_string(),
         file.path.to_string(),
     ];
+    let path = file
+        .path
+        .strip_prefix(&file.root)
+        .map_or(file.path.as_ref(), |relative| {
+            relative.trim_start_matches(['/', '\\'])
+        });
     let result = crate::pane::launch::PaneLaunch::direct(argv).and_then(|launch| {
-        crate::ops::popup::open_with_identity(
+        crate::ops::popup::open_document(
             ctx,
             crate::state::PaneIdentity {
                 launch: Some(launch),
                 cwd: Some(file.root),
                 keep_open: true,
-                custom_title: Some("Git diff".to_string()),
+                custom_title: Some(format!("Git diff · {path}")),
                 ..Default::default()
             },
-            Some(0.8),
-            Some(0.8),
         )
     });
     result.unwrap_or_else(|error| {

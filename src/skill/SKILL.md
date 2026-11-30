@@ -186,6 +186,7 @@ rozi capture-pane --target <PANE_ID> --wait-for 'Ready' --timeout 1m
 rozi split [COMMAND]
 rozi split --title Tests --argv cargo test -- --nocapture
 rozi split --target <PANE_ID> --split-ratio 0.3 --argv cargo test   # split that pane, new pane 30%
+rozi split --direction down --argv cargo test                       # below, whatever its shape
 ```
 
 By default, `split` does **not** move focus. Its JSON reply carries the new pane's id in `data.id`;
@@ -197,10 +198,11 @@ A split divides a pane as splitting it by hand would:
 - From a UI it divides the calling pane, or the focused one in a `--workspace` you name.
   `--target <PANE_ID>` divides that pane instead, in its own workspace, and cannot go with
   `--workspace`.
-- The direction follows the pane's shape and cannot be chosen: a wide pane splits side by side, a
-  tall one stacks. Outside Dwindle the new pane goes at the end of the layout's order.
-- `--split-ratio` sets the new pane's share. It is refused with `unsupported` outside Dwindle or
-  when the pane would be a lone tile.
+- The direction follows the pane's shape: a wide pane splits side by side, a tall one stacks.
+  `--direction right|down` chooses it. Outside Dwindle the new pane goes at the end of the layout's
+  order.
+- `--split-ratio` sets the new pane's share. It and `--direction` are refused with `unsupported`
+  outside Dwindle or when the pane would be a lone tile.
 
 ### Show the user a preview
 

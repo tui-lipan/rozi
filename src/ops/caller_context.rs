@@ -171,6 +171,7 @@ mod tests {
                     size: None,
                     target: None,
                     split_ratio: None,
+                    direction: None,
                 },
             );
             assert!(

@@ -685,6 +685,7 @@ exec "$ROZI_BIN" subscribe --snapshot pane-spawned session-notification > "$ROZI
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     wait_for_text(&state.join("events"), "pane-spawned");

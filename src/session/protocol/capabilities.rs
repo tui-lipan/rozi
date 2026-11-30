@@ -88,11 +88,13 @@ pub enum Capability {
     /// The server encodes and delivers synthetic mouse gestures through
     /// [`super::ClientMessage::SendMouse`] and the `send-mouse` control command.
     SendMouse,
+    /// The server honors `new-pane` with `direction`, splitting that way whatever the tile's shape.
+    SplitDirection,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 19] = [
+    pub const ALL: [Capability; 20] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -112,6 +114,7 @@ impl Capability {
         Capability::SessionPublish,
         Capability::SessionSharing,
         Capability::SpawnAgentResume,
+        Capability::SplitDirection,
     ];
 
     /// The name this capability travels under.
@@ -136,6 +139,7 @@ impl Capability {
             Capability::AgentAskNoReply => "agent-ask-no-reply",
             Capability::AgentSessionReports => "agent-session-reports",
             Capability::SendMouse => "send-mouse",
+            Capability::SplitDirection => "split-direction",
         }
     }
 
@@ -159,6 +163,7 @@ impl Capability {
             | Self::AgentAskNoReply
             | Self::AgentSessionReports
             | Self::SendMouse => "0.1.2",
+            Self::SplitDirection => "0.2.2",
         }
     }
 

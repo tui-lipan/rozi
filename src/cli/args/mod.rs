@@ -1499,6 +1499,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 let mut size = None;
                 let mut target = None;
                 let mut split_ratio = None;
+                let mut direction = None;
                 let mut output_format = None;
                 let mut passthrough = false;
                 while let Some(arg) = iter.next() {
@@ -1527,6 +1528,17 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                         }
                         "--split-ratio" if !passthrough => {
                             return Err("split --split-ratio specified more than once".to_string());
+                        }
+                        "--direction" if !passthrough && direction.is_none() => {
+                            let message = "split --direction requires right or down";
+                            let value = require_value(&mut iter, message)?;
+                            direction = Some(
+                                control::SplitDirection::parse(&value)
+                                    .ok_or_else(|| message.to_string())?,
+                            );
+                        }
+                        "--direction" if !passthrough => {
+                            return Err("split --direction specified more than once".to_string());
                         }
                         "--format" if !passthrough && output_format.is_none() => {
                             let value = require_value(&mut iter, "--format requires text or json")?;
@@ -1607,6 +1619,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     size,
                     target,
                     split_ratio,
+                    direction,
                 };
                 return Ok(ParsedCli::Control(ControlCli {
                     config_path: cli.config_path.clone(),
@@ -3798,6 +3811,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             }
         );
         assert!(parse_cli_args(vec!["split".into(), "--workspace".into()]).is_err());
@@ -3949,6 +3963,7 @@ mod tests {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         };
 
         assert_eq!(
@@ -3987,6 +4002,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             }
         );
         assert_eq!(
@@ -4033,6 +4049,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             }
         );
         assert!(parse_cli_args(vec!["split".into(), "--argv".into()]).is_err());
@@ -4048,7 +4065,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_split_takes_a_target_a_split_ratio_and_an_output_format() {
+    fn cli_split_takes_its_placement_and_an_output_format() {
         let ParsedCli::Control(control) = parse_cli_args(
             [
                 "split",
@@ -4056,6 +4073,8 @@ mod tests {
                 "4",
                 "--split-ratio",
                 "0.3",
+                "--direction",
+                "down",
                 "--format",
                 "text",
                 "--argv",
@@ -4071,6 +4090,7 @@ mod tests {
         let control::ControlCommand::NewPane {
             target,
             split_ratio,
+            direction,
             argv,
             ..
         } = control.request.command
@@ -4078,6 +4098,7 @@ mod tests {
             panic!("expected new-pane");
         };
         assert_eq!((target, split_ratio), (Some(4), Some(0.3)));
+        assert_eq!(direction, Some(control::SplitDirection::Down));
         assert_eq!(
             argv,
             Some(vec!["tool".to_string(), "--target".to_string()]),
@@ -4091,6 +4112,8 @@ mod tests {
             &["split", "--target", "4", "--target", "5"],
             &["split", "--split-ratio", "wide"],
             &["split", "--split-ratio", "NaN"],
+            &["split", "--direction", "left"],
+            &["split", "--direction", "down", "--direction", "right"],
             &["split", "--format", "yaml"],
         ] {
             assert!(
@@ -4867,6 +4890,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             }
         );
     }

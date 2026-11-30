@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use rozi::control::ExtensionProvenance;
 use rozi::control::{
     CaptureRender, ControlCommand, ControlErrorCode, ControlRequest, ControlResponse, PaneWait,
+    SplitDirection,
 };
 #[cfg(unix)]
 use rozi::control::{MouseAction, MouseButton, MouseModifiers, MousePoint, MouseScrollDirection};
@@ -117,6 +118,7 @@ fn a_headless_split_uses_the_cli_directory_instead_of_the_server_directory() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     assert_eq!(spawned["pty_ready"], true);
@@ -147,6 +149,7 @@ fn a_detached_session_can_be_grown_typed_into_and_read_without_any_client() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     assert_eq!(spawned["accepted"], serde_json::json!(true));
@@ -289,6 +292,7 @@ fn a_detached_session_captures_its_screen_as_ansi_png_and_spans() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     let pane = spawned["id"].as_u64().expect("spawn reported a pane id") as u32;
@@ -387,6 +391,7 @@ fn a_detached_session_reports_its_arrangement_without_any_client() {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         spawned.push(data["id"].as_u64().expect("spawn reported a pane id"));
@@ -446,6 +451,7 @@ fn a_detached_session_can_be_rearranged_without_any_client() {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         panes.push(data["id"].as_u64().expect("spawn reported a pane id") as u32);
@@ -534,6 +540,7 @@ fn split(
         size: None,
         target,
         split_ratio,
+        direction: None,
     }
 }
 
@@ -674,7 +681,53 @@ fn a_detached_split_divides_the_named_pane_at_the_requested_share() {
         assert!(!response.ok, "{case} was accepted");
         assert_eq!(response.code, Some(code), "{case}: {:?}", response.error);
     }
+    let directed = |workspace, target, way| {
+        let mut command = split(workspace, target, None);
+        let ControlCommand::NewPane { direction, .. } = &mut command else {
+            unreachable!();
+        };
+        *direction = Some(way);
+        command
+    };
+    for (case, workspace) in [("alone", 6), ("outside Dwindle", 4)] {
+        let response = control(
+            &session,
+            directed(Some(workspace), None, SplitDirection::Down),
+        );
+        assert_eq!(
+            response.code,
+            Some(ControlErrorCode::Unsupported),
+            "a direction {case}: {:?}",
+            response.error
+        );
+    }
     assert_eq!(count(), panes_before, "a refused split opened nothing");
+
+    // Both ways on the same tile, so its own shape cannot be what decided; and with no target, on
+    // the tile a detached split is appended after.
+    for target in [Some(panes[1]), None] {
+        for way in [SplitDirection::Right, SplitDirection::Down] {
+            let before = arrangement(&session, 2);
+            let workspace = target.is_none().then_some(2);
+            let opened = expect_ok(&session, directed(workspace, target, way))["id"]
+                .as_u64()
+                .expect("spawn reported a pane id") as u32;
+            let after = arrangement(&session, 2);
+            let [nx, ny, nw, nh] = rect_of(&after, opened);
+            let divided = before
+                .iter()
+                .find(|(id, rect, _)| rect_of(&after, *id as u32) != *rect)
+                .unwrap_or_else(|| panic!("{way:?} of {target:?} divided a tile"));
+            if let Some(target) = target {
+                assert_eq!(divided.0, u64::from(target));
+            }
+            let [x, y, w, h] = rect_of(&after, divided.0 as u32);
+            match way {
+                SplitDirection::Right => assert_eq!((nx, ny, nh), (x + w, y, h)),
+                SplitDirection::Down => assert_eq!((nx, ny, nw), (x, y + h, w)),
+            }
+        }
+    }
 }
 
 /// `pane close` ends the pane's process and removes it from the layout in one step, with nobody
@@ -699,6 +752,7 @@ fn a_detached_session_can_close_a_pane_without_any_client() {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         panes.push(data["id"].as_u64().expect("spawn reported a pane id") as u32);
@@ -783,6 +837,7 @@ fn a_client_holding_layout_control_keeps_a_script_from_reshaping_the_session() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     assert!(!refused.ok, "a controller is driving this session");
@@ -821,6 +876,7 @@ fn a_client_holding_layout_control_keeps_a_script_from_reshaping_the_session() {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         if response.ok || Instant::now() >= deadline {
@@ -859,6 +915,7 @@ fn refusals_reach_a_script_with_their_reason_and_nothing_runs() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     )["id"]
         .as_u64()
@@ -879,6 +936,7 @@ fn refusals_reach_a_script_with_their_reason_and_nothing_runs() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
 
@@ -992,6 +1050,7 @@ fn a_command_with_no_target_names_the_panes_it_could_have_meant() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     )["id"]
         .as_u64()
@@ -1023,6 +1082,7 @@ fn a_command_with_no_target_names_the_panes_it_could_have_meant() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     )["id"]
         .as_u64()
@@ -1099,6 +1159,7 @@ fn a_send_that_waits_answers_with_output_that_came_after_its_input() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     let pane = spawned["id"].as_u64().expect("spawn reported a pane id") as u32;
@@ -1204,6 +1265,7 @@ fn pane_identity(session: &str) -> (u32, rozi::session::protocol::SessionInstanc
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     )["id"]
         .as_u64()
@@ -1508,6 +1570,7 @@ fn send_mouse_encodes_gestures_on_the_server_and_refuses_unsupported_modes() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     let pane = spawned["id"].as_u64().expect("spawn reported a pane id") as u32;

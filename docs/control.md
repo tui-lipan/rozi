@@ -376,6 +376,7 @@ to a UI or session:
     "session-services",
     "sidebar-streams",
     "sidebar-tab-settings",
+    "split-direction",
     "split-placement",
     "split-size"
   ]
@@ -528,6 +529,7 @@ With `--remote`, paths resolve on the remote host.
 | `--workspace 1-9` | Open the pane in that workspace. |
 | `--target ID` | Split pane `ID`, in its workspace. Cannot go with `--workspace`. |
 | `--split-ratio R` | Give the new pane this share of the split it opens. Dwindle only. |
+| `--direction right\|down` | Open the new pane on that side of the pane it splits. Dwindle only. |
 | `--focus` | Focus the new pane. |
 | `--keep-open` | Keep the pane after its process exits. |
 | `--size COLSxROWS` | Start the pane at this terminal size, 1 to 1000 cells per side. |
@@ -554,25 +556,29 @@ Scrollable, and Monocle workspaces add the new pane at the end of their order in
 
 From a UI endpoint, `split` divides the pane the command runs in, or the focused pane when it runs
 outside rozi. With `--workspace`, it divides that workspace's focused pane. `--target ID` divides
-pane `ID` instead and opens the new pane in that pane's workspace. The split direction still
-follows the pane's shape, and focus stays where it was.
+pane `ID` instead and opens the new pane in that pane's workspace. Focus stays where it was.
+
+`--direction right` opens the new pane beside the one it splits and `--direction down` below it,
+whatever its shape. It needs a tile to split: outside Dwindle, for a pane a rule floats, and where
+the new pane would be alone, `split` fails with `unsupported` and opens nothing.
 
 `--split-ratio R` gives the new pane that share of the split, from `0.2` to `0.8`, in the same
 layout change that adds it. It is the share `pane set --split-ratio` sets. It works only when the
 new pane lands in a Dwindle workspace beside another tiled pane. Otherwise `split` fails with
 `unsupported` and opens nothing.
 
-`--target` and `--split-ratio` need a session that already has panes. Before any session is
-attached, `split` opens its pane alone in a new session, so it refuses both. While the scratchpad
+`--target`, `--split-ratio`, and `--direction` need a session that already has panes. Before any
+session is attached, `split` opens its pane alone in a new session, so it refuses them. While the scratchpad
 is open, `split` refuses to divide a pane hidden behind it.
 
 ```sh
-# Open a narrow log pane beside the editor in pane 4
-rozi split --target 4 --split-ratio 0.3 --argv tail -f /var/log/app.log
+# Open a short log pane below the editor in pane 4
+rozi split --target 4 --direction down --split-ratio 0.3 --argv tail -f /var/log/app.log
 ```
 
 `rozi api describe` lists `split-placement` when the binary supports `--target` and
-`--split-ratio`. An older binary ignores both.
+`--split-ratio`, and `split-direction` when it supports `--direction`. An older UI ignores an option
+it does not support; an older session server refuses `--direction`.
 
 ### Choose the size of a pane
 
@@ -600,8 +606,8 @@ With `--session`, the server places the pane itself, so a client attaching later
 in the layout. `[[rules]]` apply exactly as they do to a pane a person opens: a rule may float the
 pane, make it fullscreen, and choose its workspace, and an explicit `--workspace` still wins over
 the rule. Without either, the pane lands in workspace 1. With no focus to follow, the new pane is
-added at the end of the workspace's tiling, and the split ratios already set survive. `--target`
-splits the pane it names, as it does through a UI.
+added at the end of the workspace's tiling, and the split ratios already set survive. `--direction`
+alone splits the last tile that way. `--target` splits the pane it names, as it does through a UI.
 
 `[[rules]]` and the configured shell are read from the server's config at the moment of the
 `split`, so an edited rule applies to the next one without restarting the session.

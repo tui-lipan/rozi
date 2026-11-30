@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::SidebarProducerKey;
+use crate::control::{ExtensionProvenance, WorkerId};
+use crate::platform::ipc::IpcConnection;
 
 /// One published row.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -32,9 +34,36 @@ pub struct MenuSnapshot {
     pub rows: Vec<MenuRowSpec>,
 }
 
+/// Ends a producer's connection when its state is dropped, so a publisher that may no longer
+/// publish is told so instead of writing to nobody.
+pub struct MenuStreamConnection(std::sync::Mutex<IpcConnection>);
+
+impl MenuStreamConnection {
+    pub fn new(connection: IpcConnection) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self(connection.into()))
+    }
+}
+
+impl Drop for MenuStreamConnection {
+    fn drop(&mut self) {
+        if let Ok(connection) = self.0.get_mut() {
+            let _ = connection.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+impl std::fmt::Debug for MenuStreamConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MenuStreamConnection")
+    }
+}
+
 pub struct MenuProducer {
     pub key: SidebarProducerKey,
-    pub extension: String,
+    /// Who was admitted, checked again whenever the producer's rows are taken or shown.
+    pub extension: ExtensionProvenance,
+    pub worker: Option<WorkerId>,
+    pub connection: std::sync::Arc<MenuStreamConnection>,
     /// The stream currently speaking for this producer; a replaced stream's late lines are ignored.
     pub stream_id: u64,
     pub rows: Vec<MenuRowSpec>,

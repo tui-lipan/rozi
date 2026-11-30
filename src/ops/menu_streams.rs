@@ -8,7 +8,10 @@ use tui_lipan::prelude::*;
 use crate::AppRoot;
 use crate::config::{MenuContent, menus::MAX_ENTRIES};
 use crate::control::{ControlErrorCode, ControlResponse, ExtensionProvenance, WorkerId};
-use crate::state::{HostKey, MenuProducer, MenuRowSpec, MenuSnapshot, SidebarProducerKey, State};
+use crate::state::{
+    HostKey, MenuProducer, MenuRowSpec, MenuSnapshot, MenuStreamConnection, SidebarProducerKey,
+    State, WorkerBinding,
+};
 
 /// A row id travels in an environment variable, so it stays short and printable.
 const MAX_ROW_ID_BYTES: usize = 256;
@@ -20,6 +23,7 @@ pub struct MenuStreamOpen {
     pub name: Option<String>,
     pub extension: Option<ExtensionProvenance>,
     pub worker: Option<WorkerId>,
+    pub connection: std::sync::Arc<MenuStreamConnection>,
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +58,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: MenuStreamMsg) -> Update {
             producer,
             snapshot,
         } => {
+            reap(&mut ctx.state);
             if let Some(current) = producer_mut(&mut ctx.state, &menu, &producer, stream_id) {
                 current.rows = valid_rows(snapshot.rows);
             }
@@ -121,6 +126,7 @@ fn admit(
             &format!("context menu `{id}` is not a stream menu"),
         ));
     };
+    let command = command.clone();
     let binding = match open.worker {
         Some(worker) => Some(
             crate::ops::extension_workers::live_worker(state, worker)?
@@ -129,13 +135,7 @@ fn admit(
         ),
         None => None,
     };
-    // Another host's rows are that host's words. They may choose what runs there, never what a
-    // process on this machine is handed.
-    if binding
-        .as_ref()
-        .is_some_and(|binding| binding.host != HostKey::Local)
-        && crate::ops::placement::placed_command(state, command).is_none()
-    {
+    if !rows_may_reach(state, binding.as_ref(), &command) {
         return Err(refuse(
             ControlErrorCode::NotPermitted,
             &format!("`{command}` runs on the client, so another host may not publish its rows"),
@@ -166,12 +166,54 @@ fn admit(
         producer.clone(),
         MenuProducer {
             key,
-            extension: extension.id,
+            extension,
+            worker: open.worker,
+            connection: open.connection,
             stream_id: open.stream_id,
             rows,
         },
     );
     Ok((id, producer))
+}
+
+/// Another host's rows are that host's words. They may choose what runs there, never what a process
+/// on this machine is handed.
+fn rows_may_reach(state: &State, binding: Option<&WorkerBinding>, command: &str) -> bool {
+    binding.is_none_or(|binding| binding.host == HostKey::Local)
+        || crate::ops::placement::placed_command(state, command).is_some()
+}
+
+/// Whether `producer` would still be admitted to `menu`: its generation is active, its worker's
+/// credential was not revoked, and the menu still takes its rows.
+fn authorized(state: &State, menu: &str, producer: &MenuProducer) -> bool {
+    let Some(MenuContent::Stream { command }) = state
+        .config
+        .context_menus
+        .iter()
+        .find(|candidate| candidate.id == menu)
+        .map(|menu| &menu.content)
+    else {
+        return false;
+    };
+    crate::config::provenance_is_active(&state.extension_generations, &producer.extension)
+        && producer
+            .worker
+            .is_none_or(|worker| crate::ops::extension_workers::live_worker(state, worker).is_ok())
+        && rows_may_reach(state, producer.key.binding.as_ref(), command)
+}
+
+/// Drop and disconnect producers that may no longer publish. A revoked worker is not trusted to
+/// have stopped: another host may keep its process and its connection.
+pub(crate) fn reap(state: &mut State) {
+    if state.menu_streams.menus.is_empty() {
+        return;
+    }
+    let mut menus = std::mem::take(&mut state.menu_streams.menus);
+    menus.retain(|menu, producers| {
+        producers.retain(|_, producer| authorized(state, menu, producer));
+        !producers.is_empty()
+    });
+    state.menu_streams.menus = menus;
 }
 
 fn valid_rows(rows: Vec<MenuRowSpec>) -> Vec<MenuRowSpec> {
@@ -196,7 +238,7 @@ fn valid_rows(rows: Vec<MenuRowSpec>) -> Vec<MenuRowSpec> {
 /// The rows of a stream menu that apply to the session on screen.
 pub(crate) fn visible_rows<'a>(
     state: &'a State,
-    menu: &str,
+    menu: &'a str,
 ) -> impl Iterator<Item = (&'a str, &'a MenuRowSpec)> {
     state
         .menu_streams
@@ -204,6 +246,7 @@ pub(crate) fn visible_rows<'a>(
         .get(menu)
         .into_iter()
         .flatten()
+        .filter(move |(_, producer)| authorized(state, menu, producer))
         .filter(|(_, producer)| {
             producer
                 .key
@@ -215,18 +258,45 @@ pub(crate) fn visible_rows<'a>(
         .take(MAX_ENTRIES)
 }
 
-/// Drop the producers of extensions whose generation retired.
-pub(crate) fn unload_extensions(state: &mut State, stale: &HashSet<String>) {
-    state.menu_streams.menus.retain(|_, producers| {
-        producers.retain(|_, producer| !stale.contains(&producer.extension));
-        !producers.is_empty()
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{Config, LinkAction, MenuContribution, MenuTarget};
+
+    /// A producer's connection, and the publisher's end of it.
+    fn connection() -> (
+        std::sync::Arc<MenuStreamConnection>,
+        crate::platform::ipc::IpcConnection,
+    ) {
+        use crate::platform::ipc::IpcEndpoint;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("private");
+        crate::platform::fs_security::ensure_private_dir(&directory).unwrap();
+        let endpoint = IpcEndpoint::at_path(directory.join("menu.sock"));
+        let listener = endpoint.bind().unwrap().into_listener();
+        listener.set_nonblocking(false).unwrap();
+        let accepting = std::thread::spawn(move || listener.accept().unwrap());
+        let publisher = endpoint.connect().unwrap();
+        let connection = MenuStreamConnection::new(accepting.join().unwrap());
+        (connection, publisher)
+    }
+
+    /// Whether rozi has ended the publisher's connection.
+    fn ended(publisher: &mut crate::platform::ipc::IpcConnection) -> bool {
+        use std::io::Read;
+
+        publisher
+            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
+        match publisher.read(&mut [0]) {
+            Ok(read) => read == 0,
+            Err(error) => !matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+        }
+    }
 
     fn row(id: &str, label: &str) -> MenuRowSpec {
         MenuRowSpec {
@@ -294,6 +364,7 @@ mod tests {
                 generation: generation.into(),
             }),
             worker: None,
+            connection: connection().0,
         };
         assert!(admit(&mut state, open("live", None, "gen")).is_err());
         assert!(admit(&mut state, open("tools.live", None, "gen")).is_err());
@@ -303,34 +374,43 @@ mod tests {
         assert!(admit(&mut state, open("live", Some("tools"), "gen")).is_ok());
     }
 
-    /// Another host's rows never reach a command that runs on this client, and show only while a
-    /// session on that host is on screen.
-    #[test]
-    fn a_remote_hosts_rows_stay_with_that_host() {
-        use crate::session::remote::RemoteTarget;
-        use crate::state::{WorkerBinding, WorkerKind, WorkerRuntime};
+    fn live_menu(command: &str) -> MenuContribution {
+        MenuContribution {
+            id: "tools.live".into(),
+            label: "Menu".into(),
+            on: vec![MenuTarget::Pane],
+            content: MenuContent::Stream {
+                command: command.into(),
+            },
+            hidden: false,
+        }
+    }
 
-        let target = RemoteTarget::Alias("pc".into());
-        let binding = WorkerBinding {
-            host: HostKey::Remote(target.clone()),
-            session: None,
-        };
-        let config = Config {
-            context_menus: vec![MenuContribution {
-                id: "tools.live".into(),
-                label: "Menu".into(),
-                on: vec![MenuTarget::Pane],
-                content: MenuContent::Stream {
-                    command: "tools.open".into(),
-                },
-                hidden: false,
-            }],
-            ..Config::default()
-        };
-        let mut state = State::new(config, tui_lipan::Theme::default());
+    fn state_with(menu: MenuContribution) -> State {
+        let mut state = State::new(
+            Config {
+                context_menus: vec![menu],
+                ..Config::default()
+            },
+            tui_lipan::Theme::default(),
+        );
         state
             .extension_generations
             .insert("tools".to_string(), "gen".to_string());
+        state
+    }
+
+    /// Admit a producer running as a worker on `host`, and give it a row.
+    fn publish(
+        state: &mut State,
+        host: HostKey,
+    ) -> (
+        std::result::Result<String, ControlResponse>,
+        WorkerId,
+        crate::platform::ipc::IpcConnection,
+    ) {
+        use crate::state::{WorkerKind, WorkerRuntime};
+
         let extension = ExtensionProvenance {
             id: "tools".into(),
             generation: "gen".into(),
@@ -340,46 +420,133 @@ mod tests {
             .issue(
                 extension.clone(),
                 crate::config::Placement::EachHost,
-                binding.clone(),
+                WorkerBinding {
+                    host,
+                    session: None,
+                },
                 WorkerRuntime(1),
                 WorkerKind::Service {
                     name: "tools.watch".into(),
                 },
             )
             .id;
-        let refused = admit(
-            &mut state,
+        let (connection, publisher) = connection();
+        let admitted = admit(
+            state,
             MenuStreamOpen {
                 stream_id: 1,
                 menu: "live".into(),
                 name: None,
                 extension: Some(extension),
                 worker: Some(worker),
+                connection,
             },
         )
-        .unwrap_err();
-        assert_eq!(refused.code, Some(ControlErrorCode::NotPermitted));
+        .map(|(_, producer)| {
+            producer_mut(state, "tools.live", &producer, 1)
+                .expect("admitted")
+                .rows = vec![row("claude", "Claude")];
+            producer
+        });
+        (admitted, worker, publisher)
+    }
 
-        let key = SidebarProducerKey {
-            binding: Some(binding),
-            name: None,
-        };
-        state.menu_streams.menus.insert(
-            "tools.live".into(),
-            [(
-                key.id(),
-                MenuProducer {
-                    key,
-                    extension: "tools".into(),
-                    stream_id: 1,
-                    rows: vec![row("claude", "Claude")],
+    fn rows(state: &State) -> usize {
+        visible_rows(state, "tools.live").count()
+    }
+
+    /// A producer is dropped and disconnected as soon as it would no longer be admitted, however it
+    /// lost that. Nothing is shown or taken in between, even before the drop.
+    #[test]
+    fn a_producer_outlives_neither_its_credential_nor_its_generation_nor_its_menu() {
+        type Loss = fn(&mut State, WorkerId);
+        let losses: [(&str, Loss); 4] = [
+            ("credential", |state, worker| {
+                state.extension_workers.revoke(worker);
+            }),
+            ("generation", |state, _| {
+                state
+                    .extension_generations
+                    .insert("tools".to_string(), "next".to_string());
+            }),
+            ("extension", |state, _| {
+                state.extension_generations.clear();
+            }),
+            ("menu", |state, _| state.config.context_menus.clear()),
+        ];
+        for (case, lose) in losses {
+            let mut state = state_with(live_menu("tools.open"));
+            state.current_mut().session_attached = true;
+            let (admitted, worker, mut publisher) = publish(&mut state, HostKey::Local);
+            let producer = admitted.expect("admitted");
+            reap(&mut state);
+            assert_eq!(rows(&state), 1, "{case}");
+            assert!(!ended(&mut publisher), "{case}: still connected");
+
+            lose(&mut state, worker);
+            assert_eq!(rows(&state), 0, "{case}: shown before the drop");
+            reap(&mut state);
+            assert!(
+                producer_mut(&mut state, "tools.live", &producer, 1).is_none(),
+                "{case}: a later snapshot has nowhere to land"
+            );
+            assert!(ended(&mut publisher), "{case}: left connected");
+        }
+    }
+
+    /// Another host's rows never reach a command that runs on this client, whether the menu ran it
+    /// when the stream opened or runs it now, and show only while a session on that host is on
+    /// screen.
+    #[test]
+    fn a_remote_hosts_rows_stay_with_that_host() {
+        use crate::session::remote::RemoteTarget;
+
+        let target = RemoteTarget::Alias("pc".into());
+        let host = HostKey::Remote(target.clone());
+        let mut state = state_with(live_menu("tools.open"));
+        let (refused, ..) = publish(&mut state, host.clone());
+        assert_eq!(
+            refused.unwrap_err().code,
+            Some(ControlErrorCode::NotPermitted)
+        );
+
+        let mut state = state_with(live_menu("tools.placed"));
+        state.config.extension_placements = placements_with("tools.placed");
+        let (admitted, _, mut publisher) = publish(&mut state, host);
+        admitted.expect("the command runs on the host");
+        state.current_mut().session_attached = true;
+        assert_eq!(rows(&state), 0);
+        state.current_mut().remote_target = Some(target);
+        assert_eq!(rows(&state), 1);
+
+        state.config.context_menus = vec![live_menu("tools.open")];
+        assert_eq!(rows(&state), 0);
+        reap(&mut state);
+        assert!(ended(&mut publisher));
+    }
+
+    fn placements_with(
+        command: &str,
+    ) -> std::collections::BTreeMap<String, crate::config::SharedPlacements> {
+        let placements = crate::config::ExtensionPlacements {
+            id: "tools".into(),
+            platforms: Vec::new(),
+            local_dir: String::new(),
+            bundle: std::sync::Arc::new(
+                crate::extension_runtime::bundle::Bundle::from_files(Vec::new()).unwrap(),
+            ),
+            commands: [(
+                command.to_string(),
+                crate::config::PlacedCommand {
+                    placement: crate::config::Placement::ActiveSession,
+                    launch: crate::config::LaunchTemplate::Direct(vec!["true".into()]),
                 },
             )]
             .into(),
-        );
-        state.current_mut().session_attached = true;
-        assert_eq!(visible_rows(&state, "tools.live").count(), 0);
-        state.current_mut().remote_target = Some(target);
-        assert_eq!(visible_rows(&state, "tools.live").count(), 1);
+            tabs: Default::default(),
+            services: Vec::new(),
+            client_unsupported: None,
+        };
+        [("tools".to_string(), std::sync::Arc::new(placements))].into()
     }
 }

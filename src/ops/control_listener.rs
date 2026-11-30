@@ -272,6 +272,9 @@ fn run_menu_stream(
     let Ok(reader_stream) = control_stream_reader(&stream) else {
         return;
     };
+    // Held until the answer is written: the last one dropped ends the connection, and a refused
+    // producer's has to outlive its refusal.
+    let connection = open.connection.clone();
     let (ack_tx, ack_rx) = mpsc::channel();
     link.send(Msg::MenuStream(MenuStreamMsg::Open {
         open: Box::new(open),
@@ -293,6 +296,7 @@ fn run_menu_stream(
         Err(response) => return reply(&response),
     };
     reply(&ControlResponse::empty());
+    drop(connection);
     for line in control_lines(reader_stream) {
         let line = match line {
             Ok(line) => line,
@@ -731,6 +735,9 @@ pub(crate) fn serve_connection(
     if let ControlCommand::MenuPublish { menu, name } = &request.command {
         static NEXT_MENU_STREAM_ID: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(1);
+        let Ok(connection) = stream.try_clone() else {
+            return;
+        };
         run_menu_stream(
             stream,
             link,
@@ -740,6 +747,7 @@ pub(crate) fn serve_connection(
                 name: name.clone(),
                 extension: request.extension.clone(),
                 worker,
+                connection: crate::state::MenuStreamConnection::new(connection),
             },
         );
         return;

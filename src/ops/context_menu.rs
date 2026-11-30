@@ -1025,6 +1025,68 @@ mod tests {
         });
     }
 
+    /// A contributed pane opens beside the scratch pane clicked, not the focused one.
+    #[test]
+    fn a_contributed_pane_splits_the_unfocused_scratch_pane_it_was_chosen_on() {
+        use crate::config::{LinkAction, MenuContent, MenuContribution, MenuTarget};
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 40,
+            });
+            let ids = [101, 102];
+            {
+                let state = backend.state_mut();
+                state.config.animations.enabled = false;
+                for id in ids {
+                    state
+                        .scratch
+                        .panes
+                        .push(Pane::new_local(id, 100, FloatRect::default()));
+                    append_tiled_window(&mut state.scratch, id);
+                }
+                state.next_scratch_pane_id = 103;
+                state.scratch.focused_pane = Some(ids[1]);
+                state.scratch_visible = true;
+                state.current_mut().session_attached = true;
+                state.config.context_menus = vec![MenuContribution {
+                    id: "config:0".into(),
+                    label: "Probe".into(),
+                    on: vec![MenuTarget::Pane],
+                    content: MenuContent::Action(LinkAction::Inline(
+                        crate::config::UserCommandAction::Run {
+                            command: "true".into(),
+                            keep_open: false,
+                        },
+                    )),
+                    hidden: false,
+                }];
+            }
+            backend.render();
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::Pane {
+                    id: ids[0],
+                    anchor: (5, 30),
+                }))
+                .expect("open");
+            assert!(backend.state().context_menu.is_some());
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::Activate(
+                    super::contributed::action_id(0, 0).into(),
+                )))
+                .expect("choose");
+            let tree = backend.state().scratch.tile_tree.clone().expect("a tiling");
+            assert_eq!(
+                crate::layout::tiling::sibling_leaves(&tree, 103),
+                Some(vec![ids[0]]),
+                "{tree:?}"
+            );
+        });
+    }
+
     #[test]
     fn sidebar_menu_moves_an_off_workspace_pane_without_following_it() {
         crate::test_support::on_large_stack(|| {

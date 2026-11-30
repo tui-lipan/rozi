@@ -3120,6 +3120,60 @@ command = "open"
         }
     }
 
+    /// A host's published rows were admitted for the command the menu ran then, so pointing the
+    /// menu at another command has to retire the generation that published them.
+    #[test]
+    fn retargeting_a_stream_menu_retires_the_generation_that_publishes_to_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let text = format!(
+            r#"{}
+[[commands]]
+id = "placed"
+exec = ["python3", "{{extension_dir}}/bin/run.py"]
+placement = "active-session"
+[[commands]]
+id = "client"
+exec = ["python3", "{{extension_dir}}/bin/run.py"]
+[[context_menus]]
+name = "live"
+label = "Live"
+stream = true
+command = "placed"
+[[services]]
+name = "watch"
+exec = ["python3", "{{extension_dir}}/bin/run.py"]
+placement = "each-host"
+"#,
+            manifest("tools", "1")
+        );
+        let directory = write_manifest(temp.path(), "tools", &text);
+        write_program(&directory, "bin/run.py");
+        let load = || {
+            let contributions =
+                scan_extensions_in(temp.path()).into_contributions(&[], &Default::default());
+            assert_eq!(
+                contributions.problem_count, 0,
+                "{:?}",
+                contributions.warnings
+            );
+            crate::config::Config {
+                extension_runtime: contributions.runtime,
+                ..Default::default()
+            }
+        };
+        let mut before = load();
+        let (tokens, _) = reconcile_generations(None, &mut before, &Default::default());
+        let (_, retired) = reconcile_generations(Some(&before), &mut load(), &tokens);
+        assert!(retired.is_empty(), "nothing changed");
+        std::fs::write(
+            directory.join("extension.toml"),
+            text.replace("command = \"placed\"", "command = \"client\""),
+        )
+        .unwrap();
+        let (_, retired) = reconcile_generations(Some(&before), &mut load(), &tokens);
+        assert!(retired.contains("tools"));
+    }
+
     #[test]
     fn docking_contributions_are_declarative_namespaced_and_atomic() {
         let temp = tempfile::tempdir().unwrap();

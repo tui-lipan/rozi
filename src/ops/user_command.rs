@@ -91,12 +91,11 @@ pub(crate) fn execute_with_env_from_pane(
                 ..PaneIdentity::default()
             };
             if ctx.state.scratch_visible {
-                return crate::pane::lifecycle::spawn_pane_in_scratch(
-                    ctx,
-                    ctx.state.scratch.focused_pane,
-                    identity,
-                )
-                .1;
+                // Beside the pane it was started from, as in a workspace.
+                let beside = source
+                    .filter(|id| crate::scratchpad::contains(&ctx.state, *id))
+                    .or(ctx.state.scratch.focused_pane);
+                return crate::pane::lifecycle::spawn_pane_in_scratch(ctx, beside, identity).1;
             }
             // Beside the pane it was started from, which need not be the focused one.
             crate::pane::lifecycle::spawn_interactive_pane(

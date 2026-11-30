@@ -961,7 +961,8 @@ the [Menu stream protocol](control-protocol.md#menu-stream). The chosen row's `i
 command as `ROZI_MENU_ENTRY`. Treat it as untrusted input: look it up rather than running it.
 
 A placed process's rows show only while the session on screen is within its placement, so an
-`each-host` service lists what each host has. The submenu is left out while it has no rows.
+`each-host` service lists what each host has. The submenu is left out while it has no rows. See
+[Agent launcher](https://github.com/tui-lipan/rozi-agent-launcher) for a complete example.
 
 ## Keep state
 
@@ -1235,7 +1236,5 @@ The repository also includes these example extensions:
   tab
 - [Test loop](../examples/extensions/test-loop/) — a session service and an action that run a
   project's tests when an agent finishes a turn, with no UI attached
-- [Agent launcher](../examples/extensions/agent-launcher/) — a right-click submenu of the coding agents
-  installed on the session's host
 
 See [Automation recipes](recipes.md) for smaller building blocks.

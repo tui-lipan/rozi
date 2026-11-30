@@ -110,6 +110,7 @@ impl CatalogEntry {
             "tui-lipan/antigravity-rozi-sessions"
                 | "tui-lipan/claude-rozi-sessions"
                 | "tui-lipan/codex-rozi-sessions"
+                | "tui-lipan/rozi-agent-launcher"
                 | "tui-lipan/rozi-finder"
                 | "tui-lipan/rozi-terminal-browser"
                 | "tui-lipan/vim-rozi-navigator"

@@ -1121,6 +1121,7 @@ fn installed_info(id: &str) -> rozi::config::ExtensionInfo {
         status: rozi::config::ExtensionStatus::Loaded,
         commands: Vec::new(),
         link_handlers: Vec::new(),
+        context_menus: Vec::new(),
         services: Vec::new(),
         agents: Vec::new(),
         sidebar_tabs: Vec::new(),

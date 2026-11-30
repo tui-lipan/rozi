@@ -12,6 +12,7 @@ use super::{
 pub(crate) struct ExtensionContributions {
     pub(crate) commands: Vec<NamedCommand>,
     pub(crate) link_handlers: Vec<crate::config::LinkHandler>,
+    pub(crate) context_menus: Vec<crate::config::MenuContribution>,
     pub(crate) services: Vec<ServiceConfig>,
     pub(crate) agents: Vec<crate::agent_detection::AgentDefinition>,
     pub(crate) sidebar_tabs: Vec<SidebarTab>,
@@ -41,6 +42,7 @@ pub(super) fn build(
     scan.apply_disabled(disabled);
     let mut commands = Vec::new();
     let mut link_handlers = Vec::new();
+    let mut context_menus = Vec::new();
     let mut services = Vec::new();
     let mut agents = Vec::new();
     let mut sidebar_tabs = Vec::new();
@@ -120,6 +122,7 @@ pub(super) fn build(
             }
             commands.extend(extension_commands);
             link_handlers.extend(extension.link_handlers);
+            context_menus.extend(extension.context_menus);
             services.extend(extension_services);
             agents.extend(extension.agents);
             sidebar_tabs.extend(extension_tabs);
@@ -164,6 +167,7 @@ pub(super) fn build(
     ExtensionContributions {
         commands,
         link_handlers,
+        context_menus,
         services,
         agents,
         sidebar_tabs,

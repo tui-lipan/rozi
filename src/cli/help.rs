@@ -339,6 +339,10 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "Publish activity rows over stdio",
             ),
             row(
+                "menu publish --menu M [--name N]",
+                "Publish rows to an extension's stream menu",
+            ),
+            row(
                 "sidebar publish --tab T [--name N]",
                 "Publish rows to a sidebar stream tab over stdio",
             ),

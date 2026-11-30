@@ -417,6 +417,9 @@ pub(crate) fn handle_control_request(
         ControlCommand::SidebarPublish { .. } => {
             ControlResponse::error("sidebar-publish is handled by the control listener")
         }
+        ControlCommand::MenuPublish { .. } => {
+            ControlResponse::error("menu-publish is handled by the control listener")
+        }
         ControlCommand::Pick { .. } => {
             ControlResponse::error("pick is handled by the control listener")
         }

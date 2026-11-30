@@ -26,7 +26,34 @@ pub(super) struct OpenActionFileConfig {
     action: UserCommandTableSpec,
 }
 
+impl OpenActionFileConfig {
+    /// Whether no action was given at all.
+    pub(super) fn is_empty(&self) -> bool {
+        self.command.is_none()
+            && self.action.run.is_none()
+            && self.action.popup.is_none()
+            && self.action.exec.is_none()
+            && self.action.send.is_none()
+            && self.action.keep_open.is_none()
+    }
+}
+
 pub(super) fn parse_open_action(
+    table: OpenActionFileConfig,
+    context: &str,
+    warnings: &mut Vec<String>,
+) -> Option<LinkAction> {
+    if table.command.is_none() && table.action.send.is_some() {
+        warnings.push(format!(
+            "{context} cannot use `send`; use `run`, `popup`, or `exec`; skipped"
+        ));
+        return None;
+    }
+    parse_menu_action(table, context, warnings)
+}
+
+/// A context menu row's action: what a link may run, or `send` to type into the clicked pane.
+pub(super) fn parse_menu_action(
     table: OpenActionFileConfig,
     context: &str,
     warnings: &mut Vec<String>,
@@ -47,14 +74,7 @@ pub(super) fn parse_open_action(
         }
         return Some(LinkAction::Command(command.to_string()));
     }
-    let table = table.action;
-    if table.send.is_some() {
-        warnings.push(format!(
-            "{context} cannot use `send`; use `run`, `popup`, or `exec`; skipped"
-        ));
-        return None;
-    }
-    super::input::parse_user_command_action(table, context, warnings).map(LinkAction::Inline)
+    super::input::parse_user_command_action(table.action, context, warnings).map(LinkAction::Inline)
 }
 
 pub(super) fn build_handlers(raw: LinksFileConfig, warnings: &mut Vec<String>) -> Vec<LinkHandler> {

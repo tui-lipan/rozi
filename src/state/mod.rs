@@ -22,6 +22,7 @@ mod extension_runtime;
 mod extension_workers;
 mod identity;
 mod keybindings;
+mod menu_streams;
 mod mode;
 mod pane;
 mod pickers;
@@ -54,6 +55,7 @@ pub use extension_runtime::*;
 pub use extension_workers::*;
 pub use identity::*;
 pub use keybindings::*;
+pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
 pub use pickers::*;
@@ -401,6 +403,7 @@ pub struct State {
     pub agent_attention: AgentAttention,
     /// Rows programs publish to stream tabs, by tab and producer.
     pub sidebar_streams: SidebarStreams,
+    pub menu_streams: MenuStreams,
     /// The pane the Agents view aimed at, waiting for the session that owns it to arrive.
     pub pending_agent_jump: Option<PendingAgentJump>,
     /// Live remote-host monitors, caches, and discovery. Overlay pickers stay on this struct.
@@ -836,6 +839,7 @@ impl State {
             agent_pull_requests: AgentPullRequests::default(),
             agent_attention: AgentAttention::default(),
             sidebar_streams: SidebarStreams::default(),
+            menu_streams: MenuStreams::default(),
             pending_agent_jump: None,
             remote: RemoteRuntimeState::default(),
             ports: PortForwardRuntimeState::default(),

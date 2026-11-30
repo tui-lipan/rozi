@@ -16,6 +16,28 @@ pub struct ContextMenuState {
     pub anchor: (u16, u16),
     /// Pane text offered by Copy. The press on a menu row can clear the widget's selection.
     pub pane_selection: Option<String>,
+    /// The contributed rows it opened with. Rows published while it is open wait for the next one,
+    /// so nothing moves under the pointer.
+    pub contributed: Vec<ContributedMenu>,
+}
+
+/// A row or submenu contributed to the open menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContributedMenu {
+    pub id: String,
+    pub label: String,
+    pub submenu: bool,
+    pub rows: Vec<ContributedRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContributedRow {
+    pub label: String,
+    pub detail: Option<String>,
+    pub disabled: bool,
+    pub action: crate::config::LinkAction,
+    /// A published row's producer and id.
+    pub entry: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

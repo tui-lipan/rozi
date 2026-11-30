@@ -1342,12 +1342,50 @@ CLI bridge:
 rozi sidebar publish --tab TAB [--name NAME]
 ```
 
+## Menu stream
+
+A menu stream publishes rows into one of an extension's
+[stream menus](writing-extensions.md#stream-menus). Only that extension's processes may open it:
+
+```json
+{"cmd":"menu-publish","menu":"agents"}
+```
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `menu` | string | required | The menu's local name in the manifest. |
+| `name` | string or null | null | Tells apart several producers in the same place, as on a [sidebar stream](#sidebar-stream). |
+
+After `{"ok":true}`, the producer writes complete snapshots, one JSON object per line. Nothing is
+written back: choosing a row runs the menu's command.
+
+```json
+{"rows":[{"id":"claude","label":"Claude Code"},{"id":"codex","label":"Codex","detail":"beta","disabled":true}]}
+```
+
+| Row field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `id` | string | required | Reaches the command as `ROZI_MENU_ENTRY`. Unique in the snapshot, at most 256 bytes, no control characters. |
+| `label` | string | required | The row's text, cut at 60 characters. |
+| `detail` | string | none | Shown muted at the right edge. |
+| `disabled` | bool | `false` | Dims the row and makes it inert. |
+
+A menu shows at most 64 rows, and a row that breaks these rules is dropped. A menu that is already
+open keeps the rows it opened with. Producers are identified as on a
+[sidebar stream](#sidebar-stream).
+
+CLI bridge:
+
+```sh
+rozi menu publish --menu MENU [--name NAME]
+```
+
 ## Stream ownership
 
 The CLI attaches the extension `id` and `generation` when both are present in its environment, and
 a placed process's `credential`.
 Picker, publisher, and subscription streams owned by an extension close when its generation
-retires, and its sidebar streams' rows are withdrawn: when the extension is disabled, removed, or has a change that affects its processes.
+retires, and its sidebar and menu streams' rows are withdrawn: when the extension is disabled, removed, or has a change that affects its processes.
 Changes to metadata only keep the generation.
 
 ### Session service credentials

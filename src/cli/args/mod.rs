@@ -1298,16 +1298,17 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     command,
                 }));
             }
-            "sidebar" => {
+            group @ ("sidebar" | "menu") => {
                 let Some(verb) = iter.next() else {
-                    return Err("sidebar requires a subcommand: publish".to_string());
+                    return Err(format!("{group} requires a subcommand: publish"));
                 };
                 if verb != "publish" {
                     return Err(format!(
-                        "unknown sidebar subcommand `{verb}`; expected `publish`"
+                        "unknown {group} subcommand `{verb}`; expected `publish`"
                     ));
                 }
-                let mut tab = None;
+                let target_flag = if group == "menu" { "--menu" } else { "--tab" };
+                let mut target = None;
                 let mut name = None;
                 while let Some(arg) = iter.next() {
                     let (flag, inline) = match arg.split_once('=') {
@@ -1315,25 +1316,32 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                         None => (arg.clone(), None),
                     };
                     match flag.as_str() {
-                        "--tab" | "--name" => {
+                        "--name" | "--tab" | "--menu"
+                            if flag == "--name" || flag == target_flag =>
+                        {
                             let value = inline
                                 .or_else(|| iter.next())
                                 .ok_or_else(|| format!("{flag} requires a value"))?;
-                            if flag == "--tab" {
-                                tab = Some(value);
-                            } else {
+                            if flag == "--name" {
                                 name = Some(value);
+                            } else {
+                                target = Some(value);
                             }
                         }
                         _ => {
                             return Err(format!(
-                                "unexpected argument `{arg}` after sidebar publish"
+                                "unexpected argument `{arg}` after {group} publish"
                             ));
                         }
                     }
                 }
-                let tab = tab.ok_or_else(|| "sidebar publish requires --tab".to_string())?;
-                let command = control::ControlCommand::SidebarPublish { tab, name };
+                let target =
+                    target.ok_or_else(|| format!("{group} publish requires {target_flag}"))?;
+                let command = if group == "menu" {
+                    control::ControlCommand::MenuPublish { menu: target, name }
+                } else {
+                    control::ControlCommand::SidebarPublish { tab: target, name }
+                };
                 return Ok(ParsedCli::Publish(PublishCli {
                     socket: ui_stream_socket(&cli, socket, &command)?,
                     command,

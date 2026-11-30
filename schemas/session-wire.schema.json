@@ -3829,6 +3829,31 @@
           "type": "object"
         },
         {
+          "description": "Publish rows into one of the calling extension's right-click stream menus. Each line is a\ncomplete snapshot, and closing the connection withdraws this producer's rows. Choosing a row\nruns the menu's command. Reached through `rozi menu publish`.",
+          "properties": {
+            "cmd": {
+              "const": "menu-publish",
+              "type": "string"
+            },
+            "menu": {
+              "description": "The menu's local name in the extension's manifest.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Distinguishes several producers of one extension in the same place.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cmd",
+            "menu"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Stream events as line-delimited JSON until the endpoint closes.",
           "properties": {
             "after": {

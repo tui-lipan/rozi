@@ -2601,6 +2601,31 @@
           "type": "object"
         },
         {
+          "description": "Publish rows into one of the calling extension's right-click stream menus. Each line is a\ncomplete snapshot, and closing the connection withdraws this producer's rows. Choosing a row\nruns the menu's command. Reached through `rozi menu publish`.",
+          "properties": {
+            "cmd": {
+              "const": "menu-publish",
+              "type": "string"
+            },
+            "menu": {
+              "description": "The menu's local name in the extension's manifest.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Distinguishes several producers of one extension in the same place.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cmd",
+            "menu"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Stream events as line-delimited JSON until the endpoint closes.",
           "properties": {
             "after": {
@@ -4839,6 +4864,31 @@
           "type": "object"
         },
         {
+          "description": "Publish rows into one of the calling extension's right-click stream menus. Each line is a\ncomplete snapshot, and closing the connection withdraws this producer's rows. Choosing a row\nruns the menu's command. Reached through `rozi menu publish`.",
+          "properties": {
+            "cmd": {
+              "const": "menu-publish",
+              "type": "string"
+            },
+            "menu": {
+              "description": "The menu's local name in the extension's manifest.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Distinguishes several producers of one extension in the same place.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cmd",
+            "menu"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Stream events as line-delimited JSON until the endpoint closes.",
           "properties": {
             "after": {
@@ -6703,6 +6753,47 @@
         "session",
         "workspaces"
       ],
+      "type": "object"
+    },
+    "MenuRowSpec": {
+      "description": "One published row.",
+      "properties": {
+        "detail": {
+          "description": "Shown muted at the right edge.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "disabled": {
+          "description": "Shown dimmed and cannot be chosen.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "What the menu's command receives in `ROZI_MENU_ENTRY`. Unique in the snapshot.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "MenuSnapshot": {
+      "description": "What a menu producer writes, one JSON object per line: the complete current set of its rows.",
+      "properties": {
+        "rows": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MenuRowSpec"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "MouseAction": {
@@ -10515,5 +10606,5 @@
   "description": "Request, response, payload, activity, and event shapes of the `rozi` control API. Objects do not forbid unknown properties: new fields are added over time and a consumer is expected to ignore the ones it does not know. Enumerations are closed, because those are the vocabularies worth validating against.",
   "title": "Rozi control API",
   "x-rozi-api-version": 1,
-  "x-rozi-schema-version": 6
+  "x-rozi-schema-version": 7
 }

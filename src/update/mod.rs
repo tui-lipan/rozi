@@ -646,6 +646,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             crate::ops::extensions::subscription_closed(ctx, id)
         }
         Msg::ControlRequest(envelope) => panes::control_request(ctx, envelope),
+        Msg::MenuStream(msg) => crate::ops::menu_streams::handle(ctx, msg),
         Msg::SidebarStreamOpen { open, sender, ack } => {
             crate::ops::sidebar_streams::open(ctx, *open, sender, ack)
         }

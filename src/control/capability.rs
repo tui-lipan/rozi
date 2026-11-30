@@ -47,6 +47,8 @@ pub enum ControlCapability {
     /// A UI answers `command-visibility`, which shows or hides an extension's own command in the
     /// command palette, and extension manifests accept `hidden` on `[[commands]]`.
     CommandVisibility,
+    /// Extension manifests accept `[[context_menus]]`, and a UI answers `menu-publish`.
+    ContextMenus,
     /// `sessions new <NAME> --detach` starts a session server and returns without opening a UI.
     DetachedSessionCreate,
     /// Extension manifests accept link handlers.
@@ -131,7 +133,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 47] = [
+    pub const ALL: [ControlCapability; 48] = [
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
         ControlCapability::AgentPromptResults,
@@ -148,6 +150,7 @@ impl ControlCapability {
         ControlCapability::CaptureUi,
         ControlCapability::CaptureWait,
         ControlCapability::CommandVisibility,
+        ControlCapability::ContextMenus,
         ControlCapability::DetachedSessionCreate,
         ControlCapability::ExtensionLinkHandlers,
         ControlCapability::ExtensionStateDir,
@@ -200,6 +203,7 @@ impl ControlCapability {
             ControlCapability::CaptureUi => "capture-ui",
             ControlCapability::CaptureWait => "capture-wait",
             ControlCapability::CommandVisibility => "command-visibility",
+            ControlCapability::ContextMenus => "context-menus",
             ControlCapability::DetachedSessionCreate => "detached-session-create",
             ControlCapability::ExtensionLinkHandlers => "extension-link-handlers",
             ControlCapability::ExtensionStateDir => "extension-state-dir",

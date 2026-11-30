@@ -515,6 +515,14 @@ pub(super) fn format_extensions_text(
                 out.push('\n');
             }
         }
+        if !extension.context_menus.is_empty() {
+            out.push_str("  context menus\n");
+            for id in &extension.context_menus {
+                out.push_str("    ");
+                out.push_str(id);
+                out.push('\n');
+            }
+        }
         if !extension.navigation_targets.is_empty() {
             out.push_str("  navigation targets\n");
             for target in &extension.navigation_targets {

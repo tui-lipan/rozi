@@ -61,6 +61,7 @@ for extension in \
     hello \
     project-status \
     agent-board \
+    agent-launcher \
     test-loop
 do
     "$ROZI_BIN" extensions check "examples/extensions/$extension"

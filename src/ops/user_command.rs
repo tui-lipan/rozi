@@ -98,16 +98,17 @@ pub(crate) fn execute_with_env_from_pane(
                 )
                 .1;
             }
+            // Beside the pane it was started from, which need not be the focused one.
             crate::pane::lifecycle::spawn_interactive_pane(
                 ctx,
                 ctx.state.current().active_workspace,
-                None,
+                source,
                 identity,
             )
             .1
         }
         UserCommandAction::Send(text) => {
-            let Some(id) = ctx.state.focused_pane() else {
+            let Some(id) = source.or_else(|| ctx.state.focused_pane()) else {
                 return Update::full();
             };
             if let Err(err) =

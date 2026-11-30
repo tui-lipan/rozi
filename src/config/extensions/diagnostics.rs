@@ -181,6 +181,14 @@ pub(crate) fn report_sections(
     );
     push_section(
         &mut sections,
+        "Context menus",
+        info.context_menus
+            .iter()
+            .map(|id| info_row("Menu", id.clone()))
+            .collect(),
+    );
+    push_section(
+        &mut sections,
         "Link handlers",
         info.link_handlers
             .iter()
@@ -427,6 +435,7 @@ mod tests {
             status: ExtensionStatus::Loaded,
             commands: vec!["tasks.run".to_string()],
             link_handlers: Vec::new(),
+            context_menus: Vec::new(),
             services: vec!["tasks.watch".to_string()],
             agents: vec!["tasks.worker".to_string()],
             sidebar_tabs: vec!["tasks.list".to_string()],

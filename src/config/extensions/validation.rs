@@ -23,6 +23,9 @@ use super::{
     SuggestedKeybindingContribution, clean_optional,
 };
 
+/// Rows or submenus one extension may add to the right-click menus.
+const MAX_CONTEXT_MENUS: usize = 4;
+
 pub(super) fn validate_requested_extension_id(id: &str) -> Result<(), String> {
     if id.trim() != id {
         return Err("extension id may not have leading or trailing whitespace".to_string());
@@ -351,6 +354,94 @@ pub(super) fn validate_command(
             default_key,
             hidden: raw.hidden.unwrap_or(false),
         });
+    }
+}
+
+/// Build one `[[context_menus]]` entry, whose rows may run only this extension's own commands.
+pub(super) fn validate_context_menu(
+    raw: super::manifest::ExtensionContextMenuFile,
+    extension_id: &str,
+    commands: &[NamedCommand],
+    info: &mut ExtensionInfo,
+    menus: &mut Vec<crate::config::MenuContribution>,
+) {
+    use crate::config::{LinkAction, MenuContent, MenuContribution, MenuEntry, menus as rules};
+    let name = raw.name.trim().to_string();
+    let id = format!("{extension_id}.{name}");
+    let result = (|| {
+        if !valid_command_segment(&name) {
+            return Err("has a name that does not match [a-z0-9_-]+".to_string());
+        }
+        if menus.iter().any(|menu| menu.id == id) {
+            return Err("is declared twice".to_string());
+        }
+        if menus.len() >= MAX_CONTEXT_MENUS {
+            return Err(format!(
+                "is one too many; an extension adds at most {MAX_CONTEXT_MENUS}"
+            ));
+        }
+        let label = rules::clean_label(&raw.label).ok_or("needs a nonempty `label`")?;
+        let on = rules::parse_targets(raw.on)?;
+        let resolve = |command: &str, process: bool| {
+            let public = format!("{extension_id}.{command}");
+            commands
+                .iter()
+                .find(|candidate| candidate.id == public)
+                .filter(|candidate| {
+                    !process || !matches!(candidate.action, UserCommandAction::Send(_))
+                })
+                .map(|_| public)
+                .ok_or_else(|| {
+                    let kind = if process {
+                        "process command"
+                    } else {
+                        "command"
+                    };
+                    format!("command `{command}` must name this extension's {kind}")
+                })
+        };
+        let content = match (raw.stream, raw.command, raw.entries) {
+            (true, Some(command), None) => MenuContent::Stream {
+                command: resolve(&command, true)?,
+            },
+            (true, _, _) => {
+                return Err("is a stream menu, which takes `command` and no `entries`".to_string());
+            }
+            (false, Some(command), None) => {
+                MenuContent::Action(LinkAction::Command(resolve(&command, false)?))
+            }
+            (false, None, Some(entries)) => {
+                if entries.is_empty() || entries.len() > rules::MAX_ENTRIES {
+                    return Err(format!("needs 1 to {} entries", rules::MAX_ENTRIES));
+                }
+                let mut built = Vec::new();
+                for entry in entries {
+                    built.push(MenuEntry {
+                        label: rules::clean_label(&entry.label)
+                            .ok_or("has an entry without a `label`")?,
+                        action: LinkAction::Command(resolve(&entry.command, false)?),
+                    });
+                }
+                MenuContent::Entries(built)
+            }
+            (false, _, _) => {
+                return Err("needs exactly one of `command` or `entries`".to_string());
+            }
+        };
+        Ok(MenuContribution {
+            id: id.clone(),
+            label,
+            on,
+            content,
+            hidden: false,
+        })
+    })();
+    match result {
+        Ok(menu) => {
+            info.context_menus.push(id);
+            menus.push(menu);
+        }
+        Err(error) => info.errors.push(format!("context menu `{id}` {error}")),
     }
 }
 

@@ -179,6 +179,9 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         ControlCommand::Prompt { .. } => {
             Some("prompt opens a modal in a UI; a session server cannot show one")
         }
+        ControlCommand::MenuPublish { .. } => {
+            Some("context menus belong to a UI; a session server draws no menus")
+        }
         ControlCommand::SidebarPublish { .. } => {
             Some("sidebar tabs belong to a UI; a session server draws no sidebar")
         }
@@ -907,7 +910,13 @@ impl SessionServer {
                 size,
                 target,
                 split_ratio,
-            } => match crate::control::SplitPlacement::validate(target, workspace, split_ratio) {
+                direction,
+            } => match crate::control::SplitPlacement::validate(
+                target,
+                workspace,
+                split_ratio,
+                direction,
+            ) {
                 Ok(placement) => self.session_new_pane(
                     SessionSpawn {
                         caller_env: self.caller_ssh_environment(request.caller_context.as_deref()),
@@ -2395,10 +2404,28 @@ impl SessionServer {
                 workspace_index + 1
             ));
         };
-        if let Some(target) = spawn.placement.target
-            && placement.float.is_none()
-        {
-            layout.split_tile_for_spawn(pane_id, target, self.settings.split_width_multiplier);
+        // With no focus to follow, a direction alone divides the tile the pane is appended after.
+        let target = spawn.placement.target.or_else(|| {
+            spawn.placement.direction?;
+            layout.last_tile_before(pane_id)
+        });
+        let split = target.is_some_and(|target| {
+            placement.float.is_none()
+                && layout.split_tile_for_spawn(
+                    pane_id,
+                    target,
+                    spawn.placement.direction.map_or(
+                        crate::layout::SplitRule::LongerSide(self.settings.split_width_multiplier),
+                        |direction| crate::layout::SplitRule::Axis(direction.axis()),
+                    ),
+                )
+        });
+        if let Err(response) = spawn.placement.check_direction(
+            placement.float.is_some(),
+            layout.layout_kind_of(workspace_index),
+            split,
+        ) {
+            return response;
         }
         if let Some(edit) = spawn.placement.ratio_edit() {
             if let Err(response) = spawn.placement.check_ratio(
@@ -5202,6 +5229,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(response.ok, "{:?}", response.error);
@@ -5261,6 +5289,7 @@ mod tests {
             size: Some(size),
             target: None,
             split_ratio: None,
+            direction: None,
         };
 
         let (response, _) = control(
@@ -5306,6 +5335,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(!response.ok);
@@ -5346,6 +5376,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(!response.ok);
@@ -5381,6 +5412,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(!response.ok);
@@ -5411,6 +5443,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(allowed.ok, "{:?}", allowed.error);
@@ -5620,6 +5653,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(response.ok, "{:?}", response.error);
@@ -5674,6 +5708,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             },
         );
         assert!(!response.ok);

@@ -116,6 +116,7 @@ const NO_REPLY_PAYLOAD: &[&str] = &[
     "agent-session",
     "command-visibility",
     "focus",
+    "menu-publish",
     "move-to-workspace",
     "pick",
     "prompt",

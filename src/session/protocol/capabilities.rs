@@ -90,11 +90,13 @@ pub enum Capability {
     SendMouse,
     /// Read-only Git patches for the sidebar diff viewer.
     GitDiff,
+    /// The server honors `new-pane` with `direction`, splitting that way whatever the tile's shape.
+    SplitDirection,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 20] = [
+    pub const ALL: [Capability; 21] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -115,6 +117,7 @@ impl Capability {
         Capability::SessionPublish,
         Capability::SessionSharing,
         Capability::SpawnAgentResume,
+        Capability::SplitDirection,
     ];
 
     /// The name this capability travels under.
@@ -140,6 +143,7 @@ impl Capability {
             Capability::AgentSessionReports => "agent-session-reports",
             Capability::SendMouse => "send-mouse",
             Capability::GitDiff => "git-diff",
+            Capability::SplitDirection => "split-direction",
         }
     }
 
@@ -163,7 +167,7 @@ impl Capability {
             | Self::AgentAskNoReply
             | Self::AgentSessionReports
             | Self::SendMouse => "0.1.2",
-            Self::GitDiff => "0.2.2",
+            Self::GitDiff | Self::SplitDirection => "0.2.2",
         }
     }
 

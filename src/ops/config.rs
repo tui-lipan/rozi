@@ -257,6 +257,7 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     crate::ops::sidebar_streams::unload_extensions(&mut ctx.state, &stale_extensions);
     crate::ops::extensions::unload(ctx, &stale_extensions);
     crate::ops::placement::retire(ctx, &stale_extensions);
+    crate::ops::menu_streams::reap(&mut ctx.state);
     // A reload cannot change visibility, but it can change the tab set and panel split, so the
     // caches and active-tab refresh still run. Refresh work is kicked explicitly below, so only
     // the synchronous focus/cache effects are needed here.

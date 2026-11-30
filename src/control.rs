@@ -33,7 +33,7 @@ pub const CONTROL_API_VERSION: u32 = 1;
 /// third-party software validates against, and no two development builds negotiate with it, so
 /// intermediate commits need no revisions of their own. Any change counts; the common one is a
 /// closed vocabulary such as commands, error codes, or event names gaining a value.
-pub const API_SCHEMA_VERSION: u32 = 6;
+pub const API_SCHEMA_VERSION: u32 = 7;
 
 /// The published JSON Schema, as `rozi api schema` prints it. CI fails when the checked-in file
 /// differs from what the wire types generate, so embedding the file gives every build the schema
@@ -178,6 +178,7 @@ impl ControlCommand {
             | Self::MoveToWorkspace { .. }
             | Self::Popup { .. }
             | Self::SidebarPublish { .. }
+            | Self::MenuPublish { .. }
             | Self::CommandVisibility { .. }
             | Self::RecordUiStart { .. }
             | Self::RecordUiStop
@@ -218,7 +219,9 @@ impl ControlCommand {
             | Self::Focus { .. }
             | Self::SendText { .. }
             | Self::SendKeys { .. }
-            | Self::NewPane { .. }
+            | Self::NewPane {
+                direction: None, ..
+            }
             | Self::RunAction { .. }
             | Self::Invoke { .. }
             | Self::InvocationList
@@ -229,6 +232,7 @@ impl ControlCommand {
             | Self::SwitchWorkspace { .. }
             | Self::MoveToWorkspace { .. }
             | Self::Popup { .. }
+            | Self::MenuPublish { .. }
             | Self::SidebarPublish { .. }
             | Self::Subscribe { .. }
             | Self::PaneLogging { .. }
@@ -252,6 +256,10 @@ impl ControlCommand {
             Self::AgentSession { .. } => {
                 Some(crate::session::protocol::Capability::AgentSessionReports)
             }
+            // An older server would ignore `direction` and split along the longer side.
+            Self::NewPane {
+                direction: Some(_), ..
+            } => Some(crate::session::protocol::Capability::SplitDirection),
             Self::AgentAsk { no_reply: true, .. } => {
                 Some(crate::session::protocol::Capability::AgentAskNoReply)
             }
@@ -787,6 +795,11 @@ pub enum ControlCommand {
         /// share `pane-set` sets with `split_ratio`, and refused wherever that one is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         split_ratio: Option<f64>,
+        /// Which side of the pane it splits the new one opens on, instead of following the tile's
+        /// shape. Refused where no tile is split: outside Dwindle, for a pane a rule floats, and
+        /// where the new pane would be alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<SplitDirection>,
     },
     /// Run any keybindable `Action` by its stable id (see `Action::id`/`Action::from_id`).
     RunAction { action: String },
@@ -875,6 +888,16 @@ pub enum ControlCommand {
         /// stream tab's id.
         tab: String,
         /// Distinguishes several producers of one caller in the same place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Publish rows into one of the calling extension's right-click stream menus. Each line is a
+    /// complete snapshot, and closing the connection withdraws this producer's rows. Choosing a row
+    /// runs the menu's command. Reached through `rozi menu publish`.
+    MenuPublish {
+        /// The menu's local name in the extension's manifest.
+        menu: String,
+        /// Distinguishes several producers of one extension in the same place.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
@@ -1210,6 +1233,10 @@ impl ControlCommand {
             host: None,
             port: 5173,
         }),
+        ("menu-publish", || Self::MenuPublish {
+            menu: "agents".to_string(),
+            name: None,
+        }),
     ];
 
     /// Make a `record-start` or `record-ui-start` path absolute against `base`, the directory it was typed in. The
@@ -1432,6 +1459,32 @@ pub struct FractionRect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// Where a split opens the new pane.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub enum SplitDirection {
+    Right,
+    Down,
+}
+
+impl SplitDirection {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "right" => Some(Self::Right),
+            "down" => Some(Self::Down),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn axis(self) -> crate::layout::model::SplitAxis {
+        match self {
+            Self::Right => crate::layout::model::SplitAxis::Horizontal,
+            Self::Down => crate::layout::model::SplitAxis::Vertical,
+        }
+    }
 }
 
 /// A tiling algorithm, as `layout get` names it.
@@ -1881,6 +1934,8 @@ pub(crate) struct SplitPlacement {
     pub target: Option<PaneId>,
     /// The new pane's share of the split it opens.
     pub split_ratio: Option<f32>,
+    /// Which way the split goes, instead of along the tile's longer side.
+    pub direction: Option<SplitDirection>,
 }
 
 impl SplitPlacement {
@@ -1888,6 +1943,7 @@ impl SplitPlacement {
         target: Option<PaneId>,
         workspace: Option<usize>,
         split_ratio: Option<f64>,
+        direction: Option<SplitDirection>,
     ) -> std::result::Result<Self, ControlResponse> {
         if target.is_some() && workspace.is_some() {
             return Err(ControlResponse::error_with(
@@ -1901,7 +1957,34 @@ impl SplitPlacement {
         Ok(Self {
             target,
             split_ratio,
+            direction,
         })
+    }
+
+    /// Refuse a direction where the new pane would split no tile, before it exists. `floats` is
+    /// whether a rule floats the new pane, and `splits_tile` whether the pane it would split is a
+    /// tile of the workspace it lands in.
+    pub(crate) fn check_direction(
+        self,
+        floats: bool,
+        layout: crate::layout::model::LayoutKind,
+        splits_tile: bool,
+    ) -> std::result::Result<(), ControlResponse> {
+        let refusal = if self.direction.is_none() {
+            return Ok(());
+        } else if floats {
+            "a floating pane splits no tile, so it has no --direction"
+        } else if layout != crate::layout::model::LayoutKind::Dwindle {
+            "--direction splits a Dwindle tile; this workspace is not Dwindle"
+        } else if !splits_tile {
+            "there is no tile to split, so --direction has nothing to act on"
+        } else {
+            return Ok(());
+        };
+        Err(ControlResponse::error_with(
+            ControlErrorCode::Unsupported,
+            refusal,
+        ))
     }
 
     /// Refuse a ratio the new pane would have nothing to apply to, before it exists. The rules are
@@ -3599,6 +3682,13 @@ mod tests {
             ask(Some("r1")).required_session_capability(),
             Some(crate::session::protocol::Capability::AgentReplyLater)
         );
+        // Nor would it split in a direction; it would follow the tile's shape.
+        let directed: ControlCommand =
+            serde_json::from_str(r#"{"cmd":"new-pane","direction":"down"}"#).unwrap();
+        assert_eq!(
+            directed.required_session_capability(),
+            Some(crate::session::protocol::Capability::SplitDirection)
+        );
         for cap in crate::session::protocol::Capability::ALL {
             let expected = match cap {
                 crate::session::protocol::Capability::DragAndDrop => "0.0.46",
@@ -3615,7 +3705,8 @@ mod tests {
                 | crate::session::protocol::Capability::AgentAskNoReply
                 | crate::session::protocol::Capability::AgentSessionReports
                 | crate::session::protocol::Capability::SendMouse => "0.1.2",
-                crate::session::protocol::Capability::GitDiff => "0.2.2",
+                crate::session::protocol::Capability::GitDiff
+                | crate::session::protocol::Capability::SplitDirection => "0.2.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

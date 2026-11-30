@@ -306,6 +306,7 @@ pub enum Msg {
         panel: usize,
         index: usize,
     },
+    MenuStream(crate::ops::menu_streams::MenuStreamMsg),
     /// A `sidebar-publish` stream asks to join a stream tab. `ack` answers with the tab and
     /// producer it was admitted as, or the refusal to send back.
     SidebarStreamOpen {

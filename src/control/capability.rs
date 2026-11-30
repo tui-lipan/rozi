@@ -47,6 +47,8 @@ pub enum ControlCapability {
     /// A UI answers `command-visibility`, which shows or hides an extension's own command in the
     /// command palette, and extension manifests accept `hidden` on `[[commands]]`.
     CommandVisibility,
+    /// Extension manifests accept `[[context_menus]]`, and a UI answers `menu-publish`.
+    ContextMenus,
     /// `sessions new <NAME> --detach` starts a session server and returns without opening a UI.
     DetachedSessionCreate,
     /// Extension manifests accept link handlers.
@@ -121,6 +123,9 @@ pub enum ControlCapability {
     /// `description`, `choices`, `min`, `max`) and `settings` on `[[sidebar_tabs]]`, offered in the tab
     /// settings picker. An older binary rejects both.
     SidebarTabSettings,
+    /// `new-pane` honors `direction`, splitting right or down. An older binary ignores the field and
+    /// follows the tile's shape.
+    SplitDirection,
     /// `new-pane` honors `target` and `split_ratio`: it splits the named pane, and sizes the split it
     /// opens. An older binary ignores both and splits the caller's or the focused pane evenly.
     SplitPlacement,
@@ -131,7 +136,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 47] = [
+    pub const ALL: [ControlCapability; 49] = [
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
         ControlCapability::AgentPromptResults,
@@ -148,6 +153,7 @@ impl ControlCapability {
         ControlCapability::CaptureUi,
         ControlCapability::CaptureWait,
         ControlCapability::CommandVisibility,
+        ControlCapability::ContextMenus,
         ControlCapability::DetachedSessionCreate,
         ControlCapability::ExtensionLinkHandlers,
         ControlCapability::ExtensionStateDir,
@@ -177,6 +183,7 @@ impl ControlCapability {
         ControlCapability::SessionSubscribe,
         ControlCapability::SidebarStreams,
         ControlCapability::SidebarTabSettings,
+        ControlCapability::SplitDirection,
         ControlCapability::SplitPlacement,
         ControlCapability::SplitSize,
     ];
@@ -200,6 +207,7 @@ impl ControlCapability {
             ControlCapability::CaptureUi => "capture-ui",
             ControlCapability::CaptureWait => "capture-wait",
             ControlCapability::CommandVisibility => "command-visibility",
+            ControlCapability::ContextMenus => "context-menus",
             ControlCapability::DetachedSessionCreate => "detached-session-create",
             ControlCapability::ExtensionLinkHandlers => "extension-link-handlers",
             ControlCapability::ExtensionStateDir => "extension-state-dir",
@@ -229,6 +237,7 @@ impl ControlCapability {
             ControlCapability::SessionSubscribe => "session-subscribe",
             ControlCapability::SidebarStreams => "sidebar-streams",
             ControlCapability::SidebarTabSettings => "sidebar-tab-settings",
+            ControlCapability::SplitDirection => "split-direction",
             ControlCapability::SplitPlacement => "split-placement",
             ControlCapability::SplitSize => "split-size",
         }

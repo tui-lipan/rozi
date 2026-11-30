@@ -1,7 +1,7 @@
 # Write an extension
 
 This page is for extension authors. It walks through a first extension, then covers the manifest,
-commands, services, sidebar tabs, and the environment an extension runs in. To install and manage
+commands, services, sidebar tabs, context menus, and the environment an extension runs in. To install and manage
 extensions, see [Extensions](extensions.md); to test one in isolation, see
 [Extension testing](extension-testing.md).
 
@@ -122,7 +122,7 @@ Versions of `rozi` released before these fields existed reject a manifest that u
 unknown field. To stay loadable by those versions, leave them out.
 
 The manifest schema is [`schemas/extension.schema.json`](../schemas/extension.schema.json). One
-invalid command, service, agent, sidebar tab, navigation target, suggested keybinding, or setting
+invalid command, service, agent, sidebar tab, context menu, navigation target, suggested keybinding, or setting
 makes the whole extension invalid; `rozi` loads an extension whole or not at all.
 
 ## Commands
@@ -413,6 +413,8 @@ What the client honors depends on the command:
   and notifications from a remote host name that host.
 - `sidebar publish` works anywhere, into the extension's own stream tabs. Its rows are headed with
   the process's host and, for a session-bound placement, its session.
+- `menu publish` works anywhere, into the extension's own stream menus. A process on another host
+  may publish only to a menu whose `command` has a placement.
 - Commands that act on panes, such as `list-panes`, `capture-pane`, `send-text`, `send-keys`,
   `split`, `focus`, `publish`, `agents list`, `agents prompt`, and `agents report` without
   `--state`, apply only while the session on
@@ -893,6 +895,74 @@ Command references resolve at invocation time, so disabling, removal, or invalid
 cannot leave a callable stale handler. These are static declarations; no extension runs on mouse
 movement or terminal rendering. Check `rozi api describe` for `extension-link-handlers` before
 relying on this additive extension API 1 feature.
+
+## Context menus
+
+Declare `[[context_menus]]` to add up to four rows or submenus to the right-click menus of panes and
+empty workspaces:
+
+```toml
+[[context_menus]]
+name = "review"
+label = "Review changes"
+command = "review"
+
+[[context_menus]]
+name = "tools"
+label = "Tools"
+on = ["pane", "empty-workspace"]
+entries = [
+  { label = "Branches", command = "branches" },
+  { label = "Worktrees", command = "worktrees" },
+]
+```
+
+| Field | Type | Default |
+| --- | --- | --- |
+| `name` | string | required, `[a-z0-9_-]+` |
+| `label` | string | required |
+| `on` | array of `pane`, `empty-workspace` | `["pane"]` |
+| `command` | local command ID | exactly one of `command` or `entries`; required with `stream` |
+| `entries` | array of `{ label, command }`, at most 64 | exactly one of `command` or `entries` |
+| `stream` | bool | `false` |
+
+Commands start in the clicked pane's directory, on the host their placement names, and receive the
+variables listed under [`[[context_menus]]`](configuration.md#context_menus) in the configuration
+reference. A command placed on the session host is not offered over the scratchpad. Users can hide a
+menu by its ID, `<extension-id>.<name>`.
+
+Check `rozi api describe` for `context-menus` before relying on this; an older `rozi` rejects the
+manifest.
+
+### Stream menus
+
+With `stream = true`, the submenu's rows come from the extension's own processes, usually a service,
+through `rozi menu publish`, and every row runs `command`, which must start a process:
+
+```toml
+[[context_menus]]
+name = "agents"
+label = "Open agent pane"
+stream = true
+command = "open"
+
+[[services]]
+name = "watch"
+exec = ["python3", "{extension_dir}/bin/watch.py"]
+placement = "each-host"
+```
+
+```sh
+rozi menu publish --menu agents
+```
+
+Write a complete snapshot per line, such as `{"rows":[{"id":"claude","label":"Claude Code"}]}`; see
+the [Menu stream protocol](control-protocol.md#menu-stream). The chosen row's `id` reaches the
+command as `ROZI_MENU_ENTRY`. Treat it as untrusted input: look it up rather than running it.
+
+A placed process's rows show only while the session on screen is within its placement, so an
+`each-host` service lists what each host has. The submenu is left out while it has no rows. See
+[Agent launcher](https://github.com/tui-lipan/rozi-agent-launcher) for a complete example.
 
 ## Keep state
 

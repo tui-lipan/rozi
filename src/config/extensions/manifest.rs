@@ -13,6 +13,8 @@ pub(super) struct ExtensionManifestFile {
     #[serde(default)]
     pub(super) link_handlers: Vec<ExtensionLinkHandlerFile>,
     #[serde(default)]
+    pub(super) context_menus: Vec<ExtensionContextMenuFile>,
+    #[serde(default)]
     pub(super) services: Vec<ExtensionServiceFile>,
     /// Agent definitions this extension teaches Rozi. Same format as `config.toml`'s
     /// `[[agents]]`; ids are namespaced `<extension>.<id>` like commands and services are.
@@ -150,5 +152,25 @@ pub(super) struct ExtensionLinkHandlerFile {
     pub(super) schemes: Vec<String>,
     #[serde(default)]
     pub(super) files: Vec<String>,
+    pub(super) command: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExtensionContextMenuFile {
+    pub(super) name: String,
+    pub(super) label: String,
+    pub(super) on: Option<Vec<String>>,
+    pub(super) command: Option<String>,
+    pub(super) entries: Option<Vec<ExtensionMenuEntryFile>>,
+    /// Rows come from the extension's processes; each runs `command`.
+    #[serde(default)]
+    pub(super) stream: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExtensionMenuEntryFile {
+    pub(super) label: String,
     pub(super) command: String,
 }

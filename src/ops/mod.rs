@@ -22,6 +22,7 @@ pub(crate) mod identity;
 pub(crate) mod last_output;
 pub(crate) mod layout_picker;
 pub(crate) mod links;
+pub(crate) mod menu_streams;
 pub(crate) mod overlay_return;
 pub(crate) mod pick;
 pub(crate) mod placement;

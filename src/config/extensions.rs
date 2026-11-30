@@ -48,8 +48,8 @@ pub(crate) use settings::merge as merge_extension_settings;
 pub use settings::{ExtensionSettingSpecs, ExtensionSettings};
 pub(crate) use validation::is_extension_scoped_id;
 use validation::{
-    validate_command, validate_extension_id, validate_navigation_target, validate_service,
-    validate_sidebar_tab, validate_suggested_keybinding,
+    validate_command, validate_context_menu, validate_extension_id, validate_navigation_target,
+    validate_service, validate_sidebar_tab, validate_suggested_keybinding,
 };
 
 /// The generation of Rozi's complete public extension contract.
@@ -145,6 +145,8 @@ pub struct ExtensionInfo {
     pub commands: Vec<String>,
     pub services: Vec<String>,
     pub link_handlers: Vec<ExtensionLinkHandlerDiagnostic>,
+    /// Public ids of the right-click menus this extension contributes.
+    pub context_menus: Vec<String>,
     /// Public ids of the agent definitions this extension contributes.
     pub agents: Vec<String>,
     /// Namespaced ids of the sidebar tabs this extension contributes.
@@ -284,6 +286,7 @@ pub(crate) struct DiscoveredExtension {
     commands: Vec<NamedCommand>,
     pub(crate) actions: Vec<ExtensionAction>,
     link_handlers: Vec<super::LinkHandler>,
+    context_menus: Vec<super::MenuContribution>,
     services: Vec<ServiceConfig>,
     agents: Vec<crate::agent_detection::AgentDefinition>,
     sidebar_tabs: Vec<super::schema::SidebarTab>,
@@ -472,6 +475,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         status: ExtensionStatus::Invalid,
         commands: Vec::new(),
         link_handlers: Vec::new(),
+        context_menus: Vec::new(),
         services: Vec::new(),
         agents: Vec::new(),
         sidebar_tabs: Vec::new(),
@@ -503,6 +507,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                 commands: Vec::new(),
                 actions: Vec::new(),
                 link_handlers: Vec::new(),
+                context_menus: Vec::new(),
                 services: Vec::new(),
                 agents: Vec::new(),
                 sidebar_tabs: Vec::new(),
@@ -525,6 +530,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                 commands: Vec::new(),
                 actions: Vec::new(),
                 link_handlers: Vec::new(),
+                context_menus: Vec::new(),
                 services: Vec::new(),
                 agents: Vec::new(),
                 sidebar_tabs: Vec::new(),
@@ -548,6 +554,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                 commands: Vec::new(),
                 actions: Vec::new(),
                 link_handlers: Vec::new(),
+                context_menus: Vec::new(),
                 services: Vec::new(),
                 agents: Vec::new(),
                 sidebar_tabs: Vec::new(),
@@ -688,6 +695,16 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
             action: super::LinkAction::Command(command_id),
         });
     }
+    let mut context_menus = Vec::new();
+    for raw in manifest.context_menus {
+        validate_context_menu(
+            raw,
+            &validation_id,
+            &commands,
+            &mut info,
+            &mut context_menus,
+        );
+    }
     let declared_settings = settings::declared(manifest.settings, &mut info.errors);
     let mut sidebar_tab_settings = BTreeMap::new();
     info.settings = settings::defaults(&declared_settings);
@@ -826,6 +843,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
     if !id_valid {
         info.commands.clear();
         info.link_handlers.clear();
+        info.context_menus.clear();
         info.services.clear();
         info.agents.clear();
         info.sidebar_tabs.clear();
@@ -883,6 +901,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         }
         commands.clear();
         link_handlers.clear();
+        context_menus.clear();
         services.clear();
         agents.clear();
         sidebar_tabs.clear();
@@ -928,11 +947,18 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         super::LinkAction::Command(id) => commands.iter().any(|command| &command.id == id),
         _ => false,
     });
+    let context_menus = context_menus
+        .into_iter()
+        .filter_map(|menu: super::MenuContribution| {
+            menu.retain_commands(|id| commands.iter().any(|command| command.id == id))
+        })
+        .collect();
     DiscoveredExtension {
         info,
         commands,
         actions,
         link_handlers,
+        context_menus,
         services,
         agents,
         sidebar_tabs,
@@ -2435,6 +2461,7 @@ mod tests {
                 "actions",
                 "agents",
                 "commands",
+                "context_menus",
                 "extension",
                 "navigation_targets",
                 "services",
@@ -2461,6 +2488,10 @@ mod tests {
         assert_eq!(
             keys(&properties["commands"]["items"]["properties"]),
             ["exec", "id", "key", "label", "placement", "send", "shell"]
+        );
+        assert_eq!(
+            keys(&properties["context_menus"]["items"]["properties"]),
+            ["command", "entries", "label", "name", "on", "stream"]
         );
         assert_eq!(
             keys(&properties["services"]["items"]["properties"]),
@@ -3025,6 +3056,122 @@ command = "open"
             assert!(contributions.commands.is_empty());
             assert!(contributions.link_handlers.is_empty());
         }
+    }
+
+    #[test]
+    fn context_menus_run_only_their_own_commands_and_validate_atomically() {
+        let temp = tempfile::tempdir().unwrap();
+        let text = format!(
+            r#"{}
+[[commands]]
+id = "open"
+shell = "true"
+[[commands]]
+id = "type"
+send = "hi"
+[[context_menus]]
+name = "pick"
+label = "Pick"
+on = ["pane", "empty-workspace"]
+entries = [{{ label = "Open", command = "open" }}, {{ label = "Type", command = "type" }}]
+[[context_menus]]
+name = "live"
+label = "Live"
+stream = true
+command = "open"
+"#,
+            manifest("tools", "1")
+        );
+        let directory = write_manifest(temp.path(), "tools", &text);
+        let menus = scan_extensions_in(temp.path())
+            .into_contributions(&[], &Default::default())
+            .context_menus;
+        assert_eq!(menus[0].id, "tools.pick");
+        assert_eq!(
+            menus[0].on,
+            [
+                crate::config::MenuTarget::Pane,
+                crate::config::MenuTarget::EmptyWorkspace
+            ]
+        );
+        assert_eq!(
+            menus[1].content,
+            crate::config::MenuContent::Stream {
+                command: "tools.open".into()
+            }
+        );
+        for invalid in [
+            text.replace("command = \"type\"", "command = \"missing\""),
+            text.replace("command = \"type\"", "command = \"other.open\""),
+            // A published row reaches its command as environment, which `send` has none of.
+            text.replace(
+                "stream = true\ncommand = \"open\"",
+                "stream = true\ncommand = \"type\"",
+            ),
+            text.replace("\"empty-workspace\"", "\"everywhere\""),
+            text.replace("name = \"live\"", "name = \"pick\""),
+            text.replace("stream = true", "entries = []"),
+        ] {
+            std::fs::write(directory.join("extension.toml"), &invalid).unwrap();
+            let contributions =
+                scan_extensions_in(temp.path()).into_contributions(&[], &Default::default());
+            assert_eq!(contributions.problem_count, 1, "{invalid}");
+            assert!(contributions.context_menus.is_empty());
+        }
+    }
+
+    /// A host's published rows were admitted for the command the menu ran then, so pointing the
+    /// menu at another command has to retire the generation that published them.
+    #[test]
+    fn retargeting_a_stream_menu_retires_the_generation_that_publishes_to_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let text = format!(
+            r#"{}
+[[commands]]
+id = "placed"
+exec = ["python3", "{{extension_dir}}/bin/run.py"]
+placement = "active-session"
+[[commands]]
+id = "client"
+exec = ["python3", "{{extension_dir}}/bin/run.py"]
+[[context_menus]]
+name = "live"
+label = "Live"
+stream = true
+command = "placed"
+[[services]]
+name = "watch"
+exec = ["python3", "{{extension_dir}}/bin/run.py"]
+placement = "each-host"
+"#,
+            manifest("tools", "1")
+        );
+        let directory = write_manifest(temp.path(), "tools", &text);
+        write_program(&directory, "bin/run.py");
+        let load = || {
+            let contributions =
+                scan_extensions_in(temp.path()).into_contributions(&[], &Default::default());
+            assert_eq!(
+                contributions.problem_count, 0,
+                "{:?}",
+                contributions.warnings
+            );
+            crate::config::Config {
+                extension_runtime: contributions.runtime,
+                ..Default::default()
+            }
+        };
+        let mut before = load();
+        let (tokens, _) = reconcile_generations(None, &mut before, &Default::default());
+        let (_, retired) = reconcile_generations(Some(&before), &mut load(), &tokens);
+        assert!(retired.is_empty(), "nothing changed");
+        std::fs::write(
+            directory.join("extension.toml"),
+            text.replace("command = \"placed\"", "command = \"client\""),
+        )
+        .unwrap();
+        let (_, retired) = reconcile_generations(Some(&before), &mut load(), &tokens);
+        assert!(retired.contains("tools"));
     }
 
     #[test]

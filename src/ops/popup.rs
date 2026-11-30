@@ -8,7 +8,7 @@ use crate::ops::focus::{request_current_pane_focus, request_pane_focus};
 use crate::ops::theme::pane_frame_background;
 use crate::pane::id::POPUP_PANE_ID;
 use crate::pane::lifecycle::{
-    PaneSpawnRequest, focused_spawn_cwd, open_timers_command, pane_env, request_pane_spawn,
+    PaneSpawnRequest, open_timers_command, pane_env, request_pane_spawn, session_spawn_cwd,
 };
 use crate::state::{Pane, PaneIdentity};
 
@@ -61,7 +61,7 @@ fn open_with_identity(
         return Err("a popup is already open".to_string());
     }
     // A popup runs where the user is looking unless the caller named a directory.
-    identity.cwd = identity.cwd.or_else(|| focused_spawn_cwd(&ctx.state));
+    identity.cwd = identity.cwd.or_else(|| session_spawn_cwd(&ctx.state));
     let rect = popup_rect(
         ctx.state
             .canvas_bounds_from_terminal_viewport(ctx.viewport()),

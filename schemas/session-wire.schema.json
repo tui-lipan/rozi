@@ -3471,6 +3471,17 @@
                 "null"
               ]
             },
+            "direction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SplitDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which side of the pane it splits the new one opens on, instead of following the tile's\nshape. Refused where no tile is split: outside Dwindle, for a pane a rule floats, and\nwhere the new pane would be alone."
+            },
             "focus": {
               "default": false,
               "description": "Move focus (and the active workspace) to the new pane. Defaults to `false`: the control\nendpoint is an automation surface, and a pane spawned by an agent must not pull the\ncursor out from under whoever is typing. Overrides a matched `[[rules]]` `focus`; the\nrule still decides workspace, float, and fullscreen.",
@@ -3851,6 +3862,31 @@
           "required": [
             "cmd",
             "tab"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Publish rows into one of the calling extension's right-click stream menus. Each line is a\ncomplete snapshot, and closing the connection withdraws this producer's rows. Choosing a row\nruns the menu's command. Reached through `rozi menu publish`.",
+          "properties": {
+            "cmd": {
+              "const": "menu-publish",
+              "type": "string"
+            },
+            "menu": {
+              "description": "The menu's local name in the extension's manifest.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Distinguishes several producers of one extension in the same place.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cmd",
+            "menu"
           ],
           "type": "object"
         },
@@ -9067,6 +9103,14 @@
       ],
       "type": "object"
     },
+    "SplitDirection": {
+      "description": "Where a split opens the new pane.",
+      "enum": [
+        "right",
+        "down"
+      ],
+      "type": "string"
+    },
     "TerminalGraphicsMetrics": {
       "properties": {
         "compose_us": {
@@ -10003,7 +10047,8 @@
     "send-mouse",
     "session-publish",
     "session-sharing",
-    "spawn-agent-resume"
+    "spawn-agent-resume",
+    "split-direction"
   ],
   "x-rozi-shared-layout-version": 4,
   "x-rozi-wire-generation": 52,

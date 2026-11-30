@@ -542,6 +542,7 @@ These settings apply on reload and are also in the General category of Settings.
 | --- | --- | --- | --- |
 | `context_menus` | bool | `true` | Right-click [menus](terminal.md#context-menus) on panes, workspace tabs, and Sessions and Agents rows. |
 | `context_menu_modifier` | string | `"ctrl"` | Held with a right click, opens the pane menu even over a program that tracks the mouse. `"off"`, or `ctrl`, `alt`, `shift`, and `super` joined with `-`. |
+| `hidden_menus` | string array | `[]` | IDs of extension menus to hide, such as `"agent-launcher.agents"`. `rozi extensions list --verbose` prints them. |
 
 ## `[updates]`
 
@@ -991,6 +992,48 @@ defaults to `false`. At least one of `all_of` or `any_of` is required. Matching 
 text. An invalid rule is skipped; an invalid definition is dropped.
 
 See [Agent definitions](agents.md).
+
+## `[[context_menus]]`
+
+Add a row or a submenu to the [right-click menus](terminal.md#context-menus) of panes and empty
+workspaces.
+
+```toml
+[[context_menus]]
+label = "Lazygit"
+on = ["pane", "empty-workspace"]
+popup = "lazygit"
+
+[[context_menus]]
+label = "Ask about selection"
+entries = [
+  { label = "Claude", run = 'claude -- "$ROZI_SELECTION"' },
+  { label = "Type ls", send = "ls\n" },
+]
+```
+
+| Key | Type | Default | Constraints and behavior |
+| --- | --- | --- | --- |
+| `label` | string | required | The row's text. |
+| `on` | string array | `["pane"]` | `"pane"` and `"empty-workspace"`. |
+| `entries` | array of tables | none | Makes a submenu. Each entry has a `label` and one action. |
+| `command` | string | unset | Configured or extension command ID. |
+| `run`, `popup`, `exec` | string | unset | Shell command in a new pane, a floating popup, or without a pane. |
+| `send` | string | unset | Text to type into the clicked pane. Not offered on an empty workspace. |
+| `keep_open` | bool | `true` | Preserve output after `run` or `popup` exits. |
+
+Set exactly one of `entries`, `command`, `run`, `popup`, `exec`, or `send`. A `run` pane opens beside
+the clicked pane, and commands start in its directory. They receive these variables; quote them in
+shell commands:
+
+| Variable | Value |
+| --- | --- |
+| `ROZI_SELECTION` | Text selected in the clicked pane, up to 8 KiB, or empty. |
+| `ROZI_MENU_TARGET` | `pane` or `empty-workspace`. |
+| `ROZI_MENU_ENTRY` | ID of the chosen row of a [stream menu](writing-extensions.md#stream-menus), or empty. |
+| `ROZI_SOURCE_PANE` | The clicked pane, or empty. |
+| `ROZI_SOURCE_SESSION` | Opaque session-server instance ID of the session on screen. |
+| `ROZI_REMOTE_HOST` | Remote session host, or empty for local sessions. |
 
 ## `[[links.handlers]]`
 

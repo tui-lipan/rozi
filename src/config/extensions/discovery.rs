@@ -75,6 +75,7 @@ pub(super) fn mark_duplicate_ids(extensions: &mut [DiscoveredExtension]) {
             extension.services.clear();
             extension.agents.clear();
             extension.sidebar_tabs.clear();
+            extension.context_menus.clear();
             extension.navigation_targets.clear();
             extension.suggested_keybindings.clear();
         }

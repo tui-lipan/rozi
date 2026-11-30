@@ -9427,6 +9427,7 @@ fn run_session_event_parity_mutations(harness: &mut EventParityHarness) {
         size: None,
         target: None,
         split_ratio: None,
+        direction: None,
     });
     assert!(res.ok, "{:?}", res.error);
     if let Some(controller_id) = had_controller {
@@ -9855,6 +9856,7 @@ fn a_ui_hears_a_session_event_after_the_state_it_describes() {
                         size: None,
                         target: None,
                         split_ratio: None,
+                        direction: None,
                     },
                     source_pane: None,
                     source_session: None,

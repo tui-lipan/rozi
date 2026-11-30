@@ -549,6 +549,7 @@ mv "$4.tmp" "$4"
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             }),
         )
         .unwrap();
@@ -772,6 +773,7 @@ fn a_headless_shell_pane_runs_with_shell_integration() {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         }),
     )
     .unwrap();
@@ -879,6 +881,7 @@ fn dump_environment_request(
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         })
     }
 }

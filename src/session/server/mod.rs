@@ -3094,6 +3094,7 @@ mod pty_isolation_tests {
                 }),
                 target: None,
                 split_ratio: None,
+                direction: None,
             }),
         )
         .expect("spawn windows isolation pane");

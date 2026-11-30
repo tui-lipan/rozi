@@ -983,6 +983,7 @@ mod tests {
                 size: None,
                 target: None,
                 split_ratio: None,
+                direction: None,
             });
             let worker_ref = backend
                 .state()
@@ -1041,6 +1042,7 @@ mod tests {
                     size: None,
                     target: Some(target),
                     split_ratio: None,
+                    direction: None,
                 })
             };
             assert_eq!(

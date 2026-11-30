@@ -2217,6 +2217,17 @@
                 "null"
               ]
             },
+            "direction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SplitDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which side of the pane it splits the new one opens on, instead of following the tile's\nshape. Refused where no tile is split: outside Dwindle, for a pane a rule floats, and\nwhere the new pane would be alone."
+            },
             "focus": {
               "default": false,
               "description": "Move focus (and the active workspace) to the new pane. Defaults to `false`: the control\nendpoint is an automation surface, and a pane spawned by an agent must not pull the\ncursor out from under whoever is typing. Overrides a matched `[[rules]]` `focus`; the\nrule still decides workspace, float, and fullscreen.",
@@ -4454,6 +4465,17 @@
                 "string",
                 "null"
               ]
+            },
+            "direction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SplitDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which side of the pane it splits the new one opens on, instead of following the tile's\nshape. Refused where no tile is split: outside Dwindle, for a pane a rule floats, and\nwhere the new pane would be alone."
             },
             "focus": {
               "default": false,
@@ -9982,6 +10004,14 @@
         "curly",
         "dotted",
         "dashed"
+      ],
+      "type": "string"
+    },
+    "SplitDirection": {
+      "description": "Where a split opens the new pane.",
+      "enum": [
+        "right",
+        "down"
       ],
       "type": "string"
     },

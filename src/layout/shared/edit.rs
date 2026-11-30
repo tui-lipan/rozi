@@ -369,8 +369,8 @@ impl SharedLayout {
     }
 
     /// Split `target`'s tile to hold `pane_id`, a tiled pane just added to the same workspace, the
-    /// way a client's spawn splits the focused tile: along the tile's longer side as
-    /// `split_width_multiplier` weighs it, with the new pane second and the split even.
+    /// way a client's spawn splits the focused tile: as `rule` says, with the new pane second and the
+    /// split even.
     ///
     /// Leaves the pane where [`effective_tile_tree`](crate::layout::effective_tile_tree) appends it
     /// when there is no tile to split: outside Dwindle, where order decides placement, and when
@@ -379,7 +379,7 @@ impl SharedLayout {
         &mut self,
         pane_id: PaneId,
         target: PaneId,
-        split_width_multiplier: f32,
+        rule: crate::layout::SplitRule,
     ) -> bool {
         let canvas = (self.canvas_cols.max(1), self.canvas_rows.max(1));
         let Some(position) = self.workspace_position_of(pane_id) else {
@@ -406,7 +406,12 @@ impl SharedLayout {
         {
             return false;
         }
-        let axis = crate::layout::spawn_split_for_rect(rect, split_width_multiplier).0;
+        let axis = match rule {
+            crate::layout::SplitRule::LongerSide(split_width_multiplier) => {
+                crate::layout::spawn_split_for_rect(rect, split_width_multiplier).0
+            }
+            crate::layout::SplitRule::Axis(axis) => axis,
+        };
         let Some(tree) = crate::layout::effective_tile_tree(
             &SharedTileSource::new(workspace, canvas),
             Some(pane_id),
@@ -425,6 +430,22 @@ impl SharedLayout {
         };
         self.workspaces[position].tree = from_dwindle(&tree, &|id| Some(id));
         true
+    }
+
+    /// The last tile of `pane_id`'s workspace other than it: the one a new pane is appended after.
+    pub(crate) fn last_tile_before(&self, pane_id: PaneId) -> Option<PaneId> {
+        let canvas = (self.canvas_cols.max(1), self.canvas_rows.max(1));
+        let position = self.workspace_position_of(pane_id)?;
+        let mut tree = &crate::layout::effective_tile_tree(
+            &SharedTileSource::new(&self.workspaces[position], canvas),
+            Some(pane_id),
+        )?;
+        loop {
+            match tree {
+                crate::layout::tiling::DwindleTree::Leaf(id) => return Some(*id),
+                crate::layout::tiling::DwindleTree::Split { second, .. } => tree = second,
+            }
+        }
     }
 
     /// Whether `pane_id` shares a split in its workspace's settled tree - whether a split ratio

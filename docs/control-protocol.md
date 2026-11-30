@@ -626,6 +626,7 @@ Set at most one of `command` or `argv`. Omit both for an interactive shell.
 | `focus` | bool | `false` | Focuses the new pane and its workspace. |
 | `workspace` | integer or null | rule or current workspace | One-based workspace, `1..=9`. |
 | `size` | object or null | tile size | `{ "cols": number, "rows": number }`, each `1..=1000`. The size the pane starts at; see [Choose the size of a pane](control.md#choose-the-size-of-a-pane). |
+| `direction` | string or null | pane's shape | `right` or `down`: the side of the pane it splits the new one opens on. See [Choose where a pane opens](control.md#choose-where-a-pane-opens). |
 
 The response waits up to five seconds for the pane's terminal to be ready, then returns `id`,
 `accepted`, and `pty_ready`.

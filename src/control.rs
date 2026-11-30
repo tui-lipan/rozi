@@ -218,7 +218,9 @@ impl ControlCommand {
             | Self::Focus { .. }
             | Self::SendText { .. }
             | Self::SendKeys { .. }
-            | Self::NewPane { .. }
+            | Self::NewPane {
+                direction: None, ..
+            }
             | Self::RunAction { .. }
             | Self::Invoke { .. }
             | Self::InvocationList
@@ -252,6 +254,10 @@ impl ControlCommand {
             Self::AgentSession { .. } => {
                 Some(crate::session::protocol::Capability::AgentSessionReports)
             }
+            // An older server would ignore `direction` and split along the longer side.
+            Self::NewPane {
+                direction: Some(_), ..
+            } => Some(crate::session::protocol::Capability::SplitDirection),
             Self::AgentAsk { no_reply: true, .. } => {
                 Some(crate::session::protocol::Capability::AgentAskNoReply)
             }
@@ -787,6 +793,11 @@ pub enum ControlCommand {
         /// share `pane-set` sets with `split_ratio`, and refused wherever that one is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         split_ratio: Option<f64>,
+        /// Which side of the pane it splits the new one opens on, instead of following the tile's
+        /// shape. Refused where no tile is split: outside Dwindle, for a pane a rule floats, and
+        /// where the new pane would be alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<SplitDirection>,
     },
     /// Run any keybindable `Action` by its stable id (see `Action::id`/`Action::from_id`).
     RunAction { action: String },
@@ -1434,6 +1445,32 @@ pub struct FractionRect {
     pub height: f64,
 }
 
+/// Where a split opens the new pane.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub enum SplitDirection {
+    Right,
+    Down,
+}
+
+impl SplitDirection {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "right" => Some(Self::Right),
+            "down" => Some(Self::Down),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn axis(self) -> crate::layout::model::SplitAxis {
+        match self {
+            Self::Right => crate::layout::model::SplitAxis::Horizontal,
+            Self::Down => crate::layout::model::SplitAxis::Vertical,
+        }
+    }
+}
+
 /// A tiling algorithm, as `layout get` names it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -1881,6 +1918,8 @@ pub(crate) struct SplitPlacement {
     pub target: Option<PaneId>,
     /// The new pane's share of the split it opens.
     pub split_ratio: Option<f32>,
+    /// Which way the split goes, instead of along the tile's longer side.
+    pub direction: Option<SplitDirection>,
 }
 
 impl SplitPlacement {
@@ -1888,6 +1927,7 @@ impl SplitPlacement {
         target: Option<PaneId>,
         workspace: Option<usize>,
         split_ratio: Option<f64>,
+        direction: Option<SplitDirection>,
     ) -> std::result::Result<Self, ControlResponse> {
         if target.is_some() && workspace.is_some() {
             return Err(ControlResponse::error_with(
@@ -1901,7 +1941,34 @@ impl SplitPlacement {
         Ok(Self {
             target,
             split_ratio,
+            direction,
         })
+    }
+
+    /// Refuse a direction where the new pane would split no tile, before it exists. `floats` is
+    /// whether a rule floats the new pane, and `splits_tile` whether the pane it would split is a
+    /// tile of the workspace it lands in.
+    pub(crate) fn check_direction(
+        self,
+        floats: bool,
+        layout: crate::layout::model::LayoutKind,
+        splits_tile: bool,
+    ) -> std::result::Result<(), ControlResponse> {
+        let refusal = if self.direction.is_none() {
+            return Ok(());
+        } else if floats {
+            "a floating pane splits no tile, so it has no --direction"
+        } else if layout != crate::layout::model::LayoutKind::Dwindle {
+            "--direction splits a Dwindle tile; this workspace is not Dwindle"
+        } else if !splits_tile {
+            "there is no tile to split, so --direction has nothing to act on"
+        } else {
+            return Ok(());
+        };
+        Err(ControlResponse::error_with(
+            ControlErrorCode::Unsupported,
+            refusal,
+        ))
     }
 
     /// Refuse a ratio the new pane would have nothing to apply to, before it exists. The rules are
@@ -3599,6 +3666,13 @@ mod tests {
             ask(Some("r1")).required_session_capability(),
             Some(crate::session::protocol::Capability::AgentReplyLater)
         );
+        // Nor would it split in a direction; it would follow the tile's shape.
+        let directed: ControlCommand =
+            serde_json::from_str(r#"{"cmd":"new-pane","direction":"down"}"#).unwrap();
+        assert_eq!(
+            directed.required_session_capability(),
+            Some(crate::session::protocol::Capability::SplitDirection)
+        );
         for cap in crate::session::protocol::Capability::ALL {
             let expected = match cap {
                 crate::session::protocol::Capability::DragAndDrop => "0.0.46",
@@ -3615,6 +3689,7 @@ mod tests {
                 | crate::session::protocol::Capability::AgentAskNoReply
                 | crate::session::protocol::Capability::AgentSessionReports
                 | crate::session::protocol::Capability::SendMouse => "0.1.2",
+                crate::session::protocol::Capability::SplitDirection => "0.2.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

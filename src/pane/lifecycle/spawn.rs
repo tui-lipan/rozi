@@ -396,7 +396,7 @@ pub(crate) fn spawn_interactive_pane(
         None,
         None,
         None,
-        None,
+        crate::control::SplitPlacement::default(),
     )
 }
 
@@ -409,7 +409,8 @@ pub(crate) fn spawn_interactive_pane(
 /// what an interactive spawn of that command should do, so the override applies only to the
 /// automation path and leaves workspace/float/fullscreen placement alone.
 ///
-/// `size` is the terminal size the pane starts at; see [`spawn_pane_in_workspace`].
+/// `size` is the terminal size the pane starts at; see [`spawn_pane_in_workspace`]. `split` carries
+/// the share and direction of the split; its target is already `source`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_interactive_pane_with_focus(
     ctx: &mut Context<AppRoot>,
@@ -419,7 +420,7 @@ pub(crate) fn spawn_interactive_pane_with_focus(
     focus: Option<bool>,
     workspace: Option<usize>,
     size: Option<crate::control::PaneSize>,
-    split_ratio: Option<f32>,
+    split: crate::control::SplitPlacement,
 ) -> (PaneId, Update) {
     // Every shared spawn - an action, `new-pane`, the sidebar, a user command - is a discrete
     // layout change.
@@ -428,7 +429,7 @@ pub(crate) fn spawn_interactive_pane_with_focus(
         .launch
         .as_ref()
         .map(crate::pane::launch::PaneLaunch::display);
-    let (workspace_index, previous_focused, placement) = interactive_spawn_target(
+    let (workspace_index, previous_focused, mut placement) = interactive_spawn_target(
         &ctx.state,
         source_workspace,
         source,
@@ -436,6 +437,7 @@ pub(crate) fn spawn_interactive_pane_with_focus(
         focus,
         workspace,
     );
+    placement.split_axis = split.direction.map(crate::control::SplitDirection::axis);
     spawn_pane_in_workspace(
         ctx,
         workspace_index,
@@ -443,7 +445,7 @@ pub(crate) fn spawn_interactive_pane_with_focus(
         identity,
         placement,
         size,
-        split_ratio,
+        split.split_ratio,
     )
 }
 

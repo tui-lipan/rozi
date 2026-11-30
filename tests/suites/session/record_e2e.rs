@@ -70,6 +70,7 @@ fn spawn(session: &str, script: &str) -> u32 {
             size: None,
             target: None,
             split_ratio: None,
+            direction: None,
         },
     );
     spawned["id"].as_u64().expect("a pane id") as u32

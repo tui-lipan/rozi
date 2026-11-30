@@ -279,15 +279,20 @@ pub(crate) fn handle_control_request(
             size,
             target,
             split_ratio,
+            direction,
         } => {
-            let placement =
-                match crate::control::SplitPlacement::validate(target, workspace, split_ratio) {
-                    Ok(placement) => placement,
-                    Err(response) => {
-                        let _ = envelope.reply.send(response);
-                        return Update::none();
-                    }
-                };
+            let placement = match crate::control::SplitPlacement::validate(
+                target,
+                workspace,
+                split_ratio,
+                direction,
+            ) {
+                Ok(placement) => placement,
+                Err(response) => {
+                    let _ = envelope.reply.send(response);
+                    return Update::none();
+                }
+            };
             return new_pane(
                 ctx,
                 envelope.request.source_pane,
@@ -2424,11 +2429,12 @@ fn new_pane(
     } = request;
     // Without a session, the pane is deferred until one is attached, and that attach starts a new
     // session with nothing in it: there is no pane left to split or to share a split with.
-    if (split.target.is_some() || split.split_ratio.is_some()) && ctx.state.needs_session_for_pty()
+    if (split.target.is_some() || split.split_ratio.is_some() || split.direction.is_some())
+        && ctx.state.needs_session_for_pty()
     {
         let _ = reply.send(ControlResponse::error_with(
             ControlErrorCode::Unsupported,
-            "no session is attached, so the pane would open alone in a new one; --target and --split-ratio need a pane to split",
+            "no session is attached, so the pane would open alone in a new one; --target, --split-ratio, and --direction need a pane to split",
         ));
         return Update::full();
     }
@@ -2457,7 +2463,7 @@ fn new_pane(
     let workspace = workspace.or(target_workspace);
     let into_scratch = scratch_source || (ctx.state.scratch_visible && source.is_none());
     if let Err(response) =
-        check_spawn_ratio(ctx, split, into_scratch, source, &launch, focus, workspace)
+        check_spawn_split(ctx, split, into_scratch, source, &launch, focus, workspace)
     {
         let _ = reply.send(response);
         return Update::full();
@@ -2514,16 +2520,16 @@ fn new_pane(
         focus,
         workspace,
         size,
-        split.split_ratio,
+        split,
     );
     hold_spawn_reply(ctx, id, reply);
     update
 }
 
-/// Refuse `--split-ratio` where the new pane would have no split to size, before it exists: the
-/// layout it lands in, and whether a rule floats it, are resolved exactly as the spawn resolves
+/// Refuse `--split-ratio` and `--direction` where the new pane would have no split to size or tile
+/// to divide, before it exists: the layout it lands in, and whether a rule floats it, are resolved exactly as the spawn resolves
 /// them.
-fn check_spawn_ratio(
+fn check_spawn_split(
     ctx: &Context<AppRoot>,
     split: crate::control::SplitPlacement,
     into_scratch: bool,
@@ -2532,7 +2538,7 @@ fn check_spawn_ratio(
     focus: bool,
     workspace: Option<usize>,
 ) -> std::result::Result<(), ControlResponse> {
-    if split.split_ratio.is_none() {
+    if split.split_ratio.is_none() && split.direction.is_none() {
         return Ok(());
     }
     if into_scratch {
@@ -2546,7 +2552,7 @@ fn check_spawn_ratio(
     let rule_command = launch
         .as_ref()
         .map(crate::pane::launch::PaneLaunch::display);
-    let (index, _, placement) = crate::pane::lifecycle::interactive_spawn_target(
+    let (index, divided, placement) = crate::pane::lifecycle::interactive_spawn_target(
         &ctx.state,
         source_workspace,
         source,
@@ -2559,7 +2565,14 @@ fn check_spawn_ratio(
         .panes
         .iter()
         .any(|pane| !pane.floating && !pane.closing);
-    split.check_ratio(placement.float.is_some(), landing.layout_kind, shares_split)
+    split.check_ratio(placement.float.is_some(), landing.layout_kind, shares_split)?;
+    let splits_tile = divided.is_some_and(|id| {
+        landing
+            .panes
+            .iter()
+            .any(|pane| pane.id == id && !pane.floating && !pane.closing)
+    });
+    split.check_direction(placement.float.is_some(), landing.layout_kind, splits_tile)
 }
 
 /// How long a held `new-pane` reply waits for the PTY before answering `pty_ready:false` anyway.
@@ -2663,7 +2676,7 @@ pub(crate) fn new_pane_after_session(
         focus,
         workspace,
         size,
-        None,
+        crate::control::SplitPlacement::default(),
     )
 }
 
@@ -2679,7 +2692,7 @@ fn spawn_new_pane(
     focus: bool,
     workspace: Option<usize>,
     size: Option<crate::control::PaneSize>,
-    split_ratio: Option<f32>,
+    split: crate::control::SplitPlacement,
 ) -> (PaneId, Update) {
     let mut identity = PaneIdentity {
         launch,
@@ -2698,7 +2711,7 @@ fn spawn_new_pane(
         Some(focus),
         workspace,
         size,
-        split_ratio,
+        split,
     )
 }
 
@@ -2720,7 +2733,10 @@ fn workspace_for_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::SplitDirection;
     use crate::control::{ControlCommand, ControlEnvelope, ControlRequest};
+    use crate::layout::model::SplitAxis;
+    use crate::layout::tiling::DwindleTree;
     use crate::session::client::{ClientOutbound, SessionClient};
     use crate::session::protocol::ClientMessage;
     use crate::state::{Pane, State};
@@ -3290,6 +3306,7 @@ mod tests {
                         size: None,
                         target: None,
                         split_ratio: None,
+                        direction: None,
                     },
                     source_pane: None,
                     source_session: None,
@@ -3466,12 +3483,37 @@ mod tests {
         (workspace, target, split_ratio)
     }
 
+    fn set_direction(command: &mut ControlCommand, value: crate::control::SplitDirection) {
+        let ControlCommand::NewPane { direction, .. } = command else {
+            unreachable!("new_pane_request builds a NewPane");
+        };
+        *direction = Some(value);
+    }
+
     fn workspace_ids(backend: &TestBackend<crate::AppRoot>, index: usize) -> Vec<PaneId> {
         backend.state().current().workspaces[index]
             .panes
             .iter()
             .map(|pane| pane.id)
             .collect()
+    }
+
+    /// Whether `tree` divides exactly `first` and `second` along `axis`, in that order.
+    fn has_split(tree: &DwindleTree, axis: SplitAxis, first: PaneId, second: PaneId) -> bool {
+        let DwindleTree::Split {
+            axis: found,
+            first: left,
+            second: right,
+            ..
+        } = tree
+        else {
+            return false;
+        };
+        (*found == axis
+            && matches!(**left, DwindleTree::Leaf(id) if id == first)
+            && matches!(**right, DwindleTree::Leaf(id) if id == second))
+            || has_split(left, axis, first, second)
+            || has_split(right, axis, first, second)
     }
 
     #[test]
@@ -3520,6 +3562,24 @@ mod tests {
                 focused,
                 "naming a pane moves no focus"
             );
+
+            // Both ways, so the tile's own shape cannot be what decided.
+            for (direction, axis) in [
+                (SplitDirection::Right, SplitAxis::Horizontal),
+                (SplitDirection::Down, SplitAxis::Vertical),
+            ] {
+                dispatch_new_pane(&mut backend, |command| {
+                    *placement_fields(command).1 = Some(second);
+                    set_direction(command, direction);
+                });
+                let workspace = &backend.state().current().workspaces[active];
+                let new = workspace.panes.last().expect("the new pane").id;
+                let tree = crate::layout::effective_tile_tree(workspace, None).expect("a tiling");
+                assert!(
+                    has_split(&tree, axis, second, new),
+                    "{direction:?} of {second}: {tree:?}"
+                );
+            }
         });
     }
 
@@ -3562,6 +3622,22 @@ mod tests {
                     ControlErrorCode::Unsupported,
                 ),
                 (
+                    "a direction where the pane would be alone",
+                    Box::new(|command| {
+                        *placement_fields(command).0 = Some(5);
+                        set_direction(command, SplitDirection::Down);
+                    }),
+                    ControlErrorCode::Unsupported,
+                ),
+                (
+                    "a direction outside Dwindle",
+                    Box::new(|command| {
+                        *placement_fields(command).0 = Some(3);
+                        set_direction(command, SplitDirection::Down);
+                    }),
+                    ControlErrorCode::Unsupported,
+                ),
+                (
                     "a ratio outside Dwindle",
                     Box::new(|command| {
                         let (workspace, _, split_ratio) = placement_fields(command);
@@ -3597,7 +3673,8 @@ mod tests {
             backend.state_mut().current_mut().pending_session_attach = None;
             assert!(backend.state().needs_session_for_pty());
             let pane = workspace_ids(&backend, 0)[0];
-            let edits: [CommandEdit; 2] = [
+            let edits: [CommandEdit; 3] = [
+                Box::new(|command| set_direction(command, SplitDirection::Down)),
                 Box::new(|command| *placement_fields(command).2 = Some(0.3)),
                 Box::new(move |command| *placement_fields(command).1 = Some(pane)),
             ];

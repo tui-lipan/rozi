@@ -121,6 +121,9 @@ pub enum ControlCapability {
     /// `description`, `choices`, `min`, `max`) and `settings` on `[[sidebar_tabs]]`, offered in the tab
     /// settings picker. An older binary rejects both.
     SidebarTabSettings,
+    /// `new-pane` honors `direction`, splitting right or down. An older binary ignores the field and
+    /// follows the tile's shape.
+    SplitDirection,
     /// `new-pane` honors `target` and `split_ratio`: it splits the named pane, and sizes the split it
     /// opens. An older binary ignores both and splits the caller's or the focused pane evenly.
     SplitPlacement,
@@ -131,7 +134,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 47] = [
+    pub const ALL: [ControlCapability; 48] = [
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
         ControlCapability::AgentPromptResults,
@@ -177,6 +180,7 @@ impl ControlCapability {
         ControlCapability::SessionSubscribe,
         ControlCapability::SidebarStreams,
         ControlCapability::SidebarTabSettings,
+        ControlCapability::SplitDirection,
         ControlCapability::SplitPlacement,
         ControlCapability::SplitSize,
     ];
@@ -229,6 +233,7 @@ impl ControlCapability {
             ControlCapability::SessionSubscribe => "session-subscribe",
             ControlCapability::SidebarStreams => "sidebar-streams",
             ControlCapability::SidebarTabSettings => "sidebar-tab-settings",
+            ControlCapability::SplitDirection => "split-direction",
             ControlCapability::SplitPlacement => "split-placement",
             ControlCapability::SplitSize => "split-size",
         }

@@ -35,6 +35,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "rules",
     "hints",
     "links",
+    "context_menus",
     "hooks",
     "commands",
     "services",
@@ -300,7 +301,7 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
         table,
         "",
         "mouse",
-        &["context_menus", "context_menu_modifier"],
+        &["context_menus", "context_menu_modifier", "hidden_menus"],
         unknown,
     );
     collect_named_table(
@@ -338,6 +339,28 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
             }
         }
     }
+    collect_array_tables(table, "", "context_menus", CONTEXT_MENU_KEYS, unknown);
+    if let Some(menus) = table.get("context_menus").and_then(toml::Value::as_array) {
+        for (index, menu) in menus.iter().enumerate() {
+            if let Some(menu) = menu.as_table() {
+                collect_array_tables(
+                    menu,
+                    &format!("context_menus[{index}]"),
+                    "entries",
+                    &[
+                        "label",
+                        "command",
+                        "run",
+                        "send",
+                        "popup",
+                        "exec",
+                        "keep_open",
+                    ],
+                    unknown,
+                );
+            }
+        }
+    }
     collect_named_table(table, "", "links", &["handlers"], unknown);
     if let Some(links) = named_table(table, "links") {
         collect_array_tables(
@@ -370,6 +393,18 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
     );
     collect_keys(table, unknown);
 }
+
+const CONTEXT_MENU_KEYS: &[&str] = &[
+    "label",
+    "on",
+    "entries",
+    "command",
+    "run",
+    "send",
+    "popup",
+    "exec",
+    "keep_open",
+];
 
 const CURSOR_TRAIL_KEYS: &[&str] = &[
     "mode",

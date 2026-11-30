@@ -1518,6 +1518,8 @@ pub struct Config {
     pub rules: Vec<RuleConfig>,
     pub hints: Vec<HintConfig>,
     pub link_handlers: Vec<LinkHandler>,
+    /// Rows added to right-click menus: `[[context_menus]]` first, then extensions'.
+    pub context_menus: Vec<MenuContribution>,
     pub hooks: Vec<HookConfig>,
     pub commands: Vec<NamedCommand>,
     pub services: Vec<ServiceConfig>,
@@ -1860,6 +1862,58 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 pub enum LinkAction {
     Inline(UserCommandAction),
     Command(String),
+}
+
+/// Which right-click menu a contribution adds to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuTarget {
+    Pane,
+    EmptyWorkspace,
+}
+
+impl MenuTarget {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "pane" => Some(Self::Pane),
+            "empty-workspace" => Some(Self::EmptyWorkspace),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pane => "pane",
+            Self::EmptyWorkspace => "empty-workspace",
+        }
+    }
+}
+
+/// A row or submenu added to right-click menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuContribution {
+    /// `<extension>.<name>`, or a position for one from `config.toml`.
+    pub id: String,
+    pub label: String,
+    pub on: Vec<MenuTarget>,
+    pub content: MenuContent,
+    /// Hidden by the user. Its publishers are still served.
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuContent {
+    /// One row.
+    Action(LinkAction),
+    /// A submenu of declared rows.
+    Entries(Vec<MenuEntry>),
+    /// A submenu of rows the extension publishes, each of which runs `command`.
+    Stream { command: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub label: String,
+    pub action: LinkAction,
 }
 
 #[derive(Clone, Debug)]
@@ -2728,6 +2782,7 @@ impl Default for Config {
             rules: Vec::new(),
             hints: Vec::new(),
             link_handlers: Vec::new(),
+            context_menus: Vec::new(),
             hooks: Vec::new(),
             commands: Vec::new(),
             services: Vec::new(),

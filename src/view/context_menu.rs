@@ -15,13 +15,17 @@ use crate::ops::context_menu::{
     ContextMenuMsg, agent_entries, pane_entries, session_entries, workspace_entries,
 };
 use crate::pane::id::PaneId;
-use crate::state::{ContextMenuState, ContextMenuTarget};
+use crate::state::{ContextMenuState, ContextMenuTarget, ContributedMenu};
 
 pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuState) -> Element {
     let entries = match &menu.target {
-        ContextMenuTarget::Pane { id, sidebar, .. } => {
-            pane_menu(ctx, *id, *sidebar, menu.pane_selection.is_some())
-        }
+        ContextMenuTarget::Pane { id, sidebar, .. } => pane_menu(
+            ctx,
+            *id,
+            *sidebar,
+            menu.pane_selection.is_some(),
+            &menu.contributed,
+        ),
         ContextMenuTarget::Workspace(id) => {
             crate::ops::context_menu::workspace_slot(&ctx.state, *id)
                 .map(|slot| workspace_menu(ctx, slot))
@@ -33,7 +37,7 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
                 .unwrap_or_default()
         }
         ContextMenuTarget::Agent { location, .. } => agent_menu(ctx, location),
-        ContextMenuTarget::EmptyWorkspace(_) => empty_workspace_menu(ctx),
+        ContextMenuTarget::EmptyWorkspace(_) => empty_workspace_menu(ctx, &menu.contributed),
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_menu(&ctx.state, id),
         ContextMenuTarget::SidebarFile(file) => sidebar::file_menu(&ctx.state, file),
         ContextMenuTarget::SidebarWorktree { path, .. } => sidebar::worktree_menu(&ctx.state, path),
@@ -120,6 +124,7 @@ fn pane_menu(
     id: PaneId,
     sidebar: bool,
     has_selection: bool,
+    contributed: &[ContributedMenu],
 ) -> Vec<ContextMenuEntry> {
     use pane_entries::*;
     if sidebar && ctx.state.scratch_visible {
@@ -175,6 +180,7 @@ fn pane_menu(
     }
     entries.push(ContextMenuEntry::separator());
     entries.extend(pane_details(ctx, id));
+    entries.extend(contributed_section(contributed));
     entries.push(ContextMenuEntry::separator());
     entries.push(action(CLOSE, "Close", Action::Close).destructive(true));
     entries
@@ -277,14 +283,51 @@ fn layout_menu(current: LayoutKind) -> ContextMenuEntry {
     )
 }
 
-fn empty_workspace_menu(ctx: &Context<AppRoot>) -> Vec<ContextMenuEntry> {
-    vec![
+/// Contributed rows as a section of their own, or nothing.
+fn contributed_section(menus: &[ContributedMenu]) -> Vec<ContextMenuEntry> {
+    use crate::ops::context_menu::contributed::action_id;
+    if menus.is_empty() {
+        return Vec::new();
+    }
+    let mut entries = vec![ContextMenuEntry::separator()];
+    for (index, menu) in menus.iter().enumerate() {
+        let rows = menu.rows.iter().enumerate().map(|(row, spec)| {
+            let entry = ContextMenuEntry::action(action_id(index, row), spec.label.as_str())
+                .disabled(spec.disabled);
+            match &spec.detail {
+                Some(detail) => entry.detail(detail.as_str()),
+                None => entry,
+            }
+        });
+        if menu.submenu {
+            entries.push(ContextMenuEntry::submenu(
+                format!(
+                    "{}menu:{index}",
+                    crate::ops::context_menu::contributed::PREFIX
+                ),
+                menu.label.as_str(),
+                rows,
+            ));
+        } else {
+            entries.extend(rows);
+        }
+    }
+    entries
+}
+
+fn empty_workspace_menu(
+    ctx: &Context<AppRoot>,
+    contributed: &[ContributedMenu],
+) -> Vec<ContextMenuEntry> {
+    let mut entries = vec![
         ContextMenuEntry::action(workspace_entries::NEW, "New pane"),
         ContextMenuEntry::action(workspace_entries::NEW_FLOAT, "New floating pane"),
         layout_menu(
             ctx.state.current().workspaces[ctx.state.current().active_workspace].layout_kind,
         ),
-    ]
+    ];
+    entries.extend(contributed_section(contributed));
+    entries
 }
 
 fn session_menu(

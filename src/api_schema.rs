@@ -93,6 +93,10 @@ pub fn bundle() -> Value {
     add::<crate::state::SidebarRowSpec>(&mut generator, &mut roots);
     add::<crate::state::SidebarActionSpec>(&mut generator, &mut roots);
     add::<crate::state::SidebarStreamEvent>(&mut generator, &mut roots);
+
+    // Context menu streams: what a producer writes.
+    add::<crate::state::MenuSnapshot>(&mut generator, &mut roots);
+    add::<crate::state::MenuRowSpec>(&mut generator, &mut roots);
     add::<crate::events::WireEvent>(&mut generator, &mut roots);
     add::<crate::events::EventKind>(&mut generator, &mut roots);
     add::<crate::session::protocol::SessionSubscribeRecord>(&mut generator, &mut roots);

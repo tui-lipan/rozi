@@ -14,6 +14,7 @@ use tui_lipan::prelude::*;
 
 use crate::AppRoot;
 
+pub(crate) mod contributed;
 pub(crate) mod sidebar;
 use crate::input::Action;
 use crate::layout::model::SplitAxis;
@@ -104,10 +105,12 @@ fn open(ctx: &mut Context<AppRoot>, target: ContextMenuTarget, anchor: (u16, u16
         }
         _ => None,
     };
+    let contributed = contributed::menus(&ctx.state, &target);
     ctx.state.context_menu = Some(ContextMenuState {
         target,
         anchor,
         pane_selection,
+        contributed,
     });
     Update::full()
 }
@@ -419,6 +422,16 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
     };
     if !target_live(&ctx.state, &menu.target) {
         return Update::full();
+    }
+    if entry.starts_with(contributed::PREFIX) {
+        return contributed::activate(
+            ctx,
+            &menu.target,
+            &menu.contributed,
+            entry,
+            menu.pane_selection.as_deref(),
+        )
+        .merge(Update::full());
     }
     let update = match menu.target {
         ContextMenuTarget::Pane { id, sidebar, .. } => {
@@ -924,6 +937,153 @@ mod tests {
                 .expect("stale zoom");
             assert!(backend.state().context_menu.is_none());
             assert!(pane(&backend, 2).fullscreen, "a stale entry does nothing");
+        });
+    }
+
+    /// The row runs with the clicked pane's context, not the focused pane's, and only the rows the
+    /// menu opened with can be chosen, and only while they still exist.
+    #[cfg(unix)]
+    #[test]
+    fn a_contributed_row_runs_against_the_pane_the_menu_opened_on() {
+        use crate::config::{LinkAction, MenuContent, MenuContribution, MenuTarget};
+        crate::test_support::on_large_stack(|| {
+            let scratch = tempfile::tempdir().unwrap();
+            let out = scratch.path().join("out");
+            let mut backend = TestBackend::new(AppRoot::default());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while backend.state().command_link.is_none() {
+                assert!(std::time::Instant::now() < deadline, "no command link");
+                backend.pump().expect("settle the mount");
+            }
+            {
+                let state = backend.state_mut();
+                let workspace = state.active_workspace_mut();
+                workspace.panes.clear();
+                for id in 1..=2 {
+                    workspace
+                        .panes
+                        .push(Pane::new(id, 100, FloatRect::default()));
+                    append_tiled_window(workspace, id);
+                }
+                workspace.focused_pane = Some(1);
+                state.current_mut().focused_pane = Some(1);
+                state.config.context_menus = vec![MenuContribution {
+                    id: "config:0".into(),
+                    label: "Probe".into(),
+                    on: vec![MenuTarget::Pane],
+                    content: MenuContent::Action(LinkAction::Inline(
+                        crate::config::UserCommandAction::Exec {
+                            command: format!(
+                                "echo \"$ROZI_SOURCE_PANE $ROZI_PANE $ROZI_SELECTION\" > '{}'; echo >> '{}'",
+                                out.display(),
+                                out.display()
+                            ),
+                        },
+                    )),
+                    hidden: false,
+                }];
+            }
+            let open = |backend: &mut TestBackend<AppRoot>| {
+                backend
+                    .dispatch(Msg::ContextMenu(ContextMenuMsg::Pane {
+                        id: 2,
+                        anchor: (60, 10),
+                    }))
+                    .expect("open");
+                let menu = backend.state_mut().context_menu.as_mut().expect("menu");
+                menu.pane_selection = Some("a;b $(c)".into());
+            };
+            let choose = |backend: &mut TestBackend<AppRoot>| {
+                backend
+                    .dispatch(Msg::ContextMenu(ContextMenuMsg::Activate(
+                        super::contributed::action_id(0, 0).into(),
+                    )))
+                    .expect("choose");
+            };
+
+            open(&mut backend);
+            let kept = std::mem::take(&mut backend.state_mut().config.context_menus);
+            choose(&mut backend);
+            backend.state_mut().config.context_menus = kept;
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!out.exists(), "a withdrawn row does nothing");
+
+            open(&mut backend);
+            choose(&mut backend);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let text = loop {
+                let _ = backend.pump();
+                if let Ok(text) = std::fs::read_to_string(&out)
+                    && text.ends_with("\n\n")
+                {
+                    break text;
+                }
+                assert!(std::time::Instant::now() < deadline, "the row never ran");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            assert_eq!(text.trim_end(), "2 2 a;b $(c)");
+        });
+    }
+
+    /// A contributed pane opens beside the scratch pane clicked, not the focused one.
+    #[test]
+    fn a_contributed_pane_splits_the_unfocused_scratch_pane_it_was_chosen_on() {
+        use crate::config::{LinkAction, MenuContent, MenuContribution, MenuTarget};
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 40,
+            });
+            let ids = [101, 102];
+            {
+                let state = backend.state_mut();
+                state.config.animations.enabled = false;
+                for id in ids {
+                    state
+                        .scratch
+                        .panes
+                        .push(Pane::new_local(id, 100, FloatRect::default()));
+                    append_tiled_window(&mut state.scratch, id);
+                }
+                state.next_scratch_pane_id = 103;
+                state.scratch.focused_pane = Some(ids[1]);
+                state.scratch_visible = true;
+                state.current_mut().session_attached = true;
+                state.config.context_menus = vec![MenuContribution {
+                    id: "config:0".into(),
+                    label: "Probe".into(),
+                    on: vec![MenuTarget::Pane],
+                    content: MenuContent::Action(LinkAction::Inline(
+                        crate::config::UserCommandAction::Run {
+                            command: "true".into(),
+                            keep_open: false,
+                        },
+                    )),
+                    hidden: false,
+                }];
+            }
+            backend.render();
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::Pane {
+                    id: ids[0],
+                    anchor: (5, 30),
+                }))
+                .expect("open");
+            assert!(backend.state().context_menu.is_some());
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::Activate(
+                    super::contributed::action_id(0, 0).into(),
+                )))
+                .expect("choose");
+            let tree = backend.state().scratch.tile_tree.clone().expect("a tiling");
+            assert_eq!(
+                crate::layout::tiling::sibling_leaves(&tree, 103),
+                Some(vec![ids[0]]),
+                "{tree:?}"
+            );
         });
     }
 

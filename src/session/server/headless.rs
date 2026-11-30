@@ -179,6 +179,9 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         ControlCommand::Prompt { .. } => {
             Some("prompt opens a modal in a UI; a session server cannot show one")
         }
+        ControlCommand::MenuPublish { .. } => {
+            Some("context menus belong to a UI; a session server draws no menus")
+        }
         ControlCommand::SidebarPublish { .. } => {
             Some("sidebar tabs belong to a UI; a session server draws no sidebar")
         }

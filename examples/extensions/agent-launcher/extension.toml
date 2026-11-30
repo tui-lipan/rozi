@@ -1,0 +1,33 @@
+[extension]
+id = "agent-launcher"
+title = "Agent launcher"
+description = "Adds an Open agent pane submenu, listing the coding agents installed on the session's host, to the right-click menus"
+version = "1.0.0"
+api = 1
+
+[[context_menus]]
+name = "agents"
+label = "Open agent pane"
+on = ["pane", "empty-workspace"]
+stream = true
+command = "open"
+
+# Opens the chosen agent beside the clicked pane, on the session's host. Only the menu runs it.
+[[commands]]
+id = "open"
+label = "Open agent pane"
+exec = ["python3", "{extension_dir}/bin/launcher.py", "open"]
+placement = "active-session"
+hidden = true
+
+# Each host lists its own agents; rozi shows the ones for the session on screen.
+[[services]]
+name = "watch"
+exec = ["python3", "{extension_dir}/bin/launcher.py", "watch"]
+placement = "each-host"
+
+[settings]
+agents = []
+args = []
+custom = []
+place = { default = "tiled", label = "Open as", choices = ["tiled", "floating"] }

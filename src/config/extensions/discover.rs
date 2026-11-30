@@ -58,6 +58,7 @@ fn check_catalog_metadata(manifest: &toml::Value, directory: &Path, problems: &m
         "commands",
         "services",
         "agents",
+        "context_menus",
         "sidebar_tabs",
         "navigation_targets",
         "suggested_keybindings",

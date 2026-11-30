@@ -462,6 +462,7 @@ fn session_worker_permitted(command: &ControlCommand) -> bool {
         | ControlCommand::Popup { .. }
         | ControlCommand::Publish { .. }
         | ControlCommand::SidebarPublish { .. }
+        | ControlCommand::MenuPublish { .. }
         | ControlCommand::CommandVisibility { .. }
         | ControlCommand::RecordUiStart { .. }
         | ControlCommand::RecordUiStop

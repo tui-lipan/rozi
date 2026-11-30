@@ -83,6 +83,13 @@ exec = ["python", "{extension_dir}/bin/git_tools.py", "open-url"]
 schemes = ["http", "https"]
 command = "open-url"
 
+# Optional: rows or submenus in the right-click menus of panes and empty workspaces.
+[[context_menus]]
+name = "tools"
+label = "Git"
+on = ["pane", "empty-workspace"]
+entries = [{ label = "Branches", command = "branches" }]
+
 # Optional: settings this extension understands, at their defaults. Users override them in
 # [extensions.git-tools]; the merged result arrives as JSON in ROZI_EXTENSION_CONFIG.
 [settings]
@@ -140,6 +147,11 @@ settings = ["sort", "confirm"]
   `docs/configuration.md#links-handlers`, retaining settings, generation, and placement.
   User handlers precede extension declarations. Invalid handlers invalidate the whole extension.
   This requires the `extension-link-handlers` capability from `rozi api describe`.
+- `[[context_menus]]` takes `command`, `entries`, or `stream = true` with a process `command`; rows run
+  only this extension's commands, with the clicked pane in `ROZI_SOURCE_PANE` and the selection in
+  `ROZI_SELECTION`. Stream rows come from `rozi menu publish`, and the chosen row's ID arrives in
+  `ROZI_MENU_ENTRY`: look it up, never run it. Needs the `context-menus` capability. Format in
+  `docs/writing-extensions.md#context-menus`.
 - `[[actions]]` run in the session they are deployed to, for `rozi invoke`: JSON arguments on stdin
   and one JSON result on stdout, each checked against the required `args_schema` and `result_schema`.
   Use one instead of a command when the caller needs an answer. Limits and the process contract are

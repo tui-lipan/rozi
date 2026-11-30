@@ -646,6 +646,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             crate::ops::extensions::subscription_closed(ctx, id)
         }
         Msg::ControlRequest(envelope) => panes::control_request(ctx, envelope),
+        Msg::MenuStream(msg) => crate::ops::menu_streams::handle(ctx, msg),
         Msg::SidebarStreamOpen { open, sender, ack } => {
             crate::ops::sidebar_streams::open(ctx, *open, sender, ack)
         }
@@ -1340,6 +1341,8 @@ fn post_update_sync(
     crate::ops::pull_requests::ensure_tick(ctx);
     // Repairs: the directory command-backed sidebar tabs poll, after the focused pane's cwd moves.
     sidebar::sync_command_cwd(ctx);
+    // Menu producers follow their authorization: dropped when a reload or a revoked worker ends it.
+    crate::ops::menu_streams::reap(&mut ctx.state);
     // Stream producers follow their tab: dropped when a reload removes it, told when it is shown.
     crate::ops::sidebar_streams::reconcile(&mut ctx.state);
     crate::ops::sidebar_streams::sync_visibility(&mut ctx.state);

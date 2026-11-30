@@ -287,6 +287,7 @@ attached.
 | `pick [--title TEXT] [--placeholder TEXT] [--json]` | Open a modal picker using stdin and stdout. | no |
 | `prompt --title TEXT [--placeholder TEXT] [--value TEXT] [--masked] [--json]` | Ask for a line of text in a modal prompt. | no |
 | `publish` | Publish Activity rows over stdin and receive activations on stdout. `--kind agent` declares the rows agents; `--name` tells apart several publishers in one pane. | no |
+| `menu publish --menu MENU [--name NAME]` | Publish rows to one of the calling extension's [stream menus](writing-extensions.md#stream-menus) over stdin. | no |
 | `sidebar publish --tab TAB [--name NAME]` | Publish rows to a sidebar [stream tab](sidebar.md#stream-tabs) over stdin and receive what the user does with them on stdout. | no |
 | `extensions status [--json] [--session <NAME>]` | Report where the UI runs [placed extension processes](writing-extensions.md#run-on-the-session-host); with `--session`, report the extensions that session holds. | no |
 | `extensions deploy <ID> --session <NAME> [--remote HOST]` | Store a verified copy of an installed extension in a session, which keeps it across detach and restart. | — |
@@ -333,7 +334,7 @@ to a UI or session:
 {
   "release": "0.0.44",
   "api": 1,
-  "schema": 6,
+  "schema": 7,
   "session_protocol": 52,
   "session_protocol_min": 52,
   "capabilities": [
@@ -350,6 +351,7 @@ to a UI or session:
     "capture-ui",
     "capture-wait",
     "command-visibility",
+    "context-menus",
     "detached-session-create",
     "extension-link-handlers",
     "extension-state-dir",

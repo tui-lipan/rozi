@@ -70,6 +70,23 @@ pub(crate) fn focused_spawn_cwd(state: &State) -> Option<String> {
     focused_local_cwd(state)
 }
 
+/// [`focused_spawn_cwd`] for something the session server starts, such as a popup. A scratch pane's
+/// directory is on this machine, so under `--remote` it stands aside for the session's own focused
+/// pane.
+pub(crate) fn session_spawn_cwd(state: &State) -> Option<String> {
+    if state.current().remote_host.is_none() || !state.scratch_visible {
+        return focused_spawn_cwd(state);
+    }
+    let workspace = &state.current().workspaces[state.current().active_workspace];
+    let focused = workspace.focused_pane?;
+    workspace
+        .panes
+        .iter()
+        .find(|pane| pane.id == focused)?
+        .server_cwd_ref()
+        .map(str::to_string)
+}
+
 /// [`focused_spawn_cwd`] for pane `id`, focused or not.
 fn pane_spawn_cwd(state: &State, id: PaneId) -> Option<String> {
     let pane = find_pane(state, id)?;

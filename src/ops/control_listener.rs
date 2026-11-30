@@ -260,6 +260,73 @@ fn run_sidebar_stream(
     let _ = writer.join();
 }
 
+/// Serve one `menu-publish` stream until its producer goes away. After the acknowledgement only the
+/// producer writes: one snapshot per line.
+fn run_menu_stream(
+    mut stream: IpcConnection,
+    link: CommandLink<Msg>,
+    open: crate::ops::menu_streams::MenuStreamOpen,
+) {
+    use crate::ops::menu_streams::MenuStreamMsg;
+    let stream_id = open.stream_id;
+    let Ok(reader_stream) = control_stream_reader(&stream) else {
+        return;
+    };
+    // Held until the answer is written: the last one dropped ends the connection, and a refused
+    // producer's has to outlive its refusal.
+    let connection = open.connection.clone();
+    let (ack_tx, ack_rx) = mpsc::channel();
+    link.send(Msg::MenuStream(MenuStreamMsg::Open {
+        open: Box::new(open),
+        ack: ack_tx,
+    }));
+    let answer = ack_rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|_| {
+            Err(ControlResponse::error_with(
+                ControlErrorCode::RequestTimeout,
+                "menu-publish request timed out",
+            ))
+        });
+    let mut reply = |response: &ControlResponse| {
+        let _ = writeln!(stream, "{}", serde_json::to_string(response).unwrap());
+    };
+    let (menu, producer) = match answer {
+        Ok(owner) => owner,
+        Err(response) => return reply(&response),
+    };
+    reply(&ControlResponse::empty());
+    drop(connection);
+    for line in control_lines(reader_stream) {
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => {
+                if is_oversized_control_line(&error) {
+                    reply(&ControlResponse::error_with(
+                        ControlErrorCode::MessageTooLarge,
+                        OVERSIZED_CONTROL_MESSAGE,
+                    ));
+                }
+                break;
+            }
+        };
+        // A malformed line is the producer's bug; its last good snapshot stays.
+        if let Ok(snapshot) = serde_json::from_str::<crate::state::MenuSnapshot>(&line) {
+            link.send(Msg::MenuStream(MenuStreamMsg::Snapshot {
+                stream_id,
+                menu: menu.clone(),
+                producer: producer.clone(),
+                snapshot,
+            }));
+        }
+    }
+    link.send(Msg::MenuStream(MenuStreamMsg::Closed {
+        stream_id,
+        menu,
+        producer,
+    }));
+}
+
 fn next_pick_id() -> u64 {
     static NEXT_PICK_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT_PICK_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -661,6 +728,26 @@ pub(crate) fn serve_connection(
                 name: name.clone(),
                 extension: request.extension.clone(),
                 worker,
+            },
+        );
+        return;
+    }
+    if let ControlCommand::MenuPublish { menu, name } = &request.command {
+        static NEXT_MENU_STREAM_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let Ok(connection) = stream.try_clone() else {
+            return;
+        };
+        run_menu_stream(
+            stream,
+            link,
+            crate::ops::menu_streams::MenuStreamOpen {
+                stream_id: NEXT_MENU_STREAM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                menu: menu.clone(),
+                name: name.clone(),
+                extension: request.extension.clone(),
+                worker,
+                connection: crate::state::MenuStreamConnection::new(connection),
             },
         );
         return;

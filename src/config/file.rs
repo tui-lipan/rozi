@@ -127,6 +127,7 @@ struct FileConfig {
     rules: Vec<RuleFileConfig>,
     hints: Vec<HintFileConfig>,
     links: super::links::LinksFileConfig,
+    context_menus: Vec<super::menus::ContextMenuFileConfig>,
     hooks: Vec<HookFileConfig>,
     commands: Vec<NamedCommandFileConfig>,
     services: Vec<ServiceFileConfig>,
@@ -618,6 +619,7 @@ struct ClipboardFileConfig {
 struct MouseFileConfig {
     context_menus: Option<bool>,
     context_menu_modifier: Option<String>,
+    hidden_menus: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -896,6 +898,7 @@ fn load_config_from_text_with_extensions(
         warnings.extend(contributions.warnings);
         config.commands = contributions.commands;
         config.link_handlers = contributions.link_handlers;
+        config.context_menus = contributions.context_menus;
         config.active_extensions = contributions.active_ids;
         config.installed_extensions = contributions.installed_ids;
         config.extension_problems = contributions.problem_count;
@@ -1519,6 +1522,9 @@ fn load_config_from_text_with_extensions(
     config.hints = build_hints(parsed.hints, &mut warnings);
     config.link_handlers = super::links::build_handlers(parsed.links, &mut warnings);
     config.link_handlers.extend(contributions.link_handlers);
+    config.context_menus = super::menus::build(parsed.context_menus, &mut warnings);
+    config.context_menus.extend(contributions.context_menus);
+    super::menus::apply_hidden(&mut config.context_menus, &parsed.mouse.hidden_menus);
     config.hooks = build_hooks(parsed.hooks, &mut warnings);
     config.commands = build_named_commands(parsed.commands, &mut warnings);
     config.active_extensions = contributions.active_ids;
@@ -3604,6 +3610,54 @@ command = "open"
                 );
             }
         }
+    }
+
+    #[test]
+    fn user_context_menus_come_first_and_hide_extension_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = r#"[extension]
+id = "tools"
+api = 1
+[[commands]]
+id = "open"
+shell = "true"
+[[context_menus]]
+name = "open"
+label = "Open"
+command = "open"
+"#;
+        let loaded = load_config_from_text_with_extensions(
+            r#"
+[mouse]
+hidden_menus = ["tools.open"]
+[[context_menus]]
+label = "Lazygit"
+on = ["pane", "empty-workspace"]
+popup = "lazygit"
+[[context_menus]]
+label = "Say"
+entries = [{ label = "Hi", send = "hi" }, { label = "Open", command = "tools.open" }]
+[[context_menus]]
+label = "Both"
+run = "true"
+entries = [{ label = "Hi", send = "hi" }]
+[[context_menus]]
+label = "Nothing"
+"#,
+            Path::new("config.toml"),
+            scan_with(temp.path(), manifest),
+            Vec::new(),
+        );
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
+        assert!(loaded.warnings[0].starts_with("context_menus[2]"));
+        assert!(loaded.warnings[1].starts_with("context_menus[3]"));
+        let menus: Vec<_> = loaded
+            .config
+            .context_menus
+            .iter()
+            .map(|menu| (menu.label.as_str(), menu.hidden))
+            .collect();
+        assert_eq!(menus, [("Lazygit", false), ("Say", false), ("Open", true)]);
     }
 
     const NAVIGATION_MANIFEST: &str = "[extension]\nid = \"vim-rozi\"\napi = 1\n\

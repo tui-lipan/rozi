@@ -339,6 +339,8 @@
 # Held with a right click, opens the pane menu over a program that tracks the mouse. "off" or
 # modifiers joined with "-", such as "ctrl-shift".
 #context_menu_modifier = "ctrl"
+# Extension menus to hide, by ID.
+#hidden_menus = []
 
 [updates]
 # Look for a newer release shortly after a client starts, then every interval_hours while it
@@ -674,6 +676,18 @@
 # Set `regex = true` to read the group as regular expressions instead of literals.
 #state = "working"
 #title = { regex = true, any_of = ["^[\\x{2800}-\\x{28ff}]"] }
+
+# Rows added to the right-click menus of panes and, with on, empty workspaces. The selected
+# text and the clicked pane arrive as ROZI_SELECTION and ROZI_SOURCE_PANE.
+[[context_menus]]
+#label = "Lazygit"
+#on = ["pane", "empty-workspace"]
+#popup = "lazygit"
+
+# entries makes a submenu.
+[[context_menus]]
+#label = "Ask about selection"
+#entries = [{ label = "Claude", run = 'claude -- "$ROZI_SELECTION"' }]
 
 # Link handlers apply to Ctrl-click and uppercase hint selections. The first matching
 # scheme wins; unmatched links use the system opener. run opens a pane, popup a

@@ -22,6 +22,11 @@ const EXAMPLES: &[(&str, &[&str], &[&str])] = &[
     ("hello", &["hello.greet", "hello.pick"], &[]),
     ("project-status", &[], &["project-status.watch"]),
     ("agent-board", &[], &["agent-board.board"]),
+    (
+        "agent-launcher",
+        &["agent-launcher.open"],
+        &["agent-launcher.watch"],
+    ),
 ];
 
 fn repository_root() -> PathBuf {

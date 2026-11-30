@@ -6,6 +6,7 @@ mod file;
 mod input;
 mod keymap;
 mod links;
+pub(crate) mod menus;
 mod persist;
 mod rules;
 mod schema;

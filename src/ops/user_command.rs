@@ -44,24 +44,24 @@ pub(crate) fn execute_with_env_from_pane(
     {
         return update;
     }
-    let spawn_cwd = match source {
-        Some(id) => crate::pane::lifecycle::find_pane(&ctx.state, id)
-            .and_then(|pane| {
-                if ctx.state.current().remote_host.is_some() {
-                    pane.server_cwd_ref()
-                } else {
-                    pane.local_cwd_ref()
-                }
-            })
-            .map(str::to_string),
-        None => crate::pane::lifecycle::focused_spawn_cwd(&ctx.state),
-    };
-    let local_cwd = match source {
-        Some(_) if ctx.state.current().remote_host.is_some() => None,
-        Some(id) => crate::pane::lifecycle::find_pane(&ctx.state, id)
-            .and_then(|pane| pane.local_cwd_ref())
-            .map(str::to_string),
-        None => crate::pane::lifecycle::focused_local_cwd(&ctx.state),
+    let (spawn_cwd, local_cwd) = match source {
+        Some(id) => {
+            let local_cwd = source_local_cwd(&ctx.state, id);
+            let spawn_cwd = if remote_pane {
+                source_host_cwd(&ctx.state, id)
+            } else {
+                local_cwd.clone()
+            };
+            (spawn_cwd, local_cwd)
+        }
+        None => (
+            if remote_pane {
+                crate::pane::lifecycle::session_spawn_cwd(&ctx.state)
+            } else {
+                crate::pane::lifecycle::focused_spawn_cwd(&ctx.state)
+            },
+            crate::pane::lifecycle::focused_local_cwd(&ctx.state),
+        ),
     };
     match action {
         // `Exec` needs no session: it starts no PTY, so there is nothing for a session to own.
@@ -91,23 +91,23 @@ pub(crate) fn execute_with_env_from_pane(
                 ..PaneIdentity::default()
             };
             if ctx.state.scratch_visible {
-                return crate::pane::lifecycle::spawn_pane_in_scratch(
-                    ctx,
-                    ctx.state.scratch.focused_pane,
-                    identity,
-                )
-                .1;
+                // Beside the pane it was started from, as in a workspace.
+                let beside = source
+                    .filter(|id| crate::scratchpad::contains(&ctx.state, *id))
+                    .or(ctx.state.scratch.focused_pane);
+                return crate::pane::lifecycle::spawn_pane_in_scratch(ctx, beside, identity).1;
             }
+            // Beside the pane it was started from, which need not be the focused one.
             crate::pane::lifecycle::spawn_interactive_pane(
                 ctx,
                 ctx.state.current().active_workspace,
-                None,
+                source,
                 identity,
             )
             .1
         }
         UserCommandAction::Send(text) => {
-            let Some(id) = ctx.state.focused_pane() else {
+            let Some(id) = source.or_else(|| ctx.state.focused_pane()) else {
                 return Update::full();
             };
             if let Err(err) =
@@ -134,6 +134,27 @@ pub(crate) fn execute_with_env_from_pane(
             Update::full()
         }),
     }
+}
+
+/// Pane `id`'s directory, if it is one on this machine. A scratch pane runs here whatever session is
+/// on screen.
+fn source_local_cwd(state: &crate::state::State, id: PaneId) -> Option<String> {
+    if state.current().remote_host.is_some() && !crate::scratchpad::contains(state, id) {
+        return None;
+    }
+    crate::pane::lifecycle::find_pane(state, id)?
+        .local_cwd_ref()
+        .map(str::to_string)
+}
+
+/// Pane `id`'s directory on the remote host of the session on screen. A scratch pane has none there.
+fn source_host_cwd(state: &crate::state::State, id: PaneId) -> Option<String> {
+    if crate::scratchpad::contains(state, id) {
+        return None;
+    }
+    crate::pane::lifecycle::find_pane(state, id)?
+        .server_cwd_ref()
+        .map(str::to_string)
 }
 
 /// Prepare any extension state directory advertised in `env`, notifying on failure.
@@ -430,6 +451,108 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "exec never ran");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    /// A client with a remote session on screen at `/srv/app`, and the scratchpad open over it on a
+    /// pane in `scratch_cwd`, which is a directory of this machine.
+    fn remote_with_scratchpad(scratch_cwd: &str) -> (TestBackend<AppRoot>, PaneId) {
+        let mut backend = settled_backend();
+        let state = backend.state_mut();
+        state.config.animations.enabled = false;
+        state.current_mut().session_attached = true;
+        state.current_mut().remote_host = Some("pc".to_string());
+        let focused = state.current().workspaces[0].panes[0].id;
+        state.current_mut().workspaces[0].focused_pane = Some(focused);
+        state.current_mut().workspaces[0].panes[0].terminal.cwd = Some("/srv/app".to_string());
+        let id = 101;
+        let mut pane = crate::state::Pane::new_local(id, 100, tui_lipan::FloatRect::default());
+        pane.terminal.cwd = Some(scratch_cwd.to_string());
+        state.scratch.panes.push(pane);
+        crate::layout::tiling::append_tiled_window(&mut state.scratch, id);
+        state.next_scratch_pane_id = 102;
+        state.scratch.focused_pane = Some(id);
+        state.scratch_visible = true;
+        (backend, id)
+    }
+
+    /// Right-click scratch pane `id` and choose a contributed row that runs `action`.
+    fn choose(backend: &mut TestBackend<AppRoot>, id: PaneId, action: UserCommandAction) {
+        use crate::config::{LinkAction, MenuContent, MenuContribution, MenuTarget};
+        use crate::ops::context_menu::{ContextMenuMsg, contributed::action_id};
+
+        backend.state_mut().config.context_menus = vec![MenuContribution {
+            id: "config:0".into(),
+            label: "Probe".into(),
+            on: vec![MenuTarget::Pane],
+            content: MenuContent::Action(LinkAction::Inline(action)),
+            hidden: false,
+        }];
+        for msg in [
+            ContextMenuMsg::Pane { id, anchor: (5, 5) },
+            ContextMenuMsg::Activate(action_id(0, 0).into()),
+        ] {
+            backend
+                .dispatch(crate::Msg::ContextMenu(msg))
+                .expect("context menu");
+        }
+    }
+
+    /// The scratchpad runs here whatever session is on screen, so what it starts here keeps its
+    /// directory, and what it starts on the session's host must not be given it.
+    #[test]
+    fn a_scratch_panes_directory_stays_on_this_machine_under_a_remote_session() {
+        crate::test_support::on_large_stack(|| {
+            let scratch = tempfile::tempdir().unwrap();
+            let here = canonical(scratch.path());
+
+            let (mut backend, id) = remote_with_scratchpad(&here);
+            let out = scratch.path().join("pwd");
+            choose(
+                &mut backend,
+                id,
+                UserCommandAction::Exec {
+                    command: format!("pwd -P > '{}'", out.display()),
+                },
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let _ = backend.pump();
+                if let Ok(text) = std::fs::read_to_string(&out)
+                    && text.ends_with('\n')
+                {
+                    assert_eq!(text.trim_end(), here);
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "exec never ran");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+
+            let (mut backend, id) = remote_with_scratchpad(&here);
+            choose(
+                &mut backend,
+                id,
+                UserCommandAction::Run {
+                    command: "true".to_string(),
+                    keep_open: false,
+                },
+            );
+            let state = backend.state();
+            let opened = state.scratch.panes.last().expect("a scratch pane");
+            assert_ne!(opened.id, id);
+            assert_eq!(opened.identity.cwd.as_deref(), Some(here.as_str()));
+
+            let (mut backend, id) = remote_with_scratchpad(&here);
+            choose(
+                &mut backend,
+                id,
+                UserCommandAction::Popup {
+                    command: "true".to_string(),
+                    keep_open: false,
+                },
+            );
+            let popup = backend.state().popup.as_ref().expect("a popup");
+            assert_eq!(popup.identity.cwd.as_deref(), Some("/srv/app"));
+        });
     }
 
     fn canonical(path: &std::path::Path) -> String {

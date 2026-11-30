@@ -33,7 +33,7 @@ pub const CONTROL_API_VERSION: u32 = 1;
 /// third-party software validates against, and no two development builds negotiate with it, so
 /// intermediate commits need no revisions of their own. Any change counts; the common one is a
 /// closed vocabulary such as commands, error codes, or event names gaining a value.
-pub const API_SCHEMA_VERSION: u32 = 6;
+pub const API_SCHEMA_VERSION: u32 = 7;
 
 /// The published JSON Schema, as `rozi api schema` prints it. CI fails when the checked-in file
 /// differs from what the wire types generate, so embedding the file gives every build the schema
@@ -178,6 +178,7 @@ impl ControlCommand {
             | Self::MoveToWorkspace { .. }
             | Self::Popup { .. }
             | Self::SidebarPublish { .. }
+            | Self::MenuPublish { .. }
             | Self::CommandVisibility { .. }
             | Self::RecordUiStart { .. }
             | Self::RecordUiStop
@@ -229,6 +230,7 @@ impl ControlCommand {
             | Self::SwitchWorkspace { .. }
             | Self::MoveToWorkspace { .. }
             | Self::Popup { .. }
+            | Self::MenuPublish { .. }
             | Self::SidebarPublish { .. }
             | Self::Subscribe { .. }
             | Self::PaneLogging { .. }
@@ -878,6 +880,16 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Publish rows into one of the calling extension's right-click stream menus. Each line is a
+    /// complete snapshot, and closing the connection withdraws this producer's rows. Choosing a row
+    /// runs the menu's command. Reached through `rozi menu publish`.
+    MenuPublish {
+        /// The menu's local name in the extension's manifest.
+        menu: String,
+        /// Distinguishes several producers of one extension in the same place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Stream events as line-delimited JSON until the endpoint closes.
     Subscribe {
         #[serde(default)]
@@ -1209,6 +1221,10 @@ impl ControlCommand {
             remote: None,
             host: None,
             port: 5173,
+        }),
+        ("menu-publish", || Self::MenuPublish {
+            menu: "agents".to_string(),
+            name: None,
         }),
     ];
 

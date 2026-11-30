@@ -273,11 +273,22 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("private");
         crate::platform::fs_security::ensure_private_dir(&directory).unwrap();
-        let endpoint = IpcEndpoint::at_path(directory.join("menu.sock"));
+        // A Windows pipe is named after the file alone, and tests run in parallel.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let name = format!(
+            "menu-{}-{}.sock",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let endpoint = IpcEndpoint::at_path(directory.join(name));
         let listener = endpoint.bind().unwrap().into_listener();
         listener.set_nonblocking(false).unwrap();
         let accepting = std::thread::spawn(move || listener.accept().unwrap());
         let publisher = endpoint.connect().unwrap();
+        // Set while connected: macOS refuses it once the other end is gone.
+        publisher
+            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
         let connection = MenuStreamConnection::new(accepting.join().unwrap());
         (connection, publisher)
     }
@@ -286,9 +297,6 @@ mod tests {
     fn ended(publisher: &mut crate::platform::ipc::IpcConnection) -> bool {
         use std::io::Read;
 
-        publisher
-            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
-            .unwrap();
         match publisher.read(&mut [0]) {
             Ok(read) => read == 0,
             Err(error) => !matches!(

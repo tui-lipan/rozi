@@ -11,6 +11,7 @@ pub(crate) struct GitDiff {
     pub request_id: u64,
     pub active: usize,
     pub hunk: Option<usize>,
+    pub split_scroll: Option<usize>,
     pub result: Option<Result<Vec<DiffSection>, String>>,
 }
 
@@ -19,6 +20,8 @@ pub(crate) struct DiffSection {
     pub metadata: String,
     pub data: Arc<DiffData>,
     pub hunks: usize,
+    /// The file is wholly added or deleted, so a split view would leave one pane empty.
+    pub one_sided: bool,
 }
 
 impl DiffSection {
@@ -37,6 +40,10 @@ impl DiffSection {
                 .map_or((patch.as_str(), ""), |at| patch.split_at(at + 1));
             let data = Arc::new(DiffData::from_patch(body));
             let hunks = data.hunk_anchors(DiffViewMode::Unified).len();
+            let one_sided = body
+                .lines()
+                .next()
+                .is_some_and(|hunk| hunk.starts_with("@@ -0,0 ") || hunk.contains(" +0,0 @@"));
             let metadata = if hunks == 0 {
                 patch
             } else {
@@ -61,6 +68,7 @@ impl DiffSection {
                 metadata,
                 data,
                 hunks,
+                one_sided,
             }
         })
         .collect()

@@ -1,12 +1,17 @@
 use super::*;
 use crate::ops::git_diff::Message;
 use crate::state::git_diff::GitDiff;
-use tui_lipan::{DiffView, DiffViewMode};
+use tui_lipan::{DiffScrollEvent, DiffView, DiffViewMode};
 
 pub(crate) const GIT_DIFF_CONTENT: &str = "rozi-git-diff-content";
 
+const MODAL_PERCENT: u16 = 85;
+/// Modal width from which each side of a split diff still fits ordinary code lines.
+const SPLIT_MIN_WIDTH: u16 = 120;
+
 pub(crate) fn git_diff_overlay(ctx: &Context<AppRoot>, diff: &GitDiff) -> Element {
     let theme = &ctx.state.theme;
+    let modal_width = (u32::from(ctx.viewport().w) * u32::from(MODAL_PERCENT) / 100) as u16;
     let mut content = VStack::new().padding((0, 1));
     let mut actions =
         vec![OverlayAction::new("esc", "close", Msg::GitDiff(Message::Close), true).hide_hint()];
@@ -65,15 +70,33 @@ pub(crate) fn git_diff_overlay(ctx: &Context<AppRoot>, diff: &GitDiff) -> Elemen
                     content = content
                         .child(Text::new(section.metadata.as_str()).style(fg_only(&theme.muted)));
                 }
+                let split = !section.one_sided && modal_width >= SPLIT_MIN_WIDTH;
                 let mut view = DiffView::new()
                     .with_shared_diff(section.data.clone())
-                    .mode(DiffViewMode::Unified)
+                    .mode(if split {
+                        DiffViewMode::Split
+                    } else {
+                        DiffViewMode::Unified
+                    })
                     .document_view(document)
                     .diff_style(theme.diff)
                     .line_numbers(true)
                     .panels_border(false);
                 if let Some(hunk) = diff.hunk {
                     view = view.scroll_to_hunk(hunk);
+                }
+                if split {
+                    view = view
+                        .single_scrollbar(true)
+                        .vertical_separator(true)
+                        .vertical_separator_style(fg_only(&theme.muted))
+                        .on_scroll(ctx.link().callback(|event: DiffScrollEvent| {
+                            Msg::GitDiff(Message::Scrolled(event.scroll.offset))
+                        }));
+                    // Both panes follow whichever one scrolled.
+                    if let Some(offset) = diff.split_scroll {
+                        view = view.scroll_offset(offset);
+                    }
                 }
                 view.into()
             };
@@ -82,9 +105,8 @@ pub(crate) fn git_diff_overlay(ctx: &Context<AppRoot>, diff: &GitDiff) -> Elemen
                 .key(section.label)
         }
     };
-    super::styled_modal(ctx, &diff.title, 100)
-        .width(Length::Percent(85))
-        .height(Length::Percent(85))
+    super::styled_modal(ctx, &diff.title, modal_width)
+        .height(Length::Percent(MODAL_PERCENT))
         .on_close(ctx.link().callback(|()| Msg::GitDiff(Message::Close)))
         .child(content.child(body).child(overlay_hints(ctx, &actions)))
         .key("rozi-git-diff-modal")

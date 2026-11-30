@@ -18,6 +18,7 @@ pub enum Message {
     Hunk {
         forward: bool,
     },
+    Scrolled(usize),
     Close,
 }
 
@@ -62,6 +63,7 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>, file: SidebarFileMenu) -> Update 
         request_id,
         active: 0,
         hunk: None,
+        split_scroll: None,
         result: (!sent).then(|| Err("Could not send the Git diff request".into())),
     });
     if !sent {
@@ -99,6 +101,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, message: Message) -> Update {
         {
             diff.active = index;
             diff.hunk = None;
+            diff.split_scroll = None;
             ctx.request_focus(crate::view::GIT_DIFF_CONTENT);
         }
         Message::Hunk { forward } => {
@@ -119,6 +122,12 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, message: Message) -> Update {
                 return Update::none();
             };
             diff.hunk = Some(next);
+            diff.split_scroll = None;
+        }
+        Message::Scrolled(offset) => {
+            if diff.split_scroll.replace(offset) == Some(offset) {
+                return Update::none();
+            }
         }
         Message::Close => {
             ctx.state.git_diff = None;

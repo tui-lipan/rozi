@@ -101,6 +101,14 @@
        line that long needs the extra air between rows to stay trackable. */
     --rozi-prose-leading: 1.75;
 
+    /* The top bar, shared by the landing page and gallery (`.lp-top`) and
+       the docs navbar, so the two read as one bar across the site. */
+    --top-logo: 24px;
+    --top-brand-gap: 9px;
+    --top-name-size: 17px;
+    --top-link-size: 13.5px;
+    --top-link-weight: 500;
+
     /* Layout sizing - exact landing values */
     --vp-nav-height: 48px;
     --vp-layout-top-height: 0px;
@@ -377,8 +385,9 @@ body {
     height: 48px !important;
     line-height: 48px;
     color: var(--vp-c-brand-1);
+    font-family: var(--rozi-font-display);
     font-weight: 700;
-    font-size: 15px;
+    font-size: var(--top-name-size);
     letter-spacing: -0.02em;
     border-bottom: none !important;
 }
@@ -386,24 +395,29 @@ body {
    Unlike the tui-lipan docs, rozi has an app icon - show it, sized to the
    48px bar rather than VitePress's default 24px. */
 .VPNavBarTitle .title .VPImage {
-    width: 22px !important;
-    height: 22px !important;
-    margin-right: -2px;
+    width: var(--top-logo) !important;
+    height: var(--top-logo) !important;
+    margin: 0;
+    border-radius: 5px;
 }
 .VPNavBarTitle .title {
     display: inline-flex !important;
     align-items: center;
-    gap: 10px;
+    gap: var(--top-brand-gap);
     color: var(--vp-c-brand-1) !important;
     text-decoration: none !important;
     white-space: nowrap;
 }
 .NavTitleVersion {
+    position: relative;
+    /* VitePress centres the title on its 48px line box, a pixel below where
+       the landing's flex row puts the same chip. */
+    top: -1px;
+    font-family: var(--vp-font-family-base);
     font-size: 11px;
     font-weight: 400;
     color: var(--vp-c-text-3);
     border: 1px solid var(--vp-c-border);
-    margin-left: 2px;
     padding: 3px 6px;
     border-radius: 2px;
     letter-spacing: 0;
@@ -517,17 +531,25 @@ body {
     display: inline-flex !important;
     align-items: center !important;
     height: auto !important;
-    line-height: 1.4 !important;
-    font-size: 12px !important;
-    font-weight: 400 !important;
+    line-height: 1.6 !important;
+    font-size: var(--top-link-size) !important;
+    font-weight: var(--top-link-weight) !important;
     color: var(--vp-c-text-2) !important;
     padding: 5px 10px !important;
     border-radius: var(--rz-radius) !important;
-    border: 1px solid transparent;
+    border: none;
     transition:
         color 0.15s,
         background 0.15s,
         border-color 0.15s;
+}
+/* The arrow after an external link: the text's own colour and size, as the
+   landing bar's "↗" is. */
+.VPNavBarMenuLink.vp-external-link-icon::after {
+    width: 9px;
+    height: 9px;
+    margin-left: 4px;
+    color: inherit;
 }
 .VPNavBarMenuLink:hover {
     color: var(--vp-c-text-1) !important;
@@ -661,8 +683,10 @@ body {
     align-items: center;
     height: auto;
     padding: 5px 10px;
-    color: var(--vp-c-text-3);
-    font-size: 12px;
+    color: var(--vp-c-text-2);
+    font-size: var(--top-link-size);
+    font-weight: var(--top-link-weight);
+    line-height: 1.6;
     text-decoration: none;
     border: 1px solid var(--vp-c-divider);
     border-radius: var(--rz-radius);

@@ -1871,6 +1871,7 @@ pub(crate) fn catalog_report_sections(
                 ("Services", entry.services),
                 ("Agents", entry.agents),
                 ("Sidebar tabs", entry.sidebar_tabs),
+                ("Context menus", entry.context_menus),
                 ("Navigation targets", entry.navigation_targets),
                 ("Suggested keys", entry.suggested_keybindings),
             ]

@@ -25,6 +25,7 @@ type Entry = {
   services: number;
   agents: number;
   sidebar_tabs: number;
+  context_menus?: number;
   navigation_targets: number;
   suggested_keybindings: number;
 };
@@ -33,6 +34,7 @@ const CONTRIBUTIONS: [keyof Entry, string, string][] = [
   ["commands", "command", "commands"],
   ["services", "service", "services"],
   ["sidebar_tabs", "sidebar tab", "sidebar tabs"],
+  ["context_menus", "context menu", "context menus"],
   ["agents", "agent", "agents"],
   ["navigation_targets", "navigation target", "navigation targets"],
   ["suggested_keybindings", "keybinding", "keybindings"],
@@ -125,9 +127,10 @@ function screenshotUrl(entry: Entry, path: string): string {
 }
 
 function contributions(entry: Entry): string[] {
-  return CONTRIBUTIONS.filter(([key]) => (entry[key] as number) > 0).map(([key, one, many]) => {
-    const count = entry[key] as number;
-    return `${count} ${count === 1 ? one : many}`;
+  return CONTRIBUTIONS.flatMap(([key, one, many]) => {
+    // Absent when the index leaves a zero out.
+    const count = (entry[key] as number | undefined) ?? 0;
+    return count > 0 ? [`${count} ${count === 1 ? one : many}`] : [];
   });
 }
 

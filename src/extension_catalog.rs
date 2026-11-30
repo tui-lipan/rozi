@@ -98,6 +98,9 @@ pub struct CatalogEntry {
     pub(crate) services: usize,
     pub(crate) agents: usize,
     pub(crate) sidebar_tabs: usize,
+    /// Left out of a record that declares none.
+    #[serde(default)]
+    pub(crate) context_menus: usize,
     pub(crate) navigation_targets: usize,
     pub(crate) suggested_keybindings: usize,
 }

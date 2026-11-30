@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use tui_lipan::{MarkdownSpacing, SourceSpacing};
+
 use super::*;
 
 const RELEASE_NOTES_WIDTH: u16 = 80;
@@ -50,7 +52,10 @@ pub(crate) fn release_notes_overlay(ctx: &Context<AppRoot>) -> Element {
         .saturating_sub(chrome)
         .max(3);
     let document = DocumentView::new(notes.markdown)
-        .markdown()
+        .markdown_spacing(MarkdownSpacing {
+            heading_after: SourceSpacing::Never,
+            ..MarkdownSpacing::BALANCED
+        })
         .height(Length::Auto)
         .wrap(true)
         .line_numbers(false)

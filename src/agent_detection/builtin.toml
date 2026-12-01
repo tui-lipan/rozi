@@ -464,6 +464,19 @@ blocker = "trust"
 scope = "footer"
 screen = { any_of = ["do you trust the contents of this project?"] }
 
+# At its quota Antigravity prints a `⚠ … quota reached … Resets in 2h17m49s.` line under the prompt
+# that hit it and reports an error. The warning is live only while nothing but the empty composer
+# and its chrome follows it: a later turn puts its `>` prompt below. Unscoped and anchored to the
+# end of the screen for the same reason as Codex's: a short later turn leaves the old warning inside
+# the footer window.
+[[agents.states]]
+state = "blocked"
+blocker = "usage-limit"
+outranks_reports = true
+screen = { regex = true, any_of = [
+    "(?m)^⚠ [^\\n]*quota reached\\b[^\\n]*(?:\\n(?:[^>\\n][^\\n]*)?)*\\n>[^\\n]*(?:\\n(?:[^>\\n][^\\n]*)?)*\\z",
+] }
+
 [[agents]]
 id = "cline"
 label = "Cline"

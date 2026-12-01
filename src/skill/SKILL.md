@@ -270,8 +270,8 @@ pane then fails the command instead of receiving it. A pane can list several age
 client's background conversations. `--target` names the one on screen; the others need their `ref`.
 
 **Prompting.** `agents prompt` submits the text and Enter as one operation, only to the agent it
-resolved. It never types into a `blocked` agent, which may be showing an approval dialog, and
-refuses a `working` one without `--allow-working`. Prompt an agent the user runs only when the
+resolved. It never types into a `blocked` agent, which may be showing an approval dialog, except
+one at a usage limit, and refuses a `working` one without `--allow-working`. Prompt an agent the user runs only when the
 user asks.
 
 **Waiting.** `--until` and `--wait` need `--timeout` and take any state, `quiescent` (idle, done,
@@ -295,6 +295,9 @@ or error), or `gone`.
   reading which option is selected first: Claude Code starts on `No, exit`, so a bare `Enter` quits
   it. Then wait or await again. Other dialogs at startup read as `blocked` without failing the wait,
   so give a first wait a short timeout (30s) and check the screen when it expires.
+- **Usage limits.** `wait`, `ask --wait`, and `await` also fail with `agent-blocked` while the
+  agent is at its usage limit, naming the reset time. A queued request is typed in after the reset;
+  an active one may go unanswered, so ask again then.
 
 **Reading the answer.** Add `--result` to a prompt wait to get the agent's response with the
 reply; `agents response` reads the latest one later. The JSON `response` object has `text`,

@@ -523,7 +523,7 @@ fn a_claude_usage_limit_pause_requires_fresh_quiet_after_the_screen_clears() {
         assert_eq!(request.state, AgentRequestState::Queued);
         assert_eq!(
             request.reason.as_deref(),
-            Some("the agent's screen is blocked")
+            Some("the agent hit its usage limit (resets 2pm)")
         );
         assert!(
             !rig.server
@@ -893,6 +893,36 @@ fn a_request_asked_now_is_typed_in_mid_turn_unless_that_is_unsafe() {
             .unwrap()
             .contains("after it was typed into the agent")
     );
+}
+
+/// A usage limit is a notice, not a dialog: a request asked now still reaches the composer. But
+/// nothing answers it before the reset, which can be hours away, so its await says so at once.
+#[test]
+fn an_agent_at_its_usage_limit_takes_a_request_now_and_its_await_says_why() {
+    let mut rig = Rig::new(&[3]);
+    let pane = rig.server.panes.get_mut(&3).unwrap();
+    pane.runtime.detected_agent.as_mut().unwrap().blocker = Some(
+        protocol::AgentBlocker {
+            kind: protocol::AgentBlocker::USAGE_LIMIT.into(),
+            reset: Some("2pm".into()),
+        }
+        .into(),
+    );
+    rig.set_state(3, DetectedAgentState::Blocked);
+
+    let request = info(rig.ask_now(3, "review the parser"));
+    assert_eq!(request.state, AgentRequestState::Active);
+    let reply = ReplyTo::Headless {
+        capabilities: protocol::Capabilities::current(),
+        effective_protocol: PROTOCOL_VERSION,
+        permission: crate::session::protocol::Permission::View,
+    };
+    let awaited = rig
+        .server
+        .register_request_await(7, None, &request.id, None, reply)
+        .expect("answered at once");
+    assert_eq!(awaited.code, Some(ControlErrorCode::AgentBlocked));
+    assert!(awaited.error.unwrap().contains("resets 2pm"));
 }
 
 #[test]

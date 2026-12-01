@@ -87,3 +87,27 @@ Antigravity CLI requires permission to read, edit, and execute files here.
   ↑/↓ Navigate · enter Confirm
                                                           auto · Gemini 3.8 Flash · high
 '''
+
+# Captured from Antigravity CLI 1.5.19 on 2026-12-01 at its quota; the banner above the first prompt
+# (account, model, directory) is cut, and 74 blank rows between the warning and the composer are
+# trimmed to three. Kept because the warning sits above an empty composer that takes typing: without
+# the rule it read only as the integration's `error`, so waits on it hung until the quota reset, and
+# its `Resets in` countdown is what lets the warning stop counting once it has passed.
+[[case]]
+name = "usage-limit"
+state = "blocked"
+blocker = "usage-limit"
+reset = "in 2h17m49s"
+screen = '''
+> hello there
+
+⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h17m49s.
+Error ID: 4b0c8542-503a-457c-bede-2bc7a486a416-1
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                               accept-edits · Gemini 4 Hydrogen · high
+'''

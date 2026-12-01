@@ -590,6 +590,9 @@ pub struct AgentScratch {
     pub read: Option<AgentRead>,
     /// Cached screen blocker observation while published rows own the pane's state.
     pub blocker_read: Option<AgentBlockerRead>,
+    /// The usage-limit notice the last screen read found, and when it first appeared. A reset
+    /// time without a date is read against that moment.
+    pub(crate) usage_limit: Option<crate::agent_detection::UsageLimitSighting>,
     /// The startup blocker on screen and when it counts as having appeared.
     /// Detection's poll is late: input that already answered this prompt on the
     /// screen supplies an earlier instant. See [`runtime::note_startup_prompt_input`].
@@ -778,6 +781,8 @@ pub struct AgentRead {
     pub screen: std::sync::Arc<str>,
     pub title: Option<String>,
     pub resolved: Option<protocol::DetectedAgent>,
+    /// When a usage-limit notice on this screen lifts, which changes what the same text says.
+    pub lifts_at: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone, Debug)]
@@ -785,6 +790,34 @@ pub struct AgentBlockerRead {
     pub screen: std::sync::Arc<str>,
     pub title: Option<String>,
     pub blocker: Option<std::sync::Arc<protocol::AgentBlocker>>,
+    /// See [`AgentRead::lifts_at`].
+    pub lifts_at: Option<std::time::SystemTime>,
+}
+
+/// Whether a read of `screen` and `title` that saw a notice lifting at `lifts_at` still says
+/// what it said.
+fn read_still_holds(
+    read_screen: &std::sync::Arc<str>,
+    read_title: &Option<String>,
+    lifts_at: Option<std::time::SystemTime>,
+    screen: &std::sync::Arc<str>,
+    title: &Option<String>,
+) -> bool {
+    std::sync::Arc::ptr_eq(read_screen, screen)
+        && read_title == title
+        && lifts_at.is_none_or(|at| crate::agent_detection::wall_now() < at)
+}
+
+impl AgentRead {
+    pub fn holds_for(&self, screen: &std::sync::Arc<str>, title: &Option<String>) -> bool {
+        read_still_holds(&self.screen, &self.title, self.lifts_at, screen, title)
+    }
+}
+
+impl AgentBlockerRead {
+    pub fn holds_for(&self, screen: &std::sync::Arc<str>, title: &Option<String>) -> bool {
+        read_still_holds(&self.screen, &self.title, self.lifts_at, screen, title)
+    }
 }
 
 /// A positively observed agent state, held across sweeps that observe nothing.

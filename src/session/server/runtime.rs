@@ -74,6 +74,32 @@ pub(super) fn integration_error_code(code: &str) -> crate::control::ControlError
 }
 
 impl AgentScratch {
+    /// The clock a read of this pane's screen checks usage-limit notices against.
+    pub(super) fn limit_clock(&self) -> crate::agent_detection::LimitClock<'_> {
+        crate::agent_detection::LimitClock::with_sighting(self.usage_limit.as_ref())
+    }
+
+    /// Remember the usage-limit notice `observed` found, and return when it lifts if it still
+    /// decided this read: until then, the same screen text says the same thing. A notice the read
+    /// already found lifted decided nothing, so a read of the same text stays good.
+    ///
+    /// Whether it decided the read comes from the observation, not a second look at the clock: the
+    /// reset can pass between the two, and a blocked read cached with no deadline never lifts.
+    fn note_usage_limit(
+        &mut self,
+        observed: &crate::agent_detection::AgentObservation,
+    ) -> Option<SystemTime> {
+        let notice = observed.usage_limit.as_ref();
+        self.usage_limit = notice.map(|notice| notice.sighting.clone());
+        let decided = observed
+            .blocker
+            .as_deref()
+            .is_some_and(protocol::AgentBlocker::is_usage_limit);
+        notice
+            .filter(|_| decided)
+            .and_then(|notice| notice.lifts_at)
+    }
+
     pub(super) fn sync_references(&mut self, runtime: &PaneRuntimeState) {
         // Only the row change that made a carry hands it on; see `replace_pane_rows`.
         self.carried.clear();
@@ -2435,6 +2461,9 @@ fn refresh_agent_identity(
         // over, its `working` would outlast the new loading screen and then end as a run.
         pane.agent.read = None;
         pane.agent.blocker_read = None;
+        // A new agent's notice is its own: an identical reset text, such as a countdown, must not
+        // inherit the moment the previous one was first seen.
+        pane.agent.usage_limit = None;
         pane.agent.hold = None;
         pane.agent.settled = None;
         pane.agent.identity = identity;
@@ -3960,7 +3989,7 @@ fn read_agent_state(pane: &mut ServerPane, agents: &AgentCatalog) -> Option<Dete
     // able to expire on a pane that has stopped redrawing, or the last frame before it went quiet
     // decides the state forever.
     let cached = pane.agent.read.as_ref().and_then(|last| {
-        (std::sync::Arc::ptr_eq(&last.screen, &snapshot.text) && last.title == title)
+        last.holds_for(&snapshot.text, &title)
             .then(|| last.resolved.clone())
     });
     let resolved = match cached {
@@ -3971,7 +4000,9 @@ fn read_agent_state(pane: &mut ServerPane, agents: &AgentCatalog) -> Option<Dete
                 definition,
                 &snapshot,
                 title.as_deref().unwrap_or_default(),
+                pane.agent.limit_clock(),
             );
+            let lifts_at = pane.agent.note_usage_limit(&observed);
             let shows_pending_prompt =
                 pane.agent
                     .pending_startup_answer
@@ -3995,6 +4026,7 @@ fn read_agent_state(pane: &mut ServerPane, agents: &AgentCatalog) -> Option<Dete
                 screen: snapshot.text,
                 title,
                 resolved: resolved.clone(),
+                lifts_at,
             });
             resolved
         }
@@ -4033,24 +4065,25 @@ fn read_screen_blocker(
     let title = pane.effective_title();
     let snapshot = pane.screen_without_change().render_snapshot();
     if let Some(last) = pane.agent.blocker_read.as_ref()
-        && std::sync::Arc::ptr_eq(&last.screen, &snapshot.text)
-        && last.title == title
+        && last.holds_for(&snapshot.text, &title)
     {
         return last.blocker.clone();
     }
-    let blocker = crate::agent_detection::observe_snapshot(
+    let observed = crate::agent_detection::observe_snapshot(
         agents,
         definition,
         &snapshot,
         title.as_deref().unwrap_or_default(),
-    )
-    .blocker;
+        pane.agent.limit_clock(),
+    );
+    let lifts_at = pane.agent.note_usage_limit(&observed);
     pane.agent.blocker_read = Some(super::AgentBlockerRead {
         screen: snapshot.text,
         title,
-        blocker: blocker.clone(),
+        blocker: observed.blocker.clone(),
+        lifts_at,
     });
-    blocker
+    observed.blocker
 }
 
 /// Follow a launch through to the agent being ready: its first settled idle after the loading
@@ -4158,6 +4191,7 @@ fn startup_blocker_on_screen(
         definition,
         &snapshot,
         title.as_deref().unwrap_or_default(),
+        pane.agent.limit_clock(),
     )
     .blocker?;
     blocker.stops_startup().then_some(blocker)
@@ -4191,7 +4225,14 @@ pub(super) fn note_pane_input(pane: &mut ServerPane, agents: &AgentCatalog, byte
         .and_then(|id| agents.by_id(id))
         .is_some_and(|definition| {
             let title = pane.effective_title().unwrap_or_default();
-            crate::agent_detection::observe_snapshot(agents, definition, &snapshot, &title).state
+            crate::agent_detection::observe_snapshot(
+                agents,
+                definition,
+                &snapshot,
+                &title,
+                pane.agent.limit_clock(),
+            )
+            .state
                 == Some(protocol::DetectedAgentState::Blocked)
         });
     let answered = pane
@@ -6479,11 +6520,13 @@ mod tests {
         let mut hold = None;
         let working = AgentObservation {
             blocker: None,
+            usage_limit: None,
             agent: AgentIdentity::new("opencode", "OpenCode").into(),
             state: Some(DetectedAgentState::Working),
         };
         let silent = AgentObservation {
             blocker: None,
+            usage_limit: None,
             agent: AgentIdentity::new("opencode", "OpenCode").into(),
             state: None,
         };
@@ -7020,6 +7063,70 @@ mod tests {
             Some("Usage limit reached · resets 2pm")
         );
         assert_eq!(summaries[1].blocker, None);
+    }
+
+    /// Codex leaves its usage-limit warning above the composer after the limit resets. The screen
+    /// never changes, so the cached read has to expire with the reset time rather than hold the
+    /// pane at its limit until something redraws.
+    #[test]
+    fn a_usage_limit_left_on_an_unchanged_screen_lifts_at_its_reset_time() {
+        let mut pane = make_pane();
+        let catalog = crate::agent_detection::AgentCatalog::builtin();
+        sweep(&mut pane, &agent_job(100, &[(100, "codex")]));
+        pane.terminal.process_bytes(
+            "■ You’ve hit your usage limit. Upgrade to Pro, or try again at 1:55 PM.\r\n\r\n› Ask Codex to do anything\r\n"
+                .as_bytes(),
+        );
+        let read = |pane: &mut ServerPane| {
+            derive_detected_agent(pane, Some(&catalog), None, None, false)
+                .expect("codex stays detected")
+        };
+        let limited = read(&mut pane);
+        assert_eq!(limited.state, protocol::DetectedAgentState::Blocked);
+        assert_eq!(
+            limited.blocker.and_then(|blocker| blocker.reset.clone()),
+            Some("1:55 PM".into())
+        );
+
+        crate::agent_detection::set_test_wall_clock(crate::agent_detection::test_local_time(
+            "2026-11-24 14:00",
+        ));
+        // Past the grace a state leaving `blocked` is held for.
+        if let Some((_, since)) = pane.agent.settled.as_mut() {
+            *since -= STATE_SETTLE_GRACE;
+        }
+        let lifted = read(&mut pane);
+        assert_eq!(lifted.state, protocol::DetectedAgentState::Idle);
+        assert_eq!(lifted.blocker, None);
+        // Lifted is final: the same screen is read from the cache again, not re-read every poll.
+        let cached = pane.agent.read.as_ref().expect("read cached");
+        assert!(cached.holds_for(&cached.screen, &cached.title));
+
+        // A read that still found the limit keeps its deadline even when the reset passes before
+        // it is cached, which it now has: without one, that blocked read would never expire.
+        let reset = crate::agent_detection::test_local_time("2026-11-24 13:55");
+        let blocked_before_reset = crate::agent_detection::AgentObservation {
+            agent: protocol::AgentIdentity::new("codex", "Codex").into(),
+            state: Some(protocol::DetectedAgentState::Blocked),
+            blocker: Some(
+                protocol::AgentBlocker {
+                    kind: protocol::AgentBlocker::USAGE_LIMIT.into(),
+                    reset: Some("1:55 PM".into()),
+                }
+                .into(),
+            ),
+            usage_limit: Some(crate::agent_detection::UsageLimitNotice {
+                sighting: crate::agent_detection::UsageLimitSighting {
+                    reset: Some("1:55 PM".into()),
+                    seen: crate::agent_detection::test_local_time("2026-11-24 09:30"),
+                },
+                lifts_at: Some(reset),
+            }),
+        };
+        assert_eq!(
+            pane.agent.note_usage_limit(&blocked_before_reset),
+            Some(reset)
+        );
     }
 
     /// A pane whose agent rows arrive before the first process sweep (such as a client started in
@@ -8267,6 +8374,7 @@ mod tests {
         resolve_detected_agent(
             Some(AgentObservation {
                 blocker: None,
+                usage_limit: None,
                 agent: AgentIdentity::new("opencode", "OpenCode").into(),
                 state: Some(DetectedAgentState::Working),
             }),
@@ -8278,6 +8386,7 @@ mod tests {
         let idle = resolve_detected_agent(
             Some(AgentObservation {
                 blocker: None,
+                usage_limit: None,
                 agent: AgentIdentity::new("opencode", "OpenCode").into(),
                 state: Some(DetectedAgentState::Idle),
             }),
@@ -8297,6 +8406,7 @@ mod tests {
         resolve_detected_agent(
             Some(AgentObservation {
                 blocker: None,
+                usage_limit: None,
                 agent: AgentIdentity::new("opencode", "OpenCode").into(),
                 state: Some(DetectedAgentState::Working),
             }),

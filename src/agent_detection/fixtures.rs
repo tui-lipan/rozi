@@ -9,7 +9,7 @@
 //! Adding an agent therefore means adding a screen, not just a table. See the corpus README for
 //! how to capture one.
 
-use super::{AgentCatalog, AgentDetectionInput, observe};
+use super::{AgentCatalog, observe};
 use crate::session::protocol::DetectedAgentState;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -185,13 +185,8 @@ fn only_a_live_blocker_outranks_a_report() {
             continue;
         };
         for case in &fixture.cases {
-            let outranks = super::definition::blocked_screen_outranks_reports(
-                definition,
-                AgentDetectionInput {
-                    screen: &case.screen.to_lowercase(),
-                    title: &case.title.to_lowercase(),
-                },
-            );
+            let outranks =
+                super::blocked_screen_outranks_reports(definition, &case.screen, &case.title);
             if outranks {
                 assert_eq!(
                     case.expected(),
@@ -207,6 +202,7 @@ fn only_a_live_blocker_outranks_a_report() {
     assert_eq!(
         matched,
         [
+            "antigravity/usage-limit",
             "claude/usage-limit-pause",
             "codex/hooks-need-review-dialog",
             "codex/offer-to-switch-models",

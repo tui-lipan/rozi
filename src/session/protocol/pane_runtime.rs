@@ -232,6 +232,15 @@ pub struct AgentBlocker {
 }
 
 impl AgentBlocker {
+    /// The kind of a notice that the agent cannot work until its usage limit resets.
+    pub const USAGE_LIMIT: &str = "usage-limit";
+
+    /// Whether this is a usage limit: a notice, not a dialog, so typing still reaches the
+    /// composer, but no turn can run until the limit resets.
+    pub fn is_usage_limit(&self) -> bool {
+        self.kind == Self::USAGE_LIMIT
+    }
+
     /// Whether the agent cannot start until someone answers this: a question about the folder or the
     /// account, asked before any turn. Unlike an approval, it is not part of work already under way,
     /// so there is nothing for a wait to wait out.

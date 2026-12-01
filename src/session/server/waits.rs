@@ -680,7 +680,27 @@ impl SessionServer {
         }
         let runtimes = self.agent_runtimes_for(reference.pane.pane_id, pane);
         if let Some(runtime) = find_agent(&runtimes, reference) {
-            if condition_matches(until, runtime.state) {
+            // An agent at its usage limit can still report a stopped state, such as Antigravity's
+            // `error`, yet nothing before the reset is the end a wait is waiting for. Only a wait
+            // for the state it is in or for it to leave is answered.
+            let usage_limit = runtime.usage_limit().filter(|_| {
+                !matches!(
+                    until,
+                    AgentWaitCondition::Gone
+                        | AgentWaitCondition::Blocked
+                        | AgentWaitCondition::Error
+                )
+            });
+            if let Some(blocker) = usage_limit {
+                WaitEvaluation::Error(
+                    ControlErrorCode::AgentBlocked,
+                    format!(
+                        "agent in pane {} hit its usage limit{}; wait again once it resets",
+                        reference.pane.pane_id,
+                        super::agent_requests::resets_suffix(blocker)
+                    ),
+                )
+            } else if condition_matches(until, runtime.state) {
                 WaitEvaluation::Ready(Some(Box::new(runtime.clone())))
             } else if let Some(blocker) = self
                 .unanswered_startup_blocker(runtime)
@@ -1325,13 +1345,22 @@ mod tests {
         let [quiescent, ..] = show("approval");
         assert!(matches!(quiescent, WaitEvaluation::Pending));
 
+        // Nothing ends a usage limit before its reset, so waiting through it is not waiting.
+        let [quiescent, blocked, gone] = show("usage-limit");
+        assert!(matches!(
+            quiescent,
+            WaitEvaluation::Error(ControlErrorCode::AgentBlocked, _)
+        ));
+        assert!(matches!(blocked, WaitEvaluation::Ready(Some(_))));
+        assert!(matches!(gone, WaitEvaluation::Pending));
+
         show("trust");
         server.agent_requests.note_pane_input(3);
         assert!(
             server
                 .register_agent_wait(
                     1,
-                    AgentTarget::Ref(reference),
+                    AgentTarget::Ref(reference.clone()),
                     AgentWaitCondition::Quiescent,
                     Some(60_000),
                     headless(),
@@ -1343,6 +1372,35 @@ mod tests {
         server.agent_requests.quiet = Duration::ZERO;
         server.expire_agent_waits();
         assert!(!server.holds_agent_wait(1));
+
+        // Antigravity reports `error` at its quota: stopped, but still not the end of anything.
+        let pane = server.panes.get_mut(&3).unwrap();
+        pane.runtime.detected_agent.as_mut().unwrap().blocker = Some(
+            protocol::AgentBlocker {
+                kind: protocol::AgentBlocker::USAGE_LIMIT.into(),
+                reset: None,
+            }
+            .into(),
+        );
+        pane.runtime.integration = Some(Box::new(protocol::AgentIntegrationReport {
+            integration: "hook".into(),
+            identity: protocol::AgentIdentity::new("claude", "Claude Code"),
+            reference: reference.clone(),
+            state: protocol::AgentState::Error,
+            reason: None,
+            native_session: None,
+            unless_quiet: None,
+            seq: 1,
+            reported_at_unix_ms: 10,
+        }));
+        pane.agent.sync_references(&pane.runtime);
+        let [quiescent, error] = [AgentWaitCondition::Quiescent, AgentWaitCondition::Error]
+            .map(|until| server.evaluate_agent_wait(&reference, until));
+        assert!(matches!(
+            quiescent,
+            WaitEvaluation::Error(ControlErrorCode::AgentBlocked, _)
+        ));
+        assert!(matches!(error, WaitEvaluation::Ready(Some(_))));
     }
 
     #[test]

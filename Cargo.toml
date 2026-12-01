@@ -315,3 +315,8 @@ opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
+
+# Unreleased vacant tabs, tui-lipan/tui-lipan#539. Replace with the release that carries them, and
+# drop the source from deny.toml.
+[patch.crates-io]
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "20f31c0e21eb660b45aff0b011d3e712a69dc2dc" }

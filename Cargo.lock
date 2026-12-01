@@ -3958,8 +3958,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 [[package]]
 name = "tui-lipan"
 version = "0.50.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23be532bed07ac2ff2cbec7b91acd73601103699a113c0ef05fdcfc52f862241"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=20f31c0e21eb660b45aff0b011d3e712a69dc2dc#20f31c0e21eb660b45aff0b011d3e712a69dc2dc"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -4015,8 +4014,7 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78e5c6949d5a427eea4133882d8cd446118763d6a194a76103301318c5e9bbb4"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=20f31c0e21eb660b45aff0b011d3e712a69dc2dc#20f31c0e21eb660b45aff0b011d3e712a69dc2dc"
 dependencies = [
  "pkg-config",
  "sha2 0.11.1",
@@ -4026,8 +4024,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.50.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "818018d61379fb2e29dd3a39424d8186f5c7d4ae5930935b7585d5d0e576eeaf"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=20f31c0e21eb660b45aff0b011d3e712a69dc2dc#20f31c0e21eb660b45aff0b011d3e712a69dc2dc"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",

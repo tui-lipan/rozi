@@ -322,11 +322,20 @@ impl ControlCommand {
         }
     }
 
-    /// Whether a UI resolves this command's target in the session it shows: neither what a pane
-    /// says about itself nor an agent reference, which go to their own sessions.
+    /// Whether a UI resolves this command's pane in the session it shows, so a pane of the caller's
+    /// own session can be missing there. Deliberately a short list of the capture and agent commands
+    /// a pane id targets, since other commands route to the caller's session or a session they
+    /// name.
     pub(crate) fn targets_displayed_session(&self) -> bool {
-        !self.speaks_for_caller()
-            && !matches!(self.routed_agent_target(), Some(AgentTarget::Ref(_)))
+        match self {
+            Self::CapturePane { .. } => true,
+            Self::AgentGet { target }
+            | Self::AgentRead { target, .. }
+            | Self::AgentWait { target, .. }
+            | Self::AgentPrompt { target, .. }
+            | Self::AgentResponse { target } => matches!(target, AgentTarget::Pane(_)),
+            _ => false,
+        }
     }
 
     /// Whether `--here` sends this to the UI showing the caller's session, when there is one,

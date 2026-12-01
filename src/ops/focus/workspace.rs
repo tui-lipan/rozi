@@ -3,6 +3,7 @@ use crate::layout::model::LayoutKind;
 use crate::layout::scrollable_viewport_anchor;
 use crate::pane::id::PaneId;
 use crate::state::{State, Workspace};
+use tui_lipan::DraggableTabReorderEvent;
 
 pub(crate) fn switch_workspace(state: &mut State, index: usize) {
     if state.scratch_visible {
@@ -325,22 +326,25 @@ pub(crate) fn relocate_active_workspace(state: &mut State, target_index: usize) 
 }
 
 /// Move the workspace in slot `from` to slot `to`, with its panes, layout, and name. The workspaces
-/// between the two shift one slot toward `from` to make room, as tabs do when one is dragged along
-/// a strip. The view follows its content, so whatever was on screen stays there under its new
-/// number. Dropping a workspace tab between others does this.
+/// in the way shift one slot toward `from` to make room, but only as far as the nearest vacant slot,
+/// which takes the place `from` leaves, as the tab bar previews it. The view follows its content, so
+/// whatever was on screen stays there under its new number. Dropping a workspace tab between others
+/// does this.
 pub(crate) fn move_workspace(state: &mut State, from: usize, to: usize) {
     let len = state.current().workspaces.len();
     if from == to || from >= len || to >= len {
         return;
     }
     let workspaces = &mut state.current_mut().workspaces;
-    if from < to {
-        workspaces[from..=to].rotate_left(1);
-    } else {
-        workspaces[to..=from].rotate_right(1);
-    }
+    let order = DraggableTabReorderEvent::new(from, to)
+        .order(len, |slot| workspace_is_vacant(&workspaces[slot]));
+    let mut slots: Vec<_> = std::mem::take(workspaces).into_iter().map(Some).collect();
+    workspaces.extend(order.iter().filter_map(|&slot| slots[slot].take()));
     let active = state.current().active_workspace;
-    let followed = moved_slot(active, from, to);
+    let followed = order
+        .iter()
+        .position(|&slot| slot == active)
+        .unwrap_or(active);
     if followed == active {
         return;
     }
@@ -349,25 +353,17 @@ pub(crate) fn move_workspace(state: &mut State, from: usize, to: usize) {
     emit_workspace_switched(state, followed);
 }
 
-/// Where the workspace in `slot` ends up when the one in `from` moves to `to`.
-fn moved_slot(slot: usize, from: usize, to: usize) -> usize {
-    if slot == from {
-        to
-    } else if from < to && (from + 1..=to).contains(&slot) {
-        slot - 1
-    } else if to < from && (to..from).contains(&slot) {
-        slot + 1
-    } else {
-        slot
-    }
-}
-
 /// Whether `workspace` holds nothing of its own. A pinned pane only rides along on it.
 fn workspace_is_empty(workspace: &Workspace) -> bool {
     !workspace
         .panes
         .iter()
         .any(|pane| !pane.closing && !pane.pinned)
+}
+
+/// Whether `workspace` is a slot others can take over: empty, and not named to be kept.
+pub(crate) fn workspace_is_vacant(workspace: &Workspace) -> bool {
+    workspace_is_empty(workspace) && workspace.name.as_deref().is_none_or(str::is_empty)
 }
 
 fn swap_workspace_content(state: &mut State, source_index: usize, target_index: usize) {

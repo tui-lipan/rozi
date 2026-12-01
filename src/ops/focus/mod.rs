@@ -2653,6 +2653,40 @@ mod tests {
         );
     }
 
+    /// Workspaces shift only as far as the nearest vacant slot, and the view follows its content
+    /// whichever part it is in: the dragged workspace, a shifted one, the vacated slot, or past it.
+    #[test]
+    fn moving_a_workspace_stops_shifting_at_the_nearest_vacant_slot() {
+        for (from, to, expected) in [
+            (4, 0, ["five", "one", "", "four", ""]),
+            (0, 3, ["", "", "four", "one", "five"]),
+            (3, 2, ["one", "", "four", "", "five"]),
+        ] {
+            for active in 0..5 {
+                let mut state = state_with_tiled(&[]);
+                for (slot, name) in ["one", "", "", "four", "five"].iter().enumerate() {
+                    let workspace = &mut state.current_mut().workspaces[slot];
+                    workspace.name = Some((*name).to_string());
+                    workspace.synchronized = slot == active;
+                }
+                state.current_mut().active_workspace = active;
+
+                move_workspace(&mut state, from, to);
+
+                let current = state.current();
+                let names: Vec<_> = current.workspaces[..5]
+                    .iter()
+                    .map(|workspace| workspace.name.as_deref().unwrap_or_default())
+                    .collect();
+                assert_eq!(names, expected, "{from} to {to}");
+                assert!(
+                    current.workspaces[current.active_workspace].synchronized,
+                    "{from} to {to} lost the view of {active}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn relocate_active_workspace_preserves_layout_on_empty_target() {
         let mut state = state_with_tiled(&[1, 2]);

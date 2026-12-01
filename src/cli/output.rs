@@ -1254,8 +1254,10 @@ pub(super) fn format_control_text(
         | control::ControlCommand::AgentReply { .. }
         | control::ControlCommand::AgentReplyLater { .. }
         | control::ControlCommand::AgentCancel { .. } => format_agent_request_line(data, styles),
-        control::ControlCommand::AgentRequest { .. }
-        | control::ControlCommand::AgentAwait { .. } => format_agent_request_text(data, styles),
+        control::ControlCommand::AgentRequest { .. } => {
+            format_agent_request_with_prompt(data, styles)
+        }
+        control::ControlCommand::AgentAwait { .. } => format_agent_request_text(data, styles),
         control::ControlCommand::AgentRequests { .. } => data
             .and_then(serde_json::Value::as_array)
             .map(|requests| {
@@ -1817,6 +1819,26 @@ fn format_agent_request_text(data: Option<&serde_json::Value>, styles: OutputSty
         Some(text) => format!("{text}\n"),
         None => format_agent_request_line(data, styles),
     }
+}
+
+/// One request: its answer when it has one, or else its state and the text it asks.
+fn format_agent_request_with_prompt(
+    data: Option<&serde_json::Value>,
+    styles: OutputStyles,
+) -> String {
+    let mut text = format_agent_request_text(data, styles);
+    let has_answer = data
+        .and_then(|data| data.get("response"))
+        .is_some_and(|response| value_string(response, "text").is_some());
+    if let Some(prompt) = data
+        .and_then(|data| value_string(data, "prompt"))
+        .filter(|_| !has_answer)
+    {
+        text.push('\n');
+        text.push_str(prompt);
+        text.push('\n');
+    }
+    text
 }
 
 pub(super) fn style_first_line(text: String, tone: OutputTone, styles: OutputStyles) -> String {

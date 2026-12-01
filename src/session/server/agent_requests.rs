@@ -60,6 +60,14 @@ const DELIVERED_MID_TURN: &str =
     "typed into the agent while it was busy; it takes it as a follow-up";
 /// How many requests may be typed into an agent with `now` during a run it is answering another.
 const MAX_RIDERS: usize = 4;
+/// How long a message waits on a busy agent that takes follow-ups before it is typed in mid-turn,
+/// together with every other message waiting on that agent.
+const DIGEST_AFTER: Duration = Duration::from_secs(5 * 60);
+/// A prompt longer than this is typed as its first line and the command that shows the rest, as
+/// is a message once a digest has typed this much.
+const INLINE_PROMPT_BYTES: usize = 4 * 1024;
+/// How much of its first line a prompt typed as a pointer shows.
+const EXCERPT_CHARS: usize = 120;
 
 /// What an ask asks for besides its target and text.
 #[derive(Default)]
@@ -92,6 +100,7 @@ pub(super) struct AgentRequestStore {
     undetected_turn: Duration,
     delivery_check: Duration,
     switch_window: Duration,
+    digest_after: Duration,
     /// Deliveries so far. Follow-up headers order by this, not the wall clock.
     next_delivery: u64,
     /// Bumped on every change to `requests`, so attached clients are told only when it moves.
@@ -114,6 +123,7 @@ impl Default for AgentRequestStore {
             undetected_turn: UNDETECTED_TURN,
             delivery_check: DELIVERY_CHECK,
             switch_window: SWITCH_WINDOW,
+            digest_after: DIGEST_AFTER,
             next_delivery: 0,
             revision: 0,
             sent_revision: 0,
@@ -134,6 +144,8 @@ struct StoredRequest {
     launch: u64,
     /// 1 for a request asked outside any other.
     depth: usize,
+    /// When it was asked, for how long it has waited.
+    asked: Instant,
     /// Its agent will reply after the turn it was delivered in, so that turn's end does not
     /// answer it from the terminal.
     later: bool,
@@ -926,6 +938,7 @@ impl SessionServer {
             resumable_session: None,
             launch,
             depth,
+            asked: Instant::now(),
             later: false,
             delivered_order: None,
         });
@@ -935,7 +948,7 @@ impl SessionServer {
                 let info = self.agent_requests.info_mut(&id).expect("just asked");
                 info.to_native_session = native_session;
             }
-            if let Err(reason) = self.deliver_request(&id, state) {
+            if let Err(reason) = self.deliver_request(std::slice::from_ref(&id), state) {
                 let info = self.agent_requests.info_mut(&id).expect("just asked");
                 settle(info, AgentRequestState::Failed, Some(reason));
             }
@@ -2056,15 +2069,36 @@ impl SessionServer {
             .map(|stored| stored.info.id.clone())
             .collect();
         for id in queued {
+            // A digest typed for an earlier message may have taken this one too.
+            if !self
+                .agent_requests
+                .get(&id)
+                .is_some_and(|stored| stored.info.state == AgentRequestState::Queued)
+            {
+                continue;
+            }
             if let Some(reason) = self.requester_gone(&id) {
                 let info = self.agent_requests.info_mut(&id).expect("queued above");
                 settle(info, AgentRequestState::Cancelled, Some(reason));
                 continue;
             }
             let outcome = match self.request_readiness(&id) {
-                Readiness::Ready(state) => match self.deliver_request(&id, state) {
-                    Ok(()) => continue,
-                    Err(reason) => Readiness::Wait(reason),
+                Readiness::Ready(state) => {
+                    let batch = self.with_waiting_messages(&id);
+                    match self.deliver_request(&batch, state) {
+                        Ok(()) => continue,
+                        Err(reason) => Readiness::Wait(reason),
+                    }
+                }
+                Readiness::Wait(reason) => match self.mid_turn_digest(&id) {
+                    Some(state) => {
+                        let batch = self.with_waiting_messages(&id);
+                        match self.deliver_request(&batch, state) {
+                            Ok(()) => continue,
+                            Err(_) => Readiness::Wait(reason),
+                        }
+                    }
+                    None => Readiness::Wait(reason),
                 },
                 other => other,
             };
@@ -2077,6 +2111,64 @@ impl SessionServer {
                 Readiness::Wait(_) | Readiness::Ready(_) => {}
             }
         }
+    }
+
+    /// `id`, and when it is a message, every other message queued for the same agent in the same
+    /// conversation it is in now, oldest first: they are typed in together as one digest.
+    fn with_waiting_messages(&mut self, id: &str) -> Vec<String> {
+        let first = &self.agent_requests.get(id).expect("queued request").info;
+        if !first.no_reply {
+            return vec![id.to_owned()];
+        }
+        let to = first.to.clone();
+        let native_session = first.to_native_session.clone();
+        let batch: Vec<String> = self
+            .agent_requests
+            .requests
+            .iter()
+            .map(|stored| &stored.info)
+            .filter(|info| {
+                info.no_reply
+                    && info.state == AgentRequestState::Queued
+                    && info.to == to
+                    && (info.id == id
+                        || info.to_native_session.is_none()
+                        || info.to_native_session == native_session)
+            })
+            .map(|info| info.id.clone())
+            .collect();
+        for id in &batch {
+            let info = self.agent_requests.info_mut(id).expect("listed above");
+            if info.to_native_session.is_none() {
+                info.to_native_session = native_session.clone();
+            }
+        }
+        batch
+    }
+
+    /// The state of the busy agent message `id` waits on, when the message has waited long
+    /// enough to be typed in mid-turn: the agent takes follow-ups, it is working, and typing into
+    /// it now is safe. Only the oldest message waiting on an agent asks this, so a digest goes out
+    /// at most once per [`AgentRequestStore::digest_after`].
+    fn mid_turn_digest(&mut self, id: &str) -> Option<protocol::AgentState> {
+        let stored = self.agent_requests.get(id)?;
+        if !stored.info.no_reply || stored.asked.elapsed() < self.agent_requests.digest_after {
+            return None;
+        }
+        let to = stored.info.to.clone();
+        let runtime = self.request_agent(&to).ok()?;
+        let follow_ups = self
+            .settings
+            .agents
+            .by_id(&runtime.identity.id)
+            .is_some_and(|definition| definition.follow_ups);
+        if !follow_ups
+            || runtime.state != protocol::AgentState::Working
+            || matches!(self.answering(&to), Answering::Contradicted)
+        {
+            return None;
+        }
+        self.now_readiness(&to).ok()
     }
 
     /// Why a queued request's asking agent can no longer receive its answer. A conversation not
@@ -2227,18 +2319,23 @@ impl SessionServer {
         None
     }
 
-    /// Type request `id` into its target, armed to recognize the end of the turn it starts. An
-    /// agent already answering another request takes it in that run; one that is busy takes it
-    /// as a follow-up.
+    /// Type request `ids[0]` into its target, armed to recognize the end of the turn it starts,
+    /// or the messages `ids` as one digest. An agent already answering another request takes it
+    /// in that run; one that is busy takes it as a follow-up.
     fn deliver_request(
         &mut self,
-        id: &str,
+        ids: &[String],
         state: protocol::AgentState,
     ) -> std::result::Result<(), String> {
+        let id = ids[0].as_str();
         let request = &self.agent_requests.get(id).expect("queued request").info;
         let to = request.to.clone();
         let no_reply = request.no_reply;
-        let frame = self.request_frame(request);
+        let frame = if ids.len() > 1 {
+            self.digest_frame(ids)
+        } else {
+            self.request_frame(request)
+        };
         let input = self
             .session_prompt_input(to.pane.pane_id, &frame)
             .map_err(error_text)?;
@@ -2293,33 +2390,37 @@ impl SessionServer {
             DELIVERED
         };
         let launch = self.panes[&to.pane.pane_id].runtime.agent_launch;
-        self.agent_requests.set_launch(id, launch);
-        let info = self.agent_requests.info_mut(id).expect("queued request");
-        if info.no_reply {
-            settle(info, AgentRequestState::Delivered, None);
-        } else {
-            settle(info, AgentRequestState::Active, Some(reason.into()));
+        let mut delivered_at = 0;
+        for id in ids {
+            self.agent_requests.set_launch(id, launch);
+            let info = self.agent_requests.info_mut(id).expect("queued request");
+            if info.no_reply {
+                settle(info, AgentRequestState::Delivered, None);
+            } else {
+                settle(info, AgentRequestState::Active, Some(reason.into()));
+            }
+            info.delivered_at_unix_ms = Some(info.updated_at_unix_ms);
+            delivered_at = info.updated_at_unix_ms;
+            self.agent_requests.note_delivery(id);
         }
-        info.delivered_at_unix_ms = Some(info.updated_at_unix_ms);
-        let label = info
-            .prompt
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(|line| {
-                line.chars()
-                    .filter(|ch| !ch.is_control())
-                    .take(120)
-                    .collect::<String>()
-            });
-        if let Some(label) = label.filter(|label| !label.is_empty()) {
+        let label = if ids.len() > 1 {
+            Some(format!("{} messages", ids.len()))
+        } else {
+            let prompt = &self
+                .agent_requests
+                .get(id)
+                .expect("queued request")
+                .info
+                .prompt;
+            excerpt(prompt)
+        };
+        if let Some(label) = label {
             let task = protocol::AgentTask {
                 label,
-                delivered_at_unix_ms: info.updated_at_unix_ms,
+                delivered_at_unix_ms: delivered_at,
             };
             self.record_request_task(&to, task);
         }
-        self.agent_requests.note_delivery(id);
         Ok(())
     }
 
@@ -2338,8 +2439,10 @@ impl SessionServer {
         self.broadcast_control(&message);
     }
 
-    fn request_frame(&self, request: &AgentRequestInfo) -> String {
-        let asker = match &request.from {
+    /// Who asked `request`, as its typed text names them: `Codex in pane 4`, or `"label",
+    /// outside this session`. `None` for an asker from outside that gave no label.
+    fn asker(&self, request: &AgentRequestInfo) -> Option<String> {
+        match &request.from {
             Some(from) => {
                 // A one-way message stays queued after its sender exits. The label was recorded
                 // when it was asked, and the reference still names that pane.
@@ -2353,20 +2456,59 @@ impl SessionServer {
                             from.pane.pane_id,
                         )
                     });
-                if label.is_empty() {
-                    format!(" from pane {pane}")
+                Some(if label.is_empty() {
+                    format!("pane {pane}")
                 } else {
-                    format!(" from {label} in pane {pane}")
-                }
+                    format!("{label} in pane {pane}")
+                })
             }
             None => request
                 .from_label
                 .as_ref()
-                .map(|label| format!(" from \"{label}\", outside this session"))
-                .unwrap_or_default(),
+                .map(|label| format!("\"{label}\", outside this session")),
+        }
+    }
+
+    /// Several messages typed in as one: each in full while the digest stays within
+    /// [`INLINE_PROMPT_BYTES`], and any that would not fit as a pointer.
+    fn digest_frame(&self, ids: &[String]) -> String {
+        let mut budget = INLINE_PROMPT_BYTES;
+        let entries: Vec<String> = ids
+            .iter()
+            .filter_map(|id| self.agent_requests.get(id))
+            .map(|stored| {
+                let info = &stored.info;
+                let asker = self
+                    .asker(info)
+                    .unwrap_or_else(|| "outside this session".into());
+                let text = if info.prompt.len() <= budget {
+                    budget -= info.prompt.len();
+                    info.prompt.clone()
+                } else {
+                    pointer(info)
+                };
+                format!("From {asker}:\n{text}")
+            })
+            .collect();
+        format!(
+            "{} messages (no reply needed)\n\n{}",
+            entries.len(),
+            entries.join("\n\n")
+        )
+    }
+
+    fn request_frame(&self, request: &AgentRequestInfo) -> String {
+        let asker = self
+            .asker(request)
+            .map(|asker| format!(" from {asker}"))
+            .unwrap_or_default();
+        let prompt = if request.prompt.len() > INLINE_PROMPT_BYTES {
+            pointer(request)
+        } else {
+            request.prompt.clone()
         };
         if request.no_reply {
-            return format!("Message{asker} (no reply needed)\n\n{}", request.prompt);
+            return format!("Message{asker} (no reply needed)\n\n{prompt}");
         }
         // Only name a request that has already reached the conversation. Order is
         // the order they were typed, not `delivered_at_unix_ms`: that clock is what
@@ -2388,7 +2530,6 @@ impl SessionServer {
         format!(
             "Request {id}{asker}{follows}:\n\n{prompt}\n\nAnswer with `rozi agents reply {id} --format text --stdin`. To answer after this turn ends, such as when a background command finishes, run `rozi agents reply {id} --format text --later` first.",
             id = request.id,
-            prompt = request.prompt,
         )
     }
 
@@ -2405,6 +2546,30 @@ impl SessionServer {
             }
         }
     }
+}
+
+/// The first line of `prompt`, without control characters and cut to [`EXCERPT_CHARS`].
+fn excerpt(prompt: &str) -> Option<String> {
+    let line = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let shown: String = line
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(EXCERPT_CHARS)
+        .collect();
+    (!shown.is_empty()).then_some(shown)
+}
+
+/// A long prompt as typed: its first line and the command that shows all of it.
+fn pointer(request: &AgentRequestInfo) -> String {
+    let start = excerpt(&request.prompt).map_or_else(String::new, |line| format!("{line} …\n"));
+    format!(
+        "{start}({} KiB in all: run `rozi agents request {}` to read it)",
+        request.prompt.len().div_ceil(1024),
+        request.id
+    )
 }
 
 /// Whether `text` shows request `id`: its id, which the typed request opens with, even where the

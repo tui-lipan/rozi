@@ -173,18 +173,20 @@ impl Rig {
 }
 
 fn read_until(events: &mpsc::Receiver<TerminalPtyEvent>, text: &str) -> bool {
+    typed_until(events, text).contains(text)
+}
+
+/// Everything typed into a pane up to and including `text`.
+fn typed_until(events: &mpsc::Receiver<TerminalPtyEvent>, text: &str) -> String {
     let mut output = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !String::from_utf8_lossy(&output).contains(text) {
         if let Ok(TerminalPtyEvent::Output(bytes)) = events.recv_timeout(Duration::from_millis(100))
         {
             output.extend_from_slice(&bytes);
-            if String::from_utf8_lossy(&output).contains(text) {
-                return true;
-            }
         }
     }
-    false
+    String::from_utf8_lossy(&output).into_owned()
 }
 
 fn info(response: ControlResponse) -> AgentRequestInfo {
@@ -742,6 +744,79 @@ fn a_queued_message_names_its_sender_after_that_agent_leaves() {
         rig.typed_into(3, "Message from Claude Code in pane 2 (no reply needed)"),
         "a departed sender is still named from the request"
     );
+}
+
+impl Rig {
+    fn message(&mut self, from: PaneId, to: PaneId, text: &str) -> AgentRequestInfo {
+        let from = self.agent(from);
+        let no_reply = AskOptions {
+            no_reply: true,
+            ..AskOptions::default()
+        };
+        info(
+            self.server
+                .ask_agent(Some(from), AgentTarget::Pane(to), text.into(), no_reply),
+        )
+    }
+}
+
+#[test]
+fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let moved = rig.message(2, 3, "The base branch moved.");
+    let request = rig.ask(Some(2), 3, "Review the parser");
+    let long = format!("Contract notes\n{}", "x".repeat(INLINE_PROMPT_BYTES));
+    let notes = rig.message(2, 3, &long);
+    let passed = rig.message(2, 3, "Tests pass.");
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    for message in [&moved, &notes, &passed] {
+        assert_eq!(rig.request(&message.id).state, AgentRequestState::Delivered);
+    }
+    let typed = typed_until(&rig.typed[&3], "Tests pass.");
+    let digest = typed.replace('\r', "\n");
+    assert!(
+        digest.contains("3 messages (no reply needed)\n\nFrom Claude Code in pane 2:\nThe base branch moved.\n\n"),
+        "{digest}"
+    );
+    // Too long to type, so the agent is told how to read it; what follows still fits.
+    assert!(
+        digest.contains(&format!(
+            "From Claude Code in pane 2:\nContract notes …\n(5 KiB in all: run `rozi agents request {}` to read it)\n\nFrom Claude Code in pane 2:\nTests pass.",
+            notes.id
+        )),
+        "{digest}"
+    );
+    // A request asked among them still waits for a turn of its own.
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
+    rig.run_turn(3);
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+}
+
+#[test]
+fn a_message_that_waited_long_on_a_busy_agent_is_typed_in_mid_turn() {
+    let mut rig = Rig::new(&[2, 3, 4]);
+    // Pane 4's agent does not take follow-ups.
+    let pane = rig.server.panes.get_mut(&4).unwrap();
+    pane.runtime.detected_agent.as_mut().unwrap().agent =
+        protocol::AgentIdentity::new("opencode", "OpenCode").into();
+    pane.agent.sync_references(&pane.runtime);
+    rig.set_state(3, DetectedAgentState::Working);
+    rig.set_state(4, DetectedAgentState::Working);
+    let early = rig.message(2, 3, "The base branch moved.");
+    let held = rig.message(2, 4, "The base branch moved.");
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&early.id).state, AgentRequestState::Queued);
+
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    let late = rig.message(2, 3, "Tests pass.");
+    for message in [&early, &late] {
+        assert_eq!(rig.request(&message.id).state, AgentRequestState::Delivered);
+    }
+    assert!(rig.typed_into(3, "2 messages (no reply needed)"));
+    assert_eq!(rig.request(&held.id).state, AgentRequestState::Queued);
 }
 
 #[test]
@@ -2409,6 +2484,7 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
             resumable_session: None,
             launch: 0,
             depth: 1,
+            asked: Instant::now(),
             later: false,
             delivered_order: Some(pane as u64 + 1),
         });

@@ -38,6 +38,9 @@ pub struct AgentSpec {
     pub history: Option<AgentHistorySpec>,
     /// Which launch arguments carry a prompt. Unset keeps a built-in's rule; `false` drops it.
     pub launch_prompt: Option<AgentLaunchPromptSpec>,
+    /// Whether text typed in while the agent works becomes a follow-up. Unset keeps a built-in's
+    /// setting; otherwise it does not.
+    pub follow_ups: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -279,6 +282,9 @@ pub fn build_definitions(
                 }
             },
             launch_prompt,
+            follow_ups: spec
+                .follow_ups
+                .unwrap_or_else(|| inherited.is_some_and(|definition| definition.follow_ups)),
         });
     }
     built
@@ -692,6 +698,7 @@ mod tests {
             reported_resume_argv: None,
             history: AgentHistory::None,
             launch_prompt: None,
+            follow_ups: false,
         }];
         let built = build_definitions(
             parse(
@@ -736,6 +743,7 @@ mod tests {
             reported_resume_argv: None,
             history: AgentHistory::None,
             launch_prompt: None,
+            follow_ups: false,
         }];
         let built = build_definitions(
             parse(
@@ -766,6 +774,7 @@ mod tests {
             reported_resume_argv: None,
             history: AgentHistory::None,
             launch_prompt: None,
+            follow_ups: false,
         };
         let cases = [
             (
@@ -813,6 +822,7 @@ mod tests {
             reported_resume_argv: None,
             history: AgentHistory::None,
             launch_prompt: Some(LaunchPrompt::default()),
+            follow_ups: true,
         };
         let build = |definition: &str| {
             let mut warnings = Vec::new();
@@ -823,13 +833,13 @@ mod tests {
                 &mut warnings,
             );
             assert!(warnings.is_empty(), "{warnings:?}");
-            built[0].launch_prompt.clone()
+            built[0].clone()
         };
-        assert!(
-            build("[[agents.states]]\nstate = \"working\"\nscreen = { any_of = [\"x\"] }")
-                .is_some()
-        );
-        assert!(build("launch_prompt = false").is_none());
+        let kept = build("[[agents.states]]\nstate = \"working\"\nscreen = { any_of = [\"x\"] }");
+        assert!(kept.launch_prompt.is_some());
+        assert!(kept.follow_ups);
+        assert!(build("launch_prompt = false").launch_prompt.is_none());
+        assert!(!build("follow_ups = false").follow_ups);
     }
 
     #[test]

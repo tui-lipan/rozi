@@ -262,6 +262,9 @@ pub struct AgentDefinition {
     pub history: AgentHistory,
     /// How to tell a launch that carries a prompt, whose first work is a run from the start.
     pub launch_prompt: Option<LaunchPrompt>,
+    /// Text typed in while the agent works reaches it as a follow-up rather than being lost or
+    /// interrupting it, so rozi may type queued messages in mid-turn.
+    pub follow_ups: bool,
 }
 
 /// Which launch arguments carry a prompt.
@@ -514,6 +517,7 @@ mod tests {
             reported_resume_argv: None,
             history: AgentHistory::None,
             launch_prompt: None,
+            follow_ups: false,
         }
     }
 

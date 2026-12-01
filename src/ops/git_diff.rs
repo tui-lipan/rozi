@@ -1,9 +1,7 @@
 use tui_lipan::prelude::*;
 
-use tui_lipan::DiffViewMode;
-
 use crate::session::protocol::{Capability, GitDiffPatches};
-use crate::state::git_diff::{DiffSection, GitDiff};
+use crate::state::git_diff::{DiffScroll, DiffSection, GitDiff};
 use crate::state::{AttachmentId, SidebarFileMenu, State};
 use crate::{AppRoot, Msg};
 
@@ -20,7 +18,7 @@ pub enum Message {
     Hunk {
         forward: bool,
     },
-    Scrolled(DiffViewMode, usize),
+    Scrolled(DiffScroll),
     Close,
 }
 
@@ -126,8 +124,8 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, message: Message) -> Update {
             diff.hunk = Some(next);
             diff.scroll = None;
         }
-        Message::Scrolled(mode, row) => {
-            if diff.scroll.replace((mode, row)) == Some((mode, row)) {
+        Message::Scrolled(scroll) => {
+            if diff.scroll.replace(scroll) == Some(scroll) {
                 return Update::none();
             }
         }

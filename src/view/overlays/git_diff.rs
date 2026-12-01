@@ -1,6 +1,6 @@
 use super::*;
 use crate::ops::git_diff::Message;
-use crate::state::git_diff::GitDiff;
+use crate::state::git_diff::{DiffScroll, GitDiff};
 use tui_lipan::{DiffScrollEvent, DiffView, DiffViewMode};
 
 pub(crate) const GIT_DIFF_CONTENT: &str = "rozi-git-diff-content";
@@ -87,14 +87,22 @@ pub(crate) fn git_diff_overlay(ctx: &Context<AppRoot>, diff: &GitDiff) -> Elemen
                     .vertical_separator(true)
                     .vertical_separator_style(fg_only(&theme.muted))
                     .on_scroll(ctx.link().callback(move |event: DiffScrollEvent| {
-                        Msg::GitDiff(Message::Scrolled(mode, event.scroll.offset))
+                        Msg::GitDiff(Message::Scrolled(DiffScroll {
+                            width: modal_width,
+                            row: event.scroll.offset,
+                            anchor: event.anchor,
+                        }))
                     }));
                 if let Some(hunk) = diff.hunk {
                     view = view.scroll_to_hunk(hunk);
                 }
-                // Controlled, so both split panes follow whichever one scrolled.
-                if let Some((from, row)) = diff.scroll {
-                    view = view.scroll_offset(section.matching_row(row, from, mode));
+                if let Some(scroll) = diff.scroll {
+                    if scroll.width == modal_width {
+                        // Controlled, so both split panes follow whichever one scrolled.
+                        view = view.scroll_offset(scroll.row);
+                    } else if let Some(anchor) = scroll.anchor {
+                        view = view.scroll_to_anchor(anchor);
+                    }
                 }
                 view.into()
             };

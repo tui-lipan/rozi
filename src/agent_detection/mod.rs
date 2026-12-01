@@ -454,15 +454,25 @@ fn observe_parts(
     }
 }
 
-/// The reset time a usage-limit warning displays: Claude's `limit resets 2pm` status line, or the
-/// `try again at …` that ends Codex's warning sentence, which a narrow pane can word-wrap across
-/// lines.
+/// The reset time a usage-limit warning displays: Claude's `limit resets 2pm` status line,
+/// Antigravity's `Resets in 2h17m49s.`, or the `try again at …` that ends Codex's warning sentence,
+/// which a narrow pane can word-wrap across lines.
 fn usage_limit_reset(warning: &str) -> Option<String> {
     if let Some((_, time)) = warning
         .lines()
         .find_map(|line| line.split_once("limit resets "))
     {
         return crate::session::protocol::clean_pane_text(time, 80);
+    }
+    if let Some((_, delay)) = warning
+        .lines()
+        .find_map(|line| line.split_once("Resets in "))
+    {
+        let delay = delay.split_once(". ").map_or(delay, |(delay, _)| delay);
+        return crate::session::protocol::clean_pane_text(
+            &format!("in {}", delay.trim().trim_end_matches('.')),
+            80,
+        );
     }
     let joined = warning
         .lines()
@@ -929,6 +939,20 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
             Some(DetectedAgentState::Idle)
         );
         assert!(!blocked_screen_outranks_reports(codex, &later, ""));
+    }
+
+    /// Antigravity's quota warning stays in its transcript. Once a later turn runs, its `>` prompt sits
+    /// below the warning, which then says nothing about the agent, though it is still in the footer.
+    #[test]
+    fn antigravity_quota_counts_only_above_the_composer() {
+        let divider = "─".repeat(60);
+        let later = format!(
+            "> hello there\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h17m49s.\n\n> try again\n\n  Hello!\n{divider}\n>\n{divider}\n? for shortcuts"
+        );
+        assert_eq!(
+            detect_state("antigravity", &later, ""),
+            Some(DetectedAgentState::Idle)
+        );
     }
 
     /// Narrow panes wrap Codex's warning, composer, and status chrome past the 8-row footer and

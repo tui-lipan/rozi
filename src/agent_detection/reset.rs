@@ -1,8 +1,9 @@
 //! When a usage limit an agent displays lifts.
 //!
 //! Agents print the reset as local wall-clock text: Codex's `1:55 PM` (today) or
-//! `Nov 25th, 2026 8:11 PM`, Claude's `2pm`, `2:30pm (Europe/Warsaw)` or `Dec 3, 9am`. The notice
-//! stays on screen after that moment, so reading the time is what lets a stale one stop counting.
+//! `Nov 25th, 2026 8:11 PM`, Claude's `2pm`, `2:30pm (Europe/Warsaw)` or `Dec 3, 9am`. Antigravity
+//! prints a countdown instead, `in 2h17m49s`, which never updates. The notice stays on screen after
+//! that moment, so reading the time is what lets a stale one stop counting.
 
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -18,6 +19,14 @@ static RESET: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
     .expect("valid usage-limit reset pattern")
 });
 
+/// A countdown: `in 2h17m49s`, `in 1d 3h`, `in 45m`.
+static DELAY: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
+    regex_lite::Regex::new(
+        r"^in\s+(?:(?<d>\d+)d\s*)?(?:(?<h>\d+)h\s*)?(?:(?<m>\d+)m\s*)?(?:(?<s>\d+)s)?$",
+    )
+    .expect("valid usage-limit delay pattern")
+});
+
 const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
@@ -26,8 +35,8 @@ const MONTHS: [&str; 12] = [
 ///
 /// `seen` is when the notice was first on screen. A time without a date is its occurrence nearest
 /// that moment, which covers both Codex's same-day `1:55 PM` and a Claude reset just past midnight;
-/// a date without a year is likewise its nearest occurrence. A trailing `(Zone/Name)` is ignored:
-/// the agent runs on this host, so it names the local zone.
+/// a date without a year is likewise its nearest occurrence. A countdown runs from that moment too.
+/// A trailing `(Zone/Name)` is ignored: the agent runs on this host, so it names the local zone.
 pub(crate) fn lifts_at(reset: &str, seen: SystemTime) -> Option<SystemTime> {
     let text = reset.trim().trim_end_matches('.').to_ascii_lowercase();
     let text = text
@@ -35,6 +44,16 @@ pub(crate) fn lifts_at(reset: &str, seen: SystemTime) -> Option<SystemTime> {
         .filter(|(_, zone)| zone.ends_with(')'))
         .map_or(text.as_str(), |(time, _)| time)
         .trim();
+    if let Some(captures) = DELAY.captures(text) {
+        let seconds = [("d", 86_400), ("h", 3_600), ("m", 60), ("s", 1)]
+            .into_iter()
+            .filter_map(|(unit, scale)| {
+                let value = captures.name(unit)?.as_str().parse::<u64>().ok()?;
+                Some(value.saturating_mul(scale))
+            })
+            .reduce(u64::saturating_add)?;
+        return seen.checked_add(std::time::Duration::from_secs(seconds));
+    }
     let captures = RESET.captures(text)?;
     let number = |name: &str| {
         captures
@@ -103,9 +122,15 @@ mod tests {
             ("12:30am (Europe/Warsaw)", "2026-11-24 00:30"),
             ("Dec 3, 9am", "2026-12-03 09:00"),
             ("Jan 2 at 9am", "2027-01-02 09:00"),
+            // Antigravity: a countdown from the sighting.
+            ("in 2h30m", "2026-11-24 12:00"),
         ] {
             assert_eq!(lifts_at(reset, seen), Some(at(expected)), "{reset}");
         }
+        assert_eq!(
+            lifts_at("in 2h17m49s", seen),
+            Some(seen + std::time::Duration::from_secs(8_269))
+        );
         for unreadable in ["soon", "13pm", "Smarch 3, 2pm", ""] {
             assert_eq!(lifts_at(unreadable, seen), None, "{unreadable}");
         }

@@ -202,6 +202,7 @@ fn only_a_live_blocker_outranks_a_report() {
     assert_eq!(
         matched,
         [
+            "antigravity/usage-limit",
             "claude/usage-limit-pause",
             "codex/hooks-need-review-dialog",
             "codex/offer-to-switch-models",

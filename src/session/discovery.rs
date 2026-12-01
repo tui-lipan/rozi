@@ -6,7 +6,14 @@ use crate::session::protocol::{
     ClientMessage, MIN_SUPPORTED_PROTOCOL, PROTOCOL_VERSION, ServerMessage,
 };
 
-const QUERY_TIMEOUT: Duration = Duration::from_millis(60);
+/// How long discovery waits for each session to answer; a busy one is listed as busy for a sweep.
+/// Tests answer from a thread of their own, which a loaded machine can take longer than that just to
+/// schedule.
+const QUERY_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_millis(60)
+};
 /// How long a pane looking for its own server waits for each one to answer. Discovery can afford
 /// to miss a busy server for one sweep; this cannot, because the server that misses the window may
 /// be the pane's own, and its report is then lost. Every server is asked at once, so this bounds

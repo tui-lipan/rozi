@@ -139,11 +139,16 @@ impl Rig {
     /// Pane `pane`'s agent reports that it is in native conversation `native_session` now, as
     /// after a `/clear`.
     fn move_to(&mut self, pane: PaneId, native_session: &str) {
+        self.report(pane, protocol::AgentState::Idle, native_session);
+    }
+
+    /// Pane `pane`'s integration reports `state` in native conversation `native_session`.
+    fn report(&mut self, pane: PaneId, state: protocol::AgentState, native_session: &str) {
         self.reports += 1;
         let update = super::super::runtime::AgentIntegrationUpdate {
             agent: Some("claude".into()),
             integration: "hooks".into(),
-            state: Some(protocol::AgentState::Idle),
+            state: Some(state),
             reason: None,
             native_session: Some(native_session.into()),
             unless_quiet: None,
@@ -789,10 +794,14 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
         )),
         "{digest}"
     );
+    // Each is kept while the agent may still read it, not only the first.
+    let agent = rig.agent(3);
+    assert!(rig.server.agent_requests.in_run(&agent, &notes.id));
     // A request asked among them still waits for a turn of its own.
     assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
     rig.run_turn(3);
     assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+    assert!(!rig.server.agent_requests.in_run(&agent, &notes.id));
 }
 
 #[test]
@@ -807,13 +816,19 @@ fn a_message_that_waited_long_on_a_busy_agent_is_typed_in_mid_turn() {
     rig.set_state(4, DetectedAgentState::Working);
     let early = rig.message(2, 3, "The base branch moved.");
     let held = rig.message(2, 4, "The base branch moved.");
+    // The agent names its conversation only after the first message was queued.
+    rig.report(3, protocol::AgentState::Working, "s1");
+    let late = rig.message(2, 3, "Tests pass.");
+    assert_eq!(late.to_native_session.as_deref(), Some("s1"));
     rig.server.pump_agent_requests();
     assert_eq!(rig.request(&early.id).state, AgentRequestState::Queued);
 
     rig.server.agent_requests.digest_after = Duration::ZERO;
-    let late = rig.message(2, 3, "Tests pass.");
+    rig.server.pump_agent_requests();
     for message in [&early, &late] {
-        assert_eq!(rig.request(&message.id).state, AgentRequestState::Delivered);
+        let delivered = rig.request(&message.id);
+        assert_eq!(delivered.state, AgentRequestState::Delivered);
+        assert_eq!(delivered.to_native_session.as_deref(), Some("s1"));
     }
     assert!(rig.typed_into(3, "2 messages (no reply needed)"));
     assert_eq!(rig.request(&held.id).state, AgentRequestState::Queued);
@@ -2493,6 +2508,7 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
             DeliverySlot {
                 request: id,
                 riders: Vec::new(),
+                digested: Vec::new(),
                 mid_turn: false,
                 answers: Vec::new(),
                 tracker: AgentTurnTracker::new(true, Some(protocol::AgentState::Idle), false, None),

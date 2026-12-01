@@ -16,7 +16,7 @@ use crate::control::{
 
 const WAITING_FOR_RESUME: &str = "waiting for the agent to resume its conversation";
 
-const MAX_PROMPT_BYTES: usize = 64 * 1024;
+use crate::session::protocol::MAX_AGENT_PROMPT_BYTES as MAX_PROMPT_BYTES;
 const MAX_DEPTH: usize = 8;
 const MAX_PER_ROOT: usize = 64;
 const MAX_QUEUED_PER_TARGET: usize = 16;
@@ -215,6 +215,10 @@ struct DeliverySlot {
     /// Requests typed in with `now` while this one was being answered. The agent takes them in
     /// the same run, so they settle with it unless answered first.
     riders: Vec<String>,
+    /// Messages typed in with this run's request or a rider as one digest, besides that one.
+    /// Their agent may still have to read them with `agents request`, so they are kept until the
+    /// run ends; they owe no answer.
+    digested: Vec<String>,
     /// Something was typed in while the agent was busy, which it may take as a follow-up turn
     /// straight after this one: the run ends only once the agent has stayed stopped for a quiet
     /// window, and its requests are matched to the integration's answers.
@@ -347,9 +351,11 @@ impl AgentRequestStore {
 
     /// Whether request `id` was typed into `agent` in the run it is in now.
     fn in_run(&self, agent: &protocol::AgentRef, id: &str) -> bool {
-        self.slots
-            .get(agent)
-            .is_some_and(|slot| slot.request == id || slot.riders.iter().any(|rider| rider == id))
+        self.slots.get(agent).is_some_and(|slot| {
+            slot.request == id
+                || slot.riders.iter().any(|rider| rider == id)
+                || slot.digested.iter().any(|message| message == id)
+        })
     }
 
     /// Whether someone typed into `pane` within the quiet window.
@@ -2121,7 +2127,16 @@ impl SessionServer {
             return vec![id.to_owned()];
         }
         let to = first.to.clone();
-        let native_session = first.to_native_session.clone();
+        // A message queued before its agent named its conversation joins the one it is in now.
+        // Readiness has already failed any message bound to another.
+        let native_session =
+            first
+                .to_native_session
+                .clone()
+                .or_else(|| match self.answering(&to) {
+                    Answering::Known(session) => Some(session),
+                    Answering::Unknown | Answering::Contradicted => None,
+                });
         let batch: Vec<String> = self
             .agent_requests
             .requests
@@ -2131,8 +2146,7 @@ impl SessionServer {
                 info.no_reply
                     && info.state == AgentRequestState::Queued
                     && info.to == to
-                    && (info.id == id
-                        || info.to_native_session.is_none()
+                    && (info.to_native_session.is_none()
                         || info.to_native_session == native_session)
             })
             .map(|info| info.id.clone())
@@ -2357,6 +2371,7 @@ impl SessionServer {
                 DeliverySlot {
                     request: id.to_owned(),
                     riders: Vec::new(),
+                    digested: Vec::new(),
                     mid_turn: busy,
                     answers: Vec::new(),
                     // A busy agent's turn ends the first time it stops.
@@ -2377,8 +2392,9 @@ impl SessionServer {
             }
             return Err(error_text(response));
         }
+        let slot = slot_mut(&mut self.agent_requests, &to);
+        slot.digested.extend(ids[1..].iter().cloned());
         if rider {
-            let slot = slot_mut(&mut self.agent_requests, &to);
             slot.riders.push(id.to_owned());
             slot.mid_turn = true;
         } else if let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {

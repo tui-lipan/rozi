@@ -101,6 +101,8 @@ pub(super) struct AgentRequestStore {
     delivery_check: Duration,
     switch_window: Duration,
     digest_after: Duration,
+    /// [`MAX_PROTECTED_BYTES`], or less in tests.
+    protected_budget: usize,
     /// Deliveries so far. Follow-up headers order by this, not the wall clock.
     next_delivery: u64,
     /// Bumped on every change to `requests`, so attached clients are told only when it moves.
@@ -124,6 +126,7 @@ impl Default for AgentRequestStore {
             delivery_check: DELIVERY_CHECK,
             switch_window: SWITCH_WINDOW,
             digest_after: DIGEST_AFTER,
+            protected_budget: MAX_PROTECTED_BYTES,
             next_delivery: 0,
             revision: 0,
             sent_revision: 0,
@@ -658,20 +661,23 @@ impl AgentRequestStore {
         if !self.in_run(&request.to, &request.id) {
             return Ok(());
         }
-        let protected_bytes: usize = self
-            .requests
-            .iter()
-            .filter(|stored| {
-                stored.info.state.is_resolved() && self.in_run(&stored.info.to, &stored.info.id)
-            })
-            .map(|stored| request_bytes(&stored.info))
-            .sum();
-        if protected_bytes + request_bytes(request) + text.len() > MAX_PROTECTED_BYTES {
+        if self.protected_bytes() + request_bytes(request) + text.len() > self.protected_budget {
             return Err(conflict(
                 "reply would exceed the session's 16 MiB budget for unfinished delivery turns",
             ));
         }
         Ok(())
+    }
+
+    /// What the resolved requests that unfinished delivery turns keep take up.
+    fn protected_bytes(&self) -> usize {
+        self.requests
+            .iter()
+            .filter(|stored| {
+                stored.info.state.is_resolved() && self.in_run(&stored.info.to, &stored.info.id)
+            })
+            .map(|stored| request_bytes(&stored.info))
+            .sum()
     }
 
     /// Whether `request` is `ancestor` or descends from it.
@@ -2120,7 +2126,9 @@ impl SessionServer {
     }
 
     /// `id`, and when it is a message, every other message queued for the same agent in the same
-    /// conversation it is in now, oldest first: they are typed in together as one digest.
+    /// conversation it is in now, oldest first: they are typed in together as one digest. The run
+    /// keeps them until it ends, so only those that fit in what is left of the protected budget
+    /// join; the rest wait for the next turn. `id` goes alone, as any single delivery does.
     fn with_waiting_messages(&mut self, id: &str) -> Vec<String> {
         let first = &self.agent_requests.get(id).expect("queued request").info;
         if !first.no_reply {
@@ -2137,6 +2145,10 @@ impl SessionServer {
                     Answering::Known(session) => Some(session),
                     Answering::Unknown | Answering::Contradicted => None,
                 });
+        let mut room = self
+            .agent_requests
+            .protected_budget
+            .saturating_sub(self.agent_requests.protected_bytes() + request_bytes(first));
         let batch: Vec<String> = self
             .agent_requests
             .requests
@@ -2148,6 +2160,16 @@ impl SessionServer {
                     && info.to == to
                     && (info.to_native_session.is_none()
                         || info.to_native_session == native_session)
+            })
+            .filter(|info| {
+                if info.id == id {
+                    return true;
+                }
+                let fits = request_bytes(info) <= room;
+                if fits {
+                    room -= request_bytes(info);
+                }
+                fits
             })
             .map(|info| info.id.clone())
             .collect();

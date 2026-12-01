@@ -805,6 +805,25 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
 }
 
 #[test]
+fn a_digest_takes_only_the_messages_the_protected_budget_has_room_for() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let first = rig.message(2, 3, "The base branch moved.");
+    let second = rig.message(2, 3, "Tests pass.");
+    let third = rig.message(2, 3, "Lint is clean.");
+    // Room for the first message, which always goes, and one more.
+    let bytes = request_bytes(&rig.request(&first.id));
+    rig.server.agent_requests.protected_budget = 2 * bytes + bytes / 2;
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&first.id).state, AgentRequestState::Delivered);
+    assert_eq!(rig.request(&second.id).state, AgentRequestState::Delivered);
+    assert_eq!(rig.request(&third.id).state, AgentRequestState::Queued);
+    rig.run_turn(3);
+    assert_eq!(rig.request(&third.id).state, AgentRequestState::Delivered);
+}
+
+#[test]
 fn a_message_that_waited_long_on_a_busy_agent_is_typed_in_mid_turn() {
     let mut rig = Rig::new(&[2, 3, 4]);
     // Pane 4's agent does not take follow-ups.

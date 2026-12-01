@@ -80,6 +80,9 @@ LINK_GROUP_RE = re.compile(
 )
 # How the writer leaves out a candidate it may skip; stripped from the published notes.
 SKIP_RE = re.compile(r"^<!-- skip ([0-9a-f]{8}): (.*\S) -->$")
+# A bullet, or its continuation at exactly two spaces, holding plain text: deeper indentation is a
+# code block, and a list marker, quote, heading, or fence starts a block of its own.
+ENTRY_LINE_RE = re.compile(r"^(?:- |  )(?![-*+>]\s|#{1,6}\s|\d+[.)]\s|~~~)\S")
 URL_RE = re.compile(r"https?://")
 # A call argument such as `selected(None)` follows an identifier; a placeholder link does not.
 PLACEHOLDER_LINK_RE = re.compile(r"(?<!\w)\(\[?none\]?\)", re.IGNORECASE)
@@ -546,7 +549,7 @@ def validate_heading_order(headings: Sequence[tuple[int, str]]) -> None:
 
 
 def is_bullet_line(line: str) -> bool:
-    return line.startswith("- ") or line.startswith("  ")
+    return ENTRY_LINE_RE.match(line) is not None
 
 
 def validate_section_body(heading: str, body: Sequence[str]) -> None:
@@ -559,7 +562,9 @@ def validate_section_body(heading: str, body: Sequence[str]) -> None:
         raise ReleaseNotesError(f"{heading} has indented text before its first bullet: {content[0]}")
     invalid = next((line for line in content if not is_bullet_line(line)), None)
     if invalid is not None:
-        raise ReleaseNotesError(f"{heading} contains non-bullet content: {invalid}")
+        raise ReleaseNotesError(
+            f"{heading} contains a line that is not a bullet or its two-space continuation: {invalid}"
+        )
 
 
 def validate_notes(raw: str) -> str:

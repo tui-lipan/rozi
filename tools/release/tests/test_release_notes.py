@@ -518,6 +518,12 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseNotesError, "before its first bullet"):
             validate_notes("## Added\n- One.\n\n## Fixed\n  ([#7](u))\n- Two. ([#8](u))\n")
 
+    def test_rejects_lines_that_render_outside_their_entry(self):
+        link = "([#7](https://github.com/o/r/pull/7))"
+        for line in (f"      {link}", f"  - {link}", f"  1. {link}", f"  > {link}", f"-     {link}"):
+            with self.assertRaisesRegex(ReleaseNotesError, "two-space continuation"):
+                validate_notes(f"## Fixed\n- A fix.\n\n{line}\n")
+
     def test_rejects_ai_tell_punctuation(self):
         with self.assertRaises(ReleaseNotesError):
             validate_notes("## Fixed\n\n- Rozi reconnects — without replacing the session.\n")

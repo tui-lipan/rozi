@@ -2381,8 +2381,12 @@ fn prepare_new_pane(
     let launch = crate::pane::spawn_policy::requested_launch(command, argv)
         .map_err(ControlResponse::error)?;
     let scratch_source = source.is_some_and(|id| crate::scratchpad::contains(state, id));
-    // While the scratchpad shows, nothing opens in the layout hidden behind it.
-    if let Some(source) = source.filter(|_| state.scratch_visible && !scratch_source) {
+    // While the scratchpad shows, nothing opens in the layout hidden behind it. A pane sent to
+    // another workspace does not open there, whichever pane asked.
+    let behind_scratch = state.scratch_visible
+        && !scratch_source
+        && workspace.is_none_or(|index| index == state.current().active_workspace);
+    if let Some(source) = source.filter(|_| behind_scratch) {
         return Err(ControlResponse::error(format!(
             "pane {source} is hidden behind the scratchpad"
         )));
@@ -3763,6 +3767,20 @@ mod tests {
             );
             assert_eq!(workspace_ids(&backend, 0), before);
             assert!(backend.state().scratch.panes.is_empty());
+
+            // Asked from the hidden pane for another workspace, it opens there: the hidden layout
+            // is not where it goes.
+            let (mut envelope, response) = new_pane_request(false);
+            envelope.request.source_pane = Some(hidden);
+            *placement_fields(&mut envelope.request.command).0 = Some(2);
+            backend
+                .dispatch(crate::Msg::ControlRequest(envelope))
+                .expect("dispatch new-pane");
+            if let Ok(response) = response.try_recv() {
+                assert!(response.ok, "{:?}", response.error);
+            }
+            assert_eq!(workspace_ids(&backend, 0), before);
+            assert_eq!(workspace_ids(&backend, 1).len(), 1);
         });
     }
 

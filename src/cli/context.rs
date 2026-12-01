@@ -170,6 +170,34 @@ pub(super) fn sole_ui_displaying(
     matching.next().is_none().then(|| endpoint.clone())
 }
 
+/// A plain command's pane targets name panes of the session its rozi window shows. When the caller's
+/// own session is not that one, say so on a missing target: the pane the caller means is in its own
+/// session, which `--here` reaches.
+pub(super) fn explain_target_in_other_session(
+    value: &mut serde_json::Value,
+    socket: Option<std::path::PathBuf>,
+    request: &control::ControlRequest,
+) {
+    let missing = ["pane-not-found", "agent-gone"]
+        .map(serde_json::Value::from)
+        .contains(&value["code"]);
+    let Some(instance) = request.source_session.as_ref().filter(|_| missing) else {
+        return;
+    };
+    let Ok(path) = discover_socket(socket) else {
+        return;
+    };
+    if ui_displays(&path, instance) {
+        return;
+    }
+    if let Some(error) = value["error"].as_str() {
+        value["error"] = format!(
+            "{error}; the rozi window this command reached shows another session than this pane's, and targets name its panes. Use `rozi --here` to target this pane's session"
+        )
+        .into();
+    }
+}
+
 fn ui_displays(
     path: &std::path::Path,
     session: &crate::session::protocol::SessionInstanceId,

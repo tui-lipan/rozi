@@ -1441,6 +1441,12 @@ impl SessionServer {
         text: &str,
     ) -> Option<ControlResponse> {
         let id = &request.id;
+        // `--session` and `--remote` send no calling pane, so the reply has no sender at all.
+        if caller.is_none() {
+            return Some(not_permitted(format!(
+                "a reply to request `{id}` must come from the agent it was sent to; run `rozi agents reply` in that agent's pane, without --session or --remote"
+            )));
+        }
         if caller != Some(&request.to) {
             return Some(not_permitted(format!(
                 "only the agent request `{id}` was sent to can reply to it"

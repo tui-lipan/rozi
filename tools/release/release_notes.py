@@ -43,9 +43,11 @@ NON_RELEASE_SECTIONS = {
 UPGRADE_SECTION_RE = re.compile(r"\b(breaking|migrat|upgrad|compatibility)", re.IGNORECASE)
 BREAKING_SECTION_RE = re.compile(r"\bbreaking\b", re.IGNORECASE)
 NO_BREAKING_RE = re.compile(r"^(none|n/a|no\b)", re.IGNORECASE)
-TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\([^)]*\))?(?P<breaking>!)?: \S")
+TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<breaking>!)?: \S")
 # Commit types that are user-visible unless every changed path says otherwise.
 USER_FACING_TYPES = {"feat", "fix", "perf"}
+# Scopes that no user runs, whatever the type: `fix(tests)` may still touch `src/`.
+NON_USER_FACING_SCOPES = {"ci", "test", "tests"}
 COMMIT_TYPES = USER_FACING_TYPES | {
     "bench",
     "build",
@@ -71,7 +73,14 @@ NON_USER_FACING_PATH_PREFIXES = (
     "tests/",
     "tools/",
 )
-PR_LINK_RE = re.compile(r"/pull/(\d+)\b")
+MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
+# Every entry ends with the links of the candidates it covers: `([#1](url), [#2](url))`.
+LINK_GROUP_RE = re.compile(
+    r"\(\[[^\[\]]*\]\([^()\s]*\)(?:,\s+\[[^\[\]]*\]\([^()\s]*\))*\)$"
+)
+# How the writer leaves out a candidate it may skip; stripped from the published notes.
+SKIP_RE = re.compile(r"^<!-- skip ([0-9a-f]{8}): (.*\S) -->$")
+URL_RE = re.compile(r"https?://")
 # A call argument such as `selected(None)` follows an identifier; a placeholder link does not.
 PLACEHOLDER_LINK_RE = re.compile(r"(?<!\w)\(\[?none\]?\)", re.IGNORECASE)
 TRAILER_RE = re.compile(
@@ -374,6 +383,14 @@ def pull_request_url(repository: str, subject: str) -> str | None:
     return f"https://github.com/{repository}/pull/{match.group(1)}"
 
 
+def candidate_link(repository: str, sha: str, subject: str) -> str:
+    """The one link that may stand for this commit in the notes."""
+    match = PR_TRAILER_RE.search(subject)
+    if match is not None:
+        return f"[#{match.group(1)}]({pull_request_url(repository, subject)})"
+    return f"[{sha[:8]}](https://github.com/{repository}/commit/{sha})"
+
+
 def collect_commits(from_commit: str, to_commit: str) -> list[Commit]:
     shas = [
         sha
@@ -443,9 +460,9 @@ def write_input(
                 "",
                 f"Breaking: {'yes' if commit.breaking else 'no'}",
                 "",
-                f"Must appear: {'yes' if requires_note(asdict(commit)) else 'no'}",
+                f"Must appear: {must_appear(asdict(commit))}",
                 "",
-                f"PR: {pull_request_url(repository, commit.subject) or '(none)'}",
+                f"Link: {candidate_link(repository, commit.sha, commit.subject)}",
                 "",
                 "Summary:",
                 "",
@@ -564,6 +581,8 @@ def requires_note(commit: dict[str, Any]) -> bool:
         return True
     if title is None or title.group("type") not in USER_FACING_TYPES:
         return False
+    if title.group("scope") in NON_USER_FACING_SCOPES:
+        return False
     return not paths_are(
         commit.get("paths", ()),
         lambda path: path.startswith(NON_USER_FACING_PATH_PREFIXES)
@@ -571,31 +590,100 @@ def requires_note(commit: dict[str, Any]) -> bool:
     )
 
 
+def may_skip(commit: dict[str, Any]) -> bool:
+    """Whether the writer may leave out a required commit by recording why.
+
+    A fix pushed straight to master is often the repair of something no release shipped, and an
+    entry forced out of it says something untrue. A pull request title was reviewed instead.
+    """
+    title = TITLE_RE.match(commit["subject"])
+    return (
+        not commit.get("breaking")
+        and title is not None
+        and title.group("type") == "fix"
+        and PR_TRAILER_RE.search(commit["subject"]) is None
+    )
+
+
+def must_appear(commit: dict[str, Any]) -> str:
+    if not requires_note(commit):
+        return "no"
+    return "yes, or skip with a reason" if may_skip(commit) else "yes"
+
+
+def split_skips(raw: str) -> tuple[str, dict[str, str]]:
+    """The notes without their skip lines, and the recorded reasons by short hash."""
+    lines = []
+    skips: dict[str, str] = {}
+    for line in raw.replace("\r\n", "\n").splitlines():
+        match = SKIP_RE.match(line.strip())
+        if match is None:
+            lines.append(line)
+        else:
+            skips[match.group(1)] = match.group(2)
+    return "\n".join(lines), skips
+
+
 def section_text(notes: str, heading: str) -> str:
     match = re.search(rf"^## {heading}\n(.*?)(?=^## |\Z)", notes, re.DOTALL | re.MULTILINE)
     return match.group(1) if match else ""
 
 
-def validate_coverage(notes: str, commits: Sequence[dict[str, Any]]) -> None:
-    """Fail when the notes drop a change, hide a break, or cite an unknown PR."""
-    numbers = {
-        commit["sha"]: match.group(1)
-        for commit in commits
-        if (match := PR_TRAILER_RE.search(commit["subject"])) is not None
-    }
-    cited = set(PR_LINK_RE.findall(notes))
-    compatibility = set(PR_LINK_RE.findall(section_text(notes, "Compatibility")))
+def entries(notes: str) -> list[str]:
+    """Each bullet with its continuation lines joined."""
+    found: list[str] = []
+    for line in notes.splitlines():
+        if line.startswith("- "):
+            found.append(line[2:].strip())
+        elif found and line.startswith("  ") and line.strip():
+            found[-1] += " " + line.strip()
+    return found
+
+
+def link_problems(notes: str, allowed: set[str]) -> list[str]:
     problems = []
+    for entry in entries(notes):
+        group = LINK_GROUP_RE.search(entry)
+        if group is None:
+            problems.append(f"entry does not end with its candidate links: {entry}")
+        for label, url in MARKDOWN_LINK_RE.findall(entry):
+            if f"[{label}]({url})" not in allowed:
+                problems.append(f"[{label}]({url}) is not the link of a candidate in this range")
+        prose = MARKDOWN_LINK_RE.sub("", entry)
+        if URL_RE.search(prose):
+            problems.append(f"entry has a URL outside its candidate links: {entry}")
+        if group is not None and MARKDOWN_LINK_RE.search(entry[: group.start()]):
+            problems.append(f"candidate links belong only at the end of the entry: {entry}")
+    return problems
+
+
+def validate_coverage(
+    notes: str,
+    commits: Sequence[dict[str, Any]],
+    repository: str,
+    skips: Sequence[str] = (),
+) -> None:
+    """Fail when the notes drop a change, hide a break, or link anything but a candidate."""
+    links = {
+        commit["sha"]: candidate_link(repository, commit["sha"], commit["subject"])
+        for commit in commits
+        if commit.get("included")
+    }
+    compatibility = section_text(notes, "Compatibility")
+    problems = link_problems(notes, set(links.values()))
     for commit in commits:
-        number = numbers.get(commit["sha"])
-        if number is None or not requires_note(commit):
+        if not requires_note(commit):
             continue
-        if number not in cited:
-            problems.append(f"#{number} is missing: {commit['subject']}")
-        elif commit.get("breaking") and number not in compatibility:
-            problems.append(f"#{number} is breaking but not in Compatibility: {commit['subject']}")
-    unknown = cited - set(numbers.values())
-    problems.extend(f"#{number} is not in this release range" for number in sorted(unknown))
+        link = links[commit["sha"]]
+        if commit["sha"][:8] in skips and may_skip(commit) and link not in notes:
+            continue
+        if link not in notes:
+            hint = ""
+            if may_skip(commit):
+                hint = f" (add an entry, or `<!-- skip {commit['sha'][:8]}: reason -->`)"
+            problems.append(f"{link} is missing: {commit['subject']}{hint}")
+        elif commit.get("breaking") and link not in compatibility:
+            problems.append(f"{link} is breaking but not in Compatibility: {commit['subject']}")
     if problems:
         raise ReleaseNotesError(
             "generated release notes do not match the release range:\n- " + "\n- ".join(problems)
@@ -661,7 +749,8 @@ def prepare(arguments: argparse.Namespace) -> None:
     metadata_path.write_text(
         json.dumps(
             {
-                "schema_version": 2,
+                "schema_version": 3,
+                "repository": arguments.repository,
                 "from_tag": from_tag,
                 "from_commit": from_commit,
                 "to_tag": arguments.to_tag,
@@ -693,10 +782,13 @@ def earlier(arguments: argparse.Namespace) -> None:
 def validate(arguments: argparse.Namespace) -> None:
     raw = Path(arguments.input).read_text(encoding="utf-8")
     metadata = json.loads(Path(arguments.metadata).read_text(encoding="utf-8"))
+    raw, skips = split_skips(raw)
     body = release_body(raw, metadata["from_tag"])
-    validate_coverage(body, metadata["commits"])
+    validate_coverage(body, metadata["commits"], metadata["repository"], tuple(skips))
     Path(arguments.output).write_text(body, encoding="utf-8")
     print(f"validated release notes in {arguments.output}")
+    for sha, reason in skips.items():
+        print(f"left out {sha}: {reason}")
 
 
 def check_pr(arguments: argparse.Namespace) -> None:

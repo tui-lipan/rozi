@@ -9,18 +9,44 @@ If `release-notes.md` already exists, ignore its contents completely. Do not pre
 reuse its text.
 
 The input already contains the exact FROM and TO tags and commits, the candidate commits with
-subjects, PR URLs, summaries, and changed paths, and the commits conservatively excluded as obvious
+subjects, links, summaries, and changed paths, and the commits conservatively excluded as obvious
 non-user-facing work. These are fixed release facts. Do not fetch GitHub releases, run git, read
 source or diffs, alter the range, add excluded commits, or build another commit list.
 
 Write each entry from the Summary. The subject is the category and a short label, not the note.
 When a candidate's Summary is `(none)`, write its entry from the subject.
 
-Every candidate marked `Must appear: yes` needs an entry with its PR link. The release is rejected
+The reader upgrades from the FROM tag to the TO tag and never ran a commit in between. Describe only
+the difference between those two releases.
+
+- Before writing, list the features that candidates in this range add. For every other candidate, ask
+  whether it only fixes, adjusts, or counts one of those features. If it does, it belongs to that
+  feature's entry: describe the final behavior once and end the entry with both links. Do not list
+  it under Fixed or on its own, because no release had the feature without it. For example, when one
+  candidate adds a log viewer and a later one keeps the log viewer's scroll position, write one
+  Added entry, "A log viewer ... keeps its position when resized. ([#1](url), [#2](url))".
+- A candidate that repairs a break which began inside the range, such as a build failure after two
+  merges, is nothing to the reader. Skip it when you may. Otherwise add its link to the entry of the
+  candidate it repairs, and do not mention the break.
+- Treat a bug as already released unless the candidates show that it began inside the range.
+
+Every candidate marked `Must appear: yes` needs its link on an entry. The release is rejected
 when one is missing, and this rule overrides every skip rule below. When such a Summary says
-nothing visible changed, write one short entry about the concrete effect it does name, such as a
-build or lint failure that no longer happens. Candidates marked `Must appear: no` may be skipped
-under the inclusion rules.
+nothing visible changed, add its link to the most closely related entry and leave the text as it is. If
+no entry is related, write one short entry about the concrete effect it does name.
+
+Every candidate marked `Must appear: yes, or skip with a reason` needs the same, or one line at the
+end of the file that says why it is left out:
+
+<!-- skip 0123abcd: fixes a build that broke inside the range -->
+
+Use the first eight characters of its hash. Skip only a candidate without an effect a Rozi user can
+see, or one that the rules above say to skip. A candidate whose subject names something users see,
+such as a menu, a key, or a command, gets an entry. When you cannot tell what a user would see from
+the subject and Summary, skip it instead of guessing. These lines are removed before publication.
+
+`Must appear: no` does not mean skip. Write an entry when the subject or Summary names an effect a
+Rozi user can see, and skip the candidate under the inclusion rules otherwise.
 Describe the user-visible effect: what broke or changed, and what happens now. Do not restate the
 subject. Do not start every bullet with "Rozi now...". Drop implementation, tests, reviewer notes,
 and checklists even when they appear in a Summary. Changed-file lists are only for grouping related
@@ -42,10 +68,13 @@ Write only these sections, in this order:
 ```
 
 Omit empty sections. Every emitted section must contain Markdown bullets. Indent wrapped
-continuation lines by two spaces. Do not add a title, preamble, conclusion, code fence, comparison
+continuation lines by two spaces. Apart from skip lines, do not add a title, preamble, conclusion, code fence, comparison
 link, contributor list, or full changelog.
 
 Category rules:
+
+Follow the commit type unless the Summary clearly contradicts it: `feat` is Added or Changed, `perf`
+is Changed, and `fix` is Fixed. A `fix` that is merged into an added feature's entry goes with it.
 
 - Added means a genuinely new user-facing capability. Typical subjects start with `feat`.
 - Changed means an intentional change to existing behavior, UI, configuration, or performance.
@@ -53,22 +82,27 @@ Category rules:
 - Fixed means incorrect user-visible behavior that was corrected. Typical subjects start with `fix`.
 - Compatibility covers session protocol, extension API, upgrade, or interoperability implications.
   State exactly what users need to do. If no action is required, say so when that fact matters.
+  Do not report that the input is silent, such as "No migration step is stated".
 - Security is for actual security fixes only, never ordinary hardening.
 
 Inclusion rules:
 
 - Describe user-visible behavior, not implementation details.
+- The reader uses Rozi and does not build it. Never write about compile errors, build or lint
+  warnings, or how the repository is organized.
 - Skip tests, CI, formatting, docs-only changes, release metadata, and pure refactors.
 - Do not mention implementation file or module names unless users need them.
-- Do not invent behavior that the subject and summary do not state.
+- Do not invent behavior that the subject and summary do not state. Changed-file names are not
+  evidence of behavior.
 - Do not repeat the same change in multiple sections, except for the Compatibility entry below.
 - Keep entries concise, normally one to three sentences.
-- End each entry with its PR link from the input, as `([#N](url))`. If you combine
-  commits, include every corresponding PR link. Omit the link when the input says
-  `(none)`. Do not invent PR numbers or URLs.
+- End every entry with its candidate's `Link` in parentheses, as `([#N](url))`. When an entry covers
+  several candidates, list each one's link, as `([#N](url), [#M](url))`. Copy every link character
+  for character from the input: a candidate without a pull request has a commit link, and it stays
+  a commit link. Write no other link or URL anywhere, and nothing after the closing parenthesis.
 - Preserve commands, configuration keys, protocol/API names, environment variables, and shortcuts
   when a subject or summary names them.
-- Every candidate marked `Breaking: yes` needs a Compatibility entry with its PR link, even when
+- Every candidate marked `Breaking: yes` needs a Compatibility entry with its link, even when
   another section also covers it. Give the migration step only when the subject or summary states
   one.
 - Report exact compatibility values only when a subject or summary states them. Never choose or
@@ -77,7 +111,10 @@ Inclusion rules:
 Do not choose or alter the release version, tags, session protocol or extension API version,
 signing information, artifact names, release targets, checksums, or security policy.
 
-If no candidate commit is user-facing, leave `release-notes.md` empty. Do not write a placeholder.
+If no candidate commit is user-facing, leave `release-notes.md` empty apart from skip lines. Do not write a placeholder.
+
+Before you finish, check the draft against the input: every `Must appear: yes` candidate's link is
+present, every candidate that may be skipped has an entry or a skip line, every link is an exact copy, and no entry describes a problem the FROM release did not have.
 
 Write the final Markdown to `release-notes.md`. Do not modify any other file.
 

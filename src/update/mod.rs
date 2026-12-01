@@ -1207,6 +1207,9 @@ fn inbound_event_update(
     match event {
         crate::session::client::InboundEvent::Frame(frame) => {
             let message = crate::session::bootstrap::server_message_to_msg(epoch, *frame);
+            if let Msg::SessionRenamed { session, .. } = &message {
+                mailbox.renamed(session);
+            }
             HandledUpdate {
                 post_update: post_update_kind(&message),
                 update: handle_msg_inner(app, message, ctx),
@@ -1674,6 +1677,42 @@ mod tests {
                 .expect("dispatch single mailbox entry");
 
             assert!(mailbox.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_lost_connection_is_noticed_after_its_session_was_renamed() {
+        run_drain_test(|| {
+            let (mut backend, mailbox) = mailbox_with_frames(0);
+            let epoch = backend.state().runtime_epoch;
+            let mut parked = crate::state::Attachment::new();
+            parked.session_name = Some("batch-test".to_string());
+            parked.session_attached = true;
+            parked.connection = crate::state::ConnectionState::Connected;
+            let state = backend.state_mut();
+            state.background.insert(epoch, parked);
+            state.runtime_epoch = epoch + 1;
+
+            mailbox
+                .push(Frame::Control(
+                    crate::session::protocol::ServerMessage::Renamed {
+                        session: "dev".to_string(),
+                    },
+                ))
+                .expect("queue rename");
+            mailbox.fail("connection lost".to_string());
+            while !mailbox.is_empty() {
+                backend
+                    .update_level(Msg::DrainSessionFrames {
+                        epoch,
+                        mailbox: std::sync::Arc::clone(&mailbox),
+                    })
+                    .expect("drain mailbox");
+            }
+
+            let parked = &backend.state().background[&epoch];
+            assert_eq!(parked.session_name.as_deref(), Some("dev"));
+            assert!(!parked.session_attached);
         });
     }
 

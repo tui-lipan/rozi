@@ -1352,7 +1352,7 @@ pub struct InboundMailbox {
     active: AtomicBool,
     ended: AtomicBool,
     epoch: u64,
-    session_name: String,
+    session_name: Mutex<String>,
     link: Option<CommandLink<crate::Msg>>,
 }
 
@@ -1386,7 +1386,7 @@ impl InboundMailbox {
             active: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             epoch,
-            session_name,
+            session_name: Mutex::new(session_name),
             link,
         })
     }
@@ -1473,7 +1473,16 @@ impl InboundMailbox {
     }
 
     pub(crate) fn session_name(&self) -> String {
-        self.session_name.clone()
+        self.session_name
+            .lock()
+            .expect("session name poisoned")
+            .clone()
+    }
+
+    /// Follow a server rename, so the end of this connection is still matched to its attachment.
+    pub(crate) fn renamed(&self, session: &str) {
+        let mut name = self.session_name.lock().expect("session name poisoned");
+        *name = crate::session::naming::with_owner_of(&name, session);
     }
 
     pub(crate) fn finish_drain(self: &Arc<Self>) {

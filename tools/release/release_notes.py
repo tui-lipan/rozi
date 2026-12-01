@@ -482,6 +482,15 @@ def write_input(
         )
     else:
         lines.append("- None.")
+    lines.extend(["", "## Checklist: every line needs to be covered", ""])
+    for commit in included:
+        fields = asdict(commit)
+        if not requires_note(fields):
+            continue
+        link = candidate_link(repository, commit.sha, commit.subject)
+        skip = f" or `<!-- skip {commit.sha[:8]}: reason -->`" if may_skip(fields) else ""
+        place = " in Compatibility" if commit.breaking else ""
+        lines.append(f"- {link}{place}{skip}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -546,6 +555,8 @@ def validate_section_body(heading: str, body: Sequence[str]) -> None:
         raise ReleaseNotesError(f"{heading} section has no bullet")
     if not any(line.startswith("- ") for line in content):
         raise ReleaseNotesError(f"{heading} section has no bullet")
+    if not content[0].startswith("- "):
+        raise ReleaseNotesError(f"{heading} has indented text before its first bullet: {content[0]}")
     invalid = next((line for line in content if not is_bullet_line(line)), None)
     if invalid is not None:
         raise ReleaseNotesError(f"{heading} contains non-bullet content: {invalid}")
@@ -611,49 +622,81 @@ def must_appear(commit: dict[str, Any]) -> str:
     return "yes, or skip with a reason" if may_skip(commit) else "yes"
 
 
-def split_skips(raw: str) -> tuple[str, dict[str, str]]:
-    """The notes without their skip lines, and the recorded reasons by short hash."""
+def split_skips(raw: str) -> tuple[str, list[tuple[str, str]]]:
+    """The notes without their skip lines, and each skip's short hash and reason."""
     lines = []
-    skips: dict[str, str] = {}
+    skips: list[tuple[str, str]] = []
     for line in raw.replace("\r\n", "\n").splitlines():
         match = SKIP_RE.match(line.strip())
         if match is None:
             lines.append(line)
         else:
-            skips[match.group(1)] = match.group(2)
+            skips.append((match.group(1), match.group(2)))
     return "\n".join(lines), skips
 
 
-def section_text(notes: str, heading: str) -> str:
-    match = re.search(rf"^## {heading}\n(.*?)(?=^## |\Z)", notes, re.DOTALL | re.MULTILINE)
-    return match.group(1) if match else ""
-
-
-def entries(notes: str) -> list[str]:
-    """Each bullet with its continuation lines joined."""
-    found: list[str] = []
+def entries(notes: str) -> list[tuple[str, str]]:
+    """Each bullet with its section, continuation lines joined."""
+    found: list[tuple[str, str]] = []
+    section = ""
+    in_bullet = False
     for line in notes.splitlines():
-        if line.startswith("- "):
-            found.append(line[2:].strip())
-        elif found and line.startswith("  ") and line.strip():
-            found[-1] += " " + line.strip()
+        if line.startswith("## "):
+            section = line[3:].strip()
+            in_bullet = False
+        elif line.startswith("- "):
+            found.append((section, line[2:].strip()))
+            in_bullet = True
+        elif in_bullet and line.startswith("  ") and line.strip():
+            found[-1] = (section, f"{found[-1][1]} {line.strip()}")
     return found
 
 
-def link_problems(notes: str, allowed: set[str]) -> list[str]:
+def entry_links(entry: str) -> tuple[str, list[str]]:
+    """The entry's text, and the links in the group that ends it."""
+    group = LINK_GROUP_RE.search(entry)
+    if group is None:
+        return entry, []
+    links = [f"[{label}]({url})" for label, url in MARKDOWN_LINK_RE.findall(group.group())]
+    return entry[: group.start()], links
+
+
+def link_problems(text: str, links: Sequence[str], allowed: set[str]) -> list[str]:
     problems = []
-    for entry in entries(notes):
-        group = LINK_GROUP_RE.search(entry)
-        if group is None:
-            problems.append(f"entry does not end with its candidate links: {entry}")
-        for label, url in MARKDOWN_LINK_RE.findall(entry):
-            if f"[{label}]({url})" not in allowed:
-                problems.append(f"[{label}]({url}) is not the link of a candidate in this range")
-        prose = MARKDOWN_LINK_RE.sub("", entry)
-        if URL_RE.search(prose):
-            problems.append(f"entry has a URL outside its candidate links: {entry}")
-        if group is not None and MARKDOWN_LINK_RE.search(entry[: group.start()]):
-            problems.append(f"candidate links belong only at the end of the entry: {entry}")
+    if not links:
+        problems.append(f"entry does not end with its candidate links: {text}")
+    problems.extend(
+        f"{link} is not the link of a candidate in this range"
+        for link in links
+        if link not in allowed
+    )
+    if MARKDOWN_LINK_RE.search(text):
+        problems.append(f"candidate links belong only at the end of the entry: {text}")
+    elif URL_RE.search(text):
+        problems.append(f"entry has a URL outside its candidate links: {text}")
+    return problems
+
+
+def skip_problems(
+    skips: Sequence[tuple[str, str]],
+    commits: Sequence[dict[str, Any]],
+    links: dict[str, str],
+    cited: set[str],
+) -> list[str]:
+    """What is wrong with each skip: it must name one omitted candidate that may be left out."""
+    problems = []
+    seen: set[str] = set()
+    for short, _ in skips:
+        matches = [commit for commit in commits if commit["sha"].startswith(short)]
+        if short in seen:
+            problems.append(f"skip {short} is declared more than once")
+        elif len(matches) != 1:
+            problems.append(f"skip {short} does not name one commit in this range")
+        elif not (requires_note(matches[0]) and may_skip(matches[0])):
+            problems.append(f"skip {short} names a commit that takes no skip line")
+        elif links[matches[0]["sha"]] in cited:
+            problems.append(f"skip {short} names a commit that has an entry")
+        seen.add(short)
     return problems
 
 
@@ -661,7 +704,7 @@ def validate_coverage(
     notes: str,
     commits: Sequence[dict[str, Any]],
     repository: str,
-    skips: Sequence[str] = (),
+    skips: Sequence[tuple[str, str]] = (),
 ) -> None:
     """Fail when the notes drop a change, hide a break, or link anything but a candidate."""
     links = {
@@ -669,15 +712,24 @@ def validate_coverage(
         for commit in commits
         if commit.get("included")
     }
-    compatibility = section_text(notes, "Compatibility")
-    problems = link_problems(notes, set(links.values()))
+    problems = []
+    cited: set[str] = set()
+    compatibility: set[str] = set()
+    for section, entry in entries(notes):
+        text, entry_group = entry_links(entry)
+        problems.extend(link_problems(text, entry_group, set(links.values())))
+        cited.update(entry_group)
+        if section == "Compatibility":
+            compatibility.update(entry_group)
+    problems.extend(skip_problems(skips, commits, links, cited))
+    skipped = {short for short, _ in skips}
     for commit in commits:
         if not requires_note(commit):
             continue
         link = links[commit["sha"]]
-        if commit["sha"][:8] in skips and may_skip(commit) and link not in notes:
+        if commit["sha"][:8] in skipped and may_skip(commit):
             continue
-        if link not in notes:
+        if link not in cited:
             hint = ""
             if may_skip(commit):
                 hint = f" (add an entry, or `<!-- skip {commit['sha'][:8]}: reason -->`)"
@@ -784,10 +836,10 @@ def validate(arguments: argparse.Namespace) -> None:
     metadata = json.loads(Path(arguments.metadata).read_text(encoding="utf-8"))
     raw, skips = split_skips(raw)
     body = release_body(raw, metadata["from_tag"])
-    validate_coverage(body, metadata["commits"], metadata["repository"], tuple(skips))
+    validate_coverage(body, metadata["commits"], metadata["repository"], skips)
     Path(arguments.output).write_text(body, encoding="utf-8")
     print(f"validated release notes in {arguments.output}")
-    for sha, reason in skips.items():
+    for sha, reason in skips:
         print(f"left out {sha}: {reason}")
 
 

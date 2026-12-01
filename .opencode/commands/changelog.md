@@ -44,6 +44,7 @@ Use the first eight characters of its hash. Skip only a candidate without an eff
 see, or one that the rules above say to skip. A candidate whose subject names something users see,
 such as a menu, a key, or a command, gets an entry. When you cannot tell what a user would see from
 the subject and Summary, skip it instead of guessing. These lines are removed before publication.
+Write one at most once per candidate, and for no other candidate.
 
 `Must appear: no` does not mean skip. Write an entry when the subject or Summary names an effect a
 Rozi user can see, and skip the candidate under the inclusion rules otherwise.
@@ -111,10 +112,13 @@ Inclusion rules:
 Do not choose or alter the release version, tags, session protocol or extension API version,
 signing information, artifact names, release targets, checksums, or security policy.
 
-If no candidate commit is user-facing, leave `release-notes.md` empty apart from skip lines. Do not write a placeholder.
+If no candidate commit is user-facing, leave `release-notes.md` empty apart from skip
+lines. Do not write a placeholder.
 
-Before you finish, check the draft against the input: every `Must appear: yes` candidate's link is
-present, every candidate that may be skipped has an entry or a skip line, every link is an exact copy, and no entry describes a problem the FROM release did not have.
+Before you finish, go through the Checklist at the end of the input line by line. Each link is either
+on an entry or, where the line offers one, replaced by that skip line with your reason. Leaving a
+link out without its skip line rejects the release. Also check that every link is an exact copy and
+that no entry describes a problem the FROM release did not have.
 
 Write the final Markdown to `release-notes.md`. Do not modify any other file.
 

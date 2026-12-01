@@ -372,17 +372,19 @@ class CoverageTests(unittest.TestCase):
 
 
 class SkipTests(unittest.TestCase):
+    SKIP = ("28a02384", "a reason")
+
     def test_a_fix_pushed_to_master_needs_an_entry_or_a_reason(self):
         # 0.2.2 listed a repair of a build that was only ever broken between two commits.
         raw = "## Fixed\n- Entry.\n\n<!-- skip 28a02384: broken only inside the range -->\n"
         notes, skips = split_skips(raw)
         self.assertNotIn("skip", notes)
-        self.assertEqual(skips, {"28a02384": "broken only inside the range"})
+        self.assertEqual(skips, [("28a02384", "broken only inside the range")])
         fix = [range_commit("fix: pushed directly")]
         empty = release_body("", "v0.0.1")
         with self.assertRaisesRegex(ReleaseNotesError, "is missing"):
             validate_coverage(empty, fix, "o/r")
-        validate_coverage(empty, fix, "o/r", tuple(skips))
+        validate_coverage(empty, fix, "o/r", skips)
 
     def test_other_required_candidates_cannot_be_skipped(self):
         for commit in (
@@ -391,7 +393,22 @@ class SkipTests(unittest.TestCase):
             range_commit("fix: x", breaking=True),
         ):
             with self.assertRaisesRegex(ReleaseNotesError, "is missing"):
-                validate_coverage(release_body("", "v0.0.1"), [commit], "o/r", ("28a02384",))
+                validate_coverage(release_body("", "v0.0.1"), [commit], "o/r", [self.SKIP])
+
+    def test_rejects_skips_that_do_not_name_one_omitted_eligible_candidate(self):
+        fix = range_commit("fix: pushed directly")
+        entry = notes_with(("Fixed", COMMIT_LINK))
+        pr_entry = notes_with(("Fixed", "([#7](https://github.com/o/r/pull/7))"))
+        empty = release_body("", "v0.0.1")
+        for notes, commit, skips, problem in (
+            (empty, fix, [self.SKIP, ("0123abcd", "x")], "does not name one commit"),
+            (empty, fix, [self.SKIP, self.SKIP], "more than once"),
+            (entry, fix, [self.SKIP], "has an entry"),
+            (pr_entry, range_commit("fix: x (#7)"), [self.SKIP], "takes no skip line"),
+            (empty, range_commit("ci: x", included=False), [self.SKIP], "takes no skip line"),
+        ):
+            with self.assertRaisesRegex(ReleaseNotesError, problem):
+                validate_coverage(notes, [commit], "o/r", skips)
 
 
 class InputTests(unittest.TestCase):
@@ -406,6 +423,9 @@ class InputTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
         self.assertEqual(text.count("Must appear: yes"), 1)
         self.assertIn("Link: [#7](https://github.com/o/r/pull/7)\n", text)
+        checklist = text[text.index("## Checklist") :]
+        self.assertIn("[#7]", checklist)
+        self.assertNotIn("[b]", checklist)
         self.assertIn("Link: [b](https://github.com/o/r/commit/b)\n", text)
         self.assertLess(text.index("Must appear: yes"), text.index("Candidate 2"))
 
@@ -494,6 +514,9 @@ class ValidationTests(unittest.TestCase):
             validate_notes("## Fixed\n\n```text\none\n```\n")
         with self.assertRaises(ReleaseNotesError):
             validate_notes("## Fixed\n")
+        # Markdown renders the indented line under Fixed, not as the end of the Added entry.
+        with self.assertRaisesRegex(ReleaseNotesError, "before its first bullet"):
+            validate_notes("## Added\n- One.\n\n## Fixed\n  ([#7](u))\n- Two. ([#8](u))\n")
 
     def test_rejects_ai_tell_punctuation(self):
         with self.assertRaises(ReleaseNotesError):

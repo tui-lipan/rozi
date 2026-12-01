@@ -181,7 +181,13 @@ pub(super) fn explain_target_in_other_session(
     let missing = ["pane-not-found", "agent-gone"]
         .map(serde_json::Value::from)
         .contains(&value["code"]);
-    let Some(caller) = request.source_session.as_ref().filter(|_| missing) else {
+    // What a pane says about itself already goes to its own session, which `--here` would not change.
+    let on_screen = !request.command.speaks_for_caller();
+    let Some(caller) = request
+        .source_session
+        .as_ref()
+        .filter(|_| missing && on_screen)
+    else {
         return;
     };
     if !shows_another_session(probe_ui_at(path).as_ref(), caller) {

@@ -74,16 +74,9 @@ pub(crate) fn handle_control_request(
         return crate::ops::capture_wait::start(ctx, envelope);
     }
     // What a pane says about itself goes to its own session, on screen or held in the background.
-    // A status naming `--target` names a pane of the session on screen, as every other target
-    // does on this endpoint, so only a bare status is the caller's own.
     let caller_epoch = if envelope.request.source_session.is_some()
-        && matches!(
-            envelope.request.command,
-            ControlCommand::AgentReport { .. }
-                | ControlCommand::AgentRelease { .. }
-                | ControlCommand::AgentSession { .. }
-                | ControlCommand::SetStatus { target: None, .. }
-        ) {
+        && envelope.request.command.speaks_for_caller()
+    {
         match crate::ops::attached_control::route(&ctx.state, &envelope.request) {
             Ok(epoch) => Some(epoch),
             Err(response) => {

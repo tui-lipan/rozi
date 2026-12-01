@@ -298,6 +298,19 @@ impl ControlCommand {
         }
     }
 
+    /// Whether this is what a pane says about itself, which a UI routes to the caller's own session,
+    /// on screen or held in the background. A status naming `--target` names a pane of the session
+    /// on screen, as every other target on a UI endpoint does, so only a bare status is the caller's.
+    pub(crate) fn speaks_for_caller(&self) -> bool {
+        matches!(
+            self,
+            Self::AgentReport { .. }
+                | Self::AgentRelease { .. }
+                | Self::AgentSession { .. }
+                | Self::SetStatus { target: None, .. }
+        )
+    }
+
     /// Whether `--here` sends this to the UI showing the caller's session, when there is one,
     /// rather than to the session server.
     pub(crate) fn uses_ui_authority(&self) -> bool {

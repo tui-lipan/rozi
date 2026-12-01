@@ -242,7 +242,7 @@ attached.
 | `agents get TARGET [--format text\|json]` | Read one semantic agent record. | yes |
 | `agents read TARGET [--scrollback N\|full] [--format text\|json]` | Capture an agent's terminal. | yes |
 | `agents wait TARGET --until STATE --timeout DURATION [--format text\|json]` | Wait atomically for semantic state. | yes |
-| `agents prompt TARGET [--wait STATE --timeout DURATION] [--capture text\|ansi] [--result] [--allow-working] [--format text\|json] TEXT` | Validate, submit, and optionally wait atomically. | yes |
+| `agents prompt TARGET [--wait STATE --timeout DURATION] [--capture text\|ansi] [--result] [--allow-working] [--format text\|json] [--] TEXT` | Validate, submit, and optionally wait atomically. | yes |
 | `agents response TARGET [--format text\|json]` | Read the latest retained agent response, including its source and fidelity. | yes |
 | `agents ask TARGET [--now] [--for ID \| --follows ID] [--attach FILE]... [--format text\|json] -- TEXT` | [Ask another agent](agents.md#ask-another-agent) without waiting; prints the request. | yes |
 | `agents ask TARGET --wait --timeout DUR [--require-reply] [--format text\|json] -- TEXT` | Ask, then wait for the answer as `agents await` does. | yes |
@@ -569,7 +569,8 @@ new pane lands in a Dwindle workspace beside another tiled pane. Otherwise `spli
 
 `--target`, `--split-ratio`, and `--direction` need a session that already has panes. Before any
 session is attached, `split` opens its pane alone in a new session, so it refuses them. While the scratchpad
-is open, `split` refuses to divide a pane hidden behind it.
+is open, `split` refuses to divide a pane hidden behind it, or to `--focus` a pane in another
+workspace.
 
 ```sh
 # Open a short log pane below the editor in pane 4

@@ -1473,7 +1473,12 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
                 ask_own_session_endpoint(&caller.session_instance, request)?
             }
         }
-        ControlEndpoint::Ui(socket) => ask_ui_endpoint(socket, &request)?,
+        ControlEndpoint::Ui(socket) => {
+            let path = discover_socket(socket).map_err(SendFailure::Unreachable)?;
+            let mut value = ask_ui_endpoint(Some(path.clone()), &request)?;
+            super::context::explain_target_in_other_session(&mut value, &path, &request);
+            value
+        }
         ControlEndpoint::Session(session) => ask_session_endpoint(&session, request)?,
         ControlEndpoint::Remote { target, session } => {
             ask_remote_endpoint(&target, &session, request)?

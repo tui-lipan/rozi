@@ -490,6 +490,13 @@ fn parse_prompt(
             "--result" => result = true,
             "--allow-working" => allow_working = true,
             "--format" => set_format(&mut format, &mut iter, "agents prompt")?,
+            // Everything after `--` is the text, whatever it looks like, as for `agents ask`.
+            "--" => {
+                let rest = iter.by_ref().collect::<Vec<_>>().join(" ");
+                if prompt.replace(rest).is_some() {
+                    return Err("agents prompt takes one text".into());
+                }
+            }
             value if prompt.is_none() => prompt = Some(value.to_string()),
             other => {
                 // `agents prompt 3 'text'`: the first word was taken for the prompt.
@@ -989,6 +996,11 @@ mod tests {
             }
         ));
         assert!(parse(&["prompt", "--target", "3", "review", "--result"]).is_err());
+        let (command, _) = parse(&["prompt", "--target", "3", "--", "--help me"]).unwrap();
+        assert!(matches!(
+            command,
+            ControlCommand::AgentPrompt { prompt, .. } if prompt == "--help me"
+        ));
         assert!(
             parse(&[
                 "prompt",

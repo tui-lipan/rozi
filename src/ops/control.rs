@@ -74,16 +74,9 @@ pub(crate) fn handle_control_request(
         return crate::ops::capture_wait::start(ctx, envelope);
     }
     // What a pane says about itself goes to its own session, on screen or held in the background.
-    // A status naming `--target` names a pane of the session on screen, as every other target
-    // does on this endpoint, so only a bare status is the caller's own.
     let caller_epoch = if envelope.request.source_session.is_some()
-        && matches!(
-            envelope.request.command,
-            ControlCommand::AgentReport { .. }
-                | ControlCommand::AgentRelease { .. }
-                | ControlCommand::AgentSession { .. }
-                | ControlCommand::SetStatus { target: None, .. }
-        ) {
+        && envelope.request.command.speaks_for_caller()
+    {
         match crate::ops::attached_control::route(&ctx.state, &envelope.request) {
             Ok(epoch) => Some(epoch),
             Err(response) => {
@@ -2381,12 +2374,6 @@ fn prepare_new_pane(
     let launch = crate::pane::spawn_policy::requested_launch(command, argv)
         .map_err(ControlResponse::error)?;
     let scratch_source = source.is_some_and(|id| crate::scratchpad::contains(state, id));
-    // While the scratchpad shows, nothing opens in the layout hidden behind it.
-    if let Some(source) = source.filter(|_| state.scratch_visible && !scratch_source) {
-        return Err(ControlResponse::error(format!(
-            "pane {source} is hidden behind the scratchpad"
-        )));
-    }
     if !scratch_source && !state.is_controller() {
         return Err(ControlResponse::error_with(
             ControlErrorCode::NotController,
@@ -2465,6 +2452,12 @@ fn new_pane(
     };
     let workspace = workspace.or(target_workspace);
     let into_scratch = scratch_source || (ctx.state.scratch_visible && source.is_none());
+    if !into_scratch
+        && let Err(response) = refuse_behind_scratch(&ctx.state, source, &launch, focus, workspace)
+    {
+        let _ = reply.send(response);
+        return Update::full();
+    }
     // Settling a drag can change which pane an untargeted split would divide.
     if !into_scratch && (split.split_ratio.is_some() || split.direction.is_some()) {
         crate::ops::resize_move::finish_shared_pointer_gesture(ctx);
@@ -2719,6 +2712,49 @@ fn spawn_new_pane(
         size,
         split,
     )
+}
+
+/// While the scratchpad shows, nothing opens in the layout hidden behind it, and nothing takes the
+/// focus from it. The destination is resolved as the spawn resolves it, so a pane a rule, a target,
+/// or `--workspace` sends to another workspace opens there.
+fn refuse_behind_scratch(
+    state: &crate::state::State,
+    source: Option<PaneId>,
+    launch: &Option<crate::pane::launch::PaneLaunch>,
+    focus: bool,
+    workspace: Option<usize>,
+) -> std::result::Result<(), ControlResponse> {
+    if !state.scratch_visible {
+        return Ok(());
+    }
+    let source_workspace = workspace_for_source(state, source).map_err(ControlResponse::error)?;
+    let command = launch
+        .as_ref()
+        .map(crate::pane::launch::PaneLaunch::display);
+    let (destination, _, placement) = crate::pane::lifecycle::interactive_spawn_target(
+        state,
+        source_workspace,
+        source,
+        command.as_deref(),
+        Some(focus),
+        workspace,
+    );
+    if destination == state.current().active_workspace {
+        return Err(ControlResponse::error(match source {
+            Some(source) => format!("pane {source} is hidden behind the scratchpad"),
+            None => format!(
+                "workspace {} is hidden behind the scratchpad",
+                destination + 1
+            ),
+        }));
+    }
+    if placement.focus {
+        return Err(ControlResponse::error(format!(
+            "scratchpad is open; split without --focus to open the pane in workspace {}",
+            destination + 1
+        )));
+    }
+    Ok(())
 }
 
 fn workspace_for_source(
@@ -3763,6 +3799,40 @@ mod tests {
             );
             assert_eq!(workspace_ids(&backend, 0), before);
             assert!(backend.state().scratch.panes.is_empty());
+
+            // Asked from the hidden pane for another workspace, it opens there: the hidden layout
+            // is not where it goes.
+            let (mut envelope, response) = new_pane_request(false);
+            envelope.request.source_pane = Some(hidden);
+            *placement_fields(&mut envelope.request.command).0 = Some(2);
+            backend
+                .dispatch(crate::Msg::ControlRequest(envelope))
+                .expect("dispatch new-pane");
+            if let Ok(response) = response.try_recv() {
+                assert!(response.ok, "{:?}", response.error);
+            }
+            assert_eq!(workspace_ids(&backend, 0), before);
+            assert_eq!(workspace_ids(&backend, 1).len(), 1);
+
+            // So does a caller in that workspace, with no workspace given.
+            let (mut envelope, _response) = new_pane_request(false);
+            envelope.request.source_pane = Some(workspace_ids(&backend, 1)[0]);
+            backend
+                .dispatch(crate::Msg::ControlRequest(envelope))
+                .expect("dispatch new-pane");
+            assert_eq!(workspace_ids(&backend, 1).len(), 2);
+
+            // Focusing it would switch workspaces under the scratchpad, as the workspace commands
+            // refuse to.
+            let (mut envelope, response) = new_pane_request(true);
+            envelope.request.source_pane = Some(hidden);
+            *placement_fields(&mut envelope.request.command).0 = Some(2);
+            backend
+                .dispatch(crate::Msg::ControlRequest(envelope))
+                .expect("dispatch new-pane");
+            assert!(!response.try_recv().expect("answered at once").ok);
+            assert_eq!(workspace_ids(&backend, 1).len(), 2);
+            assert_eq!(backend.state().current().active_workspace, 0);
         });
     }
 

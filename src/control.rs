@@ -298,6 +298,46 @@ impl ControlCommand {
         }
     }
 
+    /// Whether this is what a pane says about itself, which a UI routes to the caller's own session,
+    /// on screen or held in the background. A status naming `--target` names a pane of the session
+    /// on screen, as every other target on a UI endpoint does, so only a bare status is the caller's.
+    pub(crate) fn speaks_for_caller(&self) -> bool {
+        matches!(
+            self,
+            Self::AgentReport { .. }
+                | Self::AgentRelease { .. }
+                | Self::AgentSession { .. }
+                | Self::SetStatus { target: None, .. }
+        )
+    }
+
+    /// The agent a UI routes this to by its reference: an `AgentTarget::Ref` goes to the session it
+    /// names, on screen or held in the background.
+    pub(crate) fn routed_agent_target(&self) -> Option<&AgentTarget> {
+        match self {
+            Self::AgentResponse { target }
+            | Self::AgentWait { target, .. }
+            | Self::AgentPrompt { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    /// Whether a UI resolves this command's pane in the session it shows, so a pane of the caller's
+    /// own session can be missing there. Deliberately a short list of the capture and agent commands
+    /// a pane id targets, since other commands route to the caller's session or a session they
+    /// name.
+    pub(crate) fn targets_displayed_session(&self) -> bool {
+        match self {
+            Self::CapturePane { .. } => true,
+            Self::AgentGet { target }
+            | Self::AgentRead { target, .. }
+            | Self::AgentWait { target, .. }
+            | Self::AgentPrompt { target, .. }
+            | Self::AgentResponse { target } => matches!(target, AgentTarget::Pane(_)),
+            _ => false,
+        }
+    }
+
     /// Whether `--here` sends this to the UI showing the caller's session, when there is one,
     /// rather than to the session server.
     pub(crate) fn uses_ui_authority(&self) -> bool {

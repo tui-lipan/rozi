@@ -71,7 +71,7 @@ terminal apps keep working normally.
 | Prefix, then left-drag | Move a pane |
 | Prefix, then right-drag | Resize a pane |
 | Drag a tiled split boundary | Resize the split |
-| Drag a workspace tab along the workbar | Move the workspace there |
+| Drag a workspace tab along the workbar | Move the workspace there. Workspaces in the way make room, up to the nearest empty one. |
 
 When you drag after pressing the prefix, the which-key strip hides during the drag. The `PREFIX`
 badge stays until you release the button, which also ends the prefix.

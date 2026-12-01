@@ -1120,7 +1120,8 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
             let mut tab = DraggableTab::new(workspace_tab_identity(
                 state.current().workspaces[idx].name.as_deref(),
                 count,
-            ));
+            ))
+            .vacant(crate::ops::focus::workspace_is_vacant(workspace));
             if workspace_tab_shows_recording(state, idx) {
                 // The dot blinks by giving way to blanks of its own width: the tab keeps its size
                 // and the tabs beside it stay put.
@@ -1206,7 +1207,7 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
         .divider(' ')
         .caps(tab_caps)
         .show_close_buttons(false)
-        // Dropping a tab moves its workspace to that slot. The bar previews the move while dragging,
+        // Dropping a tab moves its workspace to that slot (`move_workspace`). The bar previews the move while dragging,
         // and the workspaces themselves only move once the button is released.
         .reorder_mode(DragReorderMode::OnDrop)
         .position_label(|slot, identity| workspace_tab_label(slot, identity).into())

@@ -37,6 +37,8 @@ pub const PROTOCOL_MISMATCH_ERROR_CODE: &str = "protocol-mismatch";
 pub const UNSUPPORTED_MESSAGE_ERROR_CODE: &str = "unsupported-message";
 
 pub const MAX_FRAME_SIZE: usize = 8 * 1024 * 1024;
+/// Longest text an agent request or message may ask, in bytes.
+pub const MAX_AGENT_PROMPT_BYTES: usize = 64 * 1024;
 /// Longest semantic agent response text, in bytes. A longer one is refused.
 pub const MAX_AGENT_RESPONSE_BYTES: usize = 1024 * 1024;
 /// Most responses one publisher update may carry.

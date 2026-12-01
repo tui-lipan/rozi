@@ -975,6 +975,7 @@ The control command `split --workspace` and `--focus` override `workspace` and `
 | `match.names` | array of strings | `[]` | Executable names. |
 | `match.paths` | array of strings | `[]` | Lowercase substrings of the path or arguments. |
 | `states` | array of state tables | `[]` | State rules. |
+| `follow_ups` | bool | `false` | Text typed in while the agent works reaches it as a follow-up, so waiting [messages](agents.md#ask-another-agent) may be typed in mid-turn. Built-in Claude Code, Codex, and Antigravity set it. |
 | `history` | string | `"mouse-scroll"` | `"mouse-scroll"` lets `agents prompt --result` scroll the agent's transcript with the mouse wheel to read its [alternate-screen history](agents.md#read-the-agents-response); `"none"` never does. Use `"none"` if the wheel does anything else in this agent. |
 
 A new definition needs at least one match name or path. A definition that replaces a built-in may

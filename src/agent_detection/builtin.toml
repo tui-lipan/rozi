@@ -153,6 +153,7 @@ screen = { any_of = [
 id = "claude"
 label = "Claude Code"
 base = false
+follow_ups = true
 match = { names = ["claude", "claude-code"], paths = ["@anthropic-ai/claude-code"] }
 [agents.resume]
 argv = ["claude", "--resume", "{session}"]
@@ -314,6 +315,7 @@ screen = { any_of = [
 [[agents]]
 id = "codex"
 label = "Codex"
+follow_ups = true
 match = { names = ["codex", "codex-cli"], paths = ["@openai/codex"] }
 # Hooks only run in a client started with `--no-daemon`, so a conversation they reported is that
 # client's. A plain `codex resume` hands it to the shared background server, where hooks have no pane
@@ -453,6 +455,7 @@ screen = { all_of = ["do you trust the authors of this directory?", "↵ confirm
 [[agents]]
 id = "antigravity"
 label = "Antigravity"
+follow_ups = true
 match = { names = ["agy", "antigravity", "antigravity-cli"] }
 [agents.resume]
 argv = ["agy", "--conversation", "{session}"]

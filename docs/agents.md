@@ -59,7 +59,7 @@ screen = {
 Give your entry the same `id` as a built-in to replace that built-in. You can omit `match` to keep
 the built-in's process match while replacing its label or state rules. The override also keeps the
 built-in's [native resume](#declare-native-resume-support) and
-[launch prompt](#recognize-a-launch-prompt) settings unless you set `resume` or `launch_prompt`.
+[launch prompt](#recognize-a-launch-prompt) and `follow_ups` settings unless you set them.
 
 ## Test a definition
 
@@ -100,6 +100,7 @@ session. After updating rozi, restart running sessions to pick up its new built-
 | `resume.argv` | no | Native resume command; see [Declare native resume support](#declare-native-resume-support). |
 | `resume.attach` | no | Command for a conversation that is still running; see the same section. |
 | `launch_prompt` | no | Which launch arguments carry a prompt; see [Recognize a launch prompt](#recognize-a-launch-prompt). |
+| `follow_ups` | no | Text typed in while the agent works reaches it as a follow-up, so rozi may type [messages](#ask-another-agent) in mid-turn. On for Claude Code, Codex, and Antigravity. |
 
 A new definition needs at least one name or path. Only an override of a built-in may omit `match`.
 A second definition with the same `id` in the same file is ignored.
@@ -483,7 +484,13 @@ host gets a copy of each file first, kept until that session stops, as for [past
 if the ask fails, the copies are removed.
 
 Send a message with `agents ask --no-reply --target <PANE> -- <TEXT>` when you only need it delivered.
-The message uses the same queue and ends in `delivered` once it is typed into the pane.
+The message uses the same queue and ends in `delivered` once it is typed into the pane. Messages
+waiting on the same agent are typed in together, in one turn. Once one has waited five minutes on
+an agent that is working and takes follow-ups, they are typed in mid-turn, as with `--now`.
+
+`--stdin` reads the text from stdin instead. Text over 4 KiB is typed as its first line and the
+`agents request <ID>` command that prints all of it, as are messages past the first 4 KiB of a
+batch.
 
 rozi types the request into the other agent once it is idle, done, or in error, shows no blocker
 such as an approval dialog or Claude Code's usage-limit pause, and nobody has typed into its pane

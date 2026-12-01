@@ -127,6 +127,10 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
             row("    --now", "Type a request in now, even mid-turn"),
             row("    --no-reply", "Send a message that needs no answer"),
             row(
+                "    --stdin",
+                "Read the request's text from stdin, not after --",
+            ),
+            row(
                 "    --follows <ID>",
                 "Continue the conversation of an earlier request",
             ),
@@ -551,6 +555,7 @@ fn parse_ask(args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
     let mut require_reply = false;
     let mut now = false;
     let mut no_reply = false;
+    let mut stdin = false;
     let mut attachments = Vec::new();
     let mut iter = args.into_iter();
     while let Some(argument) = iter.next() {
@@ -574,6 +579,7 @@ fn parse_ask(args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
             "--require-reply" => require_reply = true,
             "--now" => now = true,
             "--no-reply" => no_reply = true,
+            "--stdin" => stdin = true,
             "--for" => {
                 let id = super::require_value(&mut iter, "--for requires a request id")?;
                 if parent.replace(id).is_some() {
@@ -602,6 +608,13 @@ fn parse_ask(args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
             }
             other => return Err(unexpected("agents ask", other)),
         }
+    }
+    if stdin {
+        if prompt.is_some() {
+            return Err("agents ask takes its text after -- or from --stdin, not both".into());
+        }
+        let limit = crate::session::protocol::MAX_AGENT_PROMPT_BYTES;
+        prompt = Some(read_stdin_text("agents ask --stdin", "the text", limit)?);
     }
     if no_reply && (wait || require_reply) {
         return Err("--no-reply cannot be combined with --wait or --require-reply".into());
@@ -653,28 +666,42 @@ fn parse_reply(
                 .into(),
         );
     }
-    use std::io::Read;
     let limit = crate::session::protocol::MAX_AGENT_RESPONSE_BYTES;
+    let text = read_stdin_text("agents reply --stdin", "the answer", limit)?;
+    Ok((ControlCommand::AgentReply { id, text }, format))
+}
+
+/// Text piped to stdin, without its trailing whitespace. More than `limit` bytes is refused before
+/// anything is trimmed, so text cut off past the limit never passes for the whole of it.
+fn read_stdin_text(command: &str, what: &str, limit: usize) -> std::result::Result<String, String> {
+    read_text(std::io::stdin(), command, what, limit)
+}
+
+fn read_text(
+    input: impl std::io::Read,
+    command: &str,
+    what: &str,
+    limit: usize,
+) -> std::result::Result<String, String> {
+    use std::io::Read;
     let mut bytes = Vec::new();
-    std::io::stdin()
+    input
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("agents reply --stdin: {error}"))?;
+        .map_err(|error| format!("{command}: {error}"))?;
     if bytes.len() > limit {
-        return Err(format!(
-            "a reply is limited to {} MiB",
-            limit / (1024 * 1024)
-        ));
+        return Err(format!("{command}: {what} is limited to {}", size(limit)));
     }
-    let text = String::from_utf8(bytes)
-        .map_err(|_| "agents reply --stdin: the answer is not UTF-8".to_string())?;
-    Ok((
-        ControlCommand::AgentReply {
-            id,
-            text: text.trim_end().to_string(),
-        },
-        format,
-    ))
+    let text = String::from_utf8(bytes).map_err(|_| format!("{command}: {what} is not UTF-8"))?;
+    Ok(text.trim_end().to_string())
+}
+
+fn size(bytes: usize) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{} MiB", bytes / (1024 * 1024))
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
 }
 
 fn parse_await(
@@ -1492,5 +1519,14 @@ mod tests {
                 ended: false,
             }
         );
+    }
+
+    #[test]
+    fn text_past_the_limit_is_refused_even_when_only_whitespace_reaches_it() {
+        let read = |input: &str| super::read_text(input.as_bytes(), "ask", "the text", 8);
+        let refused = Err("ask: the text is limited to 0 KiB".to_string());
+        assert_eq!(read("12345678 \n"), refused);
+        assert_eq!(read("do it        and more"), refused);
+        assert_eq!(read("do it\n"), Ok("do it".to_string()));
     }
 }

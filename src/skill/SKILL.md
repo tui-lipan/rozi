@@ -332,7 +332,11 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   Agent conversations view draws as one thread. From another session or host, pass
   `--follows <ID>` with your earlier request's id to join its conversation.
 - Use `agents ask --no-reply --target <PANE> -- <TEXT>` for a message that needs no answer.
-  It uses the same queue and reaches `delivered` after typing.
+  It uses the same queue and reaches `delivered` after typing. Messages waiting on one agent
+  arrive together; after five minutes they are typed into a busy agent mid-turn.
+- **Long text.** Pipe it with `ask --stdin` (up to 64 KiB). Text over 4 KiB reaches the other
+  agent as its first line and `rozi agents request <ID>`, which prints all of it. Run that when a
+  request or message you receive ends that way.
 - **Files.** `--attach <FILE>` (repeatable, up to 16 files of 16 MiB) sends a screenshot, log, or
   any other file with the request; the other agent gets their paths after your text. With
   `--remote`, Rozi copies them to that host first. Do not paste your own local paths into the

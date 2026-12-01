@@ -104,7 +104,8 @@ exclude = [
 # 0.46.5: `Context::skip_cursor_trail` from `view`.
 # 0.47.0: libghostty-vt 1.0.2, and the Ghostty engine API is stable.
 # 0.48.0: context-menu routing, cascading menus, and terminal selection rebasing.
-tui-lipan = { version = "0.50.0", features = [
+# 0.50.1: source-line scroll anchors for DiffView.
+tui-lipan = { version = "0.50.1", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",
@@ -315,8 +316,3 @@ opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
-
-# Unreleased scroll anchors, tui-lipan/tui-lipan#536. Replace with the release that carries them,
-# and drop the source from deny.toml.
-[patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "c289f79fca0df19239492ca92b3c69c0e4f8caa5" }

@@ -1658,12 +1658,11 @@ impl SessionServer {
             runtime.state
         };
         validate_agent_result_state(state, request.result)?;
-        // A usage-limit notice is not a dialog: what is typed reaches the composer.
-        if !runtime
-            .blocker
-            .as_deref()
-            .is_some_and(protocol::AgentBlocker::is_usage_limit)
-        {
+        // A usage-limit notice is not a dialog: what is typed reaches the composer. Only the
+        // `blocked` it causes is excused; a working agent still needs `--allow-working`.
+        let at_usage_limit =
+            state == protocol::AgentState::Blocked && runtime.usage_limit().is_some();
+        if !at_usage_limit {
             validate_agent_prompt_state(state, request.allow_working)?;
         }
         Ok(reference)
@@ -4531,17 +4530,27 @@ mod tests {
 
     #[test]
     fn atomic_prompt_refuses_blocked_agents_and_working_result_requests() {
-        for (state, result, allow_working, expected) in [
+        for (state, blocker, result, allow_working, expected) in [
             (
                 protocol::DetectedAgentState::Blocked,
+                None,
                 false,
                 false,
                 ControlErrorCode::AgentBlocked,
             ),
             (
                 protocol::DetectedAgentState::Working,
+                None,
                 true,
                 true,
+                ControlErrorCode::Conflict,
+            ),
+            // A usage limit excuses the `blocked` it causes, not work under way beside it.
+            (
+                protocol::DetectedAgentState::Working,
+                Some(protocol::AgentBlocker::USAGE_LIMIT),
+                false,
+                false,
                 ControlErrorCode::Conflict,
             ),
         ] {
@@ -4549,7 +4558,13 @@ mod tests {
             pane_with_agent(&mut server, 7);
             server.panes.get_mut(&7).unwrap().runtime.detected_agent =
                 Some(protocol::DetectedAgent {
-                    blocker: None,
+                    blocker: blocker.map(|kind| {
+                        protocol::AgentBlocker {
+                            kind: kind.into(),
+                            reset: None,
+                        }
+                        .into()
+                    }),
                     agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),
                     state,
                 });

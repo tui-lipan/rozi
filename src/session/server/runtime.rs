@@ -79,15 +79,18 @@ impl AgentScratch {
         crate::agent_detection::LimitClock::with_sighting(self.usage_limit.as_ref())
     }
 
-    /// Remember the usage-limit notice `observed` found, and return when it lifts: until then,
-    /// the same screen text says the same thing.
+    /// Remember the usage-limit notice `observed` found, and return when it lifts if that is still
+    /// ahead: until then, the same screen text says the same thing. Once it has lifted, nothing
+    /// more changes, so a read of the same text stays good.
     fn note_usage_limit(
         &mut self,
         observed: &crate::agent_detection::AgentObservation,
     ) -> Option<SystemTime> {
         let notice = observed.usage_limit.as_ref();
         self.usage_limit = notice.map(|notice| notice.sighting.clone());
-        notice.and_then(|notice| notice.lifts_at)
+        notice
+            .and_then(|notice| notice.lifts_at)
+            .filter(|&at| crate::agent_detection::wall_now() < at)
     }
 
     pub(super) fn sync_references(&mut self, runtime: &PaneRuntimeState) {
@@ -2451,6 +2454,9 @@ fn refresh_agent_identity(
         // over, its `working` would outlast the new loading screen and then end as a run.
         pane.agent.read = None;
         pane.agent.blocker_read = None;
+        // A new agent's notice is its own: an identical reset text, such as a countdown, must not
+        // inherit the moment the previous one was first seen.
+        pane.agent.usage_limit = None;
         pane.agent.hold = None;
         pane.agent.settled = None;
         pane.agent.identity = identity;
@@ -7085,6 +7091,9 @@ mod tests {
         let lifted = read(&mut pane);
         assert_eq!(lifted.state, protocol::DetectedAgentState::Idle);
         assert_eq!(lifted.blocker, None);
+        // Lifted is final: the same screen is read from the cache again, not re-read every poll.
+        let cached = pane.agent.read.as_ref().expect("read cached");
+        assert!(cached.holds_for(&cached.screen, &cached.title));
     }
 
     /// A pane whose agent rows arrive before the first process sweep (such as a client started in

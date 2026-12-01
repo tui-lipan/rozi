@@ -960,7 +960,13 @@ impl SessionServer {
                 "the agent shows a dialog; refusing to type a request into it",
             )
         };
-        if runtime.state == protocol::AgentState::Blocked {
+        // A usage-limit notice is not a dialog: the request reaches the composer, and the agent
+        // takes it up once its limit resets.
+        let usage_limit = runtime
+            .blocker
+            .as_deref()
+            .is_some_and(protocol::AgentBlocker::is_usage_limit);
+        if runtime.state == protocol::AgentState::Blocked && !usage_limit {
             return Err(blocked());
         }
         if self.refuse_blocked_agent_screen(to.pane.pane_id).is_err() {
@@ -1598,19 +1604,37 @@ impl SessionServer {
             }));
             return Some(response);
         }
-        if request.state == AgentRequestState::Queued
-            && let Ok(target) = self.request_agent(&request.to)
-            && let Some(blocker) = self.unanswered_startup_blocker(&target)
-        {
-            return Some(ControlResponse::error_with(
-                ControlErrorCode::AgentBlocked,
-                format!(
-                    "request `{}` is queued: the agent in pane {} is blocked ({}); await the request again once its prompt is answered",
-                    pending.id,
-                    request.to.pane.pane_id,
-                    blocker.reason()
-                ),
-            ));
+        if let Ok(target) = self.request_agent(&request.to) {
+            let pane = request.to.pane.pane_id;
+            if request.state == AgentRequestState::Queued
+                && let Some(blocker) = self.unanswered_startup_blocker(&target)
+            {
+                return Some(ControlResponse::error_with(
+                    ControlErrorCode::AgentBlocked,
+                    format!(
+                        "request `{}` is queued: the agent in pane {pane} is blocked ({}); await the request again once its prompt is answered",
+                        pending.id,
+                        blocker.reason()
+                    ),
+                ));
+            }
+            // Nothing answers before the limit resets, which can be hours away.
+            if let Some(blocker) = target.usage_limit() {
+                let next = if request.state == AgentRequestState::Queued {
+                    "it is typed in once the limit resets"
+                } else {
+                    "the agent may not answer it; ask again once the limit resets"
+                };
+                return Some(ControlResponse::error_with(
+                    ControlErrorCode::AgentBlocked,
+                    format!(
+                        "request `{}` is {}: the agent in pane {pane} hit its usage limit{}; {next}",
+                        pending.id,
+                        state_name(request.state),
+                        resets_suffix(blocker),
+                    ),
+                ));
+            }
         }
         pending
             .deadline
@@ -1831,9 +1855,7 @@ impl SessionServer {
         let working = state == protocol::AgentState::Working;
         let screen_blocked = (!working || was_blocked)
             && self.validate_agent_input_reference(target).is_ok()
-            && self
-                .refuse_blocked_agent_screen(target.pane.pane_id)
-                .is_err();
+            && self.agent_screen_block(target.pane.pane_id).is_some();
         let stopped_since = self
             .agent_requests
             .observe(target, state.is_stopped() && !screen_blocked);
@@ -1893,9 +1915,7 @@ impl SessionServer {
             .is_some_and(|since| self.agent_requests.quiet_since(target.pane.pane_id, *since));
         let blocked = !quiet
             || self.typing_blocker(target).is_some()
-            || self
-                .refuse_blocked_agent_screen(target.pane.pane_id)
-                .is_err();
+            || self.agent_screen_block(target.pane.pane_id).is_some();
         if blocked {
             // Typed nowhere yet; the next pump looks again, until the turn is given up on.
             return true;
@@ -2143,14 +2163,24 @@ impl SessionServer {
         }
         if !runtime.state.is_stopped() {
             self.agent_requests.observe(&to, false);
-            return Readiness::Wait(format!("the agent is {}", runtime.state.as_str()));
+            return Readiness::Wait(runtime.usage_limit().map_or_else(
+                || format!("the agent is {}", runtime.state.as_str()),
+                usage_limit_text,
+            ));
         }
         if let Some(reason) = self.typing_blocker(&to) {
             return Readiness::Wait(reason);
         }
-        if let Err(response) = self.refuse_blocked_agent_screen(to.pane.pane_id) {
+        if let Some(block) = self.agent_screen_block(to.pane.pane_id) {
             self.agent_requests.observe(&to, false);
-            return Readiness::Wait(error_text(response));
+            return Readiness::Wait(match block {
+                crate::agent_detection::ScreenBlock::Dialog => {
+                    "the agent's screen is blocked".into()
+                }
+                crate::agent_detection::ScreenBlock::UsageLimit(blocker) => {
+                    usage_limit_text(&blocker)
+                }
+            });
         }
         let stopped_since = self
             .agent_requests
@@ -2401,6 +2431,19 @@ fn state_name(state: AgentRequestState) -> &'static str {
         AgentRequestState::Failed => "failed",
         AgentRequestState::Cancelled => "cancelled",
     }
+}
+
+/// Why a request waits on an agent at its usage limit.
+fn usage_limit_text(blocker: &protocol::AgentBlocker) -> String {
+    format!("the agent hit its usage limit{}", resets_suffix(blocker))
+}
+
+/// ` (resets 2pm)`, when the agent displayed its reset time.
+pub(super) fn resets_suffix(blocker: &protocol::AgentBlocker) -> String {
+    blocker
+        .reset
+        .as_ref()
+        .map_or_else(String::new, |reset| format!(" (resets {reset})"))
 }
 
 #[cfg(all(test, unix))]

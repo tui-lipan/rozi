@@ -318,7 +318,9 @@ the same `ref`. `rozi context --format json` verifies your own pane and session;
 
 When rozi recognizes why an agent is blocked, `agents list`, `agents get`, and wait timeouts
 show the reason. JSON includes `blocker.kind` and, if shown on a usage-limit warning, `blocker.reset`
-with the agent's displayed reset time.
+with the agent's displayed reset time. A usage-limit warning left on screen stops counting once that
+time passes. While it counts, `wait`, `ask --wait`, and `await` fail with `agent-blocked` and the
+reset time; a queued request is typed in once the limit resets.
 
 `agents list` covers one session. When a request is delivered or a publisher updates a row's title,
 the newer task appears in `agents list` and `agents get`. JSON includes `task_updated_at_unix_ms`.
@@ -508,7 +510,7 @@ a reply needs, so its requests are answered from its terminal; allow it with
 
 `--now` types the request in at once, even while the agent works or answers another request, for
 agents that take typed input mid-turn as a follow-up, such as Claude Code, Codex, and Antigravity.
-It is refused with `agent-blocked` while the agent shows a dialog, and with `conflict` while someone
+It is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and with `conflict` while someone
 is typing into its pane or once four requests were typed in while it answers another. A request
 typed in while the agent was busy is answered once the agent has stayed stopped for two seconds, so a
 follow-up turn it starts at once still counts. Without replies, the agent's last integration

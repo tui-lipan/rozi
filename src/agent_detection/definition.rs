@@ -182,6 +182,11 @@ pub struct AgentStateRule {
 }
 
 impl AgentStateRule {
+    /// Whether this rule reads a usage-limit notice, which stops counting once its reset passes.
+    pub(super) fn is_usage_limit(&self) -> bool {
+        self.blocker.as_deref() == Some(crate::session::protocol::AgentBlocker::USAGE_LIMIT)
+    }
+
     fn matches(&self, screen: &str, footer: &str, title: &str) -> bool {
         let haystack = match (self.source, self.scope) {
             (MatchSource::Title, _) => title,
@@ -419,19 +424,24 @@ pub fn evaluate(
     input: AgentDetectionInput<'_>,
 ) -> Option<DetectedAgentState> {
     let footer = footer_text(input.screen);
-    evaluate_with_blocker(definition, base, input, &footer).0
+    evaluate_with_blocker(definition, base, input, &footer, false).0
 }
 
+/// The state the first matching rule assigns, and the rule that names its blocker. With
+/// `skip_usage_limit`, usage-limit rules are passed over: their notice has lifted.
 pub(super) fn evaluate_with_blocker<'a>(
     definition: &'a AgentDefinition,
     base: &'a [AgentStateRule],
     input: AgentDetectionInput<'_>,
     footer: &str,
+    skip_usage_limit: bool,
 ) -> (Option<DetectedAgentState>, Option<&'a AgentStateRule>) {
     let base = if definition.base { base } else { &[] };
     for outcome in AgentStateOutcome::PRECEDENCE {
         let mut matching = definition.states.iter().chain(base).filter(|rule| {
-            rule.state == outcome && rule.matches(input.screen, footer, input.title)
+            rule.state == outcome
+                && !(skip_usage_limit && rule.is_usage_limit())
+                && rule.matches(input.screen, footer, input.title)
         });
         if let Some(first) = matching.next() {
             let blocker = first
@@ -448,26 +458,15 @@ pub(super) fn evaluate_with_blocker<'a>(
     (Some(DetectedAgentState::Idle), None)
 }
 
-/// Whether the live screen shows a blocker that takes precedence over a report.
-#[cfg(test)]
-pub fn blocked_screen_outranks_reports(
-    definition: &AgentDefinition,
-    input: AgentDetectionInput<'_>,
-) -> bool {
-    let footer = footer_text(input.screen);
-    blocked_screen_outranks_reports_in(definition, input, &footer)
-}
-
-pub(super) fn blocked_screen_outranks_reports_in(
-    definition: &AgentDefinition,
-    input: AgentDetectionInput<'_>,
-    footer: &str,
-) -> bool {
-    definition
-        .states
-        .iter()
-        .filter(|rule| rule.outranks_reports)
-        .any(|rule| rule.matches(input.screen, footer, input.title))
+/// The rules matching the live screen whose blocker takes precedence over a report.
+pub(super) fn outranking_rules<'a>(
+    definition: &'a AgentDefinition,
+    input: AgentDetectionInput<'a>,
+    footer: &'a str,
+) -> impl Iterator<Item = &'a AgentStateRule> {
+    definition.states.iter().filter(move |rule| {
+        rule.outranks_reports && rule.matches(input.screen, footer, input.title)
+    })
 }
 
 /// The last [`FOOTER_ROWS`] non-empty lines, in original order.

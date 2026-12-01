@@ -1658,7 +1658,14 @@ impl SessionServer {
             runtime.state
         };
         validate_agent_result_state(state, request.result)?;
-        validate_agent_prompt_state(state, request.allow_working)?;
+        // A usage-limit notice is not a dialog: what is typed reaches the composer.
+        if !runtime
+            .blocker
+            .as_deref()
+            .is_some_and(protocol::AgentBlocker::is_usage_limit)
+        {
+            validate_agent_prompt_state(state, request.allow_working)?;
+        }
         Ok(reference)
     }
 
@@ -1667,29 +1674,36 @@ impl SessionServer {
         &mut self,
         pane_id: PaneId,
     ) -> std::result::Result<(), ControlResponse> {
+        match self.agent_screen_block(pane_id) {
+            Some(crate::agent_detection::ScreenBlock::Dialog) => Err(ControlResponse::error_with(
+                ControlErrorCode::AgentBlocked,
+                "the agent's screen is blocked",
+            )),
+            Some(crate::agent_detection::ScreenBlock::UsageLimit(_)) | None => Ok(()),
+        }
+    }
+
+    /// What the live screen of `pane_id`'s agent shows that its report may miss: a dialog, which
+    /// typing would answer, or a usage limit that has not reset, which no turn can get past.
+    pub(super) fn agent_screen_block(
+        &mut self,
+        pane_id: PaneId,
+    ) -> Option<crate::agent_detection::ScreenBlock> {
         let agents = self.settings.agents.clone();
-        let Some(pane) = self.panes.get_mut(&pane_id) else {
-            return Ok(());
-        };
-        let Some(definition) = pane
+        let pane = self.panes.get_mut(&pane_id)?;
+        let definition = pane
             .agent
             .identity
             .as_deref()
-            .and_then(|id| agents.by_id(id))
-        else {
-            return Ok(());
-        };
+            .and_then(|id| agents.by_id(id))?;
         let title = pane.effective_title().unwrap_or_default();
         let snapshot = pane.screen_without_change().render_snapshot();
-        if crate::agent_detection::blocked_screen_outranks_reports_snapshot(
-            definition, &snapshot, &title,
-        ) {
-            return Err(ControlResponse::error_with(
-                ControlErrorCode::AgentBlocked,
-                "the agent's screen is blocked",
-            ));
-        }
-        Ok(())
+        crate::agent_detection::screen_block_snapshot(
+            definition,
+            &snapshot,
+            &title,
+            pane.agent.limit_clock(),
+        )
     }
 
     fn validate_prompt_authority(

@@ -11,6 +11,7 @@ mod definition;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod process;
+mod reset;
 mod spec;
 
 pub use catalog::AgentCatalog;
@@ -25,7 +26,7 @@ use crate::session::protocol::{AgentIdentity, DetectedAgentState};
 
 #[cfg(test)]
 use definition::evaluate;
-use definition::evaluate_with_blocker;
+use definition::{evaluate_with_blocker, outranking_rules};
 use process::identify_set;
 
 /// Whether an OSC 7501 `app` names the agent `agent_id`: its definition ID, or a name the agent
@@ -94,6 +95,118 @@ pub(crate) struct AgentObservation {
     pub agent: std::sync::Arc<AgentIdentity>,
     pub state: Option<DetectedAgentState>,
     pub blocker: Option<std::sync::Arc<crate::session::protocol::AgentBlocker>>,
+    /// The usage-limit notice on screen, including one whose reset has passed and which therefore
+    /// decided neither the state nor the blocker.
+    pub usage_limit: Option<UsageLimitNotice>,
+}
+
+/// A usage-limit notice, and when detection first saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UsageLimitSighting {
+    /// The reset time as the agent displayed it.
+    pub reset: Option<String>,
+    pub seen: std::time::SystemTime,
+}
+
+/// A usage-limit notice on screen, and when it lifts if its reset time could be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UsageLimitNotice {
+    pub sighting: UsageLimitSighting,
+    pub lifts_at: Option<std::time::SystemTime>,
+}
+
+impl UsageLimitNotice {
+    fn lifted(&self, now: std::time::SystemTime) -> bool {
+        self.lifts_at.is_some_and(|at| at <= now)
+    }
+}
+
+/// The wall clock a screen read checks usage-limit notices against.
+///
+/// Agents leave a usage-limit notice on screen after its reset passes, Codex in its transcript
+/// above an idle composer. Read without a clock, that notice would block the pane forever.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LimitClock<'a> {
+    pub now: std::time::SystemTime,
+    /// The notice seen before. The same reset text keeps its first sighting, which is what a reset
+    /// time without a date is read against.
+    pub sighting: Option<&'a UsageLimitSighting>,
+}
+
+impl<'a> LimitClock<'a> {
+    /// A clock that has seen no notice before.
+    #[cfg(test)]
+    pub(crate) fn now() -> Self {
+        Self::with_sighting(None)
+    }
+
+    /// The clock for a pane that saw `sighting` before.
+    pub(crate) fn with_sighting(sighting: Option<&'a UsageLimitSighting>) -> Self {
+        Self {
+            now: wall_now(),
+            sighting,
+        }
+    }
+
+    fn notice(&self, reset: Option<String>) -> UsageLimitNotice {
+        let seen = self
+            .sighting
+            .filter(|sighting| sighting.reset == reset)
+            .map_or(self.now, |sighting| sighting.seen);
+        let lifts_at = reset
+            .as_deref()
+            .and_then(|reset| reset::lifts_at(reset, seen));
+        UsageLimitNotice {
+            sighting: UsageLimitSighting { reset, seen },
+            lifts_at,
+        }
+    }
+}
+
+/// The wall-clock time usage-limit notices are read against.
+///
+/// Agents print their reset times as wall-clock text, so tests would read the captured `2pm`
+/// differently by time of day. Under test this is a fixed morning, before every captured reset,
+/// unless a test moves it with [`set_test_wall_clock`].
+pub(crate) fn wall_now() -> std::time::SystemTime {
+    #[cfg(test)]
+    return TEST_WALL_CLOCK.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    std::time::SystemTime::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_WALL_CLOCK: std::cell::Cell<std::time::SystemTime> =
+        std::cell::Cell::new(test_local_time("2026-11-24 09:30"));
+}
+
+/// Move this thread's [`wall_now`].
+#[cfg(test)]
+pub(crate) fn set_test_wall_clock(now: std::time::SystemTime) {
+    TEST_WALL_CLOCK.with(|clock| clock.set(now));
+}
+
+/// A local `YYYY-MM-DD HH:MM` time.
+#[cfg(test)]
+pub(crate) fn test_local_time(text: &str) -> std::time::SystemTime {
+    use chrono::TimeZone;
+    let naive = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").expect("test time");
+    chrono::Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .expect("unambiguous local time")
+        .into()
+}
+
+/// What the live screen shows that outranks an agent's own report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenBlock {
+    /// A dialog: typing would answer it rather than reach the composer.
+    Dialog,
+    /// A usage-limit notice that has not lifted. The composer still takes typing, but no turn can
+    /// run until the limit resets.
+    UsageLimit(std::sync::Arc<crate::session::protocol::AgentBlocker>),
 }
 
 /// Which agent is running behind a pane, and the process in `set` that is it.
@@ -222,10 +335,11 @@ pub(crate) fn observe_snapshot(
     definition: &AgentDefinition,
     snapshot: &tui_lipan::TerminalRenderSnapshot,
     title: &str,
+    clock: LimitClock<'_>,
 ) -> AgentObservation {
     let screen = logical_screen_text(snapshot);
     let footer = logical_footer_text(snapshot);
-    observe_parts(catalog, definition, screen.as_ref(), &footer, title)
+    observe_parts(catalog, definition, screen.as_ref(), &footer, title, clock)
 }
 
 /// What an already-identified agent is doing right now.
@@ -241,7 +355,54 @@ pub(crate) fn observe(
     title: &str,
 ) -> AgentObservation {
     let footer = definition::footer_text(screen);
-    observe_parts(catalog, definition, screen, &footer, title)
+    observe_parts(
+        catalog,
+        definition,
+        screen,
+        &footer,
+        title,
+        LimitClock::now(),
+    )
+}
+
+/// The screen and footer as a rule reads them, beside the original text a blocker's details are
+/// taken from.
+struct ScreenText<'a> {
+    screen: &'a str,
+    footer: &'a str,
+    lower_screen: String,
+    lower_footer: String,
+    lower_title: String,
+}
+
+impl<'a> ScreenText<'a> {
+    fn new(screen: &'a str, footer: &'a str, title: &str) -> Self {
+        Self {
+            screen,
+            footer,
+            lower_screen: screen.to_lowercase(),
+            lower_footer: footer.to_lowercase(),
+            lower_title: title.to_lowercase(),
+        }
+    }
+
+    fn input(&self) -> AgentDetectionInput<'_> {
+        AgentDetectionInput {
+            screen: &self.lower_screen,
+            title: &self.lower_title,
+        }
+    }
+
+    /// The reset time the usage-limit notice `rule` matched displays.
+    fn usage_limit_reset(&self, rule: &AgentStateRule) -> Option<String> {
+        let warning = rule.matched_screen_tail(
+            self.screen,
+            self.footer,
+            &self.lower_screen,
+            &self.lower_footer,
+        )?;
+        usage_limit_reset(&warning)
+    }
 }
 
 fn observe_parts(
@@ -250,27 +411,33 @@ fn observe_parts(
     screen: &str,
     footer: &str,
     title: &str,
+    clock: LimitClock<'_>,
 ) -> AgentObservation {
-    let lower_screen = screen.to_lowercase();
-    let lower_footer = footer.to_lowercase();
-    let lower_title = title.to_lowercase();
-    let (state, blocker_rule) = evaluate_with_blocker(
-        definition,
-        catalog.base(),
-        AgentDetectionInput {
-            screen: &lower_screen,
-            title: &lower_title,
-        },
-        &lower_footer,
-    );
+    let text = ScreenText::new(screen, footer, title);
+    let evaluate = |skip_usage_limit| {
+        evaluate_with_blocker(
+            definition,
+            catalog.base(),
+            text.input(),
+            &text.lower_footer,
+            skip_usage_limit,
+        )
+    };
+    let (mut state, mut blocker_rule) = evaluate(false);
+    let usage_limit = blocker_rule
+        .filter(|rule| rule.is_usage_limit())
+        .map(|rule| clock.notice(text.usage_limit_reset(rule)));
+    // A notice left on screen past its reset says nothing about the agent any more.
+    if let Some(notice) = usage_limit.as_ref()
+        && notice.lifted(clock.now)
+    {
+        (state, blocker_rule) = evaluate(true);
+    }
     let blocker = blocker_rule.and_then(|rule| {
         let kind = rule.blocker.as_deref()?;
-        let reset = (kind == "usage-limit")
-            .then(|| {
-                let warning =
-                    rule.matched_screen_tail(screen, footer, &lower_screen, &lower_footer)?;
-                usage_limit_reset(&warning)
-            })
+        let reset = rule
+            .is_usage_limit()
+            .then(|| usage_limit.as_ref()?.sighting.reset.clone())
             .flatten();
         Some(std::sync::Arc::new(
             crate::session::protocol::AgentBlocker {
@@ -283,6 +450,7 @@ fn observe_parts(
         agent: definition.identity.clone(),
         state,
         blocker,
+        usage_limit,
     }
 }
 
@@ -308,22 +476,43 @@ fn usage_limit_reset(warning: &str) -> Option<String> {
     crate::session::protocol::clean_pane_text(time.trim_end_matches('.'), 80)
 }
 
-/// Whether the visible terminal snapshot blocks automated input regardless of the agent report.
-pub(crate) fn blocked_screen_outranks_reports_snapshot(
+/// What the visible terminal snapshot shows that blocks automated input regardless of the agent
+/// report.
+pub(crate) fn screen_block_snapshot(
     definition: &AgentDefinition,
     snapshot: &tui_lipan::TerminalRenderSnapshot,
     title: &str,
-) -> bool {
+    clock: LimitClock<'_>,
+) -> Option<ScreenBlock> {
     let screen = logical_screen_text(snapshot);
     let footer = logical_footer_text(snapshot);
-    definition::blocked_screen_outranks_reports_in(
-        definition,
-        AgentDetectionInput {
-            screen: &screen.to_lowercase(),
-            title: &title.to_lowercase(),
-        },
-        &footer.to_lowercase(),
-    )
+    screen_block_parts(definition, &screen, &footer, title, clock)
+}
+
+fn screen_block_parts(
+    definition: &AgentDefinition,
+    screen: &str,
+    footer: &str,
+    title: &str,
+    clock: LimitClock<'_>,
+) -> Option<ScreenBlock> {
+    let text = ScreenText::new(screen, footer, title);
+    let mut usage_limit = None;
+    for rule in outranking_rules(definition, text.input(), &text.lower_footer) {
+        if !rule.is_usage_limit() {
+            return Some(ScreenBlock::Dialog);
+        }
+        let notice = clock.notice(text.usage_limit_reset(rule));
+        if usage_limit.is_none() && !notice.lifted(clock.now) {
+            usage_limit = Some(ScreenBlock::UsageLimit(std::sync::Arc::new(
+                crate::session::protocol::AgentBlocker {
+                    kind: crate::session::protocol::AgentBlocker::USAGE_LIMIT.into(),
+                    reset: notice.sighting.reset,
+                },
+            )));
+        }
+    }
+    usage_limit
 }
 
 /// Whether the visible screen blocks automated input regardless of the agent report.
@@ -333,13 +522,8 @@ pub(crate) fn blocked_screen_outranks_reports(
     screen: &str,
     title: &str,
 ) -> bool {
-    definition::blocked_screen_outranks_reports(
-        definition,
-        AgentDetectionInput {
-            screen: &screen.to_lowercase(),
-            title: &title.to_lowercase(),
-        },
-    )
+    let footer = definition::footer_text(screen);
+    screen_block_parts(definition, screen, &footer, title, LimitClock::now()).is_some()
 }
 
 /// Whether a Claude Code CLI is on `PATH`, using the same name vocabulary as pane detection.
@@ -808,8 +992,8 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
             let snapshot = terminal.render_snapshot();
             assert_live(
                 &format!("{cols}-col direct"),
-                observe_snapshot(&catalog, codex, &snapshot, ""),
-                blocked_screen_outranks_reports_snapshot(codex, &snapshot, ""),
+                observe_snapshot(&catalog, codex, &snapshot, "", LimitClock::now()),
+                screen_block_snapshot(codex, &snapshot, "", LimitClock::now()).is_some(),
             );
 
             let mut later_terminal = crate::pane::engine::screen(60, cols, 0);
@@ -817,8 +1001,8 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
             let later_snapshot = later_terminal.render_snapshot();
             assert_historical(
                 &format!("{cols}-col direct"),
-                observe_snapshot(&catalog, codex, &later_snapshot, ""),
-                blocked_screen_outranks_reports_snapshot(codex, &later_snapshot, ""),
+                observe_snapshot(&catalog, codex, &later_snapshot, "", LimitClock::now()),
+                screen_block_snapshot(codex, &later_snapshot, "", LimitClock::now()).is_some(),
             );
         }
 
@@ -832,8 +1016,8 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
             let snapshot = resized.render_snapshot();
             assert_live(
                 &format!("{cols}-col reflow"),
-                observe_snapshot(&catalog, codex, &snapshot, ""),
-                blocked_screen_outranks_reports_snapshot(codex, &snapshot, ""),
+                observe_snapshot(&catalog, codex, &snapshot, "", LimitClock::now()),
+                screen_block_snapshot(codex, &snapshot, "", LimitClock::now()).is_some(),
             );
         }
 
@@ -917,7 +1101,7 @@ ts
         let snapshot = terminal.render_snapshot();
 
         assert_eq!(
-            observe_snapshot(&catalog, cursor, &snapshot, "").state,
+            observe_snapshot(&catalog, cursor, &snapshot, "", LimitClock::now()).state,
             Some(DetectedAgentState::Idle),
             "long soft-wrapped output must keep the historical trust prompt outside the 8-row footer"
         );
@@ -931,7 +1115,7 @@ ts
         let mut claude_terminal = crate::pane::engine::screen(12, 30, 0);
         claude_terminal.process_bytes(claude_bytes.as_bytes());
         let claude_snapshot = claude_terminal.render_snapshot();
-        let observed = observe_snapshot(&catalog, claude, &claude_snapshot, "");
+        let observed = observe_snapshot(&catalog, claude, &claude_snapshot, "", LimitClock::now());
         assert_eq!(observed.state, Some(DetectedAgentState::Blocked));
         assert_eq!(
             observed.blocker.and_then(|blocker| blocker.reset.clone()),

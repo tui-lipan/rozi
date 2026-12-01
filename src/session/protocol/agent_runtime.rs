@@ -245,6 +245,13 @@ impl AgentRuntime {
             .filter(|blocker| self.state == AgentState::Blocked && blocker.stops_startup())
     }
 
+    /// The usage limit this agent is at, which nothing clears before its reset time.
+    pub fn usage_limit(&self) -> Option<&super::AgentBlocker> {
+        self.blocker
+            .as_deref()
+            .filter(|blocker| blocker.is_usage_limit())
+    }
+
     /// The finished runs worth the user's attention. See [`AgentRecord::noticed_runs`].
     pub fn noticed_runs(&self) -> u64 {
         self.completions.saturating_sub(self.answered)

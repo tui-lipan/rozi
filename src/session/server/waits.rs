@@ -694,6 +694,18 @@ impl SessionServer {
                         blocker.reason()
                     ),
                 )
+            } else if let Some(blocker) = runtime
+                .usage_limit()
+                .filter(|_| until != AgentWaitCondition::Gone)
+            {
+                WaitEvaluation::Error(
+                    ControlErrorCode::AgentBlocked,
+                    format!(
+                        "agent in pane {} hit its usage limit{}; wait again once it resets",
+                        reference.pane.pane_id,
+                        super::agent_requests::resets_suffix(blocker)
+                    ),
+                )
             } else {
                 WaitEvaluation::Pending
             }
@@ -1324,6 +1336,15 @@ mod tests {
 
         let [quiescent, ..] = show("approval");
         assert!(matches!(quiescent, WaitEvaluation::Pending));
+
+        // Nothing ends a usage limit before its reset, so waiting through it is not waiting.
+        let [quiescent, blocked, gone] = show("usage-limit");
+        assert!(matches!(
+            quiescent,
+            WaitEvaluation::Error(ControlErrorCode::AgentBlocked, _)
+        ));
+        assert!(matches!(blocked, WaitEvaluation::Ready(Some(_))));
+        assert!(matches!(gone, WaitEvaluation::Pending));
 
         show("trust");
         server.agent_requests.note_pane_input(3);

@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rozi::control::{
-    ControlCommand, ControlRequest, ControlResponse, RecordingInfo, RecordingStopList,
-    RecordingStopped,
+    CaptureRender, ControlCommand, ControlRequest, ControlResponse, RecordingInfo,
+    RecordingStopList, RecordingStopped,
 };
 use rozi::platform::command::{ShellEnv, resolve_launch_argv};
 use rozi::recording::export;
@@ -174,8 +174,24 @@ fn a_detached_pane_is_recorded_after_its_caller_exits_and_exports_with_real_timi
     let path = dir.path().join("ticks.rozirec");
     let pane = spawn(
         &session,
-        "sleep 0.2; for i in 1 2 3; do echo tick $i; sleep 0.12; done; sleep 60",
+        r#"stty -echo && printf 'ready\n' && while read -r i; do printf 'tick %s\n' "$i"; done"#,
     );
+
+    wait_until("the pane to be ready", || {
+        expect_ok(
+            &session,
+            ControlCommand::CapturePane {
+                target: Some(pane),
+                scrollback: None,
+                render: CaptureRender::Text,
+                scale: None,
+                wait: None,
+                image_pixels: false,
+            },
+        )["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("ready"))
+    });
 
     // The request's connection closes once it is answered, as the CLI's would: the recording
     // carries on in the server.
@@ -183,11 +199,24 @@ fn a_detached_pane_is_recorded_after_its_caller_exits_and_exports_with_real_timi
         serde_json::from_value(expect_ok(&session, start(pane, &path))).unwrap();
     assert_eq!(started.pane, pane);
     assert!(pane_recording(&session, pane));
-    // Waits on the server's count rather than the file: the file is buffered and is complete
-    // once `record-stop` answers, which the playback below proves for every tick.
-    wait_until("the last tick recorded", || {
-        recordings(&session)[0].totals.frames >= 4
-    });
+    for i in 1..=3 {
+        // Leave a measurable gap after the previous frame. A loaded runner can make it longer.
+        std::thread::sleep(Duration::from_millis(120));
+        expect_ok(
+            &session,
+            ControlCommand::SendText {
+                target: Some(pane),
+                text: format!("{i}\n"),
+                wait: None,
+                capture: None,
+                scale: None,
+            },
+        );
+        // The initial frame plus one per tick. The file itself is buffered until record-stop.
+        wait_until(&format!("tick {i} to be recorded"), || {
+            recordings(&session)[0].totals.frames > i
+        });
+    }
     expect_ok(
         &session,
         ControlCommand::RecordMark {
@@ -211,13 +240,13 @@ fn a_detached_pane_is_recorded_after_its_caller_exits_and_exports_with_real_timi
     let played = play(&path);
     assert_eq!(played.end, EndReason::Stopped);
     assert_eq!(played.marks, ["ticked"]);
-    // Each tick is a change of its own, written when it happened: about 120ms apart.
+    // Each tick has its own frame, with the deliberate pause represented in playback.
     let seen: Vec<u64> = (1..=3)
         .map(|i| first_seen(&played, &format!("tick {i}")))
         .collect();
     for pair in seen.windows(2) {
         let gap = pair[1] - pair[0];
-        assert!((60..=600).contains(&gap), "ticks {gap}ms apart: {seen:?}");
+        assert!(gap >= 120, "ticks {gap}ms apart: {seen:?}");
     }
     // Only changes are written: nothing between one tick and the next.
     assert!(

@@ -63,6 +63,11 @@ limitations under Verification. Keep the Checklist as a separate list with no bl
 items so GitHub renders it compactly. Wrap continuation lines within the same item; put detailed
 explanations under Verification.
 
+Release notes compare two releases, so a change that only repairs something broken since the last
+release, such as a build that stopped compiling, takes `build`, `test`, or `chore` as its type
+rather than `fix`. For a direct push, give a `feat`, `fix`, or `perf` commit a body that says what
+users see: it is the only Summary the notes get.
+
 ## Pushing and releases
 
 Commit, push, tag, publish, or create a release only when the user asks. Before any of those actions,

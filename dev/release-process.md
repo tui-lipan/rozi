@@ -140,7 +140,7 @@ stable release before the signing workflow completes.
    non-draft `v` tag other than the one being built, resolves both tags to exact commits, and proves
    the previous release is an ancestor. It passes every candidate commit's metadata and changed
    paths to the reviewed OpenCode command in `.opencode/commands/changelog.md`. Rosie writes notes
-   from each candidate's subject, PR URL, and Summary using `openai/gpt-6-luna`, without
+   from each candidate's subject, link, and Summary using `openai/gpt-6-luna`, without
    reading diffs. Obvious isolated CI, test, documentation, and release-metadata commits are dropped
    conservatively; every other commit remains evidence, even with a `refactor`, `perf`, or `chore`
    prefix.
@@ -148,7 +148,10 @@ stable release before the signing workflow completes.
    `Changed`, `Fixed`, `Compatibility`, or `Security` sections in that order. The accepted bytes,
    range metadata, and structured agent input are uploaded once as the `release-notes` workflow
    artifact. A generation, permission, model, or validation failure stops the release; there is no
-   fallback note style.
+   fallback note style. Every entry must end with the exact links of the candidates it covers: the
+   pull request, or the commit for a direct push. Every user-facing candidate needs an entry. Only
+   a non-breaking `fix` pushed without a pull request may be left out, with a recorded reason that
+   the validation step prints as `left out` in its log.
 4. **Tests.** None run on the tag. The source check already requires the master CI run for the exact
    commit, which ran `cargo test --locked --no-fail-fast` and compiled every target on Linux, macOS,
    and Windows.

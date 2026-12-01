@@ -15,6 +15,7 @@ from tools.release.release_notes import (
     requires_note,
     select_earlier_releases,
     select_previous_release,
+    split_skips,
     validate_coverage,
     validate_notes,
     write_input,
@@ -279,9 +280,13 @@ class BreakingTests(unittest.TestCase):
         self.assertFalse(is_breaking("fix: x", "### Breaking changes\n"))
 
 
-def range_commit(subject, paths=("src/lib.rs",), included=True, breaking=False):
+SHA = "28a023847e5c594490e1a414ddce5146d57dd4f3"
+COMMIT_LINK = f"([28a02384](https://github.com/o/r/commit/{SHA}))"
+
+
+def range_commit(subject, paths=("src/lib.rs",), included=True, breaking=False, sha=SHA):
     return {
-        "sha": subject,
+        "sha": sha,
         "subject": subject,
         "paths": list(paths),
         "included": included,
@@ -301,51 +306,127 @@ class CoverageTests(unittest.TestCase):
         self.assertTrue(requires_note(range_commit("perf(a): x (#7)")))
         self.assertTrue(requires_note(range_commit("ci: x (#7)", breaking=True)))
         self.assertFalse(requires_note(range_commit("ci: x (#7)")))
+        self.assertFalse(requires_note(range_commit("fix(tests): x (#7)")))
         self.assertFalse(requires_note(range_commit("fix: x (#7)", paths=("tests/a.rs",))))
         self.assertFalse(requires_note(range_commit("fix: x (#7)", included=False)))
         self.assertFalse(requires_note(range_commit("fix(deps): x (#7)", paths=("Cargo.lock",))))
 
     def test_accepts_notes_covering_the_range(self):
-        validate_coverage(notes_with(("Fixed", self.LINK)), [range_commit("fix: x (#7)")])
+        validate_coverage(notes_with(("Fixed", self.LINK)), [range_commit("fix: x (#7)")], "o/r")
+        validate_coverage(notes_with(("Added", COMMIT_LINK)), [range_commit("feat: x")], "o/r")
+
+    def test_accepts_one_entry_for_several_candidates_on_wrapped_lines(self):
+        notes = (
+            "## Added\n- Entry.\n"
+            "  ([#7](https://github.com/o/r/pull/7),\n"
+            f"  [28a02384](https://github.com/o/r/commit/{SHA}))\n"
+        )
+        commits = [range_commit("feat: x (#7)", sha="a" * 40), range_commit("feat: y")]
+        validate_coverage(notes, commits, "o/r")
 
     def test_rejects_a_dropped_change(self):
-        with self.assertRaisesRegex(ReleaseNotesError, "#7 is missing"):
-            validate_coverage(notes_with(("Fixed", "Other.")), [range_commit("fix: x (#7)")])
+        for commit, name in (
+            (range_commit("fix: x (#7)"), r"\[#7\]"),
+            (range_commit("feat: x"), r"\[28a02384\]"),
+        ):
+            with self.assertRaisesRegex(ReleaseNotesError, name + r".* is missing"):
+                validate_coverage(notes_with(("Fixed", "Other.")), [commit], "o/r")
 
     def test_rejects_a_breaking_change_outside_compatibility(self):
         commits = [range_commit("feat: x (#7)", breaking=True)]
         with self.assertRaisesRegex(ReleaseNotesError, "not in Compatibility"):
-            validate_coverage(notes_with(("Fixed", self.LINK)), commits)
-        validate_coverage(notes_with(("Compatibility", self.LINK)), commits)
+            validate_coverage(notes_with(("Fixed", self.LINK)), commits, "o/r")
+        validate_coverage(notes_with(("Compatibility", self.LINK)), commits, "o/r")
 
-    def test_rejects_a_pull_request_outside_the_range(self):
-        notes = notes_with(("Fixed", self.LINK), ("Security", "(/pull/9)"))
-        with self.assertRaisesRegex(ReleaseNotesError, "#9 is not in this release range"):
-            validate_coverage(notes, [range_commit("fix: x (#7)")])
+    def test_rejects_links_that_are_not_a_candidates(self):
+        candidates = [range_commit("fix: x (#7)"), range_commit("ci: y (#8)", included=False)]
+        for link in (
+            # What 0.2.2 published: a commit hash in a pull request URL.
+            f"([#{SHA}](https://github.com/o/r/pull/{SHA}))",
+            "([#8](https://github.com/o/r/pull/8))",
+            "([#7](https://github.com/o/r/pull/8))",
+            "([#7](https://example.com/o/r/pull/7))",
+        ):
+            notes = notes_with(("Fixed", self.LINK), ("Security", link))
+            with self.assertRaisesRegex(ReleaseNotesError, "not the link of a candidate"):
+                validate_coverage(notes, candidates, "o/r")
+
+    def test_rejects_entries_without_links_at_their_end(self):
+        commits = [range_commit("fix: x (#7)")]
+        with self.assertRaisesRegex(ReleaseNotesError, "does not end with"):
+            validate_coverage(notes_with(("Fixed", self.LINK), ("Security", "")), commits, "o/r")
+        with self.assertRaisesRegex(ReleaseNotesError, "only at the end"):
+            notes = notes_with(("Fixed", f"{self.LINK} More. {self.LINK}"))
+            validate_coverage(notes, commits, "o/r")
+        with self.assertRaisesRegex(ReleaseNotesError, "a URL outside"):
+            notes = notes_with(("Fixed", f"See https://example.com. {self.LINK}"))
+            validate_coverage(notes, commits, "o/r")
 
     def test_rejects_an_empty_release_when_a_change_needs_a_note(self):
-        with self.assertRaisesRegex(ReleaseNotesError, "#7 is missing"):
-            validate_coverage(release_body("", "v0.0.1"), [range_commit("fix: x (#7)")])
+        with self.assertRaisesRegex(ReleaseNotesError, "is missing"):
+            validate_coverage(release_body("", "v0.0.1"), [range_commit("fix: x (#7)")], "o/r")
 
     def test_accepts_an_empty_release_of_tooling_changes(self):
         commits = [range_commit("ci: x (#7)"), range_commit("fix: y (#8)", paths=("dev/a.md",))]
-        validate_coverage(release_body("", "v0.0.1"), commits)
+        validate_coverage(release_body("", "v0.0.1"), commits, "o/r")
 
-    def test_does_not_require_commits_without_a_pull_request(self):
-        validate_coverage(notes_with(("Fixed", "Other.")), [range_commit("fix: pushed directly")])
+
+class SkipTests(unittest.TestCase):
+    SKIP = ("28a02384", "a reason")
+
+    def test_a_fix_pushed_to_master_needs_an_entry_or_a_reason(self):
+        # 0.2.2 listed a repair of a build that was only ever broken between two commits.
+        raw = "## Fixed\n- Entry.\n\n<!-- skip 28a02384: broken only inside the range -->\n"
+        notes, skips = split_skips(raw)
+        self.assertNotIn("skip", notes)
+        self.assertEqual(skips, [("28a02384", "broken only inside the range")])
+        fix = [range_commit("fix: pushed directly")]
+        empty = release_body("", "v0.0.1")
+        with self.assertRaisesRegex(ReleaseNotesError, "is missing"):
+            validate_coverage(empty, fix, "o/r")
+        validate_coverage(empty, fix, "o/r", skips)
+
+    def test_other_required_candidates_cannot_be_skipped(self):
+        for commit in (
+            range_commit("fix: x (#7)"),
+            range_commit("feat: x"),
+            range_commit("fix: x", breaking=True),
+        ):
+            with self.assertRaisesRegex(ReleaseNotesError, "is missing"):
+                validate_coverage(release_body("", "v0.0.1"), [commit], "o/r", [self.SKIP])
+
+    def test_rejects_skips_that_do_not_name_one_omitted_eligible_candidate(self):
+        fix = range_commit("fix: pushed directly")
+        entry = notes_with(("Fixed", COMMIT_LINK))
+        pr_entry = notes_with(("Fixed", "([#7](https://github.com/o/r/pull/7))"))
+        empty = release_body("", "v0.0.1")
+        for notes, commit, skips, problem in (
+            (empty, fix, [self.SKIP, ("0123abcd", "x")], "does not name one commit"),
+            (empty, fix, [self.SKIP, self.SKIP], "more than once"),
+            (entry, fix, [self.SKIP], "has an entry"),
+            (pr_entry, range_commit("fix: x (#7)"), [self.SKIP], "takes no skip line"),
+            (empty, range_commit("ci: x", included=False), [self.SKIP], "takes no skip line"),
+        ):
+            with self.assertRaisesRegex(ReleaseNotesError, problem):
+                validate_coverage(notes, [commit], "o/r", skips)
 
 
 class InputTests(unittest.TestCase):
     def test_input_marks_the_entries_the_validator_requires(self):
         commits = [
             Commit("a", "fix(pane): x (#7)", "No behavior change.", ("src/a.rs",), True, None),
-            Commit("b", "refactor: y (#8)", "", ("src/b.rs",), True, None),
+            Commit("b", "refactor: y", "", ("src/b.rs",), True, None),
         ]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "input.md")
             write_input(path, "o/r", "v1", "1", "v2", "2", commits)
             text = path.read_text(encoding="utf-8")
         self.assertEqual(text.count("Must appear: yes"), 1)
+        self.assertIn("Link: [#7](https://github.com/o/r/pull/7)\n", text)
+        checklist = text[text.index("## Checklist") :]
+        self.assertIn("[#7]", checklist)
+        self.assertNotIn("[b]", checklist)
+        self.assertIn("Link: [b](https://github.com/o/r/commit/b)\n", text)
         self.assertLess(text.index("Must appear: yes"), text.index("Candidate 2"))
 
 
@@ -433,6 +514,15 @@ class ValidationTests(unittest.TestCase):
             validate_notes("## Fixed\n\n```text\none\n```\n")
         with self.assertRaises(ReleaseNotesError):
             validate_notes("## Fixed\n")
+        # Markdown renders the indented line under Fixed, not as the end of the Added entry.
+        with self.assertRaisesRegex(ReleaseNotesError, "before its first bullet"):
+            validate_notes("## Added\n- One.\n\n## Fixed\n  ([#7](u))\n- Two. ([#8](u))\n")
+
+    def test_rejects_lines_that_render_outside_their_entry(self):
+        link = "([#7](https://github.com/o/r/pull/7))"
+        for line in (f"      {link}", f"  - {link}", f"  1. {link}", f"  > {link}", f"-     {link}"):
+            with self.assertRaisesRegex(ReleaseNotesError, "two-space continuation"):
+                validate_notes(f"## Fixed\n- A fix.\n\n{line}\n")
 
     def test_rejects_ai_tell_punctuation(self):
         with self.assertRaises(ReleaseNotesError):

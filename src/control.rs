@@ -311,6 +311,24 @@ impl ControlCommand {
         )
     }
 
+    /// The agent a UI routes this to by its reference: an `AgentTarget::Ref` goes to the session it
+    /// names, on screen or held in the background.
+    pub(crate) fn routed_agent_target(&self) -> Option<&AgentTarget> {
+        match self {
+            Self::AgentResponse { target }
+            | Self::AgentWait { target, .. }
+            | Self::AgentPrompt { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    /// Whether a UI resolves this command's target in the session it shows: neither what a pane
+    /// says about itself nor an agent reference, which go to their own sessions.
+    pub(crate) fn targets_displayed_session(&self) -> bool {
+        !self.speaks_for_caller()
+            && !matches!(self.routed_agent_target(), Some(AgentTarget::Ref(_)))
+    }
+
     /// Whether `--here` sends this to the UI showing the caller's session, when there is one,
     /// rather than to the session server.
     pub(crate) fn uses_ui_authority(&self) -> bool {

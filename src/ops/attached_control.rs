@@ -158,18 +158,15 @@ fn agent_epoch(
     state: &State,
     command: &ControlCommand,
 ) -> std::result::Result<u64, ControlResponse> {
-    let (target, unbounded) = match command {
-        ControlCommand::AgentResponse { target } => (target, false),
-        ControlCommand::AgentWait {
-            target, timeout_ms, ..
-        } => (target, timeout_ms.is_none()),
+    let Some(target) = command.routed_agent_target() else {
+        return Ok(state.runtime_epoch);
+    };
+    let unbounded = match command {
+        ControlCommand::AgentWait { timeout_ms, .. } => timeout_ms.is_none(),
         ControlCommand::AgentPrompt {
-            target,
-            wait,
-            timeout_ms,
-            ..
-        } => (target, wait.is_some() && timeout_ms.is_none()),
-        _ => return Ok(state.runtime_epoch),
+            wait, timeout_ms, ..
+        } => wait.is_some() && timeout_ms.is_none(),
+        _ => false,
     };
     // The UI holds the caller's connection for as long as the server holds the wait, so a wait
     // through it has to end on its own.

@@ -181,8 +181,8 @@ pub(super) fn explain_target_in_other_session(
     let missing = ["pane-not-found", "agent-gone"]
         .map(serde_json::Value::from)
         .contains(&value["code"]);
-    // What a pane says about itself already goes to its own session, which `--here` would not change.
-    let on_screen = !request.command.speaks_for_caller();
+    // Only a target the window resolved in the session it shows can be in the wrong session.
+    let on_screen = request.command.targets_displayed_session();
     let Some(caller) = request
         .source_session
         .as_ref()

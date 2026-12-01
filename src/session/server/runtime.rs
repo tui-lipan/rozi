@@ -79,18 +79,25 @@ impl AgentScratch {
         crate::agent_detection::LimitClock::with_sighting(self.usage_limit.as_ref())
     }
 
-    /// Remember the usage-limit notice `observed` found, and return when it lifts if that is still
-    /// ahead: until then, the same screen text says the same thing. Once it has lifted, nothing
-    /// more changes, so a read of the same text stays good.
+    /// Remember the usage-limit notice `observed` found, and return when it lifts if it still
+    /// decided this read: until then, the same screen text says the same thing. A notice the read
+    /// already found lifted decided nothing, so a read of the same text stays good.
+    ///
+    /// Whether it decided the read comes from the observation, not a second look at the clock: the
+    /// reset can pass between the two, and a blocked read cached with no deadline never lifts.
     fn note_usage_limit(
         &mut self,
         observed: &crate::agent_detection::AgentObservation,
     ) -> Option<SystemTime> {
         let notice = observed.usage_limit.as_ref();
         self.usage_limit = notice.map(|notice| notice.sighting.clone());
+        let decided = observed
+            .blocker
+            .as_deref()
+            .is_some_and(protocol::AgentBlocker::is_usage_limit);
         notice
+            .filter(|_| decided)
             .and_then(|notice| notice.lifts_at)
-            .filter(|&at| crate::agent_detection::wall_now() < at)
     }
 
     pub(super) fn sync_references(&mut self, runtime: &PaneRuntimeState) {
@@ -7094,6 +7101,32 @@ mod tests {
         // Lifted is final: the same screen is read from the cache again, not re-read every poll.
         let cached = pane.agent.read.as_ref().expect("read cached");
         assert!(cached.holds_for(&cached.screen, &cached.title));
+
+        // A read that still found the limit keeps its deadline even when the reset passes before
+        // it is cached, which it now has: without one, that blocked read would never expire.
+        let reset = crate::agent_detection::test_local_time("2026-11-24 13:55");
+        let blocked_before_reset = crate::agent_detection::AgentObservation {
+            agent: protocol::AgentIdentity::new("codex", "Codex").into(),
+            state: Some(protocol::DetectedAgentState::Blocked),
+            blocker: Some(
+                protocol::AgentBlocker {
+                    kind: protocol::AgentBlocker::USAGE_LIMIT.into(),
+                    reset: Some("1:55 PM".into()),
+                }
+                .into(),
+            ),
+            usage_limit: Some(crate::agent_detection::UsageLimitNotice {
+                sighting: crate::agent_detection::UsageLimitSighting {
+                    reset: Some("1:55 PM".into()),
+                    seen: crate::agent_detection::test_local_time("2026-11-24 09:30"),
+                },
+                lifts_at: Some(reset),
+            }),
+        };
+        assert_eq!(
+            pane.agent.note_usage_limit(&blocked_before_reset),
+            Some(reset)
+        );
     }
 
     /// A pane whose agent rows arrive before the first process sweep (such as a client started in

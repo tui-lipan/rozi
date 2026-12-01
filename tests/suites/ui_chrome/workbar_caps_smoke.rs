@@ -287,6 +287,37 @@ fn dropping_a_workspace_tab_moves_it_there_as_previewed_and_the_view_follows() {
             one < docs && docs < code,
             "tabs keep their numeric order and the previewed arrangement"
         );
+
+        // The first slot is empty now, so moving code back into it leaves docs where it is.
+        for (x, kind) in [
+            (code as u16, MouseKind::Down(MouseButton::Left)),
+            (one as u16 + 2, MouseKind::Drag(MouseButton::Left)),
+            (one as u16, MouseKind::Drag(MouseButton::Left)),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x,
+                    y: 0,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .expect("workbar drag");
+        }
+        let preview = row(&mut backend);
+        backend
+            .send_mouse(MouseEvent {
+                x: one as u16,
+                y: 0,
+                kind: MouseKind::Up(MouseButton::Left),
+                mods: KeyMods::NONE,
+            })
+            .expect("workbar drop");
+        let workspaces = &backend.state().current().workspaces;
+        assert_eq!(workspaces[0].name.as_deref(), Some("code"));
+        assert_eq!(workspaces[1].name.as_deref(), Some("docs"));
+        assert_eq!(backend.state().current().active_workspace, 0);
+        let cells = row(&mut backend);
+        assert_eq!(text(&cells), text(&preview), "the preview moved docs");
     });
 }
 

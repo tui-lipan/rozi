@@ -569,7 +569,8 @@ new pane lands in a Dwindle workspace beside another tiled pane. Otherwise `spli
 
 `--target`, `--split-ratio`, and `--direction` need a session that already has panes. Before any
 session is attached, `split` opens its pane alone in a new session, so it refuses them. While the scratchpad
-is open, `split` refuses to divide a pane hidden behind it.
+is open, `split` refuses to divide a pane hidden behind it, or to `--focus` a pane in another
+workspace.
 
 ```sh
 # Open a short log pane below the editor in pane 4

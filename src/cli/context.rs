@@ -172,22 +172,19 @@ pub(super) fn sole_ui_displaying(
 
 /// A plain command's pane targets name panes of the session its rozi window shows. When the caller's
 /// own session is not that one, say so on a missing target: the pane the caller means is in its own
-/// session, which `--here` reaches.
+/// session, which `--here` reaches. `path` is the window the command reached.
 pub(super) fn explain_target_in_other_session(
     value: &mut serde_json::Value,
-    socket: Option<std::path::PathBuf>,
+    path: &std::path::Path,
     request: &control::ControlRequest,
 ) {
     let missing = ["pane-not-found", "agent-gone"]
         .map(serde_json::Value::from)
         .contains(&value["code"]);
-    let Some(instance) = request.source_session.as_ref().filter(|_| missing) else {
+    let Some(caller) = request.source_session.as_ref().filter(|_| missing) else {
         return;
     };
-    let Ok(path) = discover_socket(socket) else {
-        return;
-    };
-    if ui_displays(&path, instance) {
+    if !shows_another_session(probe_ui_at(path).as_ref(), caller) {
         return;
     }
     if let Some(error) = value["error"].as_str() {
@@ -196,6 +193,17 @@ pub(super) fn explain_target_in_other_session(
         )
         .into();
     }
+}
+
+/// Whether a window's answer names a session on screen other than `caller`'s. A window that could
+/// not be asked, or shows no session, says nothing either way.
+fn shows_another_session(
+    metadata: Option<&control::UiContextMetadata>,
+    caller: &crate::session::protocol::SessionInstanceId,
+) -> bool {
+    metadata
+        .and_then(|metadata| metadata.displayed_session.as_ref())
+        .is_some_and(|shown| shown != caller)
 }
 
 fn ui_displays(
@@ -285,6 +293,20 @@ mod tests {
         assert!(two.contains("rozi sessions restart <NAME>"), "{two}");
     }
     use crate::session::protocol::SessionInstanceId;
+
+    #[test]
+    fn only_a_window_known_to_show_another_session_earns_the_hint() {
+        let caller = SessionInstanceId::for_test("caller");
+        let showing = |session: &str| control::UiContextMetadata {
+            displayed_session: Some(SessionInstanceId::for_test(session)),
+            held_sessions: Vec::new(),
+            terminal_engine: None,
+        };
+        assert!(shows_another_session(Some(&showing("other")), &caller));
+        assert!(!shows_another_session(Some(&showing("caller")), &caller));
+        assert!(!shows_another_session(None, &caller));
+    }
+
     #[test]
     fn a_caller_can_belong_to_a_background_attachment() {
         let caller = SessionInstanceId::for_test("caller");

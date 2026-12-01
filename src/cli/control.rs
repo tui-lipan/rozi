@@ -1474,8 +1474,9 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
             }
         }
         ControlEndpoint::Ui(socket) => {
-            let mut value = ask_ui_endpoint(socket.clone(), &request)?;
-            super::context::explain_target_in_other_session(&mut value, socket, &request);
+            let path = discover_socket(socket).map_err(SendFailure::Unreachable)?;
+            let mut value = ask_ui_endpoint(Some(path.clone()), &request)?;
+            super::context::explain_target_in_other_session(&mut value, &path, &request);
             value
         }
         ControlEndpoint::Session(session) => ask_session_endpoint(&session, request)?,

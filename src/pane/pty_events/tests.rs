@@ -6,8 +6,8 @@ use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 use tui_lipan::{
     ChordMismatchPolicy, ClipboardContent, FloatRect, KeyDispatchPolicy, MouseEncoding,
-    PasteOrigin, TerminalCopyMode, TerminalInputKind, TerminalKeyModes, TerminalKeyPolicy,
-    TerminalPasteEvent, UpdateLevel, focus_sequences,
+    PasteOrigin, TerminalCopyMode, TerminalInputKind, TerminalKeyPolicy, TerminalPasteEvent,
+    UpdateLevel, focus_sequences,
 };
 
 fn rect() -> FloatRect {
@@ -20,52 +20,65 @@ fn rect() -> FloatRect {
 }
 
 fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-    KeyEvent { code, mods }
+    KeyEvent::new(code, mods)
 }
 
 #[test]
 fn server_key_forwarding_enqueues_session_input_bytes() {
-    let (client, rx) = crate::session::client::SessionClient::test_channel();
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use tui_lipan::TestBackend;
 
-    send_key_to_session_client(
-        &client,
-        7,
-        9,
-        false,
-        key(KeyCode::F(5), KeyMods::ALT),
-        TerminalKeyModes::default(),
-    )
-    .expect("modified navigation key forwards");
-    send_key_to_session_client(
-        &client,
-        7,
-        9,
-        false,
-        key(KeyCode::Char('c'), KeyMods::CTRL),
-        TerminalKeyModes::default(),
-    )
-    .expect("control key forwards");
+    crate::test_support::on_large_stack(|| {
+        let mut backend = TestBackend::new(AppRoot::default());
+        let (client, rx) = SessionClient::test_channel();
+        let state = backend.state_mut();
+        state.current_mut().session_client = Some(client);
+        let pane = &mut state.current_mut().workspaces[0].panes[0];
+        let id = pane.id;
+        let generation = pane.pty_generation;
+        pane.opening = false;
+        pane.terminal_active = true;
+        backend.render();
+        backend.focus_next();
+        while rx.try_recv().is_ok() {}
 
-    assert_eq!(
-        rx.recv().expect("first message"),
-        crate::session::client::ClientOutbound::PaneInput {
-            latency_sensitive: true,
-            pane_id: 7,
-            local: false,
-            generation: 9,
-            bytes: b"\x1b\x1b[15~".to_vec(),
-        }
-    );
-    assert_eq!(
-        rx.recv().expect("second message"),
-        crate::session::client::ClientOutbound::PaneInput {
-            latency_sensitive: true,
-            pane_id: 7,
-            local: false,
-            generation: 9,
-            bytes: vec![3],
-        }
-    );
+        backend.send_key(key(KeyCode::F(5), KeyMods::ALT)).unwrap();
+        backend
+            .send_key(key(KeyCode::Char('c'), KeyMods::CTRL))
+            .unwrap();
+
+        let inputs = || {
+            rx.try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::PaneInput {
+                        bytes,
+                        pane_id,
+                        generation: target,
+                        ..
+                    } => {
+                        assert_eq!((pane_id, target), (id, generation));
+                        Some(bytes)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inputs(), [b"[15~".to_vec(), vec![3]]);
+
+        backend.state_mut().current_mut().workspaces[0].panes[0]
+            .terminal
+            .process_server_output(b"[>11u");
+        let forwarded = key(KeyCode::Char('b'), KeyMods::NONE);
+        let release = |key: KeyEvent| key.with_kind(tui_lipan::KeyEventKind::Release);
+        backend.send_key(release(forwarded)).unwrap();
+        assert!(
+            inputs().is_empty(),
+            "a press the pane did not receive cannot release"
+        );
+        backend.send_key(forwarded).unwrap();
+        backend.send_key(release(forwarded)).unwrap();
+        assert_eq!(inputs(), [b"[98u".to_vec(), b"[98;1:3u".to_vec()]);
+    });
 }
 
 /// The prefix is an explicit entry into rozi's command state, so an unbound key there resolves
@@ -125,6 +138,21 @@ fn an_unbound_key_after_the_prefix_reaches_no_pane() {
             })
             .collect();
         assert_eq!(inputs, vec![b"y".to_vec()]);
+
+        backend.send_key(prefix).expect("prefix enters chord again");
+        backend
+            .send_text("日本")
+            .expect("text cancels pending prefix");
+        assert!(
+            !rx.try_iter()
+                .any(|message| matches!(message, ClientOutbound::PaneInput { .. })),
+            "text after a pending prefix must stay in rozi"
+        );
+        backend.send_text("日本").expect("text reaches the pane");
+        assert!(rx.try_iter().any(|message| matches!(
+            message,
+            ClientOutbound::PaneInput { bytes, .. } if bytes == "日本".as_bytes()
+        )));
     });
 }
 

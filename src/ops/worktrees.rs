@@ -1667,18 +1667,9 @@ mod tests {
                     );
                     assert!(backend.focus_key(&"rozi-worktree-picker".into()));
                     let key = match action {
-                        "open" => KeyEvent {
-                            code: KeyCode::Enter,
-                            mods: KeyMods::NONE,
-                        },
-                        "remove" => KeyEvent {
-                            code: KeyCode::Char('k'),
-                            mods: KeyMods::CTRL,
-                        },
-                        _ => KeyEvent {
-                            code: KeyCode::Char('u'),
-                            mods: KeyMods::CTRL,
-                        },
+                        "open" => KeyEvent::new(KeyCode::Enter, KeyMods::NONE),
+                        "remove" => KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL),
+                        _ => KeyEvent::new(KeyCode::Char('u'), KeyMods::CTRL),
                     };
                     backend.send_key(key).unwrap();
                     if action == "open" {
@@ -1817,10 +1808,7 @@ mod tests {
                     }
                 } else {
                     backend
-                        .send_key(KeyEvent {
-                            code: KeyCode::Enter,
-                            mods: KeyMods::CTRL,
-                        })
+                        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
                         .unwrap();
                 }
                 let state = backend.state();

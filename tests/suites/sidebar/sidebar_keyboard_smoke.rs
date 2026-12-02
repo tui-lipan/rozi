@@ -49,14 +49,11 @@ fn settle(backend: &mut TestBackend<AppRoot>) {
 }
 
 fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        mods: KeyMods::NONE,
-    }
+    KeyEvent::new(code, KeyMods::NONE)
 }
 
 fn modified_key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-    KeyEvent { code, mods }
+    KeyEvent::new(code, mods)
 }
 
 /// Every backend in this binary is built here: reordering tabs and toggling the split persist

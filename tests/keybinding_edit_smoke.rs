@@ -42,10 +42,7 @@ fn frame_y(backend: &TestBackend<AppRoot>, title: &str) -> i16 {
 
 fn send(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .expect("send key");
     backend.render();
 }
@@ -146,10 +143,7 @@ fn body() {
         "no override to reset:\n{editable}"
     );
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .expect("start capture");
     let capture = frame(&mut backend);
     assert!(capture.contains("╭Keybindings─"), "{capture}");
@@ -200,10 +194,7 @@ fn body() {
 
     // Bare Enter expands through the input scheme, where New pane already owns it.
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .expect("capture conflicting binding");
     let conflict = frame(&mut backend);
     assert!(!backend.modifier_key_reporting_enabled());
@@ -222,10 +213,7 @@ fn body() {
     );
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
         .expect("return from warning to capture");
     let retry = frame(&mut backend);
     assert!(backend.modifier_key_reporting_enabled());
@@ -233,10 +221,7 @@ fn body() {
     assert!(retry.contains("● REC"), "{retry}");
     assert!(!retry.contains("Already bound to"), "{retry}");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
         .expect("cancel capture");
     let editor = frame(&mut backend);
     assert!(backend.modifier_key_reporting_enabled());
@@ -250,10 +235,7 @@ fn body() {
     frame(&mut backend);
     for _ in 0..2 {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("propose and confirm conflicting binding");
         backend.render();
     }
@@ -277,10 +259,7 @@ fn body() {
         .expect("capture a free binding");
     frame(&mut backend);
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::F(11),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::F(11), KeyMods::CTRL))
         .expect("capture free binding");
     assert!(!backend.modifier_key_reporting_enabled());
     let review = frame(&mut backend);
@@ -293,10 +272,7 @@ fn body() {
     assert!(still.contains("Ctrl+F11"), "{still}");
     assert!(!still.contains("● REC"), "{still}");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Enter,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .expect("save free binding");
     let overridden = frame(&mut backend);
     assert!(overridden.contains("Ctrl+F11 ← w"), "{overridden}");
@@ -407,10 +383,7 @@ fn recording_the_prefix_names_prefix_not_every_command() {
 
 fn send_ctrl(backend: &mut TestBackend<AppRoot>, ch: char) {
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods::CTRL,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::CTRL))
         .expect("send ctrl key");
     backend.render();
 }
@@ -418,29 +391,32 @@ fn send_ctrl(backend: &mut TestBackend<AppRoot>, ch: char) {
 #[test]
 fn left_alt_navigates_picker_rows_and_tabs_without_filtering() {
     rozi::test_support::on_large_stack(|| {
-        use tui_lipan::AltSide;
+        use tui_lipan::{ModifierSide, ModifierSides};
         let mut backend = backend();
         frame(&mut backend);
         assert!(backend.modifier_key_reporting_enabled());
-        let alt = |letter, side| KeyEvent {
-            code: KeyCode::Char(letter),
-            mods: KeyMods {
-                alt_side: side,
-                ..KeyMods::ALT
-            },
+        let alt = |letter, side| {
+            KeyEvent::new(KeyCode::Char(letter), KeyMods::ALT).with_sides(ModifierSides {
+                alt: side,
+                ..ModifierSides::UNKNOWN
+            })
         };
-        backend.send_key(alt('j', AltSide::Left)).expect("next row");
+        backend
+            .send_key(alt('j', ModifierSide::Left))
+            .expect("next row");
         let second = selected(&backend).expect("selected row");
         assert!(second.contains("Mod"));
         backend
-            .send_key(alt('k', AltSide::Left))
+            .send_key(alt('k', ModifierSide::Left))
             .expect("previous row");
         assert!(selected(&backend).unwrap().contains("Prefix"));
         let tab = backend.state().keybindings.as_ref().unwrap().tab;
-        backend.send_key(alt('l', AltSide::Left)).expect("next tab");
+        backend
+            .send_key(alt('l', ModifierSide::Left))
+            .expect("next tab");
         assert_ne!(backend.state().keybindings.as_ref().unwrap().tab, tab);
         backend
-            .send_key(alt('h', AltSide::Left))
+            .send_key(alt('h', ModifierSide::Left))
             .expect("previous tab");
         assert_eq!(backend.state().keybindings.as_ref().unwrap().tab, tab);
         assert!(
@@ -466,22 +442,26 @@ fn left_alt_navigates_picker_rows_and_tabs_without_filtering() {
         frame(&mut backend);
         let tab = backend.state().settings_navigation.tab;
         backend
-            .send_key(alt('l', AltSide::Left))
+            .send_key(alt('l', ModifierSide::Left))
             .expect("next settings category");
         assert_ne!(backend.state().settings_navigation.tab, tab);
         backend
-            .send_key(alt('h', AltSide::Left))
+            .send_key(alt('h', ModifierSide::Left))
             .expect("previous settings category");
         assert_eq!(backend.state().settings_navigation.tab, tab);
         let first = backend.state().settings_selected;
         backend
-            .send_key(alt('j', AltSide::Left))
+            .send_key(alt('j', ModifierSide::Left))
             .expect("next setting");
         assert_ne!(backend.state().settings_selected, first);
         assert!(backend.state().settings_navigation.query.text().is_empty());
         send(&mut backend, KeyCode::Esc);
         assert!(!backend.modifier_key_reporting_enabled());
-        for side in [AltSide::Right, AltSide::Unknown, AltSide::Both] {
+        for side in [
+            ModifierSide::Right,
+            ModifierSide::Unknown,
+            ModifierSide::Both,
+        ] {
             let mut other = self::backend();
             frame(&mut other);
             other.send_key(alt('j', side)).expect("non-left Alt");
@@ -494,7 +474,7 @@ fn left_alt_navigates_picker_rows_and_tabs_without_filtering() {
 fn left_alt_row_navigation_preserves_empty_custom_picker_queries() {
     rozi::test_support::on_large_stack(|| {
         use rozi::input::Action;
-        use tui_lipan::AltSide;
+        use tui_lipan::{ModifierSide, ModifierSides};
 
         for action in [
             Action::ToggleHelp,
@@ -536,13 +516,12 @@ fn left_alt_row_navigation_preserves_empty_custom_picker_queries() {
             };
             for ch in ['j', 'k'] {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(ch),
-                        mods: KeyMods {
-                            alt_side: AltSide::Left,
-                            ..KeyMods::ALT
+                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::ALT).with_sides(
+                        ModifierSides {
+                            alt: ModifierSide::Left,
+                            ..ModifierSides::UNKNOWN
                         },
-                    })
+                    ))
                     .expect("navigate empty picker");
                 assert_eq!(query_text(&backend), query, "{action:?}: left Alt+{ch}");
             }

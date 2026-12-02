@@ -156,13 +156,13 @@ fn navigation_key(direction: Direction) -> KeyEvent {
         Direction::Up => 'k',
         Direction::Right => 'l',
     };
-    KeyEvent {
-        code: KeyCode::Char(ch),
-        mods: KeyMods {
+    KeyEvent::new(
+        KeyCode::Char(ch),
+        KeyMods {
             ctrl: true,
             ..KeyMods::NONE
         },
-    }
+    )
 }
 
 /// Whether `action` changes the shared window-manager layout (pane membership/order, tiling,
@@ -1016,12 +1016,14 @@ mod tests {
 
     #[test]
     fn navigation_key_maps_directions_to_ctrl_hjkl() {
-        let ctrl = |ch| KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
-                ctrl: true,
-                ..KeyMods::NONE
-            },
+        let ctrl = |ch| {
+            KeyEvent::new(
+                KeyCode::Char(ch),
+                KeyMods {
+                    ctrl: true,
+                    ..KeyMods::NONE
+                },
+            )
         };
         assert_eq!(navigation_key(Direction::Left), ctrl('h'));
         assert_eq!(navigation_key(Direction::Down), ctrl('j'));

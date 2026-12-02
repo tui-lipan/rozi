@@ -1469,10 +1469,7 @@ mod tests {
             backend
                 .dispatch(crate::Msg::PaneKey(
                     pane_id,
-                    KeyEvent {
-                        code: KeyCode::Char('x'),
-                        mods: KeyMods::NONE,
-                    },
+                    KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE),
                 ))
                 .expect("type into the focused pane");
 

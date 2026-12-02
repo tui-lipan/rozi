@@ -728,10 +728,7 @@ mod tests {
                 .dispatch(Msg::RunAction(crate::input::Action::EnterResizeMode))
                 .expect("enter resize mode");
 
-            let key = |code| KeyEvent {
-                code,
-                mods: KeyMods::default(),
-            };
+            let key = |code| KeyEvent::new(code, KeyMods::default());
             let _ = backend.send_key(key(KeyCode::Char('l')));
             let _ = backend.send_key(key(KeyCode::Char('j')));
 
@@ -773,10 +770,7 @@ mod tests {
                 .dispatch(Msg::RunAction(crate::input::Action::EnterResizeMode))
                 .expect("enter resize mode");
 
-            let _ = backend.send_key(KeyEvent {
-                code: KeyCode::Char('l'),
-                mods: KeyMods::default(),
-            });
+            let _ = backend.send_key(KeyEvent::new(KeyCode::Char('l'), KeyMods::default()));
 
             let grown = floating_rect(&mut backend);
             assert_eq!(
@@ -1350,13 +1344,7 @@ mod tests {
                 let message = if reveal_by_click {
                     Msg::FocusPane(4)
                 } else {
-                    Msg::PaneKey(
-                        4,
-                        KeyEvent {
-                            code: KeyCode::Char('x'),
-                            mods: KeyMods::NONE,
-                        },
-                    )
+                    Msg::PaneKey(4, KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
                 };
                 backend.dispatch(message).expect("input reaches the pane");
                 assert_eq!(

@@ -361,6 +361,7 @@ pub struct TerminalPane {
     /// A fresh parser may be rebuilt at the authoritative layout size without losing state. Once
     /// bytes have arrived, ordinary terminal resize/reflow semantics must be preserved.
     output_seen: bool,
+    pub(crate) key_encoder: tui_lipan::TerminalKeyEncoder,
     /// Holds forwarded pointer motion to one position in flight at a time. See
     /// [`crate::pane::pty_events::pointer_flow`].
     pub(crate) pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow,
@@ -543,6 +544,7 @@ impl TerminalPane {
             scrollback_limit: scrollback,
             output_seen: false,
             pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow::default(),
+            key_encoder: Default::default(),
             #[cfg(feature = "ghostty-engine")]
             idle_compression: Default::default(),
             screen: Rc::new(RefCell::new(screen)),
@@ -602,6 +604,7 @@ impl TerminalPane {
             // A position held for the process that just went away belongs to nothing: the pointer
             // was over the old pane's content, and the new one has never been pointed at.
             self.pointer_flow.reset();
+            self.key_encoder = Default::default();
             self.original_user = None;
             self.display_path = None;
             self.project_root = None;

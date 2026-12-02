@@ -94,10 +94,7 @@ fn nothing_to_pick_puts_the_scratch_session_on_enter() {
         // The key itself, not just the message it sends: the palette must let a bare Enter
         // through once it has no row of its own to activate.
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("press enter on the empty picker");
         let state = backend.state();
         assert!(!state.show_session_picker);
@@ -149,10 +146,7 @@ fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
             }
             assert!(!rendered.contains("shell Enter"), "{rendered}");
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .unwrap();
             assert!(backend.state().show_session_picker);
             assert!(backend.state().current().pending_session_attach.is_none());
@@ -174,10 +168,7 @@ fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
             ] {
                 screen(&mut backend);
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(key),
-                        mods: KeyMods::CTRL,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char(key), KeyMods::CTRL))
                     .unwrap();
                 let prompt = backend.state().rename_session.as_ref().unwrap();
                 assert_eq!(prompt.input.text(), "Efefef");
@@ -192,10 +183,7 @@ fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
             }
             screen(&mut backend);
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('r'),
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('r'), KeyMods::CTRL))
                 .unwrap();
             assert!(backend.state().remote_picker.is_some());
             backend.dispatch(Msg::CloseRemotePicker).unwrap();
@@ -205,10 +193,7 @@ fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
             if target.is_none() {
                 screen(&mut backend);
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char('t'),
-                        mods: KeyMods::CTRL,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL))
                     .unwrap();
                 assert!(!backend.state().show_session_picker);
             }
@@ -535,10 +520,7 @@ fn search_filters_only_the_selected_host_or_all() {
         screen(&mut backend);
         for ch in "dev@workbox".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(ch),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                 .unwrap();
         }
         let found = screen(&mut backend);
@@ -547,10 +529,7 @@ fn search_filters_only_the_selected_host_or_all() {
         assert!(found.contains("No sessions match"), "{found}");
         for _ in "dev@workbox".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Backspace,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
                 .unwrap();
         }
         let cleared = screen(&mut backend);
@@ -592,10 +571,7 @@ fn search_filters_only_the_selected_host_or_all() {
         backend.dispatch(Msg::SessionPickerTab(0)).unwrap();
         screen(&mut backend);
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('x'),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
             .unwrap();
         assert_eq!(
             backend
@@ -706,10 +682,7 @@ fn colliding_remote_targets_have_distinct_session_tabs_rows_search_and_creation(
         );
         for ch in "ssh://workbox".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(ch),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                 .unwrap();
         }
         let found = screen(&mut backend);
@@ -730,10 +703,7 @@ fn colliding_remote_targets_have_distinct_session_tabs_rows_search_and_creation(
         backend.dispatch(Msg::SessionPickerTab(1)).unwrap();
         for ch in "dev@ssh://workbox".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(ch),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                 .unwrap();
         }
         let found = screen(&mut backend);

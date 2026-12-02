@@ -391,10 +391,7 @@ mod tests {
         // Zero-match filter via real typing disables row actions (retry and close) and blocks Ctrl+K.
         for ch in ['x', 'y', 'z'] {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(ch),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                 .unwrap();
         }
         backend.render();
@@ -409,20 +406,14 @@ mod tests {
 
         for _ in 0..2 {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('k'),
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
                 .unwrap();
         }
         assert_eq!(backend.state().ports.len(), 3);
 
         for _ in 0..3 {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Backspace,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
                 .unwrap();
         }
         backend.render();

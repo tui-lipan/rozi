@@ -246,6 +246,14 @@ pub(super) fn pane_input(
 }
 
 pub(super) fn pane_key(ctx: &mut Context<AppRoot>, id: PaneId, key: KeyEvent) -> Update {
+    if !key.is_dispatched() {
+        let release = key.kind == tui_lipan::KeyEventKind::Release;
+        if release || (ctx.state.mode == crate::state::Mode::Normal && !ctx.command_chord_pending())
+        {
+            return crate::pane::pty_events::forward_key_to_pane(ctx, id, key);
+        }
+        return Update::none();
+    }
     if logical_focus_pending_activation(&ctx.state).is_none_or(|pending| pending == id) {
         focus(&mut ctx.state, id);
     }

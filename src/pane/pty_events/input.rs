@@ -10,48 +10,51 @@ use crate::pane::lifecycle::find_pane_mut;
 use crate::pane::pty_events::notifications::{Notified, input_blocked};
 
 pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: KeyEvent) -> Update {
-    if let Some(update) = crate::ops::session::handle_offline_session_key(ctx, key) {
+    if key.is_dispatched()
+        && let Some(update) = crate::ops::session::handle_offline_session_key(ctx, key)
+    {
         return update;
     }
+    forward_keyboard_input(ctx, id, key.is_dispatched(), |terminal| {
+        let modes = terminal.screen_handle().key_modes();
+        encode_for_rozi(key, modes, |key, modes| {
+            terminal.key_encoder.encode(key, modes)
+        })
+    })
+}
+
+/// Send the result of the keyboard route to each destination. Their input modes may differ.
+fn forward_keyboard_input(
+    ctx: &mut Context<AppRoot>,
+    source: PaneId,
+    typing: bool,
+    mut encode: impl FnMut(&mut crate::pane::TerminalPane) -> Option<Vec<u8>>,
+) -> Update {
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
     }
-    // The funnel every keystroke passes through on its way to a PTY, whichever route delivered it -
-    // the terminal widget's own handler, app-level key routing, a forwarded prefix. Acknowledging
-    // here rather than at one of those routes is what makes "typing answers the mark" hold for all
-    // of them. Only the pane the key was aimed at counts; synchronized siblings are echoes.
-    crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
-    let targets = synchronized_key_targets(&ctx.state, id);
-    forward_key_to_targets(ctx, &targets, key)
-}
-
-fn forward_key_to_targets(ctx: &mut Context<AppRoot>, targets: &[PaneId], key: KeyEvent) -> Update {
+    if typing {
+        crate::ops::focus::acknowledge_pane_input(&mut ctx.state, source);
+    }
     let mut repaint = false;
-    for id in targets {
-        let local = crate::pane::lifecycle::pane_is_local(&ctx.state, *id);
-        let scratch = crate::scratchpad::contains(&ctx.state, *id);
-        let client = ctx.state.pty_client_for_pane(*id);
-        if !scratch {
+    for id in synchronized_key_targets(&ctx.state, source) {
+        let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+        let scratch = crate::scratchpad::contains(&ctx.state, id);
+        let client = ctx.state.pty_client_for_pane(id);
+        if typing && !scratch {
             ctx.state.current_mut().engaged = true;
         }
-        let Some(pane) = find_pane_mut(&mut ctx.state, *id) else {
+        let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
             continue;
         };
         if let Some(client) = client {
-            if send_key_to_session_client(
-                &client,
-                *id,
-                pane.pty_generation,
-                local,
-                key,
-                pane.terminal.snapshot().key_modes,
-            )
-            .is_ok()
-                && pane.terminal.set_scrollback(0)
-            {
-                repaint = true;
+            if let Some(bytes) = encode(&mut pane.terminal) {
+                client.send_input(id, pane.pty_generation, local, bytes);
+                if typing && pane.terminal.set_scrollback(0) {
+                    repaint = true;
+                }
             }
-        } else {
+        } else if typing {
             pane.terminal.status = ManagedTerminalStatus::Error("session disconnected".into());
             repaint = true;
         }
@@ -118,14 +121,17 @@ pub(crate) fn handle_pane_input(
     id: PaneId,
     input: TerminalInputEvent,
 ) -> Update {
-    if matches!(input.kind, TerminalInputKind::Key) {
-        // Key input is routed through Msg::PaneKey so prefix and held-modifier
-        // bindings can intercept before bytes reach the PTY. Keeping on_input
-        // installed still enables bracketed paste and focus reports.
-        return Update::none();
-    }
-    if matches!(input.kind, TerminalInputKind::Paste) {
-        return paste_pane_bytes(ctx, id, input.bytes.to_vec());
+    match input.kind {
+        // Msg::PaneKey runs Rozi's mode handling and encodes for each synchronized pane.
+        TerminalInputKind::Key => return Update::none(),
+        TerminalInputKind::Text => {
+            if ctx.state.mode != crate::state::Mode::Normal {
+                return Update::none();
+            }
+            return forward_keyboard_input(ctx, id, true, |_| Some(input.bytes.to_vec()));
+        }
+        TerminalInputKind::Paste => return paste_pane_bytes(ctx, id, input.bytes.to_vec()),
+        TerminalInputKind::FocusIn | TerminalInputKind::FocusOut => {}
     }
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
@@ -346,19 +352,38 @@ fn scroll_offset_shapes_view(state: &crate::state::State, id: PaneId) -> bool {
 }
 
 pub(crate) fn terminal_key_event_bytes(key: KeyEvent, modes: TerminalKeyModes) -> Option<Vec<u8>> {
-    key_event_to_bytes(key, modes)
+    encode_for_rozi(key, modes, key_event_to_bytes)
 }
 
-pub(crate) fn send_key_to_session_client(
-    client: &crate::session::client::SessionClient,
-    pane_id: PaneId,
-    generation: u64,
-    local: bool,
-    key: KeyEvent,
+/// Keep Rozi's established ESC prefix for legacy Alt-only navigation and function keys.
+/// Programs negotiating Kitty keys receive the shared encoder's protocol bytes verbatim.
+fn encode_for_rozi(
+    mut key: KeyEvent,
     modes: TerminalKeyModes,
-) -> std::result::Result<(), String> {
-    let bytes = terminal_key_event_bytes(key, modes)
-        .ok_or_else(|| "key is not representable for session forwarding yet".to_string())?;
-    client.send_input(pane_id, generation, local, bytes);
-    Ok(())
+    encode: impl FnOnce(KeyEvent, TerminalKeyModes) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let escape_prefix = !modes.kitty_keyboard.any()
+        && key.mods == KeyMods::ALT
+        && matches!(
+            key.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Insert
+                | KeyCode::Delete
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::F(_)
+        );
+    if escape_prefix {
+        key.mods = KeyMods::NONE;
+    }
+    let mut bytes = encode(key, modes)?;
+    if escape_prefix {
+        bytes.insert(0, b'');
+    }
+    Some(bytes)
 }

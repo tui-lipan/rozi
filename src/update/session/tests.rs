@@ -727,10 +727,7 @@ fn focused_pane_bell_raises_background_attention_until_a_key_clears_it() {
         backend
             .dispatch(Msg::PaneKey(
                 pane_id,
-                tui_lipan::KeyEvent {
-                    code: tui_lipan::KeyCode::Char('x'),
-                    mods: tui_lipan::KeyMods::NONE,
-                },
+                tui_lipan::KeyEvent::new(tui_lipan::KeyCode::Char('x'), tui_lipan::KeyMods::NONE),
             ))
             .expect("type into the focused pane");
         let pane = crate::pane::lifecycle::find_pane(backend.state(), pane_id).unwrap();
@@ -906,10 +903,7 @@ fn finished_unseen_survives_background_updates_and_the_return_to_the_window() {
         backend
             .dispatch(Msg::PaneKey(
                 pane_id,
-                tui_lipan::KeyEvent {
-                    code: tui_lipan::KeyCode::Char('x'),
-                    mods: tui_lipan::KeyMods::NONE,
-                },
+                tui_lipan::KeyEvent::new(tui_lipan::KeyCode::Char('x'), tui_lipan::KeyMods::NONE),
             ))
             .expect("type into the focused pane");
         assert!(
@@ -2381,10 +2375,10 @@ fn lost_remote_session_requires_explicit_recreation() {
 
         backend.render();
         backend
-            .send_key(tui_lipan::KeyEvent {
-                code: tui_lipan::KeyCode::Enter,
-                mods: tui_lipan::KeyMods::NONE,
-            })
+            .send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Enter,
+                tui_lipan::KeyMods::NONE,
+            ))
             .expect("Enter on the modal starts explicit recreation");
         assert!(
             backend

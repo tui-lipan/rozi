@@ -169,10 +169,7 @@ fn a_host_query_keeps_its_rows() {
         screen(&mut backend);
         for ch in "winvm".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(ch),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                 .expect("type the host into the query");
         }
 
@@ -263,10 +260,7 @@ fn a_remembered_row_offers_forget_not_kill() {
         );
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('k'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
             .expect("press ctrl+k on the remembered row");
         let picker = backend
             .state()

@@ -1379,12 +1379,14 @@ pub(crate) fn pane_element(
         terminal_widget = terminal_widget.caret_color(caret_color);
     }
     if terminal_ready {
+        let link = ctx.link().clone();
         terminal_widget = terminal_widget
+            .encode_keys(false)
             .on_input(ctx.link().callback(move |input| Msg::PaneInput(id, input)))
-            .on_key(
-                ctx.link()
-                    .key_handler(move |key| Some(Msg::PaneKey(id, key))),
-            );
+            .on_key(KeyHandler::every_key_event(move |key| {
+                link.send(Msg::PaneKey(id, key));
+                true
+            }));
         let copying = ctx
             .state
             .copy_mode

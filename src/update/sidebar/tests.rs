@@ -2266,7 +2266,7 @@ fn sidebar_context_menu_moves_a_compacted_tab_to_its_displayed_panel() {
 
 fn send_sidebar_key(backend: &mut TestBackend<AppRoot>, code: KeyCode, mods: KeyMods) {
     backend
-        .send_key(KeyEvent { code, mods })
+        .send_key(KeyEvent::new(code, mods))
         .expect("send sidebar key");
     backend.render();
 }

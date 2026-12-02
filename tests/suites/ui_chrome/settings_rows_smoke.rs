@@ -31,10 +31,7 @@ fn type_query(backend: &mut TestBackend<AppRoot>, query: &str) {
     backend.render();
     for character in query.chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(character),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(character), KeyMods::NONE))
             .expect("type settings query");
     }
 }
@@ -768,7 +765,7 @@ fn key(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
 }
 
 fn key_mods(backend: &mut TestBackend<AppRoot>, code: KeyCode, mods: KeyMods) {
-    backend.send_key(KeyEvent { code, mods }).unwrap();
+    backend.send_key(KeyEvent::new(code, mods)).unwrap();
     backend.render();
 }
 

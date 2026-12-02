@@ -1377,10 +1377,7 @@ mod tests {
 
             for code in [KeyCode::Tab, KeyCode::BackTab] {
                 backend
-                    .send_key(KeyEvent {
-                        code,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
                     .expect("scope key");
                 let search = backend.state().search.as_ref().expect("search");
                 assert_eq!(search.scope, scope);

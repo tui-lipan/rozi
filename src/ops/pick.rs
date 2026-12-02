@@ -1655,10 +1655,7 @@ mod tests {
     fn press(backend: &mut TestBackend<crate::AppRoot>, code: tui_lipan::KeyCode) {
         backend.render();
         backend
-            .send_key(tui_lipan::KeyEvent {
-                code,
-                mods: tui_lipan::KeyMods::NONE,
-            })
+            .send_key(tui_lipan::KeyEvent::new(code, tui_lipan::KeyMods::NONE))
             .expect("send key");
     }
 

@@ -12,6 +12,15 @@ use tui_lipan::{Color, ScrollbarPalette, Style, SurfacePalette, Theme, ThemePale
 /// split does not change what is on screen.
 pub const ROZI_ROSE: u32 = 0xFD4A80;
 
+/// Chrome colors specific to the multiplexer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RoziChrome {
+    pub pane_focus: Option<Color>,
+    pub workspace_active: Option<Color>,
+    pub label: Option<Color>,
+    pub pane_focus_gradient: Option<tui_lipan::ColorGradient>,
+}
+
 /// Rozi's persistent interface color, stored on the active [`Theme`].
 ///
 /// Framework `accent` stays the interaction color. This extension is the color of Rozi's own
@@ -593,7 +602,7 @@ fn rozi_theme() -> Theme {
         element: Color::hex_u24(0x0B0D1C),
         menu: Color::hex_u24(0x14162A),
     };
-    theme.selection = Style::new().fg(text).bg(violet);
+    theme.selection = Style::new().fg(Color::hex_u24(0xF8F6FF)).bg(violet);
     theme.text_selection = Style::new()
         .fg(text)
         .bg(background.blend_toward(rose, 0.32));

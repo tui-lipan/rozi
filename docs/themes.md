@@ -50,6 +50,9 @@ Programs in panes that use the 16 ANSI colors, as most do, follow the theme too.
 | `rose-pine-dawn` | Rose Pine Dawn |
 | `kanagawa` | Kanagawa |
 | `everforest` | Everforest |
+| `everforest-light-hard` | Everforest Light Hard |
+| `flexoki-dark` | Flexoki Dark |
+| `flexoki-light` | Flexoki Light |
 | `ayu-dark` | Ayu Dark |
 | `ayu-mirage` | Ayu Mirage |
 | `ayu-light` | Ayu Light |
@@ -119,11 +122,12 @@ background_follows_canvas = true
 A custom file with the same id as a built-in theme, or named `system`, replaces it.
 
 `extends` is optional; without it, the theme starts from `lipan`. It accepts every built-in theme
-except `rozi`, plus `ansi`. It does not accept `system`. Matching ignores case, hyphens,
+and `ansi`. It does not accept `system`. Matching ignores case, hyphens,
 underscores, and spaces.
 
-While a custom theme is active, rozi reloads it whenever the file changes. If the file has a parse
-error, rozi warns and uses `lipan` until you fix it.
+While a custom theme is active, rozi reloads it when the file changes. Unknown keys and undefined
+color names are theme errors. An invalid edit leaves the current theme visible and shows a warning.
+Selecting an invalid theme uses `lipan` until the file is fixed.
 
 ## Theme file reference
 
@@ -136,7 +140,8 @@ The style tables are `primary`, `accent`, `selection`, `text_selection`, `focus`
 and `muted`. Each accepts the [style fields](#style-fields) below.
 
 `primary` is ordinary text. `accent` covers focus, active state, and highlights. Headers, directory
-names, and section titles also use the `accent` color.
+names, and section titles use `rozi.header` when set. Custom themes otherwise inherit the header
+color from the Rozi preset or use the finished accent for other presets.
 
 The other top-level fields are:
 
@@ -151,13 +156,15 @@ The other top-level fields are:
 | `file_icons` | `azure`, `blue`, `cyan`, `green`, `grey`, `orange`, `purple`, `red`, `yellow` |
 | `git_status` | `modified`, `added`, `deleted`, `renamed`, `untracked`, `conflicted` |
 | `diff` | `context`, `added`, `removed`, `empty`, `added_word`, `removed_word`, `added_marker`, `removed_marker`, `context_line_number`, `added_line_number`, `removed_line_number`, `context_separator_style`, `patch_header` |
-| `document` | `heading_styles`, `code_inline`, `code_block`, `emphasis`, `strong`, `strikethrough`, `link`, `blockquote_bar`, `table_border`, `table_header`, `hr`, `list_item`, `list_enumeration`, `diagram_node_fill_style`, `diagram_node_border_style`, `diagram_node_label_style`, `diagram_edge_style`, `diagram_muted_style` |
-| `syntax` | `comment`, `keyword`, `string`, `number`, `constant`, `function`, `builtin`, `type_name`, `variable`, `parameter`, `operator` |
+| `document` | `heading_styles`, `code_inline`, `code_block`, `emphasis`, `strong`, `strikethrough`, `link`, `blockquote_bar`, `table_border`, `table_header`, `hr`, `list_item`, `list_enumeration`, `diagram_node_fill_style`, `diagram_node_border_style`, `diagram_node_label_style`, `diagram_edge_style`, `diagram_muted_style`, `code_block_header` |
+| `syntax` | `comment`, `keyword`, `string`, `number`, `constant`, `function`, `builtin`, `type_name`, `variable`, `parameter`, `operator`, `tag`, `attribute` |
 | `input` | `focus` style |
 | `text_area` | `focus` style |
 | `document_view` | `focus` style |
 | `hex_area` | `focus`, `cursor` styles |
-| `terminal` | `focus` style |
+| `terminal` | `focus` style, `ansi` slot overrides |
+| `colors` | Named color literals, referenced with `$name` |
+| `rozi` | `header`, `pane_focus`, `workspace_active`, and `label` colors, plus `pane_focus_gradient` |
 | `scrollbar` | `track`, `thumb`, `thumb_focus` colors |
 | `splitter` | `hover`, `active` colors |
 
@@ -191,6 +198,36 @@ Solid colors can be written as:
 Style color fields also accept `"#RRGGBBAA"` and `rgba(r,g,b,a)`. Alpha is an integer from 0 to 255
 or a decimal from `0.0` to `1.0`.
 
+### Customize Rozi chrome
+
+Set a solid `rozi.pane_focus` for the focused pane border and `rozi.workspace_active` for the
+selected tab fill. `rozi.label` sets the preferred text color for workspace tabs and badges.
+Rozi adjusts it for contrast against each fill.
+
+```toml
+extends = "rozi"
+
+[colors]
+patina = "#87CABE"
+copper = "#E8A77A"
+
+[rozi]
+header = "$copper"
+pane_focus = "$patina"
+workspace_active = "$patina"
+label = "#172326"
+
+[rozi.pane_focus_gradient]
+start = "$patina"
+middle = "#B8A4CB"
+end = "$copper"
+```
+
+The gradient accepts two or three RGB stops and applies to the focused pane in separate-border
+mode on truecolor terminals. Pane alerts, mode indicators and merged borders use solid colors.
+See [Copper Patina](https://github.com/tui-lipan/rozi/blob/master/examples/themes/copper-patina.toml)
+for a complete theme.
+
 ### Use the host background in one theme
 
 Set `surface.backdrop = "backdrop"` to use the host terminal's background in this theme only:
@@ -208,8 +245,14 @@ If the host background is not available, rozi uses the theme's panel color.
 
 When you change themes, rozi applies the new theme's terminal palette to existing panes as well as
 new ones. `ansi` and `system` pass the host terminal's palette through more directly. In a custom
-theme, the status, accent, and related palette colors also change the pane's ANSI colors and pane
-alerts.
+theme, status, accent, and related palette colors supply ANSI slots that the preset or theme file
+leaves unspecified. Use `[terminal.ansi]` with keys `"0"` through `"15"` to set the exact slots.
+
+```toml
+[terminal.ansi]
+"4" = "#205EA6"
+"12" = "#174D8A"
+```
 
 ## Command output colors
 

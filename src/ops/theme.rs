@@ -71,7 +71,7 @@ pub(crate) fn install_theme_watcher(
     let Some(path) = watch_path else {
         return false;
     };
-    match ThemeWatcher::new(path.to_path_buf(), crate::config::custom_theme_base()) {
+    match ThemeWatcher::with_loader(path.to_path_buf(), crate::config::load_custom_theme) {
         Ok(watcher) => {
             ctx.state.theme_watcher = Some(watcher);
             !had_watcher
@@ -336,7 +336,10 @@ pub(crate) fn pane_frame_foreground(
     highlight_focused_border: bool,
 ) -> Color {
     if focused && highlight_focused_border {
-        return theme.border_active;
+        return theme
+            .extension::<crate::state::RoziChrome>()
+            .and_then(|chrome| chrome.pane_focus)
+            .unwrap_or(theme.border_active);
     }
 
     readable_chrome_color(
@@ -464,7 +467,11 @@ pub(crate) fn tab_alert_foreground(theme: &Theme, color: BadgeColor) -> Color {
 /// Some themes (Lipan) put `surface.menu` below the readable threshold on `surface.panel` already,
 /// so even an untinted tab needs resolving rather than using `menu` as ink.
 pub(crate) fn chrome_label_fg(theme: &Theme, background: Color) -> Color {
-    readable_text_color(Some(theme.surface.menu), background)
+    let preferred = theme
+        .extension::<crate::state::RoziChrome>()
+        .and_then(|chrome| chrome.label)
+        .unwrap_or(theme.surface.menu);
+    readable_text_color(Some(preferred), background)
 }
 
 /// The label colour of an unmarked tab, and so the resting end of a marked tab's fade.

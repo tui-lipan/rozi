@@ -2,9 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use tui_lipan::prelude::*;
-use tui_lipan::{HostTerminalColors, load_theme_from_toml};
+use tui_lipan::style::{expand_theme_colors, parse_theme_color, resolve_theme_table};
+use tui_lipan::{ColorGradient, HostTerminalColors};
 
-use crate::state::{ThemePreset, ensure_rozi_color};
+use crate::state::{RoziChrome, RoziColor, ThemePreset, ensure_rozi_color};
 
 use super::file::config_home;
 use super::schema::ThemeChoice;
@@ -98,11 +99,78 @@ pub(crate) fn custom_theme_base() -> Theme {
     Theme::lipan()
 }
 
-/// Overlay a custom theme file onto [`custom_theme_base`], then copy chrome from the finished accent.
-fn load_custom_theme(path: &std::path::Path) -> std::result::Result<Theme, String> {
-    load_theme_from_toml(path, custom_theme_base())
-        .map(ensure_rozi_color)
-        .map_err(|err| err.to_string().trim_end().to_string())
+#[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TomlRoziChrome {
+    header: Option<String>,
+    pane_focus: Option<String>,
+    workspace_active: Option<String>,
+    label: Option<String>,
+    pane_focus_gradient: Option<TomlBorderGradient>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TomlBorderGradient {
+    start: String,
+    middle: Option<String>,
+    end: String,
+}
+
+impl TomlBorderGradient {
+    fn resolve(self) -> tui_lipan::Result<ColorGradient> {
+        let rgb = |value: &str| match parse_theme_color(value)? {
+            color @ Color::Rgb(..) => Ok(color),
+            _ => Err(theme_error("pane focus gradient stops must be RGB colors")),
+        };
+        let gradient = ColorGradient::new(rgb(&self.start)?, rgb(&self.end)?);
+        match self.middle {
+            Some(middle) => Ok(gradient.with_center(rgb(&middle)?)),
+            None => Ok(gradient),
+        }
+    }
+}
+
+fn theme_error(message: impl Into<String>) -> tui_lipan::Error {
+    tui_lipan::Error::ThemeReload {
+        message: message.into(),
+    }
+}
+
+pub(crate) fn load_custom_theme(path: &std::path::Path) -> tui_lipan::Result<Theme> {
+    let source = fs::read_to_string(path)?;
+    parse_custom_theme(&source)
+}
+
+fn parse_custom_theme(source: &str) -> tui_lipan::Result<Theme> {
+    let mut table =
+        toml::from_str::<toml::Table>(source).map_err(|error| theme_error(error.to_string()))?;
+    expand_theme_colors(&mut table)?;
+    let chrome = table
+        .remove("rozi")
+        .map(toml::Value::try_into::<TomlRoziChrome>)
+        .transpose()
+        .map_err(|error| theme_error(format!("[rozi]: {error}")))?
+        .unwrap_or_default();
+
+    let mut theme = resolve_theme_table(table, custom_theme_base(), |name| {
+        (ThemePreset::parse(name) == Some(ThemePreset::ROZI)).then(|| ThemePreset::ROZI.theme())
+    })?;
+    let color = |value: Option<String>| value.as_deref().map(parse_theme_color).transpose();
+    if let Some(header) = color(chrome.header)? {
+        theme = theme.with_extension(RoziColor {
+            style: Style::new().fg(header),
+        });
+    }
+    Ok(ensure_rozi_color(theme).with_extension(RoziChrome {
+        pane_focus: color(chrome.pane_focus)?,
+        workspace_active: color(chrome.workspace_active)?,
+        label: color(chrome.label)?,
+        pane_focus_gradient: chrome
+            .pane_focus_gradient
+            .map(TomlBorderGradient::resolve)
+            .transpose()?,
+    }))
 }
 
 /// Resolve a `[theme].name` to a concrete theme. `host_colors` supplies the probed terminal
@@ -162,6 +230,36 @@ pub fn resolve_theme(name: &str, host_colors: Option<HostTerminalColors>) -> Res
 mod tests {
     use super::*;
     use crate::state::ThemePreset;
+
+    #[test]
+    fn custom_rozi_theme_parses_chrome_without_replacing_the_inherited_theme() {
+        let theme = parse_custom_theme(
+            r##"
+            extends = "rozi"
+            [colors]
+            patina = "#87CABE"
+            [rozi]
+            header = "#E8A77A"
+            pane_focus = "$patina"
+            [rozi.pane_focus_gradient]
+            start = "$patina"
+            end = "#E8A77A"
+        "##,
+        )
+        .unwrap();
+
+        assert_eq!(theme.surface.backdrop, Color::Rgb(6, 7, 15));
+        assert_eq!(
+            crate::state::rozi_style(&theme).resolved_fg(),
+            Some(Color::Rgb(232, 167, 122))
+        );
+        let chrome = theme.extension::<RoziChrome>().unwrap();
+        assert_eq!(chrome.pane_focus, Some(Color::Rgb(135, 202, 190)));
+        assert_eq!(
+            chrome.pane_focus_gradient.unwrap().color_at(1.0),
+            Color::Rgb(232, 167, 122)
+        );
+    }
 
     #[test]
     fn theme_choices_lead_with_system_then_builtins() {

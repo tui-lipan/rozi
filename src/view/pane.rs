@@ -1435,8 +1435,24 @@ pub(crate) fn pane_element(
         // moves, since the caret already marks that cell.
         terminal_widget = terminal_widget.selection(copy_mode_selection(ctx, id));
     }
-    let terminal: Element = terminal_widget.into();
-    let terminal = terminal.key(pane.keys.terminal.clone());
+    let remote = ctx.state.current().remote_target.is_some();
+    let mut name = format!("Pane {id}: {}", pane.titlebar_title(remote));
+    for (enabled, status) in [
+        (pane.floating, "floating"),
+        (pane.pinned, "pinned"),
+        (pane.fullscreen, "zoomed"),
+        (pane.terminal.recording, "recording"),
+        (exited, "exited"),
+        (copy_cursor.is_some(), "copy mode"),
+    ] {
+        if enabled {
+            name.push_str(", ");
+            name.push_str(status);
+        }
+    }
+    let terminal = Element::from(terminal_widget)
+        .key(pane.keys.terminal.clone())
+        .semantic_name(name.clone());
     // Always wrapped, tinted or not, so an alert coming and going never changes the terminal's
     // place in the tree.
     let scope = match pane_content_alert_tint(ctx, pane, focused) {
@@ -1632,7 +1648,7 @@ pub(crate) fn pane_element(
         None => terminal,
     };
     let body: Element = body.child(content).into();
-    let body = body.key(pane.keys.body.clone());
+    let body = body.key(pane.keys.body.clone()).semantic_name(name);
     window_stack = window_stack.child(body);
 
     // A pending prefix chord temporarily takes the same ownership of mouse gestures as the held
@@ -1746,7 +1762,12 @@ pub(crate) fn pane_element(
     // `prune_closed_pane` drops the state once a closing pane's clip finishes.
     let element: Element = animated.into();
 
-    element.key(pane_window_key(id, pane.pty_generation))
+    let element = element.key(pane_window_key(id, pane.pty_generation));
+    if pane.closing {
+        element.semantic_hidden()
+    } else {
+        element
+    }
 }
 
 /// Opens the pane menu from a right click on the pane's border, never from inside it: a right

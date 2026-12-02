@@ -397,6 +397,16 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         .style(theme.primary.patch(Style::new().bg(theme.surface.backdrop)))
         .child(workspace_layer);
 
+    // A one-cell spacer supplies a live region without painting or taking pointer focus.
+    let mut copy_status = Element::from(Spacer::new().width(Length::Px(1)).height(Length::Px(1)))
+        .key("copy-mode-status")
+        .semantic_role(tui_lipan::automation::SemanticRole::Status)
+        .semantic_live(tui_lipan::automation::SemanticLive::Polite);
+    if let Some(message) = &ctx.state.copy_announcement {
+        copy_status = copy_status.semantic_name(message.as_str());
+    }
+    root = root.child(copy_status);
+
     // The scratchpad renders above the dimmed workspace: a transparent catcher swallows clicks
     // meant for the dimmed panes and dismisses the scratchpad when clicked; the dropdown slides
     // up from the bottom. Modal dialogs stack above the scratchpad, so it dims by the dialog
@@ -432,8 +442,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
                 scratch_canvas.child_at(canvas_rect_to_root(rect, top_offset).to_rect(), element);
         }
         // Always wrapped, so the dim's own `Animated` is there to run the fade when a dialog opens.
-        let scratch_layer = animation::LayerFade::new(dialog_dim, theme.surface.backdrop)
-            .apply(Animated::new(scratch_canvas));
+        let scratch_layer = animation::LayerFade::new(dialog_dim, theme.surface.backdrop).apply(
+            Animated::new(Element::from(scratch_canvas).semantic_name("Scratchpad")),
+        );
         root = root.child(scratch_layer);
     }
 

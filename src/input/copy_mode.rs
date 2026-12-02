@@ -30,6 +30,10 @@ pub(crate) fn enter(ctx: &mut Context<AppRoot>) -> Update {
         (cursor_row, cursor_col)
     };
     let offset = pane.terminal.scrollback_offset();
+    let history = pane.terminal.total_scrollback_rows();
+    let line = history.saturating_sub(offset) + cursor_row + 1;
+    let lines = history + usize::from(pane.terminal.rows);
+    ctx.state.copy_announcement = Some(format!("Copy mode, line {line} of {lines}"));
     clear_copy_feedback(ctx);
     ctx.state.copy_mode = Some(CopyModeState {
         target,
@@ -48,6 +52,7 @@ pub(crate) fn enter(ctx: &mut Context<AppRoot>) -> Update {
 /// Leave copy mode. When `copy` is set the current selection (if any) is sent to the system
 /// clipboard and flashed by the framework after the controlled selection is cleared.
 pub(crate) fn exit(ctx: &mut Context<AppRoot>, copy: bool) -> Update {
+    ctx.state.copy_announcement = Some("Exited copy mode".into());
     let Some(state) = ctx.state.copy_mode.take() else {
         ctx.state.mode = Mode::Normal;
         ctx.state.commands_dirty = true;
@@ -68,7 +73,12 @@ pub(crate) fn exit(ctx: &mut Context<AppRoot>, copy: bool) -> Update {
         });
         if let Some((text, projected)) = prepared {
             match ctx.clipboard().copy(&text) {
-                Ok(()) => copied_selection = projected,
+                Ok(()) => {
+                    let lines = text.lines().count();
+                    let unit = if lines == 1 { "line" } else { "lines" };
+                    ctx.state.copy_announcement = Some(format!("Copied {lines} {unit}"));
+                    copied_selection = projected;
+                }
                 Err(err) => {
                     crate::pane::pty_events::notify_error(ctx, "Copy failed", err.to_string());
                 }
@@ -213,15 +223,15 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Opti
         prompt_lines: &prompt_lines,
     };
 
-    let action = ctx
-        .state
-        .copy_mode
-        .as_mut()
-        .map(|copy| copy.navigation.handle_key(key, grid));
+    let copy = ctx.state.copy_mode.as_mut()?;
+    let selecting_before = copy.navigation.anchor().is_some();
+    let action = copy.navigation.handle_key(key, grid);
+    let selecting = copy.navigation.anchor().is_some();
+    announce_selection(&mut ctx.state, selecting_before, selecting);
     match action {
-        Some(CopyModeAction::RequestCopy) => Some(exit(ctx, true)),
-        Some(CopyModeAction::Cancel) => Some(exit(ctx, false)),
-        Some(CopyModeAction::Moved | CopyModeAction::SelectionChanged) => {
+        CopyModeAction::RequestCopy => Some(exit(ctx, true)),
+        CopyModeAction::Cancel => Some(exit(ctx, false)),
+        CopyModeAction::Moved | CopyModeAction::SelectionChanged => {
             crate::ops::focus::acknowledge_pane_input(&mut ctx.state, target);
             let offset = ctx
                 .state
@@ -234,7 +244,7 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Opti
             }
             Some(Update::full())
         }
-        Some(CopyModeAction::Ignored) | None => None,
+        CopyModeAction::Ignored => None,
     }
 }
 
@@ -259,15 +269,28 @@ pub(crate) fn handle_pointer(
     let Some(copy) = ctx.state.copy_mode.as_mut() else {
         return Update::none();
     };
+    let selecting_before = copy.navigation.anchor().is_some();
     if copy.navigation.handle_pointer(event, viewport) == CopyModeAction::Ignored {
         return Update::none();
     }
     let offset = copy.navigation.scrollback_offset();
+    let selecting = copy.navigation.anchor().is_some();
+    announce_selection(&mut ctx.state, selecting_before, selecting);
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
     if let Some(pane) = find_pane_mut(&mut ctx.state, id) {
         pane.terminal.set_scrollback(offset);
     }
     Update::full()
+}
+
+fn announce_selection(state: &mut crate::state::State, before: bool, selecting: bool) {
+    if before != selecting {
+        state.copy_announcement = Some(if selecting {
+            "Selection started".into()
+        } else {
+            "Selection cleared".into()
+        });
+    }
 }
 
 /// Keep the copy cursor on the same screen row when the wheel or a drag past an edge scrolls the
@@ -316,6 +339,11 @@ pub(crate) fn apply_copy_search_match(
     copy.navigation
         .goto(matched.line, matched.start_col, matched.offset);
     let target = copy.target;
+    let index = copy.search_current + 1;
+    let matches = copy.search_matches.len();
+    if matches > 0 {
+        ctx.state.copy_announcement = Some(format!("Match {index} of {matches}"));
+    }
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, target);
     if let Some(pane) = find_pane_mut(&mut ctx.state, target) {
         pane.terminal.set_scrollback(matched.offset);

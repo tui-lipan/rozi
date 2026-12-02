@@ -101,10 +101,13 @@ fn dialog_caption_row(theme: &Theme, caption: PromptCaption<'_>) -> Element {
         .height(Length::Auto)
         .padding((0, 1, 1, 1))
         .child(
-            Text::new(caption.text())
-                .overflow(Overflow::Wrap)
-                .width(Length::Flex(1))
-                .style(Style::new().fg(accent).italic()),
+            Element::from(
+                Text::new(caption.text())
+                    .overflow(Overflow::Wrap)
+                    .width(Length::Flex(1))
+                    .style(Style::new().fg(accent).italic()),
+            )
+            .semantic_live(caption.live()),
         )
         .into()
 }

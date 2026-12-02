@@ -426,6 +426,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .on_close(ctx.link().callback(|_| Msg::CloseSettings))
         .child(panel)
         .key("rozi-settings-modal")
+        .semantic_name("Settings")
 }
 
 fn settings_actions(

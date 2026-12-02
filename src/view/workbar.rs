@@ -111,7 +111,7 @@ pub(crate) fn workbar(ctx: &Context<AppRoot>, width: u16) -> Element {
 
     workbar_with_caps(
         ctx,
-        bar.into(),
+        Element::from(bar).semantic_live(tui_lipan::automation::SemanticLive::Off),
         left_cap_color,
         right_cap_color,
         pulse_right_cap,
@@ -121,12 +121,13 @@ pub(crate) fn workbar(ctx: &Context<AppRoot>, width: u16) -> Element {
 fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
     let state = &ctx.state;
     let theme = &state.theme;
-    let badge = |label, color| {
+    let badge = |label: &'static str, color| {
         TrailingChip::badge(
             label,
             crate::ops::theme::chrome_label_fg(theme, color),
             color,
         )
+        .announce(label.trim())
     };
     let mut chips = Vec::new();
     if ctx.command_chord_pending() {
@@ -139,6 +140,12 @@ fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
             bg: color,
             on_click: None,
             mode_pulse: state.mode.shows_shortcut_feedback(),
+            announcement: Some(match state.mode {
+                crate::state::Mode::Hint => "Visual hint mode",
+                crate::state::Mode::Copy => "Copy mode",
+                crate::state::Mode::Resize => "Resize mode",
+                crate::state::Mode::Normal => label.trim(),
+            }),
         });
     }
     for (shown, label, color) in [
@@ -160,11 +167,14 @@ fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
     if let Some(label) = ui_recording_label(state)
         .filter(|_| ui_recording_chip(state) == Some(UiRecordingChip::Workbar))
     {
-        chips.push(TrailingChip::badge(
-            label,
-            crate::ops::theme::chrome_label_fg(theme, theme.status.error),
-            theme.status.error,
-        ));
+        chips.push(
+            TrailingChip::badge(
+                label,
+                crate::ops::theme::chrome_label_fg(theme, theme.status.error),
+                theme.status.error,
+            )
+            .announce("Recording the UI"),
+        );
     }
     chips
 }
@@ -412,6 +422,7 @@ enum TrailingChip {
         bg: Color,
         on_click: Option<Action>,
         mode_pulse: bool,
+        announcement: Option<&'static str>,
     },
     Flex(Box<Element>),
 }
@@ -424,6 +435,7 @@ impl TrailingChip {
             bg,
             on_click: None,
             mode_pulse: false,
+            announcement: None,
         }
     }
 
@@ -434,7 +446,15 @@ impl TrailingChip {
             bg,
             on_click: Some(action),
             mode_pulse: false,
+            announcement: None,
         }
+    }
+
+    fn announce(mut self, name: &'static str) -> Self {
+        if let Self::Badge { announcement, .. } = &mut self {
+            *announcement = Some(name);
+        }
+        self
     }
 
     /// Background this chip paints where it meets a neighbor: its own color for a badge, the panel
@@ -499,6 +519,7 @@ fn trailing_cluster(
                 bg,
                 on_click,
                 mode_pulse,
+                announcement,
             } => {
                 let (cap_sides, same_color) = if powerline && prev_was_badge && prev_bg == bg {
                     (CapSides::Left, true)
@@ -511,6 +532,13 @@ fn trailing_cluster(
                     ctx, &label, text_fg, bg, prev_bg, cap_style, cap_sides, same_color, None,
                     on_click,
                 );
+                let badge = if let Some(name) = announcement {
+                    badge
+                        .semantic_name(name)
+                        .semantic_live(tui_lipan::automation::SemanticLive::Polite)
+                } else {
+                    badge
+                };
                 prev_bg = if powerline { bg } else { panel_bg };
                 prev_was_badge = true;
                 if mode_pulse {
@@ -704,7 +732,12 @@ fn workbar_badge(
         None => body(label, cap_behind, cap_sides, same_color),
     };
     let Some(action) = action else {
-        return chip;
+        return chip.semantic_live(tui_lipan::automation::SemanticLive::Off);
+    };
+    let name = match action {
+        Action::TogglePalette => "Commands",
+        Action::OpenSessionPicker => "Sessions",
+        _ => label.trim(),
     };
     // A cap glyph is drawn in the badge color over the color behind it, so the fill it shows is the
     // glyph's foreground. Same-color seams are a contrast glyph over the neighbor's fill and stay put.
@@ -715,13 +748,15 @@ fn workbar_badge(
     let left_seam = same_color && matches!(cap_sides, CapSides::Both | CapSides::Left);
     pointer_badge(
         ctx,
-        chip,
+        chip.semantic_hidden(),
         action,
         footprint,
         left_cap || left_seam,
         left_cap,
         right_cap,
     )
+    .semantic_role(tui_lipan::automation::SemanticRole::Button)
+    .semantic_name(name.to_owned())
 }
 
 /// One framework `Badge` sized to `label`'s footprint, its caps standing in for the label's pad.
@@ -1097,7 +1132,7 @@ fn workspace_tabs_element(ctx: &Context<AppRoot>) -> Element {
         .padding((0, 1))
         .width(Length::Auto)
         .height(Length::Px(1))
-        .child(workspace_tabs(ctx))
+        .child(Element::from(workspace_tabs(ctx)).semantic_name("Workspaces"))
         .into()
 }
 
@@ -1117,12 +1152,33 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
             );
             // The number is the slot's, not the workspace's, so the bar draws it from where the
             // tab is (`position_label` below) and a drag preview renumbers the tabs it moves.
+            let vacant = crate::ops::focus::workspace_is_vacant(workspace);
+            let recording = workspace_tab_shows_recording(state, idx);
             let mut tab = DraggableTab::new(workspace_tab_identity(
                 state.current().workspaces[idx].name.as_deref(),
                 count,
             ))
-            .vacant(crate::ops::focus::workspace_is_vacant(workspace));
-            if workspace_tab_shows_recording(state, idx) {
+            .vacant(vacant);
+            let status = [
+                vacant.then_some("empty"),
+                recording.then_some("recording"),
+                marker.map(|marker| match marker {
+                    WorkspaceMarker::Bell => "bell",
+                    WorkspaceMarker::Blocked => "needs attention",
+                    WorkspaceMarker::Error => "error",
+                    WorkspaceMarker::Finished => "finished",
+                    WorkspaceMarker::Working => "working",
+                    WorkspaceMarker::Idle => "idle",
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
+            if !status.is_empty() {
+                tab = tab.semantic_description(status);
+            }
+            if recording {
                 // The dot blinks by giving way to blanks of its own width: the tab keeps its size
                 // and the tabs beside it stay put.
                 let icon = state.config.recording_icon();

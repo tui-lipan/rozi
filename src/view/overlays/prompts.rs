@@ -56,6 +56,14 @@ impl<'a> PromptCaption<'a> {
         }
     }
 
+    pub(super) fn live(self) -> tui_lipan::automation::SemanticLive {
+        use tui_lipan::automation::SemanticLive;
+        match self {
+            Self::Armed(_) => SemanticLive::Assertive,
+            Self::Note(_) => SemanticLive::Polite,
+        }
+    }
+
     pub(super) fn arms_chrome(self) -> bool {
         matches!(self, Self::Armed(_))
     }
@@ -295,7 +303,11 @@ pub(super) fn prompt_overlay(
             HStack::new()
                 .height(Length::Auto)
                 .padding((1, 1, 0, 1))
-                .child(caption_content),
+                .child(
+                    caption_content
+                        .semantic_name(caption.text().to_owned())
+                        .semantic_live(caption.live()),
+                ),
         );
     }
     body = body.child(prompt_hints(ctx, submit_hints, &submit_on_click));

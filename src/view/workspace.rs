@@ -1185,6 +1185,11 @@ pub(crate) fn workspace_pages(
                 "rozi-workspace-canvas-{}-{index}-{}",
                 ctx.state.runtime_epoch, ctx.state.pane_canvas_epoch
             ));
+        let page = if index == ctx.state.current().active_workspace {
+            page.semantic_name(super::sidebar::workspace_heading(&ctx.state, index))
+        } else {
+            page.semantic_hidden()
+        };
         pages = pages.child_at(
             Rect {
                 x: left as i16,

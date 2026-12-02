@@ -335,6 +335,7 @@ pub(crate) fn reconnecting_overlay(ctx: &Context<AppRoot>) -> Element {
             .label_style(fg_only(&ctx.state.theme.primary))
             .into()
     };
+    let status = status.semantic_live(tui_lipan::automation::SemanticLive::Polite);
     modal
         .child(
             VStack::new()

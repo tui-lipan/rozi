@@ -580,6 +580,151 @@ pub(crate) fn schedule_alert_pulse_tick(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hosted_workspaces_copy_mode_and_dialogs_are_accessible() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            use crate::profiles::{PaneProfile, Profile, WorkspaceProfile};
+            use tui_lipan::automation::{SemanticLive, SemanticRole};
+            use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
+
+            let config = tui_lipan::App::new()
+                .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+                .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+            let mut root = AppRoot::default();
+            root.config.animations.enabled = false;
+            root.startup_profile = Some(super::startup::StartupProfile {
+                profile: Profile {
+                    workspaces: vec![
+                        WorkspaceProfile {
+                            index: 0,
+                            name: Some("Build".into()),
+                            focused_pane: Some(1),
+                            panes: vec![
+                                PaneProfile {
+                                    id: 1,
+                                    title: Some("Shell".into()),
+                                    ..Default::default()
+                                },
+                                PaneProfile {
+                                    id: 2,
+                                    title: Some("Editor".into()),
+                                    ..Default::default()
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                        WorkspaceProfile {
+                            index: 1,
+                            name: Some("Logs".into()),
+                            focused_pane: Some(3),
+                            panes: vec![PaneProfile {
+                                id: 3,
+                                title: Some("Logs".into()),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                name: "test".into(),
+                path: std::path::PathBuf::new(),
+                records_origin: false,
+            });
+            let profile = HostProfile::new(
+                120,
+                35,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            let mut hosted = HostedApp::new(config, root, (), profile, ()).expect("mount rozi");
+
+            let send = |app: &mut HostedApp<AppRoot>, code: KeyCode, mods| {
+                app.dispatch(HostEvent::Key(KeyEvent::new(code, mods)));
+                app.advance().expect("handle key");
+                if let Some(frame) = app.frame().expect("draw hosted frame") {
+                    let generation = frame.generation;
+                    app.presented(generation, PresentOutcome::Presented);
+                }
+            };
+            let prefix =
+                |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('a'), KeyMods::CTRL);
+            let command = |app: &mut HostedApp<AppRoot>, ch| {
+                prefix(app);
+                send(app, KeyCode::Char(ch), KeyMods::NONE);
+            };
+
+            let tree = hosted.semantics();
+            assert_eq!(
+                tree.nodes()
+                    .filter(|node| node.role == SemanticRole::Terminal)
+                    .count(),
+                2
+            );
+            assert!(tree.nodes().any(|node| node.role == SemanticRole::TabList
+                && node.name.as_deref() == Some("Workspaces")));
+
+            prefix(&mut hosted);
+            assert!(
+                hosted
+                    .semantics()
+                    .nodes()
+                    .any(|node| node.name.as_deref() == Some("PREFIX")
+                        && node.live == SemanticLive::Polite)
+            );
+
+            send(&mut hosted, KeyCode::Char('['), KeyMods::NONE);
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.live == SemanticLive::Polite
+                    && node
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.starts_with("Copy mode, line "))
+            }));
+            send(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.role == SemanticRole::Terminal
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.caret.is_some() && text.selection_anchor.is_some())
+            }));
+            send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+
+            command(&mut hosted, '/');
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.role == SemanticRole::Dialog
+                    && node
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.starts_with("Search scrollback"))
+            }));
+            send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+
+            command(&mut hosted, 'p');
+            assert!(
+                hosted
+                    .semantics()
+                    .nodes()
+                    .any(|node| node.role == SemanticRole::Dialog
+                        && node.name.as_deref() == Some("Commands"))
+            );
+            send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+            command(&mut hosted, '2');
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.role == SemanticRole::Tab
+                    && node.selected == Some(true)
+                    && node
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.starts_with("2:"))
+            }));
+        });
+    }
+
     use super::*;
     use std::path::PathBuf;
     use tui_lipan::CapStyle;

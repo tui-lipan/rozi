@@ -89,6 +89,13 @@ fn a_password_prompt_names_the_account_and_masks_what_is_typed() {
             "the secret must never reach the screen:\n{frame}"
         );
         assert!(frame.contains("•••••••"), "masked instead:\n{frame}");
+        let snapshot = backend.capture_ui_snapshot();
+        let password = snapshot
+            .widgets
+            .iter()
+            .find(|widget| widget.placeholder.as_deref() == Some("Password or passphrase"))
+            .expect("password widget");
+        assert!(password.value_masked && password.value.is_none());
     });
 }
 

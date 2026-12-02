@@ -225,7 +225,7 @@ custom `[[hints]]` patterns. See [Hint mode](terminal.md#hint-mode) for what eac
 - Type the label with an uppercase final character to open an eligible URL or custom target.
 - `Esc` or `q` exits.
 
-Other keys are not sent to the pane while hint mode is active.
+Other keys are not sent to the pane while hint mode is active. Hint mode relies on labels drawn over the terminal. Use the pane or link context menu for actions without those labels.
 
 ## Sidebar keys
 

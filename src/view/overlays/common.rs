@@ -36,11 +36,14 @@ pub(super) fn hint_pill(theme: &Theme, label: &str, key: &str) -> Element {
 /// key sends, so a click and a keypress can never disagree. Looks the same at rest; the hover lift
 /// is the only sign it answers to the pointer.
 pub(super) fn hint_button(ctx: &Context<AppRoot>, label: &str, key: &str, msg: Msg) -> Element {
-    MouseRegion::new()
-        .on_click(ctx.link().callback(move |_| msg.clone()))
-        .hover_effect(VisualEffect::transform_bg(crate::view::hover_lift()))
-        .child(hint_pill(&ctx.state.theme, label, key))
-        .into()
+    Element::from(
+        MouseRegion::new()
+            .on_click(ctx.link().callback(move |_| msg.clone()))
+            .hover_effect(VisualEffect::transform_bg(crate::view::hover_lift()))
+            .child(hint_pill(&ctx.state.theme, label, key).semantic_hidden()),
+    )
+    .semantic_role(tui_lipan::automation::SemanticRole::Button)
+    .semantic_name(format!("{label} ({key})"))
 }
 
 /// The base footer row shared by every overlay hint bar: content-height with a leading gap above

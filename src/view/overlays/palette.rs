@@ -724,6 +724,7 @@ pub(super) fn wrap_palette(
     width: Length,
     depth: u16,
 ) -> Element {
+    let name = title.to_string();
     let modal = match header_right {
         None => action_palette_modal_with_width(ctx, &title, 0)
             .width(width)
@@ -756,6 +757,7 @@ pub(super) fn wrap_palette(
     nest_modal(ctx, modal, depth)
         .on_close(ctx.link().callback(move |_| close.clone()))
         .key(key)
+        .semantic_name(name)
 }
 
 /// Stack a picker `depth` layers above the picker it was opened from, like a Settings choice:

@@ -153,6 +153,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             ctx.state.usage_count_notice_due = true;
             Update::none()
         }
+        Msg::DesktopActivate(token) => {
+            let _ = ctx.host().activate(token, Callback::new(|_| {}));
+            Update::none()
+        }
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
         Msg::ClosePalette => overlays::close_palette(ctx),

@@ -4,6 +4,14 @@
 use super::output::print_or_stop;
 
 pub(crate) fn run() {
+    report(None);
+}
+
+pub(crate) fn run_desktop() {
+    report(Some("native window"));
+}
+
+fn report(desktop: Option<&str>) {
     let loaded = crate::config::load_config();
     let mut fields = vec![("rozi".to_string(), env!("CARGO_PKG_VERSION").to_string())];
     for line in super::help::version_text().lines().skip(1) {
@@ -22,16 +30,20 @@ pub(crate) fn run() {
         ),
         (
             "terminal".into(),
-            if std::env::var_os(crate::pane::TERMINAL_MARKER_ENV).is_some_and(|value| value == "1")
-            {
-                "rozi (inside a pane)"
-            } else {
-                terminal_name(
-                    std::env::var("TERM_PROGRAM").ok().as_deref(),
-                    std::env::var("TERM").ok().as_deref(),
-                )
-            }
-            .into(),
+            desktop
+                .unwrap_or_else(|| {
+                    if std::env::var_os(crate::pane::TERMINAL_MARKER_ENV)
+                        .is_some_and(|value| value == "1")
+                    {
+                        "rozi (inside a pane)"
+                    } else {
+                        terminal_name(
+                            std::env::var("TERM_PROGRAM").ok().as_deref(),
+                            std::env::var("TERM").ok().as_deref(),
+                        )
+                    }
+                })
+                .into(),
         ),
         (
             "config".into(),

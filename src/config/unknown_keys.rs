@@ -11,6 +11,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "frame_rate",
     "nerd_icons",
     "window_title",
+    "desktop",
     "input",
     "cursor",
     "animations",
@@ -271,6 +272,7 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
         &["profile", "directory", "delete_branch", "sidebar_open"],
         unknown,
     );
+    collect_named_table(table, "", "desktop", &["second_instance"], unknown);
     collect_named_table(table, "", "session", SESSION_KEYS, unknown);
     collect_remote(table, unknown);
     collect_named_table(

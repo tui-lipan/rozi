@@ -224,6 +224,16 @@ pub(crate) fn mark_session_detached(ctx: &mut Context<AppRoot>, session: Option<
 /// quitting) and means the bytes are out of the door before the pty can disappear (issue #2).
 pub(crate) fn detach_on_hangup(ctx: &mut Context<AppRoot>) -> Update {
     release_terminal_for_exit(ctx);
+    detach_client(ctx, true)
+}
+
+/// Release a window's attachments without stopping their session servers.
+pub(crate) fn detach_window(ctx: &mut Context<AppRoot>) -> Update {
+    crate::ops::popup::kill_if_open(ctx);
+    detach_client(ctx, false)
+}
+
+fn detach_client(ctx: &mut Context<AppRoot>, hangup: bool) -> Update {
     crate::ops::sidebar_memory::save_for_exit(&ctx.state);
     crate::ops::session::flush_layout_commit(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("detached"));
@@ -231,7 +241,16 @@ pub(crate) fn detach_on_hangup(ctx: &mut Context<AppRoot>) -> Update {
     if let Some(client) = ctx.state.current().session_client.clone() {
         client.detach_and_wait();
     }
-    crate::ops::session::release_background_for_exit(ctx, false);
+    if hangup {
+        crate::ops::session::release_background_for_exit(ctx, false);
+    } else {
+        for attachment in std::mem::take(&mut ctx.state.background).into_values() {
+            if let Some(client) = attachment.session_client {
+                client.detach_and_wait();
+            }
+        }
+        crate::scratchpad::shutdown_for_client_exit(&mut ctx.state);
+    }
     crate::ops::services::terminate_all(&mut ctx.state);
     crate::ops::ports::close_all(&mut ctx.state);
     crate::ops::self_update::stop_for_exit(&mut ctx.state);

@@ -1463,6 +1463,14 @@ pub struct EnvironmentConfig {
 /// Default `window_title`: rozi, the session when it has a name, and the focused pane.
 pub const DEFAULT_WINDOW_TITLE: &str = "rozi · {session} · {pane}";
 
+/// What an unqualified second launch of rozi-desktop does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopSecondInstance {
+    #[default]
+    Focus,
+    NewWindow,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Interactive-shell override (argument-preserving; first element is the program). `None`
@@ -1496,6 +1504,7 @@ pub struct Config {
     /// Format of the host terminal's window title, kept in sync with the session and focused pane
     /// (see `update::host_title`). Empty leaves the host title alone.
     pub window_title: String,
+    pub desktop_second_instance: DesktopSecondInstance,
     pub cursor: super::CursorConfig,
     pub input: InputConfig,
     pub animations: WindowAnimationConfig,
@@ -2760,6 +2769,7 @@ impl Default for Config {
             frame_rate: DEFAULT_FRAME_RATE,
             nerd_icons: true,
             window_title: DEFAULT_WINDOW_TITLE.to_string(),
+            desktop_second_instance: DesktopSecondInstance::default(),
             cursor: super::CursorConfig::default(),
             input: InputConfig::default(),
             animations: WindowAnimationConfig::default(),

@@ -314,6 +314,12 @@ focused.
 An error alert clears once you use the pane, even while the failure lasts; the sidebar keeps showing
 the failed row.
 
+## `[desktop]`
+
+| Key | Values | Default | Description |
+| --- | --- | --- | --- |
+| `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
+
 ## `[animations]`
 
 | Key | Type | Default | Constraints and behavior |

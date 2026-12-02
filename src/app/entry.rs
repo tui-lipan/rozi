@@ -151,7 +151,7 @@ pub(crate) fn clipboard_copy_feedback_duration(config: &Config) -> Duration {
 ///
 /// Every entry point that loads config goes through here, so a server, a remote `sessions list`,
 /// and the UI all honour the same flag rather than the UI alone.
-fn apply_config_path(path: Option<String>) {
+pub(super) fn apply_config_path(path: Option<String>) {
     if let Some(path) = path {
         unsafe {
             std::env::set_var("ROZI_CONFIG", path);
@@ -159,15 +159,7 @@ fn apply_config_path(path: Option<String>) {
     }
 }
 
-pub fn run() -> Result<()> {
-    // Ahead of argument parsing: `ssh` re-executes this binary as its askpass helper with a prompt
-    // where rozi expects a subcommand. The environment it was handed says so unambiguously, and
-    // only `session::remote::askpass::configure` ever sets it.
-    if let Some(helper) = crate::session::remote::askpass::helper_invocation() {
-        helper.run();
-    }
-
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+pub(super) fn apply_runtime_arg(args: &mut Vec<String>) -> std::io::Result<()> {
     if args.first().is_some_and(|arg| arg == "--runtime-dir") {
         let path = args
             .get(1)
@@ -181,6 +173,19 @@ pub fn run() -> Result<()> {
         crate::platform::paths::select_runtime_dir(std::path::Path::new(path))?;
         args.drain(..2);
     }
+    Ok(())
+}
+
+pub fn run() -> Result<()> {
+    // Ahead of argument parsing: `ssh` re-executes this binary as its askpass helper with a prompt
+    // where rozi expects a subcommand. The environment it was handed says so unambiguously, and
+    // only `session::remote::askpass::configure` ever sets it.
+    if let Some(helper) = crate::session::remote::askpass::helper_invocation() {
+        helper.run();
+    }
+
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    apply_runtime_arg(&mut args)?;
     let parsed = match cli::parse_cli_args(args.clone()) {
         Ok(parsed) => parsed,
         Err(message) => {
@@ -526,52 +531,10 @@ pub fn run() -> Result<()> {
         plan.session = super::relaunch::resume_session(&id, &mut plan.messages);
     }
 
-    let (control_listener, control_guard) = match control::bind_control_socket() {
-        Ok((listener, guard)) => (Some(listener), Some(guard)),
-        Err(err) => {
-            plan.messages
-                .push(format!("Control socket unavailable: {err}"));
-            (None, None)
-        }
-    };
-
-    let app = App::new()
+    let app = client_app(&plan.config)
         .terminal_host_services(TerminalHostServices)
-        .pane_policy(tui_lipan::host::PanePolicy {
-            notifications: true,
-            bell: true,
-            ..Default::default()
-        })
         .live_host_terminal_colors(true)
-        .toast_placement(ToastPlacement::BottomEnd)
-        .toast_margin((1, 2, 1, 1))
-        .clipboard_config(clipboard_config(&plan.config))
-        // Read once at startup: the runner turns this into its poll interval, so a live config
-        // reload cannot move it. Detaching and reattaching picks up a new value.
-        .frame_rate(plan.config.frame_rate)
-        .mouse(true)
-        .scroll_wheel_multiplier(plan.config.input.scroll_multiplier)
-        // Every border, icon, and badge is non-ASCII. A terminal that draws UTF-8 as separate bytes,
-        // such as a BSD console, turns the whole UI into noise in which nothing can be found -
-        // including the way out. Refused before the terminal is touched, see below.
-        .require_utf8(true)
-        // Leader chords (`ctrl-a c`) and WM-modifier chords (`alt-c`) are executable command
-        // shortcuts (see `commands/`), not a framework keymap file - resolve them ahead of
-        // focused widgets/terminal passthrough so they win regardless of what has focus.
-        .key_dispatch_policy(KeyDispatchPolicy::AppCommandsFirst)
-        .terminal_key_policy(TerminalKeyPolicy::AppCommandsThenTerminal)
-        // Pressing the prefix is an explicit entry into rozi's command state, so the next key
-        // belongs to rozi whatever it turns out to be: it runs a binding, cancels with Esc, is
-        // forwarded by the explicit `<prefix> <prefix>` command, or - being unbound - does nothing.
-        // The default policy instead replays an unbound key into the pane, which makes a mistyped
-        // chord type a stray character into the shell.
-        .chord_mismatch_policy(ChordMismatchPolicy::CancelOnly)
-        // How long the prefix is held before the which-key strip appears. Only that strip reads the
-        // delayed signal; the PREFIX badge, the withheld caret, and prefix mouse gestures all stay
-        // on the instant `command_chord_pending`.
-        .command_chord_reveal_delay(plan.config.input.which_key.reveal_delay())
-        // Ctrl-q is unbound: rozi's own `quit`/`detach` commands own client lifecycle exits.
-        .global_quit(None);
+        .require_utf8(true);
 
     // Probe / prompt / install before the TUI takes stdin (install = "prompt").
     if let Some(target) = plan.remote() {
@@ -589,18 +552,7 @@ pub fn run() -> Result<()> {
 
     let handover = crate::state::HandoverSlot::default();
     let outcome = app
-        .mount(
-            AppRoot::new(
-                plan.config,
-                plan.profile,
-                plan.messages,
-                control_listener,
-                control_guard,
-                plan.session,
-            )
-            .with_startup_cwd(plan.cwd)
-            .with_handover(handover.clone()),
-        )
+        .mount(client_root(plan).with_handover(handover.clone()))
         .exit_view(crate::view::exit::exit_view)
         .run();
     // The terminal is ours to write to again.
@@ -622,6 +574,61 @@ pub fn run() -> Result<()> {
         std::process::exit(1);
     }
     outcome
+}
+
+pub(super) fn client_app(config: &Config) -> App {
+    App::new()
+        .pane_policy(tui_lipan::host::PanePolicy {
+            notifications: true,
+            bell: true,
+            ..Default::default()
+        })
+        .toast_placement(ToastPlacement::BottomEnd)
+        .toast_margin((1, 2, 1, 1))
+        .clipboard_config(clipboard_config(config))
+        // Read once at startup: the runner turns this into its poll interval, so a live config
+        // reload cannot move it. Detaching and reattaching picks up a new value.
+        .frame_rate(config.frame_rate)
+        .mouse(true)
+        .scroll_wheel_multiplier(config.input.scroll_multiplier)
+        // Leader chords (`ctrl-a c`) and WM-modifier chords (`alt-c`) are executable command
+        // shortcuts (see `commands/`), not a framework keymap file - resolve them ahead of
+        // focused widgets/terminal passthrough so they win regardless of what has focus.
+        .key_dispatch_policy(KeyDispatchPolicy::AppCommandsFirst)
+        .terminal_key_policy(TerminalKeyPolicy::AppCommandsThenTerminal)
+        // Pressing the prefix is an explicit entry into rozi's command state, so the next key
+        // belongs to rozi whatever it turns out to be: it runs a binding, cancels with Esc, is
+        // forwarded by the explicit `<prefix> <prefix>` command, or - being unbound - does nothing.
+        // The default policy instead replays an unbound key into the pane, which makes a mistyped
+        // chord type a stray character into the shell.
+        .chord_mismatch_policy(ChordMismatchPolicy::CancelOnly)
+        // How long the prefix is held before the which-key strip appears. Only that strip reads the
+        // delayed signal; the PREFIX badge, the withheld caret, and prefix mouse gestures all stay
+        // on the instant `command_chord_pending`.
+        .command_chord_reveal_delay(config.input.which_key.reveal_delay())
+        // Ctrl-q is unbound: rozi's own `quit`/`detach` commands own client lifecycle exits.
+        .global_quit(None)
+}
+
+pub(super) fn client_root(mut plan: StartupPlan) -> AppRoot {
+    let (control_listener, control_guard) = match control::bind_control_socket() {
+        Ok((listener, guard)) => (Some(listener), Some(guard)),
+        Err(err) => {
+            plan.messages
+                .push(format!("Control socket unavailable: {err}"));
+            (None, None)
+        }
+    };
+
+    AppRoot::new(
+        plan.config,
+        plan.profile,
+        plan.messages,
+        control_listener,
+        control_guard,
+        plan.session,
+    )
+    .with_startup_cwd(plan.cwd)
 }
 
 /// What a terminal without UTF-8 is told instead of getting a UI it cannot draw.

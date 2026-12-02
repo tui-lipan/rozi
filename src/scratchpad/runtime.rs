@@ -39,7 +39,7 @@ impl ScratchRuntime {
         let name = format!("{CLIENT_SCRATCH_SESSION_PREFIX}{pid}-{nonce}");
         let endpoint = EndpointRegistry::session_endpoint(&crate::control::runtime_dir()?, &name);
         endpoint.remove_stale();
-        let exe = std::env::current_exe()?;
+        let exe = crate::platform::paths::rozi_executable()?;
         if !exe.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,

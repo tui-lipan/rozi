@@ -92,6 +92,7 @@ pub enum Msg {
     /// Windows console close/logoff/shutdown). Delivered from
     /// [`crate::platform::server_lifecycle::on_hangup`]'s worker thread so the clean detach path
     /// runs instead of the process dying where it stands.
+    DesktopActivate(Option<tui_lipan::host::ActivationToken>),
     Hangup,
     RunAction(Action),
     /// One handoff or completion paint for a node-owned visual fade, never a frame ticker.

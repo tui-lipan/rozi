@@ -11,11 +11,13 @@ use crate::session::bootstrap::SessionStart;
 use crate::state::{State, ThemePreset};
 use crate::{commands, config, control, events, ops, state, update, view};
 
+mod desktop;
 mod entry;
 pub(crate) mod exit_report;
 mod relaunch;
 mod startup;
 
+pub use desktop::run_desktop;
 pub use entry::run;
 pub(crate) use entry::{clipboard_config, clipboard_copy_feedback_duration, sync_cursor_trail};
 use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
@@ -27,6 +29,7 @@ pub struct AppRoot {
     startup_cwd: Option<StartupCwd>,
     startup_messages: Vec<String>,
     control_listener: Option<crate::platform::ipc::IpcListener>,
+    desktop_listener: Option<crate::platform::desktop_instance::InstanceListener>,
     control_guard: Option<control::ControlSocketGuard>,
     /// The attach the launch asked for, or the startup picker (`--pick`, the default
     /// `[session] startup = "picker"`, or a `last` whose session is gone). Opening the picker
@@ -82,6 +85,7 @@ impl Default for AppRoot {
             startup_cwd: None,
             startup_messages: Vec::new(),
             control_listener: None,
+            desktop_listener: None,
             control_guard: None,
             startup_session: StartupSession::Attach {
                 request: state::AttachRequest::new(
@@ -132,6 +136,7 @@ impl AppRoot {
             startup_cwd: None,
             startup_messages,
             control_listener,
+            desktop_listener: None,
             control_guard,
             startup_session,
             sidebar_memory,
@@ -379,6 +384,7 @@ impl Component for AppRoot {
             count_usage: ctx.state.usage_count_enabled(),
             watch_hangup: self.watch_hangup,
             control_listener: self.control_listener.take(),
+            desktop_listener: self.desktop_listener.take(),
             event_hub: self.event_hub.clone(),
             start,
             remote_config: self.config.remote.clone(),
@@ -433,6 +439,10 @@ impl Component for AppRoot {
     fn on_viewport_changed(&mut self, _viewport: Rect, ctx: &mut Context<Self>) -> Update {
         crate::view::animation::sync_workspace_slide(ctx);
         Update::none()
+    }
+
+    fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
+        ops::exit::detach_window(ctx)
     }
 
     fn on_window_focus_changed(&mut self, focused: bool, ctx: &mut Context<Self>) -> Update {

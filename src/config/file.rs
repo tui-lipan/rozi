@@ -103,6 +103,7 @@ struct FileConfig {
     frame_rate: Option<u16>,
     nerd_icons: Option<bool>,
     window_title: Option<String>,
+    desktop: DesktopFileConfig,
     cursor: CursorFileConfig,
     input: InputFileConfig,
     animations: AnimationFileConfig,
@@ -136,6 +137,12 @@ struct FileConfig {
     capture: CaptureFileConfig,
     recording: RecordingFileConfig,
     keys: HashMap<String, KeyBindingSpec>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct DesktopFileConfig {
+    second_instance: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -933,6 +940,15 @@ fn load_config_from_text_with_extensions(
         return LoadedConfig::rejected(config, warnings);
     };
 
+    if let Some(second_instance) = parsed.desktop.second_instance.as_deref() {
+        match second_instance {
+            "focus" => config.desktop_second_instance = DesktopSecondInstance::Focus,
+            "new-window" => config.desktop_second_instance = DesktopSecondInstance::NewWindow,
+            _ => warnings.push(format!(
+                "Ignored desktop.second_instance {second_instance:?} (expected focus or new-window)"
+            )),
+        }
+    }
     if let Some(shell) = non_empty_argv(parsed.shell) {
         config.shell = Some(shell);
     }

@@ -834,6 +834,39 @@ mod unix_shared_dir {
     }
 }
 
+static DESKTOP_COMPANION: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(crate) fn use_desktop_companion(path: PathBuf) {
+    let _ = DESKTOP_COMPANION.set(path);
+}
+
+/// Executable for terminal CLI operations and detached servers.
+pub(crate) fn rozi_executable() -> io::Result<PathBuf> {
+    match DESKTOP_COMPANION.get() {
+        Some(path) => Ok(path.clone()),
+        None => std::env::current_exe(),
+    }
+}
+
+/// Find the terminal binary installed alongside the desktop client or available on PATH.
+pub(crate) fn find_desktop_companion() -> io::Result<PathBuf> {
+    let name = format!("rozi{}", std::env::consts::EXE_SUFFIX);
+    let sibling = std::env::current_exe()?.with_file_name(&name);
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    std::iter::once(sibling)
+        .chain(std::env::split_paths(&paths).map(|dir| dir.join(&name)))
+        .find(|path| super::command::program_exists(&path.to_string_lossy()))
+        .map_or_else(
+            || {
+                Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "install the matching rozi binary alongside rozi-desktop or on PATH",
+                ))
+            },
+            std::fs::canonicalize,
+        )
+}
+
 /// This binary's own path, injected into spawned processes as `ROZI_BIN`.
 ///
 /// Everything on the extension surface - a picker, a publisher, a hook, a service - reaches back
@@ -847,7 +880,7 @@ mod unix_shared_dir {
 ///
 /// `None` when the platform cannot answer, which is not an error: callers fall back to `PATH`.
 pub fn current_binary() -> Option<PathBuf> {
-    std::env::current_exe()
+    rozi_executable()
         .ok()
         .map(|path| runnable_binary(path, std::process::id()))
 }

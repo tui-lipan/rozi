@@ -311,7 +311,7 @@ fn attach_local(
                     if endpoint.path().exists() {
                         let _ = std::fs::remove_file(endpoint.path());
                     }
-                    let exe = match std::env::current_exe() {
+                    let exe = match crate::platform::paths::rozi_executable() {
                         Ok(exe) => exe,
                         Err(exe_err) => {
                             link.send(Msg::SessionAttachFailed {

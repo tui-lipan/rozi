@@ -2027,21 +2027,39 @@ impl SessionServer {
             slot.last_answer_id = Some(response.response_id);
             slot.answers.push((seq, response.clone()));
         }
-        // Each open request (at most MAX_RIDERS + 1) maps to one answer index under the current
-        // count, so there is always an unreferenced payload to drop whenever `answers` grows past
-        // `MAX_RIDERS + 1`.
+        // Retain at most `MAX_RIDERS + 1` payloads. Never drop a response currently attributed to
+        // an open request; otherwise drop entries strictly older than the earliest open request
+        // first, and then entries furthest past the nearest open request below them so trailing
+        // digest acknowledgements are evicted before plausible shifted answers for open requests.
         let max_keep = MAX_RIDERS + 1;
         let count = 1 + slot.riders.len();
         while slot.answers.len() > max_keep {
+            let wanted: Vec<usize> = open_indices
+                .iter()
+                .map(|&index| (slot.answers_seen + index).saturating_sub(count))
+                .collect();
+            let min_wanted = wanted.iter().copied().min().unwrap_or(0);
             let drop_pos = slot
                 .answers
                 .iter()
-                .position(|(seq, _)| {
-                    !open_indices
-                        .iter()
-                        .any(|&index| (slot.answers_seen + index).saturating_sub(count) == *seq)
+                .enumerate()
+                .max_by_key(|&(_, &(seq, _))| {
+                    if wanted.contains(&seq) {
+                        (0u8, 0usize, 0usize)
+                    } else if seq < min_wanted {
+                        (2, usize::MAX - seq, 0)
+                    } else {
+                        let gap = wanted
+                            .iter()
+                            .copied()
+                            .filter(|&w| w < seq)
+                            .map(|w| seq - w)
+                            .min()
+                            .unwrap_or(seq);
+                        (1, gap, seq)
+                    }
                 })
-                .unwrap_or(0);
+                .map_or(0, |(pos, _)| pos);
             slot.answers.remove(drop_pos);
         }
     }
@@ -2249,22 +2267,30 @@ impl SessionServer {
             if !self.settles_in_run(&id) {
                 continue;
             }
-            let mut response = if published {
+            let (req_state, req_reason, mut response) = if published {
                 let wanted = (slot.answers_seen + index).saturating_sub(count);
-                slot.answers
-                    .iter()
-                    .find(|(seq, _)| *seq == wanted)
-                    .or_else(|| slot.answers.last())
-                    .map(|(_, response)| response.clone())
+                match slot.answers.iter().find(|(seq, _)| *seq == wanted) {
+                    Some((_, response)) => {
+                        (AgentRequestState::Answered, None, Some(response.clone()))
+                    }
+                    None => (
+                        AgentRequestState::Failed,
+                        Some(
+                            "the agent's answer was evicted after too many follow-up turns in one run"
+                                .into(),
+                        ),
+                        None,
+                    ),
+                }
             } else {
-                response.clone()
+                (state, reason.clone(), response.clone())
             };
             if let Some(response) = response.as_mut() {
                 response.response_id = self.agent_responses.next_id();
             }
             let info = self.agent_requests.info_mut(&id).expect("checked above");
             info.response = response;
-            settle(info, state, reason.clone());
+            settle(info, req_state, req_reason);
         }
     }
 

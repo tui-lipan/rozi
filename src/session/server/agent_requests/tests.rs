@@ -936,6 +936,109 @@ fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
 }
 
 #[test]
+fn already_working_agent_with_mid_turn_digests_attributes_the_primary_request_answer() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    // Agent is already working on a user-initiated task before Request A arrives via --now.
+    rig.set_state(3, DetectedAgentState::Working);
+    let from = rig.agent(2);
+    let request = info(rig.server.ask_agent(
+        Some(from),
+        AgentTarget::Pane(3),
+        "Primary request A".into(),
+        AskOptions {
+            now: true,
+            ..AskOptions::default()
+        },
+    ));
+    assert_eq!(request.state, AgentRequestState::Active);
+
+    // Six separate mid-turn no-reply digests arrive while the run is in flight.
+    for round in 0..6 {
+        let note = rig.message(2, 3, &format!("Digest {round}"));
+        assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
+    }
+
+    // The agent publishes its pre-existing user-task answer, Request A's answer, and five
+    // digest acknowledgements before the sixth acknowledgement arrives.
+    let agent = rig.agent(3);
+    for text in [
+        "User task answer",
+        "Answer to A",
+        "Ack 0",
+        "Ack 1",
+        "Ack 2",
+        "Ack 3",
+        "Ack 4",
+    ] {
+        rig.publish(3, text);
+        rig.server.pump_agent_requests();
+        assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+        assert!(rig.server.agent_requests.slots[&agent].answers.len() <= MAX_RIDERS + 1);
+    }
+    rig.publish(3, "Ack 5");
+    rig.server.pump_agent_requests();
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    let answered = rig.request(&request.id);
+    assert_eq!(answered.state, AgentRequestState::Answered);
+    assert_eq!(
+        answered.response.unwrap().content.text,
+        "Answer to A",
+        "shifting attribution after an outstanding pre-request turn must still deliver A's answer"
+    );
+}
+
+#[test]
+fn evicted_attribution_fails_instead_of_assigning_an_unrelated_response() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    rig.set_state(3, DetectedAgentState::Working);
+    let from = rig.agent(2);
+    let request = info(rig.server.ask_agent(
+        Some(from),
+        AgentTarget::Pane(3),
+        "Primary request A".into(),
+        AskOptions {
+            now: true,
+            ..AskOptions::default()
+        },
+    ));
+    assert_eq!(request.state, AgentRequestState::Active);
+
+    // Six separate mid-turn digests arrive.
+    for round in 0..6 {
+        let note = rig.message(2, 3, &format!("Digest {round}"));
+        assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
+    }
+
+    // Six pre-existing turns finish before A's answer, followed by the six digest acks: A's
+    // answer sits at seq 6, outside the 5-payload window once provisional attribution shifts.
+    // Rather than silently attributing an unrelated ack, finish_request_turn must fail A.
+    for pre in 0..6 {
+        rig.publish(3, &format!("Pre-existing turn {pre}"));
+        rig.server.pump_agent_requests();
+    }
+    rig.publish(3, "Answer to A");
+    rig.server.pump_agent_requests();
+    for ack in 0..6 {
+        rig.publish(3, &format!("Ack {ack}"));
+        rig.server.pump_agent_requests();
+    }
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    let settled = rig.request(&request.id);
+    assert_eq!(
+        settled.state,
+        AgentRequestState::Failed,
+        "missing evicted answer must fail explicitly rather than return an unrelated ack"
+    );
+    assert!(settled.response.is_none());
+}
+
+#[test]
 fn immediate_no_reply_messages_respect_the_protected_storage_budget() {
     let mut rig = Rig::new(&[2, 3]);
     rig.set_state(3, DetectedAgentState::Working);

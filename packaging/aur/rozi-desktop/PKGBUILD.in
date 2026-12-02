@@ -1,0 +1,31 @@
+# Maintainer: Adam Mikołajczyk <adam@tui-lipan.dev>
+
+pkgname=rozi-desktop
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Native window for the Rozi terminal multiplexer'
+arch=('x86_64' 'aarch64')
+url='https://github.com/tui-lipan/rozi'
+license=('MPL-2.0')
+depends=("rozi=$pkgver" 'glibc' 'gcc-libs' 'libglvnd' 'libxkbcommon' 'libxkbcommon-x11'
+         'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libxcb' 'wayland')
+optdepends=('vulkan-icd-loader: Vulkan rendering with an installed driver'
+            'mesa: OpenGL fallback and software rendering')
+options=('!strip' '!debug')
+_url_base="$url/releases/download/v$pkgver"
+source_x86_64=("$_url_base/$pkgname-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$_url_base/$pkgname-$pkgver-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('@SHA256_X86_64@')
+sha256sums_aarch64=('@SHA256_AARCH64@')
+
+package() {
+    local _root="$srcdir/$pkgname-$pkgver-$CARCH-unknown-linux-gnu"
+    local _id=dev.tui_lipan.rozi
+    install -Dm755 "$_root/$pkgname" "$pkgdir/usr/bin/$pkgname"
+    install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$_root/THIRD_PARTY_NOTICES.md" \
+        "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+    install -Dm644 "$_root/$_id.desktop" "$pkgdir/usr/share/applications/$_id.desktop"
+    install -Dm644 "$_root/$_id.metainfo.xml" "$pkgdir/usr/share/metainfo/$_id.metainfo.xml"
+    install -Dm644 "$_root/$_id.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_id.svg"
+}

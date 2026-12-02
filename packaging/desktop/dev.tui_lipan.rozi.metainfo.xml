@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.tui_lipan.rozi</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MPL-2.0</project_license>
+  <name>Rozi</name>
+  <summary>Terminal multiplexer with a native window</summary>
+  <description>
+    <p>Arrange terminal panes across workspaces and keep sessions running after closing
+    the window. Reopen a named session from the desktop app or the Rozi command line.</p>
+  </description>
+  <developer id="dev.tui_lipan">
+    <name>tui-lipan</name>
+  </developer>
+  <launchable type="desktop-id">dev.tui_lipan.rozi.desktop</launchable>
+  <url type="homepage">https://rozi.tui-lipan.dev</url>
+  <url type="bugtracker">https://github.com/tui-lipan/rozi/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -7,6 +7,7 @@ fn main() -> std::process::ExitCode {
         rozi::app::run_desktop(token, |app, root, token| {
             let mut options = DesktopOptions::default()
                 .with_title("rozi")
+                .with_app_id("dev.tui_lipan.rozi")
                 .with_activation_token(token);
             if let Some(capture) = CaptureOptions::from_env() {
                 options = options.with_capture(capture);

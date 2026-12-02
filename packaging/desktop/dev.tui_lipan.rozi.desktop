@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Rozi
+GenericName=Terminal Multiplexer
+Comment=Open a Rozi session in a native window
+Exec=rozi-desktop
+TryExec=rozi-desktop
+Icon=dev.tui_lipan.rozi
+Categories=System;TerminalEmulator;
+Terminal=false
+StartupNotify=true
+StartupWMClass=dev.tui_lipan.rozi
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=New Window
+Exec=rozi-desktop --new-window

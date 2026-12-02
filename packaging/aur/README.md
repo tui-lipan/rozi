@@ -1,13 +1,15 @@
 # AUR packaging
 
-Two packages, one product. They `conflict` with each other, so exactly one can be installed.
+The `rozi` and `rozi-bin` packages provide the same terminal executable and conflict with
+each other. Install either one alongside `rozi-desktop` to use the native window.
 
 | Package | Source | For |
 | --- | --- | --- |
 | `rozi-bin` | the signed release archive | most people: no Rust toolchain, no compile |
 | `rozi` | the repository tarball at the tag | people who want it built on their machine |
+| `rozi-desktop` | the signed desktop release archive | a native window alongside either package |
 
-Neither is a *managed* installation. pacman owns `/usr/bin/rozi`, so `rozi update` declines and says
+These are pacman installations. pacman owns `/usr/bin/rozi`, so `rozi update` declines and says
 so rather than fighting your package manager — see "Installs rozi does not manage" in
 `docs/installation.md`. That is the intended behaviour for a distribution package.
 
@@ -57,6 +59,26 @@ Same for `rozi`. Only `PKGBUILD` and `.SRCINFO` belong in an AUR repository — 
    extra-x86_64-build          # from devtools
    ```
 5. `namcap` the resulting packages, then push.
+
+## Desktop releases
+
+The desktop release job runs on a pushed tag when `ROZI_DESKTOP_SOURCE_REVISION` contains the
+full commit SHA of a compatible, publicly readable `tui-lipan-desktop` checkout in the same
+GitHub organization. Before setting it, refresh `desktop/Cargo.lock` with that sibling checkout
+and released dependencies. Verify a locked desktop build. The job builds separate Linux archives
+and the release workflow signs them with their own manifest. The regular Rozi archives keep their
+existing build and update path.
+
+After verifying the desktop release manifest and archives with `relswap verify --name rozi-desktop`,
+generate the recipe from their checksum sidecars:
+
+```bash
+packaging/aur/rozi-desktop/generate VERSION VERIFIED_ASSETS OUTPUT_DIR
+```
+
+Build the resulting `PKGBUILD` in a clean chroot and check it with `namcap`. Publish it and its
+`.SRCINFO` to the separate AUR package as usual. The desktop package depends on the matching
+version of `rozi`, which `rozi-bin` also provides.
 
 ## Notes on the build flags
 

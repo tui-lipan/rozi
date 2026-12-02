@@ -388,10 +388,14 @@ impl AgentRequestStore {
     /// Whether `pane` has shown the same thing for a quiet window, or its agent has been stopped
     /// too long to keep waiting for a screen that will not settle.
     fn screen_still(&self, pane: PaneId, stopped_since: Instant) -> bool {
+        self.screen_still_at(pane, stopped_since, Instant::now())
+    }
+
+    fn screen_still_at(&self, pane: PaneId, stopped_since: Instant, now: Instant) -> bool {
         self.screens
             .get(&pane)
-            .is_some_and(|(_, since)| since.elapsed() >= self.quiet)
-            || stopped_since.elapsed() >= SCREEN_SETTLE_LIMIT
+            .is_some_and(|&(_, since)| now.saturating_duration_since(since) >= self.quiet)
+            || now.saturating_duration_since(stopped_since) >= SCREEN_SETTLE_LIMIT
     }
 
     pub(super) fn remove_awaits(&mut self, client: ClientId) {
@@ -720,24 +724,32 @@ impl AgentRequestStore {
 
     /// Note whether `agent` is stopped now, and answer since when it has been.
     fn observe(&mut self, agent: &protocol::AgentRef, stopped: bool) -> Option<Instant> {
+        self.observe_at(agent, stopped, Instant::now())
+    }
+
+    fn observe_at(
+        &mut self,
+        agent: &protocol::AgentRef,
+        stopped: bool,
+        now: Instant,
+    ) -> Option<Instant> {
         if !stopped {
             self.stopped_since.remove(agent);
             return None;
         }
-        Some(
-            *self
-                .stopped_since
-                .entry(agent.clone())
-                .or_insert_with(Instant::now),
-        )
+        Some(*self.stopped_since.entry(agent.clone()).or_insert(now))
     }
 
     fn quiet_since(&self, pane: PaneId, stopped_since: Instant) -> bool {
-        stopped_since.elapsed() >= self.quiet
+        self.quiet_since_at(pane, stopped_since, Instant::now())
+    }
+
+    fn quiet_since_at(&self, pane: PaneId, stopped_since: Instant, now: Instant) -> bool {
+        now.saturating_duration_since(stopped_since) >= self.quiet
             && self
                 .pane_input
                 .get(&pane)
-                .is_none_or(|input| input.elapsed() >= self.quiet)
+                .is_none_or(|&input| now.saturating_duration_since(input) >= self.quiet)
     }
 
     /// Forget what no request needs any more, and drop the oldest resolved requests over the cap.
@@ -883,7 +895,7 @@ impl SessionServer {
             return response;
         }
         let now_state = if now {
-            match self.now_readiness(&to) {
+            match self.now_readiness(&to, !no_reply) {
                 Ok(state) => Some(state),
                 Err(response) => return response,
             }
@@ -975,6 +987,7 @@ impl SessionServer {
     fn now_readiness(
         &mut self,
         to: &protocol::AgentRef,
+        counts_as_rider: bool,
     ) -> std::result::Result<protocol::AgentState, ControlResponse> {
         let runtime = self
             .request_agent(to)
@@ -1017,11 +1030,12 @@ impl SessionServer {
         if let Some(reason) = self.typing_blocker(to) {
             return Err(conflict(reason));
         }
-        if self
-            .agent_requests
-            .slots
-            .get(to)
-            .is_some_and(|slot| slot.riders.len() >= MAX_RIDERS)
+        if counts_as_rider
+            && self
+                .agent_requests
+                .slots
+                .get(to)
+                .is_some_and(|slot| slot.riders.len() >= MAX_RIDERS)
         {
             return Err(conflict(format!(
                 "{} requests were already typed into the agent while it answers request `{}`; ask without --now to queue it",
@@ -2073,6 +2087,8 @@ impl SessionServer {
     }
 
     fn deliver_queued_requests(&mut self) {
+        let now = Instant::now();
+        let mut waiting_targets: HashSet<protocol::AgentRef> = HashSet::new();
         let queued: Vec<String> = self
             .agent_requests
             .requests
@@ -2082,36 +2098,51 @@ impl SessionServer {
             .collect();
         for id in queued {
             // A digest typed for an earlier message may have taken this one too.
-            if !self
+            let Some(to) = self
                 .agent_requests
                 .get(&id)
-                .is_some_and(|stored| stored.info.state == AgentRequestState::Queued)
-            {
+                .filter(|stored| stored.info.state == AgentRequestState::Queued)
+                .map(|stored| stored.info.to.clone())
+            else {
                 continue;
-            }
+            };
             if let Some(reason) = self.requester_gone(&id) {
                 let info = self.agent_requests.info_mut(&id).expect("queued above");
                 settle(info, AgentRequestState::Cancelled, Some(reason));
                 continue;
             }
-            let outcome = match self.request_readiness(&id) {
+            let readiness = match self.request_readiness(&id, now) {
+                // Keep per-target delivery FIFO: an earlier queued request waiting on this
+                // target must not be jumped by a later one on the ordinary delivery path.
+                Readiness::Ready(_) if waiting_targets.contains(&to) => {
+                    Readiness::Wait("waiting for an earlier request to this agent".into())
+                }
+                other => other,
+            };
+            let outcome = match readiness {
                 Readiness::Ready(state) => {
                     let batch = self.with_waiting_messages(&id);
                     match self.deliver_request(&batch, state) {
                         Ok(()) => continue,
-                        Err(reason) => Readiness::Wait(reason),
-                    }
-                }
-                Readiness::Wait(reason) => match self.mid_turn_digest(&id) {
-                    Some(state) => {
-                        let batch = self.with_waiting_messages(&id);
-                        match self.deliver_request(&batch, state) {
-                            Ok(()) => continue,
-                            Err(_) => Readiness::Wait(reason),
+                        Err(reason) => {
+                            waiting_targets.insert(to);
+                            Readiness::Wait(reason)
                         }
                     }
-                    None => Readiness::Wait(reason),
-                },
+                }
+                Readiness::Wait(reason) => {
+                    waiting_targets.insert(to);
+                    match self.mid_turn_digest(&id, now) {
+                        Some(state) => {
+                            let batch = self.with_waiting_messages(&id);
+                            match self.deliver_request(&batch, state) {
+                                Ok(()) => continue,
+                                Err(_) => Readiness::Wait(reason),
+                            }
+                        }
+                        None => Readiness::Wait(reason),
+                    }
+                }
                 other => other,
             };
             let info = self.agent_requests.info_mut(&id).expect("queued above");
@@ -2186,9 +2217,11 @@ impl SessionServer {
     /// enough to be typed in mid-turn: the agent takes follow-ups, it is working, and typing into
     /// it now is safe. Only the oldest message waiting on an agent asks this, so a digest goes out
     /// at most once per [`AgentRequestStore::digest_after`].
-    fn mid_turn_digest(&mut self, id: &str) -> Option<protocol::AgentState> {
+    fn mid_turn_digest(&mut self, id: &str, now: Instant) -> Option<protocol::AgentState> {
         let stored = self.agent_requests.get(id)?;
-        if !stored.info.no_reply || stored.asked.elapsed() < self.agent_requests.digest_after {
+        if !stored.info.no_reply
+            || now.saturating_duration_since(stored.asked) < self.agent_requests.digest_after
+        {
             return None;
         }
         let to = stored.info.to.clone();
@@ -2204,7 +2237,7 @@ impl SessionServer {
         {
             return None;
         }
-        self.now_readiness(&to).ok()
+        self.now_readiness(&to, false).ok()
     }
 
     /// Why a queued request's asking agent can no longer receive its answer. A conversation not
@@ -2252,7 +2285,7 @@ impl SessionServer {
         })
     }
 
-    fn request_readiness(&mut self, id: &str) -> Readiness {
+    fn request_readiness(&mut self, id: &str, now: Instant) -> Readiness {
         let request = &self.agent_requests.get(id).expect("queued request").info;
         let to = request.to.clone();
         let recorded_session = request.to_native_session.clone();
@@ -2318,14 +2351,14 @@ impl SessionServer {
         }
         let stopped_since = self
             .agent_requests
-            .observe(&to, true)
+            .observe_at(&to, true, now)
             .expect("stopped agent has a timestamp");
         let screen_still = self
             .agent_requests
-            .screen_still(to.pane.pane_id, stopped_since);
+            .screen_still_at(to.pane.pane_id, stopped_since, now);
         if !self
             .agent_requests
-            .quiet_since(to.pane.pane_id, stopped_since)
+            .quiet_since_at(to.pane.pane_id, stopped_since, now)
         {
             return Readiness::Wait("waiting for the agent's pane to settle".into());
         }
@@ -2415,12 +2448,17 @@ impl SessionServer {
             return Err(error_text(response));
         }
         let slot = slot_mut(&mut self.agent_requests, &to);
-        slot.digested.extend(ids[1..].iter().cloned());
-        if rider {
-            slot.riders.push(id.to_owned());
+        if rider && no_reply {
+            slot.digested.extend(ids.iter().cloned());
             slot.mid_turn = true;
-        } else if let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {
-            pane.agent.begin_request_run(&to);
+        } else {
+            slot.digested.extend(ids[1..].iter().cloned());
+            if rider {
+                slot.riders.push(id.to_owned());
+                slot.mid_turn = true;
+            } else if let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {
+                pane.agent.begin_request_run(&to);
+            }
         }
         let reason = if busy || rider {
             DELIVERED_MID_TURN

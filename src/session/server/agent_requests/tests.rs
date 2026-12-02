@@ -854,6 +854,64 @@ fn a_message_that_waited_long_on_a_busy_agent_is_typed_in_mid_turn() {
 }
 
 #[test]
+fn mid_turn_digests_do_not_consume_rider_slots_or_block_reply_later() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    let active = rig.ask(Some(2), 3, "Long task");
+    assert_eq!(active.state, AgentRequestState::Active);
+    rig.set_state(3, DetectedAgentState::Working);
+
+    // More than MAX_RIDERS separate mid-turn digests must all deliver without filling `riders`.
+    for round in 0..=MAX_RIDERS + 1 {
+        let note = rig.message(2, 3, &format!("Progress note {round}"));
+        assert_eq!(
+            rig.request(&note.id).state,
+            AgentRequestState::Delivered,
+            "mid-turn digest {round} must not be blocked by MAX_RIDERS"
+        );
+    }
+    let agent = rig.agent(3);
+    assert!(
+        rig.server.agent_requests.slots[&agent].riders.is_empty(),
+        "no-reply digests belong in digested, not riders"
+    );
+
+    // Because no unanswered rider shares the slot, `--later` still releases the slot so the next
+    // request can be taken.
+    assert!(rig.server.reply_later(Some(agent.clone()), &active.id).ok);
+    assert!(rig.server.agent_requests.answering(&agent).is_none());
+}
+
+#[test]
+fn queued_requests_for_the_same_target_do_not_jump_an_earlier_waiting_request() {
+    let mut rig = Rig::new(&[2, 3]);
+    let (client, _stream) = super::super::tests::attach_client(&mut rig.server);
+    rig.move_to(3, "original");
+    publish_rows(&mut rig, client, vec![agent_row("original", true)]);
+
+    // Hold pane 3 busy while queueing a session-bound request, then contradict the row's
+    // conversation and queue an unbound request behind it.
+    rig.report(3, protocol::AgentState::Working, "original");
+    let first = rig.ask(Some(2), 3, "First request");
+    assert_eq!(first.state, AgentRequestState::Queued);
+    assert_eq!(first.to_native_session.as_deref(), Some("original"));
+    rig.report(3, protocol::AgentState::Working, "switching");
+    let second = rig.ask(Some(2), 3, "Second request");
+    assert_eq!(second.to_native_session, None);
+
+    // Pane 3 stops while still contradicted: `first` waits for the conversation switch, so
+    // `second` must not jump ahead of it.
+    rig.report(3, protocol::AgentState::Idle, "switching");
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&first.id).state, AgentRequestState::Queued);
+    assert_eq!(
+        rig.request(&second.id).state,
+        AgentRequestState::Queued,
+        "a later queued request must not overtake an earlier waiting request for the same target"
+    );
+}
+
+#[test]
 fn requests_reach_a_target_one_turn_at_a_time() {
     let mut rig = Rig::new(&[2, 3, 4]);
 

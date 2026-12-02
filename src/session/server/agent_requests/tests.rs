@@ -892,15 +892,36 @@ fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
     assert_eq!(request.state, AgentRequestState::Active);
     rig.set_state(3, DetectedAgentState::Working);
 
-    // Integration publishes the primary request's answer first, then more than MAX_RIDERS
-    // mid-turn digests each trigger their own follow-up turn response.
+    // Deliver the first mid-turn digest BEFORE publishing the primary answer so the slot is
+    // mid-turn and keeps the primary request active across subsequent digest-triggered turns.
+    let first_note = rig.message(2, 3, "Status update 0");
+    assert_eq!(
+        rig.request(&first_note.id).state,
+        AgentRequestState::Delivered
+    );
     rig.publish(3, "Answer to primary question");
     rig.server.pump_agent_requests();
-    for round in 0..=MAX_RIDERS + 1 {
+    assert_eq!(
+        rig.request(&request.id).state,
+        AgentRequestState::Active,
+        "mid-turn slot must hold the primary request open until the agent rests"
+    );
+    rig.publish(3, "Ack 0");
+    rig.server.pump_agent_requests();
+
+    // Deliver more than MAX_RIDERS additional mid-turn digests, each producing its own response,
+    // and assert that retained response payloads stay bounded to MAX_RIDERS + 1.
+    let agent = rig.agent(3);
+    for round in 1..=MAX_RIDERS + 2 {
         let note = rig.message(2, 3, &format!("Status update {round}"));
         assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
         rig.publish(3, &format!("Ack {round}"));
         rig.server.pump_agent_requests();
+        assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+        assert!(
+            rig.server.agent_requests.slots[&agent].answers.len() <= MAX_RIDERS + 1,
+            "retained run answers must stay bounded to MAX_RIDERS + 1"
+        );
     }
 
     rig.set_state(3, DetectedAgentState::Idle);
@@ -911,6 +932,56 @@ fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
         answered.response.unwrap().content.text,
         "Answer to primary question",
         "digest-triggered follow-up turns must not overwrite or evict the primary request's answer"
+    );
+}
+
+#[test]
+fn immediate_no_reply_messages_respect_the_protected_storage_budget() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+
+    let now_no_reply = |rig: &mut Rig, text: &str| {
+        let from = rig.agent(2);
+        rig.server.ask_agent(
+            Some(from),
+            AgentTarget::Pane(3),
+            text.into(),
+            AskOptions {
+                now: true,
+                no_reply: true,
+                ..AskOptions::default()
+            },
+        )
+    };
+
+    let first = info(now_no_reply(&mut rig, "First immediate note"));
+    assert_eq!(first.state, AgentRequestState::Delivered);
+    let one = request_bytes(&rig.request(&first.id));
+    // Room for two messages total, not three.
+    rig.server.agent_requests.protected_budget = 2 * one + one / 2;
+
+    let second = info(now_no_reply(&mut rig, "Second immediate note"));
+    assert_eq!(second.state, AgentRequestState::Delivered);
+    assert!(rig.typed_into(3, "Second immediate note"));
+
+    let third = now_no_reply(&mut rig, "Third immediate note");
+    assert_eq!(
+        code(third),
+        Some(ControlErrorCode::Conflict),
+        "explicit --now --no-reply must be refused once protected_budget is full"
+    );
+    let mut stray = Vec::new();
+    while let Ok(TerminalPtyEvent::Output(bytes)) =
+        rig.typed[&3].recv_timeout(Duration::from_millis(50))
+    {
+        stray.extend_from_slice(&bytes);
+    }
+    assert!(
+        !String::from_utf8_lossy(&stray).contains("Third immediate note"),
+        "refused immediate message must not be written to the PTY"
+    );
+    assert!(
+        rig.server.agent_requests.protected_bytes() <= rig.server.agent_requests.protected_budget
     );
 }
 
@@ -2720,6 +2791,8 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
                 digested: Vec::new(),
                 mid_turn: false,
                 answers: Vec::new(),
+                answers_seen: 0,
+                last_answer_id: None,
                 tracker: AgentTurnTracker::new(true, Some(protocol::AgentState::Idle), false, None),
                 delivered: Instant::now(),
                 departed: true,

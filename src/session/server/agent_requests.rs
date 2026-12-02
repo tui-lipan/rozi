@@ -258,9 +258,14 @@ struct DeliverySlot {
     /// straight after this one: the run ends only once the agent has stayed stopped for a quiet
     /// window, and its requests are matched to the integration's answers.
     mid_turn: bool,
-    /// What the agent's integration published during the run, oldest first: the last answers
-    /// one request each, as many as the run holds.
-    answers: Vec<AgentResponse>,
+    /// What the agent's integration published during the run that may still be needed by an open
+    /// request, paired with its zero-based publication order in the run. Bounded to
+    /// `MAX_RIDERS + 1` payloads even when many no-reply digests arrive mid-turn.
+    answers: Vec<(usize, AgentResponse)>,
+    /// Total number of integration responses observed in this run, including discarded ones.
+    answers_seen: usize,
+    /// `response_id` of the latest integration response observed in this run.
+    last_answer_id: Option<u64>,
     tracker: AgentTurnTracker,
     /// When the request was last typed.
     delivered: Instant,
@@ -749,6 +754,12 @@ impl AgentRequestStore {
             .sum()
     }
 
+    /// Whether adding `bytes` of resolved requests to an unfinished turn fits within
+    /// [`Self::protected_budget`].
+    fn fits_protected_budget(&self, bytes: usize) -> bool {
+        self.protected_bytes().saturating_add(bytes) <= self.protected_budget
+    }
+
     /// Whether `request` is `ancestor` or descends from it.
     fn descends_from(&self, request: &AgentRequestInfo, ancestor: &str) -> bool {
         let mut current = Some(request);
@@ -880,13 +891,16 @@ impl AgentRequestStore {
     }
 }
 
+fn prompt_request_bytes(prompt_len: usize) -> usize {
+    prompt_len + 512
+}
+
 fn request_bytes(info: &AgentRequestInfo) -> usize {
-    info.prompt.len()
+    prompt_request_bytes(info.prompt.len())
         + info
             .response
             .as_ref()
             .map_or(0, |response| response.content.text.len())
-        + 512
 }
 
 fn new_request_id() -> String {
@@ -962,7 +976,7 @@ impl SessionServer {
             return response;
         }
         let now_state = if now {
-            match self.now_readiness(&to, !no_reply) {
+            match self.now_readiness(&to, no_reply, prompt.len()) {
                 Ok(state) => Some(state),
                 Err(response) => return response,
             }
@@ -1054,7 +1068,8 @@ impl SessionServer {
     fn now_readiness(
         &mut self,
         to: &protocol::AgentRef,
-        counts_as_rider: bool,
+        no_reply: bool,
+        prompt_bytes: usize,
     ) -> std::result::Result<protocol::AgentState, ControlResponse> {
         let runtime = self
             .request_agent(to)
@@ -1097,7 +1112,16 @@ impl SessionServer {
         if let Some(reason) = self.typing_blocker(to) {
             return Err(conflict(reason));
         }
-        if counts_as_rider
+        if no_reply
+            && !self
+                .agent_requests
+                .fits_protected_budget(prompt_request_bytes(prompt_bytes))
+        {
+            return Err(conflict(
+                "message would exceed the session's 16 MiB budget for unfinished delivery turns",
+            ));
+        }
+        if !no_reply
             && self
                 .agent_requests
                 .slots
@@ -1901,7 +1925,7 @@ impl SessionServer {
         self.collect_run_answers(target);
         let slot = self.agent_requests.slots.get(target).expect("listed slot");
         if !slot.mid_turn
-            && let Some(response) = slot.answers.first()
+            && let Some((_, response)) = slot.answers.first()
         {
             let response = response.clone();
             return self.finish_request_turn(target, TurnOutcome::Answered(response));
@@ -1971,16 +1995,23 @@ impl SessionServer {
     }
 
     /// Keep what `target`'s integration published since the last look, so a run that takes several
-    /// turns keeps each turn's answer even once the response journal has dropped it.
+    /// turns keeps each open request's answer even once the response journal has dropped it.
+    ///
+    /// At most `MAX_RIDERS + 1` payloads are retained in `slot.answers` even if many mid-turn
+    /// no-reply digests trigger extra turns: `answers_seen` and `last_answer_id` track every
+    /// published response lightly, while eviction always preserves the responses currently
+    /// attributed to open requests.
     fn collect_run_answers(&mut self, target: &protocol::AgentRef) {
-        let has_open_request = {
+        let open_indices: Vec<usize> = {
             let slot = &self.agent_requests.slots[target];
-            std::iter::once(slot.request.as_str())
-                .chain(slot.request_riders())
-                .any(|id| self.settles_in_run(id))
+            std::iter::once(Some(slot.request.as_str()))
+                .chain(slot.riders.iter().map(RunDelivery::request_id))
+                .enumerate()
+                .filter_map(|(index, id)| id.filter(|id| self.settles_in_run(id)).map(|_| index))
+                .collect()
         };
         let slot = slot_mut(&mut self.agent_requests, target);
-        if !has_open_request {
+        if open_indices.is_empty() {
             slot.answers.clear();
             return;
         }
@@ -1989,15 +2020,29 @@ impl SessionServer {
         };
         while let Some(response) =
             self.agent_responses
-                .after_seen(target, fence, slot.answers.last())
+                .after_seen(target, fence, slot.last_answer_id)
         {
-            slot.answers.push(response.clone());
+            let seq = slot.answers_seen;
+            slot.answers_seen += 1;
+            slot.last_answer_id = Some(response.response_id);
+            slot.answers.push((seq, response.clone()));
         }
-        // Each typed delivery in the run (the opening request plus every follow-up, including
-        // mid-turn digests) can produce one answer, counted from the last.
-        let keep = 1 + slot.riders.len();
-        if slot.answers.len() > keep {
-            slot.answers.drain(..slot.answers.len() - keep);
+        // Each open request (at most MAX_RIDERS + 1) maps to one answer index under the current
+        // count, so there is always an unreferenced payload to drop whenever `answers` grows past
+        // `MAX_RIDERS + 1`.
+        let max_keep = MAX_RIDERS + 1;
+        let count = 1 + slot.riders.len();
+        while slot.answers.len() > max_keep {
+            let drop_pos = slot
+                .answers
+                .iter()
+                .position(|(seq, _)| {
+                    !open_indices
+                        .iter()
+                        .any(|&index| (slot.answers_seen + index).saturating_sub(count) == *seq)
+                })
+                .unwrap_or(0);
+            slot.answers.remove(drop_pos);
         }
     }
 
@@ -2205,8 +2250,12 @@ impl SessionServer {
                 continue;
             }
             let mut response = if published {
-                let answer = (slot.answers.len() + index).saturating_sub(count);
-                slot.answers.get(answer).cloned()
+                let wanted = (slot.answers_seen + index).saturating_sub(count);
+                slot.answers
+                    .iter()
+                    .find(|(seq, _)| *seq == wanted)
+                    .or_else(|| slot.answers.last())
+                    .map(|(_, response)| response.clone())
             } else {
                 response.clone()
             };
@@ -2359,8 +2408,10 @@ impl SessionServer {
         }
         // Every mid-turn digest stays protected until its run ends; do not admit even its first
         // message past the session's protected storage budget.
-        if self.agent_requests.protected_bytes() + request_bytes(&stored.info)
-            > self.agent_requests.protected_budget
+        let prompt_len = stored.info.prompt.len();
+        if !self
+            .agent_requests
+            .fits_protected_budget(request_bytes(&stored.info))
         {
             return None;
         }
@@ -2377,7 +2428,7 @@ impl SessionServer {
         {
             return None;
         }
-        self.now_readiness(&to, false).ok()
+        self.now_readiness(&to, true, prompt_len).ok()
     }
 
     /// Why a queued request's asking agent can no longer receive its answer. A conversation not
@@ -2540,6 +2591,19 @@ impl SessionServer {
         let request = &self.agent_requests.get(id).expect("queued request").info;
         let to = request.to.clone();
         let no_reply = request.no_reply;
+        if no_reply {
+            let batch_bytes: usize = ids
+                .iter()
+                .filter_map(|id| self.agent_requests.get(id))
+                .map(|stored| request_bytes(&stored.info))
+                .sum();
+            if !self.agent_requests.fits_protected_budget(batch_bytes) {
+                return Err(
+                    "message would exceed the session's 16 MiB budget for unfinished delivery turns"
+                        .into(),
+                );
+            }
+        }
         let frame = if ids.len() > 1 {
             self.digest_frame(ids)
         } else {
@@ -2569,6 +2633,8 @@ impl SessionServer {
                     digested: Vec::new(),
                     mid_turn: busy,
                     answers: Vec::new(),
+                    answers_seen: 0,
+                    last_answer_id: None,
                     // A busy agent's turn ends the first time it stops.
                     tracker: AgentTurnTracker::new(!busy, Some(state), false, Some(fence)),
                     delivered: Instant::now(),

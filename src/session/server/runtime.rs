@@ -800,11 +800,25 @@ fn program_report(
     let state = match record.state {
         tui_lipan::ProgramStatusState::Idle => protocol::AgentState::Idle,
         tui_lipan::ProgramStatusState::Working
-            if detected.agent.id == "claude"
-                && crate::agent_detection::claude_finished_with_background_shell(
-                    &pane.screen_without_change().render_snapshot(),
-                    pane.effective_title().as_deref().unwrap_or_default(),
-                ) =>
+            if detected.agent.id == "claude" && detected.blocker.is_none() && {
+                let snapshot = pane.screen_without_change().render_snapshot();
+                let title = pane.effective_title().unwrap_or_default();
+                let screen_blocked = crate::agent_detection::AgentCatalog::shared_builtin()
+                    .by_id("claude")
+                    .is_some_and(|definition| {
+                        crate::agent_detection::screen_block_snapshot(
+                            definition,
+                            &snapshot,
+                            &title,
+                            pane.agent.limit_clock(),
+                        )
+                        .is_some()
+                    });
+                !screen_blocked
+                    && crate::agent_detection::claude_finished_with_background_shell(
+                        &snapshot, &title,
+                    )
+            } =>
         {
             protocol::AgentState::Done
         }

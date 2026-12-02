@@ -461,9 +461,11 @@ agent run, and is refused if another agent has replaced it.
 
 `--wait --timeout <DUR>` does both in one command. With `--format text` it prints only the answer,
 so an agent can run it as a background command, end its turn, and be notified with the answer when
-it arrives. The request id goes to stderr as soon as it is asked; if the wait fails, the request
-stays asked, so await that id rather than asking again. When the answer is not the agent's reply
-(see below) or not all of it, a note on stderr says so; `--require-reply` makes that exit 3.
+it arrives. The request id goes to stderr as soon as it is asked; if the wait fails or the process
+is killed, the request and its answer stay in the session, so collect it with `agents await <ID>` or
+`agents request <ID>` (find lost ids with `agents requests --outgoing`) rather than asking again.
+When the answer is not the agent's reply (see below) or not all of it, a note on stderr says so;
+`--require-reply` makes that exit 3.
 
 If the agent shows a folder-trust or sign-in prompt before it has the request, `ask --wait` and
 `await` can fail with `agent-blocked` under the same rules as `agents wait`. The request stays

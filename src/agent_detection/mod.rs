@@ -75,9 +75,14 @@ pub(crate) fn claude_finished_with_background_shell(
         regex_lite::Regex::new(r"\b[1-9]\d* shells?\b").expect("valid Claude shell counter pattern")
     });
     static LIVE_ACTIVITY: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(r"(?m)^\s*[*·✢✶✻✽]\s+\S.*…(?:\s+\(\d+[smh](?:\s|·)|\s*$)")
+        regex_lite::Regex::new(r"^\s*[*·✢✶✻✽]\s+\S.*…(?:\s+\(\d+[smh](?:\s|·)|\s*$)")
             .expect("valid Claude live activity pattern")
     });
+    static COMPLETED_SUMMARY: std::sync::LazyLock<regex_lite::Regex> =
+        std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(r"^\s*✻\s+\S.*\bfor\s+\d+")
+                .expect("valid Claude completed summary pattern")
+        });
     static OPTION_CURSOR: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(r"(?m)^\s*❯\s*\d+\. ").expect("valid Claude option cursor pattern")
     });
@@ -101,15 +106,40 @@ pub(crate) fn claude_finished_with_background_shell(
     let Some(captures) = COMPOSER_AND_FOOTER.captures(&lower_footer) else {
         return false;
     };
+    let composer_and_below = captures.get(0).map_or("", |m| m.as_str());
     let below = captures.name("below").map_or("", |m| m.as_str());
     if !LIVE_SHELLS.is_match(below) || !below.contains("↓ to manage") {
         return false;
     }
-    if ACTIVE_HINTS.iter().any(|hint| lower_footer.contains(hint)) {
+    if ACTIVE_HINTS.iter().any(|hint| below.contains(hint)) {
+        return false;
+    }
+    if OPTION_CURSOR.is_match(composer_and_below) {
         return false;
     }
     let screen = logical_screen_text(snapshot);
-    !LIVE_ACTIVITY.is_match(&screen) && !OPTION_CURSOR.is_match(&screen)
+    let trimmed = screen.trim_end_matches([' ', '\t', '\r', '\n']);
+    let above_composer = COMPOSER_AND_FOOTER
+        .find(trimmed)
+        .map_or(trimmed, |composer| &trimmed[..composer.start()]);
+    // Inspect only the live pre-composer region directly above the top divider, stopping at
+    // transcript boundaries so earlier prompts, replies, or finished summaries never pin idle.
+    for line in above_composer
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(8)
+    {
+        let start = line.trim_start();
+        if start.starts_with('●') || start.starts_with('❯') || COMPLETED_SUMMARY.is_match(line)
+        {
+            break;
+        }
+        if LIVE_ACTIVITY.is_match(line) {
+            return false;
+        }
+    }
+    true
 }
 
 /// What one detection sweep saw.
@@ -1225,7 +1255,8 @@ ts
         };
 
         // Idle screens with hints above the divider, prompt suggestions, multi-line footers,
-        // no `✻` summary (e.g. after `/clear`), and default mode (no mode icon).
+        // no `✻` summary (e.g. after `/clear`), default mode, and historical numbered prompts or
+        // ellipsis bullets in the transcript above the live composer.
         for screen in [
             fixtures::captured_screen("claude", "idle-with-background-shell-and-hint"),
             fixtures::captured_screen("claude", "idle-with-background-shell-after-clear"),
@@ -1235,6 +1266,29 @@ ts
 ────────────────────────────────────────────────────────────────────────
   1 shell · ↓ to manage
   status line below"
+                .to_string(),
+            "\
+❯ 1. Review the parser
+
+● Done.
+* Waiting for build…
+
+✻ Baked for 1s · done 12:38 PM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage"
+                .to_string(),
+            "\
+❯ 1. Review the parser
+
+● Done.
+
+────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage"
                 .to_string(),
         ] {
             assert!(
@@ -1257,8 +1311,16 @@ ts
             &snapshot(&idle.replace(" · ↓ to manage", "")),
             "✳ Project"
         ));
+        let active_row_above_composer = "\
+· Envisioning… (1s · ↓ 35 tokens)
+  └ Tip: Use /btw to ask a quick side question
+
+────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage";
         assert!(!claude_finished_with_background_shell(
-            &snapshot(&format!("· Envisioning… (1s · ↓ 35 tokens)\n\n{idle}")),
+            &snapshot(active_row_above_composer),
             "✳ Project"
         ));
     }

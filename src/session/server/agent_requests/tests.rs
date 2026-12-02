@@ -861,7 +861,8 @@ fn mid_turn_digests_do_not_consume_rider_slots_or_block_reply_later() {
     assert_eq!(active.state, AgentRequestState::Active);
     rig.set_state(3, DetectedAgentState::Working);
 
-    // More than MAX_RIDERS separate mid-turn digests must all deliver without filling `riders`.
+    // More than MAX_RIDERS separate mid-turn digests must all deliver without filling unanswered
+    // request rider capacity.
     for round in 0..=MAX_RIDERS + 1 {
         let note = rig.message(2, 3, &format!("Progress note {round}"));
         assert_eq!(
@@ -871,15 +872,146 @@ fn mid_turn_digests_do_not_consume_rider_slots_or_block_reply_later() {
         );
     }
     let agent = rig.agent(3);
-    assert!(
-        rig.server.agent_requests.slots[&agent].riders.is_empty(),
-        "no-reply digests belong in digested, not riders"
+    assert_eq!(
+        rig.server.agent_requests.slots[&agent].request_rider_count(),
+        0,
+        "no-reply digests must not consume unanswered-request rider slots"
     );
 
     // Because no unanswered rider shares the slot, `--later` still releases the slot so the next
     // request can be taken.
     assert!(rig.server.reply_later(Some(agent.clone()), &active.id).ok);
     assert!(rig.server.agent_requests.answering(&agent).is_none());
+}
+
+#[test]
+fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    let request = rig.ask(Some(2), 3, "Primary question");
+    assert_eq!(request.state, AgentRequestState::Active);
+    rig.set_state(3, DetectedAgentState::Working);
+
+    // Integration publishes the primary request's answer first, then more than MAX_RIDERS
+    // mid-turn digests each trigger their own follow-up turn response.
+    rig.publish(3, "Answer to primary question");
+    rig.server.pump_agent_requests();
+    for round in 0..=MAX_RIDERS + 1 {
+        let note = rig.message(2, 3, &format!("Status update {round}"));
+        assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
+        rig.publish(3, &format!("Ack {round}"));
+        rig.server.pump_agent_requests();
+    }
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    let answered = rig.request(&request.id);
+    assert_eq!(answered.state, AgentRequestState::Answered);
+    assert_eq!(
+        answered.response.unwrap().content.text,
+        "Answer to primary question",
+        "digest-triggered follow-up turns must not overwrite or evict the primary request's answer"
+    );
+}
+
+#[test]
+fn repeated_mid_turn_digests_respect_the_protected_storage_budget() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    rig.set_state(3, DetectedAgentState::Working);
+
+    let first = rig.message(2, 3, "First note");
+    assert_eq!(rig.request(&first.id).state, AgentRequestState::Delivered);
+    let one = request_bytes(&rig.request(&first.id));
+    // Room for two messages total, not three.
+    rig.server.agent_requests.protected_budget = 2 * one + one / 2;
+
+    let second = rig.message(2, 3, "Second note");
+    assert_eq!(rig.request(&second.id).state, AgentRequestState::Delivered);
+    let third = rig.message(2, 3, "Third note");
+    assert_eq!(
+        rig.request(&third.id).state,
+        AgentRequestState::Queued,
+        "mid-turn digest must wait once the protected storage budget has no room for it"
+    );
+    assert!(
+        rig.server.agent_requests.protected_bytes() <= rig.server.agent_requests.protected_budget
+    );
+
+    // Once the run finishes and frees protected bytes, the waiting message delivers.
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&third.id).state, AgentRequestState::Delivered);
+}
+
+#[test]
+fn reply_later_keeps_pointer_digests_protected_from_pruning_until_the_agent_stops() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    let active = rig.ask(Some(2), 3, "Long task");
+    assert_eq!(active.state, AgentRequestState::Active);
+    rig.set_state(3, DetectedAgentState::Working);
+
+    // A pointer-sized message arrives mid-turn; the agent defers the active request with `--later`
+    // while continuing its run.
+    let long = format!("Pointer digest\n{}", "x".repeat(INLINE_PROMPT_BYTES));
+    let digest = rig.message(2, 3, &long);
+    assert_eq!(rig.request(&digest.id).state, AgentRequestState::Delivered);
+    let agent = rig.agent(3);
+    assert!(rig.server.reply_later(Some(agent.clone()), &active.id).ok);
+    assert!(rig.server.agent_requests.answering(&agent).is_none());
+
+    let push_filler = |server: &mut SessionServer, id: String| {
+        server.agent_requests.requests.push(StoredRequest {
+            info: AgentRequestInfo {
+                id: id.clone(),
+                root: id,
+                parent: None,
+                conversation: None,
+                from: None,
+                from_native_session: None,
+                to: protocol::AgentRef::for_test(99, 1, None),
+                to_native_session: None,
+                from_label: None,
+                to_label: None,
+                prompt: String::new(),
+                state: AgentRequestState::Delivered,
+                reason: None,
+                response: None,
+                created_at_unix_ms: 0,
+                updated_at_unix_ms: 0,
+                delivered_at_unix_ms: Some(0),
+                no_reply: true,
+            },
+            target_agent: "claude".into(),
+            resumable_session: None,
+            launch: 0,
+            depth: 1,
+            asked: Instant::now(),
+            later: false,
+            delivered_order: None,
+        });
+    };
+
+    // Push resolved retention past MAX_RESOLVED while pane 3 is still working: the unread pointer
+    // digest must survive pruning so the agent can still read it with `agents request`.
+    for i in 0..=MAX_RESOLVED {
+        push_filler(&mut rig.server, format!("rq_filler_{i}"));
+    }
+    rig.server.pump_agent_requests();
+    assert!(
+        rig.server.agent_request(&digest.id).ok,
+        "pointer digest must stay protected while its receiving agent is still working"
+    );
+
+    // Once pane 3 stops and rests, retention protection lifts and subsequent pruning evicts it.
+    rig.set_state(3, DetectedAgentState::Idle);
+    push_filler(&mut rig.server, "rq_filler_after_stop".into());
+    rig.server.pump_agent_requests();
+    assert!(
+        !rig.server.agent_request(&digest.id).ok,
+        "pointer digest protection must lift once the receiving agent stops"
+    );
 }
 
 #[test]

@@ -580,76 +580,91 @@ pub(crate) fn schedule_alert_pulse_tick(
 
 #[cfg(test)]
 mod tests {
+    use crate::profiles::{PaneProfile, Profile, WorkspaceProfile};
+    use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
+
+    fn hosted_test_app(animations: bool, max_surfaces: usize) -> HostedApp<AppRoot> {
+        let config = tui_lipan::App::new()
+            .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+            .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+        let mut root = AppRoot::default();
+        root.config.animations.enabled = animations;
+        root.startup_profile = Some(super::startup::StartupProfile {
+            profile: Profile {
+                workspaces: vec![
+                    WorkspaceProfile {
+                        index: 0,
+                        name: Some("Build".into()),
+                        focused_pane: Some(1),
+                        panes: vec![
+                            PaneProfile {
+                                id: 1,
+                                title: Some("Shell".into()),
+                                ..Default::default()
+                            },
+                            PaneProfile {
+                                id: 2,
+                                title: Some("Editor".into()),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    WorkspaceProfile {
+                        index: 1,
+                        name: Some("Logs".into()),
+                        focused_pane: Some(3),
+                        panes: vec![PaneProfile {
+                            id: 3,
+                            title: Some("Logs".into()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            name: "test".into(),
+            path: std::path::PathBuf::new(),
+            records_origin: false,
+        });
+        let mut profile = HostProfile::new(
+            120,
+            35,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.max_surfaces = max_surfaces;
+        if animations {
+            profile.clock = tui_lipan::ClockMode::Controlled;
+        }
+        HostedApp::new(config, root, (), profile, ()).expect("mount rozi")
+    }
+
+    fn present_hosted_frame(app: &mut HostedApp<AppRoot>) {
+        if let Some(frame) = app.frame().expect("draw hosted frame") {
+            let generation = frame.generation;
+            app.presented(generation, PresentOutcome::Presented);
+        }
+    }
+
+    fn send_hosted_key(app: &mut HostedApp<AppRoot>, code: KeyCode, mods: KeyMods) {
+        app.dispatch(HostEvent::Key(KeyEvent::new(code, mods)));
+        app.advance().expect("handle key");
+        present_hosted_frame(app);
+    }
+
     #[test]
     fn hosted_workspaces_copy_mode_and_dialogs_are_accessible() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            use crate::profiles::{PaneProfile, Profile, WorkspaceProfile};
-            use tui_lipan::automation::{SemanticLive, SemanticRole};
-            use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
+            use tui_lipan::automation::{SemanticLive, SemanticRole, SemanticTextPosition};
+            use tui_lipan::host::{HostSemanticAction, HostSemanticActionKind};
 
-            let config = tui_lipan::App::new()
-                .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
-                .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
-            let mut root = AppRoot::default();
-            root.config.animations.enabled = false;
-            root.startup_profile = Some(super::startup::StartupProfile {
-                profile: Profile {
-                    workspaces: vec![
-                        WorkspaceProfile {
-                            index: 0,
-                            name: Some("Build".into()),
-                            focused_pane: Some(1),
-                            panes: vec![
-                                PaneProfile {
-                                    id: 1,
-                                    title: Some("Shell".into()),
-                                    ..Default::default()
-                                },
-                                PaneProfile {
-                                    id: 2,
-                                    title: Some("Editor".into()),
-                                    ..Default::default()
-                                },
-                            ],
-                            ..Default::default()
-                        },
-                        WorkspaceProfile {
-                            index: 1,
-                            name: Some("Logs".into()),
-                            focused_pane: Some(3),
-                            panes: vec![PaneProfile {
-                                id: 3,
-                                title: Some("Logs".into()),
-                                ..Default::default()
-                            }],
-                            ..Default::default()
-                        },
-                    ],
-                    ..Default::default()
-                },
-                name: "test".into(),
-                path: std::path::PathBuf::new(),
-                records_origin: false,
-            });
-            let profile = HostProfile::new(
-                120,
-                35,
-                PixelSize {
-                    width: 10,
-                    height: 20,
-                },
-            );
-            let mut hosted = HostedApp::new(config, root, (), profile, ()).expect("mount rozi");
-
-            let send = |app: &mut HostedApp<AppRoot>, code: KeyCode, mods| {
-                app.dispatch(HostEvent::Key(KeyEvent::new(code, mods)));
-                app.advance().expect("handle key");
-                if let Some(frame) = app.frame().expect("draw hosted frame") {
-                    let generation = frame.generation;
-                    app.presented(generation, PresentOutcome::Presented);
-                }
-            };
+            let mut hosted = hosted_test_app(false, 1);
+            let send = send_hosted_key;
             let prefix =
                 |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('a'), KeyMods::CTRL);
             let command = |app: &mut HostedApp<AppRoot>, ch| {
@@ -692,6 +707,42 @@ mod tests {
                         .as_ref()
                         .is_some_and(|text| text.caret.is_some() && text.selection_anchor.is_some())
             }));
+            let terminal_id = hosted
+                .semantics()
+                .nodes()
+                .find(|node| {
+                    node.role == SemanticRole::Terminal
+                        && node
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.contains("copy mode"))
+                })
+                .expect("copy-mode terminal")
+                .id;
+            let select = |app: &mut HostedApp<AppRoot>, anchor_line, focus_line| {
+                let tree = app.semantics();
+                let text = tree.node(terminal_id).unwrap().text.as_ref().unwrap();
+                let offset =
+                    |line| text.flat_char_offset(SemanticTextPosition { line, character: 0 });
+                app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+                    terminal_id,
+                    HostSemanticActionKind::SetTextSelection {
+                        anchor: offset(anchor_line),
+                        focus: offset(focus_line),
+                    },
+                )));
+                app.advance().expect("apply host selection");
+                present_hosted_frame(app);
+                let tree = app.semantics();
+                let text = tree.node(terminal_id).unwrap().text.as_ref().unwrap();
+                (text.selection_anchor, text.caret)
+            };
+            let (anchor, caret) = select(&mut hosted, 3, 1);
+            assert_eq!(anchor.expect("selection anchor").line, 2);
+            assert_eq!(caret.expect("selection focus").line, 1);
+            let (anchor, caret) = select(&mut hosted, 4, 4);
+            assert_eq!(anchor, caret);
+            assert_eq!(caret.expect("moved caret").line, 4);
             send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
 
             command(&mut hosted, '/');
@@ -722,6 +773,49 @@ mod tests {
                         .as_deref()
                         .is_some_and(|name| name.starts_with("2:"))
             }));
+        });
+    }
+
+    #[test]
+    fn hosted_pane_geometry_uses_surfaces_only_when_the_host_supports_them() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let cell_width = 10;
+            let tick = Duration::from_millis(24);
+
+            for limit in [1, 8] {
+                let mut app = hosted_test_app(true, limit);
+                if let Some(frame) = app.frame().expect("draw initial layout") {
+                    let generation = frame.generation;
+                    assert_eq!(frame.surfaces.len(), 1);
+                    app.presented(generation, PresentOutcome::Presented);
+                }
+                let toggle_fullscreen = |app: &mut HostedApp<AppRoot>| {
+                    send_hosted_key(app, KeyCode::Char('a'), KeyMods::CTRL);
+                    send_hosted_key(app, KeyCode::Char('f'), KeyMods::NONE);
+                };
+                toggle_fullscreen(&mut app);
+                let mut saw_pane = false;
+                let mut saw_fractional_clip = false;
+                for _ in 0..24 {
+                    app.advance_clock(tick);
+                    app.advance().expect("advance pane motion");
+                    if let Some(frame) = app.frame().expect("draw pane motion") {
+                        saw_pane |= frame.surfaces.len() > 1;
+                        saw_fractional_clip |= frame.surfaces.iter().skip(1).any(|surface| {
+                            surface.clip.width % cell_width != 0 || surface.clip.height % 20 != 0
+                        });
+                        let generation = frame.generation;
+                        app.presented(generation, PresentOutcome::Presented);
+                    }
+                }
+                assert_eq!(saw_pane, limit > 1);
+                assert_eq!(saw_fractional_clip, limit > 1);
+                assert_eq!(
+                    app.advance().expect("settled motion"),
+                    tui_lipan::host::Wait::Idle
+                );
+            }
         });
     }
 

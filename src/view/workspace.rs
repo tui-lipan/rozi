@@ -244,6 +244,7 @@ pub(crate) fn render_workspace_panes(
     canvas = canvas.passthrough(true);
     let mut floating_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
+    let pane_surfaces = ctx.host_surface_limit() > 1;
     for pane in ordered_panes(workspace, focused_pane, |pane| {
         pane_border_alert(
             pane,
@@ -344,7 +345,11 @@ pub(crate) fn render_workspace_panes(
         };
         let config =
             animation::transition_config_for(ctx, pane, layer.viewport_changed, target_rect);
-        let animated_rect = ctx.transition(layer.pane_rect_key(pane.id), target_rect, config);
+        let animated_rect = if pane_surfaces {
+            target_rect
+        } else {
+            ctx.transition(layer.pane_rect_key(pane.id), target_rect, config)
+        };
 
         // Scale owns the visible motion in its clip viewport; its pane subtree always receives the
         // settled destination rather than an intermediate geometry transition value.
@@ -483,6 +488,7 @@ pub(crate) fn render_workspace_panes(
             offset,
             layer.pane_clip_key(pane.id),
             ScaleOverlay { chrome, fade },
+            pane_surfaces && !scales,
         );
         let element_rect = if scales {
             scale_clip_rect(render_rect, animation_spec.scale_from, scale_progress)
@@ -502,6 +508,7 @@ pub(crate) fn render_workspace_panes(
             u64::from(pane.id),
             format!("{}-presentation", layer.pane_clip_key(pane.id)).into(),
             theme,
+            pane_surfaces,
             // A request just reached this pane's agent, or its answer came back.
             ctx.state.agent_handoff.ripple(crate::state::HandoffTarget {
                 attachment: ctx.state.runtime_epoch,
@@ -509,6 +516,11 @@ pub(crate) fn render_workspace_panes(
                 pty_generation: pane.pty_generation,
             }),
         );
+        let element = if pane_surfaces {
+            animation::pane_surface(element, layer.pane_rect_key(pane.id), config, !scales)
+        } else {
+            element
+        };
         if title_on_seam && let Some(seam) = seam_title_element(ctx, pane, focused_pane) {
             let title_rect = FloatRect {
                 x: render_rect.x + seam.inset,
@@ -936,6 +948,7 @@ struct ScaleOverlay {
     fade: animation::Fade,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn clipped_pane_element(
     pane: Element,
     rect: FloatRect,
@@ -944,18 +957,28 @@ fn clipped_pane_element(
     slide_offset: (f32, f32),
     key: String,
     overlay: ScaleOverlay,
+    fill_viewport: bool,
 ) -> Element {
     let visible = scale_clip_rect(rect, scale_from, progress);
     let full = rect.to_rect();
     let viewport = visible.to_rect();
+    let length = |cells| {
+        if fill_viewport {
+            Length::Flex(1)
+        } else {
+            Length::Px(cells)
+        }
+    };
+    let (width, height) = (length(viewport.w), length(viewport.h));
     let pane = Frame::new()
         .border(false)
-        .width(Length::Px(full.w))
-        .height(Length::Px(full.h))
+        .width(length(full.w))
+        .height(length(full.h))
         .child(pane);
     let clipped = PanView::new()
-        .width(Length::Px(viewport.w))
-        .height(Length::Px(viewport.h))
+        .width(width)
+        .height(height)
+        .fill_content(fill_viewport)
         .offset((
             (visible.x - rect.x - slide_offset.0).round() as i32,
             (visible.y - rect.y - slide_offset.1).round() as i32,
@@ -970,28 +993,33 @@ fn clipped_pane_element(
         ..overlay.chrome.frame_style
     };
     let border = Frame::new()
-        .width(Length::Px(viewport.w))
-        .height(Length::Px(viewport.h))
+        .width(width)
+        .height(height)
         .border(overlay.chrome.show_border)
         .border_style(overlay.chrome.border_style)
         .style(overlay_style)
-        .child(Text::new(""));
-    let border = border
-        .key(format!("{key}-border"))
-        .min_width(Length::Px(viewport.w))
-        .max_width(Length::Px(viewport.w))
-        .min_height(Length::Px(viewport.h))
-        .max_height(Length::Px(viewport.h));
-    let border: Element = animation::crossfade(overlay.fade, Animated::new(border)).into();
-    ZStack::new()
-        .passthrough(true)
-        .child(clipped)
-        .child(border)
-        .min_width(Length::Px(viewport.w))
-        .max_width(Length::Px(viewport.w))
-        .min_height(Length::Px(viewport.h))
-        .max_height(Length::Px(viewport.h))
-        .key(key)
+        .child(Text::new(""))
+        .key(format!("{key}-border"));
+    let constrain = |element: Element| {
+        if fill_viewport {
+            element
+        } else {
+            element
+                .min_width(width)
+                .max_width(width)
+                .min_height(height)
+                .max_height(height)
+        }
+    };
+    let border: Element =
+        animation::crossfade(overlay.fade, Animated::new(constrain(border))).into();
+    constrain(
+        ZStack::new()
+            .passthrough(true)
+            .child(clipped)
+            .child(border)
+            .key(key),
+    )
 }
 
 fn scale_clip_rect(rect: FloatRect, scale_from: f32, progress: f32) -> FloatRect {

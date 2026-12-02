@@ -248,8 +248,8 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Opti
     }
 }
 
-/// Adopt a mouse press or drag over the copy-mode pane: a press moves the cursor, a drag selects.
-pub(crate) fn handle_pointer(
+/// Apply a selection or caret move from the mouse or the host to the copy-mode navigator.
+pub(crate) fn handle_selection(
     ctx: &mut Context<AppRoot>,
     id: crate::pane::id::PaneId,
     event: &TerminalSelectionEvent,
@@ -270,7 +270,7 @@ pub(crate) fn handle_pointer(
         return Update::none();
     };
     let selecting_before = copy.navigation.anchor().is_some();
-    if copy.navigation.handle_pointer(event, viewport) == CopyModeAction::Ignored {
+    if copy.navigation.handle_selection(event, viewport) == CopyModeAction::Ignored {
         return Update::none();
     }
     let offset = copy.navigation.scrollback_offset();

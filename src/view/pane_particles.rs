@@ -24,6 +24,7 @@ pub(crate) fn particle_pane(
     seed: u64,
     key: Key,
     theme: &Theme,
+    fill_viewport: bool,
     handoff: Option<(u64, crate::state::HandoffDirection)>,
 ) -> (FloatRect, Element) {
     // Keep this wrapper mounted at rest as well: changing terminal ancestry on the final frame
@@ -46,8 +47,25 @@ pub(crate) fn particle_pane(
         w: pane.w,
         h: pane.h,
     };
-    let canvas = Canvas::new().passthrough(true).child_at(inner, child);
-    let mut scope = EffectScope::new().child(canvas);
+    let body: Element = if fill_viewport {
+        // Keep the padding for effects while letting the pane fill the held motion allocation.
+        Frame::new()
+            .border(false)
+            .padding(Padding {
+                left: inner.x as u16,
+                top: inner.y as u16,
+                right: pad_x as u16,
+                bottom: pad_y as u16,
+            })
+            .child(child)
+            .into()
+    } else {
+        Canvas::new()
+            .passthrough(true)
+            .child_at(inner, child)
+            .into()
+    };
+    let mut scope = EffectScope::new().child(body);
     if !matches!(motion, PanePaintMotion::Fixed(1.0)) {
         scope = scope.custom_effect(ParticleEffect::new(
             inner,
@@ -660,6 +678,7 @@ mod tests {
                 4,
                 "particles".into(),
                 &ctx.theme(),
+                false,
                 None,
             );
             Canvas::new().child_at(rect.to_rect(), element).into()
@@ -694,6 +713,7 @@ mod tests {
                     4,
                     "particles".into(),
                     &theme,
+                    false,
                     None,
                 );
                 let (outer, pane) = (outer.to_rect(), rect.to_rect());

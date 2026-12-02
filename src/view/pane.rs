@@ -1,8 +1,7 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
     CapStyle, DecorationGlyph, EdgeDecoration, EffectAmount, FloatRect, PointerShape,
-    TerminalDecoration, TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalPos,
-    TerminalSelection,
+    TerminalDecoration, TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalSelection,
 };
 
 use crate::config::{BadgeColor, PaneConfig};
@@ -1404,14 +1403,7 @@ pub(crate) fn pane_element(
                 },
             ));
         }
-        if copying {
-            // Copy mode owns the pointer: presses and drags move its cursor and selection, and
-            // none reach a program that tracks the mouse.
-            terminal_widget = terminal_widget.on_selection(
-                ctx.link()
-                    .callback(move |event| Msg::PaneSelection(id, event)),
-            );
-        } else if pinned_target.is_none() {
+        if !copying && pinned_target.is_none() {
             terminal_widget = terminal_widget
                 .on_link_activate(ctx.link().callback(move |event: TerminalLinkEvent| {
                     Msg::PaneLinkActivate(id, event.kind, event.uri)
@@ -1434,6 +1426,16 @@ pub(crate) fn pane_element(
         // Copy mode controls the selection: its anchored range, or none while only the cursor
         // moves, since the caret already marks that cell.
         terminal_widget = terminal_widget.selection(copy_mode_selection(ctx, id));
+        if terminal_ready || ctx.cell_size().is_some() {
+            // Mouse selection uses the live terminal. A host can also select retained text in
+            // an inactive pane while copy mode owns its caret.
+            terminal_widget = terminal_widget.on_selection(ctx.link().callback_opt(
+                move |event: TerminalSelectionEvent| {
+                    (terminal_ready || event.host_focus.is_some())
+                        .then_some(Msg::PaneSelection(id, event))
+                },
+            ));
+        }
     }
     let remote = ctx.state.current().remote_target.is_some();
     let mut name = format!("Pane {id}: {}", pane.titlebar_title(remote));
@@ -2555,15 +2557,15 @@ fn copy_mode_cursor(ctx: &Context<AppRoot>, id: PaneId) -> Option<(u16, u16)> {
 }
 
 pub(crate) fn selection_for_render(selection: &TerminalSelection) -> TerminalSelection {
-    let (start, end) = selection.normalized();
-    TerminalSelection {
-        anchor: start,
-        // Exclusive end column so the cursor/anchor cell is included in the highlight.
-        cursor: TerminalPos {
-            line: end.line,
-            col: end.col.saturating_add(1),
-        },
-    }
+    let mut selection = *selection;
+    let end = if selection.normalized().0 == selection.anchor {
+        &mut selection.cursor
+    } else {
+        &mut selection.anchor
+    };
+    // Extend the larger endpoint to include both copy-mode cells while keeping the direction.
+    end.col = end.col.saturating_add(1);
+    selection
 }
 
 /// Whether the app permits this pane a caret at all; the child program still decides whether it

@@ -3958,7 +3958,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 [[package]]
 name = "tui-lipan"
 version = "0.50.2"
-source = "git+https://github.com/tui-lipan/tui-lipan.git?rev=9bc363e1f2fa28ece3c74a3d1c66fcda043099aa#9bc363e1f2fa28ece3c74a3d1c66fcda043099aa"
+source = "git+https://github.com/tui-lipan/tui-lipan.git?rev=273c26a692fde5ae2af14b1fa18538840803f63a#273c26a692fde5ae2af14b1fa18538840803f63a"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -4014,7 +4014,7 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "git+https://github.com/tui-lipan/tui-lipan.git?rev=9bc363e1f2fa28ece3c74a3d1c66fcda043099aa#9bc363e1f2fa28ece3c74a3d1c66fcda043099aa"
+source = "git+https://github.com/tui-lipan/tui-lipan.git?rev=273c26a692fde5ae2af14b1fa18538840803f63a#273c26a692fde5ae2af14b1fa18538840803f63a"
 dependencies = [
  "pkg-config",
  "sha2 0.11.1",
@@ -4024,7 +4024,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.50.2"
-source = "git+https://github.com/tui-lipan/tui-lipan.git?rev=9bc363e1f2fa28ece3c74a3d1c66fcda043099aa#9bc363e1f2fa28ece3c74a3d1c66fcda043099aa"
+source = "git+https://github.com/tui-lipan/tui-lipan.git?rev=273c26a692fde5ae2af14b1fa18538840803f63a#273c26a692fde5ae2af14b1fa18538840803f63a"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",

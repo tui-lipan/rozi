@@ -80,7 +80,23 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>, source: PaneId, text: &str) -> Up
             file.as_deref().unwrap_or_default(),
         );
     }
-    match tui_lipan::utils::open_url(text) {
+    open_pane_url(ctx, text)
+}
+
+pub(crate) fn open_pane_url(ctx: &mut Context<AppRoot>, url: &str) -> Update {
+    let result = ctx
+        .host()
+        .for_pane()
+        .on_done(ctx.link().callback(crate::Msg::PaneUrlOpened))
+        .open_url(url);
+    url_opened(ctx, result)
+}
+
+pub(crate) fn url_opened(
+    ctx: &mut Context<AppRoot>,
+    result: tui_lipan::host::ServiceResult,
+) -> Update {
+    match result {
         Ok(()) => Update::none(),
         Err(error) => failed(ctx, error.to_string()),
     }
@@ -103,10 +119,7 @@ fn open_destination_with_file(
             };
             execute(ctx, source, action, hint_text, target)
         }
-        crate::state::OpenDestination::System => match tui_lipan::utils::open_url(url_to_open) {
-            Ok(()) => Update::none(),
-            Err(error) => failed(ctx, error.to_string()),
-        },
+        crate::state::OpenDestination::System => open_pane_url(ctx, url_to_open),
     }
 }
 

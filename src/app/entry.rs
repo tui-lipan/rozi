@@ -73,6 +73,26 @@ pub(crate) fn sync_cursor_trail(ctx: &mut Context<super::AppRoot>) {
     }
 }
 
+struct TerminalHostServices;
+
+impl tui_lipan::host::HostServices for TerminalHostServices {
+    fn notify(
+        &mut self,
+        notification: &tui_lipan::host::Notification,
+        reply: tui_lipan::host::Reply,
+    ) {
+        crate::platform::notifications::notify(&notification.title, &notification.body);
+        reply.answer(Ok(()));
+    }
+
+    fn open_url(&mut self, url: &str, reply: tui_lipan::host::Reply) {
+        reply.answer(
+            tui_lipan::utils::open_url(url)
+                .map_err(|error| tui_lipan::host::ServiceError::Failed(error.to_string())),
+        );
+    }
+}
+
 pub(crate) fn clipboard_config(config: &Config) -> ClipboardConfig {
     // OSC52 always targets the *local* terminal emulator that hosts this client. Under `--remote`
     // that is what we want: copy from a remote pane reaches the local clipboard. Disabling
@@ -516,6 +536,12 @@ pub fn run() -> Result<()> {
     };
 
     let app = App::new()
+        .terminal_host_services(TerminalHostServices)
+        .pane_policy(tui_lipan::host::PanePolicy {
+            notifications: true,
+            bell: true,
+            ..Default::default()
+        })
         .live_host_terminal_colors(true)
         .toast_placement(ToastPlacement::BottomEnd)
         .toast_margin((1, 2, 1, 1))

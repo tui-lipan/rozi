@@ -17,7 +17,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         return;
     }
     let title = window_title(&ctx.state);
-    ctx.set_title(title);
+    let _ = ctx.host().for_pane().set_title(&title);
 }
 
 fn window_title(state: &State) -> String {

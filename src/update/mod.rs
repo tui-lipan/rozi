@@ -605,6 +605,14 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             panes::copy_feedback_expired(ctx, attachment, id, epoch)
         }
         Msg::PanePaste(id, event) => crate::ops::attachments::paste(ctx, id, event),
+        Msg::PaneClipboardRead {
+            id,
+            local,
+            generation,
+            epoch,
+            content,
+        } => crate::actions::paste_clipboard_answer(ctx, id, local, generation, epoch, content),
+        Msg::PaneUrlOpened(result) => crate::ops::links::url_opened(ctx, result),
         Msg::AttachmentUploadFinished(result) => {
             if let Err(error) = result {
                 crate::pane::pty_events::notify_error(ctx, "Paste failed", error);

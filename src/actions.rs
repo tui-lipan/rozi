@@ -1,5 +1,5 @@
 use tui_lipan::prelude::*;
-use tui_lipan::{PasteOrigin, TerminalKeyModes, TerminalPasteEvent, encode_paste};
+use tui_lipan::{PasteOrigin, TerminalPasteEvent, encode_paste};
 
 use crate::AppRoot;
 use crate::config::UserCommandAction;
@@ -34,42 +34,86 @@ fn paste_from_focused_pane(ctx: &mut Context<AppRoot>) -> Update {
 
 /// Read the system clipboard and send it to pane `id`, as [`paste_from_focused_pane`] does.
 pub(crate) fn paste_into_pane(ctx: &mut Context<AppRoot>, id: crate::pane::id::PaneId) -> Update {
-    if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
-        return match ctx.clipboard().read_content() {
-            Ok(Some(content)) => crate::ops::attachments::paste(
-                ctx,
-                id,
-                TerminalPasteEvent {
-                    content,
-                    origin: PasteOrigin::Clipboard,
-                },
-            ),
-            Ok(None) => Update::none(),
-            Err(err) => {
-                crate::pane::pty_events::notify_error(ctx, "Paste failed", err.to_string());
-                Update::full()
-            }
-        };
+    use tui_lipan::host::{ClipboardFormat, ClipboardSelection};
+
+    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local) else {
+        return Update::none();
+    };
+    let generation = pane.pty_generation;
+    let epoch = ctx.state.runtime_epoch;
+    let received = ctx
+        .link()
+        .callback(move |content| crate::Msg::PaneClipboardRead {
+            id,
+            local,
+            generation,
+            epoch,
+            content,
+        });
+    let host = ctx.host();
+    let result = if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
+        host.read_clipboard_content(received)
+    } else {
+        host.read_clipboard(
+            ClipboardSelection::Clipboard,
+            ClipboardFormat::Text,
+            received,
+        )
+    };
+    match result {
+        Ok(()) => Update::none(),
+        Err(err) => {
+            crate::pane::pty_events::notify_error(ctx, "Paste failed", err.to_string());
+            Update::full()
+        }
     }
-    let text = match ctx.clipboard().read() {
-        Ok(text) => text,
+}
+
+pub(crate) fn paste_clipboard_answer(
+    ctx: &mut Context<AppRoot>,
+    id: crate::pane::id::PaneId,
+    local: bool,
+    generation: u64,
+    epoch: u64,
+    content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
+) -> Update {
+    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
+        .filter(|pane| pane.pty_generation == generation && !pane.closing)
+        .filter(|_| ctx.state.runtime_epoch == epoch)
+    else {
+        return Update::none();
+    };
+    let content = match content {
+        Ok(Some(content)) => content,
+        Ok(None) => return Update::none(),
         Err(err) => {
             crate::pane::pty_events::notify_error(ctx, "Paste failed", err.to_string());
             return Update::full();
         }
     };
-    if text.is_empty() {
-        return Update::full();
+    if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
+        return crate::ops::attachments::paste_in_namespace(
+            ctx,
+            id,
+            local,
+            TerminalPasteEvent {
+                content,
+                origin: PasteOrigin::Clipboard,
+            },
+        );
     }
-    let modes = find_pane(&ctx.state, id).map_or(TerminalKeyModes::default(), |pane| {
-        pane.terminal.snapshot().key_modes
-    });
+    let tui_lipan::ClipboardContent::Text(text) = content else {
+        return Update::none();
+    };
+    if text.is_empty() {
+        return Update::none();
+    }
+    let modes = pane.terminal.screen_handle().key_modes();
     if let Err(err) = crate::pane::pty_events::send_pane_bytes(ctx, id, encode_paste(&text, modes))
     {
         crate::pane::pty_events::notify_error(ctx, "Paste failed", err);
     }
-    // The app-level paste action writes straight to the PTY, so it misses the widget input path
-    // that acknowledges an ordinary paste. Same act, same answer.
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
     Update::full()
 }

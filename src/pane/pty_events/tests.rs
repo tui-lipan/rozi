@@ -29,6 +29,7 @@ fn server_key_forwarding_enqueues_session_input_bytes() {
     use tui_lipan::TestBackend;
 
     crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(AppRoot::default());
         let (client, rx) = SessionClient::test_channel();
         let state = backend.state_mut();
@@ -42,10 +43,26 @@ fn server_key_forwarding_enqueues_session_input_bytes() {
         backend.focus_next();
         while rx.try_recv().is_ok() {}
 
-        backend.send_key(key(KeyCode::F(5), KeyMods::ALT)).unwrap();
-        backend
-            .send_key(key(KeyCode::Char('c'), KeyMods::CTRL))
-            .unwrap();
+        let legacy = [
+            (key(KeyCode::F(5), KeyMods::ALT), b"\x1b[15;3~".as_slice()),
+            (key(KeyCode::Up, KeyMods::ALT), b"\x1b[1;3A".as_slice()),
+            (key(KeyCode::Down, KeyMods::ALT), b"\x1b[1;3B".as_slice()),
+            (key(KeyCode::Right, KeyMods::ALT), b"\x1b[1;3C".as_slice()),
+            (key(KeyCode::Left, KeyMods::ALT), b"\x1b[1;3D".as_slice()),
+            (key(KeyCode::F(1), KeyMods::NONE), b"\x1bOP".as_slice()),
+            (key(KeyCode::F(2), KeyMods::NONE), b"\x1bOQ".as_slice()),
+            (key(KeyCode::F(3), KeyMods::NONE), b"\x1bOR".as_slice()),
+            (key(KeyCode::F(4), KeyMods::NONE), b"\x1bOS".as_slice()),
+            (
+                key(KeyCode::Char('5'), KeyMods::NONE)
+                    .with_physical(Some(tui_lipan::PhysicalKey::Numpad5)),
+                b"5".as_slice(),
+            ),
+            (key(KeyCode::Char('c'), KeyMods::CTRL), b"\x03".as_slice()),
+        ];
+        for (event, _) in legacy {
+            backend.send_key(event).unwrap();
+        }
 
         let inputs = || {
             rx.try_iter()
@@ -63,7 +80,7 @@ fn server_key_forwarding_enqueues_session_input_bytes() {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(inputs(), [b"[15~".to_vec(), vec![3]]);
+        assert_eq!(inputs(), legacy.map(|(_, bytes)| bytes));
 
         backend.state_mut().current_mut().workspaces[0].panes[0]
             .terminal

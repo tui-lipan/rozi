@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use tui_lipan::core::event::MouseKind;
 use tui_lipan::prelude::*;
-use tui_lipan::{ForwardedMouseEvent, TerminalInputKind, TerminalKeyModes, key_event_to_bytes};
+use tui_lipan::{ForwardedMouseEvent, TerminalInputKind};
 
 use crate::AppRoot;
 use crate::pane::id::PaneId;
@@ -17,9 +17,7 @@ pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: K
     }
     forward_keyboard_input(ctx, id, key.is_dispatched(), |terminal| {
         let modes = terminal.screen_handle().key_modes();
-        encode_for_rozi(key, modes, |key, modes| {
-            terminal.key_encoder.encode(key, modes)
-        })
+        terminal.key_encoder.encode(key, modes)
     })
 }
 
@@ -349,41 +347,4 @@ fn scroll_offset_shapes_view(state: &crate::state::State, id: PaneId) -> bool {
         .as_ref()
         .is_some_and(|copy| copy.target == id);
     searched || hinted || copying
-}
-
-pub(crate) fn terminal_key_event_bytes(key: KeyEvent, modes: TerminalKeyModes) -> Option<Vec<u8>> {
-    encode_for_rozi(key, modes, key_event_to_bytes)
-}
-
-/// Keep Rozi's established ESC prefix for legacy Alt-only navigation and function keys.
-/// Programs negotiating Kitty keys receive the shared encoder's protocol bytes verbatim.
-fn encode_for_rozi(
-    mut key: KeyEvent,
-    modes: TerminalKeyModes,
-    encode: impl FnOnce(KeyEvent, TerminalKeyModes) -> Option<Vec<u8>>,
-) -> Option<Vec<u8>> {
-    let escape_prefix = !modes.kitty_keyboard.any()
-        && key.mods == KeyMods::ALT
-        && matches!(
-            key.code,
-            KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::Home
-                | KeyCode::End
-                | KeyCode::Insert
-                | KeyCode::Delete
-                | KeyCode::PageUp
-                | KeyCode::PageDown
-                | KeyCode::F(_)
-        );
-    if escape_prefix {
-        key.mods = KeyMods::NONE;
-    }
-    let mut bytes = encode(key, modes)?;
-    if escape_prefix {
-        bytes.insert(0, b'');
-    }
-    Some(bytes)
 }

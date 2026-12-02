@@ -2025,9 +2025,7 @@ impl SessionServer {
                     bytes.extend(text.into_bytes());
                 }
                 Ok(crate::input::send_keys::SendKeysItem::Key(event)) => {
-                    let Some(encoded) =
-                        crate::pane::pty_events::terminal_key_event_bytes(event, modes)
-                    else {
+                    let Some(encoded) = tui_lipan::key_event_to_bytes(event, modes) else {
                         return Err(ControlResponse::error(
                             "key is not representable for session forwarding yet",
                         ));

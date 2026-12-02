@@ -249,6 +249,7 @@ screen = { regex = true, all_of = [
     "press esc to interrupt",
     "ctrl\\+c to interrupt",
     "\\? for shortcuts",
+    "↓ to manage",
     "(?m)^\\s*❯\\s*\\d+\\. ",
     "esc to cancel",
 ] }

@@ -3782,6 +3782,21 @@ mod tests {
                 (Some("other".into()), Blocked)
             ]
         );
+        // A usage-limit banner above the shell counter keeps the pane from reading as done
+        // while the limit is still active.
+        server.panes.get_mut(&7).unwrap().agent.identity = Some("claude".into());
+        let usage_limit = crate::agent_detection::fixtures::captured_screen(
+            "claude",
+            "usage-limit-with-background-shell",
+        );
+        draw(&mut server, &usage_limit);
+        assert_eq!(
+            states(&server),
+            [
+                (Some("shown".into()), Working),
+                (Some("other".into()), Blocked)
+            ]
+        );
 
         // A client showing none of its conversations: nothing to attach the report to.
         server.panes.get_mut(&7).unwrap().runtime.rows =

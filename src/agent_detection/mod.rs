@@ -54,35 +54,62 @@ pub fn agent_program_status<'a>(
 }
 
 /// Claude can keep reporting `working` over OSC 7501 while a background shell outlives
-/// its turn. Require the live prompt, its shell counter, and the just-finished summary
-/// together: a shell counter also appears during active turns, and old summaries remain
-/// in the transcript.
+/// its turn. Match its live composer and footer shell counter (`N shell(s)` with
+/// `↓ to manage`), without any active spinner, interrupt/cancel hint, or dialog chrome.
+///
+/// Checking the composer and footer instead of requiring a `✻ … still running` summary
+/// directly above it handles hints above the divider, multi-line recaps, `/clear`, prompt
+/// suggestions on `❯`, default permission mode, and multi-line footers. Typing a draft
+/// into `❯` drops `↓ to manage`, and an active turn shows an interrupt hint, a live
+/// activity row, or a title spinner.
 pub(crate) fn claude_finished_with_background_shell(
     snapshot: &tui_lipan::TerminalRenderSnapshot,
     title: &str,
 ) -> bool {
-    static FINISHED: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(concat!(
-            r"(?m)^✻ [^\n]+ · (?:done \d{1,2}:\d{2}(?: [AP]M)? · )?[1-9]\d* shells? still running[ \t]*\n",
-            r"(?:[ \t]*\n)*(?:※ recap:[^\n]*\n(?:[ \t]*\n)*)?",
-            r"─{8,}[^\n]*\n❯[ \t\u{a0}]*\n─{8,}[ \t]*\n",
-            r"[ \t]*[⏸⏵›»]+[^\n]* · [1-9]\d* shells?\b[^\n]*\s*\z",
-        ))
-        .expect("valid Claude background shell prompt pattern")
+    static COMPOSER_AND_FOOTER: std::sync::LazyLock<regex_lite::Regex> =
+        std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(r"(?ms)^─{8,}[^\n]*\n[ \t]*❯[^\n]*\n─{8,}[^\n]*\n(?<below>.+)\z")
+                .expect("valid Claude composer pattern")
+        });
+    static LIVE_SHELLS: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"\b[1-9]\d* shells?\b").expect("valid Claude shell counter pattern")
     });
+    static LIVE_ACTIVITY: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"(?m)^\s*[*·✢✶✻✽]\s+\S.*…(?:\s+\(\d+[smh](?:\s|·)|\s*$)")
+            .expect("valid Claude live activity pattern")
+    });
+    static OPTION_CURSOR: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"(?m)^\s*❯\s*\d+\. ").expect("valid Claude option cursor pattern")
+    });
+    const ACTIVE_HINTS: &[&str] = &[
+        "esc to interrupt",
+        "esc again to interrupt",
+        "press esc to interrupt",
+        "ctrl+c to interrupt",
+        "esc interrupt",
+        "esc to cancel",
+    ];
     let active_title = title
         .chars()
         .next()
         .is_some_and(|ch| matches!(ch, '◐'..='◓' | '\u{2800}'..='\u{28ff}'));
+    if active_title {
+        return false;
+    }
+    let footer = logical_footer_text(snapshot);
+    let lower_footer = footer.to_lowercase();
+    let Some(captures) = COMPOSER_AND_FOOTER.captures(&lower_footer) else {
+        return false;
+    };
+    let below = captures.name("below").map_or("", |m| m.as_str());
+    if !LIVE_SHELLS.is_match(below) || !below.contains("↓ to manage") {
+        return false;
+    }
+    if ACTIVE_HINTS.iter().any(|hint| lower_footer.contains(hint)) {
+        return false;
+    }
     let screen = logical_screen_text(snapshot);
-    !active_title
-        && !screen
-            .lines()
-            .rfind(|line| !line.trim().is_empty())
-            .is_some_and(|footer| {
-                footer.contains("esc to interrupt") || footer.contains("esc to cancel")
-            })
-        && FINISHED.is_match(&screen)
+    !LIVE_ACTIVITY.is_match(&screen) && !OPTION_CURSOR.is_match(&screen)
 }
 
 /// What one detection sweep saw.
@@ -462,6 +489,7 @@ fn usage_limit_reset(warning: &str) -> Option<String> {
         .lines()
         .find_map(|line| line.split_once("limit resets "))
     {
+        let time = time.split_once(" · ").map_or(time, |(time, _)| time);
         return crate::session::protocol::clean_pane_text(time, 80);
     }
     if let Some((_, delay)) = warning
@@ -1187,6 +1215,52 @@ ts
             observed.blocker.and_then(|blocker| blocker.reset.clone()),
             Some("2pm".into())
         );
+    }
+
+    #[test]
+    fn claude_background_shell_detection_handles_real_idle_chrome_and_rejects_active_turns() {
+        let snapshot = |screen: &str| tui_lipan::TerminalRenderSnapshot {
+            text: screen.into(),
+            ..Default::default()
+        };
+
+        // Idle screens with hints above the divider, prompt suggestions, multi-line footers,
+        // no `✻` summary (e.g. after `/clear`), and default mode (no mode icon).
+        for screen in [
+            fixtures::captured_screen("claude", "idle-with-background-shell-and-hint"),
+            fixtures::captured_screen("claude", "idle-with-background-shell-after-clear"),
+            "\
+────────────────────────────────────────────────────────────────────────
+❯ Try \"check the test results\"
+────────────────────────────────────────────────────────────────────────
+  1 shell · ↓ to manage
+  status line below"
+                .to_string(),
+        ] {
+            assert!(
+                claude_finished_with_background_shell(&snapshot(&screen), "✳ Project"),
+                "expected idle background-shell screen to match:\n{screen}"
+            );
+        }
+
+        // Active turns, active title spinners, and typed drafts (which drop `↓ to manage`).
+        let idle = fixtures::captured_screen("claude", "idle-with-background-shell");
+        assert!(!claude_finished_with_background_shell(
+            &snapshot(&idle),
+            "⠐ Project"
+        ));
+        assert!(!claude_finished_with_background_shell(
+            &snapshot(&idle.replace(" · ↓ to manage", " · esc to interrupt · ↓ to manage")),
+            "✳ Project"
+        ));
+        assert!(!claude_finished_with_background_shell(
+            &snapshot(&idle.replace(" · ↓ to manage", "")),
+            "✳ Project"
+        ));
+        assert!(!claude_finished_with_background_shell(
+            &snapshot(&format!("· Envisioning… (1s · ↓ 35 tokens)\n\n{idle}")),
+            "✳ Project"
+        ));
     }
 
     /// Reduced from two live panes: an idle Claude Code pane that read as a run in flight because

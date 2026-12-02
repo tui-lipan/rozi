@@ -3,8 +3,8 @@
 # approvals, footer versus transcript interrupt hints - are asserted inline in
 # `src/agent_detection/mod.rs`, where they can also be run against another agent's rules.
 source = "capture"
-captured_at = "2026-08-20..2026-11-20"
-notes = "Claude Code v2.1.237 first-launch cases; queued-input screen added 2026-09-01; v2.1.294 unnumbered trust dialog added 2026-10-12; v2.1.329 usage-limit pause added 2026-11-20; v2.1.332 background shell captured 2026-11-30"
+captured_at = "2026-08-20..2026-12-02"
+notes = "Claude Code v2.1.237 first-launch cases; queued-input screen added 2026-09-01; v2.1.294 unnumbered trust dialog added 2026-10-12; v2.1.329 usage-limit pause added 2026-11-20; v2.1.332 background shell captured 2026-11-30; v2.1.333 background-shell variants and usage-limit footer captured 2026-12-02"
 
 # Claude's OSC records for the conversation and dev server both still said working on this screen.
 # Its recap and conversation name are scrubbed, and the full-width dividers shortened for replay.
@@ -20,6 +20,53 @@ screen = '''
 ❯
 ────────────────────────────────────────────────────────────────────────────────────────
   ⏵⏵ bypass permissions on · ← 1 agent · PR #512 · 1 shell · ↓ to manage
+'''
+
+# Captured from Claude Code 2.1.333 on 2026-12-02. A right-aligned hint above the composer
+# divider used to break the background-shell completion matcher and leave OSC 7501 pinned to
+# working until the hint cleared.
+[[case]]
+name = "idle-with-background-shell-and-hint"
+state = "idle"
+screen = '''
+✻ Cooked for 1s · done 12:39 PM · 1 shell still running
+                                                          ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · 1 shell · ↓ to manage
+'''
+
+# Captured from Claude Code 2.1.333 on 2026-12-02. Running /clear while a background shell
+# outlives the conversation leaves no `✻ … still running` summary above the composer.
+[[case]]
+name = "idle-with-background-shell-after-clear"
+state = "idle"
+screen = '''
+❯ /clear
+
+────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage
+'''
+
+# Captured from Claude Code 2.1.333 on 2026-12-02. The reset time is followed by ` · ` links on
+# the same line, and the mode/shell row sits below it; the reset parser must stop at ` · ` so
+# the blocker can lift at 2pm, and the pane must not read as done while blocked.
+[[case]]
+name = "usage-limit-with-background-shell"
+state = "blocked"
+blocker = "usage-limit"
+reset = "2pm"
+screen = '''
+✻ Brewed for 6s · done 12:43 PM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 2pm · clau.de/wrap-up · /upgrade to keep using Claude Code
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage
 '''
 
 # Caught, where Codex's and Copilot's equivalents were not: the option cursor starts its line, which

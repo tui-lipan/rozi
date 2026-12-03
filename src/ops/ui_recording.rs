@@ -1418,31 +1418,21 @@ mod tests {
                 "{name}"
             );
             assert!(toast.ends_with(name.as_str()), "{toast}");
-            let path = dir.path().join(name).display().to_string();
-            assert!(
-                backend
-                    .state()
-                    .replaceable_toasts
-                    .values()
-                    .any(|toast| { toast.content() == format!("UI recording started\u{0}{path}") })
-            );
+            let path = dir.path().join(name);
+            let shown_path = crate::platform::paths::compress_home(&path.to_string_lossy());
+            assert!(backend.state().replaceable_toasts.values().any(|toast| {
+                toast.content() == format!("UI recording started\u{0}{shown_path}")
+            }));
 
             backend
                 .dispatch(Msg::RunAction(Action::ToggleUiRecording))
                 .unwrap();
             let toast = wait_for_toast(&mut backend, "UI recording stopped");
             assert!(toast.ends_with(name.as_str()), "{toast}");
-            assert!(
-                backend
-                    .state()
-                    .replaceable_toasts
-                    .values()
-                    .any(|toast| { toast.content() == format!("UI recording stopped\u{0}{path}") })
-            );
-            assert_eq!(
-                replay(&dir.path().join(name)).end.unwrap().reason,
-                EndReason::Stopped
-            );
+            assert!(backend.state().replaceable_toasts.values().any(|toast| {
+                toast.content() == format!("UI recording stopped\u{0}{shown_path}")
+            }));
+            assert_eq!(replay(&path).end.unwrap().reason, EndReason::Stopped);
         });
     }
 

@@ -235,12 +235,45 @@ fn xdg_user_dir_value(value: &str, home: &std::path::Path) -> Option<PathBuf> {
 
 pub(crate) const ROZI_RUNTIME_DIR_ENV: &str = "ROZI_RUNTIME_DIR";
 
+/// Strip a Windows `\\?\` verbatim prefix from a canonicalized path when the plain spelling is
+/// equivalent, so downstream tools that reject verbatim paths (such as PowerShell treating `\\?\`
+/// as a remote UNC path under `RemoteSigned`) receive a normal drive or UNC path.
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let simplified = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            rest.to_owned()
+        } else {
+            return path;
+        }
+    } else {
+        return path;
+    };
+    if simplified.len() >= 248
+        || simplified
+            .split('\\')
+            .any(|part| part.ends_with([' ', '.']))
+    {
+        return path;
+    }
+    PathBuf::from(simplified)
+}
+
 /// Select an isolated root before starting any work or subprocesses. Children keep the root but
 /// get their own routing variables when Rozi starts them.
 pub(crate) fn select_runtime_dir(path: &std::path::Path) -> io::Result<()> {
     let root = std::env::current_dir()?.join(path);
     fs_security::ensure_private_dir(&root)?;
-    let root = root.canonicalize()?;
+    let root = strip_windows_verbatim_prefix(root.canonicalize()?);
     // Called on startup, before any threads have read or captured the process environment.
     unsafe {
         for (key, _) in std::env::vars_os() {

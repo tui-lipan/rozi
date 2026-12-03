@@ -1891,6 +1891,14 @@ mod tests {
                 .unwrap();
             assert!(backend.state().desktop_setting_editor.is_none());
 
+            assert_eq!(
+                SettingsTab::Appearance.stepped(false, InputFrontend::Terminal),
+                SettingsTab::Bars
+            );
+            assert_eq!(
+                SettingsTab::Appearance.stepped(false, InputFrontend::Desktop),
+                SettingsTab::Desktop
+            );
             backend.state_mut().config.input.frontend = InputFrontend::Desktop;
             backend
                 .dispatch(Msg::SettingsTabSelected(SettingsTab::Desktop))

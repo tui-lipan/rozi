@@ -28,12 +28,12 @@ pub enum SettingsTab {
 impl SettingsTab {
     pub const ALL: [Self; 8] = [
         Self::Appearance,
+        Self::Desktop,
         Self::Bars,
         Self::Motion,
         Self::Input,
         Self::Alerts,
         Self::Sessions,
-        Self::Desktop,
         Self::All,
     ];
 

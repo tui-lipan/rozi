@@ -123,12 +123,25 @@ fn open_lock(path: &Path) -> io::Result<File> {
 /// hold up a caller that may be the UI, so a lock that is not free in time is given up on and the
 /// caller goes ahead without it.
 fn lock_for_a_while(lock: &File) -> bool {
-    let deadline = Instant::now() + LOCK_WAIT;
+    let start = Instant::now();
+    let deadline = start + LOCK_WAIT;
+    // Yield briefly before sleeping: Windows' default timer ticks at ~15.6 ms, so sleeping on the
+    // first contention turns a sub-millisecond write into a long wait and can starve writers past
+    // `LOCK_WAIT`.
+    let spin_until = start + Duration::from_millis(2);
     loop {
         match lock.try_lock() {
             Ok(()) => return true,
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(LOCK_POLL);
+            Err(TryLockError::WouldBlock) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return false;
+                }
+                if now < spin_until {
+                    std::thread::yield_now();
+                } else {
+                    std::thread::sleep(LOCK_POLL);
+                }
             }
             Err(_) => return false,
         }

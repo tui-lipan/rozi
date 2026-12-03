@@ -12,7 +12,11 @@ type SettingGroup = (crate::state::SettingsGroup, Vec<SettingEntry>);
 fn settings_groups(ctx: &Context<AppRoot>) -> Vec<SettingGroup> {
     let config = &ctx.state.config;
     let mut groups: Vec<SettingGroup> = Vec::new();
+    let tabs = crate::state::SettingsTab::visible(config.input.frontend);
     for spec in crate::state::SETTINGS {
+        if !tabs.contains(&spec.group.tab()) {
+            continue;
+        }
         if spec.action == SettingsAction::SidebarLayoutPreset && config.sidebar.presets.is_empty() {
             continue;
         }
@@ -21,6 +25,7 @@ fn settings_groups(ctx: &Context<AppRoot>) -> Vec<SettingGroup> {
             SettingControl::ActionToggle { value, .. } => enabled_status(value(config)),
             SettingControl::Choice(choice) | SettingControl::Cycle(choice) => choice.status(config),
             SettingControl::Custom => custom_status(ctx, spec.action),
+            SettingControl::Desktop(setting) => setting.status(config),
         };
         let mut aliases: Vec<Arc<str>> = spec.aliases.iter().copied().map(Arc::from).collect();
         aliases.push(Arc::from(spec.group.label()));
@@ -380,16 +385,26 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
                 .get(event.index)?
                 .map(Msg::SettingsActivate)
         }));
+    let visible_tabs = crate::state::SettingsTab::visible(ctx.state.config.input.frontend);
+    let labels: Vec<_> = visible_tabs.iter().map(|tab| tab.label()).collect();
+    let active_tab = if query.is_empty() {
+        ctx.state.settings_navigation.tab
+    } else {
+        crate::state::SettingsTab::All
+    };
+    let active_index = visible_tabs
+        .iter()
+        .position(|tab| *tab == active_tab)
+        .unwrap_or_default();
     let tabs = super::palette::picker_tabs(
         ctx,
-        &crate::state::SettingsTab::ALL.map(|tab| tab.label()),
-        if query.is_empty() {
-            ctx.state.settings_navigation.tab.index()
-        } else {
-            crate::state::SettingsTab::All.index()
-        },
-        ctx.link().callback(|event: TabsEvent| {
-            Msg::SettingsTabSelected(crate::state::SettingsTab::ALL[event.index])
+        &labels,
+        active_index,
+        ctx.link().callback_opt(move |event: TabsEvent| {
+            visible_tabs
+                .get(event.index)
+                .copied()
+                .map(Msg::SettingsTabSelected)
         }),
     );
     let body = VStack::new()
@@ -400,7 +415,9 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .child(Spacer::new().height(Length::Px(1)))
         .child(list);
     let panel = super::palette::tabbed_picker_panel(ctx, "Settings", Length::Auto, body.into());
-    let nested = ctx.state.settings_number_editor.is_some() || ctx.state.settings_choice.is_some();
+    let nested = ctx.state.settings_number_editor.is_some()
+        || ctx.state.settings_choice.is_some()
+        || ctx.state.desktop_setting_editor.is_some();
     let panel: Element = Animated::new(panel)
         .opacity(crate::scratchpad::backdrop_dim(if nested {
             1.0
@@ -445,28 +462,28 @@ fn settings_actions(
         OverlayAction::new(
             "tab",
             "category",
-            Msg::SettingsTabSelected(tab.stepped(false)),
+            Msg::SettingsTabSelected(tab.stepped(false, ctx.state.config.input.frontend)),
             true,
         )
         .hide_hint(),
         OverlayAction::new(
             "shift-tab",
             "category",
-            Msg::SettingsTabSelected(tab.stepped(true)),
+            Msg::SettingsTabSelected(tab.stepped(true, ctx.state.config.input.frontend)),
             true,
         )
         .hide_hint(),
         OverlayAction::new(
             "left",
             "category",
-            Msg::SettingsTabSelected(tab.stepped(true)),
+            Msg::SettingsTabSelected(tab.stepped(true, ctx.state.config.input.frontend)),
             true,
         )
         .hide_hint(),
         OverlayAction::new(
             "right",
             "category",
-            Msg::SettingsTabSelected(tab.stepped(false)),
+            Msg::SettingsTabSelected(tab.stepped(false, ctx.state.config.input.frontend)),
             true,
         )
         .hide_hint(),
@@ -496,6 +513,72 @@ fn padding_summary((top, right, bottom, left): (u16, u16, u16, u16)) -> String {
     } else {
         format!("T{top} R{right} B{bottom} L{left}")
     }
+}
+
+pub(crate) const fn desktop_setting_field_key() -> &'static str {
+    "rozi-desktop-setting-field"
+}
+
+pub(crate) fn desktop_setting_overlay(ctx: &Context<AppRoot>) -> Element {
+    let Some(editor) = ctx.state.desktop_setting_editor.as_ref() else {
+        return Text::new("").into();
+    };
+    let theme = &ctx.state.theme;
+    let input = Input::bound(&editor.input)
+        .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
+        .focus_style(
+            Style::new()
+                .fg(theme.border_active)
+                .bg(theme.surface.element),
+        )
+        .selection_style(theme.text_selection)
+        .width(Length::Flex(1))
+        .border(false)
+        .padding((0, 1))
+        .on_change(ctx.link().callback(Msg::DesktopSettingChanged))
+        .on_key(ctx.link().key_handler(|event| {
+            if event.is(KeyCode::Esc) {
+                Some(Msg::DesktopSettingCancel)
+            } else if event.is(KeyCode::Enter) {
+                Some(Msg::DesktopSettingSave)
+            } else {
+                None
+            }
+        }))
+        .key(desktop_setting_field_key());
+    let mut body = VStack::new()
+        .height(Length::Auto)
+        .padding((1, 1, 0, 1))
+        .gap(1)
+        .child(input)
+        .child(
+            DocumentView::new(editor.setting.hint())
+                .height(Length::Auto)
+                .line_numbers(false)
+                .border(false)
+                .style(fg_only(&theme.muted))
+                .wrap(true),
+        );
+    if let Some(error) = &editor.error {
+        body = body.child(
+            DocumentView::new(error.clone())
+                .height(Length::Auto)
+                .line_numbers(false)
+                .border(false)
+                .style(theme.primary.bold())
+                .wrap(true),
+        );
+    }
+    body = body.child(
+        hint_row()
+            .child(hint_button(ctx, "apply", "enter", Msg::DesktopSettingSave))
+            .child(hint_button(ctx, "back", "esc", Msg::DesktopSettingCancel)),
+    );
+    nested_action_palette_modal(ctx, editor.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
+        .width(Length::Px(SETTINGS_MODAL_WIDTH))
+        .on_close(ctx.link().callback(|_| Msg::DesktopSettingCancel))
+        .child(body)
+        .key("rozi-desktop-setting-modal")
 }
 
 pub(crate) fn settings_number_overlay(ctx: &Context<AppRoot>) -> Element {

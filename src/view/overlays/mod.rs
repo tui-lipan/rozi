@@ -77,8 +77,8 @@ pub(crate) use sessions::{
     collaboration_overlay, follow_prompt_overlay, reconnecting_overlay, session_picker_overlay,
 };
 pub(crate) use settings::{
-    settings_choice_overlay, settings_number_overlay, settings_overlay, settings_query_selection,
-    theme_picker_overlay,
+    desktop_setting_field_key, desktop_setting_overlay, settings_choice_overlay,
+    settings_number_overlay, settings_overlay, settings_query_selection, theme_picker_overlay,
 };
 pub(crate) use sharing::sharing_overlay;
 pub(crate) use welcome::welcome_overlay;

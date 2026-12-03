@@ -991,7 +991,7 @@ fn load_config_for_client(
             )),
         }
     }
-    config.desktop_icon = parsed.desktop.icon.map(|icon| {
+    config.desktop_icon = non_empty(parsed.desktop.icon).map(|icon| {
         let icon = expand_path(icon);
         path.parent().unwrap_or_else(|| Path::new("")).join(icon)
     });

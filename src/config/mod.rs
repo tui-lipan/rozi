@@ -2,6 +2,7 @@ mod appearance;
 mod commands;
 mod cursor;
 mod desktop_font;
+pub(crate) use desktop_font::validate_desktop_font_setting;
 mod extensions;
 mod file;
 mod input;

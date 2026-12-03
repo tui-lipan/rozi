@@ -316,6 +316,11 @@ the failed row.
 
 ## `[desktop]`
 
+In Rozi Desktop, open **Settings → Desktop** to edit these preferences and the font
+settings below. The page saves to the same `config.toml` as the other Settings pages.
+Font changes apply immediately. Relaunch for the icon, macOS title bar, or Option-key
+behavior. Changes to `second_instance` take effect on the next launch.
+
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |

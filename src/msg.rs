@@ -199,6 +199,10 @@ pub enum Msg {
     },
     CloseExtensionDetail,
     CloseSettingsNumberEditor,
+    DesktopSettingChanged(InputEvent),
+    DesktopSettingSave,
+    DesktopSettingsSaved,
+    DesktopSettingCancel,
     /// An edit to the Settings number editor's field at this index.
     SettingsNumberChanged(usize, InputEvent),
     /// Focus landed on the number editor's field at this index, so the dialog can mark it.

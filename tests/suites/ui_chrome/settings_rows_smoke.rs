@@ -237,8 +237,11 @@ fn settings_all_keeps_every_control_available() {
                 layout: rozi::config::SidebarDockLayout::default(),
             });
         let frame = rendered_rows(&mut backend);
-        let rows = SettingsAction::all().count();
+        let rows = SettingsAction::all()
+            .filter(|action| action.spec().group.tab() != SettingsTab::Desktop)
+            .count();
         assert!(frame.contains(&format!("{rows}/{rows}")), "{frame}");
+        assert!(!frame.contains("Font family"), "{frame}");
         assert!(!frame.contains("Extensions"), "{frame}");
         let body = list_body(&frame);
         for group in [

@@ -106,6 +106,23 @@ impl DesktopFontFileConfig {
     }
 }
 
+pub(crate) fn validate_desktop_font_setting(key: &str, value: &str) -> Result<(), String> {
+    let parsed = toml::from_str::<toml::Table>(&format!("{key} = {value}"))
+        .map_err(|error| error.message().to_owned())?;
+    if parsed.len() != 1 || !parsed.contains_key(key) {
+        return Err("Enter one value".to_owned());
+    }
+    let file: DesktopFontFileConfig = toml::Value::Table(parsed)
+        .try_into()
+        .map_err(|error: toml::de::Error| error.message().to_owned())?;
+    let mut warnings = Vec::new();
+    file.resolve(&mut warnings);
+    match warnings.into_iter().next() {
+        Some(warning) => Err(warning),
+        None => Ok(()),
+    }
+}
+
 fn tag(name: &str, table: &str, warnings: &mut Vec<String>) -> Option<[u8; 4]> {
     if let Ok(tag) = <[u8; 4]>::try_from(name.as_bytes())
         && tag.iter().all(|byte| matches!(byte, b' '..=b'~'))

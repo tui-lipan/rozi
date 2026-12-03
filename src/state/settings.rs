@@ -6,6 +6,8 @@ use crate::state::AlertMode;
 use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 
 mod catalog;
+mod desktop;
+pub use desktop::{DesktopSetting, DesktopSettingEditor};
 
 pub use catalog::*;
 
@@ -19,17 +21,19 @@ pub enum SettingsTab {
     Input,
     Alerts,
     Sessions,
+    Desktop,
     All,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Appearance,
         Self::Bars,
         Self::Motion,
         Self::Input,
         Self::Alerts,
         Self::Sessions,
+        Self::Desktop,
         Self::All,
     ];
 
@@ -41,6 +45,7 @@ impl SettingsTab {
             Self::Input => "Input",
             Self::Alerts => "Alerts",
             Self::Sessions => "Sessions",
+            Self::Desktop => "Desktop",
             Self::All => "All",
         }
     }
@@ -52,9 +57,20 @@ impl SettingsTab {
             .unwrap_or_default()
     }
 
-    pub fn stepped(self, reverse: bool) -> Self {
-        let step = if reverse { Self::ALL.len() - 1 } else { 1 };
-        Self::ALL[(self.index() + step) % Self::ALL.len()]
+    pub fn visible(frontend: crate::config::InputFrontend) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|tab| {
+                *tab != Self::Desktop || frontend != crate::config::InputFrontend::Terminal
+            })
+            .collect()
+    }
+
+    pub fn stepped(self, reverse: bool, frontend: crate::config::InputFrontend) -> Self {
+        let tabs = Self::visible(frontend);
+        let index = tabs.iter().position(|tab| *tab == self).unwrap_or_default();
+        let step = if reverse { tabs.len() - 1 } else { 1 };
+        tabs[(index + step) % tabs.len()]
     }
 }
 
@@ -206,11 +222,29 @@ settings_actions! {
     ToggleConfirmLoadProfile,
     ToggleUpdateCheck,
     ToggleReleaseNotes,
+    DesktopFamily,
+    DesktopSize,
+    DesktopLigatures,
+    DesktopFeatures,
+    DesktopVariations,
+    DesktopHinting,
+    DesktopIcons,
+    DesktopCellHeight,
+    DesktopTitlebar,
+    DesktopIcon,
+    DesktopOptionAsAlt,
+    DesktopSecondInstance,
 }
 
 impl SettingsAction {
     /// Multi-value rows. Enter opens a compact picker; Shift+Enter cycles the live value.
     pub fn choice_ring(self, config: &Config) -> Option<SettingsChoiceRing> {
+        if let SettingControl::Desktop(setting) = self.spec().control {
+            if config.input.frontend == crate::config::InputFrontend::Terminal {
+                return None;
+            }
+            return setting.choice(self.spec().label, config);
+        }
         if let Some(choice) = self.choice() {
             return Some(choice.ring(config));
         }
@@ -337,6 +371,11 @@ impl SettingsAction {
     }
 
     pub fn disabled_reason(self, config: &Config) -> Option<&'static str> {
+        if self.spec().group.tab() == SettingsTab::Desktop
+            && config.input.frontend == crate::config::InputFrontend::Terminal
+        {
+            return Some("Requires the desktop app");
+        }
         let pane = &config.pane;
         match self {
             Self::CycleTitleStyle if !pane.show_titles => Some("Needs titlebar"),

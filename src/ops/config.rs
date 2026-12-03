@@ -187,7 +187,7 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     // Extension reloads must refresh command registration even when config.toml itself did not
     // change.
     ctx.state.commands_dirty = true;
-    let loaded = crate::config::load_config();
+    let loaded = crate::config::load_client_config(ctx.state.config.input.native_macos);
     if loaded.rejected {
         return report_config_issues(ctx, &loaded.warnings, true, None);
     }

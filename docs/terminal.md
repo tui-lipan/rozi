@@ -136,24 +136,25 @@ selection in the pane you click.
 A program that tracks the mouse, such as Codex or Claude Code, receives middle and right clicks
 itself and pastes from the clipboard of the machine it runs on. In a remote session that is the
 remote host, so the click usually pastes nothing. Hold `Shift` while you middle-click, or
-right-click when `right_click` pastes, to paste your local clipboard with rozi instead; `Ctrl+V`
-works too.
+right-click when `right_click` pastes, to paste your local clipboard with rozi.
+The direct paste shortcut works here too.
 
 You can change all of these under [`[clipboard]`](configuration.md#clipboard); changes apply when
 the config reloads. If the system has no primary selection, regular clipboard copying still works,
 and primary-only gestures are turned off.
 
-The `v` command key and `Ctrl+V` paste text from the system clipboard as a bracketed paste.
-In a local session, direct `Ctrl+V` passes non-text formats to the pane program;
-the prefix and command-palette paste commands read text.
+The `v` command key and the direct paste shortcut paste text from the system
+clipboard in bracketed-paste mode when the pane program enables it. The direct
+shortcut is `Cmd+V` in the macOS desktop app and `Ctrl+V` elsewhere. In a local
+session, direct `Ctrl+V` passes non-text formats to the pane program. The prefix
+and command-palette paste commands read text.
 
-When your local rozi window is attached to a remote session, `Ctrl+V` and the
-paste command also accept clipboard images and copied files. rozi uploads them
-and pastes their remote paths without submitting the prompt. Codex and Claude
-Code can use the image paths as attachments. Other files arrive as paths for the
-pane program to interpret. An empty clipboard keeps direct `Ctrl+V` available
-to the program. If the connection is unavailable, pasting reports an error;
-reconnect and paste again.
+In a managed remote session, the paste shortcuts and command also accept
+clipboard images and copied files. Rozi uploads them and pastes their remote
+paths without submitting the prompt. Codex and Claude Code can use the image
+paths as attachments. Other files arrive as paths for the pane program to
+interpret. An empty clipboard lets direct `Ctrl+V` reach the pane program. If
+the connection is unavailable, pasting reports an error. Reconnect and paste again.
 
 Copy up to 16 regular files at once from a file manager. Each file may be up to
 16 MiB; clipboard images may be up to 10,000,000 bytes after PNG encoding.
@@ -162,8 +163,8 @@ WebP, or BMP path emitted by the terminal is also uploaded when it names a
 local file. Text read by rozi's clipboard shortcut or paste command stays literal,
 even if it names a local image. Paths absent from your computer also stay text.
 A terminal can emit identical text for its own paste gestures and file drops;
-use rozi's `Ctrl+V` or paste command to keep a copied path literal. If the terminal
-consumes the shortcut before rozi receives it, use the `v` command key or the
+use Rozi's direct paste shortcut or paste command to keep a copied path literal.
+If your outer terminal consumes the shortcut, use the `v` command key or the
 paste command in the command palette.
 
 Uploaded files survive detach and reconnect while the session server runs.

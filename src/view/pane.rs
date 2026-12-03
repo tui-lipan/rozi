@@ -1323,7 +1323,11 @@ pub(crate) fn pane_element(
     let mut terminal_widget = Terminal::new()
         .screen(pane.terminal.screen_handle())
         .decorations(terminal_decorations_for_pane(ctx, pane))
-        .paste_shortcut_behavior(TerminalPasteShortcutBehavior::Performable)
+        .paste_shortcut_behavior(if ctx.state.config.input.native_macos {
+            TerminalPasteShortcutBehavior::Forward
+        } else {
+            TerminalPasteShortcutBehavior::Performable
+        })
         // A mask over what the child program asks for: a pane wearing hint labels, one whose
         // command has exited, or any pane while a prefix chord is pending shows no caret regardless.
         // Copy mode's own caret is Rozi's, so it still shows on an exited pane.

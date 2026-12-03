@@ -107,7 +107,9 @@ pub(crate) fn build_key_sources(
             continue;
         }
 
-        if crate::commands::default_binding_exprs(&key).is_none() && !named_ids.contains(&key) {
+        if crate::commands::default_binding_exprs(input, &key).is_none()
+            && !named_ids.contains(&key)
+        {
             if super::extensions::is_extension_scoped_id(&key) {
                 warnings.push(format!(
                     "Extension command `{key}` is currently unavailable; its binding is preserved but inactive"

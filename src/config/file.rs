@@ -778,6 +778,10 @@ pub fn config_text_changed_on_disk() -> bool {
 }
 
 pub fn load_config() -> LoadedConfig {
+    load_client_config(false)
+}
+
+pub(crate) fn load_client_config(native_macos: bool) -> LoadedConfig {
     let path = config_path();
     // Before the scan, so an installation that lands during it still reads as unseen.
     super::extensions::revision::note(super::extensions::revision::read());
@@ -787,12 +791,12 @@ pub fn load_config() -> LoadedConfig {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             note_config_text(None);
-            return load_config_from_text_with_extensions("", &path, extension_scan, Vec::new());
+            return load_config_for_client("", &path, extension_scan, Vec::new(), native_macos);
         }
         Err(err) => {
             note_config_text(None);
             let mut loaded =
-                load_config_from_text_with_extensions("", &path, extension_scan, Vec::new());
+                load_config_for_client("", &path, extension_scan, Vec::new(), native_macos);
             loaded.warnings.insert(
                 0,
                 format!("Config read failed for {}: {err}", path.display()),
@@ -803,17 +807,18 @@ pub fn load_config() -> LoadedConfig {
     };
     note_config_text(Some(text.clone()));
 
-    load_config_from_text_with_extensions(&text, &path, extension_scan, Vec::new())
+    load_config_for_client(&text, &path, extension_scan, Vec::new(), native_macos)
 }
 
 /// Load a config document that has not been written yet, through the full pipeline including
 /// installed extensions, so an editor can validate exactly what a reload would produce.
-pub fn load_config_candidate(text: &str) -> LoadedConfig {
-    load_config_from_text_with_extensions(
+pub(crate) fn load_config_candidate(text: &str, native_macos: bool) -> LoadedConfig {
+    load_config_for_client(
         text,
         &config_path(),
         super::extensions::scan_extensions(),
         Vec::new(),
+        native_macos,
     )
 }
 
@@ -892,13 +897,25 @@ fn apply_recording_config(
     }
 }
 
+#[cfg(test)]
 fn load_config_from_text_with_extensions(
     text: &str,
     path: &Path,
     extensions: super::extensions::ExtensionScan,
+    warnings: Vec<String>,
+) -> LoadedConfig {
+    load_config_for_client(text, path, extensions, warnings, false)
+}
+
+fn load_config_for_client(
+    text: &str,
+    path: &Path,
+    extensions: super::extensions::ExtensionScan,
     mut warnings: Vec<String>,
+    native_macos: bool,
 ) -> LoadedConfig {
     let mut config = Config::default();
+    config.input.native_macos = native_macos;
 
     let Some(parsed) = parse_file_config(text, path, &mut warnings) else {
         let contributions = extensions.into_contributions(&[], &Default::default());

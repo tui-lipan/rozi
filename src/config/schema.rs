@@ -51,6 +51,8 @@ impl WmModifier {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputConfig {
+    /// Whether this client uses the native macOS keyboard defaults. Set by the desktop entry.
+    pub native_macos: bool,
     pub prefix: KeyBinding,
     pub modifier: WmModifier,
     /// When true (the default), every built-in default key is also registered as a held
@@ -158,6 +160,7 @@ impl WhichKey {
 impl Default for InputConfig {
     fn default() -> Self {
         Self {
+            native_macos: false,
             prefix: KeyBinding::from_str("ctrl-a").expect("default prefix key parses"),
             modifier: WmModifier::Alt,
             modifier_shortcuts: true,

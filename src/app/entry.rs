@@ -640,6 +640,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_macos_paste_shortcuts_deliver_bracketed_text_and_raw_pane_keys() {
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use tui_lipan::{ClipboardError, ClipboardProvider, TestBackend};
+
+        struct Clipboard;
+        impl ClipboardProvider for Clipboard {
+            fn read_clipboard_text(&mut self) -> std::result::Result<String, ClipboardError> {
+                Ok("clipboard sample".into())
+            }
+
+            fn write_clipboard_text(&mut self, _: &str) -> std::result::Result<(), ClipboardError> {
+                Ok(())
+            }
+        }
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut root = AppRoot::default();
+            root.config.input.native_macos = true;
+            let app = client_app(&root.config).clipboard_provider(Clipboard);
+            let mut backend = TestBackend::new_with_app(app, root, ());
+            let (client, rx) = SessionClient::test_channel();
+            let state = backend.state_mut();
+            state.current_mut().session_client = Some(client);
+            let pane = &mut state.current_mut().workspaces[0].panes[0];
+            pane.opening = false;
+            pane.terminal_active = true;
+            pane.terminal.process_server_output(b"\x1b[?2004h");
+            let terminal_key = pane.keys.terminal.clone();
+            backend.render();
+            assert!(backend.focus_key(&terminal_key));
+
+            for mods in [KeyMods::SUPER, KeyMods::CTRL, KeyMods::ALT] {
+                backend
+                    .send_key(KeyEvent::new(KeyCode::Char('v'), mods))
+                    .unwrap();
+            }
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL))
+                .unwrap();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('v'), KeyMods::NONE))
+                .unwrap();
+
+            let bytes = rx
+                .try_iter()
+                .filter_map(|msg| match msg {
+                    ClientOutbound::PaneInput { bytes, .. } => Some(bytes),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                bytes,
+                [
+                    b"\x1b[200~clipboard sample\x1b[201~".as_slice(),
+                    b"\x16",
+                    b"\x1bv",
+                    b"\x1b[200~clipboard sample\x1b[201~",
+                ]
+            );
+        });
+    }
+
+    #[test]
     fn clipboard_policy_maps_to_framework_config() {
         let mut config = Config::default();
         config.clipboard.copy_on_select = config::CopyOnSelect::Both;

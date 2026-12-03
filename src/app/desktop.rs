@@ -67,7 +67,7 @@ pub unsafe fn run_desktop(
         .map(|err| format!("Could not read the login environment: {err}"));
     platform::paths::use_desktop_companion(companion);
 
-    let loaded = config::load_config();
+    let loaded = config::load_client_config(platform::clipboard::native_macos_shortcuts());
     let (guard, listener) = match loaded.config.desktop_second_instance {
         DesktopSecondInstance::NewWindow => (None, None),
         DesktopSecondInstance::Focus => {

@@ -556,18 +556,14 @@ pub(crate) fn command_shortcut_labels(ctx: &Context<AppRoot>, id: &str) -> Vec<S
         .unwrap_or_default()
 }
 
-/// Resolve a builtin command's shortcuts: an explicit `[keys]` override (verbatim, including an
-/// explicit empty override that unbinds it) if configured, otherwise the leader-prefix chord and
-/// WM-modifier chord mirrored from its default key steps. Paste also accepts plain `Ctrl+V`, which
-/// tui-lipan handles for text inputs but intentionally forwards from terminal widgets by default.
+/// Resolve a command's shortcuts, with a `[keys]` override replacing its defaults.
 fn resolve_shortcuts(config: &Config, id: &str, defaults: &[&str]) -> KeyBindings {
     if let Some(bindings) = config.key_overrides.get(id) {
         KeyBindings::from_bindings(bindings.iter().cloned())
     } else {
-        let mut bindings = default_shortcuts_for(config, defaults);
-        if id == "paste" {
-            bindings.push(paste_direct_binding());
-        }
+        let expressions = binding_exprs(&config.input, id, defaults);
+        let mut bindings = crate::config::resolve_all(&expressions, &config.input);
+        bindings.extend(legacy_paste_binding(&config.input, id));
         if let Some(suggested) = config.extension_action_key_defaults.get(id) {
             for binding in suggested {
                 if !bindings.contains(binding) {
@@ -623,7 +619,7 @@ fn named_command_default_hint(config: &Config, id: &str) -> String {
 /// else as the chord it resolves to.
 fn builtin_keybinding_hint_parts(config: &Config, id: &str, defaults: &[&str]) -> Vec<String> {
     if let Some(spec) = config.key_sources.get(id) {
-        let defaults = default_binding_exprs(id).unwrap_or_default();
+        let defaults = default_binding_exprs(&config.input, id).unwrap_or_default();
         let mut parts = Vec::new();
         for part in spec
             .expressions(&defaults)
@@ -655,6 +651,9 @@ fn builtin_default_keybinding_hint_parts(
         .filter_map(|key| KeyBinding::from_str(key).ok())
         .map(|binding| binding.label())
         .collect();
+    if id == "paste" && config.input.native_macos {
+        hints.push(macos_paste_binding().label());
+    }
     if let Some(suggested) = config.extension_action_key_defaults.get(id) {
         hints.extend(suggested.iter().map(KeyBinding::label));
     }
@@ -681,21 +680,24 @@ fn default_shortcuts_for<S: AsRef<str>>(config: &Config, keys: &[S]) -> Vec<KeyB
 /// [`crate::config::hard_claims`]), so a generated command cannot be shadowed merely because it is
 /// not a static [`BuiltinCommand`]. Prefix forwarding is not an expression, since both of its steps
 /// are the prefix itself; see [`prefix_forward_chord`].
-pub(crate) fn core_default_exprs() -> Vec<(String, crate::config::BindingExpr)> {
+pub(crate) fn core_default_exprs(
+    input: &crate::config::InputConfig,
+) -> Vec<(String, crate::config::BindingExpr)> {
     use crate::config::BindingExpr;
     let scheme = |key: &str| KeyBinding::from_str(key).ok().map(BindingExpr::Scheme);
     let mut exprs = BUILTIN_COMMANDS
         .iter()
         .filter_map(|command| Some((command.action.id()?, command.default_keys)))
         .flat_map(|(id, keys)| {
-            keys.iter()
-                .filter_map(move |key| scheme(key).map(|expr| (id.to_string(), expr)))
+            binding_exprs(input, id, keys)
+                .into_iter()
+                .map(move |expr| (id.to_string(), expr))
         })
         .collect::<Vec<_>>();
-    exprs.push((
-        "paste".to_string(),
-        BindingExpr::Literal(paste_direct_binding()),
-    ));
+    exprs.extend(
+        legacy_paste_binding(input, "paste")
+            .map(|binding| ("paste".to_string(), BindingExpr::Literal(binding))),
+    );
     for index in 0..9 {
         let digit = WORKSPACE_DIGITS[index];
         let symbol = WORKSPACE_SHIFT_SYMBOLS[index];
@@ -727,29 +729,52 @@ pub(crate) fn default_shortcuts_for_action(
     input: &crate::config::InputConfig,
     id: &str,
 ) -> Option<Vec<KeyBinding>> {
-    default_binding_exprs(id).map(|exprs| crate::config::resolve_all(&exprs, input))
+    default_binding_exprs(input, id).map(|exprs| crate::config::resolve_all(&exprs, input))
 }
 
-/// A built-in action's default keys as source expressions: every default is a command key that
-/// follows the scheme. `None` for ids that are not built-in actions.
-pub(crate) fn default_binding_exprs(id: &str) -> Option<Vec<crate::config::BindingExpr>> {
+/// A built-in action's source defaults. `None` for ids that are not built-in actions.
+pub(crate) fn default_binding_exprs(
+    input: &crate::config::InputConfig,
+    id: &str,
+) -> Option<Vec<crate::config::BindingExpr>> {
     BUILTIN_COMMANDS
         .iter()
         .find(|command| command.action.id() == Some(id))
-        .map(|command| {
-            command
-                .default_keys
-                .iter()
-                .filter_map(|key| KeyBinding::from_str(key).ok())
-                .filter(|step| step.step_count() == 1)
-                .map(crate::config::BindingExpr::Scheme)
-                .collect()
-        })
+        .map(|command| binding_exprs(input, id, command.default_keys))
 }
 
-/// Paste's direct, scheme-independent default.
-pub(crate) fn paste_direct_binding() -> KeyBinding {
-    KeyBinding::from_str(PASTE_DIRECT_SHORTCUT).expect("paste shortcut parses")
+fn binding_exprs(
+    input: &crate::config::InputConfig,
+    id: &str,
+    steps: &[&str],
+) -> Vec<crate::config::BindingExpr> {
+    use crate::config::BindingExpr;
+
+    let steps = steps
+        .iter()
+        .filter_map(|step| KeyBinding::from_str(step).ok())
+        .filter(|step| step.step_count() == 1);
+    if id == "paste" && input.native_macos {
+        steps
+            .map(BindingExpr::Prefix)
+            .chain(std::iter::once(BindingExpr::Literal(macos_paste_binding())))
+            .collect()
+    } else {
+        steps.map(BindingExpr::Scheme).collect()
+    }
+}
+
+fn macos_paste_binding() -> KeyBinding {
+    KeyBinding::from_str("super-v").expect("paste shortcut parses")
+}
+
+/// The extra terminal-style direct binding is present only without a `[keys]` paste entry.
+pub(crate) fn legacy_paste_binding(
+    input: &crate::config::InputConfig,
+    id: &str,
+) -> Option<KeyBinding> {
+    (id == "paste" && !input.native_macos)
+        .then(|| KeyBinding::from_str("ctrl-v").expect("paste shortcut parses"))
 }
 
 /// Resolve a command's live display label, reflecting current state for toggle actions (e.g.
@@ -1098,11 +1123,14 @@ mod tests {
             "{} {EXTENSION_KEY_LEADER}",
             input.prefix.canonical_lowercase()
         );
-        for (id, binding) in core_default_exprs().into_iter().flat_map(|(id, expr)| {
-            expr.resolve(&input)
-                .into_iter()
-                .map(move |b| (id.clone(), b))
-        }) {
+        for (id, binding) in core_default_exprs(&input)
+            .into_iter()
+            .flat_map(|(id, expr)| {
+                expr.resolve(&input)
+                    .into_iter()
+                    .map(move |b| (id.clone(), b))
+            })
+        {
             let canonical = binding.canonical_lowercase();
             assert!(
                 canonical != reserved && !canonical.starts_with(&format!("{reserved} ")),

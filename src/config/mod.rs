@@ -1,6 +1,7 @@
 mod appearance;
 mod commands;
 mod cursor;
+mod desktop_font;
 mod extensions;
 mod file;
 mod input;

@@ -49,10 +49,18 @@ impl WmModifier {
     }
 }
 
+/// Which frontend provides the client's keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputFrontend {
+    #[default]
+    Terminal,
+    Desktop,
+    MacosDesktop,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputConfig {
-    /// Whether this client uses the native macOS keyboard defaults. Set by the desktop entry.
-    pub native_macos: bool,
+    pub frontend: InputFrontend,
     pub prefix: KeyBinding,
     pub modifier: WmModifier,
     /// When true (the default), every built-in default key is also registered as a held
@@ -160,7 +168,7 @@ impl WhichKey {
 impl Default for InputConfig {
     fn default() -> Self {
         Self {
-            native_macos: false,
+            frontend: InputFrontend::Terminal,
             prefix: KeyBinding::from_str("ctrl-a").expect("default prefix key parses"),
             modifier: WmModifier::Alt,
             modifier_shortcuts: true,
@@ -1530,6 +1538,7 @@ pub struct Config {
     pub desktop_macos_option_as_alt: DesktopMacosOptionAsAlt,
     pub desktop_macos_titlebar: DesktopMacosTitlebar,
     pub desktop_icon: Option<PathBuf>,
+    pub desktop_font: tui_lipan::host::WindowFont,
     pub cursor: super::CursorConfig,
     pub input: InputConfig,
     pub animations: WindowAnimationConfig,
@@ -2798,6 +2807,7 @@ impl Default for Config {
             desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),
             desktop_macos_titlebar: DesktopMacosTitlebar::default(),
             desktop_icon: None,
+            desktop_font: tui_lipan::host::WindowFont::default(),
             cursor: super::CursorConfig::default(),
             input: InputConfig::default(),
             animations: WindowAnimationConfig::default(),

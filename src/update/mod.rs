@@ -159,6 +159,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         }
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
+        Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
         Msg::ClosePalette => overlays::close_palette(ctx),
         Msg::CommandPaletteHandoffFinished { epoch } => {
             overlays::command_palette_handoff_finished(ctx, epoch)

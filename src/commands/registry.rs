@@ -138,6 +138,11 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     let active = commands_active(state);
     let float_movement = focused_pane_can_slide(state);
     for command in BUILTIN_COMMANDS {
+        if matches!(command.action, Action::Zoom(_))
+            && config.input.frontend == crate::config::InputFrontend::Terminal
+        {
+            continue;
+        }
         let id = command
             .action
             .id()
@@ -156,7 +161,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
                 .shortcuts(shortcuts)
                 .enabled(enabled)
                 .repeatable(
-                    matches!(action, Action::AdjustRatio(_))
+                    matches!(action, Action::AdjustRatio(_) | Action::Zoom(_))
                         || (float_movement && matches!(action, Action::Move(_) | Action::Swap(_))),
                 )
                 .handler(Callback::new(move |_| link.send(Msg::RunAction(action))))
@@ -416,6 +421,7 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
     }
     let shared = state.current().shared.as_ref();
     match action {
+        Action::Zoom(_) => state.config.input.frontend != crate::config::InputFrontend::Terminal,
         Action::RespawnPane => state.focused_pane().is_some_and(|focused| {
             state
                 .active_workspace_ref()
@@ -651,8 +657,11 @@ fn builtin_default_keybinding_hint_parts(
         .filter_map(|key| KeyBinding::from_str(key).ok())
         .map(|binding| binding.label())
         .collect();
-    if id == "paste" && config.input.native_macos {
+    if id == "paste" && config.input.frontend == crate::config::InputFrontend::MacosDesktop {
         hints.push(macos_paste_binding().label());
+    }
+    if let Some(keys) = zoom_bindings(&config.input, id) {
+        hints.extend(keys.iter().map(KeyBinding::label));
     }
     if let Some(suggested) = config.extension_action_key_defaults.get(id) {
         hints.extend(suggested.iter().map(KeyBinding::label));
@@ -748,13 +757,16 @@ fn binding_exprs(
     id: &str,
     steps: &[&str],
 ) -> Vec<crate::config::BindingExpr> {
-    use crate::config::BindingExpr;
+    use crate::config::{BindingExpr, InputFrontend};
 
+    if let Some(keys) = zoom_bindings(input, id) {
+        return keys.into_iter().map(BindingExpr::Literal).collect();
+    }
     let steps = steps
         .iter()
         .filter_map(|step| KeyBinding::from_str(step).ok())
         .filter(|step| step.step_count() == 1);
-    if id == "paste" && input.native_macos {
+    if id == "paste" && input.frontend == InputFrontend::MacosDesktop {
         steps
             .map(BindingExpr::Prefix)
             .chain(std::iter::once(BindingExpr::Literal(macos_paste_binding())))
@@ -762,6 +774,37 @@ fn binding_exprs(
     } else {
         steps.map(BindingExpr::Scheme).collect()
     }
+}
+
+fn zoom_bindings(input: &crate::config::InputConfig, id: &str) -> Option<Vec<KeyBinding>> {
+    use crate::config::{InputFrontend, WmModifier};
+
+    let mac_using_super = input.frontend == InputFrontend::MacosDesktop
+        && input.modifier_shortcuts
+        && input.modifier == WmModifier::Super;
+    let keys: &[&str] = match (input.frontend, id) {
+        (InputFrontend::Terminal, "zoom-in" | "zoom-out" | "zoom-reset") => &[],
+        (InputFrontend::Desktop, "zoom-in") => {
+            &["ctrl-=", "ctrl-plus", "ctrl-shift-=", "ctrl-shift-plus"]
+        }
+        (InputFrontend::Desktop, "zoom-out") => &["ctrl-minus"],
+        (InputFrontend::Desktop, "zoom-reset") => &["ctrl-0"],
+        (InputFrontend::MacosDesktop, "zoom-in") if mac_using_super => {
+            &["super-plus", "super-shift-=", "super-shift-plus"]
+        }
+        (InputFrontend::MacosDesktop, "zoom-out") if mac_using_super => &[],
+        (InputFrontend::MacosDesktop, "zoom-in") => {
+            &["super-=", "super-plus", "super-shift-=", "super-shift-plus"]
+        }
+        (InputFrontend::MacosDesktop, "zoom-out") => &["super-minus"],
+        (InputFrontend::MacosDesktop, "zoom-reset") => &["super-0"],
+        _ => return None,
+    };
+    Some(
+        keys.iter()
+            .map(|key| KeyBinding::from_str(key).expect("native zoom shortcut parses"))
+            .collect(),
+    )
 }
 
 fn macos_paste_binding() -> KeyBinding {
@@ -773,7 +816,7 @@ pub(crate) fn legacy_paste_binding(
     input: &crate::config::InputConfig,
     id: &str,
 ) -> Option<KeyBinding> {
-    (id == "paste" && !input.native_macos)
+    (id == "paste" && input.frontend != crate::config::InputFrontend::MacosDesktop)
         .then(|| KeyBinding::from_str("ctrl-v").expect("paste shortcut parses"))
 }
 
@@ -1337,6 +1380,61 @@ mod tests {
                 .iter()
                 .any(|binding| binding.matches_sequence(&[ctrl('v')]))
         );
+    }
+
+    #[test]
+    fn native_zoom_defaults_preserve_split_and_pane_shortcuts() {
+        use crate::config::InputFrontend;
+        use tui_lipan::{KeyCode, KeyEvent, KeyMods};
+
+        let mut config = Config::default();
+        for (frontend, main_mods) in [
+            (InputFrontend::Desktop, KeyMods::CTRL),
+            (
+                InputFrontend::MacosDesktop,
+                KeyMods {
+                    super_key: true,
+                    ..KeyMods::NONE
+                },
+            ),
+        ] {
+            config.input.frontend = frontend;
+            let zoom_in = resolve_shortcuts(&config, "zoom-in", &[]);
+            for (ch, shift) in [('=', false), ('+', false), ('+', true), ('=', true)] {
+                let key = KeyEvent::new(KeyCode::Char(ch), KeyMods { shift, ..main_mods });
+                assert!(
+                    zoom_in
+                        .iter()
+                        .any(|binding| binding.matches_sequence(&[key])),
+                    "{key:?}"
+                );
+            }
+            let zoom_out = resolve_shortcuts(&config, "zoom-out", &[]);
+            let minus = KeyEvent::new(KeyCode::Char('-'), main_mods);
+            assert!(
+                zoom_out
+                    .iter()
+                    .any(|binding| binding.matches_sequence(&[minus]))
+            );
+            let undo = KeyEvent::new(KeyCode::Char('_'), KeyMods::CTRL);
+            assert!(
+                !zoom_out
+                    .iter()
+                    .any(|binding| binding.matches_sequence(&[undo]))
+            );
+            let shrink_split = resolve_shortcuts(&config, "shrink-split", &["-"]);
+            assert!(
+                !shrink_split
+                    .iter()
+                    .any(|binding| binding.matches_sequence(&[minus]))
+            );
+        }
+        config
+            .key_overrides
+            .insert("zoom-in".to_string(), Vec::new());
+        assert!(resolve_shortcuts(&config, "zoom-in", &[]).is_empty());
+        config.input.frontend = InputFrontend::Terminal;
+        assert!(resolve_shortcuts(&config, "zoom-reset", &[]).is_empty());
     }
 
     #[test]

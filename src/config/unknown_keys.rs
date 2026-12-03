@@ -281,9 +281,28 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
             "macos_option_as_alt",
             "macos_titlebar",
             "icon",
+            "font",
         ],
         unknown,
     );
+    if let Some(desktop) = named_table(table, "desktop") {
+        collect_named_table(
+            desktop,
+            "desktop",
+            "font",
+            &[
+                "family",
+                "size",
+                "ligatures",
+                "features",
+                "variations",
+                "hinting",
+                "icons",
+                "adjust_cell_height",
+            ],
+            unknown,
+        );
+    }
     collect_named_table(table, "", "session", SESSION_KEYS, unknown);
     collect_remote(table, unknown);
     collect_named_table(

@@ -20,6 +20,7 @@ pub struct DesktopWindowOptions {
     pub option_as_alt: DesktopMacosOptionAsAlt,
     pub titlebar: DesktopMacosTitlebar,
     pub icon: Option<PathBuf>,
+    pub font: tui_lipan::host::WindowFont,
 }
 
 /// Run the regular Rozi client through a native frontend. The frontend owns its window loop.
@@ -74,7 +75,12 @@ pub unsafe fn run_desktop(
         .map(|err| format!("Could not read the login environment: {err}"));
     platform::paths::use_desktop_companion(companion);
 
-    let loaded = config::load_client_config(platform::clipboard::native_macos_shortcuts());
+    let input_frontend = if cfg!(target_os = "macos") {
+        config::InputFrontend::MacosDesktop
+    } else {
+        config::InputFrontend::Desktop
+    };
+    let loaded = config::load_client_config(input_frontend);
     let (guard, listener) = match loaded.config.desktop_second_instance {
         DesktopSecondInstance::NewWindow => (None, None),
         DesktopSecondInstance::Focus => {
@@ -103,6 +109,7 @@ pub unsafe fn run_desktop(
         option_as_alt: plan.config.desktop_macos_option_as_alt,
         titlebar: plan.config.desktop_macos_titlebar,
         icon: plan.config.desktop_icon.clone(),
+        font: plan.config.desktop_font.clone(),
     };
     let mut root = client_root(plan);
     root.watch_hangup = false;

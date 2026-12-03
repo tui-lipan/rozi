@@ -331,6 +331,42 @@ On layouts such as Polish Pro, use `"none"` to type with either Option key or `"
 the right Option key for composed text and the left key for shortcuts. Option+Enter and
 Option+arrow still work as Alt shortcuts when Option produces no text.
 
+### `[desktop.font]`
+
+```toml
+[desktop.font]
+family = ["JetBrains Mono", "Noto Sans Mono"]
+size = 13
+ligatures = true
+features = { zero = true, ss01 = 1 }
+variations = { wght = 500 }
+hinting = "light"
+icons = "next-blank"
+adjust_cell_height = 1
+```
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `family` | System monospace | One family name or a list in preference order. The first usable family sets the cell size. Rozi names missing families in a warning and keeps rendering with fallback. |
+| `size` | `12` | Font size from 6 to 72 points. One point is 4/3 logical pixels before display scaling. |
+| `ligatures` | `false` | Allow glyphs to combine across cells. |
+| `features` | `{}` | Four-character OpenType tags mapped to booleans or nonnegative integers. |
+| `variations` | `{}` | Four-character variable font axis tags mapped to numeric values. |
+| `hinting` | `"light"` | Vertical pixel fitting. Use `"none"` to disable it. |
+| `icons` | `"next-blank"` | A Nerd Font icon may use the following blank cell. Use `"own-cells"` to restrict the icon to its assigned cells. |
+| `adjust_cell_height` | `0` | Add or remove logical pixels per row. The result stays between half and twice the natural height. |
+
+Saving the config applies font changes in an open window. The window keeps
+its pixel dimensions and its panes reflow. On macOS, use Cmd+Plus, Cmd+Minus,
+and Cmd+0 to zoom in, out, or reset. On Linux and Windows, use Ctrl with the
+same keys. Equals and Shift+Equals also zoom in. Each step is one point.
+Zoom belongs to the current window and resets when its base font changes.
+
+Rebind `zoom-in`, `zoom-out`, and `zoom-reset` in `[keys]`. Set an entry to
+`"none"` to pass its default keys through to the pane. If you have enabled
+the Super modifier mirror on macOS, Cmd+Equals and Cmd+Minus keep their
+split-resize actions. Cmd+Plus still zooms in.
+
 ## `[animations]`
 
 | Key | Type | Default | Constraints and behavior |

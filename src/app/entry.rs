@@ -658,7 +658,7 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
             let mut root = AppRoot::default();
-            root.config.input.native_macos = true;
+            root.config.input.frontend = crate::config::InputFrontend::MacosDesktop;
             let app = client_app(&root.config).clipboard_provider(Clipboard);
             let mut backend = TestBackend::new_with_app(app, root, ());
             let (client, rx) = SessionClient::test_channel();

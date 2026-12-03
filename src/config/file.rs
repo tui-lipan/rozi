@@ -13,6 +13,7 @@ use crate::state::{AlertMode, PaneBorderStyle, parse_cap_style};
 
 use super::appearance::{apply_animations, resolve_pane_padding};
 use super::commands::build_named_commands;
+use super::desktop_font::DesktopFontFileConfig;
 use super::input::{apply_input_config, build_key_sources};
 use super::keymap::{KeymapOwner, hard_claims, resolve_key_overrides};
 use super::rules::{build_hints, build_rules};
@@ -146,6 +147,7 @@ struct DesktopFileConfig {
     macos_option_as_alt: Option<String>,
     macos_titlebar: Option<String>,
     icon: Option<String>,
+    font: DesktopFontFileConfig,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -780,10 +782,10 @@ pub fn config_text_changed_on_disk() -> bool {
 }
 
 pub fn load_config() -> LoadedConfig {
-    load_client_config(false)
+    load_client_config(InputFrontend::Terminal)
 }
 
-pub(crate) fn load_client_config(native_macos: bool) -> LoadedConfig {
+pub(crate) fn load_client_config(frontend: InputFrontend) -> LoadedConfig {
     let path = config_path();
     // Before the scan, so an installation that lands during it still reads as unseen.
     super::extensions::revision::note(super::extensions::revision::read());
@@ -793,12 +795,12 @@ pub(crate) fn load_client_config(native_macos: bool) -> LoadedConfig {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             note_config_text(None);
-            return load_config_for_client("", &path, extension_scan, Vec::new(), native_macos);
+            return load_config_for_client("", &path, extension_scan, Vec::new(), frontend);
         }
         Err(err) => {
             note_config_text(None);
             let mut loaded =
-                load_config_for_client("", &path, extension_scan, Vec::new(), native_macos);
+                load_config_for_client("", &path, extension_scan, Vec::new(), frontend);
             loaded.warnings.insert(
                 0,
                 format!("Config read failed for {}: {err}", path.display()),
@@ -809,18 +811,18 @@ pub(crate) fn load_client_config(native_macos: bool) -> LoadedConfig {
     };
     note_config_text(Some(text.clone()));
 
-    load_config_for_client(&text, &path, extension_scan, Vec::new(), native_macos)
+    load_config_for_client(&text, &path, extension_scan, Vec::new(), frontend)
 }
 
 /// Load a config document that has not been written yet, through the full pipeline including
 /// installed extensions, so an editor can validate exactly what a reload would produce.
-pub(crate) fn load_config_candidate(text: &str, native_macos: bool) -> LoadedConfig {
+pub(crate) fn load_config_candidate(text: &str, frontend: InputFrontend) -> LoadedConfig {
     load_config_for_client(
         text,
         &config_path(),
         super::extensions::scan_extensions(),
         Vec::new(),
-        native_macos,
+        frontend,
     )
 }
 
@@ -906,7 +908,7 @@ fn load_config_from_text_with_extensions(
     extensions: super::extensions::ExtensionScan,
     warnings: Vec<String>,
 ) -> LoadedConfig {
-    load_config_for_client(text, path, extensions, warnings, false)
+    load_config_for_client(text, path, extensions, warnings, InputFrontend::Terminal)
 }
 
 fn load_config_for_client(
@@ -914,10 +916,10 @@ fn load_config_for_client(
     path: &Path,
     extensions: super::extensions::ExtensionScan,
     mut warnings: Vec<String>,
-    native_macos: bool,
+    frontend: InputFrontend,
 ) -> LoadedConfig {
     let mut config = Config::default();
-    config.input.native_macos = native_macos;
+    config.input.frontend = frontend;
 
     let Some(parsed) = parse_file_config(text, path, &mut warnings) else {
         let contributions = extensions.into_contributions(&[], &Default::default());
@@ -993,6 +995,7 @@ fn load_config_for_client(
         let icon = expand_path(icon);
         path.parent().unwrap_or_else(|| Path::new("")).join(icon)
     });
+    config.desktop_font = parsed.desktop.font.resolve(&mut warnings);
     if let Some(shell) = non_empty_argv(parsed.shell) {
         config.shell = Some(shell);
     }
@@ -2040,6 +2043,55 @@ fn non_empty_argv(value: Option<ShellFileValue>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod file_tests {
     use super::*;
+
+    #[test]
+    fn desktop_font_keeps_family_order_and_reports_invalid_keys() {
+        let loaded = load_config_from_text(
+            r#"
+                [desktop.font]
+                family = [" JetBrains Mono ", "Monospace"]
+                size = 14
+                ligatures = true
+                features = { zero = true, ss01 = 2, bad = false }
+                variations = { wght = 510 }
+                hinting = "none"
+                icons = "own-cells"
+                adjust_cell_height = -2
+                typo = true
+            "#,
+            Path::new("config.toml"),
+        );
+        assert!(!loaded.rejected, "{:?}", loaded.warnings);
+        let font = loaded.config.desktop_font;
+        assert_eq!(font.families, ["JetBrains Mono", "Monospace"]);
+        assert_eq!(font.points.to_bits(), 14.0_f32.to_bits());
+        assert!(font.ligatures);
+        assert_eq!(font.features, [(*b"ss01", 2), (*b"zero", 1)]);
+        assert_eq!(font.variations, [(*b"wght", 510.0)]);
+        assert!(!font.hinting);
+        assert!(!font.wide_icons);
+        assert_eq!(font.adjust_cell_height.to_bits(), (-2.0_f32).to_bits());
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
+        for key in ["desktop.font.typo", "desktop.font.features.bad"] {
+            assert!(loaded.warnings.iter().any(|warning| warning.contains(key)));
+        }
+
+        let loaded = load_config_from_text(
+            "[desktop.font]\nfamily = \"Menlo\"\nsize = 200",
+            Path::new("config.toml"),
+        );
+        assert_eq!(loaded.config.desktop_font.families, ["Menlo"]);
+        assert_eq!(
+            loaded.config.desktop_font.points.to_bits(),
+            tui_lipan::host::WindowFont::default().points.to_bits()
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("desktop.font.size"))
+        );
+    }
 
     #[test]
     fn macos_option_as_alt_loads_with_a_safe_default() {

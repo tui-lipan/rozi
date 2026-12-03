@@ -6,6 +6,8 @@ pub mod routing;
 pub mod send_keys;
 pub mod send_mouse;
 
+use tui_lipan::host::WindowZoom;
+
 use crate::layout::model::{Direction, SplitAxis};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,6 +47,7 @@ pub enum Action {
     RenamePane,
     RenameWorkspace,
     Paste,
+    Zoom(WindowZoom),
     /// Trade slots with the directional neighbor, keeping the layout's shape. Contrast [`Self::Move`],
     /// which lifts the pane out and re-inserts it beside that neighbor, reshaping the tree.
     Swap(Direction),
@@ -210,6 +213,9 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::RenamePane,
     Action::RenameWorkspace,
     Action::Paste,
+    Action::Zoom(WindowZoom::In),
+    Action::Zoom(WindowZoom::Out),
+    Action::Zoom(WindowZoom::Reset),
     Action::FlipSplit,
     Action::AdjustRatio(true),
     Action::AdjustRatio(false),
@@ -351,6 +357,9 @@ impl Action {
             Action::RenamePane => "rename-pane",
             Action::RenameWorkspace => "rename-workspace",
             Action::Paste => "paste",
+            Action::Zoom(WindowZoom::In) => "zoom-in",
+            Action::Zoom(WindowZoom::Out) => "zoom-out",
+            Action::Zoom(WindowZoom::Reset) => "zoom-reset",
             Action::FlipSplit => "flip-split",
             Action::AdjustRatio(true) => "grow-split",
             Action::AdjustRatio(false) => "shrink-split",
@@ -498,6 +507,7 @@ impl Action {
             | Action::RenamePane
             | Action::RenameWorkspace
             | Action::Paste
+            | Action::Zoom(_)
             | Action::Swap(_)
             | Action::CycleFocus(_)
             | Action::PromoteToMaster

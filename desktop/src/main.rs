@@ -39,7 +39,8 @@ fn main() -> std::process::ExitCode {
                 .with_activation_token(token)
                 .with_macos_option_as_alt(option_as_alt)
                 .with_macos_titlebar(titlebar)
-                .with_icon(icon);
+                .with_icon(icon)
+                .with_window_font(window.font);
             if let Some(capture) = CaptureOptions::from_env() {
                 options = options.with_capture(capture);
             }

@@ -14,6 +14,7 @@ pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdate
 
 #[derive(Clone)]
 pub enum Msg {
+    DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
     GitDiff(crate::ops::git_diff::Message),
     #[cfg(feature = "ghostty-engine")]
     IdleCompressionTick,

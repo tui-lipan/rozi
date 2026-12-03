@@ -373,6 +373,27 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::Zoom(tui_lipan::host::WindowZoom::In),
+        label: "Zoom in",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::Zoom(tui_lipan::host::WindowZoom::Out),
+        label: "Zoom out",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::Zoom(tui_lipan::host::WindowZoom::Reset),
+        label: "Reset zoom",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::UpdateRozi,
         label: "Update rozi",
         category: "App",

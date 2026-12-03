@@ -358,6 +358,7 @@ impl Component for AppRoot {
         ctx.state.terminal_presentation_subscription =
             Some(ctx.observe_terminal_presentations(ctx.link().callback(Msg::TerminalPresented)));
         commands::sync(ctx);
+        ops::config::sync_desktop_font(ctx);
 
         let messages = std::mem::take(&mut self.startup_messages);
         if !messages.is_empty() {

@@ -5,7 +5,7 @@ use tui_lipan::App;
 use tui_lipan::host::ActivationToken;
 
 use crate::cli::{self, CliArgs, ParsedCli};
-use crate::config::{self, DesktopSecondInstance};
+use crate::config::{self, DesktopMacosOptionAsAlt, DesktopSecondInstance};
 use crate::platform;
 use crate::platform::desktop_instance::Instance;
 
@@ -23,7 +23,7 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 /// process environment before passing control to the frontend.
 pub unsafe fn run_desktop(
     token: Option<ActivationToken>,
-    frontend: impl FnOnce(App, AppRoot, Option<ActivationToken>) -> Result,
+    frontend: impl FnOnce(App, AppRoot, Option<ActivationToken>, DesktopMacosOptionAsAlt) -> Result,
 ) -> Result {
     platform::login_environment::clear_desktop_activation();
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -92,10 +92,11 @@ pub unsafe fn run_desktop(
     crate::session::remote::askpass::claim_terminal();
 
     let app = client_app(&plan.config);
+    let option_as_alt = plan.config.desktop_macos_option_as_alt;
     let mut root = client_root(plan);
     root.watch_hangup = false;
     root.desktop_listener = listener;
-    let result = frontend(app, root, token);
+    let result = frontend(app, root, token, option_as_alt);
     crate::session::remote::askpass::shutdown();
     result
 }

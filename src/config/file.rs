@@ -143,6 +143,7 @@ struct FileConfig {
 #[serde(default)]
 struct DesktopFileConfig {
     second_instance: Option<String>,
+    macos_option_as_alt: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -946,6 +947,17 @@ fn load_config_from_text_with_extensions(
             "new-window" => config.desktop_second_instance = DesktopSecondInstance::NewWindow,
             _ => warnings.push(format!(
                 "Ignored desktop.second_instance {second_instance:?} (expected focus or new-window)"
+            )),
+        }
+    }
+    if let Some(option_as_alt) = parsed.desktop.macos_option_as_alt.as_deref() {
+        match option_as_alt {
+            "none" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::None,
+            "left" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::Left,
+            "right" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::Right,
+            "both" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::Both,
+            _ => warnings.push(format!(
+                "Ignored desktop.macos_option_as_alt {option_as_alt:?} (expected none, left, right or both)"
             )),
         }
     }
@@ -1996,6 +2008,30 @@ fn non_empty_argv(value: Option<ShellFileValue>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod file_tests {
     use super::*;
+
+    #[test]
+    fn macos_option_as_alt_loads_with_a_safe_default() {
+        for (value, expected) in [
+            ("none", DesktopMacosOptionAsAlt::None),
+            ("left", DesktopMacosOptionAsAlt::Left),
+            ("right", DesktopMacosOptionAsAlt::Right),
+            ("both", DesktopMacosOptionAsAlt::Both),
+        ] {
+            let text = format!("[desktop]\nmacos_option_as_alt = \"{value}\"");
+            let loaded = load_config_from_text(&text, Path::new("config.toml"));
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.desktop_macos_option_as_alt, expected);
+        }
+
+        for text in ["", "[desktop]\nmacos_option_as_alt = \"invalid\""] {
+            let loaded = load_config_from_text(text, Path::new("config.toml"));
+            assert_eq!(
+                loaded.config.desktop_macos_option_as_alt,
+                DesktopMacosOptionAsAlt::None
+            );
+            assert_eq!(loaded.warnings.len(), usize::from(!text.is_empty()));
+        }
+    }
 
     #[test]
     fn structured_hooks_parse_and_keep_multiple_entries() {

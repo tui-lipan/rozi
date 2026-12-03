@@ -319,6 +319,11 @@ the failed row.
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
+| `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
+
+On layouts such as Polish Pro, use `"none"` to type with either Option key or `"left"` to keep
+the right Option key for composed text and the left key for shortcuts. Option+Enter and
+Option+arrow still work as Alt shortcuts when Option produces no text.
 
 ## `[animations]`
 

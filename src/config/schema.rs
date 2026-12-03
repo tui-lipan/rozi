@@ -1471,6 +1471,16 @@ pub enum DesktopSecondInstance {
     NewWindow,
 }
 
+/// Which macOS Option keys the native frontend treats as Alt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopMacosOptionAsAlt {
+    #[default]
+    None,
+    Left,
+    Right,
+    Both,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Interactive-shell override (argument-preserving; first element is the program). `None`
@@ -1505,6 +1515,8 @@ pub struct Config {
     /// (see `update::host_title`). Empty leaves the host title alone.
     pub window_title: String,
     pub desktop_second_instance: DesktopSecondInstance,
+    /// Which macOS Option keys act as Alt shortcuts in native windows.
+    pub desktop_macos_option_as_alt: DesktopMacosOptionAsAlt,
     pub cursor: super::CursorConfig,
     pub input: InputConfig,
     pub animations: WindowAnimationConfig,
@@ -2770,6 +2782,7 @@ impl Default for Config {
             nerd_icons: true,
             window_title: DEFAULT_WINDOW_TITLE.to_string(),
             desktop_second_instance: DesktopSecondInstance::default(),
+            desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),
             cursor: super::CursorConfig::default(),
             input: InputConfig::default(),
             animations: WindowAnimationConfig::default(),

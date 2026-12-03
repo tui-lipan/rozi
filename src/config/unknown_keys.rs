@@ -272,7 +272,13 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
         &["profile", "directory", "delete_branch", "sidebar_open"],
         unknown,
     );
-    collect_named_table(table, "", "desktop", &["second_instance"], unknown);
+    collect_named_table(
+        table,
+        "",
+        "desktop",
+        &["second_instance", "macos_option_as_alt"],
+        unknown,
+    );
     collect_named_table(table, "", "session", SESSION_KEYS, unknown);
     collect_remote(table, unknown);
     collect_named_table(

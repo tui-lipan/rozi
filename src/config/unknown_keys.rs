@@ -276,7 +276,12 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
         table,
         "",
         "desktop",
-        &["second_instance", "macos_option_as_alt"],
+        &[
+            "second_instance",
+            "macos_option_as_alt",
+            "macos_titlebar",
+            "icon",
+        ],
         unknown,
     );
     collect_named_table(table, "", "session", SESSION_KEYS, unknown);

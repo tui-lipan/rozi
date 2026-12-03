@@ -113,7 +113,7 @@ session's panes.
 | `shell`, `login_shell`, `shell_integration.mode`, `cwd`, `environment.forward` | New panes only. |
 | `command_shell` | New command, hook, service, sidebar, and workbar executions. |
 | `scrollback` | New terminal screens. Restart an existing session server for its new panes to use it. |
-| `window_title` | On save. Changing it to `""` keeps the last title until rozi exits. |
+| `window_title` | On save. An empty value keeps the last window title. |
 | `frame_rate` | Next client launch or reattach. |
 | `updates.interval_hours` | The next re-check. |
 | `sidebar.startup` | Next client launch. Reload never opens or closes the sidebar. |
@@ -182,7 +182,7 @@ started there is visible to your desktop clients.
 | `scrollback` | integer | `5000` | Minimum `1`. |
 | `frame_rate` | integer | `120` | Clamped to `15..=480` with a warning. |
 | `nerd_icons` | bool | `true` | Uses [Nerd Font](https://www.nerdfonts.com/) glyphs in rozi's chrome. |
-| `window_title` | string | `"rozi · {session} · {pane}"` | Terminal window title. Placeholders: `{session}` (empty for a temporary session), `{pane}` (the focused pane's title), `{cwd}`, `{host}`. An empty placeholder drops the text after it. `""` leaves the title alone. |
+| `window_title` | string | `"rozi · {session} · {pane}"` | Native and enclosing terminal window title. It follows the active session and the focused pane as you switch panes and workspaces, including the pane title from OSC 0 or OSC 2. Placeholders: `{session}` (empty for a temporary session), `{pane}` (the focused pane's title), `{cwd}`, `{host}`. An empty placeholder drops the text after it. `""` leaves the title alone. |
 
 With `nerd_icons` on, rozi draws private-use glyphs for pane title icons, workbar location and
 named-session badges, the Sessions sidebar client-count badge, directory chevrons, the Files
@@ -320,6 +320,12 @@ the failed row.
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
+| `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
+| `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
+
+On Windows 11 the caption tracks the current Rozi background. On Wayland, the launcher and
+taskbar get the icon from the `Icon=` field of `dev.tui_lipan.rozi.desktop`. Wayland client-side
+decorations follow the app's light or dark background.
 
 On layouts such as Polish Pro, use `"none"` to type with either Option key or `"left"` to keep
 the right Option key for composed text and the left key for shortcuts. Option+Enter and

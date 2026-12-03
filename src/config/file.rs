@@ -144,6 +144,8 @@ struct FileConfig {
 struct DesktopFileConfig {
     second_instance: Option<String>,
     macos_option_as_alt: Option<String>,
+    macos_titlebar: Option<String>,
+    icon: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -978,6 +980,19 @@ fn load_config_for_client(
             )),
         }
     }
+    if let Some(style) = parsed.desktop.macos_titlebar.as_deref() {
+        match style {
+            "themed" => config.desktop_macos_titlebar = DesktopMacosTitlebar::Themed,
+            "native" => config.desktop_macos_titlebar = DesktopMacosTitlebar::Native,
+            _ => warnings.push(format!(
+                "Ignored desktop.macos_titlebar {style:?} (expected themed or native)"
+            )),
+        }
+    }
+    config.desktop_icon = parsed.desktop.icon.map(|icon| {
+        let icon = expand_path(icon);
+        path.parent().unwrap_or_else(|| Path::new("")).join(icon)
+    });
     if let Some(shell) = non_empty_argv(parsed.shell) {
         config.shell = Some(shell);
     }

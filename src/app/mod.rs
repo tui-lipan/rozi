@@ -17,7 +17,7 @@ pub(crate) mod exit_report;
 mod relaunch;
 mod startup;
 
-pub use desktop::run_desktop;
+pub use desktop::{DesktopWindowOptions, run_desktop};
 pub use entry::run;
 pub(crate) use entry::{clipboard_config, clipboard_copy_feedback_duration, sync_cursor_trail};
 use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
@@ -154,6 +154,12 @@ impl AppRoot {
 
     fn with_handover(mut self, handover: state::HandoverSlot) -> Self {
         self.handover = handover;
+        self
+    }
+
+    /// Queue a frontend warning for the first frame.
+    pub fn with_startup_warning(mut self, message: impl Into<String>) -> Self {
+        self.startup_messages.push(message.into());
         self
     }
 

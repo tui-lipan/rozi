@@ -1,11 +1,11 @@
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tui_lipan::App;
 use tui_lipan::host::ActivationToken;
 
 use crate::cli::{self, CliArgs, ParsedCli};
-use crate::config::{self, DesktopMacosOptionAsAlt, DesktopSecondInstance};
+use crate::config::{self, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopSecondInstance};
 use crate::platform;
 use crate::platform::desktop_instance::Instance;
 
@@ -15,6 +15,13 @@ use super::startup::StartupPlan;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
+/// Startup settings applied by the native window host.
+pub struct DesktopWindowOptions {
+    pub option_as_alt: DesktopMacosOptionAsAlt,
+    pub titlebar: DesktopMacosTitlebar,
+    pub icon: Option<PathBuf>,
+}
+
 /// Run the regular Rozi client through a native frontend. The frontend owns its window loop.
 ///
 /// # Safety
@@ -23,7 +30,7 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 /// process environment before passing control to the frontend.
 pub unsafe fn run_desktop(
     token: Option<ActivationToken>,
-    frontend: impl FnOnce(App, AppRoot, Option<ActivationToken>, DesktopMacosOptionAsAlt) -> Result,
+    frontend: impl FnOnce(App, AppRoot, Option<ActivationToken>, DesktopWindowOptions) -> Result,
 ) -> Result {
     platform::login_environment::clear_desktop_activation();
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -91,12 +98,16 @@ pub unsafe fn run_desktop(
     // launching an attach, including when the window was opened without a terminal.
     crate::session::remote::askpass::claim_terminal();
 
-    let app = client_app(&plan.config);
-    let option_as_alt = plan.config.desktop_macos_option_as_alt;
+    let app = client_app(&plan.config).background(tui_lipan::ScreenBackground::Theme);
+    let window = DesktopWindowOptions {
+        option_as_alt: plan.config.desktop_macos_option_as_alt,
+        titlebar: plan.config.desktop_macos_titlebar,
+        icon: plan.config.desktop_icon.clone(),
+    };
     let mut root = client_root(plan);
     root.watch_hangup = false;
     root.desktop_listener = listener;
-    let result = frontend(app, root, token, option_as_alt);
+    let result = frontend(app, root, token, window);
     crate::session::remote::askpass::shutdown();
     result
 }

@@ -57,7 +57,7 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("rozi-desktop: {error}");
+            rozi::app::report_startup_error(error.as_ref());
             std::process::ExitCode::FAILURE
         }
     }

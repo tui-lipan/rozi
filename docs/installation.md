@@ -171,9 +171,6 @@ To update, quit rozi, stop any running rozi sessions, then run the new MSI. To u
 open **Settings → Apps → Installed apps**, find **rozi**, and choose **Uninstall**. The app
 and companion are in `%LOCALAPPDATA%\rozi-desktop`.
 
-Signed Windows desktop installer. Free code signing provided by [SignPath.io](https://signpath.io/),
-certificate by [SignPath Foundation](https://signpath.org/).
-
 ### Verify a desktop installer
 
 With the GitHub CLI, run `gh attestation verify <installer> --repo tui-lipan/rozi`.

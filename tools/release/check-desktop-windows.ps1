@@ -31,9 +31,23 @@ if ((Test-Path $installDir) -or (Test-Path $shortcut) -or (Get-InstalledRozi).Co
     throw 'The installer smoke test needs a fresh Windows user account'
 }
 
-tools/release/package-desktop-windows.ps1 -Version '0.0.0' -Payload $Payload -Output $older
 try {
+    $olderPayload = Join-Path $scratch 'older-payload'
+    New-Item -ItemType Directory -Force $scratch, $olderPayload | Out-Null
+    Get-ChildItem -LiteralPath $Payload | Copy-Item -Destination $olderPayload -Recurse
+    foreach ($name in 'rozi.exe', 'rozi-desktop.exe') {
+        [IO.File]::AppendAllText((Join-Path $olderPayload $name), "`nold MSI smoke payload")
+    }
+
+    tools/release/package-desktop-windows.ps1 -Version '0.0.0' -Payload $olderPayload -Output $older
     Invoke-Msi '/i' $older 'install-older'
+    foreach ($name in 'rozi.exe', 'rozi-desktop.exe') {
+        $installedHash = (Get-FileHash (Join-Path $installDir $name)).Hash
+        $expectedHash = (Get-FileHash (Join-Path $Payload $name)).Hash
+        if ($installedHash -eq $expectedHash) {
+            throw "The older MSI payload is not distinguishable for $name"
+        }
+    }
     $installed = Get-InstalledRozi
     if ($installed.Count -ne 1 -or $installed[0].DisplayVersion -cne '0.0.0') {
         throw 'The older MSI did not register a per-user installation'

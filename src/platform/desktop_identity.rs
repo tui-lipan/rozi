@@ -4,6 +4,35 @@ use std::io;
 
 pub(crate) const APP_ID: &str = "dev.tui_lipan.rozi";
 
+pub(crate) fn report_startup_error(error: &dyn std::fmt::Display) {
+    let message = format!("rozi-desktop: {error}");
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+
+        // A GUI-subsystem process launched from Start commonly has no standard handles. Preserve
+        // redirected and console diagnostics, and use a dialog only when stderr is unavailable.
+        let stderr = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+        if stderr.is_null() || stderr == INVALID_HANDLE_VALUE {
+            let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
+            let title: Vec<u16> = "rozi".encode_utf16().chain([0]).collect();
+            // SAFETY: both strings are NUL-terminated and remain alive for the call.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    text.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+            return;
+        }
+    }
+    eprintln!("{message}");
+}
+
 pub(crate) fn attach_cli_console() {
     #[cfg(target_os = "windows")]
     {

@@ -18,6 +18,11 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 /// Application ID shared by the desktop window and shell shortcuts.
 pub const DESKTOP_APP_ID: &str = platform::desktop_identity::APP_ID;
 
+/// Report a fatal desktop startup error through stderr or a native dialog when stderr is absent.
+pub fn report_startup_error(error: &dyn std::fmt::Display) {
+    platform::desktop_identity::report_startup_error(error);
+}
+
 /// Startup settings applied by the native window host.
 pub struct DesktopWindowOptions {
     pub option_as_alt: DesktopMacosOptionAsAlt,
@@ -79,7 +84,7 @@ pub unsafe fn run_desktop(
     let companion = platform::paths::find_desktop_companion()?;
     let environment_warning = platform::login_environment::prepare_desktop_environment(&companion)
         .err()
-        .map(|err| format!("Could not read the login environment: {err}"));
+        .map(|err| format!("Could not prepare the desktop environment: {err}"));
     platform::paths::use_desktop_companion(companion);
 
     let input_frontend = if cfg!(target_os = "macos") {

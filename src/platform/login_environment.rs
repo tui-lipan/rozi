@@ -147,44 +147,70 @@ pub(crate) fn clear_desktop_activation() {
 pub(crate) fn prepare_desktop_environment(companion: &std::path::Path) -> std::io::Result<()> {
     use std::io::IsTerminal;
 
-    if std::io::stdin().is_terminal() {
-        return Ok(());
-    }
-    if std::env::current_dir().map_or(true, |cwd| cwd.parent().is_none())
-        && let Some(home) = super::paths::home_directory()
-    {
-        std::env::set_current_dir(home)?;
-    }
-    if !cfg!(unix) || std::env::var_os(RESOLVED_ENV).is_some() {
-        return Ok(());
-    }
-    let Some(shell) = std::env::var_os("SHELL").filter(|shell| {
-        let name = super::command::shell_name(&shell.to_string_lossy());
-        CAPTURABLE_SHELLS.contains(&name.as_str())
-    }) else {
-        return Ok(());
-    };
-    let base: Vec<_> = std::env::vars_os().collect();
-    let captured = capture(&shell, companion, &base, CAPTURE_TIMEOUT)?;
-    for (key, value) in captured {
-        let name = key.to_string_lossy();
-        if name.starts_with("ROZI_") && name != RESOLVED_ENV
-            || name.starts_with("XDG_")
-            || matches!(
-                name.as_ref(),
-                "DISPLAY"
-                    | "WAYLAND_DISPLAY"
-                    | "SWAYSOCK"
-                    | "DBUS_SESSION_BUS_ADDRESS"
-                    | "DESKTOP_STARTUP_ID"
-            )
-        {
-            continue;
+    let import_login_environment = || -> std::io::Result<()> {
+        if std::io::stdin().is_terminal() {
+            return Ok(());
         }
-        // The desktop entry calls this before starting the renderer or any Rozi workers.
-        unsafe { std::env::set_var(key, value) };
-    }
+        if std::env::current_dir().map_or(true, |cwd| cwd.parent().is_none())
+            && let Some(home) = super::paths::home_directory()
+        {
+            std::env::set_current_dir(home)?;
+        }
+        if !cfg!(unix) || std::env::var_os(RESOLVED_ENV).is_some() {
+            return Ok(());
+        }
+        let Some(shell) = std::env::var_os("SHELL").filter(|shell| {
+            let name = super::command::shell_name(&shell.to_string_lossy());
+            CAPTURABLE_SHELLS.contains(&name.as_str())
+        }) else {
+            return Ok(());
+        };
+        let base: Vec<_> = std::env::vars_os().collect();
+        let captured = capture(&shell, companion, &base, CAPTURE_TIMEOUT)?;
+        for (key, value) in captured {
+            let name = key.to_string_lossy();
+            if name.starts_with("ROZI_") && name != RESOLVED_ENV
+                || name.starts_with("XDG_")
+                || matches!(
+                    name.as_ref(),
+                    "DISPLAY"
+                        | "WAYLAND_DISPLAY"
+                        | "SWAYSOCK"
+                        | "DBUS_SESSION_BUS_ADDRESS"
+                        | "DESKTOP_STARTUP_ID"
+                )
+            {
+                continue;
+            }
+            // The desktop entry calls this before starting the renderer or any Rozi workers.
+            unsafe { std::env::set_var(key, value) };
+        }
+        Ok(())
+    };
+
+    let login_environment = import_login_environment();
+    prepend_desktop_companion(companion)?;
+    login_environment
+}
+
+fn prepend_desktop_companion(companion: &std::path::Path) -> std::io::Result<()> {
+    let path = desktop_path(companion, std::env::var_os("PATH").as_deref())?;
+    // The desktop entry calls this before starting the renderer or any Rozi workers.
+    unsafe { std::env::set_var("PATH", path) };
     Ok(())
+}
+
+fn desktop_path(
+    companion: &std::path::Path,
+    current: Option<&std::ffi::OsStr>,
+) -> std::io::Result<OsString> {
+    let Some(directory) = companion.parent() else {
+        return Ok(current.unwrap_or_default().to_os_string());
+    };
+    let entries = std::iter::once(directory.to_path_buf()).chain(
+        std::env::split_paths(current.unwrap_or_default()).filter(|entry| entry != directory),
+    );
+    std::env::join_paths(entries).map_err(std::io::Error::other)
 }
 
 /// Whether the environment `var` reads came from an SSH command, not an interactive SSH login,
@@ -400,6 +426,24 @@ pub fn print_environment(nonce: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_path_prefers_the_bundled_cli_and_keeps_other_directories() {
+        let companion = std::path::Path::new("install/rozi");
+        let current =
+            std::env::join_paths(["/usr/bin", "install", "/home/user/.local/bin"]).unwrap();
+
+        let actual = desktop_path(companion, Some(&current)).unwrap();
+
+        assert_eq!(
+            std::env::split_paths(&actual).collect::<Vec<_>>(),
+            [
+                std::path::PathBuf::from("install"),
+                std::path::PathBuf::from("/usr/bin"),
+                std::path::PathBuf::from("/home/user/.local/bin"),
+            ]
+        );
+    }
 
     #[test]
     fn only_reaching_the_ssh_server_proves_a_command_and_a_login_shell_proves_a_login() {

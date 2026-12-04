@@ -95,7 +95,8 @@ pub(crate) enum ClientSite {
 /// outlive several desktops, so a pane never inherits it. The same goes for the SSH connection that
 /// happened to start the server: a pane has one only if the client or verified pane opening it does.
 pub(crate) enum SpawnOrigin<'a> {
-    /// A client, which forwards its own live environment and advertises itself.
+    /// A client, which forwards its own live environment and advertises itself. A local desktop
+    /// also sends its companion-first `PATH` with each pane request, independent of server startup.
     Client {
         control_socket: Option<&'a Path>,
         /// `[environment] forward`, on top of the desktop allowlist.
@@ -144,6 +145,24 @@ pub(crate) fn spawn_environment(
     pane_id: PaneId,
     per_spawn: &[(String, String)],
 ) -> Vec<(String, String)> {
+    let companion = crate::platform::paths::desktop_companion();
+    let client_path = std::env::var_os("PATH");
+    spawn_environment_with(
+        origin,
+        pane_id,
+        per_spawn,
+        companion,
+        client_path.as_deref(),
+    )
+}
+
+fn spawn_environment_with(
+    origin: SpawnOrigin<'_>,
+    pane_id: PaneId,
+    per_spawn: &[(String, String)],
+    desktop_companion: Option<&Path>,
+    client_path: Option<&std::ffi::OsStr>,
+) -> Vec<(String, String)> {
     let mut env = match &origin {
         SpawnOrigin::Client {
             forward,
@@ -159,6 +178,19 @@ pub(crate) fn spawn_environment(
             .collect(),
         SpawnOrigin::Headless => Vec::new(),
     };
+    if matches!(
+        &origin,
+        SpawnOrigin::Client {
+            site: ClientSite::Local,
+            ..
+        }
+    ) && let Some(directory) = desktop_companion.and_then(Path::parent)
+        && let Ok(path) = crate::platform::paths::prepend_path_directory(directory, client_path)
+        && let Ok(path) = path.into_string()
+    {
+        env.retain(|(key, _)| key != "PATH");
+        env.push(("PATH".to_string(), path));
+    }
     env.extend([
         ("ROZI".to_string(), "1".to_string()),
         ("ROZI_PANE".to_string(), pane_id.to_string()),
@@ -265,7 +297,7 @@ mod tests {
         );
 
         // A remote client is the same shape for the same reason: the pane is not on its machine.
-        let remote = spawn_environment(
+        let remote = spawn_environment_with(
             SpawnOrigin::Client {
                 control_socket: Some(Path::new("/run/rozi/control-1.sock")),
                 forward: &forward,
@@ -275,9 +307,12 @@ mod tests {
             },
             4,
             &[("EXTRA".to_string(), "1".to_string())],
+            Some(Path::new("/local/rozi/rozi")),
+            Some(std::ffi::OsStr::new("/local/bin")),
         );
         assert!(remote.iter().all(|(key, _)| key != "ROZI_SOCKET"));
         assert!(remote.iter().all(|(key, _)| key != "ROZI_BIN"));
+        assert!(remote.iter().all(|(key, _)| key != "PATH"));
         assert!(remote.contains(&("EXTRA".to_string(), "1".to_string())));
         assert!(
             remote.contains(&(
@@ -307,5 +342,58 @@ mod tests {
             "{env:?}"
         );
         assert!(env.contains(&("ROZI_PANE".to_string(), "9".to_string())));
+    }
+
+    #[test]
+    fn desktop_client_forwards_its_bundled_cli_path_to_an_existing_server() {
+        let companion = Path::new("/installed/rozi-desktop/rozi");
+        let client_path = std::env::join_paths(["/client/bin", "/usr/bin"]).unwrap();
+        let env = spawn_environment_with(
+            SpawnOrigin::Client {
+                control_socket: Some(Path::new("/run/rozi/control-1.sock")),
+                forward: &[],
+                site: &ClientSite::Local,
+            },
+            12,
+            &[],
+            Some(companion),
+            Some(&client_path),
+        );
+
+        // This explicit spawn value overrides the PATH inherited by an already-running server.
+        let path = env
+            .iter()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, value)| value)
+            .expect("desktop spawn forwards PATH");
+        assert_eq!(
+            std::env::split_paths(std::ffi::OsStr::new(path)).collect::<Vec<_>>(),
+            [
+                std::path::PathBuf::from("/installed/rozi-desktop"),
+                std::path::PathBuf::from("/client/bin"),
+                std::path::PathBuf::from("/usr/bin"),
+            ]
+        );
+        assert_ne!(path, "/server/old/bin");
+
+        let override_env = spawn_environment_with(
+            SpawnOrigin::Client {
+                control_socket: None,
+                forward: &[],
+                site: &ClientSite::Local,
+            },
+            13,
+            &[("PATH".to_string(), "/explicit/per-spawn".to_string())],
+            Some(companion),
+            Some(&client_path),
+        );
+        assert_eq!(
+            override_env
+                .iter()
+                .rev()
+                .find(|(key, _)| key == "PATH")
+                .map(|(_, value)| value.as_str()),
+            Some("/explicit/per-spawn")
+        );
     }
 }

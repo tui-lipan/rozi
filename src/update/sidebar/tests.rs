@@ -2221,53 +2221,73 @@ fn sidebar_context_menu_hides_and_recovers_the_clicked_inactive_tab() {
 }
 
 #[test]
-fn sidebar_context_menu_moves_a_tab_into_a_new_panel() {
+fn sidebar_context_menu_moves_an_inactive_tab_and_follows_it_with_focus() {
     use crate::config::SidebarPosition::Left;
     use crate::ops::context_menu::ContextMenuMsg;
 
     crate::test_support::on_large_stack(|| {
         let _config = crate::test_support::lock_config_file();
-        let mut backend = focused_sidebar_backend(vec![SidebarTab::activity(), SidebarTab::Panes]);
-        backend.set_viewport(Rect {
-            x: 0,
-            y: 0,
-            w: 100,
-            h: 30,
-        });
-        let panes = SidebarTab::Panes.id();
-        {
-            let state = backend.state_mut();
-            state.config.sidebar.layout.left.panels.truncate(1);
-            state.sidebar.apply_configured_panels(&state.config.sidebar);
-        }
-        backend.render();
-        assert_eq!(backend.state().sidebar.panels.len(), 1);
+        for existing_panel in [false, true] {
+            let mut tabs = vec![SidebarTab::activity(), SidebarTab::Panes];
+            if existing_panel {
+                tabs.push(SidebarTab::Sessions);
+            }
+            let mut backend = focused_sidebar_backend(tabs);
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 30,
+            });
+            let panes = SidebarTab::Panes.id();
+            {
+                let state = backend.state_mut();
+                let layout = &mut state.config.sidebar.layout;
+                layout.left.panels.truncate(1);
+                if existing_panel {
+                    layout.place("sessions", Left, 1);
+                }
+                state.sidebar.apply_configured_panels(&state.config.sidebar);
+            }
+            backend.render();
+            assert_eq!(
+                backend.state().sidebar.active_tab(),
+                Some(&SidebarTab::activity().id())
+            );
 
-        backend
-            .dispatch(crate::Msg::ContextMenu(ContextMenuMsg::SidebarTab(
-                panes.clone(),
-                (12, 0),
-            )))
-            .expect("open tab menu");
-        // Move to → Left sidebar → New panel (first enabled item under Left sidebar).
-        for key in [
-            KeyCode::Down,
-            KeyCode::Right,
-            KeyCode::Right,
-            KeyCode::Enter,
-        ] {
-            send_sidebar_key(&mut backend, key, KeyMods::NONE);
-        }
-        assert_eq!(
             backend
-                .state()
-                .config
-                .sidebar
-                .layout
-                .location(panes.as_str()),
-            Some((Left, 1))
-        );
-        assert_eq!(backend.state().sidebar.panels.len(), 2);
+                .dispatch(crate::Msg::ContextMenu(ContextMenuMsg::SidebarTab(
+                    panes.clone(),
+                    (12, 0),
+                )))
+                .expect("open tab menu");
+            // Move to → Left sidebar → first enabled destination.
+            for key in [
+                KeyCode::Down,
+                KeyCode::Right,
+                KeyCode::Right,
+                KeyCode::Enter,
+            ] {
+                send_sidebar_key(&mut backend, key, KeyMods::NONE);
+            }
+            assert_eq!(
+                backend
+                    .state()
+                    .config
+                    .sidebar
+                    .layout
+                    .location(panes.as_str()),
+                Some((Left, 1))
+            );
+            assert_eq!(backend.state().sidebar.active_tab(), Some(&panes));
+            assert!(
+                backend
+                    .focused_key()
+                    .is_some_and(|key| key.as_ref() == "rozi-sidebar-body-left-1"),
+                "existing_panel={existing_panel}, focus={:?}",
+                backend.focused_key()
+            );
+        }
     });
 }
 

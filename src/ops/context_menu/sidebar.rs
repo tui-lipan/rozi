@@ -88,9 +88,7 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
         if !ctx.state.sidebar.shown[usize::from(side == SidebarPosition::Right)] {
             ctx.state.sidebar.toggle_dock(side);
         }
-        let update = apply_layout(ctx);
-        sidebar::select_tab_panel(ctx, &id);
-        return update;
+        return apply_layout(ctx, Some(&id));
     }
     if let Some((side, home)) = entry.strip_prefix(MOVE_PREFIX).and_then(move_destination) {
         let layout = &mut ctx.state.config.sidebar.layout;
@@ -114,9 +112,7 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
         if !ctx.state.sidebar.shown[usize::from(side == SidebarPosition::Right)] {
             ctx.state.sidebar.toggle_dock(side);
         }
-        let update = apply_layout(ctx);
-        sidebar::select_tab_panel(ctx, &id);
-        return update;
+        return apply_layout(ctx, Some(&id));
     }
     match entry {
         MOVE_LEFT | MOVE_RIGHT => {
@@ -136,7 +132,7 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
                 .layout
                 .hidden
                 .push(tab_id.to_string());
-            return apply_layout(ctx);
+            return apply_layout(ctx, None);
         }
         SETTINGS => return crate::ops::tab_settings::open(ctx, tab_id.to_string()),
         REFRESH if ctx.state.sidebar.active_tab_in(panel) == Some(&id) => {
@@ -180,7 +176,7 @@ pub(super) fn panel_entry(
                 layout.place_in_new_panel(id, side);
             }
             layout.prune_empty_panels();
-            return apply_layout(ctx);
+            return apply_layout(ctx, None);
         }
     }
     if let Some(dock) = entry
@@ -201,10 +197,13 @@ fn move_destination(entry: &str) -> Option<(SidebarPosition, usize)> {
     Some((SidebarPosition::parse(side)?, home.parse().ok()?))
 }
 
-fn apply_layout(ctx: &mut Context<AppRoot>) -> Update {
+fn apply_layout(ctx: &mut Context<AppRoot>, select: Option<&SidebarTabId>) -> Update {
     ctx.state
         .sidebar
         .apply_configured_panels(&ctx.state.config.sidebar);
+    if let Some(id) = select {
+        sidebar::select_tab_panel(ctx, id);
+    }
     sidebar::save_layout(ctx);
     let update = sidebar::visibility_changed(ctx);
     sidebar::refocus_body(ctx);

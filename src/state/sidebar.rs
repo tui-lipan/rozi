@@ -769,6 +769,10 @@ impl SidebarState {
         }
     }
 
+    pub(crate) fn panel_has_keyboard_focus(&self, panel: usize) -> bool {
+        self.focused && self.active_panel == panel && self.active_shown_panel().is_some()
+    }
+
     pub(crate) fn active_shown_panel(&self) -> Option<&SidebarPanelState> {
         self.active_panel()
             .filter(|panel| self.dock_shown(panel.dock))

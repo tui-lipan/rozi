@@ -584,8 +584,6 @@ pub(crate) fn ctrl_preview_active(state: &crate::state::State) -> bool {
                         )
                     )
                     && ((panel.hovered_row.is_some() && !panel.suppress_row_hover)
-                        || (state.sidebar.focused
-                            && state.sidebar.active_panel().is_some()
-                            && state.sidebar.active_panel_index() == index))
+                        || state.sidebar.panel_has_keyboard_focus(index))
             })
 }

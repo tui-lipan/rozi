@@ -750,8 +750,11 @@ jobs:
   desktop_installers:
     name: package desktop installer ${{ matrix.target }}
     needs: [package, release_notes]
+    # A preview can use its target's archive even if an unrelated matrix job failed.
+    # Tag builds still require the complete CLI matrix for publication.
     if: >-
-      ${{ !cancelled() && needs.package.result == 'success' &&
+      ${{ !cancelled() && (needs.package.result == 'success' ||
+      (github.event_name != 'push' && needs.package.result != 'skipped')) &&
       (needs.release_notes.result == 'success' || needs.release_notes.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     environment: ${{ github.event_name == 'push' && 'release' || 'desktop-preview' }}

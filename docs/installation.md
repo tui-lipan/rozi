@@ -145,6 +145,40 @@ unless you install Zig 0.17 and add `--features ghostty-engine`. See
 The manifest resolves `tui-lipan` from crates.io, so you do not need a separate `tui-lipan`
 checkout.
 
+## Install the native window
+
+Download the desktop installer for your system from [GitHub Releases](https://github.com/tui-lipan/rozi/releases/latest).
+The macOS and Windows installers include the matching `rozi` command.
+
+### macOS
+
+On macOS 13 or later, choose the Apple Silicon (`aarch64`) or Intel (`x86_64`) DMG. Open it,
+drag `rozi.app` to Applications, then launch it from Finder. For an `-unsigned` download,
+verify provenance first. If Gatekeeper blocks launch, open System Settings, go to Privacy &
+Security, and choose **Open Anyway** for rozi.
+
+To update, quit rozi and replace the app with the copy from the new DMG. To uninstall, quit
+rozi and move `rozi.app` to the Trash.
+
+### Windows
+
+Run the x64 MSI and open **rozi** from Start. The installer uses your Windows account and needs
+no administrator access. For an `-unsigned` download, verify provenance first. If SmartScreen
+shows a warning and your device allows overrides, choose **More info**, then **Run anyway**.
+
+To update, quit rozi, stop any running rozi sessions, then run the new MSI. To uninstall,
+open **Settings → Apps → Installed apps**, find **rozi**, and choose **Uninstall**. The app
+and companion are in `%LOCALAPPDATA%\rozi-desktop`.
+
+Signed Windows desktop installer. Free code signing provided by [SignPath.io](https://signpath.io/),
+certificate by [SignPath Foundation](https://signpath.org/).
+
+### Verify a desktop installer
+
+With the GitHub CLI, run `gh attestation verify <installer> --repo tui-lipan/rozi`.
+You can also verify the attestation on `rozi-desktop-installers.sha256` and compare the hash
+it lists for your download.
+
 ## Build the native window
 
 `rozi-desktop` uses the same config, session servers, and control commands as `rozi`.
@@ -161,8 +195,7 @@ target/debug/rozi-desktop
 
 The desktop package is built separately. `rozi-desktop` looks for the matching `rozi` binary
 beside itself, then on `PATH`. If you enable `ghostty-engine`, build both binaries with that
-feature. The desktop source currently needs the corresponding development revision of
-`tui-lipan`. Apply its Cargo patch locally when building from the milestone branches.
+feature.
 
 Use `rozi-desktop sessions attach NAME` to attach, or `rozi-desktop sessions new NAME` to
 start a named session. Closing the window detaches. Reattach to a named session from either

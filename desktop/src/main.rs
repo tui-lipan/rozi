@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar};
 use tui_lipan_desktop::{
     CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, WindowIcon,
@@ -35,7 +37,7 @@ fn main() -> std::process::ExitCode {
             };
             let mut options = DesktopOptions::default()
                 .with_title("rozi")
-                .with_app_id("dev.tui_lipan.rozi")
+                .with_app_id(rozi::app::DESKTOP_APP_ID)
                 .with_activation_token(token)
                 .with_macos_option_as_alt(option_as_alt)
                 .with_macos_titlebar(titlebar)

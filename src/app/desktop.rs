@@ -15,6 +15,9 @@ use super::startup::StartupPlan;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
+/// Application ID shared by the desktop window and shell shortcuts.
+pub const DESKTOP_APP_ID: &str = platform::desktop_identity::APP_ID;
+
 /// Startup settings applied by the native window host.
 pub struct DesktopWindowOptions {
     pub option_as_alt: DesktopMacosOptionAsAlt,
@@ -35,6 +38,9 @@ pub unsafe fn run_desktop(
 ) -> Result {
     platform::login_environment::clear_desktop_activation();
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if !args.is_empty() {
+        platform::desktop_identity::attach_cli_console();
+    }
     apply_runtime_arg(&mut args)?;
     let new_window = args.first().is_some_and(|arg| arg == "--new-window");
     if new_window {
@@ -68,6 +74,7 @@ pub unsafe fn run_desktop(
     };
     apply_config_path(cli.config_path.clone());
     platform::server_lifecycle::check_host_supported().map_err(io::Error::other)?;
+    platform::desktop_identity::set()?;
 
     let companion = platform::paths::find_desktop_companion()?;
     let environment_warning = platform::login_environment::prepare_desktop_environment(&companion)

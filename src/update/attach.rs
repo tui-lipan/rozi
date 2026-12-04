@@ -227,9 +227,13 @@ pub(crate) fn spawn_state_panes_on_session(
             if is_remote {
                 pane.identity.cwd = None;
             }
-            let env = integration_env
-                .iter()
-                .cloned()
+            let mut pane_integration_env = integration_env.clone();
+            crate::platform::shell_integration::suppress_path_restoration_for_override(
+                &mut pane_integration_env,
+                &pane.identity.env,
+            );
+            let env = pane_integration_env
+                .into_iter()
                 .chain(pane_env(
                     control_socket.as_deref(),
                     pane,

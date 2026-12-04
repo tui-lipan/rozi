@@ -178,13 +178,20 @@ fn spawn_environment_with(
             .collect(),
         SpawnOrigin::Headless => Vec::new(),
     };
-    if matches!(
+    let local_client = matches!(
         &origin,
         SpawnOrigin::Client {
             site: ClientSite::Local,
             ..
         }
-    ) && let Some(directory) = desktop_companion.and_then(Path::parent)
+    );
+    let local_desktop = local_client && desktop_companion.is_some();
+    let local_binary = local_client
+        .then(crate::platform::paths::current_binary)
+        .flatten();
+    env.retain(|(key, _)| key != crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV);
+    if local_desktop
+        && let Some(directory) = desktop_companion.and_then(Path::parent)
         && let Ok(path) = crate::platform::paths::prepend_path_directory(directory, client_path)
         && let Ok(path) = path.into_string()
     {
@@ -204,11 +211,18 @@ fn spawn_environment_with(
         if let Some(path) = control_socket {
             env.push(("ROZI_SOCKET".to_string(), path.display().to_string()));
         }
-        if let Some(path) = crate::platform::paths::current_binary() {
+        if let Some(path) = local_binary {
             env.push(("ROZI_BIN".to_string(), path.display().to_string()));
         }
     }
-    env.extend(per_spawn.iter().cloned());
+    env.extend(
+        per_spawn
+            .iter()
+            .filter(|(key, _)| {
+                key != crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV
+            })
+            .cloned(),
+    );
     env
 }
 
@@ -313,6 +327,9 @@ mod tests {
         assert!(remote.iter().all(|(key, _)| key != "ROZI_SOCKET"));
         assert!(remote.iter().all(|(key, _)| key != "ROZI_BIN"));
         assert!(remote.iter().all(|(key, _)| key != "PATH"));
+        assert!(remote.iter().all(|(key, _)| {
+            key != crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV
+        }));
         assert!(remote.contains(&("EXTRA".to_string(), "1".to_string())));
         assert!(
             remote.contains(&(
@@ -342,6 +359,9 @@ mod tests {
             "{env:?}"
         );
         assert!(env.contains(&("ROZI_PANE".to_string(), "9".to_string())));
+        assert!(env.iter().all(|(key, _)| {
+            key != crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV
+        }));
     }
 
     #[test]
@@ -375,6 +395,9 @@ mod tests {
             ]
         );
         assert_ne!(path, "/server/old/bin");
+        assert!(env.iter().all(|(key, _)| {
+            key != crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV
+        }));
 
         let override_env = spawn_environment_with(
             SpawnOrigin::Client {
@@ -395,5 +418,8 @@ mod tests {
                 .map(|(_, value)| value.as_str()),
             Some("/explicit/per-spawn")
         );
+        assert!(override_env.iter().all(|(key, _)| {
+            key != crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV
+        }));
     }
 }

@@ -10,15 +10,15 @@
 //!   `/etc/bash.bashrc`) before sourcing `rozi.bash`. bash ignores `--rcfile` in a login shell, so
 //!   a login launch (a lone `-l`/`--login`) drops the flag and sets `ROZI_BASH_LOGIN` instead: the
 //!   wrapper then reads the login files bash would have (`/etc/profile`, then the first of
-//!   `~/.bash_profile`, `~/.bash_login`, `~/.profile`) in place of `~/.bashrc`, then puts the pane's
-//!   `ROZI_BIN` directory first on `PATH`. Login spelled any other way (`-il`) is left alone, without
-//!   integration.
+//!   `~/.bash_profile`, `~/.bash_login`, `~/.profile`) in place of `~/.bashrc`, then puts a desktop
+//!   pane's `ROZI_BIN` directory first on `PATH` when requested. Login spelled any other way (`-il`)
+//!   is left alone, without integration.
 //! - zsh: sets `ZDOTDIR` to a generated shim directory and `ROZI_ORIG_ZDOTDIR` to the child's
 //!   real one (its inherited `$ZDOTDIR`, or `$HOME` if unset) so each of the shim's startup files
 //!   (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`) chains to the user's real one, and
-//!   `.zshrc` then sources `rozi.zsh`. `.zlogin` puts the pane's `ROZI_BIN` directory first on
-//!   `PATH`, after login profiles have run. zsh reads every file from `ZDOTDIR`, so a shim file that
-//!   is missing silently skips the user's own.
+//!   `.zshrc` then sources `rozi.zsh`. `.zlogin` puts a desktop pane's `ROZI_BIN` directory first on
+//!   `PATH` when requested, after login profiles have run. zsh reads every file from `ZDOTDIR`, so a
+//!   shim file that is missing silently skips the user's own.
 //! - fish: prepends the install directory to `XDG_DATA_DIRS` so fish's own `vendor_conf.d`
 //!   auto-discovery picks up `rozi.fish` - no dotfile or wrapper needed.
 //! - PowerShell: appends `-NoExit -Command ". ([ScriptBlock]::Create([System.IO.File]::ReadAllText(<rozi.ps1>, [System.Text.Encoding]::UTF8)))"`.
@@ -50,6 +50,8 @@ const BASH_SCRIPT: &str = include_str!("../../assets/shell-integration/rozi.bash
 const ZSH_SCRIPT: &str = include_str!("../../assets/shell-integration/rozi.zsh");
 const FISH_SCRIPT: &str = include_str!("../../assets/shell-integration/rozi.fish");
 const POWERSHELL_SCRIPT: &str = include_str!("../../assets/shell-integration/rozi.ps1");
+
+pub(crate) const RESTORE_DESKTOP_CLI_PATH_ENV: &str = "ROZI_RESTORE_DESKTOP_CLI_PATH";
 
 /// cmd.exe's prompt, instrumented. `$E` is ESC and `$P` the current directory (both cmd's own
 /// `PROMPT` escapes, so the value re-expands on every prompt with no hook needed); `$E\` is the
@@ -98,19 +100,52 @@ pub fn inject(
     mode: ShellIntegrationMode,
     env: &InjectionEnv,
 ) -> (ShellCommand, Vec<(String, String)>) {
+    inject_with_desktop_cli_path(
+        shell,
+        mode,
+        env,
+        crate::platform::paths::desktop_companion().is_some(),
+    )
+}
+
+fn inject_with_desktop_cli_path(
+    shell: ShellCommand,
+    mode: ShellIntegrationMode,
+    env: &InjectionEnv,
+    desktop_client: bool,
+) -> (ShellCommand, Vec<(String, String)>) {
     if mode == ShellIntegrationMode::Off || env.already_loaded {
         return (shell, Vec::new());
     }
     let Some(install_dir) = install_dir() else {
         return (shell, Vec::new());
     };
-    match detect_shell_kind(&shell.program) {
+    let kind = detect_shell_kind(&shell.program);
+    let original = shell.clone();
+    let (shell, mut extra_env) = match kind {
         ShellKind::Bash => inject_bash(shell, &install_dir),
         ShellKind::Zsh => inject_zsh(shell, &install_dir, env),
         ShellKind::Fish => inject_fish(shell, &install_dir, env),
         ShellKind::PowerShell => inject_powershell(shell, &install_dir),
         ShellKind::Cmd => inject_cmd(shell),
         ShellKind::Other => (shell, Vec::new()),
+    };
+    if desktop_client
+        && crate::platform::paths::current_binary().is_some()
+        && matches!(kind, ShellKind::Bash | ShellKind::Zsh)
+        && (shell != original || !extra_env.is_empty())
+    {
+        extra_env.push((RESTORE_DESKTOP_CLI_PATH_ENV.to_string(), "1".to_string()));
+    }
+    (shell, extra_env)
+}
+
+pub(crate) fn suppress_path_restoration_for_override(
+    shell_env: &mut Vec<(String, String)>,
+    per_spawn: &[(String, String)],
+) {
+    if per_spawn.iter().any(|(key, _)| key == "PATH") {
+        shell_env.retain(|(key, _)| key != RESTORE_DESKTOP_CLI_PATH_ENV);
     }
 }
 
@@ -331,9 +366,10 @@ fn install_assets(dir: &Path) -> std::io::Result<()> {
              \t[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc\n\
              \t[ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\n\
              fi\n\
-             if [ -n \"$ROZI_BIN\" ]; then\n\
+             if [ \"$ROZI_RESTORE_DESKTOP_CLI_PATH\" = 1 ]; then\n\
              \tPATH=\"${{ROZI_BIN%/*}}:$PATH\"\n\
              \texport PATH\n\
+             \tunset ROZI_RESTORE_DESKTOP_CLI_PATH\n\
              fi\n\
              . {bash_target}\n"
         ),
@@ -349,7 +385,7 @@ fn install_assets(dir: &Path) -> std::io::Result<()> {
             String::new()
         };
         let login_path = if file == ".zlogin" {
-            "if [[ -n \"$ROZI_BIN\" ]]; then\n\tpath=(\"${ROZI_BIN:h}\" \"${path[@]}\")\nfi\n"
+            "if [[ \"$ROZI_RESTORE_DESKTOP_CLI_PATH\" == 1 ]]; then\n\tpath=(\"${ROZI_BIN:h}\" \"${path[@]}\")\n\tunset ROZI_RESTORE_DESKTOP_CLI_PATH\nfi\n"
         } else {
             ""
         };
@@ -818,11 +854,23 @@ mod tests {
         Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
-    /// Login-shell startup can move an older CLI ahead of the pane's PATH; the final shim restores
-    /// the advertised binary after the user's profiles have run.
+    #[test]
+    fn a_per_spawn_path_override_disables_desktop_path_restoration() {
+        let mut shell_env = vec![(RESTORE_DESKTOP_CLI_PATH_ENV.to_string(), "1".to_string())];
+
+        suppress_path_restoration_for_override(
+            &mut shell_env,
+            &[("PATH".to_string(), "/explicit/path".to_string())],
+        );
+
+        assert!(shell_env.is_empty());
+    }
+
+    /// Login-shell startup can move an older CLI ahead of PATH; only desktop clients request the
+    /// final shim to restore their advertised binary after the user's profiles have run.
     #[cfg(unix)]
     #[test]
-    fn login_panes_restore_the_bundled_cli_after_user_profiles_run() {
+    fn login_panes_scope_path_restoration_to_desktop_clients() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = temp_dir("login-files");
@@ -844,19 +892,49 @@ mod tests {
         let probe = r#"printf '%s:%s:%s:%s' "$FROM_LOGIN" "${ROZI_SHELL_INTEGRATION_LOADED:-}" "${ROZI_BASH_LOGIN:-}" "$(command -v rozi)""#;
         let rozi_bin = bundled_bin.join("rozi").display().to_string();
 
-        let (bash, mut bash_env) = inject_bash(ShellCommand::new("bash").arg("--login"), &dir);
+        let (bash, mut bash_env) = inject_with_desktop_cli_path(
+            ShellCommand::new("bash").arg("--login"),
+            ShellIntegrationMode::Auto,
+            &InjectionEnv::default(),
+            true,
+        );
         bash_env.push(("ROZI_BIN".to_string(), rozi_bin.clone()));
         if let Some(out) = run_injected(bash, bash_env, &home, probe) {
-            assert_eq!(out, format!("yes:1::{rozi_bin}"), "bash login pane");
+            assert_eq!(out, format!("yes:1::{rozi_bin}"), "desktop Bash login pane");
         }
-        let (zsh, mut zsh_env) = inject_zsh(
-            ShellCommand::new("zsh").arg("-l"),
-            &dir,
+        let (bash, mut bash_env) = inject_with_desktop_cli_path(
+            ShellCommand::new("bash").arg("--login"),
+            ShellIntegrationMode::Auto,
             &InjectionEnv::default(),
+            false,
+        );
+        bash_env.push(("ROZI_BIN".to_string(), rozi_bin.clone()));
+        if let Some(out) = run_injected(bash, bash_env, &home, probe) {
+            assert_eq!(out, format!("yes:1::{}", old_bin.join("rozi").display()));
+        }
+        let (zsh, mut zsh_env) = inject_with_desktop_cli_path(
+            ShellCommand::new("zsh").arg("-l"),
+            ShellIntegrationMode::Auto,
+            &InjectionEnv::default(),
+            true,
         );
         zsh_env.push(("ROZI_BIN".to_string(), rozi_bin.clone()));
         if let Some(out) = run_injected(zsh, zsh_env, &home, probe) {
-            assert_eq!(out, format!("yes:1::{rozi_bin}"), "zsh login pane");
+            assert_eq!(out, format!("yes:1::{rozi_bin}"), "desktop zsh login pane");
+        }
+        let (zsh, mut zsh_env) = inject_with_desktop_cli_path(
+            ShellCommand::new("zsh").arg("-l"),
+            ShellIntegrationMode::Auto,
+            &InjectionEnv::default(),
+            false,
+        );
+        zsh_env.push(("ROZI_BIN".to_string(), rozi_bin));
+        if let Some(out) = run_injected(zsh, zsh_env, &home, probe) {
+            assert_eq!(
+                out,
+                format!("yes:1::{}", old_bin.join("rozi").display()),
+                "regular zsh login pane"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

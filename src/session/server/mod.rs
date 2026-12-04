@@ -2689,6 +2689,8 @@ const INHERITED_ENV_REMOVED: &[&str] = &[
     crate::platform::process::PANE_RUNTIME_ID_ENV,
     // Fish and PowerShell export this guard. Each new shell must install its own hooks.
     "ROZI_SHELL_INTEGRATION_LOADED",
+    // A previous pane's login shim must not change the next server's PATH policy.
+    crate::platform::shell_integration::RESTORE_DESKTOP_CLI_PATH_ENV,
     // The connection that started this server may be long gone. The client opening a pane supplies
     // its own, so a pane never pairs a current connection with a stale client address or terminal.
     "SSH_CONNECTION",

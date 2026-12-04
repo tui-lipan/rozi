@@ -88,6 +88,8 @@ pub struct ResolvedTheme {
     /// The file to hot-reload while this theme is active (custom themes only).
     pub watch_path: Option<PathBuf>,
     pub warnings: Vec<String>,
+    /// The named custom file exists but did not parse. `theme` is then the Lipan fallback.
+    pub load_failed: bool,
 }
 
 /// Lipan with no chrome extension.
@@ -202,25 +204,28 @@ pub fn resolve_theme(name: &str, host_colors: Option<HostTerminalColors>) -> Res
                 theme,
                 watch_path: None,
                 warnings,
+                load_failed: false,
             }
         }
         ThemeChoice::Builtin(preset) => ResolvedTheme {
             theme: preset.theme(),
             watch_path: None,
             warnings,
+            load_failed: false,
         },
         ThemeChoice::Custom { path, .. } => {
-            let theme = match load_custom_theme(&path) {
-                Ok(theme) => theme,
+            let (theme, load_failed) = match load_custom_theme(&path) {
+                Ok(theme) => (theme, false),
                 Err(err) => {
                     warnings.push(format!("Theme load failed for {}: {err}", path.display()));
-                    ensure_rozi_color(fallback)
+                    (ensure_rozi_color(fallback), true)
                 }
             };
             ResolvedTheme {
                 theme,
                 watch_path: Some(path),
                 warnings,
+                load_failed,
             }
         }
     }

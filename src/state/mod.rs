@@ -365,6 +365,9 @@ pub struct State {
     pub extension_update: Option<ExtensionUpdateRun>,
     pub next_pick_id: u64,
     pub theme: Theme,
+    /// Last theme that resolved successfully, before backdrop policy overwrote its backdrop.
+    /// A later backdrop or host-color update reapplies policy to this when the file no longer parses.
+    pub(crate) theme_source: Theme,
     pub theme_watcher: Option<ThemeWatcher>,
     /// Global search-scan generation; never reset when the search overlay closes.
     pub search_scan_epoch: u64,
@@ -816,6 +819,7 @@ impl State {
             extension_install: None,
             extension_update: None,
             next_pick_id: 1,
+            theme_source: theme.clone(),
             theme,
             theme_watcher: None,
             search_scan_epoch: 0,

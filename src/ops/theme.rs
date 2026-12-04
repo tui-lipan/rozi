@@ -52,6 +52,16 @@ pub(crate) fn sync_app_theme(ctx: &mut Context<AppRoot>) {
 
 /// Apply the current backdrop policy and terminal pane palette to a freshly resolved theme.
 pub(crate) fn apply_resolved_theme(ctx: &mut Context<AppRoot>, theme: Theme) {
+    install_theme(ctx, theme, true);
+}
+
+/// Paint `theme` after backdrop policy. `retain` keeps the pre-policy theme so a later backdrop
+/// or host-color change can reapply policy when the file no longer parses. A picker preview
+/// passes `false`: cancelling restores the theme that was active, and the source stays with it.
+fn install_theme(ctx: &mut Context<AppRoot>, theme: Theme, retain: bool) {
+    if retain {
+        ctx.state.theme_source = theme.clone();
+    }
     let host_bg = ctx.host_terminal_colors().map(|colors| colors.bg);
     ctx.state.theme = apply_backdrop_policy(
         theme,
@@ -126,10 +136,18 @@ pub(crate) fn apply_backdrop_policy(
 /// Re-resolve the active theme from `config.theme.name` and reapply the current backdrop
 /// policy. Used when flipping `pane.background_follows_terminal` or when host colors change,
 /// since the already-resolved `state.theme` may have had its `surface.backdrop` overwritten.
+///
+/// A custom file that no longer parses keeps the last theme that did. Policy is reapplied to
+/// that theme, so an invalid edit does not fall through to Lipan.
 pub(crate) fn reapply_active_theme(ctx: &mut Context<AppRoot>) -> Update {
     let resolved =
         crate::config::resolve_theme(&ctx.state.config.theme.name, ctx.host_terminal_colors());
-    apply_resolved_theme(ctx, resolved.theme);
+    let theme = if resolved.load_failed {
+        ctx.state.theme_source.clone()
+    } else {
+        resolved.theme
+    };
+    apply_resolved_theme(ctx, theme);
     Update::full()
 }
 
@@ -213,7 +231,7 @@ pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update 
         });
     }
     let resolved = crate::config::resolve_theme(&choice.id(), ctx.host_terminal_colors()).theme;
-    apply_resolved_theme(ctx, resolved);
+    install_theme(ctx, resolved, false);
     Update::full()
 }
 
@@ -1047,6 +1065,72 @@ mod tests {
             pane_border_title_foreground(&theme, true, Color::Black),
             theme.border_active
         );
+    }
+
+    #[test]
+    fn invalid_custom_theme_keeps_its_colors_when_backdrop_policy_reapplies() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let _config_lock = crate::test_support::lock_config_file();
+            let path = crate::config::themes_dir().join("keep-me.toml");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                &path,
+                "\
+extends = \"lipan\"
+[accent]
+fg = \"#E8A77A\"
+[surface]
+backdrop = \"#10181A\"
+",
+            )
+            .unwrap();
+            let _remove = RemoveFile(path.clone());
+
+            let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
+            let index = crate::config::theme_choices()
+                .iter()
+                .position(|choice| choice.id() == "keep-me")
+                .expect("custom theme");
+            backend
+                .dispatch(Msg::SelectTheme(index))
+                .expect("select custom theme");
+
+            let accent = Some(Color::hex_u24(0xE8A77A).into());
+            let authored = Color::hex_u24(0x10181A);
+            assert_eq!(backend.state().theme.accent.fg, accent);
+            assert_eq!(backend.state().theme.surface.backdrop, authored);
+
+            std::fs::write(&path, "nope = true\n").unwrap();
+            let host = host_colors();
+            assert!(backend.set_host_terminal_colors(host).unwrap());
+            assert_eq!(backend.state().theme.accent.fg, accent);
+            assert_eq!(backend.state().theme.surface.backdrop, authored);
+
+            backend
+                .dispatch(Msg::RunAction(
+                    crate::input::Action::ToggleBackgroundFollowsTerminal,
+                ))
+                .expect("follow the terminal");
+            assert_eq!(backend.state().theme.accent.fg, accent);
+            assert_eq!(backend.state().theme.surface.backdrop, host.bg);
+
+            backend
+                .dispatch(Msg::RunAction(
+                    crate::input::Action::ToggleBackgroundFollowsTerminal,
+                ))
+                .expect("stop following the terminal");
+            assert_eq!(backend.state().theme.accent.fg, accent);
+            assert_eq!(backend.state().theme.surface.backdrop, authored);
+        });
+    }
+
+    struct RemoveFile(std::path::PathBuf);
+
+    impl Drop for RemoveFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 
     #[test]

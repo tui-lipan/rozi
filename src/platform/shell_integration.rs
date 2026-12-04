@@ -530,7 +530,10 @@ mod tests {
 
         for policy in ["Restricted", "AllSigned", "RemoteSigned"] {
             let probe = format!("{command}; Write-Output (Get-ExecutionPolicy)");
+            // A parent PowerShell 7 (as on CI runners) leaves its module paths in PSModulePath, and
+            // Windows PowerShell then cannot autoload its own Get-ExecutionPolicy under Restricted.
             let output = std::process::Command::new("powershell.exe")
+                .env_remove("PSModulePath")
                 .args(["-NoProfile", "-ExecutionPolicy", policy, "-Command", &probe])
                 .output()
                 .expect("run powershell.exe");

@@ -22,6 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not generate the Windows icon' }
 
 & "$env:WIX/bin/candle.exe" -nologo -wx -arch x64 "-dVersion=$Version" "-dProductCode=$productCode" "-dPayload=$payloadPath" -out $object "$repository/packaging/desktop/windows/rozi.wxs"
 if ($LASTEXITCODE -ne 0) { throw 'WiX could not compile the installer' }
-& "$env:WIX/bin/light.exe" -nologo -wx -out $outPath $object
+# ICE91 flags per-user directories even when the package requires a per-user install.
+& "$env:WIX/bin/light.exe" -nologo -wx -sice:ICE91 -out $outPath $object
 if ($LASTEXITCODE -ne 0) { throw 'WiX could not link the installer' }
 Remove-Item $object, ([IO.Path]::ChangeExtension($outPath, '.wixpdb'))

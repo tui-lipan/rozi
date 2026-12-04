@@ -500,6 +500,7 @@ pub(crate) fn exited(
         return Update::none();
     }
     pane.terminal.status = ManagedTerminalStatus::Exited(code);
+    pane.terminal.clear_held_keys();
     let already_closing = pane.closing;
     crate::ops::capture_wait::pane_exited(ctx, pane_id, local);
     let should_close = local || !should_hold_on_exit(hold_on_exit, already_closing);

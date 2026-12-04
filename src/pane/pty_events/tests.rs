@@ -82,15 +82,17 @@ fn server_key_forwarding_enqueues_session_input_bytes() {
         };
         assert_eq!(inputs(), legacy.map(|(_, bytes)| bytes));
 
-        backend.state_mut().current_mut().workspaces[0].panes[0]
-            .terminal
-            .process_server_output(b"[>11u");
         let forwarded = key(KeyCode::Char('b'), KeyMods::NONE);
         let release = |key: KeyEvent| key.with_kind(tui_lipan::KeyEventKind::Release);
+        backend.send_key(forwarded).unwrap();
+        assert_eq!(inputs(), [b"b".to_vec()]);
+        backend.state_mut().current_mut().workspaces[0].panes[0]
+            .terminal
+            .process_server_output(b"\x1b[>11u");
         backend.send_key(release(forwarded)).unwrap();
         assert!(
             inputs().is_empty(),
-            "a press the pane did not receive cannot release"
+            "a press sent before event reporting was enabled cannot release"
         );
         backend.send_key(forwarded).unwrap();
         backend.send_key(release(forwarded)).unwrap();

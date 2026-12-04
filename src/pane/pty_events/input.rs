@@ -79,83 +79,6 @@ fn send_or_queue_bytes(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PressedKeyId {
-    physical: Option<tui_lipan::PhysicalKey>,
-    code: KeyCode,
-}
-
-impl PressedKeyId {
-    fn from_key(key: KeyEvent) -> Self {
-        match key.physical {
-            Some(physical) => Self {
-                physical: Some(physical),
-                code: KeyCode::Unidentified,
-            },
-            None => Self {
-                physical: None,
-                code: unshifted_key_code(key.code),
-            },
-        }
-    }
-}
-
-/// Mirror `TerminalKeyEncoder`'s unshifted key matching so releasing Shift before a character key
-/// still resolves the same pressed-key record.
-fn unshifted_key_code(code: KeyCode) -> KeyCode {
-    match code {
-        KeyCode::Char(ch) => KeyCode::Char(ch.to_lowercase().next().unwrap_or(ch)),
-        KeyCode::BackTab => KeyCode::Tab,
-        code => code,
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PressedPaneTarget {
-    id: PaneId,
-    local: bool,
-    generation: u64,
-    epoch: u64,
-}
-
-/// Tracks which pane identities received each physical key press so its release reaches those
-/// exact destinations even if pane synchronization or workspace focus changes before release.
-#[derive(Default)]
-pub(crate) struct PressedKeyTargets {
-    entries: Vec<(PressedKeyId, Vec<PressedPaneTarget>)>,
-}
-
-impl PressedKeyTargets {
-    fn record(&mut self, key: KeyEvent, targets: Vec<PressedPaneTarget>) {
-        if targets.is_empty() {
-            return;
-        }
-        let id = PressedKeyId::from_key(key);
-        if let Some((_, existing)) = self
-            .entries
-            .iter_mut()
-            .find(|(entry_id, _)| *entry_id == id)
-        {
-            for target in targets {
-                if !existing.contains(&target) {
-                    existing.push(target);
-                }
-            }
-        } else {
-            self.entries.push((id, targets));
-        }
-    }
-
-    fn take(&mut self, key: KeyEvent) -> Vec<PressedPaneTarget> {
-        let id = PressedKeyId::from_key(key);
-        self.entries
-            .iter()
-            .position(|(entry_id, _)| *entry_id == id)
-            .map(|index| self.entries.swap_remove(index).1)
-            .unwrap_or_default()
-    }
-}
-
 pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: KeyEvent) -> Update {
     if key.is_dispatched()
         && let Some(update) = crate::ops::session::handle_offline_session_key(ctx, key)
@@ -163,49 +86,51 @@ pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: K
         return update;
     }
     if key.kind == tui_lipan::KeyEventKind::Release {
-        return forward_key_release(ctx, key);
+        forward_key_release(&mut ctx.state, key);
+        return Update::none();
     }
-    let track_press = key.kind == tui_lipan::KeyEventKind::Press;
-    let mut pressed = Vec::new();
-    let update = forward_keyboard_input(
-        ctx,
-        id,
-        key.is_dispatched(),
-        |terminal| {
-            let modes = terminal.screen_handle().key_modes();
-            terminal.key_encoder.encode(key, modes)
-        },
-        track_press.then_some(&mut pressed),
-    );
-    if track_press {
-        ctx.state.pressed_key_targets.record(key, pressed);
-    }
-    update
+    forward_keyboard_input(ctx, id, key.is_dispatched(), |pane| {
+        pane.terminal.encode_key(pane.pty_generation, key)
+    })
 }
 
-fn forward_key_release(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Update {
-    let targets = ctx.state.pressed_key_targets.take(key);
-    let allowed = ctx.state.pane_input_block_reason().is_none();
-    let current_epoch = ctx.state.runtime_epoch;
-    for target in targets {
-        if !target.local && target.epoch != current_epoch {
-            continue;
-        }
-        let client = ctx.state.pty_client_in_namespace(target.id, target.local);
-        let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, target.id, target.local)
-            .filter(|pane| pane.pty_generation == target.generation && !pane.closing)
-        else {
-            continue;
-        };
-        let modes = pane.terminal.screen_handle().key_modes();
-        if let Some(bytes) = pane.terminal.key_encoder.encode(key, modes)
-            && allowed
-            && let Some(client) = client
-        {
-            send_or_queue_bytes(pane, &client, target.id, target.local, bytes);
-        }
+fn forward_key_release(state: &mut crate::state::State, key: KeyEvent) {
+    let allowed = state.pane_input_block_reason().is_none();
+    let client = state.current().session_client.clone();
+    let scratch_client = state.scratch_client();
+    let client = client.as_ref().filter(|_| allowed);
+    let scratch_client = scratch_client.as_ref().filter(|_| allowed);
+
+    // Each encoder admits releases for its own presses. Visit the whole attachment so a
+    // workspace switch or a change to synchronization cannot hide a press from its release.
+    for pane in state
+        .current_mut()
+        .workspaces
+        .iter_mut()
+        .flat_map(|ws| &mut ws.panes)
+    {
+        release_pane_key(pane, key, false, client);
     }
-    Update::none()
+    if let Some(pane) = &mut state.popup {
+        release_pane_key(pane, key, true, client);
+    }
+    for pane in &mut state.scratch.panes {
+        release_pane_key(pane, key, true, scratch_client);
+    }
+}
+
+fn release_pane_key(
+    pane: &mut crate::state::Pane,
+    key: KeyEvent,
+    local: bool,
+    client: Option<&crate::session::client::SessionClient>,
+) {
+    if !pane.closing
+        && let Some(bytes) = pane.terminal.encode_key(pane.pty_generation, key)
+        && let Some(client) = client
+    {
+        send_or_queue_bytes(pane, client, pane.id, local, bytes);
+    }
 }
 
 /// Send the result of the keyboard route to each destination. Their input modes may differ.
@@ -213,8 +138,7 @@ fn forward_keyboard_input(
     ctx: &mut Context<AppRoot>,
     source: PaneId,
     typing: bool,
-    mut encode: impl FnMut(&mut crate::pane::TerminalPane) -> Option<Vec<u8>>,
-    mut record_pressed: Option<&mut Vec<PressedPaneTarget>>,
+    mut encode: impl FnMut(&mut crate::state::Pane) -> Option<Vec<u8>>,
 ) -> Update {
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
@@ -222,7 +146,6 @@ fn forward_keyboard_input(
     if typing {
         crate::ops::focus::acknowledge_pane_input(&mut ctx.state, source);
     }
-    let epoch = ctx.state.runtime_epoch;
     let mut repaint = false;
     for id in synchronized_key_targets(&ctx.state, source) {
         let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
@@ -235,15 +158,7 @@ fn forward_keyboard_input(
             continue;
         };
         if let Some(client) = client {
-            if let Some(bytes) = encode(&mut pane.terminal) {
-                if let Some(pressed) = record_pressed.as_deref_mut() {
-                    pressed.push(PressedPaneTarget {
-                        id,
-                        local,
-                        generation: pane.pty_generation,
-                        epoch,
-                    });
-                }
+            if let Some(bytes) = encode(pane) {
                 send_or_queue_bytes(pane, &client, id, local, bytes);
                 if typing && pane.terminal.set_scrollback(0) {
                     repaint = true;
@@ -347,7 +262,7 @@ pub(crate) fn handle_pane_input(
             if ctx.state.mode != crate::state::Mode::Normal {
                 return Update::none();
             }
-            return forward_keyboard_input(ctx, id, true, |_| Some(input.bytes.to_vec()), None);
+            return forward_keyboard_input(ctx, id, true, |_| Some(input.bytes.to_vec()));
         }
         TerminalInputKind::Paste => return paste_pane_bytes(ctx, id, input.bytes.to_vec()),
         TerminalInputKind::FocusIn | TerminalInputKind::FocusOut => {}

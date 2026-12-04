@@ -150,8 +150,8 @@ checkout.
 `rozi-desktop` uses the same config, session servers, and control commands as `rozi`.
 The separate Arch package recipe installs the app launcher, icon and
 AppStream metadata alongside the matching `rozi` or `rozi-bin` package.
-For a source build, put the compatible `tui-lipan-desktop` checkout beside the `rozi`
-checkout and build both binaries into the same directory.
+For a source build, build both binaries into the same directory. `tui-lipan-desktop` comes from
+crates.io.
 
 ```sh
 cargo build --bin rozi

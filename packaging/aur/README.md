@@ -62,10 +62,8 @@ Same for `rozi`. Only `PKGBUILD` and `.SRCINFO` belong in an AUR repository — 
 
 ## Desktop releases
 
-The desktop release job runs on a pushed tag when `ROZI_DESKTOP_SOURCE_REVISION` contains the
-full commit SHA of a compatible, publicly readable `tui-lipan-desktop` checkout in the same
-GitHub organization. Before setting it, refresh `desktop/Cargo.lock` with that sibling checkout
-and released dependencies. Verify a locked desktop build. The job builds separate Linux archives
+The desktop release job runs on every pushed release tag and builds `rozi-desktop` against the
+`tui-lipan-desktop` release on crates.io that `desktop/Cargo.lock` pins. The job builds separate Linux archives
 and the release workflow signs them with their own manifest. The regular Rozi archives keep their
 existing build and update path.
 

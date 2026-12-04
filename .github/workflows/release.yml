@@ -673,7 +673,6 @@ jobs:
     needs: [release_source, release_notes]
     if: >-
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-      && vars.ROZI_DESKTOP_SOURCE_REVISION != ''
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -688,17 +687,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Require an exact frontend revision
-        env:
-          DESKTOP_REVISION: ${{ vars.ROZI_DESKTOP_SOURCE_REVISION }}
-        run: '[[ "$DESKTOP_REVISION" =~ ^[0-9a-f]{40}$ ]]'
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.repository_owner }}/tui-lipan-desktop
-          ref: ${{ vars.ROZI_DESKTOP_SOURCE_REVISION }}
-          path: desktop-source
-          persist-credentials: false
+      - name: Install the X11 and Wayland headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libx11-dev libx11-xcb-dev libxkbcommon-dev libwayland-dev pkg-config
 
       - uses: dtolnay/rust-toolchain@f50ab1ce44b2f120b2531407517fcbfb1d610fa5 # 1.96
         with:
@@ -728,7 +720,6 @@ jobs:
           if [[ -d release-notes/earlier-release-notes ]]; then
             export ROZI_EARLIER_RELEASE_NOTES=release-notes/earlier-release-notes
           fi
-          ln -s "$GITHUB_WORKSPACE/desktop-source" "$GITHUB_WORKSPACE/../tui-lipan-desktop"
           cargo build --manifest-path desktop/Cargo.toml --locked --release \
             --target "$TARGET" --features ghostty-engine
           binary="desktop/target/$TARGET/release/rozi-desktop"

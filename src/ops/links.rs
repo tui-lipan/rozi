@@ -984,10 +984,7 @@ mod tests {
                 backend
                     .dispatch(Msg::PaneKey(
                         source,
-                        KeyEvent {
-                            code: KeyCode::Char('a'),
-                            mods: KeyMods::SHIFT,
-                        },
+                        KeyEvent::new(KeyCode::Char('a'), KeyMods::SHIFT),
                     ))
                     .unwrap();
                 assert!(backend.state().hint_mode.is_none());

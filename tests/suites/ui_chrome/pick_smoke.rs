@@ -81,10 +81,7 @@ fn type_query(backend: &mut TestBackend<AppRoot>, query: &str) {
     backend.render();
     for character in query.chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(character),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(character), KeyMods::NONE))
             .expect("type pick query");
     }
 }
@@ -412,10 +409,7 @@ fn a_picker_takes_the_keyboard_from_app_chords() {
         );
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
             .expect("close the picker");
         backend.render();
         assert!(!backend.state().has_modal_overlay());
@@ -484,10 +478,7 @@ fn tabbed_pick_backend(w: u16, h: u16) -> (TestBackend<AppRoot>, rozi::state::Pi
 fn press(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
     backend.render();
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .expect("send key");
 }
 

@@ -41,10 +41,7 @@ fn type_text(backend: &mut TestBackend<AppRoot>, text: &str) {
     backend.render();
     for character in text.chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(character),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(character), KeyMods::NONE))
             .expect("type into the prompt");
     }
 }
@@ -528,10 +525,7 @@ fn the_answer_row_opens_on_the_affirmative_and_the_arrows_walk_it() {
             "the dialog opens on the answer the user came for"
         );
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Left,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Left, KeyMods::NONE))
             .expect("walk the answer row");
         backend.render();
         assert!(

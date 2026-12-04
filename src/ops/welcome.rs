@@ -190,10 +190,7 @@ mod app_tests {
             assert_eq!(backend.state().modal_overlay(), Some("welcome"));
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .unwrap();
             assert!(!backend.state().show_welcome);
 

@@ -134,7 +134,7 @@ mod tests {
     use tui_lipan::{KeyCode, KeyMods};
 
     fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-        KeyEvent { code, mods }
+        KeyEvent::new(code, mods)
     }
 
     fn parse_key_name(raw: &str) -> Result<KeyEvent, String> {

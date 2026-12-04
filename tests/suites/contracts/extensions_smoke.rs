@@ -87,37 +87,28 @@ fn discovered_extension_command_is_registered_and_dispatched_inner() {
     backend.render();
     for ch in "extension".chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
     }
     backend.advance(std::time::Duration::from_millis(200));
     let palette = backend.capture_frame().to_fixed_grid_lines().join("\n");
     assert!(palette.contains("Run extension probe"), "{palette}");
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
         .unwrap();
     backend.render();
 
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('a'),
-            mods: KeyMods {
+        .send_key(KeyEvent::new(
+            KeyCode::Char('a'),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE
             },
-        })
+        ))
         .unwrap();
     backend
-        .send_key(KeyEvent {
-            code: KeyCode::Char('i'),
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(KeyCode::Char('i'), KeyMods::NONE))
         .unwrap();
 
     // Wait for the probe's *content*, not for its file to appear. A shell redirection creates the
@@ -168,10 +159,7 @@ fn discovered_extension_command_is_registered_and_dispatched_inner() {
     backend.render();
     for ch in "changed".chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
             .unwrap();
     }
     backend.advance(std::time::Duration::from_millis(200));
@@ -315,19 +303,13 @@ fn command_visibility_follows_the_extension_generation_inner() {
         backend.render();
         for ch in "visibility probe".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(ch),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                 .unwrap();
         }
         backend.advance(Duration::from_millis(200));
         let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
             .unwrap();
         backend.render();
         frame

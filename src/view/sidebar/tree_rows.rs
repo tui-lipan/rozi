@@ -237,7 +237,7 @@ pub(super) fn tab(
     if rows.is_empty() {
         return super::empty_body(ctx, panel, Some(super::empty_text(ctx, tab)));
     }
-    let focused = ctx.state.sidebar.focused && ctx.state.sidebar.active_panel_index() == panel;
+    let focused = ctx.state.sidebar.panel_has_keyboard_focus(panel);
     let cursor = super::resolve_cursor(ctx.state.sidebar.panels[panel].cursor, &rows);
     let menu_targets = (ctx.state.config.mouse.context_menus
         && matches!(

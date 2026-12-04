@@ -31,10 +31,7 @@ fn type_query(backend: &mut TestBackend<AppRoot>, query: &str) {
     backend.render();
     for character in query.chars() {
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char(character),
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char(character), KeyMods::NONE))
             .expect("type settings query");
     }
 }
@@ -412,9 +409,8 @@ fn settings_reports_sidebar_values() {
         );
         let sidebar = group_rows(&frame, "Sidebar", "Animations");
         assert!(
-            setting_row(sidebar, "Right panels…").contains("1 panel")
-                && setting_row(sidebar, "Open at startup").contains("Enabled"),
-            "sidebar position row is misbound:\n{frame}"
+            setting_row(sidebar, "Open at startup").contains("Enabled"),
+            "sidebar startup row is misbound:\n{frame}"
         );
         assert!(
             setting_row(sidebar, "Follows canvas").contains("Enabled"),
@@ -768,7 +764,7 @@ fn key(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
 }
 
 fn key_mods(backend: &mut TestBackend<AppRoot>, code: KeyCode, mods: KeyMods) {
-    backend.send_key(KeyEvent { code, mods }).unwrap();
+    backend.send_key(KeyEvent::new(code, mods)).unwrap();
     backend.render();
 }
 
@@ -1165,7 +1161,7 @@ fn settings_categories_cover_all_controls_and_keep_motion_together() {
         let mut backend = settings_backend(100, 50);
         for (tab, count, expected) in [
             (SettingsTab::Appearance, 19, "Scratchpad"),
-            (SettingsTab::Bars, 15, "Position"),
+            (SettingsTab::Bars, 13, "Position"),
             (SettingsTab::Motion, 10, "Pane close"),
             (SettingsTab::Input, 13, "OSC 52"),
             (SettingsTab::Alerts, 22, "Bell urgency"),

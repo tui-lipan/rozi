@@ -1916,7 +1916,6 @@ tabs = [{ name = "jobs", label = "Jobs", command = '''printf '%s' '
 [sidebar.layout.right]
 ' ''' }]
 [sidebar.layout.left]
-panel_count = 1
 [[sidebar.layout.left.panels]]
 weight = 0.8
 tabs = ["jobs", "missing.tasks"]

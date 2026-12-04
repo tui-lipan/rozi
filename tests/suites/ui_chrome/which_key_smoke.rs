@@ -21,10 +21,7 @@ const VIEWPORT: Rect = Rect {
 };
 
 fn prefix() -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char('a'),
-        mods: KeyMods::CTRL,
-    }
+    KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL)
 }
 
 fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
@@ -111,10 +108,7 @@ fn strip_appears_only_while_a_chord_is_pending() {
         );
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
             .expect("esc cancels the chord");
         assert!(
             !rendered(&mut backend).contains("New pane"),

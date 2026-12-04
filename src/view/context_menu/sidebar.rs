@@ -39,19 +39,39 @@ pub(super) fn tab_menu(state: &State, id: &SidebarTabId) -> Vec<ContextMenuEntry
         return Vec::new();
     };
     let source = &state.sidebar.panels[panel];
-    let saved_location = state.config.sidebar.layout.location(id.as_str());
     let docks = [SidebarPosition::Left, SidebarPosition::Right].map(|side| {
-        ContextMenuEntry::submenu(
-            side.id(),
-            format!("{} sidebar", side.label()),
-            (0..MAX_PANELS).map(|home| {
+        let side_panels: Vec<_> = state
+            .sidebar
+            .panels
+            .iter()
+            .filter(|panel| panel.dock == side && !panel.tabs.is_empty())
+            .collect();
+        let mut items: Vec<_> = side_panels
+            .iter()
+            .enumerate()
+            .map(|(visible_index, panel)| {
                 ContextMenuEntry::action(
-                    format!("{MOVE_PREFIX}{}:{home}", side.id()),
-                    format!("Panel {}", home + 1),
+                    format!("{MOVE_PREFIX}{}:{}", side.id(), panel.home),
+                    format!("Panel {}", visible_index + 1),
                 )
-                .disabled(saved_location == Some((side, home)))
-            }),
-        )
+                .disabled(source.dock == side && source.home == panel.home)
+            })
+            .collect();
+        if state
+            .sidebar
+            .can_create_panel(&state.config.sidebar, id, side)
+        {
+            let label = if side_panels.is_empty() {
+                "Panel 1"
+            } else {
+                "New panel"
+            };
+            items.push(ContextMenuEntry::action(
+                format!("{MOVE_NEW_PREFIX}{}", side.id()),
+                label,
+            ));
+        }
+        ContextMenuEntry::submenu(side.id(), format!("{} sidebar", side.label()), items)
     });
     let mut entries = vec![
         ContextMenuEntry::action(MOVE_LEFT, "Move left").disabled(index == 0),

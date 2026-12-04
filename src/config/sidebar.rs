@@ -978,10 +978,10 @@ mod tests {
     #[test]
     fn unplaced_tabs_join_the_dock_in_use() {
         let (config, _) = parse(
-            r#"layout = { right = { panel_count = 2, panels = [
+            r#"layout = { right = { panels = [
               { weight = 0.5, tabs = ["activity", "panes", "sessions"] },
               { weight = 0.5, tabs = ["files", "git", "worktrees"] },
-            ] }, left = { panel_count = 1, panels = [{ weight = 1.0, tabs = [] }] } }"#,
+            ] }, left = { panels = [] } }"#,
         );
         assert_eq!(
             config.layout.location("agents"),
@@ -1352,43 +1352,25 @@ mod docking_contract_tests {
     use super::super::schema::*;
 
     #[test]
-    fn compacting_is_lossless_and_transfer_is_unique() {
+    fn validation_retains_unknown_tabs_and_saved_panels() {
         let mut layout = SidebarDockLayout::default();
-        let original = layout.left.panels.clone();
-        layout.left.panel_count = 1;
-        layout.validate(&mut Vec::new());
-        assert_eq!(layout.left.panels, original);
-        layout.place("files", SidebarPosition::Right, 2);
-        assert_eq!(layout.location("files"), Some((SidebarPosition::Right, 2)));
-        assert!(
-            !layout
-                .left
-                .panels
-                .iter()
-                .any(|p| p.tabs.contains(&"files".into()))
-        );
-        layout.hidden.push("files".into());
-        layout.left.panel_count = 3;
-        layout.validate(&mut Vec::new());
-        assert_eq!(layout.location("files"), Some((SidebarPosition::Right, 2)));
-        assert!(layout.hidden.contains(&"files".into()));
-    }
-
-    #[test]
-    fn validation_retains_unknown_tabs_and_dormant_panels() {
-        let mut layout = SidebarDockLayout::default();
-        layout.place("removed.extension", SidebarPosition::Right, 4);
-        layout.right.panels[4].weight = f32::NAN;
+        layout.right.panels = (0..5)
+            .map(|i| SidebarDockPanel {
+                weight: if i == 4 { f32::NAN } else { 1.0 },
+                tabs: vec![format!("ext.{i}")],
+            })
+            .collect();
         layout.right.panels[0].tabs.push("files".into());
         let mut warnings = Vec::new();
         layout.validate(&mut warnings);
         assert_eq!(layout.right.panels.len(), 5);
-        assert_eq!(layout.right.panels[4].weight, 1.0);
-        assert_eq!(
-            layout.location("removed.extension"),
-            Some((SidebarPosition::Right, 4))
+        assert_eq!(layout.location("ext.4"), Some((SidebarPosition::Right, 4)));
+        assert!(warnings.iter().any(|w| w.contains("finite and positive")));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("Duplicate or empty sidebar placement `files`"))
         );
-        assert_eq!(warnings.len(), 2);
     }
 }
 

@@ -225,10 +225,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         );
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('i'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('i'), KeyMods::CTRL))
             .expect("open extension install prompt");
         let install_prompt = frame(&mut backend);
         assert!(
@@ -307,10 +304,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         );
         for _ in 0..10 {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Down,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .expect("scroll install error document down");
         }
         assert!(
@@ -333,10 +327,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             .unwrap();
         assert!(scrolled_offset > 0);
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Up,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
             .expect("scroll install error document up");
         assert_eq!(
             backend
@@ -348,18 +339,12 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             Some(scrolled_offset - 1)
         );
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
             .expect("close extension install prompt");
 
         for character in "no-match".chars() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(character),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(character), KeyMods::NONE))
                 .expect("type unmatched extension query");
         }
         let empty = frame(&mut backend);
@@ -373,16 +358,10 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             Some("no-match")
         );
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('k'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
             .expect("hidden removal shortcut is ignored");
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
             .expect("hidden activation is ignored");
         assert!(
             backend
@@ -394,10 +373,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         assert!(!rozi::config::config_path().exists());
         for _ in 0.."no-match".len() {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Backspace,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
                 .expect("clear extension query");
         }
         frame(&mut backend);
@@ -564,10 +540,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         });
         let capped = frame(&mut backend);
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Down,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
             .expect("scroll the extension report down a row");
         let stepped = frame(&mut backend);
         assert_ne!(
@@ -575,10 +548,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             "Down does not scroll the report:\n{capped}"
         );
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Up,
-                mods: KeyMods::NONE,
-            })
+            .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
             .expect("scroll the extension report back up");
         assert_eq!(
             capped,
@@ -597,10 +567,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         let mut bottom = frame(&mut backend);
         for _ in 0..16 {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::PageDown,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::PageDown, KeyMods::NONE))
                 .expect("scroll extension report");
             let next = frame(&mut backend);
             if next == bottom {
@@ -1221,10 +1188,7 @@ fn closing_an_installed_or_catalog_detail_returns_to_the_list_at_once() {
 
 fn press(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .expect("send key");
 }
 
@@ -1498,10 +1462,7 @@ fn extensions_manager_checks_and_updates_every_git_installation() {
             .insert("update-beta".to_string(), available());
         frame(&mut backend);
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('y'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('y'), KeyMods::CTRL))
             .expect("update all");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -2067,10 +2028,7 @@ fn installed_report_removes_its_extension_and_returns_to_the_list() {
         let report = frame(&mut backend);
         assert!(report.contains("remove Ctrl+K"), "{report}");
 
-        let ctrl_k = KeyEvent {
-            code: KeyCode::Char('k'),
-            mods: KeyMods::CTRL,
-        };
+        let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL);
         backend.send_key(ctrl_k).expect("arm removal");
         let armed = frame(&mut backend);
         assert!(armed.contains("again to remove"), "{armed}");

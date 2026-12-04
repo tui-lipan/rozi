@@ -1042,18 +1042,12 @@ mod tests {
                 .unwrap();
             backend.dispatch(Msg::SelfUpdateHide).unwrap();
 
-            let prefix = KeyEvent {
-                code: KeyCode::Char('a'),
-                mods: KeyMods::CTRL,
-            };
+            let prefix = KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL);
             let strip = |backend: &mut TestBackend<AppRoot>| {
                 backend.send_key(prefix).unwrap();
                 let shown = screen(backend);
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Esc,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
                     .unwrap();
                 shown
             };

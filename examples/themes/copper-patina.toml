@@ -1,0 +1,223 @@
+# Copper Patina
+# Copy this file into your Rozi config directory under themes/.
+extends = "lipan"
+border_active = "$patina"
+
+[colors]
+canvas = "#10181a"
+panel = "#172326"
+menu = "#223235"
+ink = "#ece1cf"
+muted = "#a3b6b0"
+copper = "#e8a77a"
+patina = "#87cabe"
+border = "#5d7876"
+selection = "#314447"
+text_selection = "#334640"
+green = "#a5c78b"
+amber = "#ebc276"
+red = "#f09594"
+blue = "#99bccd"
+pink = "#d49bbf"
+lilac = "#b8a4cb"
+
+[rozi]
+header = "$copper"
+pane_focus = "$patina"
+workspace_active = "$patina"
+label = "$ink"
+
+[rozi.pane_focus_gradient]
+start = "$patina"
+middle = "$lilac"
+end = "$copper"
+
+[primary]
+fg = "$ink"
+bg = "$canvas"
+
+[surface]
+backdrop = "$canvas"
+panel = "$panel"
+element = "$panel"
+menu = "$menu"
+
+[accent]
+fg = "$copper"
+
+[muted]
+fg = "$muted"
+
+[border]
+fg = "$border"
+
+[focus]
+fg = "$patina"
+
+[selection]
+fg = "$ink"
+bg = "$selection"
+
+[text_selection]
+fg = "$ink"
+bg = "$text_selection"
+
+[caret]
+color = "$patina"
+
+[status]
+success = "$green"
+warning = "$amber"
+error = "$red"
+info = "$blue"
+
+[file_icons]
+azure = "$blue"
+blue = "$blue"
+cyan = "$patina"
+green = "$green"
+grey = "$muted"
+orange = "$copper"
+purple = "$pink"
+red = "$red"
+yellow = "$amber"
+
+[git_status]
+modified = "$amber"
+added = "$green"
+deleted = "$red"
+renamed = "$blue"
+untracked = "$pink"
+conflicted = "$red"
+
+[scrollbar]
+track = "$panel"
+thumb = "$border"
+thumb_focus = "$patina"
+
+[splitter]
+hover = "$patina"
+active = "$copper"
+
+[syntax.comment]
+fg = "$muted"
+dim = false
+
+[syntax.keyword]
+fg = "$pink"
+dim = false
+
+[syntax.string]
+fg = "$green"
+dim = false
+
+[syntax.number]
+fg = "$copper"
+dim = false
+
+[syntax.constant]
+fg = "$amber"
+dim = false
+
+[syntax.function]
+fg = "$blue"
+dim = false
+
+[syntax.builtin]
+fg = "$patina"
+dim = false
+
+[syntax.type_name]
+fg = "$patina"
+dim = false
+
+[syntax.variable]
+fg = "$ink"
+dim = false
+
+[syntax.parameter]
+fg = "$ink"
+dim = false
+
+[syntax.operator]
+fg = "$red"
+dim = false
+
+[syntax.tag]
+fg = "$blue"
+dim = false
+
+[syntax.attribute]
+fg = "$copper"
+dim = false
+
+[diff.added_marker]
+fg = "$green"
+dim = false
+
+[diff.removed_marker]
+fg = "$red"
+dim = false
+
+[diff.context_line_number]
+fg = "$muted"
+dim = false
+
+[diff.context_separator_style]
+fg = "$muted"
+dim = false
+
+[diff.patch_header]
+fg = "$copper"
+dim = false
+
+[diff.added]
+bg = "#a5c78b28"
+
+[diff.removed]
+bg = "#f0959428"
+
+[diff.added_word]
+bg = "#a5c78b28"
+
+[diff.removed_word]
+bg = "#f0959428"
+
+[document]
+heading_styles = [{ fg = "$copper", bold = true }, { fg = "$copper", bold = true }, { fg = "$blue", bold = true }, { fg = "$ink", bold = true }, { fg = "$ink", bold = true }, { fg = "$muted", bold = true }]
+
+[document.code_inline]
+fg = "$green"
+
+[document.link]
+fg = "$blue"
+
+[document.blockquote_bar]
+fg = "$muted"
+
+[document.table_border]
+fg = "$border"
+
+[document.hr]
+fg = "$border"
+
+[document.list_item]
+fg = "$copper"
+
+[document.list_enumeration]
+fg = "$copper"
+
+[document.diagram_node_border_style]
+fg = "$border"
+
+[document.diagram_node_label_style]
+fg = "$ink"
+
+[document.diagram_edge_style]
+fg = "$blue"
+
+[document.diagram_muted_style]
+fg = "$muted"
+
+[document.diagram_node_fill_style]
+bg = "$panel"

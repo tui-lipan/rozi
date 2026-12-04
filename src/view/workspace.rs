@@ -992,14 +992,23 @@ fn clipped_pane_element(
         bg_transform: None,
         ..overlay.chrome.frame_style
     };
-    let border = Frame::new()
+    // The clipping frame draws the visible border. Exact merging drops its gradient.
+    let border_gradient = overlay
+        .chrome
+        .border_gradient
+        .filter(|_| overlay.chrome.show_border);
+    let mut border = Frame::new()
         .width(width)
         .height(height)
         .border(overlay.chrome.show_border)
         .border_style(overlay.chrome.border_style)
+        .border_gradient(border_gradient)
         .style(overlay_style)
-        .child(Text::new(""))
-        .key(format!("{key}-border"));
+        .child(Text::new(""));
+    if border_gradient.is_some() {
+        border = border.border_merge_mode(BorderMergeMode::Replace);
+    }
+    let border = border.key(format!("{key}-border"));
     let constrain = |element: Element| {
         if fill_viewport {
             element
@@ -1568,6 +1577,111 @@ mod pinned_layer_tests {
             }
             backend.render();
             assert_eq!(backend.state().focused_pane(), Some(3));
+        });
+    }
+}
+
+#[cfg(test)]
+mod scale_border_tests {
+    use tui_lipan::FloatRect;
+    use tui_lipan::TestBackend;
+    use tui_lipan::prelude::*;
+
+    use super::super::animation::Fade;
+    use super::super::pane::PaneFrameChrome;
+    use super::{ScaleOverlay, clipped_pane_element};
+
+    struct GradientBorder;
+
+    impl Component for GradientBorder {
+        type State = ();
+        type Properties = ();
+        type Message = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let gradient = ColorGradient::new(Color::Rgb(255, 0, 0), Color::Rgb(0, 0, 255));
+            let chrome = PaneFrameChrome {
+                show_border: true,
+                border_style: BorderStyle::Plain,
+                frame_fg_style: Style::new().fg(Color::Rgb(1, 2, 3)),
+                frame_bg: Paint::Solid(Color::Black),
+                frame_style: Style::new().fg(Color::Rgb(1, 2, 3)).bg(Color::Black),
+                border_gradient: Some(gradient),
+            };
+            // Halfway from half size to the settled 20×8 rectangle: the overlay border, not the
+            // hidden pane frame, is what this frame paints. The canvas slot is that clip, which
+            // is where the workspace places the element while it scales.
+            let element = clipped_pane_element(
+                Text::new("pane").into(),
+                FloatRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 20.0,
+                    h: 8.0,
+                },
+                0.5,
+                0.5,
+                (0.0, 0.0),
+                "scale".into(),
+                ScaleOverlay {
+                    chrome,
+                    fade: Fade::settled(),
+                },
+                false,
+            );
+            Canvas::new()
+                .child_at(
+                    Rect {
+                        x: 2,
+                        y: 1,
+                        w: 15,
+                        h: 6,
+                    },
+                    element,
+                )
+                .into()
+        }
+    }
+
+    #[test]
+    fn a_scaling_pane_keeps_its_border_gradient() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = TestBackend::new(GradientBorder);
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 16,
+            });
+            backend.render();
+
+            let frame = backend.capture_frame();
+            let lines = frame.to_fixed_grid_lines();
+            let (row, line) = lines
+                .iter()
+                .enumerate()
+                .find(|(_, line)| line.contains('┌'))
+                .expect("scaled border");
+            let left = line.chars().position(|ch| ch == '┌').expect("top-left");
+            let right = line.chars().position(|ch| ch == '┐').expect("top-right");
+            assert_eq!(
+                right - left,
+                14,
+                "the border is the mid-scale clip, not the settled pane"
+            );
+            let left_fg = frame.cell(left as u16, row as u16).fg;
+            let right_fg = frame.cell(right as u16, row as u16).fg;
+            let middle_fg = frame.cell(((left + right) / 2) as u16, row as u16).fg;
+            assert_eq!(left_fg, Color::Rgb(255, 0, 0));
+            assert_eq!(right_fg, Color::Rgb(0, 0, 255));
+            assert_ne!(middle_fg, left_fg);
+            assert_ne!(middle_fg, Color::Rgb(1, 2, 3));
         });
     }
 }

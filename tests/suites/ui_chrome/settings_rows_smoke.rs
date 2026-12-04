@@ -412,9 +412,8 @@ fn settings_reports_sidebar_values() {
         );
         let sidebar = group_rows(&frame, "Sidebar", "Animations");
         assert!(
-            setting_row(sidebar, "Right panels…").contains("1 panel")
-                && setting_row(sidebar, "Open at startup").contains("Enabled"),
-            "sidebar position row is misbound:\n{frame}"
+            setting_row(sidebar, "Open at startup").contains("Enabled"),
+            "sidebar startup row is misbound:\n{frame}"
         );
         assert!(
             setting_row(sidebar, "Follows canvas").contains("Enabled"),
@@ -1165,7 +1164,7 @@ fn settings_categories_cover_all_controls_and_keep_motion_together() {
         let mut backend = settings_backend(100, 50);
         for (tab, count, expected) in [
             (SettingsTab::Appearance, 19, "Scratchpad"),
-            (SettingsTab::Bars, 15, "Position"),
+            (SettingsTab::Bars, 13, "Position"),
             (SettingsTab::Motion, 10, "Pane close"),
             (SettingsTab::Input, 13, "OSC 52"),
             (SettingsTab::Alerts, 22, "Bell urgency"),

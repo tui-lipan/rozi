@@ -23,12 +23,6 @@ fn backend() -> TestBackend<AppRoot> {
         let state = backend.state_mut();
         state.sidebar.shown = [true, false];
         state.sidebar.panels.truncate(2);
-        state
-            .config
-            .sidebar
-            .layout
-            .dock_mut(SidebarPosition::Left)
-            .panel_count = 2;
         for panel in &mut state.sidebar.panels {
             panel.dock = SidebarPosition::Left;
         }

@@ -342,9 +342,11 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   `--remote`, Rozi copies them to that host first. Do not paste your own local paths into the
   text for an agent on another host: they do not exist there.
 - `ask --wait` prints `asked <ID>` on stderr at once, and after the answer a `note:` line when it
-  is not a reply; a harness that merges stderr shows both around the answer. If the wait fails, `rozi agents await <ID>`,
-  do not ask again. For long work, await again after a timeout rather than giving `--timeout` a
-  huge value.
+  is not a reply; a harness that merges stderr shows both around the answer. If the wait fails or the
+  process is killed, the request and its answer stay in the session: collect it with
+  `rozi agents await <ID>` or `rozi agents request <ID>` (list lost ids with
+  `rozi agents requests --outgoing`) rather than asking again. For long work, await again after a
+  timeout rather than giving `--timeout` a huge value.
 - Exit 4 from `ask --wait` or `await` means an incoming request needs your answer first. Reply to
   the request shown in text or `data.incoming` in JSON, then await the original id again.
 - **Is it a real reply?** With `--format text`, stdout is only the answer. When the agent's turn

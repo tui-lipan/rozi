@@ -799,8 +799,7 @@ See [Popups and scratch panes](layouts-and-panes.md#popups-and-scratch-panes).
 | `layout.hidden` | string array | `[]` | Hidden tab IDs; placement and definitions remain saved. |
 | `startup` | bool | `false` | Open the remembered docks at client launch. When false, start hidden; `b` or `B` brings them back. |
 | `layout.<dock>.width` | integer | `32` | Clamped to `16..=80`; both docks share the available width. |
-| `layout.<dock>.panel_count` | integer | left `2`, right `1` | `1..=3`; reducing the count retains saved panels. |
-| `layout.<dock>.panels` | table array | left session/repository groups, right empty | Each table contains `weight` (finite, positive) and ordered `tabs` (IDs). Unknown IDs retain their placement. |
+| `layout.<dock>.panels` | table array | left session/repository groups, right empty | Up to 3 panels per dock. Each table contains `weight` (finite, positive) and ordered `tabs` (IDs). Empty panels collapse; unknown IDs retain their placement. |
 | `background_follows_canvas` | bool | `false` | Paints the sidebar with the canvas background instead of the raised panel fill. |
 | `gap` | bool | `true` | Keeps one row between each panel's tab bar and its list. |
 | `background` | bool | `true` | Paints the tab strip as a distinct bar. Off, the strip matches the body. |

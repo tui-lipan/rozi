@@ -46,7 +46,7 @@ pub enum ContextMenuMsg {
     SidebarRow(crate::state::RowTarget, (u16, u16)),
     SidebarFile(crate::state::SidebarFileMenu, (u16, u16)),
     SidebarTab(crate::config::SidebarTabId, (u16, u16)),
-    SidebarPanel(crate::config::SidebarPosition, usize, (u16, u16)),
+    SidebarPanel(crate::config::SidebarPosition, Option<usize>, (u16, u16)),
     EmptyWorkspace(crate::state::WorkspaceId, (u16, u16)),
     /// A pane's terminal reported its mouse selection.
     PaneSelection(PaneId, u64, Option<TerminalSelection>),
@@ -329,15 +329,18 @@ pub(crate) fn target_live(state: &State, target: &ContextMenuTarget) -> bool {
                     .is_some_and(|(host, cwd)| cwd == root && host == target)
                 && sidebar::worktree_row(state, path).is_some()
         }
-        ContextMenuTarget::SidebarPanel(side, home) => {
-            state
-                .sidebar
-                .panels
-                .iter()
-                .enumerate()
-                .any(|(index, panel)| {
-                    panel.dock == *side && panel.home == *home && state.sidebar_panel_visible(index)
-                })
+        ContextMenuTarget::SidebarPanel(side, Some(home)) => {
+            state.sidebar.dock_shown(*side)
+                && state
+                    .sidebar
+                    .panels
+                    .iter()
+                    .any(|panel| panel.dock == *side && panel.home == *home)
+        }
+        ContextMenuTarget::SidebarPanel(side, None) => {
+            state.sidebar.dock_shown(*side)
+                && state.sidebar.tab_drag.is_none()
+                && !state.sidebar.panels.iter().any(|panel| panel.dock == *side)
         }
     }
 }

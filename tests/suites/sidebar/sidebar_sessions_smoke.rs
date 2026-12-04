@@ -94,7 +94,6 @@ fn sessions_sidebar_renders_group_and_child_hierarchy() {
             // The hierarchy needs every row on screen, so collapse the default split and give
             // the Sessions tab the whole sidebar.
             state.config.sidebar.tabs = vec![SidebarTab::Sessions];
-            state.config.sidebar.layout.left.panel_count = 1;
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("sessions"));
             state
@@ -231,7 +230,6 @@ fn sessions_sidebar_omits_nerd_glyphs_when_nerd_icons_are_off() {
             state.config.animations.sidebar = false;
             state.config.nerd_icons = false;
             state.config.sidebar.tabs = vec![SidebarTab::Sessions];
-            state.config.sidebar.layout.left.panel_count = 1;
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("sessions"));
             state.current_mut().session_name = Some("dev".into());
@@ -281,7 +279,6 @@ fn host_backend(probe: HostProbe) -> TestBackend<AppRoot> {
     state.sidebar.shown = [true, false];
     state.config.animations.sidebar = false;
     state.config.sidebar.tabs = vec![SidebarTab::Sessions];
-    state.config.sidebar.layout.left.panel_count = 1;
     state.sidebar.apply_configured_panels(&state.config.sidebar);
     state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("sessions"));
     state
@@ -315,7 +312,6 @@ fn session_labels_distinguish_current_background_running_and_restorable() {
             state.sidebar.shown = [true, false];
             state.config.animations.enabled = false;
             state.config.sidebar.tabs = vec![SidebarTab::Sessions];
-            state.config.sidebar.layout.left.panel_count = 1;
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("sessions"));
             state.current_mut().session_name = Some("dev".into());

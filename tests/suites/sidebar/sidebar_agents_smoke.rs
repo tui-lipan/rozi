@@ -112,7 +112,6 @@ fn agents_fill_the_sidebar(state: &mut rozi::state::State) {
     state.config.animations.sidebar = false;
     // These tests are about how Activity lists agents, which it does only when asked.
     state.config.sidebar.tabs = vec![activity_with_agents()];
-    state.config.sidebar.layout.left.panel_count = 1;
     state.sidebar.apply_configured_panels(&state.config.sidebar);
     state.sidebar.panels[0].active_tab = Some(SidebarTab::activity().id());
 }

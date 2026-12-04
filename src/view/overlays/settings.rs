@@ -55,8 +55,6 @@ fn custom_status(ctx: &Context<AppRoot>, action: SettingsAction) -> String {
         SettingsAction::ChooseTitlebar | SettingsAction::ChooseWorkbar => {
             choice_status(ctx, action)
         }
-        SettingsAction::LeftSidebarPanels => sidebar_dock_status(&config.sidebar.layout.left),
-        SettingsAction::RightSidebarPanels => sidebar_dock_status(&config.sidebar.layout.right),
         SettingsAction::ToggleSidebarStartup => enabled_status(config.sidebar.startup),
         _ => String::new(),
     }
@@ -846,12 +844,4 @@ pub(crate) fn theme_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         palette,
         60,
     )
-}
-
-fn sidebar_dock_status(dock: &crate::config::SidebarDock) -> String {
-    if dock.panel_count == 1 {
-        "1 panel".into()
-    } else {
-        format!("{} panels", dock.panel_count)
-    }
 }

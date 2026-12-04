@@ -55,10 +55,10 @@ tabs = [
   # `some-watcher | rozi sidebar publish --tab deploys`.
   { name = "deploys", label = "Deploys", stream = true },
 ]
-layout = { left = { width = 38, panel_count = 2, panels = [
+layout = { left = { width = 38, panels = [
   { weight = 0.62, tabs = ["activity", "agents", "panes", "files", "git", "worktrees"] },
   { weight = 0.38, tabs = ["sessions", "dev", "branches", "launch", "remotes", "todo", "deploys"] },
-] }, right = { width = 32, panel_count = 1, panels = [{ weight = 1.0, tabs = [] }] }, hidden = [] }
+] }, right = { width = 32, panels = [] }, hidden = [] }
 
 # Built-in tabs take their settings here; Sidebar tabs… → ctrl+e edits them in the app.
 [sidebar.settings.activity]

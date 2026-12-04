@@ -2681,11 +2681,11 @@ mod file_tests {
             r#"
             [sidebar.layout.left]
             width = "wide"
-            panel_count = 1
+            panels = [{ weight = 0.25, tabs = ["panes"] }]
 
             [sidebar.layout.right]
             width = 50
-            panel_count = "two"
+            panels = "two"
             "#,
             Path::new("config.toml"),
         );
@@ -2693,12 +2693,13 @@ mod file_tests {
             &loaded,
             &[
                 "Invalid config value `sidebar.layout.left.width` (expected an integer, found string \"wide\"); ignored",
-                "Invalid config value `sidebar.layout.right.panel_count` (expected an integer, found string \"two\"); ignored",
+                "Invalid config value `sidebar.layout.right.panels` (expected an array, found string \"two\"); ignored",
             ],
         );
         let layout = &loaded.config.sidebar.layout;
         assert_eq!(layout.right.width, 50);
-        assert_eq!(layout.left.panel_count, 1);
+        assert_eq!(layout.left.panels[0].weight, 0.25);
+        assert_eq!(layout.left.panels[0].tabs[0], "panes");
         assert_eq!(
             layout.left.width,
             crate::config::SidebarDockLayout::default().left.width
@@ -4461,7 +4462,7 @@ label = "Nothing"
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         assert_eq!(loaded.config.sidebar.tabs.len(), 13);
-        assert_eq!(loaded.config.sidebar.layout.left.panel_count, 2);
+        assert_eq!(loaded.config.sidebar.layout.left.panels.len(), 2);
     }
 
     #[test]

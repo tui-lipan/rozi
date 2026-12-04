@@ -71,12 +71,10 @@ impl AgentResponseStore {
         &self,
         reference: &AgentRef,
         fence: &AgentResponseFence,
-        seen: Option<&AgentResponse>,
+        seen_id: Option<u64>,
     ) -> Option<&AgentResponse> {
         let fence = AgentResponseFence {
-            generation: seen.map_or(fence.generation, |seen| {
-                seen.response_id.max(fence.generation)
-            }),
+            generation: seen_id.map_or(fence.generation, |id| id.max(fence.generation)),
             native_session: fence.native_session.clone(),
         };
         self.after(reference, &fence)

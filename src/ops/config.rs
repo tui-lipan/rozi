@@ -232,12 +232,14 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     );
     ctx.state.extension_generations = extension_generations;
     crate::ops::command_visibility::forget_retired(&mut ctx.state);
+    // Compare the name before replacing the config so a bad edit keeps the cached theme.
+    let theme = crate::ops::theme::theme_to_install(ctx, &resolved, &new_config.theme.name);
     let font_changed = ctx.state.config.desktop_font != new_config.desktop_font;
     ctx.state.config = new_config;
     if font_changed {
         sync_desktop_font(ctx);
     }
-    crate::ops::theme::apply_resolved_theme(ctx, resolved.theme);
+    crate::ops::theme::apply_resolved_theme(ctx, theme);
     // And again for the release check. A changed `interval_hours` needs no kick: the loop reads
     // the interval each time it reschedules, so the next tick already uses the new one.
     let update_check_interval = ctx.state.arm_update_check();

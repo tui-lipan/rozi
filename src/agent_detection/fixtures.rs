@@ -46,8 +46,7 @@ fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents")
 }
 
-/// A captured screen used by a session-level regression test.
-#[cfg(unix)]
+/// A captured screen used by a regression test.
 pub(crate) fn captured_screen(agent: &str, name: &str) -> String {
     let text = std::fs::read_to_string(corpus().join(format!("{agent}.toml"))).unwrap();
     let fixture: Fixture = toml::from_str(&text).unwrap();
@@ -204,6 +203,7 @@ fn only_a_live_blocker_outranks_a_report() {
         [
             "antigravity/usage-limit",
             "claude/usage-limit-pause",
+            "claude/usage-limit-with-background-shell",
             "codex/hooks-need-review-dialog",
             "codex/offer-to-switch-models",
             "codex/resume-working-directory-dialog",

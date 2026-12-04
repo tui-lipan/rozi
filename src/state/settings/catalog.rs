@@ -679,20 +679,6 @@ pub static SETTINGS: &[SettingSpec] = {
         ),
         // Sidebar
         row(
-            LeftSidebarPanels,
-            G::Sidebar,
-            "Left panels",
-            &["sidebar", "panels", "dock"],
-            Custom,
-        ),
-        row(
-            RightSidebarPanels,
-            G::Sidebar,
-            "Right panels",
-            &["sidebar", "panels", "dock"],
-            Custom,
-        ),
-        row(
             ToggleSidebarStartup,
             G::Sidebar,
             "Open at startup",

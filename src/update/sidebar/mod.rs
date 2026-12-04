@@ -44,7 +44,8 @@ pub(crate) fn tab_selected(ctx: &mut Context<AppRoot>, panel: usize, index: usiz
         .any(|tab| tab.id() == id)
     {
         if ctx.state.sidebar.active_tab_in(panel) == Some(&id) {
-            let changed_panel = ctx.state.sidebar.active_panel_index() != panel;
+            let changed_panel = ctx.state.sidebar.active_panel().is_none()
+                || ctx.state.sidebar.active_panel_index() != panel;
             ctx.state.sidebar.select_panel(panel);
             if changed_panel {
                 refocus_body(ctx);
@@ -213,12 +214,8 @@ pub(crate) fn tab_drag_ended(
     _event: tui_lipan::DraggableTabDragEndEvent,
 ) -> Update {
     let had_drag = ctx.state.sidebar.tab_drag.take().is_some();
-    if panels_need_pruning(&ctx.state) {
-        let active = ctx.state.sidebar.active_tab().cloned();
-        ctx.state.config.sidebar.layout.prune_empty_panels();
-        ctx.state
-            .sidebar
-            .apply_configured_panels(&ctx.state.config.sidebar);
+    let active = ctx.state.sidebar.active_tab().cloned();
+    if reconcile_panel_mapping(&mut ctx.state) {
         if let Some(id) = active {
             select_tab_panel(ctx, &id);
         }
@@ -398,8 +395,8 @@ pub(crate) fn save_layout(ctx: &mut Context<AppRoot>) {
 pub(crate) fn active_side(ctx: &Context<AppRoot>) -> crate::config::SidebarPosition {
     let sidebar = &ctx.state.sidebar;
     sidebar
-        .active_shown_panel()
-        .map(|p| p.dock)
+        .empty_dock_focus()
+        .or_else(|| sidebar.active_shown_panel().map(|p| p.dock))
         .or_else(|| sidebar.shown_dock())
         .or_else(|| sidebar.active_panel().map(|p| p.dock))
         .unwrap_or_default()
@@ -453,29 +450,27 @@ pub(crate) fn sync_and_persist_panels(ctx: &mut Context<AppRoot>) {
             }
         }
     }
-    // Keep emptied panels mounted until the pointer releases a live drag.
-    if ctx.state.sidebar.tab_drag.is_none() && panels_need_pruning(&ctx.state) {
-        ctx.state.config.sidebar.layout.prune_empty_panels();
-        ctx.state
-            .sidebar
-            .apply_configured_panels(&ctx.state.config.sidebar);
+    if ctx.state.sidebar.tab_drag.is_none() {
+        reconcile_panel_mapping(&mut ctx.state);
     }
     save_layout(ctx);
 }
 
-fn panels_need_pruning(state: &crate::state::State) -> bool {
-    let layout = &state.config.sidebar.layout;
-    state
-        .sidebar
+fn reconcile_panel_mapping(state: &mut crate::state::State) -> bool {
+    let config = &mut state.config.sidebar;
+    let layout = &mut config.layout;
+    let has_empty_saved_panel = layout
+        .left
         .panels
         .iter()
-        .any(|panel| panel.tabs.is_empty())
-        || layout
-            .left
-            .panels
-            .iter()
-            .chain(&layout.right.panels)
-            .any(|panel| panel.tabs.is_empty())
+        .chain(&layout.right.panels)
+        .any(|panel| panel.tabs.is_empty());
+    if !has_empty_saved_panel && !state.sidebar.panel_mapping_changed(config) {
+        return false;
+    }
+    config.layout.prune_empty_panels();
+    state.sidebar.apply_configured_panels(config);
+    true
 }
 
 pub(crate) fn persist_sidebar_preference(
@@ -589,6 +584,8 @@ pub(crate) fn ctrl_preview_active(state: &crate::state::State) -> bool {
                         )
                     )
                     && ((panel.hovered_row.is_some() && !panel.suppress_row_hover)
-                        || (state.sidebar.focused && state.sidebar.active_panel_index() == index))
+                        || (state.sidebar.focused
+                            && state.sidebar.active_panel().is_some()
+                            && state.sidebar.active_panel_index() == index))
             })
 }

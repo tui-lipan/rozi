@@ -60,7 +60,7 @@ After the `B` command key focuses the sidebar:
 | `h/l`, arrows, `Space` | Collapse, expand, or toggle directories and [tree rows](#expand-and-collapse) |
 | `Alt+Left/Right`, `Alt+h/l` | Move the active tab; cross into the other visible dock at the inner edge |
 | `Ctrl+Up/Down`, `Ctrl+k/j` | Focus the previous or next panel in this dock |
-| `Ctrl+Left/Right`, `Ctrl+h/l` | Focus the dock in that direction, keeping the panel level |
+| `Ctrl+Left/Right`, `Ctrl+h/l` | Focus the visible dock in that direction at the closest panel level, or focus its placeholder if it is empty |
 | `Alt+Up/Down`, `Alt+k/j` | Move the active tab to the previous or next panel; `Alt+Down`/`Alt+j` in the bottom panel splits into a new panel below (up to 3) |
 | `Shift+Left/Right`, `Shift+h/l` | Resize the sidebar |
 | `Shift+Up/Down`, `Shift+k/j` | Resize the panel split |

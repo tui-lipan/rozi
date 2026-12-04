@@ -409,6 +409,8 @@ pub struct SidebarState {
     pub panels: Vec<SidebarPanelState>,
     /// Panel keyboard operations target. It also remembers the last panel selected by mouse.
     active_panel: usize,
+    /// Keyboard target when the selected dock has a placeholder instead of a panel.
+    empty_dock_focus: Option<crate::config::SidebarPosition>,
     /// Last selected home panel in each dock.
     panel_memory: [usize; 2],
     pub command_output: HashMap<SidebarTabId, SidebarCommandOutput>,
@@ -721,10 +723,26 @@ impl SidebarState {
             }
         }
         self.active_panel = index;
+        self.empty_dock_focus = None;
+    }
+
+    pub(crate) fn select_empty_dock(&mut self, side: crate::config::SidebarPosition) {
+        self.empty_dock_focus = Some(side);
+    }
+
+    pub(crate) fn empty_dock_focus(&self) -> Option<crate::config::SidebarPosition> {
+        self.empty_dock_focus.filter(|&side| self.dock_shown(side))
     }
 
     /// Recover a hidden keyboard target without changing which docks are shown.
     pub fn select_shown_panel(&mut self) {
+        if let Some(side) = self.empty_dock_focus() {
+            if let Some(index) = self.panels.iter().position(|panel| panel.dock == side) {
+                self.select_panel(index);
+            }
+            return;
+        }
+        self.empty_dock_focus = None;
         if self.active_shown_panel().is_some() {
             self.select_panel(self.active_panel);
             return;
@@ -746,6 +764,8 @@ impl SidebarState {
             });
         if let Some(index) = target {
             self.select_panel(index);
+        } else {
+            self.empty_dock_focus = self.shown_dock();
         }
     }
 
@@ -787,11 +807,26 @@ impl SidebarState {
             })
     }
 
+    pub(crate) fn panel_mapping_changed(&self, config: &SidebarConfig) -> bool {
+        let mapping = |panel: &SidebarPanelState| (panel.dock, panel.home, panel.last_home);
+        !self
+            .panels
+            .iter()
+            .map(mapping)
+            .eq(resolved_panels(config).iter().map(mapping))
+    }
+
     pub fn active_panel(&self) -> Option<&SidebarPanelState> {
+        if self.empty_dock_focus.is_some() {
+            return None;
+        }
         self.panels.get(self.active_panel)
     }
 
     pub fn active_panel_mut(&mut self) -> Option<&mut SidebarPanelState> {
+        if self.empty_dock_focus.is_some() {
+            return None;
+        }
         self.panels.get_mut(self.active_panel)
     }
 

@@ -742,6 +742,38 @@ fn empty_right_dock_takes_focus_and_opens_its_context_menu() {
         assert!(b.state().sidebar.focused);
         assert!(b.focused_key().unwrap().as_ref().contains("right-empty"));
 
+        b.dispatch(Msg::RunAction(Action::ToggleLeftSidebar))
+            .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Left, KeyMods::CTRL))
+            .unwrap();
+        b.render();
+        assert!(
+            b.focused_key()
+                .is_some_and(|key| key.as_ref().contains("left-0")),
+            "focus={:?}, sidebar mode={}, active panel={:?}",
+            b.focused_key(),
+            b.state().sidebar.focused,
+            b.state()
+                .sidebar
+                .active_panel()
+                .map(|panel| (panel.dock, panel.home))
+        );
+        b.send_key(KeyEvent::new(KeyCode::Right, KeyMods::CTRL))
+            .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
+            .unwrap();
+        assert!(b.focused_key().unwrap().as_ref().contains("right-empty"));
+        assert_eq!(b.state().sidebar.shown, [true, true]);
+        b.dispatch(Msg::RunAction(Action::ToggleRightSidebar))
+            .unwrap();
+        assert!(b.focused_key().unwrap().as_ref().contains("left-0"));
+        b.dispatch(Msg::RunAction(Action::ToggleRightSidebar))
+            .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Right, KeyMods::CTRL))
+            .unwrap();
+        b.dispatch(Msg::RunAction(Action::ToggleLeftSidebar))
+            .unwrap();
+
         for kind in [
             MouseKind::Down(MouseButton::Right),
             MouseKind::Up(MouseButton::Right),
@@ -823,6 +855,70 @@ fn sidebar_mode_uses_directional_focus_and_alt_movement_across_visible_docks() {
         let help = b.state().keybindings.as_ref().expect("sidebar help");
         assert_eq!(help.tab, rozi::state::HelpTab::Modes);
         assert_eq!(help.query.text(), "sidebar");
+    });
+}
+
+#[test]
+fn moving_a_tab_out_of_overflow_remaps_the_remaining_panel() {
+    on_stack(|| {
+        use tui_lipan::core::event::{MouseButton, MouseKind};
+
+        let _config = rozi::test_support::lock_config_file();
+        for drag in [false, true] {
+            let mut b = backend(120, 30, [4, 0], [true, false]);
+            let layout = &mut b.state_mut().config.sidebar.layout;
+            layout.place("hidden.tab", Left, 2);
+            layout.hidden.push("hidden.tab".into());
+            if drag {
+                let grid = b.capture_frame().to_fixed_grid_lines();
+                let y = |tab| grid.iter().position(|row| row.contains(tab)).unwrap() as u16;
+                let source = y("Left3");
+                let dest = y("Left2");
+                for (row, kind) in [
+                    (source, MouseKind::Down(MouseButton::Left)),
+                    (source + 2, MouseKind::Drag(MouseButton::Left)),
+                    (dest, MouseKind::Drag(MouseButton::Left)),
+                ] {
+                    b.send_mouse(mouse(2, row, kind)).unwrap();
+                }
+                assert_eq!(b.state().sidebar.panels[2].home, 2);
+                b.send_mouse(mouse(2, dest, MouseKind::Up(MouseButton::Left)))
+                    .unwrap();
+            } else {
+                b.state_mut().sidebar.select_panel(2);
+                b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
+                b.send_key(KeyEvent::new(KeyCode::Up, KeyMods::ALT))
+                    .unwrap();
+            }
+            let state = b.state();
+            assert_eq!(state.sidebar.panels[2].home, 3, "drag={drag}");
+            assert_eq!(state.sidebar.panels[2].last_home, None);
+            assert_eq!(state.sidebar.panels[2].tabs, [SidebarTabId::new("left4")]);
+            assert_eq!(
+                state.config.sidebar.layout.location("hidden.tab"),
+                Some((Left, 2))
+            );
+        }
+    });
+}
+
+#[test]
+fn moving_into_left_overflow_appends_after_all_its_tabs() {
+    on_stack(|| {
+        let _config = rozi::test_support::lock_config_file();
+        let mut b = backend(120, 30, [4, 3], [true, true]);
+        b.state_mut().sidebar.select_panel(5);
+        b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Left, KeyMods::ALT))
+            .unwrap();
+        assert_eq!(
+            b.state().sidebar.panels[2].tabs,
+            ["left3", "left4", "right3"].map(SidebarTabId::new)
+        );
+        assert_eq!(
+            b.state().config.sidebar.layout.location("right3"),
+            Some((Left, 3))
+        );
     });
 }
 

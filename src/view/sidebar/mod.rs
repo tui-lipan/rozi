@@ -585,6 +585,7 @@ pub(super) fn workspace_heading(state: &crate::state::State, index: usize) -> St
 
 /// The configured tab currently showing, resolved the same way the view resolves it.
 pub(crate) fn active_tab(ctx: &Context<AppRoot>) -> Option<&SidebarTab> {
+    ctx.state.sidebar.active_panel()?;
     active_tab_in(ctx, ctx.state.sidebar.active_panel_index())
 }
 
@@ -627,7 +628,12 @@ pub(crate) fn body_focus_key(ctx: &Context<AppRoot>) -> String {
     if sidebar.active_shown_panel().is_some() {
         return body_focus_key_for(ctx, sidebar.active_panel_index());
     }
-    empty_dock_body_key(sidebar.shown_dock().unwrap_or_default())
+    empty_dock_body_key(
+        sidebar
+            .empty_dock_focus()
+            .or_else(|| sidebar.shown_dock())
+            .unwrap_or_default(),
+    )
 }
 
 pub(crate) fn body_focus_key_for(ctx: &Context<AppRoot>, panel: usize) -> String {

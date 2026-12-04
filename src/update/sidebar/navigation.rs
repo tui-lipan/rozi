@@ -19,11 +19,7 @@ pub(crate) fn visibility_changed(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.sidebar.width_drag_side = None;
     // Hiding the sidebar unmounts the body, so hand the keyboard back before it disappears rather
     // than leaving focus on a widget that is about to stop existing.
-    if ctx.state.sidebar.focused
-        && !ctx
-            .state
-            .sidebar_panel_visible(ctx.state.sidebar.active_panel_index())
-    {
+    if ctx.state.sidebar.focused && ctx.state.sidebar.active_shown_panel().is_none() {
         if ctx.state.sidebar.any_shown() {
             ctx.state.sidebar.select_shown_panel();
             refocus_body(ctx);
@@ -329,14 +325,13 @@ pub(crate) fn close_hover(
 pub(crate) fn other_dock(ctx: &mut Context<AppRoot>, transfer: bool) -> Update {
     let from_side = super::active_side(ctx);
     let side = from_side.toggled();
-    let index = usize::from(side == crate::config::SidebarPosition::Right);
-    if !ctx.state.sidebar.shown[index] {
+    if !ctx.state.sidebar.dock_shown(side) {
         return Update::none();
     }
     let from_pos = ctx
         .state
         .sidebar
-        .active_panel()
+        .active_shown_panel()
         .and_then(|active| {
             ctx.state
                 .sidebar
@@ -355,26 +350,30 @@ pub(crate) fn other_dock(ctx: &mut Context<AppRoot>, transfer: bool) -> Update {
         .filter(|(_, p)| p.dock == side)
         .map(|(i, _)| i)
         .collect();
+    let target = other_indices
+        .get(from_pos.min(other_indices.len().saturating_sub(1)))
+        .copied();
     if !transfer {
-        let Some(&target) = other_indices.get(from_pos.min(other_indices.len().saturating_sub(1)))
-        else {
-            return Update::none();
-        };
-        ctx.state.sidebar.select_panel(target);
-        let update = visibility_changed(ctx);
-        if !ctx.state.sidebar.focused {
-            ctx.state.sidebar.focused = true;
+        if let Some(target) = target {
+            ctx.state.sidebar.select_panel(target);
+        } else {
+            ctx.state.sidebar.select_empty_dock(side);
         }
+        let update = visibility_changed(ctx);
+        ctx.state.sidebar.focused = true;
         refocus_body(ctx);
         return update;
     }
     let Some(id) = ctx.state.sidebar.active_tab().cloned() else {
         return Update::none();
     };
-    let dest_home = other_indices
-        .get(from_pos.min(other_indices.len().saturating_sub(1)))
-        .map(|&target| ctx.state.sidebar.panels[target].home)
-        .unwrap_or(0);
+    let dest_home = target.map_or(0, |index| {
+        let panel = &ctx.state.sidebar.panels[index];
+        match side {
+            crate::config::SidebarPosition::Left => *panel.saved_homes().end(),
+            crate::config::SidebarPosition::Right => panel.home,
+        }
+    });
     ctx.state
         .config
         .sidebar

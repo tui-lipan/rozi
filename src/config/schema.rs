@@ -2001,6 +2001,7 @@ pub const INPUT_MAX_SCROLL_MULTIPLIER: u16 = 50;
 
 pub const SIDEBAR_MIN_WIDTH: u16 = 16;
 pub const SIDEBAR_MAX_WIDTH: u16 = 80;
+pub const SIDEBAR_MAX_PANELS: usize = 3;
 pub const SIDEBAR_MIN_COMMAND_INTERVAL_SECS: u64 = 5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2372,12 +2373,11 @@ pub struct SidebarLayoutPreset {
     pub layout: SidebarDockLayout,
 }
 
-/// Durable docking preferences. Panel storage is never truncated when panel_count shrinks.
+/// Durable docking preferences for one sidebar side.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SidebarDock {
     pub width: u16,
-    pub panel_count: usize,
     pub panels: Vec<SidebarDockPanel>,
 }
 
@@ -2385,19 +2385,25 @@ impl Default for SidebarDock {
     fn default() -> Self {
         Self {
             width: 32,
-            panel_count: 1,
-            panels: vec![SidebarDockPanel::default()],
+            panels: Vec::new(),
         }
     }
 }
 
 impl SidebarDock {
-    /// Combine dormant panels for display without changing any saved proportion.
-    pub fn displayed_weights(&self) -> Vec<f32> {
-        let mut weights = vec![0.0_f64; self.panel_count];
-        for (index, panel) in self.panels.iter().enumerate() {
-            weights[index.min(self.panel_count - 1)] += f64::from(panel.weight);
+    /// Normalized display weights for the panels at `homes`.
+    pub fn displayed_weights(&self, homes: &[usize]) -> Vec<f32> {
+        if homes.is_empty() {
+            return Vec::new();
         }
+        let weights: Vec<f64> = homes
+            .iter()
+            .map(|&home| {
+                self.panels
+                    .get(home)
+                    .map_or(1.0, |panel| f64::from(panel.weight))
+            })
+            .collect();
         let total: f64 = weights.iter().sum();
         weights
             .into_iter()
@@ -2433,7 +2439,6 @@ impl Default for SidebarDockLayout {
     fn default() -> Self {
         Self {
             left: SidebarDock {
-                panel_count: 2,
                 panels: vec![
                     SidebarDockPanel {
                         weight: 0.4,
@@ -2467,7 +2472,6 @@ impl Default for SidebarDockLayout {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct SidebarDockPatch {
     pub(crate) width: Option<u16>,
-    pub(crate) panel_count: Option<usize>,
     pub(crate) panels: Option<Vec<SidebarDockPanel>>,
 }
 
@@ -2516,9 +2520,6 @@ impl SidebarDockLayout {
                 if let Some(width) = patch.width {
                     dock.width = width;
                 }
-                if let Some(count) = patch.panel_count {
-                    dock.panel_count = count;
-                }
                 if let Some(panels) = patch.panels {
                     dock.panels = panels;
                 }
@@ -2564,26 +2565,58 @@ impl SidebarDockLayout {
                 panel.tabs.retain(|tab| tab != id);
             }
         }
+        let panel = panel.min(SIDEBAR_MAX_PANELS - 1);
         let dock = self.dock_mut(side);
         dock.panels
             .resize_with(dock.panels.len().max(panel + 1), SidebarDockPanel::default);
         dock.panels[panel].tabs.push(id.to_string());
     }
+    /// Remove any saved panel that no longer owns a tab.
+    pub fn prune_empty_panels(&mut self) {
+        for side in [SidebarPosition::Left, SidebarPosition::Right] {
+            self.dock_mut(side)
+                .panels
+                .retain(|panel| !panel.tabs.is_empty());
+        }
+    }
+    /// Move `id` into a new panel at the bottom of `side`, pruning emptied panels.
+    ///
+    /// Returns the new panel's index in `side`, or `None` if `side` would exceed
+    /// [`SIDEBAR_MAX_PANELS`].
+    pub fn place_in_new_panel(&mut self, id: &str, side: SidebarPosition) -> Option<usize> {
+        let remaining_on_side = self
+            .dock(side)
+            .panels
+            .iter()
+            .filter(|panel| panel.tabs.iter().any(|tab| tab != id))
+            .count();
+        if remaining_on_side >= SIDEBAR_MAX_PANELS {
+            return None;
+        }
+        for dock_side in [SidebarPosition::Left, SidebarPosition::Right] {
+            for panel in &mut self.dock_mut(dock_side).panels {
+                panel.tabs.retain(|tab| tab != id);
+            }
+        }
+        self.prune_empty_panels();
+        let dock = self.dock_mut(side);
+        let weight = if dock.panels.is_empty() {
+            1.0
+        } else {
+            let total: f64 = dock.panels.iter().map(|p| f64::from(p.weight)).sum();
+            ((total / dock.panels.len() as f64) as f32).max(f32::MIN_POSITIVE)
+        };
+        dock.panels.push(SidebarDockPanel {
+            weight,
+            tabs: vec![id.to_string()],
+        });
+        Some(dock.panels.len() - 1)
+    }
     pub fn validate(&mut self, warnings: &mut Vec<String>) {
         let mut seen = HashSet::new();
         for side in [SidebarPosition::Left, SidebarPosition::Right] {
             let dock = self.dock_mut(side);
-            let count = dock.panel_count.clamp(1, 3);
-            if count != dock.panel_count {
-                warnings.push(format!(
-                    "sidebar.layout.{} panel_count must be 1–3; clamped",
-                    side.id()
-                ));
-            }
-            dock.panel_count = count;
             dock.width = dock.width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-            dock.panels
-                .resize_with(dock.panels.len().max(count), SidebarDockPanel::default);
             for panel in &mut dock.panels {
                 if !panel.weight.is_finite() || panel.weight <= 0.0 {
                     warnings.push(format!(
@@ -2601,6 +2634,20 @@ impl SidebarDockLayout {
                     }
                     keep
                 });
+            }
+            dock.panels.retain(|panel| !panel.tabs.is_empty());
+            if dock.panels.len() > SIDEBAR_MAX_PANELS {
+                warnings.push(format!(
+                    "sidebar.layout.{} supports at most {} panels; merging extra panels",
+                    side.id(),
+                    SIDEBAR_MAX_PANELS
+                ));
+                let extra: Vec<_> = dock.panels.drain(SIDEBAR_MAX_PANELS..).collect();
+                let target = &mut dock.panels[SIDEBAR_MAX_PANELS - 1];
+                for panel in extra {
+                    target.weight += panel.weight;
+                    target.tabs.extend(panel.tabs);
+                }
             }
         }
         self.hidden.sort();

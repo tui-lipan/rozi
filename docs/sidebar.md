@@ -23,8 +23,10 @@ While the sidebar is visible, these command keys work without focusing it:
 | `PageDown` | Next tab |
 | `PageUp` | Previous tab |
 
-Open **Settings… → Bars → Left panels…** or **Right panels…** to split a dock into one to three
-panels.
+Each dock displays only panels that hold at least one visible tab, up to three panels per dock.
+Drag a tab to the **New panel** drop zone at the bottom of a dock — or press `Alt+Down` / `Alt+j`
+from the bottom panel — to split it into a new panel; emptying a panel collapses it. An empty
+visible dock shows a placeholder and becomes a full-height drop target while you drag a tab.
 
 **Show/Hide left sidebar** and **Show/Hide right sidebar** in the command palette toggle one dock
 at a time. They have no default keys; bind them as `toggle-left-sidebar` and
@@ -35,8 +37,6 @@ Both docks start hidden. Turn on **Bars › Sidebar › Open at startup** in Set
 were open when you left; `b` brings them back either way.
 
 <CaptureGallery title="Sidebar settings" mode="steps">
-<img src="./assets/captures/sidebar-settings.webp" alt="Settings filtered to the sidebar, with Left panels, Right panels, Open at startup, and Tabs entries" data-label="Settings" data-caption="Configure panel counts and startup visibility independently.">
-<img src="./assets/captures/sidebar-panels.webp" alt="Left panel count choices: 1 panel, 2 panels, and 3 panels" data-label="Panels" data-caption="Enter applies a panel count; Escape cancels without rearranging the workspace.">
 <img src="./assets/captures/sidebar-startup.webp" alt="Open at startup disabled in Settings while both docks stay visible" data-label="Startup" data-caption="Disable automatic opening while keeping your remembered sidebars for the next launch.">
 </CaptureGallery>
 
@@ -60,7 +60,7 @@ After the `B` command key focuses the sidebar:
 | `Alt+Left/Right`, `Alt+h/l` | Move the active tab; cross into the other visible dock at the inner edge |
 | `Ctrl+Up/Down`, `Ctrl+k/j` | Focus the previous or next panel in this dock |
 | `Ctrl+Left/Right`, `Ctrl+h/l` | Focus the dock in that direction, keeping the panel level |
-| `Alt+Up/Down`, `Alt+k/j` | Move the active tab to the previous or next panel |
+| `Alt+Up/Down`, `Alt+k/j` | Move the active tab to the previous or next panel; `Alt+Down`/`Alt+j` in the bottom panel splits into a new panel below (up to 3) |
 | `Shift+Left/Right`, `Shift+h/l` | Resize the sidebar |
 | `Shift+Up/Down`, `Shift+k/j` | Resize the panel split |
 | `?` | Open Keybindings… |
@@ -448,18 +448,17 @@ the default layout.
 [sidebar]
 startup = false
 tabs = ["activity", "agents", "panes", "sessions", "files", "git", "worktrees", "projects"]
-layout = { left = { width = 32, panel_count = 2, panels = [
+layout = { left = { width = 32, panels = [
   { weight = 0.4, tabs = ["activity", "agents", "panes", "sessions"] },
   { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] },
-] }, right = { width = 32, panel_count = 1, panels = [{ weight = 1.0, tabs = [] }] }, hidden = [] }
+] }, right = { width = 32, panels = [] }, hidden = [] }
 background_follows_canvas = false
 gap = true
 background = true
 tab_style = "padded"
 ```
 
-The `layout` value can also be written as nested TOML tables. Reducing a dock's panel count moves
-the extra tabs into its last panel, and raising it again restores them.
+The `layout` value can also be written as nested TOML tables. Each dock holds up to three panels.
 
 `background_follows_canvas`, `gap`, `background`, and `tab_style` set the look of both docks.
 

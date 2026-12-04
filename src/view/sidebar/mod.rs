@@ -11,7 +11,10 @@ mod worktrees;
 pub(crate) use row::SidebarRow;
 
 use tui_lipan::prelude::*;
-use tui_lipan::{DragReorderMode, FloatRect, PointerShape, SplitterPaneLimits};
+use tui_lipan::{
+    BorderStyle, DragOverEvent, DragReorderMode, DraggableTabDragPayload, FloatRect, PointerShape,
+    SplitterPaneLimits,
+};
 
 use crate::config::SidebarTab;
 use crate::state::State;
@@ -38,34 +41,65 @@ pub(super) fn sidebar(
         .filter(|(_, p)| p.dock == side)
         .map(|(i, _)| i)
         .collect();
-    let dock = ctx.state.config.sidebar.layout.dock(side);
-    let weights = dock.displayed_weights();
-    let split_id = format!("rozi-sidebar-{}-panels", side.id());
-    let nonce = ctx
+    let dragging = ctx.state.sidebar.tab_drag.is_some();
+    let hovered_drop = ctx
         .state
         .sidebar
-        .splitter_nonce(&split_id, weights.iter().map(|w| w.to_bits()).collect());
-    let panels: Element = if indices.len() > 1 {
-        let divider_style = Style::new().fg(fill.elevate_by(0.15)).bg(fill);
-        let mut splitter = Splitter::horizontal()
-            .handle_pointer_shape(PointerShape::NsResize)
-            .split_id(split_id)
-            .weights(weights)
-            .weights_nonce(nonce)
-            .min_size(3)
-            .handle_symbol('─')
-            .handle_style(divider_style)
-            .handle_hover_style(divider_style)
-            .handle_active_style(Style::new().fg(theme.border_active).bg(fill).bold())
-            .on_resize(crate::view::sidebar::callback(ctx, move |event| {
-                Msg::SidebarDockPanelsResized { side, event }
-            }));
-        for index in indices {
-            splitter = splitter.child(panel(ctx, index));
-        }
-        splitter.into()
+        .tab_drag
+        .as_ref()
+        .is_some_and(|drag| drag.hovered_drop_dock == Some(side));
+    let content: Element = if indices.is_empty() {
+        empty_dock(ctx, side, dragging, hovered_drop)
     } else {
-        panel(ctx, indices[0])
+        let homes: Vec<usize> = indices
+            .iter()
+            .map(|&index| ctx.state.sidebar.panels[index].home)
+            .collect();
+        let dock = ctx.state.config.sidebar.layout.dock(side);
+        let weights = dock.displayed_weights(&homes);
+        let split_id = format!("rozi-sidebar-{}-panels", side.id());
+        let nonce = ctx
+            .state
+            .sidebar
+            .splitter_nonce(&split_id, weights.iter().map(|w| w.to_bits()).collect());
+        let panels: Element = if indices.len() > 1 {
+            let divider_style = Style::new().fg(fill.elevate_by(0.15)).bg(fill);
+            let mut splitter = Splitter::horizontal()
+                .handle_pointer_shape(PointerShape::NsResize)
+                .split_id(split_id)
+                .weights(weights)
+                .weights_nonce(nonce)
+                .min_size(3)
+                .handle_symbol('─')
+                .handle_style(divider_style)
+                .handle_hover_style(divider_style)
+                .handle_active_style(Style::new().fg(theme.border_active).bg(fill).bold())
+                .on_resize(crate::view::sidebar::callback(ctx, move |event| {
+                    Msg::SidebarDockPanelsResized { side, event }
+                }));
+            for index in indices {
+                splitter = splitter.child(panel(ctx, index));
+            }
+            splitter.into()
+        } else {
+            panel(ctx, indices[0])
+        };
+        // Overlay the bottom drop zone inside a passthrough ZStack so panels keep their exact
+        // layout and NodeIds when a drag begins or ends without shifting upper tab bars.
+        let mut stack = ZStack::new()
+            .passthrough(true)
+            .child(panels.key(format!("rozi-sidebar-{}-panels-body", side.id())));
+        if show_new_panel_drop_zone(&ctx.state, side) {
+            stack = stack.child(
+                VStack::new()
+                    .width(Length::Flex(1))
+                    .height(Length::Flex(1))
+                    .child(Spacer::new().height(Length::Flex(1)))
+                    .child(new_panel_drop_zone(ctx, side, hovered_drop))
+                    .key(format!("rozi-sidebar-{}-new-panel-overlay", side.id())),
+            );
+        }
+        stack.into()
     };
     Frame::new()
         .border(false)
@@ -73,9 +107,169 @@ pub(super) fn sidebar(
         .style(theme.primary.patch(Style::new().bg(fill)))
         .width(Length::Px(width))
         .height(Length::Flex(1))
-        .child(panels)
+        .child(content)
         .key(super::sidebar_region_key())
         .pointer_focus(false)
+}
+
+fn show_new_panel_drop_zone(state: &State, side: crate::config::SidebarPosition) -> bool {
+    let Some(drag) = &state.sidebar.tab_drag else {
+        return false;
+    };
+    let non_empty: Vec<_> = state
+        .sidebar
+        .panels
+        .iter()
+        .filter(|panel| panel.dock == side && !panel.tabs.is_empty())
+        .collect();
+    if non_empty.is_empty() || non_empty.len() >= crate::config::SIDEBAR_MAX_PANELS {
+        return false;
+    }
+    let is_bottom_sole = non_empty
+        .last()
+        .is_some_and(|panel| panel.tabs.len() == 1 && panel.tabs[0] == drag.tab_id);
+    !is_bottom_sole
+}
+
+fn drop_zone_box(
+    ctx: &Context<AppRoot>,
+    side: crate::config::SidebarPosition,
+    label: &str,
+    height: Length,
+    padding: (u16, u16),
+    hovered: bool,
+    key: String,
+) -> Element {
+    let theme = &ctx.state.theme;
+    let fill = fill_color(theme, ctx.state.config.sidebar.background_follows_canvas);
+    let blend_base = if fill.to_rgb().is_some() {
+        fill
+    } else {
+        theme.surface.element
+    };
+    let border_fg = if hovered {
+        theme.border_active
+    } else {
+        blend_base.elevate_by(0.26)
+    };
+    let text_style = if hovered {
+        Style::new().fg(theme.border_active).bg(fill).bold()
+    } else {
+        super::fg_only(&theme.muted).bg(fill)
+    };
+    let box_frame = Frame::new()
+        .border(true)
+        .border_style(BorderStyle::LightDoubleDashed)
+        .style(Style::new().fg(border_fg).bg(fill))
+        .width(Length::Flex(1))
+        .height(Length::Flex(1))
+        .child(
+            Center::new().child(
+                Text::new(label.to_string())
+                    .style(text_style)
+                    .width(Length::Auto)
+                    .height(Length::Px(1)),
+            ),
+        );
+    let container = Frame::new()
+        .border(false)
+        .padding(padding)
+        .style(Style::new().bg(fill))
+        .width(Length::Flex(1))
+        .height(height)
+        .child(box_frame);
+    DropTarget::new()
+        .accept_group("rozi-sidebar-tabs")
+        .on_drag_over(
+            ctx.link()
+                .callback(move |_: DragOverEvent| Msg::SidebarDropZoneHover {
+                    side,
+                    hovered: true,
+                }),
+        )
+        .on_drag_leave(ctx.link().callback(move |_| Msg::SidebarDropZoneHover {
+            side,
+            hovered: false,
+        }))
+        .on_drop(ctx.link().callback(move |event: DropEvent| {
+            let payload = event.payload.downcast_ref::<DraggableTabDragPayload>();
+            Msg::SidebarDropZoneDropped {
+                side,
+                bar_id: payload.and_then(|p| p.bar_id.as_deref().map(str::to_owned)),
+                index: payload.map_or(0, |p| p.index),
+            }
+        }))
+        .child(container)
+        .key(key)
+}
+
+fn new_panel_drop_zone(
+    ctx: &Context<AppRoot>,
+    side: crate::config::SidebarPosition,
+    hovered: bool,
+) -> Element {
+    drop_zone_box(
+        ctx,
+        side,
+        "New panel",
+        Length::Px(3),
+        (0, 1),
+        hovered,
+        format!("rozi-sidebar-{}-new-panel-drop", side.id()),
+    )
+}
+
+fn empty_dock_body_key(side: crate::config::SidebarPosition) -> String {
+    format!("{}-{}-empty", super::sidebar_body_key(), side.id())
+}
+
+fn empty_dock(
+    ctx: &Context<AppRoot>,
+    side: crate::config::SidebarPosition,
+    dragging: bool,
+    hovered: bool,
+) -> Element {
+    if dragging {
+        return drop_zone_box(
+            ctx,
+            side,
+            "Drop tab here",
+            Length::Flex(1),
+            (1, 1),
+            hovered,
+            format!("rozi-sidebar-{}-empty-drop", side.id()),
+        );
+    }
+    let focus_surface = ScrollView::new()
+        .focusable(true)
+        .tab_stop(false)
+        .scroll_keys(ScrollKeymap::NONE)
+        .width(Length::Flex(1))
+        .height(Length::Flex(1))
+        .key(empty_dock_body_key(side));
+    let label = Center::new().child(
+        Text::new("Drag tabs here")
+            .style(super::fg_only(&ctx.state.theme.muted))
+            .width(Length::Auto)
+            .height(Length::Px(1)),
+    );
+    let body = ZStack::new()
+        .passthrough(true)
+        .child(focus_surface)
+        .child(label);
+    let region = MouseRegion::new().child(body);
+    if !ctx.state.config.mouse.context_menus {
+        return region.into();
+    }
+    region
+        .on_context_menu(callback(ctx, move |event: MouseRegionEvent| {
+            Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SidebarPanel(
+                side,
+                0,
+                (event.x, event.y),
+            ))
+        }))
+        .into()
 }
 
 /// The key the app content keeps beside the docks, so docking or undocking a sidebar reuses its
@@ -278,7 +472,9 @@ fn panel(ctx: &Context<AppRoot>, panel: usize) -> Element {
         .on_transfer(crate::view::sidebar::callback(
             ctx,
             Msg::SidebarTabTransferred,
-        ));
+        ))
+        .on_drag_start(ctx.link().callback(Msg::SidebarTabDragStarted))
+        .on_drag_end(ctx.link().callback(Msg::SidebarTabDragEnded));
 
     if ctx.state.config.mouse.context_menus {
         let ids = tabs.iter().map(|tab| tab.id()).collect::<Vec<_>>();
@@ -437,6 +633,14 @@ pub(crate) fn agent_durations(state: &crate::state::State) -> Option<String> {
 /// switching projects does not inherit another directory's expansion state, so the focus target has
 /// to be derived from state rather than assumed constant.
 pub(crate) fn body_focus_key(ctx: &Context<AppRoot>) -> String {
+    if ctx.state.sidebar.active_panel().is_none() {
+        let side = if ctx.state.sidebar.shown[1] && !ctx.state.sidebar.shown[0] {
+            crate::config::SidebarPosition::Right
+        } else {
+            crate::config::SidebarPosition::Left
+        };
+        return empty_dock_body_key(side);
+    }
     body_focus_key_for(ctx, ctx.state.sidebar.active_panel_index())
 }
 

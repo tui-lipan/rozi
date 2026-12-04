@@ -476,11 +476,11 @@
 # Open the last-used dock combination at startup. When false, b or B restores it on demand.
 #startup = false
 # The combination is remembered in local state on exit or detach, without writing per toggle.
-# Runtime visibility stays client-local; panel counts never show or hide docks.
+# Runtime visibility stays client-local.
 # Widths share the terminal budget, preserving at least 20 columns for the workspace.
-# Saved panels beyond panel_count fold into the last displayed panel and return when expanded.
+# Each dock displays only panels that hold at least one visible tab (up to 3 panels per dock).
 # Hidden tabs keep both their definition and their placement.
-#layout = { left = { width = 32, panel_count = 2, panels = [{ weight = 0.4, tabs = ["activity", "agents", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] }] }, right = { width = 32, panel_count = 1, panels = [{ weight = 1.0, tabs = [] }] }, hidden = [] }
+#layout = { left = { width = 32, panels = [{ weight = 0.4, tabs = ["activity", "agents", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] }] }, right = { width = 32, panels = [] }, hidden = [] }
 # Catalog of available tabs. Built-ins: activity, agents, panes, sessions, files, git, worktrees,
 # projects.
 #tabs = ["activity", "agents", "panes", "sessions", "files", "git", "worktrees", "projects"]

@@ -48,7 +48,6 @@ fn backend(position: SidebarPosition) -> TestBackend<AppRoot> {
             position == SidebarPosition::Right,
         ];
         state.sidebar.panels.truncate(2);
-        state.config.sidebar.layout.dock_mut(position).panel_count = 2;
         for panel in &mut state.sidebar.panels {
             panel.dock = position;
         }

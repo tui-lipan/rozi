@@ -98,6 +98,7 @@ pub(crate) fn apply_layout_preset(ctx: &mut Context<AppRoot>, index: usize) {
                 }
             }
         }
+        layout.prune_empty_panels();
         ctx.state.config.sidebar.layout = layout;
         ctx.state
             .sidebar

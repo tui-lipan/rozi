@@ -35,6 +35,7 @@ pub(crate) fn visibility_changed(ctx: &mut Context<AppRoot>) -> Update {
     if !ctx.state.sidebar_shown() {
         ctx.state.sidebar.width_preview = None;
         ctx.state.sidebar.right_width_preview = None;
+        ctx.state.sidebar.tab_drag = None;
     }
     ctx.state.sidebar.invalidate_sessions();
     ctx.state.sidebar.invalidate_commands();
@@ -191,25 +192,51 @@ pub(crate) fn move_active_tab_to_panel(ctx: &mut Context<AppRoot>, down: bool) -
         return Update::none();
     };
     let side = panel.dock;
-    let home = panel.home;
-    let next_home = if down {
-        home + 1
-    } else {
-        home.saturating_sub(1)
+    let Some(active) = panel.active_tab.clone() else {
+        return Update::none();
     };
-    let Some(to_panel) = ctx
+    let side_indices: Vec<usize> = ctx
         .state
         .sidebar
         .panels
         .iter()
-        .position(|p| p.dock == side && p.home == next_home)
-    else {
+        .enumerate()
+        .filter(|(_, p)| p.dock == side)
+        .map(|(i, _)| i)
+        .collect();
+    let Some(pos) = side_indices.iter().position(|&i| i == from_panel) else {
         return Update::none();
     };
-    if from_panel == to_panel {
-        return Update::none();
+    if down && pos + 1 == side_indices.len() {
+        if ctx.state.sidebar.panels[from_panel].tabs.len() < 2
+            || side_indices.len() >= crate::config::SIDEBAR_MAX_PANELS
+        {
+            return Update::none();
+        }
+        if ctx
+            .state
+            .config
+            .sidebar
+            .layout
+            .place_in_new_panel(active.as_str(), side)
+            .is_none()
+        {
+            return Update::none();
+        }
+        ctx.state
+            .sidebar
+            .apply_configured_panels(&ctx.state.config.sidebar);
+        super::select_tab_panel(ctx, &active);
+        super::save_layout(ctx);
+        let update = visibility_changed(ctx);
+        refocus_body(ctx);
+        return Update::full().merge(update);
     }
-    let Some(active) = ctx.state.sidebar.active_tab().cloned() else {
+    let to_panel = if down {
+        side_indices[pos + 1]
+    } else if pos > 0 {
+        side_indices[pos - 1]
+    } else {
         return Update::none();
     };
     let Some(from) = ctx.state.sidebar.panels[from_panel]
@@ -230,9 +257,10 @@ pub(crate) fn move_active_tab_to_panel(ctx: &mut Context<AppRoot>, down: bool) -
     ctx.state.sidebar.layout_epoch = ctx.state.sidebar.layout_epoch.wrapping_add(1);
     ctx.state.sidebar.select_panel(to_panel);
     crate::update::sidebar::sync_and_persist_panels(ctx);
+    super::select_tab_panel(ctx, &active);
     let update = visibility_changed(ctx);
     refocus_body(ctx);
-    update
+    Update::full().merge(update)
 }
 
 /// A real pointer move ends keyboard modality and lets row hover follow the pointer again.
@@ -308,52 +336,77 @@ pub(crate) fn close_hover(
 }
 
 pub(crate) fn other_dock(ctx: &mut Context<AppRoot>, transfer: bool) -> Update {
-    let side = super::active_side(ctx).toggled();
+    let from_side = super::active_side(ctx);
+    let side = from_side.toggled();
     let index = usize::from(side == crate::config::SidebarPosition::Right);
     if !ctx.state.sidebar.shown[index] {
         return Update::none();
     }
-    let home = ctx
+    let from_pos = ctx
         .state
         .sidebar
         .active_panel()
-        .map(|p| p.home)
-        .unwrap_or(0)
-        .min(ctx.state.config.sidebar.layout.dock(side).panel_count - 1);
-    let Some(target) = ctx
+        .and_then(|active| {
+            ctx.state
+                .sidebar
+                .panels
+                .iter()
+                .filter(|p| p.dock == from_side)
+                .position(|p| p.home == active.home)
+        })
+        .unwrap_or(0);
+    let other_indices: Vec<usize> = ctx
         .state
         .sidebar
         .panels
         .iter()
-        .position(|p| p.dock == side && p.home == home)
-    else {
+        .enumerate()
+        .filter(|(_, p)| p.dock == side)
+        .map(|(i, _)| i)
+        .collect();
+    if !transfer {
+        let Some(&target) = other_indices.get(from_pos.min(other_indices.len().saturating_sub(1)))
+        else {
+            return Update::none();
+        };
+        ctx.state.sidebar.select_panel(target);
+        let update = visibility_changed(ctx);
+        if !ctx.state.sidebar.focused {
+            ctx.state.sidebar.focused = true;
+        }
+        refocus_body(ctx);
+        return update;
+    }
+    let Some(id) = ctx.state.sidebar.active_tab().cloned() else {
         return Update::none();
     };
-    if transfer && let Some(id) = ctx.state.sidebar.active_tab().cloned() {
-        ctx.state
-            .config
-            .sidebar
-            .layout
-            .place(id.as_str(), side, home);
-        // Enter the destination at its inner edge: first on the right, last on the left.
-        if side == crate::config::SidebarPosition::Right {
-            let tabs = &mut ctx.state.config.sidebar.layout.dock_mut(side).panels[home].tabs;
-            tabs.retain(|tab| tab != id.as_str());
-            tabs.insert(0, id.as_str().to_string());
-        }
-        ctx.state
-            .sidebar
-            .apply_configured_panels(&ctx.state.config.sidebar);
-        ctx.state.sidebar.panels[target].active_tab = Some(id);
-        super::save_layout(ctx);
+    let dest_home = other_indices
+        .get(from_pos.min(other_indices.len().saturating_sub(1)))
+        .map(|&target| ctx.state.sidebar.panels[target].home)
+        .unwrap_or(0);
+    ctx.state
+        .config
+        .sidebar
+        .layout
+        .place(id.as_str(), side, dest_home);
+    // Enter the destination at its inner edge: first on the right, last on the left.
+    if side == crate::config::SidebarPosition::Right {
+        let tabs = &mut ctx.state.config.sidebar.layout.dock_mut(side).panels[dest_home].tabs;
+        tabs.retain(|tab| tab != id.as_str());
+        tabs.insert(0, id.as_str().to_string());
     }
-    ctx.state.sidebar.select_panel(target);
+    ctx.state.config.sidebar.layout.prune_empty_panels();
+    ctx.state
+        .sidebar
+        .apply_configured_panels(&ctx.state.config.sidebar);
+    super::select_tab_panel(ctx, &id);
+    super::save_layout(ctx);
     let update = visibility_changed(ctx);
     if !ctx.state.sidebar.focused {
         ctx.state.sidebar.focused = true;
     }
     refocus_body(ctx);
-    update
+    Update::full().merge(update)
 }
 
 /// Directional focus never opens a disabled dock or wraps away from the requested direction.

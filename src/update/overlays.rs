@@ -551,15 +551,6 @@ fn apply_settings_choice(
         return;
     }
     match action {
-        LeftSidebarPanels | RightSidebarPanels => {
-            let side = if action == LeftSidebarPanels {
-                crate::config::SidebarPosition::Left
-            } else {
-                crate::config::SidebarPosition::Right
-            };
-            crate::update::sidebar::set_panel_count(ctx, side, index + 1);
-            let _ = crate::update::sidebar::visibility_changed(ctx);
-        }
         SidebarLayoutPreset => crate::update::sidebar::apply_layout_preset(ctx, index),
         ChooseTitlebar => persist_titlebar_choice(ctx),
         ChooseWorkbar => persist_workbar_choice(ctx),
@@ -1926,7 +1917,6 @@ mod tests {
                 let state = backend.state_mut();
                 state.sidebar.shown = [true, false];
                 state.config.animations.sidebar = false;
-                state.config.sidebar.layout.left.panel_count = 1;
                 state.config.sidebar.tabs = vec![crate::config::SidebarTab::Launcher {
                     name: tab_id.clone(),
                     label: "Launch".to_string(),

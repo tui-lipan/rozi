@@ -26,7 +26,7 @@ use tui_lipan::TestBackend;
 use tui_lipan::core::event::{MouseEvent, MouseKind};
 use tui_lipan::{FloatRect, KeyMods, Rect};
 
-const SCENARIOS: [(&str, &str, fn()); 22] = [
+const SCENARIOS: [(&str, &str, fn()); 23] = [
     (
         "session-compatibility",
         "in-window version badge, Upgrade session, and capability-disabled actions",
@@ -131,6 +131,11 @@ const SCENARIOS: [(&str, &str, fn()); 22] = [
         "sidebar-worktrees",
         "the Worktrees sidebar tab with a hovered and an armed row",
         sidebar_worktrees,
+    ),
+    (
+        "sidebar-drop-zones",
+        "dynamic sidebar panel drop zones at rest, hovering New panel, and hovering an empty dock",
+        sidebar_drop_zones,
     ),
     (
         "worktree-picker",
@@ -495,7 +500,6 @@ fn sidebar_worktrees_fixture() -> TestBackend<AppRoot> {
         let state = backend.state_mut();
         state.sidebar.shown = [true, false];
         state.config.animations.sidebar = false;
-        state.config.sidebar.layout.left.panel_count = 1;
         state.sidebar.panels.truncate(1);
         state.config.sidebar.tabs = vec![SidebarTab::Worktrees];
         state.sidebar.panels[0].tabs = vec![SidebarTabId::new("worktrees")];
@@ -1310,7 +1314,11 @@ fn sidebar_custom_trees() {
                 }
             };
             state.config.sidebar.tabs = vec![tab];
-            state.config.sidebar.layout.left.panel_count = 1;
+            state
+                .config
+                .sidebar
+                .layout
+                .place(id.as_str(), rozi::config::SidebarPosition::Left, 0);
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].tabs = vec![id.clone()];
             state.sidebar.panels[0].active_tab = Some(id.clone());
@@ -1416,7 +1424,6 @@ fn sidebar_activity() {
         state.config.animations.enabled = false;
         state.sidebar.shown = [true, false];
         state.config.sidebar.tabs = vec![SidebarTab::activity()];
-        state.config.sidebar.layout.left.panel_count = 1;
         state.sidebar.apply_configured_panels(&state.config.sidebar);
         state.sidebar.panels[0].active_tab = Some(SidebarTab::activity().id());
         let mut claude = agent_pane(10, "Claude Code", "idle", "/home/me/src/rozi");
@@ -1489,7 +1496,6 @@ fn sidebar_agents() {
         state.config.animations.enabled = false;
         state.sidebar.shown = [true, false];
         state.config.sidebar.tabs = vec![SidebarTab::agents()];
-        state.config.sidebar.layout.left.panel_count = 1;
         state.sidebar.apply_configured_panels(&state.config.sidebar);
         state.sidebar.panels[0].active_tab = Some(SidebarTab::agents().id());
         state.current_mut().session_name = Some("dev".into());
@@ -1658,7 +1664,6 @@ fn sidebar_activity_worktrees() {
         state.config.animations.enabled = false;
         state.sidebar.shown = [true, false];
         state.config.sidebar.tabs = vec![SidebarTab::activity()];
-        state.config.sidebar.layout.left.panel_count = 1;
         state.sidebar.apply_configured_panels(&state.config.sidebar);
         state.sidebar.panels[0].active_tab = Some(SidebarTab::activity().id());
         let repo = "/home/me/src/very-long-repository-name";
@@ -1703,7 +1708,6 @@ fn sidebar_panes() {
         state.config.animations.enabled = false;
         state.sidebar.shown = [true, false];
         state.config.sidebar.tabs = vec![SidebarTab::Panes];
-        state.config.sidebar.layout.left.panel_count = 1;
         state.sidebar.apply_configured_panels(&state.config.sidebar);
         state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("panes"));
         let pane = |id: u32, title: &str, program: &str, cwd: &str| {
@@ -1731,6 +1735,37 @@ fn sidebar_panes() {
     }
 }
 
+fn sidebar_drop_zones() {
+    use rozi::config::SidebarPosition::{Left, Right};
+    use rozi::state::SidebarTabDrag;
+
+    let mut backend = TestBackend::new(AppRoot::default());
+    backend.set_viewport(viewport(120, 28));
+    {
+        let state = backend.state_mut();
+        state.config.animations.enabled = false;
+        state.sidebar.shown = [true, true];
+        state.sidebar.right_slide.set(1.0);
+        state.sidebar.apply_configured_panels(&state.config.sidebar);
+    }
+    backend.render();
+    write_png(&mut backend, "sidebar-drop-zones-resting");
+
+    backend.state_mut().sidebar.tab_drag = Some(SidebarTabDrag {
+        tab_id: SidebarTabId::new("panes"),
+        hovered_drop_dock: Some(Left),
+    });
+    backend.render();
+    write_png(&mut backend, "sidebar-drop-zones-new-panel-hover");
+
+    backend.state_mut().sidebar.tab_drag = Some(SidebarTabDrag {
+        tab_id: SidebarTabId::new("panes"),
+        hovered_drop_dock: Some(Right),
+    });
+    backend.render();
+    write_png(&mut backend, "sidebar-drop-zones-empty-dock-hover");
+}
+
 fn sidebar_sessions() {
     let mut backend = TestBackend::new(AppRoot::default());
     {
@@ -1738,7 +1773,6 @@ fn sidebar_sessions() {
         state.config.animations.enabled = false;
         state.sidebar.shown = [true, false];
         state.config.sidebar.tabs = vec![SidebarTab::Sessions];
-        state.config.sidebar.layout.left.panel_count = 1;
         state.sidebar.apply_configured_panels(&state.config.sidebar);
         state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("sessions"));
         state.current_mut().session_name = Some("dev".into());

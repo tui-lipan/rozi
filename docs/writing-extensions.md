@@ -819,7 +819,7 @@ Later edits belong to the user.
 [[sidebar_presets]]
 name = "review"
 label = "Review workspace"
-layout = { right = { panel_count = 1, panels = [{ weight = 1.0, tabs = ["agents"] }] } }
+layout = { right = { panels = [{ weight = 1.0, tabs = ["agents"] }] } }
 ```
 
 ## Navigation targets

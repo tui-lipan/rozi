@@ -11,10 +11,11 @@ pub(crate) const REFRESH: &str = "refresh";
 pub(crate) const MOVE_LEFT: &str = "move-left";
 pub(crate) const MOVE_RIGHT: &str = "move-right";
 pub(crate) const MOVE_PREFIX: &str = "move:";
+pub(crate) const MOVE_NEW_PREFIX: &str = "move-new:";
 pub(crate) const SHOW_PREFIX: &str = "show:";
 pub(crate) const DOCK_PREFIX: &str = "dock:";
 pub(crate) const HIDE_DOCK: &str = "hide-dock";
-pub(crate) const MAX_PANELS: usize = 3;
+pub(crate) const MAX_PANELS: usize = crate::config::SIDEBAR_MAX_PANELS;
 pub(crate) const COPY_PATH: &str = "copy-path";
 pub(crate) const INSERT_PATH: &str = "insert-path";
 pub(crate) const VIEW_DIFF: &str = "view-diff";
@@ -78,18 +79,40 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
         return Update::full();
     };
     let tab_id = id.as_str();
+    if let Some(side) = entry
+        .strip_prefix(MOVE_NEW_PREFIX)
+        .and_then(SidebarPosition::parse)
+    {
+        if ctx
+            .state
+            .config
+            .sidebar
+            .layout
+            .place_in_new_panel(tab_id, side)
+            .is_none()
+        {
+            return Update::full();
+        }
+        if !ctx.state.sidebar.shown[usize::from(side == SidebarPosition::Right)] {
+            ctx.state.sidebar.toggle_dock(side);
+        }
+        let update = apply_layout(ctx);
+        sidebar::select_tab_panel(ctx, &id);
+        return update;
+    }
     if let Some((side, home)) = entry.strip_prefix(MOVE_PREFIX).and_then(move_destination) {
         let layout = &mut ctx.state.config.sidebar.layout;
         if layout.location(tab_id) == Some((side, home)) {
             return Update::full();
         }
-        let dock = layout.dock_mut(side);
-        dock.panel_count = dock.panel_count.max(home + 1);
         layout.place(tab_id, side, home);
+        layout.prune_empty_panels();
         if !ctx.state.sidebar.shown[usize::from(side == SidebarPosition::Right)] {
             ctx.state.sidebar.toggle_dock(side);
         }
-        return apply_layout(ctx);
+        let update = apply_layout(ctx);
+        sidebar::select_tab_panel(ctx, &id);
+        return update;
     }
     match entry {
         MOVE_LEFT | MOVE_RIGHT => {

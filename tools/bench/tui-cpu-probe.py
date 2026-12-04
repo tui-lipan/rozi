@@ -174,7 +174,6 @@ toggle-sidebar = "ctrl-a b"
 [sidebar]
 tabs = ["activity", "projects"]
 [sidebar.layout.left]
-panel_count = 2
 panels = [{ tabs = ["activity"], weight = 0.5 }, { tabs = ["projects"], weight = 0.5 }]
 ''')
     server = wrapper = None

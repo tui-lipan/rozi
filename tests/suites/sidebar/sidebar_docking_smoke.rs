@@ -32,7 +32,6 @@ fn backend(
     state.config.sidebar.tabs.clear();
     for (index, side) in [Left, Right].into_iter().enumerate() {
         let dock = state.config.sidebar.layout.dock_mut(side);
-        dock.panel_count = counts[index];
         dock.panels = (0..counts[index])
             .map(|panel| SidebarDockPanel {
                 weight: 1.0,
@@ -95,31 +94,6 @@ fn dock_panel_combinations_share_geometry_and_render_expected_bars() {
                 }
             }
         }
-    });
-}
-
-#[test]
-fn panel_choice_waits_for_confirmation_and_cancellation_is_lossless() {
-    on_stack(|| {
-        let _config = rozi::test_support::lock_config_file();
-        let mut b = backend(120, 30, [3, 2], [true, true]);
-        let saved = b.state().config.sidebar.layout.clone();
-        b.state_mut().show_settings = true;
-        b.dispatch(Msg::SettingsActivate(SettingsAction::LeftSidebarPanels))
-            .unwrap();
-        b.dispatch(Msg::SettingsChoiceSelect(0)).unwrap();
-        assert_eq!(b.state().config.sidebar.layout, saved);
-        b.dispatch(Msg::SettingsChoiceCancel).unwrap();
-        assert_eq!(b.state().config.sidebar.layout, saved);
-        b.dispatch(Msg::SettingsActivate(SettingsAction::LeftSidebarPanels))
-            .unwrap();
-        b.dispatch(Msg::SettingsChoicePick(0)).unwrap();
-        assert_eq!(b.state().config.sidebar.layout.left.panel_count, 1);
-        assert_eq!(
-            b.state().config.sidebar.layout.left.panels,
-            saved.left.panels
-        );
-        assert_eq!(b.state().config.sidebar.layout.right, saved.right);
     });
 }
 
@@ -192,7 +166,12 @@ fn global_toggle_restores_the_dock_combination_and_stale_events_are_ignored() {
     on_stack(|| {
         let mut b = backend(120, 30, [3, 3], [true, true]);
         let epoch = b.state().sidebar.layout_epoch;
-        b.state_mut().config.sidebar.layout.left.panel_count = 1;
+        b.state_mut()
+            .config
+            .sidebar
+            .layout
+            .hidden
+            .push("left2".into());
         let state = b.state_mut();
         state.sidebar.apply_configured_panels(&state.config.sidebar);
         b.dispatch(Msg::SidebarUiEvent {
@@ -270,20 +249,22 @@ fn native_drag_transfers_a_tab_into_an_empty_panel_in_the_other_dock() {
     on_stack(|| {
         use tui_lipan::core::event::{MouseButton, MouseKind};
         let _config = rozi::test_support::lock_config_file();
-        let mut b = backend(120, 24, [2, 2], [true, true]);
-        let state = b.state_mut();
-        state.config.sidebar.layout.right.panels[1].tabs.clear();
-        state.sidebar.apply_configured_panels(&state.config.sidebar);
+        let mut b = backend(120, 24, [2, 1], [true, true]);
+        b.render();
+        // Start dragging Left1 from the left dock so the right dock reveals its "New panel" zone.
+        b.send_mouse(mouse(3, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(3, 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
         b.render();
         let grid = b.capture_frame().to_fixed_grid_lines();
         let target_y = grid
             .iter()
-            .position(|row| row.contains("Drag tabs here"))
-            .expect("empty target") as u16;
+            .position(|row| row.contains("New panel"))
+            .expect("new panel target") as u16;
         for (kind, x, y) in [
-            (MouseKind::Down(MouseButton::Left), 3, 0),
-            (MouseKind::Drag(MouseButton::Left), 92, target_y),
-            (MouseKind::Up(MouseButton::Left), 92, target_y),
+            (MouseKind::Drag(MouseButton::Left), 95, target_y),
+            (MouseKind::Up(MouseButton::Left), 95, target_y),
         ] {
             b.send_mouse(mouse(x, y, kind)).unwrap();
             b.render();
@@ -381,7 +362,7 @@ fn follower_docks_keep_the_controller_canvas_and_layout_revision() {
 }
 
 #[test]
-fn compacted_reordering_preserves_home_panels_hidden_slots_and_selection() {
+fn reordering_within_a_panel_preserves_unavailable_tab_slots() {
     on_stack(|| {
         use tui_lipan::core::event::{KeyCode, KeyEvent, KeyMods};
         let _config = rozi::test_support::lock_config_file();
@@ -389,10 +370,10 @@ fn compacted_reordering_preserves_home_panels_hidden_slots_and_selection() {
         let state = b.state_mut();
         state.config.sidebar.layout.left.panels[1].tabs =
             vec!["left2".into(), "unavailable.tab".into(), "left3".into()];
-        state.config.sidebar.layout.left.panels[2].tabs.clear();
-        state.config.sidebar.layout.left.panel_count = 1;
+        state.config.sidebar.layout.left.panels.truncate(2);
         state.sidebar.apply_configured_panels(&state.config.sidebar);
-        state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("left3"));
+        state.sidebar.select_panel(1);
+        state.sidebar.panels[1].active_tab = Some(SidebarTabId::new("left3"));
         b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
         b.render();
         b.send_key(KeyEvent {
@@ -412,19 +393,11 @@ fn compacted_reordering_preserves_home_panels_hidden_slots_and_selection() {
             b.state().config.sidebar.layout.left.panels[1].tabs,
             ["left3", "unavailable.tab", "left2"]
         );
-        b.state_mut().config.sidebar.layout.left.panel_count = 3;
-        let state = b.state_mut();
-        state.sidebar.apply_configured_panels(&state.config.sidebar);
-        assert_eq!(state.sidebar.active_panel_index(), 1);
+        assert_eq!(b.state().sidebar.active_panel_index(), 1);
         assert_eq!(
-            state.sidebar.active_tab(),
+            b.state().sidebar.active_tab(),
             Some(&SidebarTabId::new("left3"))
         );
-        assert_eq!(
-            state.sidebar.panels[1].tabs,
-            [SidebarTabId::new("left3"), SidebarTabId::new("left2")]
-        );
-        assert!(state.sidebar.panels[2].tabs.is_empty());
     });
 }
 
@@ -495,9 +468,10 @@ layout = { right = { width = 41, panels = [{ weight = 0.7, tabs = ["jobs", "miss
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         let mut b = backend(120, 30, [2, 2], [false, false]);
         *b.state_mut() = rozi::state::State::new(loaded.config, Theme::default());
-        b.dispatch(Msg::SettingsActivate(SettingsAction::LeftSidebarPanels))
+        b.dispatch(Msg::SidebarManagerActivate("jobs".into()))
             .unwrap();
-        b.dispatch(Msg::SettingsChoicePick(0)).unwrap();
+        b.dispatch(Msg::SidebarManagerActivate("jobs".into()))
+            .unwrap();
         let saved: toml::Value = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(saved["sidebar"]["startup"].as_bool(), Some(true));
         assert_eq!(saved["sidebar"]["tabs"], original["sidebar"]["tabs"]);
@@ -543,43 +517,6 @@ fn right_only_startup_focuses_a_mounted_panel_without_revealing_a_hidden_dock() 
             b.focused_key()
         );
         assert_eq!(b.state().sidebar.shown, [false, true]);
-    });
-}
-
-#[test]
-fn panel_count_changes_preserve_hidden_docks_and_dormant_panels() {
-    on_stack(|| {
-        let _config = rozi::test_support::lock_config_file();
-        for side in [Left, Right] {
-            let mut b = backend(120, 30, [3, 3], [false, false]);
-            b.state_mut().sidebar.restore = [false, true];
-            let action = if side == Left {
-                SettingsAction::LeftSidebarPanels
-            } else {
-                SettingsAction::RightSidebarPanels
-            };
-            let saved = b.state().config.sidebar.layout.dock(side).clone();
-            b.dispatch(Msg::SettingsActivate(action)).unwrap();
-            b.dispatch(Msg::SettingsChoiceSelect(0)).unwrap();
-            b.dispatch(Msg::SettingsChoiceCancel).unwrap();
-            assert_eq!(b.state().config.sidebar.layout.dock(side), &saved);
-            for count in [1, 2, 3] {
-                b.dispatch(Msg::SettingsActivate(action)).unwrap();
-                b.dispatch(Msg::SettingsChoicePick(count - 1)).unwrap();
-                assert_eq!(
-                    b.state().config.sidebar.layout.dock(side).panel_count,
-                    count
-                );
-                assert_eq!(
-                    b.state().config.sidebar.layout.dock(side).panels,
-                    saved.panels
-                );
-                assert_eq!(b.state().sidebar.shown, [false, false]);
-                assert_eq!(b.state().sidebar.restore, [false, true]);
-                let loaded = rozi::config::load_config();
-                assert_eq!(loaded.config.sidebar.layout.dock(side).panel_count, count);
-            }
-        }
     });
 }
 
@@ -785,11 +722,10 @@ fn first_show_uses_available_tabs_and_explicit_actions_can_reveal_empty_docks() 
                 .join("\n")
                 .contains("Drag tabs here")
         );
-        b.state_mut().sidebar.select_panel(1);
         b.dispatch(Msg::RunAction(Action::ToggleSidebar)).unwrap();
         b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
         assert!(b.state().sidebar.focused);
-        assert!(b.focused_key().unwrap().as_ref().contains("right-0"));
+        assert!(b.focused_key().unwrap().as_ref().contains("left-empty"));
     });
 }
 
@@ -827,10 +763,11 @@ fn sidebar_mode_uses_directional_focus_and_alt_movement_across_visible_docks() {
             b.state().config.sidebar.layout.location("right2"),
             Some((Left, 2))
         );
+        // Moving right2 out of Right panel 1 collapsed the emptied panel, leaving Right with 2 panels.
         b.send_key(key(KeyCode::Right, KeyMods::ALT)).unwrap();
         assert_eq!(
             b.state().config.sidebar.layout.location("right2"),
-            Some((Right, 2))
+            Some((Right, 1))
         );
         assert!(b.state().sidebar.focused);
         b.send_key(key(KeyCode::Left, KeyMods::CTRL)).unwrap();
@@ -858,6 +795,7 @@ fn sidebar_presets_apply_only_on_confirmation_and_settings_regains_focus() {
         let saved = b.state().config.sidebar.layout.clone();
         let mut preset = saved.clone();
         preset.place("left1", Right, 1);
+        preset.prune_empty_panels();
         b.state_mut()
             .config
             .sidebar
@@ -897,5 +835,320 @@ fn sidebar_presets_apply_only_on_confirmation_and_settings_regains_focus() {
         let reloaded = b.state().config.sidebar.layout.clone();
         b.dispatch(Msg::SettingsChoicePick(1)).unwrap();
         assert_eq!(b.state().config.sidebar.layout, reloaded);
+    });
+}
+
+#[test]
+fn dragging_a_tab_onto_the_bottom_drop_zone_creates_a_new_panel_up_to_three() {
+    on_stack(|| {
+        use tui_lipan::core::event::{MouseButton, MouseKind};
+        let _config = rozi::test_support::lock_config_file();
+        let mut b = backend(100, 24, [1, 0], [true, false]);
+        {
+            let state = b.state_mut();
+            for name in ["left2", "left3", "left4"] {
+                state.config.sidebar.tabs.push(SidebarTab::Launcher {
+                    name: SidebarTabId::new(name),
+                    label: name.to_uppercase(),
+                    entries: Vec::new(),
+                    env: Vec::new(),
+                });
+                state.config.sidebar.layout.place(name, Left, 0);
+            }
+            state.sidebar.apply_configured_panels(&state.config.sidebar);
+        }
+        b.render();
+        assert_eq!(b.state().sidebar.panels.len(), 1);
+        assert!(
+            !b.capture_frame()
+                .to_fixed_grid_lines()
+                .iter()
+                .any(|row| row.contains("New panel")),
+            "drop zone is hidden at rest"
+        );
+
+        // Drag the first tab down onto the revealed "New panel" drop zone to create Panel 2.
+        b.send_mouse(mouse(2, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        let during_drag = b.capture_frame().to_fixed_grid_lines();
+        assert!(
+            during_drag.iter().any(|row| row.contains("New panel")),
+            "bottom drop zone appears while dragging:\n{}",
+            during_drag.join("\n")
+        );
+        // Hover and drop on the bottom 3-row drop zone (y = 22).
+        b.send_mouse(mouse(10, 22, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        assert_eq!(
+            b.state()
+                .sidebar
+                .tab_drag
+                .as_ref()
+                .and_then(|d| d.hovered_drop_dock),
+            Some(Left)
+        );
+        b.send_mouse(mouse(10, 22, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert!(b.state().sidebar.tab_drag.is_none());
+        assert_eq!(b.state().sidebar.panels.len(), 2);
+        assert_eq!(
+            b.state().sidebar.panels[1].tabs,
+            [SidebarTabId::new("left1")]
+        );
+
+        // Dragging the sole tab of the bottom panel hides the no-op bottom drop zone.
+        let panel2_row = b
+            .capture_frame()
+            .to_fixed_grid_lines()
+            .iter()
+            .position(|row| row.contains("Left1"))
+            .expect("second panel header row") as u16;
+        b.send_mouse(mouse(2, panel2_row, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(2, panel2_row + 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert!(
+            !b.capture_frame()
+                .to_fixed_grid_lines()
+                .iter()
+                .any(|row| row.contains("New panel")),
+            "dragging the sole tab of the bottom panel does not show a no-op drop zone"
+        );
+        b.send_mouse(mouse(2, panel2_row + 2, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        b.render();
+
+        // Create Panel 3 by dragging a tab from Panel 1 onto the bottom drop zone.
+        // Revealing the overlay drop zone must not shift Panel 2's tab bar row.
+        b.send_mouse(mouse(2, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        let grid_with_overlay = b.capture_frame().to_fixed_grid_lines();
+        assert!(
+            grid_with_overlay
+                .iter()
+                .any(|row| row.contains("New panel")),
+            "bottom overlay appears while dragging on a 2-panel dock"
+        );
+        assert_eq!(
+            grid_with_overlay
+                .iter()
+                .position(|row| row.contains("Left1"))
+                .expect("panel 2 tab bar row") as u16,
+            panel2_row,
+            "overlay drop zone must not shift the second panel's tab bar:\n{}",
+            grid_with_overlay.join("\n")
+        );
+        b.send_mouse(mouse(10, 22, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(10, 22, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert_eq!(b.state().sidebar.panels.len(), 3);
+
+        // At the 3-panel cap, dragging from Panel 1 no longer reveals a bottom drop zone.
+        b.send_mouse(mouse(2, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert!(
+            !b.capture_frame()
+                .to_fixed_grid_lines()
+                .iter()
+                .any(|row| row.contains("New panel")),
+            "3-panel cap suppresses the bottom drop zone"
+        );
+        b.send_mouse(mouse(2, 2, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+    });
+}
+
+#[test]
+fn empty_dock_stays_visible_and_accepts_full_height_tab_drops() {
+    on_stack(|| {
+        use tui_lipan::core::event::{MouseButton, MouseKind};
+        let _config = rozi::test_support::lock_config_file();
+        let mut b = backend(120, 24, [1, 0], [true, true]);
+        {
+            let state = b.state_mut();
+            state.config.sidebar.tabs.push(SidebarTab::Launcher {
+                name: SidebarTabId::new("left2"),
+                label: "Left2".into(),
+                entries: Vec::new(),
+                env: Vec::new(),
+            });
+            state.config.sidebar.layout.place("left2", Left, 0);
+            state.sidebar.apply_configured_panels(&state.config.sidebar);
+        }
+        b.render();
+        let resting = b.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(
+            resting.contains("Drag tabs here"),
+            "empty right dock displays resting placeholder:\n{resting}"
+        );
+
+        // Start dragging Left1 from the left dock; the empty right dock switches to Drop tab here.
+        b.send_mouse(mouse(2, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(2, 2, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        let dragging = b.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(
+            dragging.contains("Drop tab here"),
+            "empty right dock switches to full-height drop target while dragging:\n{dragging}"
+        );
+
+        // Drag into the right dock (x=105, y=12) and drop.
+        b.send_mouse(mouse(105, 12, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        assert_eq!(
+            b.state()
+                .sidebar
+                .tab_drag
+                .as_ref()
+                .and_then(|d| d.hovered_drop_dock),
+            Some(Right)
+        );
+        b.send_mouse(mouse(105, 12, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert_eq!(
+            b.state().config.sidebar.layout.location("left1"),
+            Some((Right, 0))
+        );
+        assert_eq!(b.state().sidebar.panels.len(), 2);
+        assert_eq!(b.state().sidebar.panels[1].dock, Right);
+        assert_eq!(
+            b.state().sidebar.panels[1].tabs,
+            [SidebarTabId::new("left1")]
+        );
+    });
+}
+
+#[test]
+fn alt_down_creates_panels_below_up_to_three_and_emptying_collapses_them() {
+    on_stack(|| {
+        use tui_lipan::core::event::{KeyCode, KeyEvent, KeyMods};
+        let _config = rozi::test_support::lock_config_file();
+        let mut b = backend(100, 24, [1, 0], [true, false]);
+        {
+            let state = b.state_mut();
+            for name in ["left2", "left3", "left4"] {
+                state.config.sidebar.tabs.push(SidebarTab::Launcher {
+                    name: SidebarTabId::new(name),
+                    label: name.to_uppercase(),
+                    entries: Vec::new(),
+                    env: Vec::new(),
+                });
+                state.config.sidebar.layout.place(name, Left, 0);
+            }
+            state.sidebar.apply_configured_panels(&state.config.sidebar);
+        }
+        b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
+        b.render();
+        let alt = KeyMods {
+            alt: true,
+            ..KeyMods::NONE
+        };
+
+        // Alt+Up at the top panel does not create a panel above.
+        b.send_key(KeyEvent {
+            code: KeyCode::Up,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 1);
+
+        // Alt+Down splits Left1 into Panel 2.
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 2);
+        assert_eq!(
+            b.state().sidebar.panels[1].tabs,
+            [SidebarTabId::new("left1")]
+        );
+
+        // Alt+Down on a sole-tab bottom panel is a no-op.
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 2);
+
+        // Move Left1 back up -> Panel 2 becomes empty and collapses automatically.
+        b.send_key(KeyEvent {
+            code: KeyCode::Up,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 1);
+
+        // Split down twice to reach the 3-panel cap; a fourth panel is rejected.
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        b.send_key(KeyEvent {
+            code: KeyCode::Up,
+            mods: KeyMods::CTRL,
+        })
+        .unwrap();
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        // Now Panel 2 has two tabs; split the active tab down into Panel 3.
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 3);
+
+        // Move one more tab from Panel 1 down into Panel 3 so Panel 3 has 2 tabs,
+        // then verify Alt+Down stops at the 3-panel cap.
+        b.send_key(KeyEvent {
+            code: KeyCode::Up,
+            mods: KeyMods::CTRL,
+        })
+        .unwrap();
+        b.send_key(KeyEvent {
+            code: KeyCode::Up,
+            mods: KeyMods::CTRL,
+        })
+        .unwrap();
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 3);
+        assert_eq!(b.state().sidebar.panels[2].tabs.len(), 2);
+        b.send_key(KeyEvent {
+            code: KeyCode::Down,
+            mods: alt,
+        })
+        .unwrap();
+        assert_eq!(b.state().sidebar.panels.len(), 3);
     });
 }

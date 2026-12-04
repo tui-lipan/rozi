@@ -286,6 +286,16 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SidebarTabSelected { panel, index } => sidebar::tab_selected(ctx, panel, index),
         Msg::SidebarTabReordered { panel, event } => sidebar::tab_reordered(ctx, panel, event),
         Msg::SidebarTabTransferred(event) => sidebar::tab_transferred(ctx, event),
+        Msg::SidebarTabDragStarted(event) => sidebar::tab_drag_started(ctx, event),
+        Msg::SidebarTabDragEnded(event) => sidebar::tab_drag_ended(ctx, event),
+        Msg::SidebarDropZoneHover { side, hovered } => {
+            sidebar::tab_drop_zone_hover(ctx, side, hovered)
+        }
+        Msg::SidebarDropZoneDropped {
+            side,
+            bar_id,
+            index,
+        } => sidebar::tab_drop_zone_dropped(ctx, side, bar_id.as_deref(), index),
         Msg::SidebarUiEvent { epoch, event } => {
             if epoch != ctx.state.sidebar.layout_epoch {
                 Update::none()

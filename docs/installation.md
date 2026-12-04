@@ -155,7 +155,8 @@ The macOS and Windows installers include the matching `rozi` command.
 On macOS 13 or later, choose the Apple Silicon (`aarch64`) or Intel (`x86_64`) DMG. Open it,
 drag `rozi.app` to Applications, then launch it from Finder. For an `-unsigned` download,
 verify provenance first. If Gatekeeper blocks launch, open System Settings, go to Privacy &
-Security, and choose **Open Anyway** for rozi.
+Security, and choose **Open Anyway** for rozi. Drop a folder or file onto the rozi app icon
+to start a session there. A file opens its parent directory.
 
 To update, quit rozi and replace the app with the copy from the new DMG. To uninstall, quit
 rozi and move `rozi.app` to the Trash.

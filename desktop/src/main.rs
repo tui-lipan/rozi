@@ -1,3 +1,8 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::process::Command;
+
 use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar};
 use tui_lipan_desktop::{
     CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, WindowIcon,
@@ -35,7 +40,8 @@ fn main() -> std::process::ExitCode {
             };
             let mut options = DesktopOptions::default()
                 .with_title("rozi")
-                .with_app_id("dev.tui_lipan.rozi")
+                .with_app_id(rozi::app::DESKTOP_APP_ID)
+                .with_open_documents(open_documents)
                 .with_activation_token(token)
                 .with_macos_option_as_alt(option_as_alt)
                 .with_macos_titlebar(titlebar)
@@ -51,8 +57,28 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("rozi-desktop: {error}");
+            rozi::app::report_startup_error(error.as_ref());
             std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn open_documents(paths: Vec<PathBuf>) {
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(error) => {
+            eprintln!("rozi-desktop: could not locate the executable: {error}");
+            return;
+        }
+    };
+    for path in paths {
+        match Command::new(&executable).arg("--open").arg(&path).spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Err(error) => eprintln!("rozi-desktop: could not open {}: {error}", path.display()),
         }
     }
 }

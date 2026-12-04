@@ -873,11 +873,16 @@ pub(crate) fn request_pane_spawn(state: &mut State, request: PaneSpawnRequest) {
     // shell-integration env carry local paths the remote — possibly a different OS — cannot run.
     // Send empty argv so the server resolves its own default shell (`pty_config` falls back when
     // the argv is empty), and drop the local shell-integration env.
-    let (shell, command_shell, extra_env) = if !scratch && state.current().remote_host.is_some() {
+    let (shell, command_shell, mut extra_env) = if !scratch && state.current().remote_host.is_some()
+    {
         (Vec::new(), Vec::new(), Vec::new())
     } else {
         resolved_launch_argv(&state.config)
     };
+    crate::platform::shell_integration::suppress_path_restoration_for_override(
+        &mut extra_env,
+        &spawn_env,
+    );
     // Shell-integration env (`ZDOTDIR`, `XDG_DATA_DIRS`, …) comes first so any caller-supplied
     // override for the same key (rare, but a pane/profile could set one deliberately) wins.
     let env = extra_env.into_iter().chain(env).collect::<Vec<_>>();

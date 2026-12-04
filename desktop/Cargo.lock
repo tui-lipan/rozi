@@ -3046,8 +3046,11 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "583300ad934cba24ff5292aee751ecc070f7ca6b39a574cc21b7b5e588e06a0b"
 dependencies = [
+ "dispatch2",
  "libc",
+ "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-security",
 ]
 
 [[package]]
@@ -3078,6 +3081,7 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-core-services",
 ]
 
 [[package]]
@@ -3152,6 +3156,17 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
+]
+
+[[package]]
+name = "objc2-security"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -5345,9 +5360,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e38fe476607674eaf779db72165510064088e3f9f5f926ef5869517d975ba3a3"
+checksum = "1a3915ba1c16255f40736c59afd8422b1a14381e2a13f17611931fdf07d85c88"
 dependencies = [
  "thiserror 2.0.21",
  "tui-lipan",
@@ -5358,9 +5373,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce33257a6f0445401b36839838e36e194088497a43cbd66baf3a2db8e6301198"
+checksum = "c908e2afc599b6002a4e31e5fe7100793c4bfb7d5806e4337993b83142285e16"
 dependencies = [
  "png",
  "pollster",
@@ -5371,9 +5386,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f16ca1e2910f899de7c80738fd694c7c60c2d447d2b79972737617c0a0b0e9f9"
+checksum = "e063d4ccb20414b769b3550774b68811f15facd8e58eec138123d16d268a452c"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -5388,9 +5403,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64c0d42bfbb6ad1a0151c86016855ae6238be6225e9749404451a655bca93a2a"
+checksum = "e2190c4eff9655733acccebb3652aaf24973734aab58f2f20ae87c163513a2d5"
 dependencies = [
  "accesskit",
  "accesskit_winit",

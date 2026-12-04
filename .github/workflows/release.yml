@@ -7,6 +7,13 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - "packaging/desktop/**"
+      - "tools/release/package-desktop*"
+      - "tools/release/check-desktop-*"
+      - "desktop/**"
+      - "src/platform/desktop_identity.rs"
+      - "src/app/desktop.rs"
+      - "assets/logo.png"
       - "install.sh"
       - "install.ps1"
       - "release-keys.json"
@@ -189,6 +196,9 @@ jobs:
             --metadata release-notes-range.json \
             --output release-notes.md
 
+      - name: Stage Windows signing attribution
+        run: cp packaging/desktop/windows/release-note.md windows-signing-note.md
+
       - name: Upload immutable release-note input and result
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -197,6 +207,7 @@ jobs:
             release-notes.md
             release-notes-input.md
             release-notes-range.json
+            windows-signing-note.md
             earlier-release-notes/
           if-no-files-found: error
           overwrite: false
@@ -279,7 +290,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             version="${GITHUB_REF_NAME#v}"
           else
             version="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c \
@@ -736,9 +747,253 @@ jobs:
           overwrite: false
           retention-days: 14
 
+  desktop_installers:
+    name: package desktop installer ${{ matrix.target }}
+    needs: [package, release_notes]
+    # A preview can use its target's archive even if an unrelated matrix job failed.
+    # Tag builds still require the complete CLI matrix for publication.
+    if: >-
+      ${{ !cancelled() && (needs.package.result == 'success' ||
+      (github.event_name != 'push' && needs.package.result != 'skipped')) &&
+      (needs.release_notes.result == 'success' || needs.release_notes.result == 'skipped') }}
+    runs-on: ${{ matrix.os }}
+    environment: ${{ github.event_name == 'push' && 'release' || 'desktop-preview' }}
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            installer: dmg
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            installer: dmg
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            installer: msi
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: -C llvm-args=-align-loops=64
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C llvm-args=-align-loops=64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@f50ab1ce44b2f120b2531407517fcbfb1d610fa5 # 1.96
+        with:
+          toolchain: "1.96"
+          targets: ${{ matrix.target }}
+
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          use-cache: false
+
+      - name: Download the matching CLI archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: cli-archive
+
+      - name: Download release notes
+        if: needs.release_notes.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: release-notes
+
+      - name: Build the native window and stage its matching CLI
+        id: build
+        shell: bash
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          NOTES_RESULT: ${{ needs.release_notes.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$NOTES_RESULT" == success ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if grep -q '^## ' release-notes/release-notes.md; then
+              export ROZI_RELEASE_NOTES=release-notes/release-notes.md
+            fi
+            if [[ -d release-notes/earlier-release-notes ]]; then
+              export ROZI_EARLIER_RELEASE_NOTES=release-notes/earlier-release-notes
+            fi
+          else
+            version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+            export ROZI_RELEASE_NOTES=tests/fixtures/release-notes.md
+            export ROZI_EARLIER_RELEASE_NOTES=tests/fixtures/earlier-release-notes
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$ARCHIVE" == tar.gz ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+          fi
+          cargo build --manifest-path desktop/Cargo.toml --locked --release \
+            --target "$TARGET" --features ghostty-engine
+          stem="rozi-$version-$TARGET"
+          mkdir cli payload
+          if [[ "$ARCHIVE" == zip ]]; then
+            7z x "cli-archive/$stem.zip" -ocli >/dev/null
+            cp "desktop/target/$TARGET/release/rozi-desktop.exe" "cli/$stem/rozi.exe" payload/
+            cp "cli/$stem/conpty.dll" "cli/$stem/OpenConsole.exe" payload/
+            suffix=.exe
+          else
+            tar -xzf "cli-archive/$stem.tar.gz" -C cli
+            cp "desktop/target/$TARGET/release/rozi-desktop" "cli/$stem/rozi" payload/
+            suffix=
+          fi
+          "payload/rozi-desktop$suffix" --version | grep -Fx "rozi $version"
+          "payload/rozi$suffix" --version | grep -Fx "rozi $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build, sign and verify macOS disk image
+        if: matrix.installer == 'dmg'
+        shell: bash
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          APPLE_DEVELOPER_ID_P12: ${{ github.event_name == 'push' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_DEVELOPER_ID_P12_PASSWORD || '' }}
+          APPLE_NOTARY_KEY_ID: ${{ github.event_name == 'push' && secrets.APPLE_NOTARY_KEY_ID || '' }}
+          APPLE_NOTARY_ISSUER_ID: ${{ github.event_name == 'push' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
+          APPLE_NOTARY_KEY: ${{ github.event_name == 'push' && secrets.APPLE_NOTARY_KEY || '' }}
+        run: tools/release/package-desktop-macos.sh "$VERSION" "$TARGET" payload/rozi-desktop payload/rozi native-dist
+
+      - name: Select Windows signing mode
+        if: matrix.installer == 'msi'
+        id: windows-mode
+        shell: bash
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          SIGNPATH_API_TOKEN: ${{ github.event_name == 'push' && secrets.SIGNPATH_API_TOKEN || '' }}
+          SIGNPATH_ORGANIZATION_ID: ${{ github.event_name == 'push' && secrets.SIGNPATH_ORGANIZATION_ID || '' }}
+          SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT }}
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_POLICY }}
+          SIGNPATH_PAYLOAD_CONFIGURATION: ${{ vars.SIGNPATH_PAYLOAD_CONFIGURATION }}
+          SIGNPATH_INSTALLER_CONFIGURATION: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION }}
+        run: |
+          set -euo pipefail
+          stem="rozi-desktop-$VERSION-$TARGET"
+          if [[ -n "$SIGNPATH_API_TOKEN$SIGNPATH_ORGANIZATION_ID" ]]; then
+            : "${SIGNPATH_API_TOKEN:?missing SignPath API token}"
+            : "${SIGNPATH_ORGANIZATION_ID:?missing SignPath organization ID}"
+            : "${SIGNPATH_PROJECT:?missing SignPath project slug}"
+            : "${SIGNPATH_POLICY:?missing SignPath policy slug}"
+            : "${SIGNPATH_PAYLOAD_CONFIGURATION:?missing SignPath payload configuration slug}"
+            : "${SIGNPATH_INSTALLER_CONFIGURATION:?missing SignPath installer configuration slug}"
+            echo 'sign=true' >> "$GITHUB_OUTPUT"
+          else
+            stem+="-unsigned"
+          fi
+          echo "filename=$stem.msi" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the Rozi executables for SignPath
+        if: steps.windows-mode.outputs.sign == 'true'
+        id: signpath-payload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-desktop-payload-input
+          path: |
+            payload/rozi.exe
+            payload/rozi-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign both Rozi executables
+        if: steps.windows-mode.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_PAYLOAD_CONFIGURATION }}
+          github-artifact-id: ${{ steps.signpath-payload.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-payload
+
+      - name: Verify Authenticode and stage the signed executables
+        if: steps.windows-mode.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          foreach ($name in 'rozi.exe', 'rozi-desktop.exe') {
+            $file = "signed-payload/$name"
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+              throw "Authenticode verification failed for $file"
+            }
+            Copy-Item $file "payload/$name" -Force
+          }
+
+      - name: Build the per-user Windows installer
+        if: matrix.installer == 'msi'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          INSTALLER: ${{ steps.windows-mode.outputs.filename }}
+          SIGN: ${{ steps.windows-mode.outputs.sign }}
+        run: |
+          $destination = if ($env:SIGN -eq 'true') { 'unsigned-installer' } else { 'native-dist' }
+          tools/release/package-desktop-windows.ps1 -Version $env:VERSION -Payload payload -Output "$destination/$env:INSTALLER"
+
+      - name: Upload the Windows installer for SignPath
+        if: steps.windows-mode.outputs.sign == 'true'
+        id: signpath-installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-desktop-installer-input
+          path: unsigned-installer/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the Windows installer
+        if: steps.windows-mode.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION }}
+          github-artifact-id: ${{ steps.signpath-installer.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: native-dist
+
+      - name: Verify the signed Windows installer
+        if: steps.windows-mode.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.windows-mode.outputs.filename }}
+        run: |
+          $signature = Get-AuthenticodeSignature -LiteralPath "native-dist/$env:INSTALLER"
+          if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+            throw 'Authenticode verification failed for the MSI'
+          }
+
+      - name: Smoke-test an install, upgrade, and uninstall
+        if: matrix.installer == 'msi'
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.windows-mode.outputs.filename }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: tools/release/check-desktop-windows.ps1 -Installer "native-dist/$env:INSTALLER" -Payload payload -Version $env:VERSION
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-installer-${{ matrix.target }}
+          path: native-dist/*.${{ matrix.installer }}
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
   sign_release:
     name: sign verified release
-    needs: [release_source, release_scripts, package, release_notes, desktop_package]
+    needs: [release_source, release_scripts, package, release_notes, desktop_package, desktop_installers]
     if: >-
       !cancelled()
       && github.event_name == 'push'
@@ -746,6 +1001,7 @@ jobs:
       && needs.release_source.result == 'success'
       && needs.release_scripts.result == 'success'
       && needs.package.result == 'success'
+      && needs.desktop_installers.result == 'success'
       && needs.release_notes.result == 'success'
       && (needs.desktop_package.result == 'success' || needs.desktop_package.result == 'skipped')
     runs-on: ubuntu-latest
@@ -771,6 +1027,39 @@ jobs:
           pattern: desktop-archive-*
           path: desktop-dist
           merge-multiple: true
+
+      - name: Download final native installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-installer-*
+          path: native-dist
+          merge-multiple: true
+
+      - name: Hash the native installers after platform signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cd native-dist
+          installers=()
+          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
+            extension=dmg
+            if [[ "$target" == *windows* ]]; then extension=msi; fi
+            stem="rozi-desktop-$version-$target"
+            signed="$stem.$extension"
+            unsigned="$stem-unsigned.$extension"
+            if [[ -f "$signed" && ! -e "$unsigned" ]]; then
+              installers+=("$signed")
+            elif [[ -f "$unsigned" && ! -e "$signed" ]]; then
+              installers+=("$unsigned")
+            else
+              echo "Expected exactly one installer for $target" >&2
+              exit 1
+            fi
+          done
+          sha256sum -- "${installers[@]}" > ../dist/rozi-desktop-installers.sha256
+          sha256sum --check ../dist/rozi-desktop-installers.sha256
+          mv -- "${installers[@]}" ../dist/
 
       - name: Download prebuilt Linux release tool
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -957,6 +1246,8 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.sha256
+            dist/*.dmg
+            dist/*.msi
           if-no-files-found: error
           overwrite: false
           retention-days: 14
@@ -1001,11 +1292,28 @@ jobs:
       # Subjects are the final archives, after signing and verification, so an attestation exists
       # only for bytes that already satisfied the manifest.
       - name: Attest release archive provenance
+        id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.dmg
+            dist/*.msi
+            dist/rozi-desktop-installers.sha256
+
+      - name: Stage the signed provenance and download notice
+        shell: bash
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$PROVENANCE" dist/rozi-release.intoto.jsonl
+          cp release-notes/release-notes.md publication-notes.md
+          if [[ -f "dist/rozi-desktop-${GITHUB_REF_NAME#v}-x86_64-pc-windows-msvc.msi" ]]; then
+            printf '\n\n' >> publication-notes.md
+            cat release-notes/windows-signing-note.md >> publication-notes.md
+          fi
 
       - name: Publish verified assets
         env:
@@ -1031,10 +1339,13 @@ jobs:
               dist/*.tar.gz \
               dist/*.zip \
               dist/*.sha256 \
+              dist/*.dmg \
+              dist/*.msi \
+              dist/rozi-release.intoto.jsonl \
               --clobber
             gh release edit "v$version" \
               --repo "$GITHUB_REPOSITORY" \
-              --notes-file release-notes/release-notes.md \
+              --notes-file publication-notes.md \
               --draft=false \
               --prerelease=false \
               --latest
@@ -1048,8 +1359,11 @@ jobs:
               dist/*.tar.gz \
               dist/*.zip \
               dist/*.sha256 \
+              dist/*.dmg \
+              dist/*.msi \
+              dist/rozi-release.intoto.jsonl \
               --verify-tag \
-              --notes-file release-notes/release-notes.md
+              --notes-file publication-notes.md
           fi
 
   # Deliberately last, and deliberately after `publish`. A crates.io version can only be yanked,

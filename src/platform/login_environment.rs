@@ -147,43 +147,61 @@ pub(crate) fn clear_desktop_activation() {
 pub(crate) fn prepare_desktop_environment(companion: &std::path::Path) -> std::io::Result<()> {
     use std::io::IsTerminal;
 
-    if std::io::stdin().is_terminal() {
-        return Ok(());
-    }
-    if std::env::current_dir().map_or(true, |cwd| cwd.parent().is_none())
-        && let Some(home) = super::paths::home_directory()
-    {
-        std::env::set_current_dir(home)?;
-    }
-    if !cfg!(unix) || std::env::var_os(RESOLVED_ENV).is_some() {
-        return Ok(());
-    }
-    let Some(shell) = std::env::var_os("SHELL").filter(|shell| {
-        let name = super::command::shell_name(&shell.to_string_lossy());
-        CAPTURABLE_SHELLS.contains(&name.as_str())
-    }) else {
-        return Ok(());
-    };
-    let base: Vec<_> = std::env::vars_os().collect();
-    let captured = capture(&shell, companion, &base, CAPTURE_TIMEOUT)?;
-    for (key, value) in captured {
-        let name = key.to_string_lossy();
-        if name.starts_with("ROZI_") && name != RESOLVED_ENV
-            || name.starts_with("XDG_")
-            || matches!(
-                name.as_ref(),
-                "DISPLAY"
-                    | "WAYLAND_DISPLAY"
-                    | "SWAYSOCK"
-                    | "DBUS_SESSION_BUS_ADDRESS"
-                    | "DESKTOP_STARTUP_ID"
-            )
-        {
-            continue;
+    let import_login_environment = || -> std::io::Result<()> {
+        if std::io::stdin().is_terminal() {
+            return Ok(());
         }
-        // The desktop entry calls this before starting the renderer or any Rozi workers.
-        unsafe { std::env::set_var(key, value) };
-    }
+        if std::env::current_dir().map_or(true, |cwd| cwd.parent().is_none())
+            && let Some(home) = super::paths::home_directory()
+        {
+            std::env::set_current_dir(home)?;
+        }
+        if !cfg!(unix) || std::env::var_os(RESOLVED_ENV).is_some() {
+            return Ok(());
+        }
+        let Some(shell) = std::env::var_os("SHELL").filter(|shell| {
+            let name = super::command::shell_name(&shell.to_string_lossy());
+            CAPTURABLE_SHELLS.contains(&name.as_str())
+        }) else {
+            return Ok(());
+        };
+        let base: Vec<_> = std::env::vars_os().collect();
+        let captured = capture(&shell, companion, &base, CAPTURE_TIMEOUT)?;
+        for (key, value) in captured {
+            let name = key.to_string_lossy();
+            if name.starts_with("ROZI_") && name != RESOLVED_ENV
+                || name.starts_with("XDG_")
+                || matches!(
+                    name.as_ref(),
+                    "DISPLAY"
+                        | "WAYLAND_DISPLAY"
+                        | "SWAYSOCK"
+                        | "DBUS_SESSION_BUS_ADDRESS"
+                        | "DESKTOP_STARTUP_ID"
+                )
+            {
+                continue;
+            }
+            // The desktop entry calls this before starting the renderer or any Rozi workers.
+            unsafe { std::env::set_var(key, value) };
+        }
+        Ok(())
+    };
+
+    let login_environment = import_login_environment();
+    prepend_desktop_companion(companion)?;
+    login_environment
+}
+
+fn prepend_desktop_companion(companion: &std::path::Path) -> std::io::Result<()> {
+    let path = match companion.parent() {
+        Some(directory) => {
+            super::paths::prepend_path_directory(directory, std::env::var_os("PATH").as_deref())?
+        }
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    // The desktop entry calls this before starting the renderer or any Rozi workers.
+    unsafe { std::env::set_var("PATH", path) };
     Ok(())
 }
 

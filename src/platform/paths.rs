@@ -873,6 +873,20 @@ pub(crate) fn use_desktop_companion(path: PathBuf) {
     let _ = DESKTOP_COMPANION.set(path);
 }
 
+pub(crate) fn desktop_companion() -> Option<&'static std::path::Path> {
+    DESKTOP_COMPANION.get().map(PathBuf::as_path)
+}
+
+pub(crate) fn prepend_path_directory(
+    directory: &std::path::Path,
+    current: Option<&std::ffi::OsStr>,
+) -> io::Result<std::ffi::OsString> {
+    let entries = std::iter::once(directory.to_path_buf()).chain(
+        std::env::split_paths(current.unwrap_or_default()).filter(|entry| entry != directory),
+    );
+    std::env::join_paths(entries).map_err(io::Error::other)
+}
+
 /// Executable for terminal CLI operations and detached servers.
 pub(crate) fn rozi_executable() -> io::Result<PathBuf> {
     match DESKTOP_COMPANION.get() {

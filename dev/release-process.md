@@ -18,6 +18,9 @@ A release maintainer needs:
   - `ROZI_RELEASE_PRIVATE_KEY` — the active signing key's private half;
   - `OPENAI_API_KEY` — an OpenAI API key for release notes;
 
+For Developer ID, notarization, and SignPath setup, see
+[Desktop release packages](../packaging/desktop/README.md).
+
 The `rozi` crate uses [crates.io Trusted Publishing](https://crates.io/docs/trusted-publishing).
 Register its GitHub publisher with owner `tui-lipan`, repository `rozi`, workflow
 `release.yml`, and environment `release`.
@@ -166,7 +169,8 @@ stable release before the signing workflow completes.
    nothing when it was given none.
 7. **Archive smoke test.** Each final archive is extracted and smoke-tested. On Windows this also
    covers launcher version selection, argument and environment forwarding, working-directory
-   forwarding, and exit-code propagation.
+   forwarding, and exit-code propagation. The desktop jobs separately mount the macOS DMGs and
+   exercise per-user installation, upgrade, and removal of the Windows MSI.
 8. **Pre-signing checks.** The signing job starts only after the source check, release-script
    checks, packaging, and note generation succeed. Before reading the private key, it confirms the
    tag version matches `Cargo.toml`, checks every expected archive is present, and runs
@@ -174,8 +178,9 @@ stable release before the signing workflow completes.
 9. **Signing.** The workflow generates the manifest and checksums from the final archive bytes,
    signs the exact manifest bytes, and verifies every archive against `release-keys.json`.
 10. **GitHub publication.** The publication job receives the verified bundle and the frozen
-    release-note artifact, and has no signing secret. It attests each archive's provenance,
-    publishes the generated Markdown unchanged as the release body, and uploads the assets.
+    release-note artifact, and has no signing secret. It attests the archives, native installers,
+    and native checksum index, then uploads the assets and provenance bundle. It adds the
+    SignPath attribution to the release body when the Windows desktop MSI is signed.
 11. **crates.io.** After the signed GitHub release exists, a final protected job rechecks the tag
     and runs `cargo publish --locked` with a short-lived token from crates.io Trusted Publishing.
 
@@ -245,11 +250,11 @@ durable public changelog and asset copy.
 
 ## Publication
 
-After signing succeeds, the publication job downloads the existing `release-notes` artifact and
-passes its `release-notes.md` to `gh release create --notes-file` with `--verify-tag`. If a
-website-created prerelease already exists, the job replaces its body from the same file and promotes
-it. The job never runs the agent or regenerates notes. It uploads the manifest, signature envelope,
-compatibility document, archives, and checksums.
+After signing succeeds, the publication job downloads the frozen release notes and adds the
+Windows signing attribution if applicable. It passes the resulting file to `gh release create`
+with `--verify-tag` or updates an existing website-created prerelease and promotes it. The job
+uploads the manifests, signature envelopes, compatibility document, archives, native installers,
+checksums, and provenance bundle.
 
 The crate is published to crates.io only after the signed GitHub release succeeds, because crates.io
 versions cannot be replaced or deleted. If crates.io publication fails, the GitHub release is still

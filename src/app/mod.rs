@@ -17,7 +17,7 @@ pub(crate) mod exit_report;
 mod relaunch;
 mod startup;
 
-pub use desktop::{DesktopWindowOptions, run_desktop};
+pub use desktop::{DESKTOP_APP_ID, DesktopWindowOptions, run_desktop};
 pub use entry::run;
 pub(crate) use entry::{clipboard_config, clipboard_copy_feedback_duration, sync_cursor_trail};
 use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};

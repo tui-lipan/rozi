@@ -497,6 +497,16 @@ impl Attachment {
             .map_or(1, |shared| shared.clients.len().max(1) as u32)
     }
 
+    pub(crate) fn cancel_pending_pastes(&mut self) {
+        for pane in self
+            .workspaces
+            .iter_mut()
+            .flat_map(|workspace| &mut workspace.panes)
+        {
+            pane.terminal.pending_paste_queue.reset();
+        }
+    }
+
     pub fn pane_input_block_reason(&self) -> Option<&'static str> {
         let shared = self.shared.as_ref()?;
         if shared.read_only {

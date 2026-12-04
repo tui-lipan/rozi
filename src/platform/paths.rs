@@ -913,27 +913,41 @@ pub(crate) fn find_desktop_companion() -> io::Result<PathBuf> {
 ///
 /// `None` when the platform cannot answer, which is not an error: callers fall back to `PATH`.
 pub fn current_binary() -> Option<PathBuf> {
-    rozi_executable()
-        .ok()
-        .map(|path| runnable_binary(path, std::process::id()))
+    match DESKTOP_COMPANION.get() {
+        Some(path) => runnable_binary(path.clone(), std::process::id(), false),
+        None => std::env::current_exe()
+            .ok()
+            .and_then(|path| runnable_binary(path, std::process::id(), true)),
+    }
 }
 
 /// An update can unlink the binary a long-lived server runs from, and Linux then reports it as
 /// `rozi (deleted)`, which nothing can run. A process holding that path must keep reaching this
 /// build rather than the updated one, whose protocol may not match. `/proc/<pid>/exe` still runs it
 /// for as long as this process lives, and everything given the path dies with this process's session.
+///
+/// The `/proc/<pid>/exe` fallback applies only when this process *is* the CLI binary (`is_self`).
+/// When `rozi-desktop` points at a companion `rozi` binary that has disappeared, `/proc/<pid>/exe`
+/// would point at `rozi-desktop` instead of the CLI, so return `None` and let callers fall back to
+/// `PATH`.
 #[cfg(target_os = "linux")]
-fn runnable_binary(path: PathBuf, pid: u32) -> PathBuf {
+fn runnable_binary(path: PathBuf, pid: u32, is_self: bool) -> Option<PathBuf> {
     if path.exists() {
-        path
+        Some(path)
+    } else if is_self {
+        Some(PathBuf::from(format!("/proc/{pid}/exe")))
     } else {
-        PathBuf::from(format!("/proc/{pid}/exe"))
+        None
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn runnable_binary(path: PathBuf, _pid: u32) -> PathBuf {
-    path
+fn runnable_binary(path: PathBuf, _pid: u32, is_self: bool) -> Option<PathBuf> {
+    if is_self || path.exists() {
+        Some(path)
+    } else {
+        None
+    }
 }
 
 /// The state directory, made private to its owner, repairing the permissions if it is not.
@@ -1504,13 +1518,25 @@ mod tests {
     #[test]
     fn a_binary_an_update_unlinked_is_still_reached_through_its_process() {
         let exe = std::env::current_exe().unwrap();
-        assert_eq!(runnable_binary(exe.clone(), std::process::id()), exe);
+        assert_eq!(
+            runnable_binary(exe.clone(), std::process::id(), true),
+            Some(exe.clone())
+        );
+        assert_eq!(
+            runnable_binary(exe.clone(), std::process::id(), false),
+            Some(exe.clone())
+        );
 
         let unlinked = PathBuf::from(format!("{} (deleted)", exe.display()));
-        let runnable = runnable_binary(unlinked, std::process::id());
+        let runnable = runnable_binary(unlinked.clone(), std::process::id(), true).unwrap();
         assert_eq!(
             runnable.canonicalize().unwrap(),
             exe.canonicalize().unwrap()
+        );
+        assert_eq!(
+            runnable_binary(unlinked, std::process::id(), false),
+            None,
+            "desktop companion fallback must not resolve to /proc/<pid>/exe"
         );
     }
 

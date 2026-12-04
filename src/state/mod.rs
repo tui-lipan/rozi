@@ -451,6 +451,9 @@ pub struct State {
     /// which forwards it to the child and - with focus-follows-mouse on - hands that pane the focus
     /// the press was denied. Cleared by the next pane pointer report, which is that release.
     pub consumed_pointer_click: bool,
+    /// Pane identities that received each currently held physical key press, so releases reach the
+    /// same panes even after pane synchronization or workspace focus changes.
+    pub(crate) pressed_key_targets: crate::pane::pty_events::PressedKeyTargets,
     /// The last existence check for a path under a link-activating pointer.
     pub(crate) path_links: crate::ops::links::PathLinkCache,
     /// Pane-tree content for the client-local scratch overlay. It deliberately reuses `Workspace`
@@ -868,6 +871,7 @@ impl State {
             copy_feedback_epoch: 0,
             hint_mode: None,
             consumed_pointer_click: false,
+            pressed_key_targets: Default::default(),
             path_links: Default::default(),
             scratch: Workspace::new(0),
             scratch_runtime: None,
@@ -1144,6 +1148,7 @@ impl State {
     /// client and screens; it is only torn down on quit (or when explicitly closed).
     pub fn park_current(&mut self, current_epoch: AttachmentId, replacement: Attachment) {
         let mut parked = std::mem::replace(&mut self.attachment, replacement);
+        parked.cancel_pending_pastes();
         parked.epoch = current_epoch;
         parked.parked_seq = self.next_parked_seq();
         self.background.insert(current_epoch, parked);
@@ -1160,6 +1165,7 @@ impl State {
         let restored = self.background.remove(&id)?;
         let restored_epoch = restored.epoch;
         let mut parked = std::mem::replace(&mut self.attachment, restored);
+        parked.cancel_pending_pastes();
         parked.epoch = current_epoch;
         parked.parked_seq = self.next_parked_seq();
         self.background.insert(current_epoch, parked);

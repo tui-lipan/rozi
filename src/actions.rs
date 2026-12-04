@@ -32,25 +32,35 @@ fn paste_from_focused_pane(ctx: &mut Context<AppRoot>) -> Update {
     paste_into_pane(ctx, id)
 }
 
+/// How long subsequent pane input waits behind an unanswered asynchronous clipboard read.
+const CLIPBOARD_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Read the system clipboard and send it to pane `id`, as [`paste_from_focused_pane`] does.
 pub(crate) fn paste_into_pane(ctx: &mut Context<AppRoot>, id: crate::pane::id::PaneId) -> Update {
     use tui_lipan::host::{ClipboardFormat, ClipboardSelection};
 
     let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
-    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local) else {
+    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+        .filter(|pane| !pane.closing)
+    else {
         return Update::none();
     };
     let generation = pane.pty_generation;
+    let ticket = pane.terminal.pending_paste_queue.reserve_read();
     let epoch = ctx.state.runtime_epoch;
-    let received = ctx
-        .link()
-        .callback(move |content| crate::Msg::PaneClipboardRead {
+    let answered = std::rc::Rc::new(std::cell::Cell::new(false));
+    let answered_cb = answered.clone();
+    let received = ctx.link().callback(move |content| {
+        answered_cb.set(true);
+        crate::Msg::PaneClipboardRead {
             id,
             local,
             generation,
             epoch,
+            ticket,
             content,
-        });
+        }
+    });
     let host = ctx.host();
     let result = if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
         host.read_clipboard_content(received)
@@ -61,13 +71,27 @@ pub(crate) fn paste_into_pane(ctx: &mut Context<AppRoot>, id: crate::pane::id::P
             received,
         )
     };
-    match result {
-        Ok(()) => Update::none(),
-        Err(err) => {
-            crate::pane::pty_events::notify_error(ctx, "Paste failed", err.to_string());
-            Update::full()
-        }
+    if let Err(err) = result {
+        return paste_clipboard_answer(ctx, id, local, generation, epoch, ticket, Err(err));
     }
+    if answered.get() {
+        return Update::none();
+    }
+    Update::command_only(ctx.link().command(move |link| {
+        link.send_after(
+            CLIPBOARD_READ_TIMEOUT,
+            crate::Msg::PaneClipboardRead {
+                id,
+                local,
+                generation,
+                epoch,
+                ticket,
+                content: Err(tui_lipan::host::ServiceError::Failed(
+                    "Clipboard read timed out".into(),
+                )),
+            },
+        );
+    }))
 }
 
 pub(crate) fn paste_clipboard_answer(
@@ -76,11 +100,68 @@ pub(crate) fn paste_clipboard_answer(
     local: bool,
     generation: u64,
     epoch: u64,
+    ticket: u64,
+    content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
+) -> Update {
+    // Scratch panes survive attachment switches. Their PTYs have their own namespace.
+    if ctx.state.runtime_epoch != epoch && !(local && crate::scratchpad::contains(&ctx.state, id)) {
+        return Update::none();
+    }
+    let allowed = ctx.state.pane_input_block_reason().is_none();
+    let ready = {
+        let Some(pane) =
+            crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+                .filter(|pane| pane.pty_generation == generation && !pane.closing)
+        else {
+            return Update::none();
+        };
+        pane.terminal
+            .pending_paste_queue
+            .complete_read(ticket, content)
+    };
+    if !allowed {
+        return Update::none();
+    }
+    drain_ready_pane_inputs(ctx, id, local, generation, ready)
+}
+
+fn drain_ready_pane_inputs(
+    ctx: &mut Context<AppRoot>,
+    id: crate::pane::id::PaneId,
+    local: bool,
+    generation: u64,
+    ready: Vec<crate::pane::pty_events::ReadyPaneInput>,
+) -> Update {
+    let mut update = Update::none();
+    for item in ready {
+        let next = match item {
+            crate::pane::pty_events::ReadyPaneInput::Clipboard(content) => {
+                deliver_clipboard_paste(ctx, id, local, generation, content)
+            }
+            crate::pane::pty_events::ReadyPaneInput::Bytes(bytes) => {
+                if let Some(client) = ctx.state.pty_client_in_namespace(id, local)
+                    && crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
+                        .is_some_and(|pane| pane.pty_generation == generation && !pane.closing)
+                {
+                    client.send_input(id, generation, local, bytes);
+                }
+                Update::none()
+            }
+        };
+        update = update.merge(next);
+    }
+    update
+}
+
+fn deliver_clipboard_paste(
+    ctx: &mut Context<AppRoot>,
+    id: crate::pane::id::PaneId,
+    local: bool,
+    generation: u64,
     content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
 ) -> Update {
     let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
         .filter(|pane| pane.pty_generation == generation && !pane.closing)
-        .filter(|_| ctx.state.runtime_epoch == epoch)
     else {
         return Update::none();
     };
@@ -93,7 +174,7 @@ pub(crate) fn paste_clipboard_answer(
         }
     };
     if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
-        return crate::ops::attachments::paste_in_namespace(
+        return crate::ops::attachments::paste_in_namespace_now(
             ctx,
             id,
             local,
@@ -110,11 +191,12 @@ pub(crate) fn paste_clipboard_answer(
         return Update::none();
     }
     let modes = pane.terminal.screen_handle().key_modes();
-    if let Err(err) = crate::pane::pty_events::send_pane_bytes(ctx, id, encode_paste(&text, modes))
+    if let Err(err) =
+        crate::pane::pty_events::send_pane_bytes_now(ctx, id, local, encode_paste(&text, modes))
     {
         crate::pane::pty_events::notify_error(ctx, "Paste failed", err);
     }
-    crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
+    crate::ops::focus::acknowledge_pane_input_in_namespace(&mut ctx.state, id, local);
     Update::full()
 }
 

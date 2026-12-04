@@ -619,8 +619,11 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             local,
             generation,
             epoch,
+            ticket,
             content,
-        } => crate::actions::paste_clipboard_answer(ctx, id, local, generation, epoch, content),
+        } => crate::actions::paste_clipboard_answer(
+            ctx, id, local, generation, epoch, ticket, content,
+        ),
         Msg::PaneUrlOpened(result) => crate::ops::links::url_opened(ctx, result),
         Msg::AttachmentUploadFinished(result) => {
             if let Err(error) = result {

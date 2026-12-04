@@ -74,6 +74,10 @@ pub struct AppRoot {
     /// wants it: a test binary sits where the installed one would, and running it with
     /// `api describe` would run tests.
     finds_binaries: bool,
+    #[cfg(test)]
+    test_session_client: Option<crate::session::client::SessionClient>,
+    #[cfg(test)]
+    test_init_bell: bool,
 }
 
 impl Default for AppRoot {
@@ -104,6 +108,10 @@ impl Default for AppRoot {
             devtools_metrics_ticking: Cell::new(false),
             handover: state::HandoverSlot::default(),
             finds_binaries: false,
+            #[cfg(test)]
+            test_session_client: None,
+            #[cfg(test)]
+            test_init_bell: false,
         }
     }
 }
@@ -149,6 +157,10 @@ impl AppRoot {
             devtools_metrics_ticking: Cell::new(false),
             handover: state::HandoverSlot::default(),
             finds_binaries: true,
+            #[cfg(test)]
+            test_session_client: None,
+            #[cfg(test)]
+            test_init_bell: false,
         }
     }
 
@@ -342,6 +354,16 @@ impl Component for AppRoot {
         if self.startup_tasks && self.config.remote.reconnect_on_launch {
             state.remote.reconnect_hosts = crate::session::read_reconnect_hosts();
         }
+        #[cfg(test)]
+        if let Some(client) = self.test_session_client.clone() {
+            state.current_mut().session_client = Some(client);
+            for workspace in &mut state.current_mut().workspaces {
+                for pane in &mut workspace.panes {
+                    pane.opening = false;
+                    pane.terminal_active = true;
+                }
+            }
+        }
         state
     }
 
@@ -382,6 +404,10 @@ impl Component for AppRoot {
         ops::theme::sync_app_theme(ctx);
         // Register for drops before the first drag can arrive, rather than on the first update.
         ops::drag_and_drop::sync(ctx);
+        #[cfg(test)]
+        if self.test_init_bell {
+            crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Bell);
+        }
         let tasks = StartupTasks {
             enabled: self.startup_tasks,
             update_check_interval: self
@@ -2829,6 +2855,157 @@ mod tests {
             assert!(
                 lines.iter().all(|line| !line.contains("kill")),
                 "forgetting a snapshot is not a live kill\n{joined}"
+            );
+        });
+    }
+
+    #[test]
+    fn delayed_hosted_clipboard_paste_orders_before_following_enter() {
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tui_lipan::host::{ClipboardFormat, ClipboardSelection, HostServices, Reply};
+
+        #[derive(Clone, Default)]
+        struct DelayedClipboardHost {
+            pending: Rc<RefCell<Vec<Reply<Option<tui_lipan::ClipboardContent>>>>>,
+        }
+
+        impl HostServices for DelayedClipboardHost {
+            fn read_clipboard(
+                &mut self,
+                _selection: ClipboardSelection,
+                _format: ClipboardFormat,
+                reply: Reply<Option<tui_lipan::ClipboardContent>>,
+            ) {
+                self.pending.borrow_mut().push(reply);
+            }
+        }
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let (client, rx) = SessionClient::test_channel();
+            let host = DelayedClipboardHost::default();
+            let config = tui_lipan::App::new()
+                .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+                .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+            let mut root = AppRoot::default();
+            root.config.animations.enabled = false;
+            root.test_session_client = Some(client);
+            let profile = HostProfile::new(
+                100,
+                30,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            let mut hosted = HostedApp::new(config, root, (), profile, host.clone()).unwrap();
+            hosted.advance().unwrap();
+            present_hosted_frame(&mut hosted);
+            while rx.try_recv().is_ok() {}
+
+            let drain_inputs = || {
+                rx.try_iter()
+                    .filter_map(|message| match message {
+                        ClientOutbound::PaneInput { bytes, .. } => Some(bytes),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            // Invoke prefix paste (`Ctrl+A` then `v`), leaving the host reply pending.
+            send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
+            assert_eq!(
+                host.pending.borrow().len(),
+                1,
+                "paste should start an asynchronous host clipboard read"
+            );
+
+            // Press Enter before the clipboard reply arrives: it must not reach the PTY yet.
+            send_hosted_key(&mut hosted, KeyCode::Enter, KeyMods::NONE);
+            assert!(
+                drain_inputs().is_empty(),
+                "Enter must wait behind the outstanding clipboard read"
+            );
+
+            // Answer the clipboard read and advance: pasted text must arrive before Enter.
+            let reply = host.pending.borrow_mut().remove(0);
+            reply.answer(Ok(Some(tui_lipan::ClipboardContent::Text(
+                "echo hello".into(),
+            ))));
+            hosted.advance().unwrap();
+            present_hosted_frame(&mut hosted);
+
+            assert_eq!(
+                drain_inputs(),
+                vec![b"echo hello".to_vec(), b"\r".to_vec()],
+                "pasted text must reach the PTY ahead of the buffered Enter"
+            );
+        });
+    }
+
+    #[test]
+    fn hosted_bell_prefers_configured_sound_overrides() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use tui_lipan::host::{HostServices, ServiceResult};
+
+        #[derive(Clone, Default)]
+        struct BellCountingHost {
+            bells: Rc<Cell<usize>>,
+        }
+
+        impl HostServices for BellCountingHost {
+            fn ring_bell(&mut self) -> ServiceResult {
+                self.bells.set(self.bells.get() + 1);
+                Ok(())
+            }
+        }
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let run_case = |bell_file: Option<&str>, player: Option<&str>| -> usize {
+                let host = BellCountingHost::default();
+                let mut root = AppRoot::default();
+                root.config.animations.enabled = false;
+                root.config.sounds.enabled = true;
+                root.config.sounds.bell = true;
+                root.config.sounds.bell_file = bell_file.map(std::path::PathBuf::from);
+                root.config.sounds.player = player.map(str::to_string);
+                root.test_init_bell = true;
+                let config = super::entry::client_app(&root.config);
+                let profile = HostProfile::new(
+                    80,
+                    24,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                let mut hosted = HostedApp::new(config, root, (), profile, host.clone()).unwrap();
+                hosted.advance().unwrap();
+                host.bells.get()
+            };
+
+            assert_eq!(
+                run_case(None, None),
+                1,
+                "default bell should use the native host bell service"
+            );
+            assert_eq!(
+                run_case(None, Some("/nonexistent-rozi-test-sound-player")),
+                0,
+                "explicit sounds.player must bypass the native host bell"
+            );
+            assert_eq!(
+                run_case(
+                    Some("/nonexistent-rozi-test-bell.wav"),
+                    Some("/nonexistent-rozi-test-sound-player")
+                ),
+                0,
+                "explicit sounds.bell_file must bypass the native host bell"
             );
         });
     }

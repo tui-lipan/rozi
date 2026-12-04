@@ -362,6 +362,8 @@ pub struct TerminalPane {
     /// bytes have arrived, ordinary terminal resize/reflow semantics must be preserved.
     output_seen: bool,
     pub(crate) key_encoder: tui_lipan::TerminalKeyEncoder,
+    /// Orders pane input behind in-flight asynchronous clipboard reads.
+    pub(crate) pending_paste_queue: crate::pane::pty_events::PendingPasteQueue,
     /// Holds forwarded pointer motion to one position in flight at a time. See
     /// [`crate::pane::pty_events::pointer_flow`].
     pub(crate) pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow,
@@ -545,6 +547,7 @@ impl TerminalPane {
             output_seen: false,
             pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow::default(),
             key_encoder: Default::default(),
+            pending_paste_queue: Default::default(),
             #[cfg(feature = "ghostty-engine")]
             idle_compression: Default::default(),
             screen: Rc::new(RefCell::new(screen)),
@@ -605,6 +608,7 @@ impl TerminalPane {
             // was over the old pane's content, and the new one has never been pointed at.
             self.pointer_flow.reset();
             self.key_encoder = Default::default();
+            self.pending_paste_queue.reset();
             self.original_user = None;
             self.display_path = None;
             self.project_root = None;

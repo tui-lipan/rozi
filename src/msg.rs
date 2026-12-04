@@ -700,6 +700,7 @@ pub enum Msg {
         local: bool,
         generation: u64,
         epoch: u64,
+        ticket: u64,
         content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
     },
     PaneUrlOpened(tui_lipan::host::ServiceResult),

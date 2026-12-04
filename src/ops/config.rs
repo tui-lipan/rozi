@@ -232,8 +232,11 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     );
     ctx.state.extension_generations = extension_generations;
     crate::ops::command_visibility::forget_retired(&mut ctx.state);
+    // Compare the name before `config` is replaced. An invalid edit of the active file keeps the
+    // cached theme; a different name that does not parse still installs Lipan.
+    let theme = crate::ops::theme::theme_to_install(ctx, &resolved, &new_config.theme.name);
     ctx.state.config = new_config;
-    crate::ops::theme::apply_resolved_theme(ctx, resolved.theme);
+    crate::ops::theme::apply_resolved_theme(ctx, theme);
     // And again for the release check. A changed `interval_hours` needs no kick: the loop reads
     // the interval each time it reschedules, so the next tick already uses the new one.
     let update_check_interval = ctx.state.arm_update_check();

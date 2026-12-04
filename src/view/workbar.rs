@@ -1220,7 +1220,10 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
                 .bg(fill),
         )
         .active_style({
-            let active_bg = theme.border_active;
+            let active_bg = theme
+                .extension::<crate::state::RoziChrome>()
+                .and_then(|chrome| chrome.workspace_active)
+                .unwrap_or(theme.border_active);
             Style::new()
                 .fg(crate::ops::theme::chrome_label_fg(theme, active_bg))
                 .bg(active_bg)

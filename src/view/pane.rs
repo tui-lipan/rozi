@@ -302,6 +302,7 @@ pub(crate) struct PaneFrameChrome {
     pub frame_fg_style: Style,
     pub frame_bg: Paint,
     pub frame_style: Style,
+    pub border_gradient: Option<tui_lipan::ColorGradient>,
 }
 
 pub(crate) fn pane_frame_chrome(
@@ -412,12 +413,25 @@ pub(crate) fn pane_frame_chrome(
         ctx.state.config.pane.highlight_focused_background,
     );
     let frame_bg = animation::chrome_color(ctx, pane, ChromeSlot::FrameBg, frame_bg_target);
-    let frame_style = if matches!(pane.terminal.status, ManagedTerminalStatus::Exited(_)) {
+    let exited = matches!(pane.terminal.status, ManagedTerminalStatus::Exited(_));
+    let frame_style = if exited {
         frame_fg_style.bg(frame_bg).dim()
     } else {
         frame_fg_style.bg(frame_bg)
     };
+    let use_gradient = focused
+        && ctx.state.config.pane.highlight_focused_border
+        && border_mode == crate::pane::chrome::PaneBorderMode::Separate
+        && mode_color.is_none()
+        && alert.is_none()
+        && !carried_by_other_client
+        && !exited;
+    let border_gradient = theme
+        .extension::<crate::state::RoziChrome>()
+        .and_then(|chrome| chrome.pane_focus_gradient)
+        .filter(|_| use_gradient && crate::platform::ansi::supports_truecolor());
     PaneFrameChrome {
+        border_gradient,
         show_border,
         border_style,
         frame_fg_style,
@@ -1112,6 +1126,7 @@ pub(crate) fn pane_element(
     let border_mode = pane_config.border_mode;
     let chrome = pane_frame_chrome(ctx, pane, effective_focus, kind);
     let PaneFrameChrome {
+        border_gradient,
         show_border,
         border_style,
         frame_fg_style,
@@ -1466,6 +1481,7 @@ pub(crate) fn pane_element(
     let mut body = Frame::new()
         .border(show_border)
         .border_style(border_style)
+        .border_gradient(border_gradient.filter(|_| !hide_frame_border))
         .border_merge_mode(if border_mode.merges_frames() && merge.enabled {
             BorderMergeMode::Fuzzy
         } else {

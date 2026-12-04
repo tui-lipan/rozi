@@ -3,7 +3,8 @@
 
 Rust crates are listed by `cargo deny`; this file covers what they cannot see. The source of truth
 is the `THIRD_PARTY.md` table shipped in the locked `tui-lipan-ghostty-vt-src` crate. Only rows
-used `linked` end up in the binary; `build` rows run only while compiling. Zig's own runtime
+used `linked` end up in the binary; `build` rows run only while compiling. Theme palette
+attributions are prepended from this script. Zig's own runtime
 (`compiler_rt` and the parts of its standard library that libghostty-vt uses) is compiled into the
 same static library and is added here, alongside the notice for Windows ConPTY.
 
@@ -69,6 +70,68 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 """
 
+# Palette attributions. They are not in the Ghostty table, and release archives ship this file, so
+# the generator owns them. A hand edit here would fail `--check`.
+THEME_PRESETS = """# Theme presets
+
+## Flexoki
+
+Palette adapted from [Flexoki](https://github.com/kepano/flexoki).
+
+```text
+MIT License
+
+Copyright (c) 2023 Steph Ango
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Everforest
+
+Palette adapted from [Everforest](https://github.com/sainnhe/everforest).
+
+```text
+MIT License
+
+Copyright (c) 2019 sainnhe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+"""
+
 
 def source_crate() -> tuple[str, Path]:
     metadata = json.loads(
@@ -122,7 +185,7 @@ def render() -> str:
         "", "## Microsoft ConPTY and OpenConsole", "", "Licence: MIT.", "",
         "```text", CONPTY_LICENSE.strip("\n"), "```",
     ]
-    return "\n".join(out) + "\n"
+    return THEME_PRESETS + "\n".join(out) + "\n"
 
 
 def main() -> None:

@@ -43,68 +43,6 @@ exclude = [
 ]
 
 [dependencies]
-# 0.13.0: terminal screen capture to styled ANSI and PNG, with font fallback and theme palettes.
-# 0.16.0: keeps a Kitty image that reaches the UI in the same relayed chunk as the `clear` before it.
-# 0.16.1: PNG captures draw Powerline caps flush with the segment they close.
-# 0.16.2: cast recordings write resize and marker events (`rozi record export --to cast`).
-# 0.16.4: preserve pixel mouse coordinates when motion tracking changes.
-# 0.16.5: toast click callbacks and explicit copy text.
-# 0.16.6: answer DA1 as a VT220, so `kitten icat` stops waiting for a reply in a pane.
-# 0.17.0: late-bound effect amounts and registry-owned pulses, for the pane alert content tint.
-# 0.17.1: cells-only effect scopes, `Context::elapsed`, and anchored pulses, so the alert tint
-# skips inline images and keeps the border's beat.
-# 0.17.2: accept unpadded base64 graphics payloads, so `kitten icat` images show in a pane.
-# 0.17.3: glyphs crossfade under a translucent layer and `auto_exit` can hold, so the fade session
-# switch crossfades.
-# 0.17.4: list descriptions choose their truncation side and keep a gap from the label, for the
-# sidebar's project branches and worktree status rail.
-# 0.21.0: sparse terminal snapshots and live TextSource labels avoid full UI rebuilds.
-# 0.21.1: panel-body tab drops and continuous transfers between sidebar panels.
-# 0.22.0: Kitty patch composition, file-backed frames, and capture layering fixes. Also reports
-# focus after late replay and when a focused terminal binds a replacement screen.
-# 0.22.1: renderer-aware capture underlays preserve glyph room and cursor layers.
-# 0.22.2: native Kitty patch forwarding and host rendering lifecycle fixes.
-# 0.22.3: transparent-overlay protection and native forwarding inside portals.
-# 0.22.4: bounded file-frame reuse and cross-screen reclamation under budget pressure.
-# 0.23.0: graphics pacing, resize handling, synchronized frames and animation image masks.
-# 0.26.0: Tree forests and guides, composed Tree rows, static editable carets, cursor blink
-# overrides, FileTree icon/arrow/gap controls, and splitter focus fixes.
-# 0.27.0: Tree shares FileTree's row layout and option names, row icons, per-row arrow styles,
-# and always-open rows that line up with their siblings.
-# 0.27.2: runtime `Context::set_scroll_wheel_multiplier` updates and `TestBackend` parity.
-# 0.27.3: FileTree filesystem watching, hidden/ignored entry styles, compact directories, and
-# symlink target icons.
-# 0.29.0: runtime `Context::set_title`, `TestBackend::host_title`, consuming Kitty media relay
-# policy, and deferred named-media preparation.
-# 0.30.0: immutable media ownership and trusted local snapshot adoption.
-# 0.31.0: OSC 22 and pointer-shape support.
-# 0.32.0: superseded-frame elision and opt-in root-frame edits for inline image relay.
-# 0.33.0: toast slide and restack motion, and no image flashes under partial repaints of
-# pixel-mask effects.
-# 0.35.0: SearchPalette::reset_key, and tab bars keep the active tab on screen.
-# 0.36.0: OnDrop tab drag previews the reordered tab positions before mouse release.
-# 0.38.0: copy feedback effects, copy-on-select feedback, clearing a selection after copy, and
-# the `AllScroll` pointer shape for split junctions.
-# 0.39.1: the cursor trail, with sparks that start on the smear and follow its bends.
-# 0.39.2: Kitty frames named in a file or shared memory with `m=1`, as mpv sends them.
-# 0.40.0: Kitty video frames hidden under the newest frame are skipped, so a pane playing mpv
-# hands the host one native frame instead of compositing the whole stack.
-# 0.40.1: the cursor trail measures jumps within the focused pane, so a pane that slides or is
-# dragged carries its cursor without a trail; wrapped text starts continuation rows with a word.
-# 0.40.2: `Context::skip_cursor_trail`, so a workspace or session switch draws no trail.
-# 0.41.0: `CursorTrailSettle`, and a cursor jump along one line trails at once.
-# 0.43.1: path links (`Terminal::link_paths`, `TerminalLinkKind`) and bare file-name hints.
-# 0.44.0: the experimental libghostty-vt engine
-# (`terminal-ghostty`, `TerminalScreen::with_engine`, `compress_idle`).
-# 0.44.1: a history read returns a scroll-up the application answered late.
-# 0.45.5: DevTools rebuilds only its own panel, and shows App rows published outside `view()`.
-# 0.45.7: `Context::set_host_default_background` lets a translucent host terminal show through.
-# 0.45.8: synchronous `Context::set_theme` / `theme_ref` and `Component::on_host_theme_changed`.
-# 0.46.4: `Update::has_command` and `Component::on_viewport_changed`.
-# 0.46.5: `Context::skip_cursor_trail` from `view`.
-# 0.47.0: libghostty-vt 1.0.2, and the Ghostty engine API is stable.
-# 0.48.0: context-menu routing, cascading menus, and terminal selection rebasing.
-# 0.51.0: draggable tab bar drag callbacks and `DropTarget` interop.
 tui-lipan = { version = "0.51.0", features = [
   "terminal",
   "terminal-images",

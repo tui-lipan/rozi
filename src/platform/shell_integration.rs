@@ -10,13 +10,15 @@
 //!   `/etc/bash.bashrc`) before sourcing `rozi.bash`. bash ignores `--rcfile` in a login shell, so
 //!   a login launch (a lone `-l`/`--login`) drops the flag and sets `ROZI_BASH_LOGIN` instead: the
 //!   wrapper then reads the login files bash would have (`/etc/profile`, then the first of
-//!   `~/.bash_profile`, `~/.bash_login`, `~/.profile`) in place of `~/.bashrc`. Login spelled
-//!   any other way (`-il`) is left alone, without integration.
+//!   `~/.bash_profile`, `~/.bash_login`, `~/.profile`) in place of `~/.bashrc`, then puts the pane's
+//!   `ROZI_BIN` directory first on `PATH`. Login spelled any other way (`-il`) is left alone, without
+//!   integration.
 //! - zsh: sets `ZDOTDIR` to a generated shim directory and `ROZI_ORIG_ZDOTDIR` to the child's
 //!   real one (its inherited `$ZDOTDIR`, or `$HOME` if unset) so each of the shim's startup files
 //!   (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`) chains to the user's real one, and
-//!   `.zshrc` then sources `rozi.zsh`. zsh reads every one of them from `ZDOTDIR`, so a shim file
-//!   that is missing silently skips the user's own.
+//!   `.zshrc` then sources `rozi.zsh`. `.zlogin` puts the pane's `ROZI_BIN` directory first on
+//!   `PATH`, after login profiles have run. zsh reads every file from `ZDOTDIR`, so a shim file that
+//!   is missing silently skips the user's own.
 //! - fish: prepends the install directory to `XDG_DATA_DIRS` so fish's own `vendor_conf.d`
 //!   auto-discovery picks up `rozi.fish` - no dotfile or wrapper needed.
 //! - PowerShell: appends `-NoExit -Command ". ([ScriptBlock]::Create([System.IO.File]::ReadAllText(<rozi.ps1>, [System.Text.Encoding]::UTF8)))"`.
@@ -329,6 +331,10 @@ fn install_assets(dir: &Path) -> std::io::Result<()> {
              \t[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc\n\
              \t[ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\n\
              fi\n\
+             if [ -n \"$ROZI_BIN\" ]; then\n\
+             \tPATH=\"${{ROZI_BIN%/*}}:$PATH\"\n\
+             \texport PATH\n\
+             fi\n\
              . {bash_target}\n"
         ),
     )?;
@@ -342,6 +348,11 @@ fn install_assets(dir: &Path) -> std::io::Result<()> {
         } else {
             String::new()
         };
+        let login_path = if file == ".zlogin" {
+            "if [[ -n \"$ROZI_BIN\" ]]; then\n\tpath=(\"${ROZI_BIN:h}\" \"${path[@]}\")\nfi\n"
+        } else {
+            ""
+        };
         write_if_changed(
             &zsh_shim.join(file),
             &format!(
@@ -351,7 +362,7 @@ fn install_assets(dir: &Path) -> std::io::Result<()> {
                  elif [ -z \"$ROZI_ORIG_ZDOTDIR\" ] && [ -f \"$HOME/{file}\" ]; then\n\
                  \t. \"$HOME/{file}\"\n\
                  fi\n\
-                 {integration}"
+                 {integration}{login_path}"
             ),
         )?;
     }
@@ -807,31 +818,45 @@ mod tests {
         Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
-    /// A login pane reads the user's login file and still loads integration, in both shells
-    /// whose integration redirects their startup files.
+    /// Login-shell startup can move an older CLI ahead of the pane's PATH; the final shim restores
+    /// the advertised binary after the user's profiles have run.
     #[cfg(unix)]
     #[test]
-    fn login_panes_read_the_login_files_and_keep_integration() {
+    fn login_panes_restore_the_bundled_cli_after_user_profiles_run() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = temp_dir("login-files");
         install_assets(&dir).expect("install");
         let home = dir.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let profile = "export FROM_LOGIN=yes\n";
+        let old_bin = home.join("old-bin");
+        let bundled_bin = home.join("bundled-bin");
+        std::fs::create_dir_all(&old_bin).unwrap();
+        std::fs::create_dir_all(&bundled_bin).unwrap();
+        for binary in [old_bin.join("rozi"), bundled_bin.join("rozi")] {
+            std::fs::write(&binary, "#!/bin/sh\nexit 0\n").unwrap();
+            let mut permissions = std::fs::metadata(&binary).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(binary, permissions).unwrap();
+        }
+        let profile = "export FROM_LOGIN=yes\nPATH=\"$HOME/old-bin:$PATH\"\nexport PATH\n";
         std::fs::write(home.join(".bash_profile"), profile).unwrap();
         std::fs::write(home.join(".zprofile"), profile).unwrap();
-        let probe = r#"echo "$FROM_LOGIN:${ROZI_SHELL_INTEGRATION_LOADED:-}:${ROZI_BASH_LOGIN:-}""#;
+        let probe = r#"printf '%s:%s:%s:%s' "$FROM_LOGIN" "${ROZI_SHELL_INTEGRATION_LOADED:-}" "${ROZI_BASH_LOGIN:-}" "$(command -v rozi)""#;
+        let rozi_bin = bundled_bin.join("rozi").display().to_string();
 
-        let (bash, bash_env) = inject_bash(ShellCommand::new("bash").arg("--login"), &dir);
+        let (bash, mut bash_env) = inject_bash(ShellCommand::new("bash").arg("--login"), &dir);
+        bash_env.push(("ROZI_BIN".to_string(), rozi_bin.clone()));
         if let Some(out) = run_injected(bash, bash_env, &home, probe) {
-            assert_eq!(out, "yes:1:", "bash login pane");
+            assert_eq!(out, format!("yes:1::{rozi_bin}"), "bash login pane");
         }
-        let (zsh, zsh_env) = inject_zsh(
+        let (zsh, mut zsh_env) = inject_zsh(
             ShellCommand::new("zsh").arg("-l"),
             &dir,
             &InjectionEnv::default(),
         );
+        zsh_env.push(("ROZI_BIN".to_string(), rozi_bin.clone()));
         if let Some(out) = run_injected(zsh, zsh_env, &home, probe) {
-            assert_eq!(out, "yes:1:", "zsh login pane");
+            assert_eq!(out, format!("yes:1::{rozi_bin}"), "zsh login pane");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

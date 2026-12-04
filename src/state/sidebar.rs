@@ -779,12 +779,12 @@ impl SidebarState {
             .iter()
             .filter(|saved| visible_tabs(config, saved).next().is_some())
             .count();
-        let bottom = self
-            .panels
-            .iter()
-            .rfind(|panel| panel.dock == side && !panel.tabs.is_empty());
+        // A live drag can empty the bottom panel while its tab bar remains a drop target.
+        let bottom = self.panels.iter().rfind(|panel| panel.dock == side);
         count < crate::config::SIDEBAR_MAX_PANELS
-            && bottom.is_none_or(|panel| panel.tabs.as_slice() != std::slice::from_ref(id))
+            && bottom.is_none_or(|panel| {
+                !panel.tabs.is_empty() && panel.tabs.as_slice() != std::slice::from_ref(id)
+            })
     }
 
     pub fn active_panel(&self) -> Option<&SidebarPanelState> {

@@ -961,9 +961,23 @@ fn dragging_a_tab_onto_the_bottom_drop_zone_creates_a_new_panel_up_to_three() {
                 .any(|row| row.contains("New panel")),
             "dragging the sole tab of the bottom panel does not show a no-op drop zone"
         );
-        b.send_mouse(mouse(2, panel2_row + 2, MouseKind::Up(MouseButton::Left)))
+        // Live transfer leaves the bottom tab bar mounted as the return target.
+        b.send_mouse(mouse(2, 0, MouseKind::Drag(MouseButton::Left)))
             .unwrap();
         b.render();
+        assert!(b.state().sidebar.panels[1].tabs.is_empty());
+        let grid = b.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(grid.contains("Drag tabs here"), "{grid}");
+        assert!(!grid.contains("New panel"), "{grid}");
+        b.send_mouse(mouse(2, panel2_row, MouseKind::Drag(MouseButton::Left)))
+            .unwrap();
+        b.send_mouse(mouse(2, panel2_row, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        b.render();
+        assert_eq!(
+            b.state().sidebar.panels[1].tabs,
+            [SidebarTabId::new("left1")]
+        );
 
         // Create Panel 3 by dragging a tab from Panel 1 onto the bottom drop zone.
         // Revealing the overlay drop zone must not shift Panel 2's tab bar row.

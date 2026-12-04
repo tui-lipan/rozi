@@ -47,7 +47,7 @@ plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Inf
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 for executable in "$macos/rozi-desktop" "$macos/rozi"; do
-    lipo -verify_arch "$arch" "$executable"
+    test "$(lipo -archs "$executable")" = "$arch"
     minos="$(otool -l "$executable" | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; found = 0 }')"
     test "$minos" = 13.0
 done

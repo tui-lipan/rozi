@@ -11,11 +11,13 @@ use crate::session::bootstrap::SessionStart;
 use crate::state::{State, ThemePreset};
 use crate::{commands, config, control, events, ops, state, update, view};
 
+mod desktop;
 mod entry;
 pub(crate) mod exit_report;
 mod relaunch;
 mod startup;
 
+pub use desktop::{DesktopWindowOptions, run_desktop};
 pub use entry::run;
 pub(crate) use entry::{clipboard_config, clipboard_copy_feedback_duration, sync_cursor_trail};
 use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
@@ -27,6 +29,7 @@ pub struct AppRoot {
     startup_cwd: Option<StartupCwd>,
     startup_messages: Vec<String>,
     control_listener: Option<crate::platform::ipc::IpcListener>,
+    desktop_listener: Option<crate::platform::desktop_instance::InstanceListener>,
     control_guard: Option<control::ControlSocketGuard>,
     /// The attach the launch asked for, or the startup picker (`--pick`, the default
     /// `[session] startup = "picker"`, or a `last` whose session is gone). Opening the picker
@@ -71,6 +74,10 @@ pub struct AppRoot {
     /// wants it: a test binary sits where the installed one would, and running it with
     /// `api describe` would run tests.
     finds_binaries: bool,
+    #[cfg(test)]
+    test_session_client: Option<crate::session::client::SessionClient>,
+    #[cfg(test)]
+    test_init_bell: bool,
 }
 
 impl Default for AppRoot {
@@ -82,6 +89,7 @@ impl Default for AppRoot {
             startup_cwd: None,
             startup_messages: Vec::new(),
             control_listener: None,
+            desktop_listener: None,
             control_guard: None,
             startup_session: StartupSession::Attach {
                 request: state::AttachRequest::new(
@@ -100,6 +108,10 @@ impl Default for AppRoot {
             devtools_metrics_ticking: Cell::new(false),
             handover: state::HandoverSlot::default(),
             finds_binaries: false,
+            #[cfg(test)]
+            test_session_client: None,
+            #[cfg(test)]
+            test_init_bell: false,
         }
     }
 }
@@ -132,6 +144,7 @@ impl AppRoot {
             startup_cwd: None,
             startup_messages,
             control_listener,
+            desktop_listener: None,
             control_guard,
             startup_session,
             sidebar_memory,
@@ -144,11 +157,21 @@ impl AppRoot {
             devtools_metrics_ticking: Cell::new(false),
             handover: state::HandoverSlot::default(),
             finds_binaries: true,
+            #[cfg(test)]
+            test_session_client: None,
+            #[cfg(test)]
+            test_init_bell: false,
         }
     }
 
     fn with_handover(mut self, handover: state::HandoverSlot) -> Self {
         self.handover = handover;
+        self
+    }
+
+    /// Queue a frontend warning for the first frame.
+    pub fn with_startup_warning(mut self, message: impl Into<String>) -> Self {
+        self.startup_messages.push(message.into());
         self
     }
 
@@ -331,6 +354,16 @@ impl Component for AppRoot {
         if self.startup_tasks && self.config.remote.reconnect_on_launch {
             state.remote.reconnect_hosts = crate::session::read_reconnect_hosts();
         }
+        #[cfg(test)]
+        if let Some(client) = self.test_session_client.clone() {
+            state.current_mut().session_client = Some(client);
+            for workspace in &mut state.current_mut().workspaces {
+                for pane in &mut workspace.panes {
+                    pane.opening = false;
+                    pane.terminal_active = true;
+                }
+            }
+        }
         state
     }
 
@@ -347,6 +380,7 @@ impl Component for AppRoot {
         ctx.state.terminal_presentation_subscription =
             Some(ctx.observe_terminal_presentations(ctx.link().callback(Msg::TerminalPresented)));
         commands::sync(ctx);
+        ops::config::sync_desktop_font(ctx);
 
         let messages = std::mem::take(&mut self.startup_messages);
         if !messages.is_empty() {
@@ -370,6 +404,10 @@ impl Component for AppRoot {
         ops::theme::sync_app_theme(ctx);
         // Register for drops before the first drag can arrive, rather than on the first update.
         ops::drag_and_drop::sync(ctx);
+        #[cfg(test)]
+        if self.test_init_bell {
+            crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Bell);
+        }
         let tasks = StartupTasks {
             enabled: self.startup_tasks,
             update_check_interval: self
@@ -379,6 +417,7 @@ impl Component for AppRoot {
             count_usage: ctx.state.usage_count_enabled(),
             watch_hangup: self.watch_hangup,
             control_listener: self.control_listener.take(),
+            desktop_listener: self.desktop_listener.take(),
             event_hub: self.event_hub.clone(),
             start,
             remote_config: self.config.remote.clone(),
@@ -433,6 +472,10 @@ impl Component for AppRoot {
     fn on_viewport_changed(&mut self, _viewport: Rect, ctx: &mut Context<Self>) -> Update {
         crate::view::animation::sync_workspace_slide(ctx);
         Update::none()
+    }
+
+    fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
+        ops::exit::detach_window(ctx)
     }
 
     fn on_window_focus_changed(&mut self, focused: bool, ctx: &mut Context<Self>) -> Update {
@@ -580,6 +623,245 @@ pub(crate) fn schedule_alert_pulse_tick(
 
 #[cfg(test)]
 mod tests {
+    use crate::profiles::{PaneProfile, Profile, WorkspaceProfile};
+    use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
+
+    fn hosted_test_app(animations: bool, max_surfaces: usize) -> HostedApp<AppRoot> {
+        let config = tui_lipan::App::new()
+            .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+            .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+        let mut root = AppRoot::default();
+        root.config.animations.enabled = animations;
+        root.startup_profile = Some(super::startup::StartupProfile {
+            profile: Profile {
+                workspaces: vec![
+                    WorkspaceProfile {
+                        index: 0,
+                        name: Some("Build".into()),
+                        focused_pane: Some(1),
+                        panes: vec![
+                            PaneProfile {
+                                id: 1,
+                                title: Some("Shell".into()),
+                                ..Default::default()
+                            },
+                            PaneProfile {
+                                id: 2,
+                                title: Some("Editor".into()),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    WorkspaceProfile {
+                        index: 1,
+                        name: Some("Logs".into()),
+                        focused_pane: Some(3),
+                        panes: vec![PaneProfile {
+                            id: 3,
+                            title: Some("Logs".into()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            name: "test".into(),
+            path: std::path::PathBuf::new(),
+            records_origin: false,
+        });
+        let mut profile = HostProfile::new(
+            120,
+            35,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.max_surfaces = max_surfaces;
+        if animations {
+            profile.clock = tui_lipan::ClockMode::Controlled;
+        }
+        HostedApp::new(config, root, (), profile, ()).expect("mount rozi")
+    }
+
+    fn present_hosted_frame(app: &mut HostedApp<AppRoot>) {
+        if let Some(frame) = app.frame().expect("draw hosted frame") {
+            let generation = frame.generation;
+            app.presented(generation, PresentOutcome::Presented);
+        }
+    }
+
+    fn send_hosted_key(app: &mut HostedApp<AppRoot>, code: KeyCode, mods: KeyMods) {
+        app.dispatch(HostEvent::Key(KeyEvent::new(code, mods)));
+        app.advance().expect("handle key");
+        present_hosted_frame(app);
+    }
+
+    #[test]
+    fn hosted_workspaces_copy_mode_and_dialogs_are_accessible() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            use tui_lipan::automation::{SemanticLive, SemanticRole, SemanticTextPosition};
+            use tui_lipan::host::{HostSemanticAction, HostSemanticActionKind};
+
+            let mut hosted = hosted_test_app(false, 1);
+            let send = send_hosted_key;
+            let prefix =
+                |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('a'), KeyMods::CTRL);
+            let command = |app: &mut HostedApp<AppRoot>, ch| {
+                prefix(app);
+                send(app, KeyCode::Char(ch), KeyMods::NONE);
+            };
+
+            let tree = hosted.semantics();
+            assert_eq!(
+                tree.nodes()
+                    .filter(|node| node.role == SemanticRole::Terminal)
+                    .count(),
+                2
+            );
+            assert!(tree.nodes().any(|node| node.role == SemanticRole::TabList
+                && node.name.as_deref() == Some("Workspaces")));
+
+            prefix(&mut hosted);
+            assert!(
+                hosted
+                    .semantics()
+                    .nodes()
+                    .any(|node| node.name.as_deref() == Some("PREFIX")
+                        && node.live == SemanticLive::Polite)
+            );
+
+            send(&mut hosted, KeyCode::Char('['), KeyMods::NONE);
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.live == SemanticLive::Polite
+                    && node
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.starts_with("Copy mode, line "))
+            }));
+            send(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.role == SemanticRole::Terminal
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.caret.is_some() && text.selection_anchor.is_some())
+            }));
+            let terminal_id = hosted
+                .semantics()
+                .nodes()
+                .find(|node| {
+                    node.role == SemanticRole::Terminal
+                        && node
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.contains("copy mode"))
+                })
+                .expect("copy-mode terminal")
+                .id;
+            let select = |app: &mut HostedApp<AppRoot>, anchor_line, focus_line| {
+                let tree = app.semantics();
+                let text = tree.node(terminal_id).unwrap().text.as_ref().unwrap();
+                let offset =
+                    |line| text.flat_char_offset(SemanticTextPosition { line, character: 0 });
+                app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+                    terminal_id,
+                    HostSemanticActionKind::SetTextSelection {
+                        anchor: offset(anchor_line),
+                        focus: offset(focus_line),
+                    },
+                )));
+                app.advance().expect("apply host selection");
+                present_hosted_frame(app);
+                let tree = app.semantics();
+                let text = tree.node(terminal_id).unwrap().text.as_ref().unwrap();
+                (text.selection_anchor, text.caret)
+            };
+            let (anchor, caret) = select(&mut hosted, 3, 1);
+            assert_eq!(anchor.expect("selection anchor").line, 2);
+            assert_eq!(caret.expect("selection focus").line, 1);
+            let (anchor, caret) = select(&mut hosted, 4, 4);
+            assert_eq!(anchor, caret);
+            assert_eq!(caret.expect("moved caret").line, 4);
+            send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+
+            command(&mut hosted, '/');
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.role == SemanticRole::Dialog
+                    && node
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.starts_with("Search scrollback"))
+            }));
+            send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+
+            command(&mut hosted, 'p');
+            assert!(
+                hosted
+                    .semantics()
+                    .nodes()
+                    .any(|node| node.role == SemanticRole::Dialog
+                        && node.name.as_deref() == Some("Commands"))
+            );
+            send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+            command(&mut hosted, '2');
+            assert!(hosted.semantics().nodes().any(|node| {
+                node.role == SemanticRole::Tab
+                    && node.selected == Some(true)
+                    && node
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.starts_with("2:"))
+            }));
+        });
+    }
+
+    #[test]
+    fn hosted_pane_geometry_uses_surfaces_only_when_the_host_supports_them() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let cell_width = 10;
+            let tick = Duration::from_millis(24);
+
+            for limit in [1, 8] {
+                let mut app = hosted_test_app(true, limit);
+                if let Some(frame) = app.frame().expect("draw initial layout") {
+                    let generation = frame.generation;
+                    assert_eq!(frame.surfaces.len(), 1);
+                    app.presented(generation, PresentOutcome::Presented);
+                }
+                let toggle_fullscreen = |app: &mut HostedApp<AppRoot>| {
+                    send_hosted_key(app, KeyCode::Char('a'), KeyMods::CTRL);
+                    send_hosted_key(app, KeyCode::Char('f'), KeyMods::NONE);
+                };
+                toggle_fullscreen(&mut app);
+                let mut saw_pane = false;
+                let mut saw_fractional_clip = false;
+                for _ in 0..24 {
+                    app.advance_clock(tick);
+                    app.advance().expect("advance pane motion");
+                    if let Some(frame) = app.frame().expect("draw pane motion") {
+                        saw_pane |= frame.surfaces.len() > 1;
+                        saw_fractional_clip |= frame.surfaces.iter().skip(1).any(|surface| {
+                            surface.clip.width % cell_width != 0 || surface.clip.height % 20 != 0
+                        });
+                        let generation = frame.generation;
+                        app.presented(generation, PresentOutcome::Presented);
+                    }
+                }
+                assert_eq!(saw_pane, limit > 1);
+                assert_eq!(saw_fractional_clip, limit > 1);
+                assert_eq!(
+                    app.advance().expect("settled motion"),
+                    tui_lipan::host::Wait::Idle
+                );
+            }
+        });
+    }
+
     use super::*;
     use std::path::PathBuf;
     use tui_lipan::CapStyle;
@@ -2573,6 +2855,157 @@ mod tests {
             assert!(
                 lines.iter().all(|line| !line.contains("kill")),
                 "forgetting a snapshot is not a live kill\n{joined}"
+            );
+        });
+    }
+
+    #[test]
+    fn delayed_hosted_clipboard_paste_orders_before_following_enter() {
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tui_lipan::host::{ClipboardFormat, ClipboardSelection, HostServices, Reply};
+
+        #[derive(Clone, Default)]
+        struct DelayedClipboardHost {
+            pending: Rc<RefCell<Vec<Reply<Option<tui_lipan::ClipboardContent>>>>>,
+        }
+
+        impl HostServices for DelayedClipboardHost {
+            fn read_clipboard(
+                &mut self,
+                _selection: ClipboardSelection,
+                _format: ClipboardFormat,
+                reply: Reply<Option<tui_lipan::ClipboardContent>>,
+            ) {
+                self.pending.borrow_mut().push(reply);
+            }
+        }
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let (client, rx) = SessionClient::test_channel();
+            let host = DelayedClipboardHost::default();
+            let config = tui_lipan::App::new()
+                .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+                .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+            let mut root = AppRoot::default();
+            root.config.animations.enabled = false;
+            root.test_session_client = Some(client);
+            let profile = HostProfile::new(
+                100,
+                30,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            let mut hosted = HostedApp::new(config, root, (), profile, host.clone()).unwrap();
+            hosted.advance().unwrap();
+            present_hosted_frame(&mut hosted);
+            while rx.try_recv().is_ok() {}
+
+            let drain_inputs = || {
+                rx.try_iter()
+                    .filter_map(|message| match message {
+                        ClientOutbound::PaneInput { bytes, .. } => Some(bytes),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            // Invoke prefix paste (`Ctrl+A` then `v`), leaving the host reply pending.
+            send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
+            assert_eq!(
+                host.pending.borrow().len(),
+                1,
+                "paste should start an asynchronous host clipboard read"
+            );
+
+            // Press Enter before the clipboard reply arrives: it must not reach the PTY yet.
+            send_hosted_key(&mut hosted, KeyCode::Enter, KeyMods::NONE);
+            assert!(
+                drain_inputs().is_empty(),
+                "Enter must wait behind the outstanding clipboard read"
+            );
+
+            // Answer the clipboard read and advance: pasted text must arrive before Enter.
+            let reply = host.pending.borrow_mut().remove(0);
+            reply.answer(Ok(Some(tui_lipan::ClipboardContent::Text(
+                "echo hello".into(),
+            ))));
+            hosted.advance().unwrap();
+            present_hosted_frame(&mut hosted);
+
+            assert_eq!(
+                drain_inputs(),
+                vec![b"echo hello".to_vec(), b"\r".to_vec()],
+                "pasted text must reach the PTY ahead of the buffered Enter"
+            );
+        });
+    }
+
+    #[test]
+    fn hosted_bell_prefers_configured_sound_overrides() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use tui_lipan::host::{HostServices, ServiceResult};
+
+        #[derive(Clone, Default)]
+        struct BellCountingHost {
+            bells: Rc<Cell<usize>>,
+        }
+
+        impl HostServices for BellCountingHost {
+            fn ring_bell(&mut self) -> ServiceResult {
+                self.bells.set(self.bells.get() + 1);
+                Ok(())
+            }
+        }
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let run_case = |bell_file: Option<&str>, player: Option<&str>| -> usize {
+                let host = BellCountingHost::default();
+                let mut root = AppRoot::default();
+                root.config.animations.enabled = false;
+                root.config.sounds.enabled = true;
+                root.config.sounds.bell = true;
+                root.config.sounds.bell_file = bell_file.map(std::path::PathBuf::from);
+                root.config.sounds.player = player.map(str::to_string);
+                root.test_init_bell = true;
+                let config = super::entry::client_app(&root.config);
+                let profile = HostProfile::new(
+                    80,
+                    24,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                let mut hosted = HostedApp::new(config, root, (), profile, host.clone()).unwrap();
+                hosted.advance().unwrap();
+                host.bells.get()
+            };
+
+            assert_eq!(
+                run_case(None, None),
+                1,
+                "default bell should use the native host bell service"
+            );
+            assert_eq!(
+                run_case(None, Some("/nonexistent-rozi-test-sound-player")),
+                0,
+                "explicit sounds.player must bypass the native host bell"
+            );
+            assert_eq!(
+                run_case(
+                    Some("/nonexistent-rozi-test-bell.wav"),
+                    Some("/nonexistent-rozi-test-sound-player")
+                ),
+                0,
+                "explicit sounds.bell_file must bypass the native host bell"
             );
         });
     }

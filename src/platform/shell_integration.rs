@@ -19,13 +19,14 @@
 //!   that is missing silently skips the user's own.
 //! - fish: prepends the install directory to `XDG_DATA_DIRS` so fish's own `vendor_conf.d`
 //!   auto-discovery picks up `rozi.fish` - no dotfile or wrapper needed.
-//! - PowerShell: appends `-NoExit -Command ". <rozi.ps1>"`. The plan assumed no clean
-//!   non-dotfile injection point existed here and settled for env markers plus a documented
-//!   `$PROFILE` edit; there is one. PowerShell runs `$PROFILE` *before* `-Command`, so the script
-//!   sees the user's finished prompt and PSReadLine configuration and wraps them, and `-NoExit`
-//!   keeps the session interactive afterwards. (This is the same mechanism VS Code's own PowerShell
-//!   integration uses.) The `$PROFILE` route still works and is still documented, for shells rozi
-//!   did not launch; the script is idempotent, so having both costs nothing.
+//! - PowerShell: appends `-NoExit -Command ". ([ScriptBlock]::Create([System.IO.File]::ReadAllText(<rozi.ps1>, [System.Text.Encoding]::UTF8)))"`.
+//!   PowerShell runs `$PROFILE` *before* `-Command`, so the script sees the user's finished prompt
+//!   and PSReadLine configuration and wraps them, and `-NoExit` keeps the session interactive
+//!   afterwards. Evaluating the script via `[ScriptBlock]::Create` rather than dot-sourcing the
+//!   `.ps1` path works under every PowerShell execution policy (`Restricted`, `AllSigned`,
+//!   `RemoteSigned`) without weakening the session's policy. The `$PROFILE` route still works and
+//!   is still documented, for shells rozi did not launch; the script is idempotent, so having both
+//!   costs nothing.
 //! - cmd.exe: sets `PROMPT` to a variant carrying OSC 9;9 (cwd) and OSC 133 A/B (prompt boundaries)
 //!   markers around the user's `$P$G`. Command lifecycle (`C`/`D`, and therefore exit status and
 //!   foreground program) is *not* available: cmd has no preexec hook, and the plan rules out the
@@ -243,7 +244,14 @@ fn inject_fish(
     (shell, vec![("XDG_DATA_DIRS".to_string(), dirs)])
 }
 
-/// PowerShell: dot-source `rozi.ps1` after the user's `$PROFILE` has run, and stay interactive.
+/// PowerShell: evaluate `rozi.ps1` in global scope after the user's `$PROFILE` has run, and stay
+/// interactive.
+///
+/// Uses `[ScriptBlock]::Create([System.IO.File]::ReadAllText(...))` instead of dot-sourcing the
+/// `.ps1` file path directly: PowerShell's default `Restricted` and `AllSigned` policies reject
+/// unsigned `.ps1` files, and `RemoteSigned` treats `\\?\` verbatim paths as remote UNC scripts.
+/// Evaluating through `-Command` works under every policy while leaving the session's execution
+/// policy untouched.
 ///
 /// Skipped when the configured shell already carries a `-Command`, `-File`, or `-EncodedCommand`
 /// argument: those say "run this and exit", so the pane is not the interactive session this is for,
@@ -263,8 +271,12 @@ fn inject_powershell(
     if already_directed {
         return (shell, Vec::new());
     }
-    let script = install_dir.join("rozi.ps1");
-    let command = format!(". {}", powershell_quote(&script.to_string_lossy()));
+    let script =
+        crate::platform::paths::strip_windows_verbatim_prefix(install_dir.join("rozi.ps1"));
+    let command = format!(
+        ". ([ScriptBlock]::Create([System.IO.File]::ReadAllText({}, [System.Text.Encoding]::UTF8)))",
+        powershell_quote(&script.to_string_lossy())
+    );
     let shell = shell.arg("-NoExit").arg("-Command").arg(command);
     (shell, Vec::new())
 }
@@ -446,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn powershell_gets_a_noexit_dot_source_after_the_users_profile() {
+    fn powershell_gets_a_noexit_scriptblock_after_the_users_profile() {
         let shell = ShellCommand::new("pwsh.exe").arg("-NoLogo");
         let (shell, extra_env) =
             inject(shell, ShellIntegrationMode::Auto, &InjectionEnv::default());
@@ -455,9 +467,94 @@ mod tests {
         assert_eq!(shell.args[0], "-NoLogo");
         assert_eq!(shell.args[1], "-NoExit");
         assert_eq!(shell.args[2], "-Command");
-        assert!(shell.args[3].starts_with(". '"));
-        assert!(shell.args[3].ends_with("rozi.ps1'"));
+        assert!(
+            shell.args[3].starts_with(". ([ScriptBlock]::Create([System.IO.File]::ReadAllText('")
+        );
+        assert!(shell.args[3].ends_with("rozi.ps1', [System.Text.Encoding]::UTF8)))"));
+        assert!(!shell.args[3].contains(r"\\?\"));
         assert!(extra_env.is_empty());
+    }
+
+    #[test]
+    fn powershell_injection_strips_verbatim_prefix_and_avoids_file_dot_sourcing() {
+        let verbatim =
+            Path::new(r"\\?\C:\Users\Razue\tui-lipan-lab\manual\cache\shell-integration");
+        let (shell, extra_env) = inject_powershell(ShellCommand::new("powershell.exe"), verbatim);
+        assert!(extra_env.is_empty());
+        assert_eq!(shell.args[0], "-NoExit");
+        assert_eq!(shell.args[1], "-Command");
+        let command = &shell.args[2];
+        assert!(
+            !command.contains(r"\\?\"),
+            "verbatim prefix leaked: {command}"
+        );
+        assert!(
+            command.starts_with(
+                r". ([ScriptBlock]::Create([System.IO.File]::ReadAllText('C:\Users\Razue\"
+            ),
+            "expected ScriptBlock loader with plain drive path, got: {command}"
+        );
+        assert!(command.ends_with("rozi.ps1', [System.Text.Encoding]::UTF8)))"));
+    }
+
+    #[test]
+    fn verbatim_prefix_stripper_simplifies_safe_windows_paths_only() {
+        use crate::platform::paths::strip_windows_verbatim_prefix;
+
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\Razue\manual")),
+            PathBuf::from(r"C:\Users\Razue\manual")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\rozi")),
+            PathBuf::from(r"\\server\share\rozi")
+        );
+        // Paths that rely on verbatim syntax stay untouched.
+        let trailing_dot = PathBuf::from(r"\\?\C:\Users\Razue\odd.\manual");
+        assert_eq!(
+            strip_windows_verbatim_prefix(trailing_dot.clone()),
+            trailing_dot
+        );
+        let long = PathBuf::from(format!(r"\\?\C:\{}", "a".repeat(250)));
+        assert_eq!(strip_windows_verbatim_prefix(long.clone()), long);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_injection_runs_cleanly_under_restricted_and_remotesigned_policies() {
+        let dir = temp_dir("ps-policy");
+        install_assets(&dir).expect("install");
+        let canonical = dir.canonicalize().expect("canonicalize");
+        let (shell, _) = inject_powershell(ShellCommand::new("powershell.exe"), &canonical);
+        let command = &shell.args[2];
+
+        for policy in ["Restricted", "AllSigned", "RemoteSigned"] {
+            let probe = format!("{command}; Write-Output (Get-ExecutionPolicy)");
+            // A parent PowerShell 7 (as on CI runners) leaves its module paths in PSModulePath, and
+            // Windows PowerShell then cannot autoload its own Get-ExecutionPolicy under Restricted.
+            let output = std::process::Command::new("powershell.exe")
+                .env_remove("PSModulePath")
+                .args(["-NoProfile", "-ExecutionPolicy", policy, "-Command", &probe])
+                .output()
+                .expect("run powershell.exe");
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            assert!(
+                output.status.success(),
+                "policy {policy} failed: status={} stdout={stdout:?} stderr={stderr:?}",
+                output.status
+            );
+            assert!(
+                stderr.is_empty(),
+                "policy {policy} printed stderr: {stderr:?}"
+            );
+            assert_eq!(
+                stdout, policy,
+                "policy {policy} must not be weakened by shell integration"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

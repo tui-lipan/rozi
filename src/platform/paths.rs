@@ -235,12 +235,45 @@ fn xdg_user_dir_value(value: &str, home: &std::path::Path) -> Option<PathBuf> {
 
 pub(crate) const ROZI_RUNTIME_DIR_ENV: &str = "ROZI_RUNTIME_DIR";
 
+/// Strip a Windows `\\?\` verbatim prefix from a canonicalized path when the plain spelling is
+/// equivalent, so downstream tools that reject verbatim paths (such as PowerShell treating `\\?\`
+/// as a remote UNC path under `RemoteSigned`) receive a normal drive or UNC path.
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let simplified = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            rest.to_owned()
+        } else {
+            return path;
+        }
+    } else {
+        return path;
+    };
+    if simplified.len() >= 248
+        || simplified
+            .split('\\')
+            .any(|part| part.ends_with([' ', '.']))
+    {
+        return path;
+    }
+    PathBuf::from(simplified)
+}
+
 /// Select an isolated root before starting any work or subprocesses. Children keep the root but
 /// get their own routing variables when Rozi starts them.
 pub(crate) fn select_runtime_dir(path: &std::path::Path) -> io::Result<()> {
     let root = std::env::current_dir()?.join(path);
     fs_security::ensure_private_dir(&root)?;
-    let root = root.canonicalize()?;
+    let root = strip_windows_verbatim_prefix(root.canonicalize()?);
     // Called on startup, before any threads have read or captured the process environment.
     unsafe {
         for (key, _) in std::env::vars_os() {
@@ -834,6 +867,46 @@ mod unix_shared_dir {
     }
 }
 
+static DESKTOP_COMPANION: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(crate) fn use_desktop_companion(path: PathBuf) {
+    let _ = DESKTOP_COMPANION.set(path);
+}
+
+/// Executable for terminal CLI operations and detached servers.
+pub(crate) fn rozi_executable() -> io::Result<PathBuf> {
+    match DESKTOP_COMPANION.get() {
+        Some(path) if path.is_file() => Ok(path.clone()),
+        Some(_) => find_desktop_companion(),
+        None => std::env::current_exe(),
+    }
+}
+
+/// Find the terminal binary installed alongside the desktop client or available on PATH.
+pub(crate) fn find_desktop_companion() -> io::Result<PathBuf> {
+    let sibling = std::env::current_exe()?.with_file_name(desktop_companion_name());
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    find_desktop_companion_in(sibling, &paths)
+}
+
+fn desktop_companion_name() -> String {
+    format!("rozi{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn find_desktop_companion_in(sibling: PathBuf, paths: &std::ffi::OsStr) -> io::Result<PathBuf> {
+    let name = desktop_companion_name();
+    std::iter::once(sibling)
+        .chain(std::env::split_paths(paths).map(|dir| dir.join(&name)))
+        .filter_map(|path| path.canonicalize().ok())
+        .find(|path| super::command::program_exists(&path.to_string_lossy()))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "install the matching rozi binary alongside rozi-desktop or on PATH",
+            )
+        })
+}
+
 /// This binary's own path, injected into spawned processes as `ROZI_BIN`.
 ///
 /// Everything on the extension surface - a picker, a publisher, a hook, a service - reaches back
@@ -847,27 +920,23 @@ mod unix_shared_dir {
 ///
 /// `None` when the platform cannot answer, which is not an error: callers fall back to `PATH`.
 pub fn current_binary() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .map(|path| runnable_binary(path, std::process::id()))
+    let path = rozi_executable().ok()?;
+    #[cfg(target_os = "linux")]
+    if DESKTOP_COMPANION.get().is_none() {
+        return Some(runnable_cli_binary(path, std::process::id()));
+    }
+    Some(path)
 }
 
-/// An update can unlink the binary a long-lived server runs from, and Linux then reports it as
-/// `rozi (deleted)`, which nothing can run. A process holding that path must keep reaching this
-/// build rather than the updated one, whose protocol may not match. `/proc/<pid>/exe` still runs it
-/// for as long as this process lives, and everything given the path dies with this process's session.
+/// An update can unlink the CLI binary a long-lived server runs from. On Linux, executing
+/// `/proc/<pid>/exe` keeps reaching the same build and protocol for as long as that process lives.
 #[cfg(target_os = "linux")]
-fn runnable_binary(path: PathBuf, pid: u32) -> PathBuf {
+fn runnable_cli_binary(path: PathBuf, pid: u32) -> PathBuf {
     if path.exists() {
         path
     } else {
         PathBuf::from(format!("/proc/{pid}/exe"))
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn runnable_binary(path: PathBuf, _pid: u32) -> PathBuf {
-    path
 }
 
 /// The state directory, made private to its owner, repairing the permissions if it is not.
@@ -1438,14 +1507,39 @@ mod tests {
     #[test]
     fn a_binary_an_update_unlinked_is_still_reached_through_its_process() {
         let exe = std::env::current_exe().unwrap();
-        assert_eq!(runnable_binary(exe.clone(), std::process::id()), exe);
+        assert_eq!(runnable_cli_binary(exe.clone(), std::process::id()), exe);
 
         let unlinked = PathBuf::from(format!("{} (deleted)", exe.display()));
-        let runnable = runnable_binary(unlinked, std::process::id());
+        let runnable = runnable_cli_binary(unlinked, std::process::id());
         assert_eq!(
             runnable.canonicalize().unwrap(),
             exe.canonicalize().unwrap()
         );
+    }
+
+    #[test]
+    fn desktop_companion_is_found_on_path_after_the_sibling_disappears() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("install");
+        fs::create_dir(&install).unwrap();
+        let sibling = root.path().join(desktop_companion_name());
+        let installed = install.join(desktop_companion_name());
+        for path in [&sibling, &installed] {
+            fs::write(path, b"cli executable fixture").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+
+        let paths = std::env::join_paths([&install]).unwrap();
+        let discover = || find_desktop_companion_in(sibling.clone(), &paths);
+        assert_eq!(discover().unwrap(), sibling.canonicalize().unwrap());
+        fs::remove_file(&sibling).unwrap();
+        assert_eq!(discover().unwrap(), installed.canonicalize().unwrap());
+        fs::remove_file(&installed).unwrap();
+        assert_eq!(discover().unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

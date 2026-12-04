@@ -57,6 +57,7 @@ pub(super) struct StartupTasks {
     pub(super) count_usage: bool,
     pub(super) watch_hangup: bool,
     pub(super) control_listener: Option<crate::platform::ipc::IpcListener>,
+    pub(super) desktop_listener: Option<crate::platform::desktop_instance::InstanceListener>,
     pub(super) event_hub: events::EventHub,
     pub(super) start: SessionStart,
     pub(super) remote_config: config::RemoteConfig,
@@ -121,6 +122,15 @@ impl StartupTasks {
             let event_hub = self.event_hub.clone();
             std::thread::spawn(move || {
                 crate::ops::control_listener::run_listener(listener, listener_link, event_hub)
+            });
+        }
+        if let Some(listener) = self.desktop_listener.take() {
+            let link = link.clone();
+            std::thread::spawn(move || {
+                listener.run(|token| {
+                    let token = token.map(tui_lipan::host::ActivationToken::new);
+                    link.send_if_not_cancelled(Msg::DesktopActivate(token))
+                });
             });
         }
         let theme_tick = self.theme_tick;

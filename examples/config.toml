@@ -99,6 +99,25 @@
 # scrollable, or monocle.
 #default = "dwindle"
 
+[desktop]
+# Themed title bar follows the desktop app's background on macOS.
+#macos_titlebar = "themed"
+# Optional custom PNG. Relative paths start beside this config file.
+#icon = "rozi-icon.png"
+
+[desktop.font]
+# Family names in fallback order. Empty selects the system monospace font.
+#family = []
+# Points. One point is 4/3 logical pixels.
+#size = 12
+#ligatures = false
+#features = {}
+#variations = {}
+#hinting = "light"
+#icons = "next-blank"
+# Signed adjustment to the natural row height, in logical pixels.
+#adjust_cell_height = 0
+
 [pane]
 # Minimum interval between live PTY resize batches. 16 tracks a 60 Hz render loop;
 # use 0 to forward every geometry report immediately.

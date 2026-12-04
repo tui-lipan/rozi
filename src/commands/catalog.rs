@@ -13,7 +13,6 @@ pub(crate) struct BuiltinCommand {
 }
 
 pub(crate) const FORWARD_PREFIX_COMMAND_ID: &str = "rozi.forward-prefix";
-pub(super) const PASTE_DIRECT_SHORTCUT: &str = "ctrl-v";
 
 /// Core actions an extension may target with `[[suggested_keybindings]]`. Keeping this as a small,
 /// explicit allowlist prevents the action registry from becoming an accidental extension API.
@@ -369,6 +368,27 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
     BuiltinCommand {
         action: Action::OpenConfigFile,
         label: "Open config file",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::Zoom(tui_lipan::host::WindowZoom::In),
+        label: "Zoom in",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::Zoom(tui_lipan::host::WindowZoom::Out),
+        label: "Zoom out",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::Zoom(tui_lipan::host::WindowZoom::Reset),
+        label: "Reset zoom",
         category: "App",
         default_keys: &[],
         palette: true,

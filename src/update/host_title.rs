@@ -1,8 +1,7 @@
-//! The host terminal's window title, kept in sync with the session and the focused pane.
+//! The native or enclosing terminal window title, kept in sync with the session and the focused pane.
 //!
 //! Recomputed after every full update, every routed key, and every focused-pane title change.
-//! The framework writes OSC 2 only when the text differs from what the host already shows, so
-//! recomputing an unchanged title costs a few small allocations and nothing on the wire.
+//! The host applies changes to its native window or via OSC 2 in a terminal.
 
 use tui_lipan::prelude::*;
 
@@ -17,7 +16,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         return;
     }
     let title = window_title(&ctx.state);
-    ctx.set_title(title);
+    let _ = ctx.host().for_pane().set_title(&title);
 }
 
 fn window_title(state: &State) -> String {

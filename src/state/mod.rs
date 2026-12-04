@@ -345,6 +345,7 @@ pub struct State {
     pub do_not_disturb: bool,
     pub(crate) sound_cues: HashMap<crate::platform::sound::Cue, std::time::Instant>,
     pub settings_number_editor: Option<SettingsNumberEditor>,
+    pub desktop_setting_editor: Option<DesktopSettingEditor>,
     pub show_theme_picker: bool,
     pub theme_picker_preview: Option<ThemePickerPreview>,
     /// The theme picker's highlighted row, index into `theme_choices()`. Drives the palette's
@@ -443,6 +444,7 @@ pub struct State {
     pub session_picker_epoch: u64,
     pub profile_picker_epoch: u64,
     pub copy_mode: Option<CopyModeState>,
+    pub(crate) copy_announcement: Option<String>,
     /// Pane whose historical viewport is retained until range-based copy feedback finishes.
     pub copy_feedback_target: Option<(AttachmentId, PaneId)>,
     pub copy_feedback_epoch: u64,
@@ -808,6 +810,7 @@ impl State {
             do_not_disturb: false,
             sound_cues: HashMap::new(),
             settings_number_editor: None,
+            desktop_setting_editor: None,
             show_theme_picker: false,
             theme_picker_preview: None,
             theme_picker_selected: None,
@@ -864,6 +867,7 @@ impl State {
             session_picker_epoch: 0,
             profile_picker_epoch: 0,
             copy_mode: None,
+            copy_announcement: None,
             copy_feedback_target: None,
             copy_feedback_epoch: 0,
             hint_mode: None,
@@ -1144,6 +1148,7 @@ impl State {
     /// client and screens; it is only torn down on quit (or when explicitly closed).
     pub fn park_current(&mut self, current_epoch: AttachmentId, replacement: Attachment) {
         let mut parked = std::mem::replace(&mut self.attachment, replacement);
+        parked.clear_pending_pane_input();
         parked.epoch = current_epoch;
         parked.parked_seq = self.next_parked_seq();
         self.background.insert(current_epoch, parked);
@@ -1160,6 +1165,7 @@ impl State {
         let restored = self.background.remove(&id)?;
         let restored_epoch = restored.epoch;
         let mut parked = std::mem::replace(&mut self.attachment, restored);
+        parked.clear_pending_pane_input();
         parked.epoch = current_epoch;
         parked.parked_seq = self.next_parked_seq();
         self.background.insert(current_epoch, parked);

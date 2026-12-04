@@ -523,7 +523,7 @@ pub(crate) fn layer(ctx: &Context<AppRoot>, content: Rect) -> Option<(Rect, Elem
         h: f32::from(height),
     }
     .to_rect();
-    Some((rect, frame.into()))
+    Some((rect, Element::from(frame).semantic_name("Prefix commands")))
 }
 
 #[cfg(test)]

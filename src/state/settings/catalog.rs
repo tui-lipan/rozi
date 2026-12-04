@@ -23,7 +23,7 @@ use crate::state::{
     cap_styles, named_cap_style_id,
 };
 
-use super::{SettingsAction, SettingsChoiceRing, SettingsTab};
+use super::{DesktopSetting, SettingsAction, SettingsChoiceRing, SettingsTab};
 
 /// A titled run of Settings rows, browsed under one tab. A group named like its tab opens the tab
 /// without a heading of its own.
@@ -49,6 +49,7 @@ pub enum SettingsGroup {
     Workspaces,
     Confirmations,
     Updates,
+    Desktop,
 }
 
 impl SettingsGroup {
@@ -74,6 +75,7 @@ impl SettingsGroup {
             Self::Workspaces => "Workspaces",
             Self::Confirmations => "Confirmations",
             Self::Updates => "Updates",
+            Self::Desktop => "Desktop",
         }
     }
 
@@ -84,6 +86,7 @@ impl SettingsGroup {
             | Self::Borders
             | Self::Titlebar
             | Self::Pickers => SettingsTab::Appearance,
+            Self::Desktop => SettingsTab::Desktop,
             Self::Workbar | Self::Sidebar => SettingsTab::Bars,
             Self::Animations | Self::CursorTrail => SettingsTab::Motion,
             Self::Input | Self::Clipboard => SettingsTab::Input,
@@ -130,6 +133,7 @@ pub enum SettingControl {
     Cycle(&'static dyn ChoiceSetting),
     /// A row with an editor of its own, handled by name.
     Custom,
+    Desktop(DesktopSetting),
 }
 
 /// A config value, read and written in place.
@@ -1501,6 +1505,90 @@ pub static SETTINGS: &[SettingSpec] = {
                 "updates",
                 "release_notes",
             ),
+        ),
+        row(
+            DesktopFamily,
+            G::Desktop,
+            "Font family",
+            &["typeface", "fallback", "monospace"],
+            SettingControl::Desktop(DesktopSetting::Family),
+        ),
+        row(
+            DesktopSize,
+            G::Desktop,
+            "Font size",
+            &["points", "text size"],
+            SettingControl::Desktop(DesktopSetting::Size),
+        ),
+        row(
+            DesktopLigatures,
+            G::Desktop,
+            "Font ligatures",
+            &["shaping", "glyph combinations"],
+            SettingControl::Desktop(DesktopSetting::Ligatures),
+        ),
+        row(
+            DesktopFeatures,
+            G::Desktop,
+            "OpenType features",
+            &["stylistic sets", "slashed zero"],
+            SettingControl::Desktop(DesktopSetting::Features),
+        ),
+        row(
+            DesktopVariations,
+            G::Desktop,
+            "Font variations",
+            &["variable font", "weight", "font axes"],
+            SettingControl::Desktop(DesktopSetting::Variations),
+        ),
+        row(
+            DesktopHinting,
+            G::Desktop,
+            "Font hinting",
+            &["pixel grid", "antialiasing"],
+            SettingControl::Desktop(DesktopSetting::Hinting),
+        ),
+        row(
+            DesktopIcons,
+            G::Desktop,
+            "Nerd Font cell span",
+            &["glyph width", "icon overlap"],
+            SettingControl::Desktop(DesktopSetting::Icons),
+        ),
+        row(
+            DesktopCellHeight,
+            G::Desktop,
+            "Row height adjustment",
+            &["line spacing", "cell height"],
+            SettingControl::Desktop(DesktopSetting::CellHeight),
+        ),
+        row(
+            DesktopTitlebar,
+            G::Desktop,
+            "macOS title bar",
+            &["window chrome", "caption"],
+            SettingControl::Desktop(DesktopSetting::Titlebar),
+        ),
+        row(
+            DesktopIcon,
+            G::Desktop,
+            "Window icon",
+            &["PNG", "dock", "taskbar"],
+            SettingControl::Desktop(DesktopSetting::Icon),
+        ),
+        row(
+            DesktopOptionAsAlt,
+            G::Desktop,
+            "macOS Option as Alt",
+            &["modifier key", "compose"],
+            SettingControl::Desktop(DesktopSetting::OptionAsAlt),
+        ),
+        row(
+            DesktopSecondInstance,
+            G::Desktop,
+            "Second instance",
+            &["launch", "new window"],
+            SettingControl::Desktop(DesktopSetting::SecondInstance),
         ),
     ]
 };

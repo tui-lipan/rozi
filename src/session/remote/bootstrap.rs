@@ -979,7 +979,7 @@ fn install_for_platforms(
 
     let family = family_from_os(&remote_os);
     if local_os == remote_os && local_arch == remote_arch {
-        let local = std::env::current_exe()
+        let local = crate::platform::paths::rozi_executable()
             .map_err(|err| format!("cannot locate local rozi for install: {err}"))?;
         let companions = if family == RemoteFamily::Windows {
             windows_companions_beside(&local)?

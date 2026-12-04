@@ -187,7 +187,7 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     // Extension reloads must refresh command registration even when config.toml itself did not
     // change.
     ctx.state.commands_dirty = true;
-    let loaded = crate::config::load_config();
+    let loaded = crate::config::load_client_config(ctx.state.config.input.frontend);
     if loaded.rejected {
         return report_config_issues(ctx, &loaded.warnings, true, None);
     }
@@ -232,10 +232,13 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     );
     ctx.state.extension_generations = extension_generations;
     crate::ops::command_visibility::forget_retired(&mut ctx.state);
-    // Compare the name before `config` is replaced. An invalid edit of the active file keeps the
-    // cached theme; a different name that does not parse still installs Lipan.
+    // Compare the name before replacing the config so a bad edit keeps the cached theme.
     let theme = crate::ops::theme::theme_to_install(ctx, &resolved, &new_config.theme.name);
+    let font_changed = ctx.state.config.desktop_font != new_config.desktop_font;
     ctx.state.config = new_config;
+    if font_changed {
+        sync_desktop_font(ctx);
+    }
     crate::ops::theme::apply_resolved_theme(ctx, theme);
     // And again for the release check. A changed `interval_hours` needs no kick: the loop reads
     // the interval each time it reschedules, so the next tick already uses the new one.
@@ -315,6 +318,33 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
         }))
     } else {
         Update::full()
+    }
+}
+
+pub(crate) fn sync_desktop_font(ctx: &Context<AppRoot>) {
+    let host = ctx.host();
+    if host.supports_window_font() {
+        let _ = host.set_window_font(
+            ctx.state.config.desktop_font.clone(),
+            ctx.link().callback(Msg::DesktopFontApplied),
+        );
+    }
+}
+
+pub(crate) fn report_desktop_font(
+    ctx: &mut Context<AppRoot>,
+    result: tui_lipan::host::ServiceResult<Vec<String>>,
+) -> Update {
+    match result {
+        Ok(missing) if !missing.is_empty() => {
+            let text = format!("Unavailable: {}. Using fallback fonts.", missing.join(", "));
+            crate::pane::pty_events::notify_warning(ctx, "Desktop font", text);
+            Update::full()
+        }
+        Ok(_) => Update::none(),
+        Err(error) => {
+            crate::pane::pty_events::notify_error(ctx, "Desktop font", error.to_string()).update()
+        }
     }
 }
 

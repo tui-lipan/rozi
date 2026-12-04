@@ -56,6 +56,14 @@ fn open_with(
     expected: Option<Version>,
     note: Option<String>,
 ) -> Update {
+    if ctx.cell_size().is_some() {
+        crate::pane::pty_events::notify_error(
+            ctx,
+            "Restart rozi-desktop",
+            "Close the window and reopen rozi-desktop to restart it.",
+        );
+        return Update::none();
+    }
     if ctx.state.relaunch.dialog.is_some() || ctx.state.relaunch.restore.is_some() {
         return Update::none();
     }

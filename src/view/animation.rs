@@ -137,6 +137,20 @@ pub(crate) fn transition_config_for(
     anim::geometry_transition_for_pane(&ctx.state, pane, viewport_changed, Some(target_rect))
 }
 
+/// A keyed wrapper keeps pane geometry in the host renderer across layout changes.
+pub(crate) fn pane_surface(
+    element: Element,
+    key: String,
+    config: TransitionConfig,
+    motion: bool,
+) -> Element {
+    Animated::new(element)
+        .position_transition(motion)
+        .size_transition(motion)
+        .transition(config)
+        .key(key)
+}
+
 /// Slide progress for an opening or closing pane: `0.0` fully outside its tile, `1.0` deployed.
 ///
 /// Mirrors [`window_opacity_config`]'s mechanism - the target flips when `opening` clears or

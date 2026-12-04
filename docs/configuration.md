@@ -113,7 +113,7 @@ session's panes.
 | `shell`, `login_shell`, `shell_integration.mode`, `cwd`, `environment.forward` | New panes only. |
 | `command_shell` | New command, hook, service, sidebar, and workbar executions. |
 | `scrollback` | New terminal screens. Restart an existing session server for its new panes to use it. |
-| `window_title` | On save. Changing it to `""` keeps the last title until rozi exits. |
+| `window_title` | On save. An empty value keeps the last window title. |
 | `frame_rate` | Next client launch or reattach. |
 | `updates.interval_hours` | The next re-check. |
 | `sidebar.startup` | Next client launch. Reload never opens or closes the sidebar. |
@@ -182,7 +182,7 @@ started there is visible to your desktop clients.
 | `scrollback` | integer | `5000` | Minimum `1`. |
 | `frame_rate` | integer | `120` | Clamped to `15..=480` with a warning. |
 | `nerd_icons` | bool | `true` | Uses [Nerd Font](https://www.nerdfonts.com/) glyphs in rozi's chrome. |
-| `window_title` | string | `"rozi · {session} · {pane}"` | Terminal window title. Placeholders: `{session}` (empty for a temporary session), `{pane}` (the focused pane's title), `{cwd}`, `{host}`. An empty placeholder drops the text after it. `""` leaves the title alone. |
+| `window_title` | string | `"rozi · {session} · {pane}"` | Native and enclosing terminal window title. It follows the active session and the focused pane as you switch panes and workspaces, including the pane title from OSC 0 or OSC 2. Placeholders: `{session}` (empty for a temporary session), `{pane}` (the focused pane's title), `{cwd}`, `{host}`. An empty placeholder drops the text after it. `""` leaves the title alone. |
 
 With `nerd_icons` on, rozi draws private-use glyphs for pane title icons, workbar location and
 named-session badges, the Sessions sidebar client-count badge, directory chevrons, the Files
@@ -313,6 +313,64 @@ focused.
 
 An error alert clears once you use the pane, even while the failure lasts; the sidebar keeps showing
 the failed row.
+
+## `[desktop]`
+
+In Rozi Desktop, open **Settings → Desktop** to edit these preferences and the font
+settings below. The page saves to the same `config.toml` as the other Settings pages.
+Font changes apply immediately. Relaunch for the icon, macOS title bar, or Option-key
+behavior. Changes to `second_instance` take effect on the next launch.
+
+| Key | Values | Default | Description |
+| --- | --- | --- | --- |
+| `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
+| `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
+| `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
+| `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
+
+On Windows 11 the caption tracks the current Rozi background. On Wayland, the launcher and
+taskbar get the icon from the `Icon=` field of `dev.tui_lipan.rozi.desktop`. Wayland client-side
+decorations follow the app's light or dark background.
+
+On layouts such as Polish Pro, use `"none"` to type with either Option key or `"left"` to keep
+the right Option key for composed text and the left key for shortcuts. Option+Enter and
+Option+arrow still work as Alt shortcuts when Option produces no text.
+
+### `[desktop.font]`
+
+```toml
+[desktop.font]
+family = ["JetBrains Mono", "Noto Sans Mono"]
+size = 13
+ligatures = true
+features = { zero = true, ss01 = 1 }
+variations = { wght = 500 }
+hinting = "light"
+icons = "next-blank"
+adjust_cell_height = 1
+```
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `family` | System monospace | One family name or a list in preference order. The first usable family sets the cell size. Rozi names missing families in a warning and keeps rendering with fallback. |
+| `size` | `12` | Font size from 6 to 72 points. One point is 4/3 logical pixels before display scaling. |
+| `ligatures` | `false` | Allow glyphs to combine across cells. |
+| `features` | `{}` | Four-character OpenType tags mapped to booleans or nonnegative integers. |
+| `variations` | `{}` | Four-character variable font axis tags mapped to numeric values. |
+| `hinting` | `"light"` | Vertical pixel fitting. Use `"none"` to disable it. |
+| `icons` | `"next-blank"` | A Nerd Font icon may use the following blank cell. Use `"own-cells"` to restrict the icon to its assigned cells. |
+| `adjust_cell_height` | `0` | Add or remove logical pixels per row. The result stays between half and twice the natural height. |
+
+Saving the config applies font changes in an open window. The window keeps
+its pixel dimensions and its panes reflow. On macOS, use Cmd+Plus, Cmd+Minus,
+and Cmd+0 to zoom in, out, or reset. On Linux and Windows, use Ctrl with the
+same keys. Equals and Shift+Equals also zoom in. Each step is one point.
+Zoom belongs to the current window and resets when its base font changes.
+
+Rebind `zoom-in`, `zoom-out`, and `zoom-reset` in `[keys]`. Set an entry to
+`"none"` to pass its default keys through to the pane. If you have enabled
+the Super modifier mirror on macOS, Cmd+Equals and Cmd+Minus keep their
+split-resize actions. Cmd+Plus still zooms in.
 
 ## `[animations]`
 

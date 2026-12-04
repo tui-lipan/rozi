@@ -13,6 +13,7 @@ use crate::state::{AlertMode, PaneBorderStyle, parse_cap_style};
 
 use super::appearance::{apply_animations, resolve_pane_padding};
 use super::commands::build_named_commands;
+use super::desktop_font::DesktopFontFileConfig;
 use super::input::{apply_input_config, build_key_sources};
 use super::keymap::{KeymapOwner, hard_claims, resolve_key_overrides};
 use super::rules::{build_hints, build_rules};
@@ -103,6 +104,7 @@ struct FileConfig {
     frame_rate: Option<u16>,
     nerd_icons: Option<bool>,
     window_title: Option<String>,
+    desktop: DesktopFileConfig,
     cursor: CursorFileConfig,
     input: InputFileConfig,
     animations: AnimationFileConfig,
@@ -136,6 +138,16 @@ struct FileConfig {
     capture: CaptureFileConfig,
     recording: RecordingFileConfig,
     keys: HashMap<String, KeyBindingSpec>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct DesktopFileConfig {
+    second_instance: Option<String>,
+    macos_option_as_alt: Option<String>,
+    macos_titlebar: Option<String>,
+    icon: Option<String>,
+    font: DesktopFontFileConfig,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -770,6 +782,10 @@ pub fn config_text_changed_on_disk() -> bool {
 }
 
 pub fn load_config() -> LoadedConfig {
+    load_client_config(InputFrontend::Terminal)
+}
+
+pub(crate) fn load_client_config(frontend: InputFrontend) -> LoadedConfig {
     let path = config_path();
     // Before the scan, so an installation that lands during it still reads as unseen.
     super::extensions::revision::note(super::extensions::revision::read());
@@ -779,12 +795,12 @@ pub fn load_config() -> LoadedConfig {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             note_config_text(None);
-            return load_config_from_text_with_extensions("", &path, extension_scan, Vec::new());
+            return load_config_for_client("", &path, extension_scan, Vec::new(), frontend);
         }
         Err(err) => {
             note_config_text(None);
             let mut loaded =
-                load_config_from_text_with_extensions("", &path, extension_scan, Vec::new());
+                load_config_for_client("", &path, extension_scan, Vec::new(), frontend);
             loaded.warnings.insert(
                 0,
                 format!("Config read failed for {}: {err}", path.display()),
@@ -795,17 +811,18 @@ pub fn load_config() -> LoadedConfig {
     };
     note_config_text(Some(text.clone()));
 
-    load_config_from_text_with_extensions(&text, &path, extension_scan, Vec::new())
+    load_config_for_client(&text, &path, extension_scan, Vec::new(), frontend)
 }
 
 /// Load a config document that has not been written yet, through the full pipeline including
 /// installed extensions, so an editor can validate exactly what a reload would produce.
-pub fn load_config_candidate(text: &str) -> LoadedConfig {
-    load_config_from_text_with_extensions(
+pub(crate) fn load_config_candidate(text: &str, frontend: InputFrontend) -> LoadedConfig {
+    load_config_for_client(
         text,
         &config_path(),
         super::extensions::scan_extensions(),
         Vec::new(),
+        frontend,
     )
 }
 
@@ -884,13 +901,25 @@ fn apply_recording_config(
     }
 }
 
+#[cfg(test)]
 fn load_config_from_text_with_extensions(
     text: &str,
     path: &Path,
     extensions: super::extensions::ExtensionScan,
+    warnings: Vec<String>,
+) -> LoadedConfig {
+    load_config_for_client(text, path, extensions, warnings, InputFrontend::Terminal)
+}
+
+fn load_config_for_client(
+    text: &str,
+    path: &Path,
+    extensions: super::extensions::ExtensionScan,
     mut warnings: Vec<String>,
+    frontend: InputFrontend,
 ) -> LoadedConfig {
     let mut config = Config::default();
+    config.input.frontend = frontend;
 
     let Some(parsed) = parse_file_config(text, path, &mut warnings) else {
         let contributions = extensions.into_contributions(&[], &Default::default());
@@ -933,6 +962,40 @@ fn load_config_from_text_with_extensions(
         return LoadedConfig::rejected(config, warnings);
     };
 
+    if let Some(second_instance) = parsed.desktop.second_instance.as_deref() {
+        match second_instance {
+            "focus" => config.desktop_second_instance = DesktopSecondInstance::Focus,
+            "new-window" => config.desktop_second_instance = DesktopSecondInstance::NewWindow,
+            _ => warnings.push(format!(
+                "Ignored desktop.second_instance {second_instance:?} (expected focus or new-window)"
+            )),
+        }
+    }
+    if let Some(option_as_alt) = parsed.desktop.macos_option_as_alt.as_deref() {
+        match option_as_alt {
+            "none" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::None,
+            "left" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::Left,
+            "right" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::Right,
+            "both" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::Both,
+            _ => warnings.push(format!(
+                "Ignored desktop.macos_option_as_alt {option_as_alt:?} (expected none, left, right or both)"
+            )),
+        }
+    }
+    if let Some(style) = parsed.desktop.macos_titlebar.as_deref() {
+        match style {
+            "themed" => config.desktop_macos_titlebar = DesktopMacosTitlebar::Themed,
+            "native" => config.desktop_macos_titlebar = DesktopMacosTitlebar::Native,
+            _ => warnings.push(format!(
+                "Ignored desktop.macos_titlebar {style:?} (expected themed or native)"
+            )),
+        }
+    }
+    config.desktop_icon = non_empty(parsed.desktop.icon).map(|icon| {
+        let icon = expand_path(icon);
+        path.parent().unwrap_or_else(|| Path::new("")).join(icon)
+    });
+    config.desktop_font = parsed.desktop.font.resolve(&mut warnings);
     if let Some(shell) = non_empty_argv(parsed.shell) {
         config.shell = Some(shell);
     }
@@ -1980,6 +2043,79 @@ fn non_empty_argv(value: Option<ShellFileValue>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod file_tests {
     use super::*;
+
+    #[test]
+    fn desktop_font_keeps_family_order_and_reports_invalid_keys() {
+        let loaded = load_config_from_text(
+            r#"
+                [desktop.font]
+                family = [" JetBrains Mono ", "Monospace"]
+                size = 14
+                ligatures = true
+                features = { zero = true, ss01 = 2, bad = false }
+                variations = { wght = 510 }
+                hinting = "none"
+                icons = "own-cells"
+                adjust_cell_height = -2
+                typo = true
+            "#,
+            Path::new("config.toml"),
+        );
+        assert!(!loaded.rejected, "{:?}", loaded.warnings);
+        let font = loaded.config.desktop_font;
+        assert_eq!(font.families, ["JetBrains Mono", "Monospace"]);
+        assert_eq!(font.points.to_bits(), 14.0_f32.to_bits());
+        assert!(font.ligatures);
+        assert_eq!(font.features, [(*b"ss01", 2), (*b"zero", 1)]);
+        assert_eq!(font.variations, [(*b"wght", 510.0)]);
+        assert!(!font.hinting);
+        assert!(!font.wide_icons);
+        assert_eq!(font.adjust_cell_height.to_bits(), (-2.0_f32).to_bits());
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
+        for key in ["desktop.font.typo", "desktop.font.features.bad"] {
+            assert!(loaded.warnings.iter().any(|warning| warning.contains(key)));
+        }
+
+        let loaded = load_config_from_text(
+            "[desktop.font]\nfamily = \"Menlo\"\nsize = 200",
+            Path::new("config.toml"),
+        );
+        assert_eq!(loaded.config.desktop_font.families, ["Menlo"]);
+        assert_eq!(
+            loaded.config.desktop_font.points.to_bits(),
+            tui_lipan::host::WindowFont::default().points.to_bits()
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("desktop.font.size"))
+        );
+    }
+
+    #[test]
+    fn macos_option_as_alt_loads_with_a_safe_default() {
+        for (value, expected) in [
+            ("none", DesktopMacosOptionAsAlt::None),
+            ("left", DesktopMacosOptionAsAlt::Left),
+            ("right", DesktopMacosOptionAsAlt::Right),
+            ("both", DesktopMacosOptionAsAlt::Both),
+        ] {
+            let text = format!("[desktop]\nmacos_option_as_alt = \"{value}\"");
+            let loaded = load_config_from_text(&text, Path::new("config.toml"));
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.desktop_macos_option_as_alt, expected);
+        }
+
+        for text in ["", "[desktop]\nmacos_option_as_alt = \"invalid\""] {
+            let loaded = load_config_from_text(text, Path::new("config.toml"));
+            assert_eq!(
+                loaded.config.desktop_macos_option_as_alt,
+                DesktopMacosOptionAsAlt::None
+            );
+            assert_eq!(loaded.warnings.len(), usize::from(!text.is_empty()));
+        }
+    }
 
     #[test]
     fn structured_hooks_parse_and_keep_multiple_entries() {

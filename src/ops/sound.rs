@@ -19,11 +19,16 @@ pub(crate) fn cue(ctx: &mut Context<AppRoot>, cue: Cue) -> bool {
     {
         return false;
     }
-    crate::platform::sound::play(
-        cue,
-        sounds.file_for(cue).map(std::path::PathBuf::as_path),
-        sounds.player.as_deref(),
-    );
+    let file = sounds.file_for(cue).map(std::path::PathBuf::as_path);
+    let player = sounds.player.as_deref();
+    if cue == Cue::Bell && file.is_none() && player.is_none() {
+        match ctx.host().for_pane().ring_bell() {
+            Ok(()) => return true,
+            Err(tui_lipan::host::ServiceError::Unsupported) => {}
+            Err(_) => return false,
+        }
+    }
+    crate::platform::sound::play(cue, file, player);
     true
 }
 

@@ -271,7 +271,7 @@ fn apply_agents(
         let mut edges = crate::update::session::status::summary_edges(before, agent);
         edges.claim(&agent.reference.pane);
         crate::pane::pty_events::maybe_notify_session_agent(
-            &ctx.state.config,
+            ctx,
             Some(&host),
             &agent.session,
             &agent.label,

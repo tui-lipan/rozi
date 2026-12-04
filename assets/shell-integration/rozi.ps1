@@ -1,15 +1,15 @@
-# rozi shell integration for PowerShell (cross-platform plan Phase 8).
+﻿# rozi shell integration for PowerShell (cross-platform plan Phase 8).
 #
 # Emits OSC 7 and OSC 9;9 (cwd), OSC 133 A/B/C/D (command lifecycle), and a rozi-namespaced
 # OSC 133 `rozi_exe=` parameter carrying only the executable basename - never a full command
 # line - so rozi's smart focus and pane-runtime-state tracking work without process inspection,
 # which on Windows reads only which agent a pane runs.
 #
-# Loaded by rozi itself via `-NoExit -Command ". <this file>"`, which runs *after* the user's
-# `$PROFILE`, so every prompt customization and PSReadLine setting is already in place and gets
-# wrapped rather than replaced. No dotfile and no registry key is ever modified. Also safe to
-# dot-source from `$PROFILE` by hand (see docs/terminal.md) for shells rozi did not launch;
-# sourcing it twice is a no-op.
+# Loaded by rozi itself via `-NoExit -Command ". ([ScriptBlock]::Create(...))"`, which runs *after*
+# the user's `$PROFILE` and works under every execution policy without weakening it, so every prompt
+# customization and PSReadLine setting is already in place and gets wrapped rather than replaced.
+# No dotfile and no registry key is ever modified. Also safe to dot-source from `$PROFILE` by hand
+# (see docs/terminal.md) for shells rozi did not launch; sourcing it twice is a no-op.
 #
 # Compatible with Windows PowerShell 5.1 (hence `[char]0x1b` rather than the `` `e `` escape, which
 # only exists in PowerShell 6+).

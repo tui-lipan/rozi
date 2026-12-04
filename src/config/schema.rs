@@ -49,8 +49,18 @@ impl WmModifier {
     }
 }
 
+/// Which frontend provides the client's keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputFrontend {
+    #[default]
+    Terminal,
+    Desktop,
+    MacosDesktop,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputConfig {
+    pub frontend: InputFrontend,
     pub prefix: KeyBinding,
     pub modifier: WmModifier,
     /// When true (the default), every built-in default key is also registered as a held
@@ -158,6 +168,7 @@ impl WhichKey {
 impl Default for InputConfig {
     fn default() -> Self {
         Self {
+            frontend: InputFrontend::Terminal,
             prefix: KeyBinding::from_str("ctrl-a").expect("default prefix key parses"),
             modifier: WmModifier::Alt,
             modifier_shortcuts: true,
@@ -1463,6 +1474,32 @@ pub struct EnvironmentConfig {
 /// Default `window_title`: rozi, the session when it has a name, and the focused pane.
 pub const DEFAULT_WINDOW_TITLE: &str = "rozi · {session} · {pane}";
 
+/// What an unqualified second launch of rozi-desktop does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopSecondInstance {
+    #[default]
+    Focus,
+    NewWindow,
+}
+
+/// Which macOS Option keys the native frontend treats as Alt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopMacosOptionAsAlt {
+    #[default]
+    None,
+    Left,
+    Right,
+    Both,
+}
+
+/// Native macOS window title bar style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopMacosTitlebar {
+    #[default]
+    Themed,
+    Native,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Interactive-shell override (argument-preserving; first element is the program). `None`
@@ -1493,9 +1530,15 @@ pub struct Config {
     /// File-kind icons in the sidebar still need the per-tab `icons` flag as well. On by default
     /// so existing installs keep their current look.
     pub nerd_icons: bool,
-    /// Format of the host terminal's window title, kept in sync with the session and focused pane
+    /// Format of the native or enclosing terminal window's title, kept in sync with the session and focused pane
     /// (see `update::host_title`). Empty leaves the host title alone.
     pub window_title: String,
+    pub desktop_second_instance: DesktopSecondInstance,
+    /// Which macOS Option keys act as Alt shortcuts in native windows.
+    pub desktop_macos_option_as_alt: DesktopMacosOptionAsAlt,
+    pub desktop_macos_titlebar: DesktopMacosTitlebar,
+    pub desktop_icon: Option<PathBuf>,
+    pub desktop_font: tui_lipan::host::WindowFont,
     pub cursor: super::CursorConfig,
     pub input: InputConfig,
     pub animations: WindowAnimationConfig,
@@ -2780,6 +2823,11 @@ impl Default for Config {
             frame_rate: DEFAULT_FRAME_RATE,
             nerd_icons: true,
             window_title: DEFAULT_WINDOW_TITLE.to_string(),
+            desktop_second_instance: DesktopSecondInstance::default(),
+            desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),
+            desktop_macos_titlebar: DesktopMacosTitlebar::default(),
+            desktop_icon: None,
+            desktop_font: tui_lipan::host::WindowFont::default(),
             cursor: super::CursorConfig::default(),
             input: InputConfig::default(),
             animations: WindowAnimationConfig::default(),

@@ -145,6 +145,50 @@ unless you install Zig 0.17 and add `--features ghostty-engine`. See
 The manifest resolves `tui-lipan` from crates.io, so you do not need a separate `tui-lipan`
 checkout.
 
+## Build the native window
+
+`rozi-desktop` uses the same config, session servers, and control commands as `rozi`.
+The separate Arch package recipe installs the app launcher, icon and
+AppStream metadata alongside the matching `rozi` or `rozi-bin` package.
+For a source build, build both binaries into the same directory. `tui-lipan-desktop` comes from
+crates.io.
+
+```sh
+cargo build --bin rozi
+cargo build --manifest-path desktop/Cargo.toml --target-dir target
+target/debug/rozi-desktop
+```
+
+The desktop package is built separately. `rozi-desktop` looks for the matching `rozi` binary
+beside itself, then on `PATH`. If you enable `ghostty-engine`, build both binaries with that
+feature. The desktop source currently needs the corresponding development revision of
+`tui-lipan`. Apply its Cargo patch locally when building from the milestone branches.
+
+Use `rozi-desktop sessions attach NAME` to attach, or `rozi-desktop sessions new NAME` to
+start a named session. Closing the window detaches. Reattach to a named session from either
+binary. Disposable sessions still expire after their usual no-client grace period.
+
+An unqualified launch focuses the primary window by default. On Wayland, a launcher token
+allows the compositor to grant focus. Otherwise Rozi asks for attention. Pass
+`--new-window` or set `[desktop] second_instance = "new-window"` to open a separate window.
+A launch with a session target also opens a separate window. For a file manager, use
+`rozi-desktop --open %f`. It starts a new session in a selected directory or in the parent
+directory of a selected file.
+
+A shell-less launch reads your Unix login environment and uses your home directory if the
+launcher started in the filesystem root. Explicit session directories take precedence.
+
+- `theme.name = "system"` uses the desktop palette and light or dark preference. Symbolic ANSI
+  colors use the window palette. Terminal palette probes and UTF-8 capability checks are
+  unnecessary in the native window.
+- `rozi-desktop doctor` identifies the native window host. Use `rozi doctor` to inspect a
+  terminal.
+- `$EDITOR` for config and scrollback still opens inside a pane. Use the window manager to
+  move, resize, or close the client. To restart the native client, close the window and
+  relaunch it.
+- Pane graphics and mouse input use the desktop frontend. Clipboard writes, URLs, and
+  notifications from remote panes follow the same Rozi permissions as local panes.
+
 ## Update or roll back
 
 These commands work on installs made by the install scripts:

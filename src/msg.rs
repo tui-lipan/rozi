@@ -14,6 +14,7 @@ pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdate
 
 #[derive(Clone)]
 pub enum Msg {
+    DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
     GitDiff(crate::ops::git_diff::Message),
     #[cfg(feature = "ghostty-engine")]
     IdleCompressionTick,
@@ -92,6 +93,7 @@ pub enum Msg {
     /// Windows console close/logoff/shutdown). Delivered from
     /// [`crate::platform::server_lifecycle::on_hangup`]'s worker thread so the clean detach path
     /// runs instead of the process dying where it stands.
+    DesktopActivate(Option<tui_lipan::host::ActivationToken>),
     Hangup,
     RunAction(Action),
     /// One handoff or completion paint for a node-owned visual fade, never a frame ticker.
@@ -197,6 +199,10 @@ pub enum Msg {
     },
     CloseExtensionDetail,
     CloseSettingsNumberEditor,
+    DesktopSettingChanged(InputEvent),
+    DesktopSettingSave,
+    DesktopSettingsSaved,
+    DesktopSettingCancel,
     /// An edit to the Settings number editor's field at this index.
     SettingsNumberChanged(usize, InputEvent),
     /// Focus landed on the number editor's field at this index, so the dialog can mark it.
@@ -700,6 +706,15 @@ pub enum Msg {
     PruneClosed(u64, PaneId, u64),
     CopyFeedbackExpired(u64, PaneId, u64),
     PanePaste(PaneId, TerminalPasteEvent),
+    PaneClipboardRead {
+        id: PaneId,
+        local: bool,
+        generation: u64,
+        epoch: u64,
+        ticket: u64,
+        content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
+    },
+    PaneUrlOpened(tui_lipan::host::ServiceResult),
     AttachmentUploadFinished(std::result::Result<(), String>),
     PaneInput(PaneId, TerminalInputEvent),
     PaneKey(PaneId, KeyEvent),

@@ -24,6 +24,7 @@ pub(crate) fn particle_pane(
     seed: u64,
     key: Key,
     theme: &Theme,
+    fill_viewport: bool,
     handoff: Option<(u64, crate::state::HandoffDirection)>,
 ) -> (FloatRect, Element) {
     // Keep this wrapper mounted at rest as well: changing terminal ancestry on the final frame
@@ -38,16 +39,40 @@ pub(crate) fn particle_pane(
     // that same rounding. Mixing it with the float rect clipped a column (or row) off a pane whose
     // fractional origin sat past the left (or top) canvas edge.
     let pane = rect.to_rect();
-    let left = (pane.x - pad_x).max(0);
-    let top = (pane.y - pad_y).max(0);
+    let left = pane.x.saturating_sub(pad_x);
+    let top = pane.y.saturating_sub(pad_y);
+    // The native wrapper uses unsigned padding inside the pane. Keep its origin signed
+    // so the workspace clips it from the outside and the pane can still receive input.
+    let (left, top) = if fill_viewport {
+        (left, top)
+    } else {
+        (left.max(0), top.max(0))
+    };
     let inner = Rect {
         x: pane.x - left,
         y: pane.y - top,
         w: pane.w,
         h: pane.h,
     };
-    let canvas = Canvas::new().passthrough(true).child_at(inner, child);
-    let mut scope = EffectScope::new().child(canvas);
+    let body: Element = if fill_viewport {
+        // Keep the padding for effects while letting the pane fill the held motion allocation.
+        Frame::new()
+            .border(false)
+            .padding(Padding {
+                left: inner.x as u16,
+                top: inner.y as u16,
+                right: pad_x as u16,
+                bottom: pad_y as u16,
+            })
+            .child(child)
+            .into()
+    } else {
+        Canvas::new()
+            .passthrough(true)
+            .child_at(inner, child)
+            .into()
+    };
+    let mut scope = EffectScope::new().child(body);
     if !matches!(motion, PanePaintMotion::Fixed(1.0)) {
         scope = scope.custom_effect(ParticleEffect::new(
             inner,
@@ -660,6 +685,7 @@ mod tests {
                 4,
                 "particles".into(),
                 &ctx.theme(),
+                false,
                 None,
             );
             Canvas::new().child_at(rect.to_rect(), element).into()
@@ -694,6 +720,7 @@ mod tests {
                     4,
                     "particles".into(),
                     &theme,
+                    false,
                     None,
                 );
                 let (outer, pane) = (outer.to_rect(), rect.to_rect());
@@ -709,6 +736,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn native_pane_past_the_top_and_left_edges_still_paints_its_visible_corner() {
+        struct ClippedPane;
+
+        impl Component for ClippedPane {
+            type State = ();
+            type Properties = ();
+            type Message = ();
+
+            fn create_state(&self, _: &()) {}
+
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let (rect, child) = particle_pane(
+                    Frame::new().border(true).child(Text::new("")).into(),
+                    FloatRect {
+                        x: -4.0,
+                        y: -2.0,
+                        w: 12.0,
+                        h: 6.0,
+                    },
+                    PanePaintMotion::Fixed(1.0),
+                    false,
+                    4,
+                    "partly-outside".into(),
+                    &ctx.theme(),
+                    true,
+                    None,
+                );
+                Canvas::new().child_at(rect.to_rect(), child).into()
+            }
+        }
+
+        let mut backend = tui_lipan::TestBackend::new(ClippedPane);
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 12,
+        });
+        backend.render();
+        let rows = backend.capture_frame().to_fixed_grid_lines();
+        assert_eq!(rows[3].chars().nth(7), Some('┘'), "{rows:?}");
     }
 
     #[test]

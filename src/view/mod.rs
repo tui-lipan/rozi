@@ -17,6 +17,7 @@ mod widget_keys;
 mod workbar;
 mod workspace;
 
+pub(crate) use overlays::desktop_setting_field_key;
 pub(crate) use pane::{
     PaneKind, PaneMerge, covers_a_recording, fullscreen_pane, has_pane_alert, pane_alert,
     pane_alert_breathes, pane_chrome_shows_recording, pane_content_alert_can_tint, pane_element,
@@ -57,16 +58,18 @@ pub(crate) use overlays::{
 };
 
 use overlays::{
-    agent_picker_overlay, askpass_overlay, collaboration_overlay, extension_detail_overlay,
-    extension_install_progress_overlay, extension_install_prompt_overlay, extensions_overlay,
-    follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay, layout_picker_overlay,
-    palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay, profile_picker_overlay,
-    reconnecting_overlay, recording_mark_overlay, remote_picker_overlay, rename_overlay,
-    rename_session_overlay, save_profile_overlay, search_overlay, session_picker_overlay,
-    settings_choice_overlay, settings_number_overlay, settings_overlay, sharing_overlay,
-    theme_picker_overlay, worktree_overlay,
+    agent_picker_overlay, askpass_overlay, collaboration_overlay, desktop_setting_overlay,
+    extension_detail_overlay, extension_install_progress_overlay, extension_install_prompt_overlay,
+    extensions_overlay, follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay,
+    layout_picker_overlay, palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay,
+    profile_picker_overlay, reconnecting_overlay, recording_mark_overlay, remote_picker_overlay,
+    rename_overlay, rename_session_overlay, save_profile_overlay, search_overlay,
+    session_picker_overlay, settings_choice_overlay, settings_number_overlay, settings_overlay,
+    sharing_overlay, theme_picker_overlay, worktree_overlay,
 };
-use workbar::{connecting_workspace_panel, empty_workspace_panel, launcher_panel, workbar};
+pub(crate) use workbar::{
+    connecting_workspace_panel, empty_workspace_panel, launcher_panel, workbar,
+};
 
 /// Consistent work-status colours in the picker and sidebar.
 /// How far a surface lifts under the pointer or the keyboard cursor. One constant across the
@@ -397,6 +400,16 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         .style(theme.primary.patch(Style::new().bg(theme.surface.backdrop)))
         .child(workspace_layer);
 
+    // A one-cell spacer supplies a live region without painting or taking pointer focus.
+    let mut copy_status = Element::from(Spacer::new().width(Length::Px(1)).height(Length::Px(1)))
+        .key("copy-mode-status")
+        .semantic_role(tui_lipan::automation::SemanticRole::Status)
+        .semantic_live(tui_lipan::automation::SemanticLive::Polite);
+    if let Some(message) = &ctx.state.copy_announcement {
+        copy_status = copy_status.semantic_name(message.as_str());
+    }
+    root = root.child(copy_status);
+
     // The scratchpad renders above the dimmed workspace: a transparent catcher swallows clicks
     // meant for the dimmed panes and dismisses the scratchpad when clicked; the dropdown slides
     // up from the bottom. Modal dialogs stack above the scratchpad, so it dims by the dialog
@@ -432,8 +445,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
                 scratch_canvas.child_at(canvas_rect_to_root(rect, top_offset).to_rect(), element);
         }
         // Always wrapped, so the dim's own `Animated` is there to run the fade when a dialog opens.
-        let scratch_layer = animation::LayerFade::new(dialog_dim, theme.surface.backdrop)
-            .apply(Animated::new(scratch_canvas));
+        let scratch_layer = animation::LayerFade::new(dialog_dim, theme.surface.backdrop).apply(
+            Animated::new(Element::from(scratch_canvas).semantic_name("Scratchpad")),
+        );
         root = root.child(scratch_layer);
     }
 
@@ -526,6 +540,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.show_settings && ctx.state.settings_number_editor.is_some() {
         root = root.child(settings_number_overlay(ctx));
+    }
+    if ctx.state.show_settings && ctx.state.desktop_setting_editor.is_some() {
+        root = root.child(desktop_setting_overlay(ctx));
     }
     if ctx.state.show_settings && ctx.state.settings_choice.is_some() {
         root = root.child(settings_choice_overlay(ctx));

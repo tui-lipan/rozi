@@ -361,6 +361,9 @@ pub struct TerminalPane {
     /// A fresh parser may be rebuilt at the authoritative layout size without losing state. Once
     /// bytes have arrived, ordinary terminal resize/reflow semantics must be preserved.
     output_seen: bool,
+    key_encoder: Option<tui_lipan::TerminalKeyEncoder>,
+    /// Orders pane input behind in-flight asynchronous clipboard reads.
+    pub(crate) pending_paste_queue: crate::pane::pty_events::PendingPasteQueue,
     /// Holds forwarded pointer motion to one position in flight at a time. See
     /// [`crate::pane::pty_events::pointer_flow`].
     pub(crate) pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow,
@@ -543,6 +546,8 @@ impl TerminalPane {
             scrollback_limit: scrollback,
             output_seen: false,
             pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow::default(),
+            key_encoder: None,
+            pending_paste_queue: Default::default(),
             #[cfg(feature = "ghostty-engine")]
             idle_compression: Default::default(),
             screen: Rc::new(RefCell::new(screen)),
@@ -597,11 +602,39 @@ impl TerminalPane {
         self.screen.borrow_mut().set_image_budget(bytes);
     }
 
+    pub(crate) fn clear_held_keys(&mut self) {
+        self.key_encoder = None;
+    }
+
+    pub(crate) fn encode_key(
+        &mut self,
+        generation: u64,
+        key: tui_lipan::KeyEvent,
+    ) -> Option<Vec<u8>> {
+        if self.generation != generation {
+            return None;
+        }
+        let release = key.kind == tui_lipan::KeyEventKind::Release;
+        if release && self.key_encoder.is_none() {
+            return None;
+        }
+        let modes = self.screen_handle().key_modes();
+        if !modes.kitty_keyboard.report_event_types {
+            self.clear_held_keys();
+            return tui_lipan::key_event_to_bytes(key, modes);
+        }
+        self.key_encoder
+            .get_or_insert_with(Default::default)
+            .encode(key, modes)
+    }
+
     pub fn bind_session(&mut self, pane_id: crate::pane::id::PaneId, generation: u64) {
         if self.pane_id != pane_id || self.generation != generation {
             // A position held for the process that just went away belongs to nothing: the pointer
             // was over the old pane's content, and the new one has never been pointed at.
             self.pointer_flow.reset();
+            self.clear_held_keys();
+            self.pending_paste_queue.reset();
             self.original_user = None;
             self.display_path = None;
             self.project_root = None;

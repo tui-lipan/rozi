@@ -228,7 +228,7 @@ fn captured_style(run: &SpanRun) -> CapturedCell {
             }),
             reverse: run.reverse,
             strikethrough: run.strikethrough,
-            hidden: false,
+            ..CellModifiers::default()
         },
     }
 }

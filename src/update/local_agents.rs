@@ -69,7 +69,7 @@ pub(super) fn apply(
         };
         edges.claim(&agent.reference.pane);
         crate::pane::pty_events::maybe_notify_session_agent(
-            &ctx.state.config,
+            ctx,
             None,
             &agent.session,
             &agent.label,

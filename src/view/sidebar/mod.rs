@@ -109,6 +109,10 @@ pub(super) fn sidebar(
         .height(Length::Flex(1))
         .child(content)
         .key(super::sidebar_region_key())
+        .semantic_name(match side {
+            crate::config::SidebarPosition::Left => "Left sidebar",
+            crate::config::SidebarPosition::Right => "Right sidebar",
+        })
         .pointer_focus(false)
 }
 
@@ -492,11 +496,15 @@ fn panel(ctx: &Context<AppRoot>, panel: usize) -> Element {
         Some(tab) => tree_rows::tab(ctx, panel, tab),
     };
 
+    let body = match tabs.get(active) {
+        Some(tab) => body.semantic_name(tab.label().to_string()),
+        None => body,
+    };
     VStack::new()
         .gap(u16::from(ctx.state.config.sidebar.gap))
         .width(Length::Flex(1))
         .height(Length::Flex(1))
-        .child(tab_bar)
+        .child(Element::from(tab_bar).semantic_name("Sidebar tabs"))
         .child(body)
         .key(panel_identity(&ctx.state, panel))
 }

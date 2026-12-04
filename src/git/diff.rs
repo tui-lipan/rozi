@@ -181,12 +181,16 @@ mod tests {
         let repo = tempfile::tempdir().unwrap();
         let root = repo.path();
         let git = |args: &[&str]| {
+            // Fixture setup includes Git writes and process startup on shared CI runners.
+            let setup_timeout = std::time::Duration::from_secs(15);
             command::checked(
                 root,
                 &args.iter().map(OsString::from).collect::<Vec<_>>(),
-                BROWSE_TIMEOUT,
+                setup_timeout,
             )
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!("git {args:?} failed while setting up the diff test: {error}")
+            });
         };
         let old = "old [file]";
         let new = "nested/new [file]";

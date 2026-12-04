@@ -1191,7 +1191,7 @@ fn image_relay_probe() {
         for format in [100, 32] {
             for mib in IMAGE_SIZES {
                 for relay in [false, true] {
-                    for medium in [b'f', b't', b's'] {
+                    for medium in *b"fts" {
                         if medium == b's'
                             && !rozi::platform::media_fixture::SharedMemoryFixture::supported()
                         {

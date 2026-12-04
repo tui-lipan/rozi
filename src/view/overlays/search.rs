@@ -16,7 +16,7 @@ pub(crate) fn search_overlay(ctx: &Context<AppRoot>) -> Element {
     let title = format!("Search scrollback · {}", search.scope.label());
 
     let panel: Element = Frame::new()
-        .title(title)
+        .title(title.clone())
         .title_style(rozi_chrome(&ctx.state.theme).bold())
         .border_style(overlay_border_style(ctx))
         .padding(0)
@@ -35,6 +35,7 @@ pub(crate) fn search_overlay(ctx: &Context<AppRoot>) -> Element {
         .on_close(ctx.link().callback(|_| Msg::CloseSearch))
         .child(panel)
         .key(search_input_key())
+        .semantic_name(title)
 }
 
 fn scrollback_search_hints(ctx: &Context<AppRoot>, search: &ScrollbackSearchState) -> Element {

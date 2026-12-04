@@ -232,11 +232,14 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
     } else {
         pane.floating_rect
     };
-    let rect = ctx.transition(
-        format!("rozi-pane-rect-{}", pane.id),
-        target,
-        crate::view::animation::transition_config_for(ctx, pane, false, target),
-    );
+    let pane_surface = ctx.host_surface_limit() > 1;
+    let key = || format!("rozi-pane-rect-{}", pane.id);
+    let config = crate::view::animation::transition_config_for(ctx, pane, false, target);
+    let rect = if pane_surface {
+        target
+    } else {
+        ctx.transition(key(), target, config)
+    };
     let element = crate::view::pane_element(
         ctx,
         pane,
@@ -253,7 +256,7 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
     } else {
         crate::layout::anim::PanePaintMotion::Fixed(1.0)
     };
-    Some(crate::view::pane_particles::particle_pane(
+    let (rect, element) = crate::view::pane_particles::particle_pane(
         element,
         rect,
         motion,
@@ -261,8 +264,15 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
         u64::from(pane.id),
         "rozi-popup-presentation".into(),
         &ctx.state.theme,
+        pane_surface,
         None,
-    ))
+    );
+    let element = if pane_surface {
+        crate::view::animation::pane_surface(element, key(), config, true)
+    } else {
+        element
+    };
+    Some((rect, element))
 }
 
 pub(crate) fn backdrop(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> {

@@ -208,6 +208,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
             body.into(),
         ))
         .key("rozi-extensions-modal")
+        .semantic_name("Extensions")
 }
 
 fn empty_text(state: &crate::state::ExtensionsState, searching: bool) -> &'static str {

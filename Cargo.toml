@@ -30,6 +30,7 @@ exclude = [
   # Developer-only release, capture, and benchmark tooling, archived performance experiments, and
   # the usage counter Worker; keep the crates.io package below its size cap.
   "/tools/",
+  "/desktop/",
   "/dev/performance/experiments/",
   "/services/",
   # Test harnesses and benchmarks are not needed to install the published binary.

@@ -247,6 +247,9 @@ pub(super) fn settings_tab_selected(
     ctx: &mut Context<AppRoot>,
     tab: crate::state::SettingsTab,
 ) -> Update {
+    if !crate::state::SettingsTab::visible(ctx.state.config.input.frontend).contains(&tab) {
+        return Update::none();
+    }
     let from_tab = ctx.state.settings_navigation.tab;
     if ctx.state.settings_navigation.query.text().is_empty() {
         let selected = ctx.state.settings_selected;
@@ -265,6 +268,7 @@ pub(super) fn close_settings(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.show_settings = false;
     ctx.state.settings_selected = None;
     ctx.state.settings_number_editor = None;
+    ctx.state.desktop_setting_editor = None;
     ctx.state.commands_dirty = true;
     request_current_pane_focus(ctx);
     Update::full()
@@ -386,6 +390,20 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
         }
         SettingControl::Choice(_) => return open_settings_choice(ctx, action),
         SettingControl::Cycle(_) => return cycle_settings_choice(ctx, action),
+        SettingControl::Desktop(setting) => {
+            if action.choice_ring(&ctx.state.config).is_some() {
+                return open_settings_choice(ctx, action);
+            }
+            ctx.state.desktop_setting_editor = Some(crate::state::DesktopSettingEditor {
+                setting: *setting,
+                title: action.spec().label,
+                input: TextInput::new(setting.editor_text(&ctx.state.config)),
+                error: None,
+            });
+            crate::state::assign_settings_selection(&mut ctx.state, Some(action));
+            ctx.request_focus(crate::view::desktop_setting_field_key());
+            return Update::full();
+        }
         SettingControl::Custom => match action {
             Theme => {
                 execute_action(ctx, Action::OpenThemePicker);
@@ -533,6 +551,15 @@ fn apply_settings_choice(
 ) {
     use crate::state::SettingsAction::*;
 
+    if let crate::state::SettingControl::Desktop(setting) = action.spec().control {
+        if persist
+            && let Some(value) = setting.choice_value(index)
+            && let Err(error) = persist_desktop_setting(ctx, setting, &value)
+        {
+            preference_error(ctx, error);
+        }
+        return;
+    }
     if !action.apply_choice(&mut ctx.state.config, index) {
         return;
     }
@@ -556,6 +583,52 @@ fn apply_settings_choice(
         ChooseWorkbar => persist_workbar_choice(ctx),
         _ => {}
     }
+}
+
+fn persist_desktop_setting(
+    ctx: &mut Context<AppRoot>,
+    setting: crate::state::DesktopSetting,
+    value: &str,
+) -> std::result::Result<(), String> {
+    let (section, key) = setting.path();
+    crate::config::persist_section_values(section, &[(key, value)])?;
+    if section == "desktop" {
+        crate::pane::pty_events::notify_info(ctx, "Applies on the next launch");
+    }
+    ctx.link().send(Msg::DesktopSettingsSaved);
+    Ok(())
+}
+
+pub(super) fn desktop_setting_changed(ctx: &mut Context<AppRoot>, event: InputEvent) -> Update {
+    let Some(editor) = ctx.state.desktop_setting_editor.as_mut() else {
+        return Update::none();
+    };
+    event.apply_to(&mut editor.input);
+    editor.error = None;
+    Update::full()
+}
+
+pub(super) fn desktop_setting_save(ctx: &mut Context<AppRoot>) -> Update {
+    let Some(editor) = ctx.state.desktop_setting_editor.as_ref() else {
+        return Update::none();
+    };
+    let setting = editor.setting;
+    let result = setting
+        .parse_edit(editor.input.text())
+        .and_then(|value| persist_desktop_setting(ctx, setting, &value));
+    if let Err(error) = result {
+        if let Some(editor) = &mut ctx.state.desktop_setting_editor {
+            editor.error = Some(error);
+        }
+        return Update::full();
+    }
+    desktop_setting_cancel(ctx)
+}
+
+pub(super) fn desktop_setting_cancel(ctx: &mut Context<AppRoot>) -> Update {
+    ctx.state.desktop_setting_editor = None;
+    ctx.request_focus(crate::view::settings_palette_key());
+    Update::full()
 }
 
 pub(super) fn close_settings_number_editor(ctx: &mut Context<AppRoot>) -> Update {
@@ -1785,6 +1858,92 @@ mod tests {
                 backend.state().config.session.startup,
                 crate::config::SessionStartup::Picker
             );
+        });
+    }
+
+    #[test]
+    fn native_desktop_settings_save_and_reload_with_validation() {
+        crate::test_support::on_large_stack(|| {
+            use crate::config::InputFrontend;
+            use crate::state::{SettingsAction, SettingsTab};
+
+            let _guard = crate::test_support::lock_config_file();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().show_settings = true;
+            backend
+                .dispatch(Msg::SettingsTabSelected(SettingsTab::Desktop))
+                .unwrap();
+            assert_ne!(
+                backend.state().settings_navigation.tab,
+                SettingsTab::Desktop
+            );
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopSize))
+                .unwrap();
+            assert!(backend.state().desktop_setting_editor.is_none());
+
+            assert_eq!(
+                SettingsTab::Appearance.stepped(false, InputFrontend::Terminal),
+                SettingsTab::Bars
+            );
+            assert_eq!(
+                SettingsTab::Appearance.stepped(false, InputFrontend::Desktop),
+                SettingsTab::Desktop
+            );
+            backend.state_mut().config.input.frontend = InputFrontend::Desktop;
+            backend
+                .dispatch(Msg::SettingsTabSelected(SettingsTab::Desktop))
+                .unwrap();
+            assert_eq!(
+                backend.state().settings_navigation.tab,
+                SettingsTab::Desktop
+            );
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopSize))
+                .unwrap();
+            backend
+                .state_mut()
+                .desktop_setting_editor
+                .as_mut()
+                .unwrap()
+                .input = TextInput::new("0");
+            backend.dispatch(Msg::DesktopSettingSave).unwrap();
+            assert!(
+                backend
+                    .state()
+                    .desktop_setting_editor
+                    .as_ref()
+                    .unwrap()
+                    .error
+                    .is_some()
+            );
+
+            backend
+                .state_mut()
+                .desktop_setting_editor
+                .as_mut()
+                .unwrap()
+                .input = TextInput::new("13.5");
+            backend.dispatch(Msg::DesktopSettingSave).unwrap();
+            backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
+            assert!(backend.state().desktop_setting_editor.is_none());
+            assert_eq!(
+                backend.state().config.desktop_font.points.to_bits(),
+                13.5_f32.to_bits()
+            );
+            let saved = crate::config::load_config();
+            assert_eq!(
+                saved.config.desktop_font.points.to_bits(),
+                13.5_f32.to_bits()
+            );
+
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopLigatures))
+                .unwrap();
+            backend.dispatch(Msg::SettingsChoicePick(1)).unwrap();
+            backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
+            assert!(backend.state().config.desktop_font.ligatures);
+            assert!(crate::config::load_config().config.desktop_font.ligatures);
         });
     }
 

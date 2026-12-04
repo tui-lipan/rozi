@@ -26,6 +26,25 @@ pub(crate) fn paste_in_namespace(
     local: bool,
     event: TerminalPasteEvent,
 ) -> Update {
+    paste_in_namespace_inner(ctx, id, local, event, true)
+}
+
+pub(crate) fn paste_in_namespace_now(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    event: TerminalPasteEvent,
+) -> Update {
+    paste_in_namespace_inner(ctx, id, local, event, false)
+}
+
+fn paste_in_namespace_inner(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    event: TerminalPasteEvent,
+    respect_paste_queue: bool,
+) -> Update {
     let TerminalPasteEvent { content, origin } = event;
     let Some(pane) = find_pane_in_namespace(&ctx.state, id, local) else {
         return Update::none();
@@ -39,12 +58,12 @@ pub(crate) fn paste_in_namespace(
             || ctx.state.current().remote_target.is_none()
             || dropped_image_path(text, origin).is_none()
         {
-            return crate::pane::pty_events::paste_pane_bytes_in_namespace(
-                ctx,
-                id,
-                local,
-                encode_paste(text, modes),
-            );
+            let bytes = encode_paste(text, modes);
+            return if respect_paste_queue {
+                crate::pane::pty_events::paste_pane_bytes_in_namespace(ctx, id, local, bytes)
+            } else {
+                crate::pane::pty_events::paste_pane_bytes_in_namespace_now(ctx, id, local, bytes)
+            };
         }
     }
     let fallback = match &content {

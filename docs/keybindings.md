@@ -57,18 +57,18 @@ field, are reminders only.
 | Rename pane | `N` |
 | Pane menu | `c` |
 | Paste text | `v` |
-| Paste text directly | `Ctrl+V` |
+| Paste text directly | `Cmd+V` in the macOS desktop app, `Ctrl+V` elsewhere |
 | Promote to master | `.` |
 | Swap left, down, up, right | `H/J/K/L`, or `Shift` plus arrows |
 | Move and reinsert left, down, up, right | `Ctrl+H/J/K/L`, or `Ctrl` plus arrows |
 | Focus left, down, up, right | `h/j/k/l`, or arrows |
 | Cycle focus forward or backward | `Tab` or `Shift+Tab` |
 
-`Ctrl+V` pastes text. In a local session, other clipboard formats pass through to
-the pane program and prefix or held-modifier paste commands read text. In a
-managed remote session, these paste commands also upload clipboard images and
-copied files, then insert their remote paths. See
-[Select, copy, and paste](terminal.md#select-copy-and-paste).
+In the macOS desktop app, `Cmd+C` copies a selection and `Cmd+V` pastes. The
+prefix followed by `v` also pastes. `Ctrl+V` goes to the pane program. `Option+V`
+types the character made by the current keyboard layout or sends `Alt+V` if
+that Option key acts as Alt. You can bind either chord explicitly in `[keys]`.
+See [Select, copy, and paste](terminal.md#select-copy-and-paste).
 
 ### Layout and workspaces
 
@@ -225,7 +225,7 @@ custom `[[hints]]` patterns. See [Hint mode](terminal.md#hint-mode) for what eac
 - Type the label with an uppercase final character to open an eligible URL or custom target.
 - `Esc` or `q` exits.
 
-Other keys are not sent to the pane while hint mode is active.
+Other keys are not sent to the pane while hint mode is active. Hint mode relies on labels drawn over the terminal. Use the pane or link context menu for actions without those labels.
 
 ## Sidebar keys
 

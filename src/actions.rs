@@ -1,5 +1,5 @@
 use tui_lipan::prelude::*;
-use tui_lipan::{PasteOrigin, TerminalKeyModes, TerminalPasteEvent, encode_paste};
+use tui_lipan::{PasteOrigin, TerminalPasteEvent, encode_paste};
 
 use crate::AppRoot;
 use crate::config::UserCommandAction;
@@ -32,45 +32,171 @@ fn paste_from_focused_pane(ctx: &mut Context<AppRoot>) -> Update {
     paste_into_pane(ctx, id)
 }
 
+/// How long subsequent pane input waits behind an unanswered asynchronous clipboard read.
+const CLIPBOARD_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Read the system clipboard and send it to pane `id`, as [`paste_from_focused_pane`] does.
 pub(crate) fn paste_into_pane(ctx: &mut Context<AppRoot>, id: crate::pane::id::PaneId) -> Update {
-    if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
-        return match ctx.clipboard().read_content() {
-            Ok(Some(content)) => crate::ops::attachments::paste(
-                ctx,
+    use tui_lipan::host::{ClipboardFormat, ClipboardSelection};
+
+    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+        .filter(|pane| !pane.closing)
+    else {
+        return Update::none();
+    };
+    let generation = pane.pty_generation;
+    let ticket = pane.terminal.pending_paste_queue.reserve_read();
+    let epoch = ctx.state.runtime_epoch;
+    let answered = std::rc::Rc::new(std::cell::Cell::new(false));
+    let answered_cb = answered.clone();
+    let received = ctx.link().callback(move |content| {
+        answered_cb.set(true);
+        crate::Msg::PaneClipboardRead {
+            id,
+            local,
+            generation,
+            epoch,
+            ticket,
+            content,
+        }
+    });
+    let host = ctx.host();
+    let result = if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
+        host.read_clipboard_content(received)
+    } else {
+        host.read_clipboard(
+            ClipboardSelection::Clipboard,
+            ClipboardFormat::Text,
+            received,
+        )
+    };
+    if let Err(err) = result {
+        return paste_clipboard_answer(ctx, id, local, generation, epoch, ticket, Err(err));
+    }
+    if answered.get() {
+        return Update::none();
+    }
+    Update::command_only(ctx.link().command(move |link| {
+        link.send_after(
+            CLIPBOARD_READ_TIMEOUT,
+            crate::Msg::PaneClipboardRead {
                 id,
-                TerminalPasteEvent {
-                    content,
-                    origin: PasteOrigin::Clipboard,
-                },
-            ),
-            Ok(None) => Update::none(),
-            Err(err) => {
-                crate::pane::pty_events::notify_error(ctx, "Paste failed", err.to_string());
-                Update::full()
+                local,
+                generation,
+                epoch,
+                ticket,
+                content: Err(tui_lipan::host::ServiceError::Failed(
+                    "Clipboard read timed out".into(),
+                )),
+            },
+        );
+    }))
+}
+
+pub(crate) fn paste_clipboard_answer(
+    ctx: &mut Context<AppRoot>,
+    id: crate::pane::id::PaneId,
+    local: bool,
+    generation: u64,
+    epoch: u64,
+    ticket: u64,
+    content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
+) -> Update {
+    // Scratch panes survive attachment switches. Their PTYs have their own namespace.
+    if ctx.state.runtime_epoch != epoch && !(local && crate::scratchpad::contains(&ctx.state, id)) {
+        return Update::none();
+    }
+    let allowed = ctx.state.pane_input_block_reason().is_none();
+    let ready = {
+        let Some(pane) =
+            crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+                .filter(|pane| pane.pty_generation == generation && !pane.closing)
+        else {
+            return Update::none();
+        };
+        pane.terminal
+            .pending_paste_queue
+            .complete_read(ticket, content)
+    };
+    if !allowed {
+        return Update::none();
+    }
+    drain_ready_pane_inputs(ctx, id, local, generation, ready)
+}
+
+fn drain_ready_pane_inputs(
+    ctx: &mut Context<AppRoot>,
+    id: crate::pane::id::PaneId,
+    local: bool,
+    generation: u64,
+    ready: Vec<crate::pane::pty_events::ReadyPaneInput>,
+) -> Update {
+    let mut update = Update::none();
+    for item in ready {
+        let next = match item {
+            crate::pane::pty_events::ReadyPaneInput::Clipboard(content) => {
+                deliver_clipboard_paste(ctx, id, local, generation, content)
+            }
+            crate::pane::pty_events::ReadyPaneInput::Bytes(bytes) => {
+                if let Some(client) = ctx.state.pty_client_in_namespace(id, local)
+                    && crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
+                        .is_some_and(|pane| pane.pty_generation == generation && !pane.closing)
+                {
+                    client.send_input(id, generation, local, bytes);
+                }
+                Update::none()
             }
         };
+        update = update.merge(next);
     }
-    let text = match ctx.clipboard().read() {
-        Ok(text) => text,
+    update
+}
+
+fn deliver_clipboard_paste(
+    ctx: &mut Context<AppRoot>,
+    id: crate::pane::id::PaneId,
+    local: bool,
+    generation: u64,
+    content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
+) -> Update {
+    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
+        .filter(|pane| pane.pty_generation == generation && !pane.closing)
+    else {
+        return Update::none();
+    };
+    let content = match content {
+        Ok(Some(content)) => content,
+        Ok(None) => return Update::none(),
         Err(err) => {
             crate::pane::pty_events::notify_error(ctx, "Paste failed", err.to_string());
             return Update::full();
         }
     };
-    if text.is_empty() {
-        return Update::full();
+    if crate::ops::attachments::bridge_enabled(&ctx.state, id) {
+        return crate::ops::attachments::paste_in_namespace_now(
+            ctx,
+            id,
+            local,
+            TerminalPasteEvent {
+                content,
+                origin: PasteOrigin::Clipboard,
+            },
+        );
     }
-    let modes = find_pane(&ctx.state, id).map_or(TerminalKeyModes::default(), |pane| {
-        pane.terminal.snapshot().key_modes
-    });
-    if let Err(err) = crate::pane::pty_events::send_pane_bytes(ctx, id, encode_paste(&text, modes))
+    let tui_lipan::ClipboardContent::Text(text) = content else {
+        return Update::none();
+    };
+    if text.is_empty() {
+        return Update::none();
+    }
+    let modes = pane.terminal.screen_handle().key_modes();
+    if let Err(err) =
+        crate::pane::pty_events::send_pane_bytes_now(ctx, id, local, encode_paste(&text, modes))
     {
         crate::pane::pty_events::notify_error(ctx, "Paste failed", err);
     }
-    // The app-level paste action writes straight to the PTY, so it misses the widget input path
-    // that acknowledges an ordinary paste. Same act, same answer.
-    crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
+    crate::ops::focus::acknowledge_pane_input_in_namespace(&mut ctx.state, id, local);
     Update::full()
 }
 
@@ -287,6 +413,7 @@ pub(crate) fn admit_action(
             ctx.set_command_chord_reveal_delay(delay);
         }
         ctx.state.settings_number_editor = None;
+        ctx.state.desktop_setting_editor = None;
     }
     // Any action can flip a dynamic label (a toggle, layout cycling) or the `commands_active`
     // gate (mode/overlay changes). Marking dirty unconditionally here covers both the
@@ -413,6 +540,17 @@ fn dispatch_action(
         Action::RenamePane => open_rename_pane(ctx),
         Action::RenameWorkspace => crate::ops::identity::open_rename_workspace(ctx),
         Action::Paste => paste_from_focused_pane(ctx),
+        Action::Zoom(zoom) => {
+            if let Err(error) = ctx.host().zoom_window(zoom) {
+                return crate::pane::pty_events::notify_error(
+                    ctx,
+                    "Window zoom",
+                    error.to_string(),
+                )
+                .update();
+            }
+            Update::none()
+        }
         Action::CycleFocus(forward) => {
             if let Some(id) = cycle_focus_in_tiled_order(&mut ctx.state, forward) {
                 request_pane_focus(ctx, id);
@@ -514,6 +652,7 @@ fn dispatch_action(
         }
         Action::TogglePalette => {
             ctx.state.settings_number_editor = None;
+            ctx.state.desktop_setting_editor = None;
             ctx.state.show_palette = !ctx.state.show_palette;
             ctx.state.command_palette_sidebar_query = false;
             if ctx.state.show_palette {
@@ -524,6 +663,7 @@ fn dispatch_action(
         }
         Action::ToggleHelp => {
             ctx.state.settings_number_editor = None;
+            ctx.state.desktop_setting_editor = None;
             if ctx.state.keybindings.take().is_some() {
                 request_current_pane_focus(ctx);
             } else {
@@ -676,6 +816,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
         ctx.set_command_chord_reveal_delay(delay);
     }
     ctx.state.settings_number_editor = None;
+    ctx.state.desktop_setting_editor = None;
     ctx.state.search = None;
     ctx.state.rename = None;
     ctx.state.rename_session = None;

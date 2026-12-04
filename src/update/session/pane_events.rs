@@ -112,9 +112,10 @@ fn relay_output_clipboard(ctx: &mut Context<AppRoot>, events: Vec<TerminalClipbo
     if !ctx.state.config.clipboard.enable_osc52 {
         return;
     }
+    let host = ctx.host().for_pane();
     for event in events {
         if matches!(event.target, TerminalClipboardTarget::Clipboard) {
-            ctx.clipboard().relay_osc52(&event.text);
+            let _ = host.relay_clipboard(&event.text);
         }
     }
 }
@@ -499,6 +500,7 @@ pub(crate) fn exited(
         return Update::none();
     }
     pane.terminal.status = ManagedTerminalStatus::Exited(code);
+    pane.terminal.clear_held_keys();
     let already_closing = pane.closing;
     crate::ops::capture_wait::pane_exited(ctx, pane_id, local);
     let should_close = local || !should_hold_on_exit(hold_on_exit, already_closing);
@@ -542,7 +544,7 @@ pub(crate) fn exited(
         return Update::full();
     }
     if !ctx.state.do_not_disturb {
-        maybe_notify_pane_exit(&ctx.state.config, pane_id, code);
+        maybe_notify_pane_exit(ctx, pane_id, code);
     }
     if code != 0 {
         crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Error);

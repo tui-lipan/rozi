@@ -309,7 +309,7 @@ pub fn resolve_key_overrides(
     sources
         .iter()
         .map(|(id, spec)| {
-            let defaults = crate::commands::default_binding_exprs(id).unwrap_or_default();
+            let defaults = crate::commands::default_binding_exprs(input, id).unwrap_or_default();
             (id.clone(), spec.resolve(input, &defaults))
         })
         .collect()
@@ -318,14 +318,14 @@ pub fn resolve_key_overrides(
 /// The expressions an action currently answers to, as the editor must see them: its `[keys]`
 /// entry, or its defaults when it has none.
 pub fn effective_expressions(config: &Config, id: &str) -> Vec<BindingExpr> {
-    let defaults = crate::commands::default_binding_exprs(id).unwrap_or_default();
+    let defaults = crate::commands::default_binding_exprs(&config.input, id).unwrap_or_default();
     match config.key_sources.get(id) {
         Some(spec) => spec.expressions(&defaults),
         None => {
             let mut exprs = defaults;
-            if id == "paste" {
-                exprs.push(BindingExpr::Literal(crate::commands::paste_direct_binding()));
-            }
+            exprs.extend(
+                crate::commands::legacy_paste_binding(&config.input, id).map(BindingExpr::Literal),
+            );
             exprs
         }
     }
@@ -359,12 +359,14 @@ impl KeymapOwner {
     /// The `[keys]` id the editor can rewrite, if any.
     pub fn config_id(&self, config: &Config) -> Option<String> {
         match self {
-            Self::Core(id) => crate::commands::default_binding_exprs(id).map(|_| id.clone()),
+            Self::Core(id) => {
+                crate::commands::default_binding_exprs(&config.input, id).map(|_| id.clone())
+            }
             Self::Override(id) => Some(id.clone()),
             Self::UserCommand(_) => None,
         }
         .filter(|id| {
-            crate::commands::default_binding_exprs(id).is_some()
+            crate::commands::default_binding_exprs(&config.input, id).is_some()
                 || config.commands.iter().any(|command| &command.id == id)
         })
     }
@@ -403,7 +405,7 @@ impl KeymapClaim {
 pub fn hard_claims(config: &Config) -> Vec<KeymapClaim> {
     let input = &config.input;
     let mut claims = Vec::new();
-    for (id, expr) in crate::commands::core_default_exprs() {
+    for (id, expr) in crate::commands::core_default_exprs(input) {
         if !config.key_overrides.contains_key(&id) {
             claims.extend(KeymapClaim::from_expr(&KeymapOwner::Core(id), &expr, input));
         }
@@ -420,9 +422,9 @@ pub fn hard_claims(config: &Config) -> Vec<KeymapClaim> {
     for (id, bindings) in overridden {
         let owner = KeymapOwner::Override(id.clone());
         let exprs = match config.key_sources.get(id) {
-            Some(spec) => {
-                spec.expressions(&crate::commands::default_binding_exprs(id).unwrap_or_default())
-            }
+            Some(spec) => spec.expressions(
+                &crate::commands::default_binding_exprs(&config.input, id).unwrap_or_default(),
+            ),
             // An override set without a source (tests building `Config` by hand) is literal.
             None => bindings.iter().cloned().map(BindingExpr::Literal).collect(),
         };

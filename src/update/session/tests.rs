@@ -82,6 +82,7 @@ fn animated_titles_update_live_labels_and_preserve_full_refresh_fallbacks() {
         let generation = 42;
         let source = {
             let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), target).unwrap();
+            pane.identity.cwd = None;
             pane.pty_generation = generation;
             pane.terminal.bind_session(target, generation);
             pane.terminal.process_server_output(b"\x1b]2;old\x07");
@@ -111,6 +112,8 @@ fn animated_titles_update_live_labels_and_preserve_full_refresh_fallbacks() {
             .collect();
         assert!(title.starts_with("icon new title"), "{title}");
         assert!(title.ends_with(" [log]"), "{title}");
+        backend.dispatch(message("native title")).unwrap();
+        assert_eq!(backend.host_title(), Some("rozi · native title"));
         backend.state_mut().sidebar.shown = [true, false];
         assert_eq!(
             backend.update_level(message("sidebar sees this")).unwrap(),

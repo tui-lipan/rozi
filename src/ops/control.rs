@@ -14,8 +14,8 @@ use crate::ops::focus::{
 };
 use crate::pane::id::PaneId;
 use crate::pane::lifecycle::{find_pane_mut, spawn_interactive_pane_with_focus};
-use crate::pane::pty_events::terminal_key_event_bytes;
 use crate::state::PaneIdentity;
+use tui_lipan::key_event_to_bytes;
 
 /// The documents this endpoint answers with are the CLI's contract, not this module's, so their
 /// shapes live in [`crate::control`] and both control surfaces fill the same types.
@@ -1835,7 +1835,7 @@ fn send_keys_to(
         match parse_send_keys_arg(key, literal).map_err(ControlResponse::error)? {
             SendKeysItem::Text(text) => bytes.extend(text.into_bytes()),
             SendKeysItem::Key(event) => {
-                let Some(encoded) = terminal_key_event_bytes(event, target.modes) else {
+                let Some(encoded) = key_event_to_bytes(event, target.modes) else {
                     return Err(ControlResponse::error(
                         "key is not representable for session forwarding yet",
                     ));

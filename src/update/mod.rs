@@ -153,8 +153,13 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             ctx.state.usage_count_notice_due = true;
             Update::none()
         }
+        Msg::DesktopActivate(token) => {
+            let _ = ctx.host().activate(token, Callback::new(|_| {}));
+            Update::none()
+        }
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
+        Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
         Msg::ClosePalette => overlays::close_palette(ctx),
         Msg::CommandPaletteHandoffFinished { epoch } => {
             overlays::command_palette_handoff_finished(ctx, epoch)
@@ -262,6 +267,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::OpenReleaseNotesPage => crate::ops::release_notes::open_page(ctx),
         Msg::ReleaseNotesTab(index) => crate::ops::release_notes::select_tab(ctx, index),
         Msg::CloseSettingsNumberEditor => overlays::close_settings_number_editor(ctx),
+        Msg::DesktopSettingChanged(event) => overlays::desktop_setting_changed(ctx, event),
+        Msg::DesktopSettingSave => overlays::desktop_setting_save(ctx),
+        Msg::DesktopSettingsSaved => crate::ops::config::reload_config_quiet(ctx),
+        Msg::DesktopSettingCancel => overlays::desktop_setting_cancel(ctx),
         Msg::SettingsNumberChanged(field, event) => {
             overlays::settings_number_changed(ctx, field, event)
         }
@@ -615,6 +624,17 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             panes::copy_feedback_expired(ctx, attachment, id, epoch)
         }
         Msg::PanePaste(id, event) => crate::ops::attachments::paste(ctx, id, event),
+        Msg::PaneClipboardRead {
+            id,
+            local,
+            generation,
+            epoch,
+            ticket,
+            content,
+        } => crate::actions::paste_clipboard_answer(
+            ctx, id, local, generation, epoch, ticket, content,
+        ),
+        Msg::PaneUrlOpened(result) => crate::ops::links::url_opened(ctx, result),
         Msg::AttachmentUploadFinished(result) => {
             if let Err(error) = result {
                 crate::pane::pty_events::notify_error(ctx, "Paste failed", error);
@@ -626,7 +646,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::PaneLinkActivate(id, kind, link) => panes::pane_link_activate(ctx, id, kind, link),
         Msg::ForwardPrefix(key) => panes::forward_prefix(ctx, key),
         Msg::PaneMouse(id, event) => panes::pane_mouse(ctx, id, event),
-        Msg::PaneSelection(id, event) => crate::input::copy_mode::handle_pointer(ctx, id, &event),
+        Msg::PaneSelection(id, event) => crate::input::copy_mode::handle_selection(ctx, id, &event),
         Msg::PaneResize(id, cols, rows) => panes::pane_resize(ctx, id, cols, rows),
         Msg::PaneScroll(id, offset) => panes::pane_scroll(ctx, id, offset),
         Msg::AuthorizeExtensionControl {

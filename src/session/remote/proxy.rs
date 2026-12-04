@@ -127,7 +127,7 @@ pub(crate) fn connect_or_autostart(name: &str) -> io::Result<(IpcConnection, Opt
         return Ok((stream, None));
     }
 
-    let exe = std::env::current_exe()?;
+    let exe = crate::platform::paths::rozi_executable()?;
     let nonce = fresh_server_nonce();
     let mut child = server_lifecycle::spawn_detached_server(
         &exe,

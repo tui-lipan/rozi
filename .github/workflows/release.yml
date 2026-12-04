@@ -668,13 +668,86 @@ jobs:
           overwrite: false
           retention-days: 14
 
+  desktop_package:
+    name: package desktop ${{ matrix.target }}
+    needs: [release_source, release_notes]
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the X11 and Wayland headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libx11-dev libx11-xcb-dev libxkbcommon-dev libwayland-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@f50ab1ce44b2f120b2531407517fcbfb1d610fa5 # 1.96
+        with:
+          toolchain: "1.96"
+          targets: ${{ matrix.target }}
+
+      - name: Install Zig 0.17.1
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          use-cache: false
+
+      - name: Download release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: release-notes
+
+      - name: Build and package the native binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          if grep -q '^## ' release-notes/release-notes.md; then
+            export ROZI_RELEASE_NOTES=release-notes/release-notes.md
+          fi
+          if [[ -d release-notes/earlier-release-notes ]]; then
+            export ROZI_EARLIER_RELEASE_NOTES=release-notes/earlier-release-notes
+          fi
+          cargo build --manifest-path desktop/Cargo.toml --locked --release \
+            --target "$TARGET" --features ghostty-engine
+          binary="desktop/target/$TARGET/release/rozi-desktop"
+          strip --strip-unneeded "$binary"
+          version="${GITHUB_REF_NAME#v}"
+          "$binary" --version | grep -Fx "rozi $version"
+          tools/release/package-desktop.sh "$version" "$TARGET" "$binary" desktop-dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-archive-${{ matrix.target }}
+          path: desktop-dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
   sign_release:
     name: sign verified release
-    needs: [release_source, release_scripts, package, release_notes]
+    needs: [release_source, release_scripts, package, release_notes, desktop_package]
     if: >-
-      github.event_name == 'push'
+      !cancelled()
+      && github.event_name == 'push'
       && startsWith(github.ref, 'refs/tags/v')
+      && needs.release_source.result == 'success'
+      && needs.release_scripts.result == 'success'
+      && needs.package.result == 'success'
       && needs.release_notes.result == 'success'
+      && (needs.desktop_package.result == 'success' || needs.desktop_package.result == 'skipped')
     runs-on: ubuntu-latest
     environment:
       name: release
@@ -689,6 +762,14 @@ jobs:
         with:
           pattern: archive-*
           path: dist
+          merge-multiple: true
+
+      - name: Download completed desktop archives
+        if: needs.desktop_package.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-archive-*
+          path: desktop-dist
           merge-multiple: true
 
       - name: Download prebuilt Linux release tool
@@ -807,6 +888,19 @@ jobs:
               output.write("\n")
           PY
 
+      - name: Generate the desktop manifest
+        if: needs.desktop_package.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            test -f "desktop-dist/rozi-desktop-$version-$target.tar.gz"
+          done
+          release-tool/relswap manifest --name rozi-desktop --version "$version" \
+            --expires-at "$(date -u -d "+${MANIFEST_LIFETIME_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)" \
+            --artifacts-dir desktop-dist --output desktop-dist/rozi-desktop-release.json
+
       # The environment is protected, but the private value is deliberately scoped to this one
       # step. No Cargo command, compiler, or checkout runs after it becomes available.
       # RELSWAP_RELEASE_PRIVATE_KEY is the name the (product-neutral) release tool reads; the
@@ -826,6 +920,12 @@ jobs:
             --manifest dist/rozi-release.json \
             --output dist/rozi-release.signatures.json \
             --key-id "$ROZI_RELEASE_KEY_ID"
+          if [[ -f desktop-dist/rozi-desktop-release.json ]]; then
+            release-tool/relswap sign --name rozi-desktop \
+              --manifest desktop-dist/rozi-desktop-release.json \
+              --output desktop-dist/rozi-desktop-release.signatures.json \
+              --key-id "$ROZI_RELEASE_KEY_ID"
+          fi
 
       - name: Verify signature and every final archive before publication
         shell: bash
@@ -837,6 +937,13 @@ jobs:
             --signatures dist/rozi-release.signatures.json \
             --keys release-keys.json \
             --artifacts-dir dist
+          if [[ -f desktop-dist/rozi-desktop-release.json ]]; then
+            release-tool/relswap verify --name rozi-desktop \
+              --manifest desktop-dist/rozi-desktop-release.json \
+              --signatures desktop-dist/rozi-desktop-release.signatures.json \
+              --keys release-keys.json --artifacts-dir desktop-dist
+            mv desktop-dist/* dist/
+          fi
 
       - name: Upload verified publication bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -846,6 +953,7 @@ jobs:
             dist/rozi-release.json
             dist/rozi-release.signatures.json
             dist/rozi-compatibility.json
+            dist/rozi-desktop-release*.json
             dist/*.tar.gz
             dist/*.zip
             dist/*.sha256
@@ -906,6 +1014,10 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          desktop_metadata=()
+          if [[ -f dist/rozi-desktop-release.json ]]; then
+            desktop_metadata=(dist/rozi-desktop-release.json dist/rozi-desktop-release.signatures.json)
+          fi
           if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # The GitHub website creates a tag only when its release is published. Maintainers
             # without a local Git client can therefore publish a prerelease to start this workflow.
@@ -915,6 +1027,7 @@ jobs:
               dist/rozi-release.json \
               dist/rozi-release.signatures.json \
               dist/rozi-compatibility.json \
+              "${desktop_metadata[@]}" \
               dist/*.tar.gz \
               dist/*.zip \
               dist/*.sha256 \
@@ -931,6 +1044,7 @@ jobs:
               dist/rozi-release.json \
               dist/rozi-release.signatures.json \
               dist/rozi-compatibility.json \
+              "${desktop_metadata[@]}" \
               dist/*.tar.gz \
               dist/*.zip \
               dist/*.sha256 \

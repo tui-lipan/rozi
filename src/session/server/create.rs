@@ -45,7 +45,7 @@ fn start_detached_session(
     if crate::session::discovery::discover_session(name)?.is_some() {
         return Err(already_running(name));
     }
-    let exe = std::env::current_exe()?;
+    let exe = crate::platform::paths::rozi_executable()?;
     // An updated binary unlinks the one this process runs from; see `session::bootstrap`.
     if !exe.exists() {
         return Err(io::Error::other(
@@ -129,7 +129,7 @@ pub(crate) fn restart_named_session(name: &str, resurrect: bool) -> io::Result<(
         ));
     }
     // Checked first, so this cannot stop a session that it then has no way to start again.
-    if !std::env::current_exe()?.exists() {
+    if !crate::platform::paths::rozi_executable()?.exists() {
         return Err(io::Error::other(
             "rozi was updated on disk; run the new binary to restart sessions",
         ));
@@ -155,7 +155,7 @@ pub(crate) fn upgrade_named_session(name: &str) -> io::Result<()> {
             "invalid session name",
         ));
     }
-    if !std::env::current_exe()?.exists() {
+    if !crate::platform::paths::rozi_executable()?.exists() {
         return Err(io::Error::other(
             "rozi was updated on disk; run the new binary to upgrade sessions",
         ));

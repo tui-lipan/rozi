@@ -219,10 +219,7 @@ fn execute_resolved_open(
         include_pane,
     );
     match open.destination {
-        ResolvedLinkDestination::System => match tui_lipan::utils::open_url(&rewritten) {
-            Ok(()) => Update::none(),
-            Err(error) => super::links::failed(ctx, error.to_string()),
-        },
+        ResolvedLinkDestination::System => super::links::open_pane_url(ctx, &rewritten),
         ResolvedLinkDestination::Exec { command, env } => {
             let full_env = combine_client_link_env(env, link_vars, &open.context);
             super::user_command::execute_client_exec(

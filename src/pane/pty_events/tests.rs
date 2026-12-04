@@ -6,8 +6,8 @@ use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 use tui_lipan::{
     ChordMismatchPolicy, ClipboardContent, FloatRect, KeyDispatchPolicy, MouseEncoding,
-    PasteOrigin, TerminalCopyMode, TerminalInputKind, TerminalKeyModes, TerminalKeyPolicy,
-    TerminalPasteEvent, UpdateLevel, focus_sequences,
+    PasteOrigin, TerminalCopyMode, TerminalInputKind, TerminalKeyPolicy, TerminalPasteEvent,
+    UpdateLevel, focus_sequences,
 };
 
 fn rect() -> FloatRect {
@@ -25,48 +25,207 @@ fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
 
 #[test]
 fn server_key_forwarding_enqueues_session_input_bytes() {
-    let (client, rx) = crate::session::client::SessionClient::test_channel();
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use tui_lipan::TestBackend;
 
-    send_key_to_session_client(
-        &client,
-        7,
-        9,
-        false,
-        key(KeyCode::F(5), KeyMods::ALT),
-        TerminalKeyModes::default(),
-    )
-    .expect("modified navigation key forwards");
-    send_key_to_session_client(
-        &client,
-        7,
-        9,
-        false,
-        key(KeyCode::Char('c'), KeyMods::CTRL),
-        TerminalKeyModes::default(),
-    )
-    .expect("control key forwards");
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        let (client, rx) = SessionClient::test_channel();
+        let state = backend.state_mut();
+        state.current_mut().session_client = Some(client);
+        let pane = &mut state.current_mut().workspaces[0].panes[0];
+        let id = pane.id;
+        let generation = pane.pty_generation;
+        pane.opening = false;
+        pane.terminal_active = true;
+        backend.render();
+        backend.focus_next();
+        while rx.try_recv().is_ok() {}
 
-    assert_eq!(
-        rx.recv().expect("first message"),
-        crate::session::client::ClientOutbound::PaneInput {
-            latency_sensitive: true,
-            pane_id: 7,
-            local: false,
-            generation: 9,
-            // tui-lipan 0.51 encodes Alt+F5 in xterm's parameterized CSI form.
-            bytes: b"\x1b[15;3~".to_vec(),
+        let legacy = [
+            (key(KeyCode::F(5), KeyMods::ALT), b"\x1b[15;3~".as_slice()),
+            (key(KeyCode::Up, KeyMods::ALT), b"\x1b[1;3A".as_slice()),
+            (key(KeyCode::Down, KeyMods::ALT), b"\x1b[1;3B".as_slice()),
+            (key(KeyCode::Right, KeyMods::ALT), b"\x1b[1;3C".as_slice()),
+            (key(KeyCode::Left, KeyMods::ALT), b"\x1b[1;3D".as_slice()),
+            (key(KeyCode::F(1), KeyMods::NONE), b"\x1bOP".as_slice()),
+            (key(KeyCode::F(2), KeyMods::NONE), b"\x1bOQ".as_slice()),
+            (key(KeyCode::F(3), KeyMods::NONE), b"\x1bOR".as_slice()),
+            (key(KeyCode::F(4), KeyMods::NONE), b"\x1bOS".as_slice()),
+            (
+                key(KeyCode::Char('5'), KeyMods::NONE)
+                    .with_physical(Some(tui_lipan::PhysicalKey::Numpad5)),
+                b"5".as_slice(),
+            ),
+            (key(KeyCode::Char('c'), KeyMods::CTRL), b"\x03".as_slice()),
+        ];
+        for (event, _) in legacy {
+            backend.send_key(event).unwrap();
         }
-    );
-    assert_eq!(
-        rx.recv().expect("second message"),
-        crate::session::client::ClientOutbound::PaneInput {
-            latency_sensitive: true,
-            pane_id: 7,
-            local: false,
-            generation: 9,
-            bytes: vec![3],
+
+        let inputs = || {
+            rx.try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::PaneInput {
+                        bytes,
+                        pane_id,
+                        generation: target,
+                        ..
+                    } => {
+                        assert_eq!((pane_id, target), (id, generation));
+                        Some(bytes)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inputs(), legacy.map(|(_, bytes)| bytes));
+
+        let forwarded = key(KeyCode::Char('b'), KeyMods::NONE);
+        let release = |key: KeyEvent| key.with_kind(tui_lipan::KeyEventKind::Release);
+        backend.send_key(forwarded).unwrap();
+        assert_eq!(inputs(), [b"b".to_vec()]);
+        backend.state_mut().current_mut().workspaces[0].panes[0]
+            .terminal
+            .process_server_output(b"\x1b[>11u");
+        backend.send_key(release(forwarded)).unwrap();
+        assert!(
+            inputs().is_empty(),
+            "a press sent before event reporting was enabled cannot release"
+        );
+        backend.send_key(forwarded).unwrap();
+        backend.send_key(release(forwarded)).unwrap();
+        assert_eq!(inputs(), [b"[98u".to_vec(), b"[98;1:3u".to_vec()]);
+    });
+}
+
+#[test]
+fn synchronized_panes_deliver_key_release_after_sync_disabled_and_validate_generation() {
+    use crate::input::Action;
+    use crate::layout::tiling::append_tiled_window;
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use tui_lipan::TestBackend;
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        let (client, rx) = SessionClient::test_channel();
+        let (pane_a, pane_b, pane_c) = {
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            state.current_mut().session_client = Some(client);
+            let pane_a = state.current().workspaces[0].panes[0].id;
+            let pane_b = pane_a + 1;
+            let pane_c = pane_a + 2;
+
+            let first = &mut state.current_mut().workspaces[0];
+            first.panes.push(Pane::new(pane_b, 1000, rect()));
+            append_tiled_window(first, pane_b);
+            first.synchronized = true;
+
+            let second = &mut state.current_mut().workspaces[1];
+            second.panes.push(Pane::new(pane_c, 1000, rect()));
+            append_tiled_window(second, pane_c);
+            second.focused_pane = Some(pane_c);
+
+            for ws in &mut state.current_mut().workspaces {
+                for pane in &mut ws.panes {
+                    pane.opening = false;
+                    pane.terminal_active = true;
+                    pane.terminal.process_server_output(b"\x1b[>11u");
+                }
+            }
+            (pane_a, pane_b, pane_c)
+        };
+        backend.render();
+        assert!(backend.focus_key(&crate::view::pane_terminal_key(pane_a).into()));
+        while rx.try_recv().is_ok() {}
+
+        let drain_inputs = || {
+            rx.try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::PaneInput {
+                        pane_id,
+                        generation,
+                        bytes,
+                        ..
+                    } => Some((pane_id, generation, bytes)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let press_b = key(KeyCode::Char('b'), KeyMods::NONE)
+            .with_physical(Some(tui_lipan::PhysicalKey::KeyB));
+        let release_b = press_b.with_kind(tui_lipan::KeyEventKind::Release);
+
+        backend.send_key(press_b).unwrap();
+        let presses = drain_inputs();
+        assert_eq!(
+            presses
+                .iter()
+                .map(|(id, _, bytes)| (*id, bytes.as_slice()))
+                .collect::<Vec<_>>(),
+            vec![
+                (pane_a, b"\x1b[98u".as_slice()),
+                (pane_b, b"\x1b[98u".as_slice()),
+            ]
+        );
+
+        // Disable synchronization and switch away to another workspace before releasing.
+        backend.state_mut().current_mut().workspaces[0].synchronized = false;
+        backend
+            .dispatch(crate::Msg::RunAction(Action::SwitchWorkspace(1)))
+            .unwrap();
+        assert!(backend.focus_key(&crate::view::pane_terminal_key(pane_c).into()));
+        while rx.try_recv().is_ok() {}
+
+        backend.send_key(release_b).unwrap();
+        let releases = drain_inputs();
+        assert_eq!(
+            releases
+                .iter()
+                .map(|(id, _, bytes)| (*id, bytes.as_slice()))
+                .collect::<Vec<_>>(),
+            vec![
+                (pane_a, b"\x1b[98;1:3u".as_slice()),
+                (pane_b, b"\x1b[98;1:3u".as_slice()),
+            ],
+            "release must reach every pane that received the press, never the newly focused pane {pane_c}"
+        );
+
+        // Switch back, re-enable sync, press `c`, then bump pane_b's generation before release.
+        backend.state_mut().current_mut().workspaces[0].synchronized = true;
+        backend
+            .dispatch(crate::Msg::RunAction(Action::SwitchWorkspace(0)))
+            .unwrap();
+        assert!(backend.focus_key(&crate::view::pane_terminal_key(pane_a).into()));
+        while rx.try_recv().is_ok() {}
+
+        let press_c = key(KeyCode::Char('c'), KeyMods::NONE)
+            .with_physical(Some(tui_lipan::PhysicalKey::KeyC));
+        let release_c = press_c.with_kind(tui_lipan::KeyEventKind::Release);
+
+        backend.send_key(press_c).unwrap();
+        assert_eq!(drain_inputs().len(), 2);
+
+        {
+            let state = backend.state_mut();
+            state.current_mut().workspaces[0].synchronized = false;
+            state.current_mut().workspaces[0].panes[1].pty_generation += 1;
         }
-    );
+        backend.send_key(release_c).unwrap();
+        let releases = drain_inputs();
+        assert_eq!(
+            releases
+                .iter()
+                .map(|(id, _, bytes)| (*id, bytes.as_slice()))
+                .collect::<Vec<_>>(),
+            vec![(pane_a, b"\x1b[99;1:3u".as_slice())],
+            "stale generation must not receive a release from the replaced process"
+        );
+    });
 }
 
 /// The prefix is an explicit entry into rozi's command state, so an unbound key there resolves
@@ -126,6 +285,21 @@ fn an_unbound_key_after_the_prefix_reaches_no_pane() {
             })
             .collect();
         assert_eq!(inputs, vec![b"y".to_vec()]);
+
+        backend.send_key(prefix).expect("prefix enters chord again");
+        backend
+            .send_text("日本")
+            .expect("text cancels pending prefix");
+        assert!(
+            !rx.try_iter()
+                .any(|message| matches!(message, ClientOutbound::PaneInput { .. })),
+            "text after a pending prefix must stay in rozi"
+        );
+        backend.send_text("日本").expect("text reaches the pane");
+        assert!(rx.try_iter().any(|message| matches!(
+            message,
+            ClientOutbound::PaneInput { bytes, .. } if bytes == "日本".as_bytes()
+        )));
     });
 }
 

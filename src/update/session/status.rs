@@ -348,7 +348,7 @@ pub(crate) fn pane_runtime_changed(
             .and_then(|pane| finished_rows_notice(pane, &finished_rows));
         if let Some(notice) = notice {
             if !ctx.state.do_not_disturb {
-                maybe_notify_rows_done(&ctx.state.config, ctx.state.is_controller(), &notice);
+                maybe_notify_rows_done(ctx, ctx.state.is_controller(), &notice);
             }
             if ctx.state.is_controller() {
                 crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Done);
@@ -362,7 +362,7 @@ pub(crate) fn pane_runtime_changed(
             .and_then(|pane| failed_rows_notice(pane, &failed_rows));
         if let Some(notice) = notice {
             if !ctx.state.do_not_disturb {
-                maybe_notify_rows_failed(&ctx.state.config, ctx.state.is_controller(), &notice);
+                maybe_notify_rows_failed(ctx, ctx.state.is_controller(), &notice);
             }
             if ctx.state.is_controller() {
                 crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Error);
@@ -383,7 +383,7 @@ pub(crate) fn pane_runtime_changed(
         let attended = ctx.state.is_pane_attended(pane_id);
         if !ctx.state.do_not_disturb {
             maybe_notify_pane_failure(
-                &ctx.state.config,
+                ctx,
                 ctx.state.is_controller(),
                 attended,
                 pane_id,
@@ -401,7 +401,7 @@ pub(crate) fn pane_runtime_changed(
         let attended = ctx.state.is_pane_attended(pane_id);
         if !ctx.state.do_not_disturb {
             maybe_notify_pane_status(
-                &ctx.state.config,
+                ctx,
                 ctx.state.is_controller(),
                 attended,
                 pane_id,
@@ -570,7 +570,7 @@ fn notify_program_status(
         return;
     }
     let notified = crate::pane::pty_events::maybe_notify_program_status(
-        &ctx.state.config,
+        ctx,
         ctx.state.is_controller(),
         attended,
         pane_id,

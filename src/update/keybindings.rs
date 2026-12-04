@@ -10,7 +10,8 @@ use std::str::FromStr;
 use tui_lipan::prelude::*;
 
 use crate::config::{
-    BindingExpr, Config, KeyOverrideSpec, KeymapCollision, KeymapEdit, KeymapOwner, WmModifier,
+    BindingExpr, Config, InputFrontend, KeyOverrideSpec, KeymapCollision, KeymapEdit, KeymapOwner,
+    WmModifier,
 };
 use crate::state::{
     HelpTab, KeybindingConflict, KeybindingEditorStage, KeybindingTarget, LiteralConversion,
@@ -104,7 +105,7 @@ pub(super) fn keybinding_captured(ctx: &mut Context<AppRoot>, key: KeyEvent) -> 
             None,
         ),
     };
-    let collisions = match candidate_collisions(&edit) {
+    let collisions = match candidate_collisions(&edit, ctx.state.config.input.frontend) {
         Ok(collisions) => collisions,
         Err(error) => {
             crate::pane::pty_events::notify_error(ctx, "Keybinding not checked", error);
@@ -185,7 +186,7 @@ pub(super) fn keybinding_save_captured(ctx: &mut Context<AppRoot>) -> Update {
                     converted(&ctx.state.config, |expr| expr.prefix_equivalent(&input));
             }
             // Converting literals can itself collide, so the final edit is checked again.
-            match candidate_collisions(&edit) {
+            match candidate_collisions(&edit, ctx.state.config.input.frontend) {
                 Ok(collisions) if collisions.is_empty() => persist_edit(ctx, &edit),
                 Ok(collisions) => {
                     let conflicts = conflict_rows(ctx, &collisions, None);
@@ -456,7 +457,7 @@ pub(super) fn keybinding_save_modifier(ctx: &mut Context<AppRoot>) -> Update {
     if conversion.is_some_and(|conversion| conversion.enabled) {
         edit.overrides = converted(&ctx.state.config, |expr| expr.mod_equivalent(&input));
     }
-    match candidate_collisions(&edit) {
+    match candidate_collisions(&edit, ctx.state.config.input.frontend) {
         Ok(collisions) if collisions.is_empty() => persist_edit(ctx, &edit),
         Ok(collisions) => {
             let conflicts = conflict_rows(ctx, &collisions, None);
@@ -512,15 +513,22 @@ fn converted(
 
 /// Hard collisions `edit` would introduce, judged against the current document through the same
 /// load pipeline a reload runs. Soft extension claims resolve away inside that load.
-fn candidate_collisions(edit: &KeymapEdit) -> std::result::Result<Vec<KeymapCollision>, String> {
+fn candidate_collisions(
+    edit: &KeymapEdit,
+    frontend: InputFrontend,
+) -> std::result::Result<Vec<KeymapCollision>, String> {
     let text = crate::config::read_config_text()?;
-    let baseline = load_applied_candidate(&text)?;
-    let candidate = load_applied_candidate(&crate::config::apply_keymap_edit(&text, edit))?;
+    let baseline = load_applied_candidate(&text, frontend)?;
+    let candidate =
+        load_applied_candidate(&crate::config::apply_keymap_edit(&text, edit), frontend)?;
     Ok(crate::config::new_collisions(&baseline, &candidate))
 }
 
-fn load_applied_candidate(text: &str) -> std::result::Result<crate::config::Config, String> {
-    let loaded = crate::config::load_config_candidate(text);
+fn load_applied_candidate(
+    text: &str,
+    frontend: InputFrontend,
+) -> std::result::Result<crate::config::Config, String> {
+    let loaded = crate::config::load_config_candidate(text, frontend);
     if loaded.rejected {
         Err(loaded
             .warnings
@@ -533,7 +541,7 @@ fn load_applied_candidate(text: &str) -> std::result::Result<crate::config::Conf
 }
 
 fn validated_persist(ctx: &mut Context<AppRoot>, edit: KeymapEdit, failure: &str) -> Update {
-    match candidate_collisions(&edit) {
+    match candidate_collisions(&edit, ctx.state.config.input.frontend) {
         Ok(collisions) if collisions.is_empty() => persist_edit(ctx, &edit),
         Ok(collisions) => {
             let labels = conflict_rows(ctx, &collisions, None)

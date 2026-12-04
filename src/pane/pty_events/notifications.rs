@@ -640,11 +640,18 @@ impl From<&String> for ToastBody {
     }
 }
 
-pub(crate) fn maybe_notify_pane_exit(config: &crate::config::Config, id: PaneId, code: i32) {
-    if !should_notify_pane_exit(config, code) {
+fn notify_pane(ctx: &Context<AppRoot>, body: &str) {
+    let _ = ctx
+        .host()
+        .for_pane()
+        .notify(&tui_lipan::host::Notification::new("rozi", body));
+}
+
+pub(crate) fn maybe_notify_pane_exit(ctx: &Context<AppRoot>, id: PaneId, code: i32) {
+    if !should_notify_pane_exit(&ctx.state.config, code) {
         return;
     }
-    crate::platform::notifications::notify("rozi", &format!("Pane {id} exited with code {code}"));
+    notify_pane(ctx, &format!("Pane {id} exited with code {code}"));
 }
 
 pub(crate) fn should_notify_pane_exit(config: &crate::config::Config, code: i32) -> bool {
@@ -663,7 +670,7 @@ pub(crate) struct PaneStatusNotification<'a> {
 }
 
 pub(crate) fn maybe_notify_pane_status(
-    config: &crate::config::Config,
+    ctx: &Context<AppRoot>,
     is_controller: bool,
     is_attended: bool,
     id: PaneId,
@@ -671,7 +678,7 @@ pub(crate) fn maybe_notify_pane_status(
     alert: PaneStatusNotification<'_>,
 ) {
     if !should_notify_pane_status(
-        config,
+        &ctx.state.config,
         is_controller,
         is_attended,
         alert.blocked,
@@ -705,7 +712,7 @@ pub(crate) fn maybe_notify_pane_status(
             )
         },
     );
-    crate::platform::notifications::notify("rozi", &body);
+    notify_pane(ctx, &body);
 }
 
 /// What to say when rows a publisher is not showing finish a run, or `None` when none of `finished`
@@ -783,39 +790,31 @@ fn background_row_names(
 
 /// Raise [`finished_rows_notice`]'s text, under the same settings as a pane finishing. The rows
 /// were not on screen, so attending the pane does not silence it.
-pub(crate) fn maybe_notify_rows_done(
-    config: &crate::config::Config,
-    is_controller: bool,
-    notice: &str,
-) {
-    if should_notify_pane_status(config, is_controller, false, false, true) {
-        crate::platform::notifications::notify("rozi", notice);
+pub(crate) fn maybe_notify_rows_done(ctx: &Context<AppRoot>, is_controller: bool, notice: &str) {
+    if should_notify_pane_status(&ctx.state.config, is_controller, false, false, true) {
+        notify_pane(ctx, notice);
     }
 }
 
 /// Raise [`failed_rows_notice`]'s text, under the same settings as a pane failing. The rows were
 /// not on screen, so attending the pane does not silence it.
-pub(crate) fn maybe_notify_rows_failed(
-    config: &crate::config::Config,
-    is_controller: bool,
-    notice: &str,
-) {
-    if should_notify_pane_failure(config, is_controller, false) {
-        crate::platform::notifications::notify("rozi", notice);
+pub(crate) fn maybe_notify_rows_failed(ctx: &Context<AppRoot>, is_controller: bool, notice: &str) {
+    if should_notify_pane_failure(&ctx.state.config, is_controller, false) {
+        notify_pane(ctx, notice);
     }
 }
 
 /// Announce that something in a pane failed: its agent, the conversation on screen, or its own
 /// status, which supplies the reason when it says why.
 pub(crate) fn maybe_notify_pane_failure(
-    config: &crate::config::Config,
+    ctx: &Context<AppRoot>,
     is_controller: bool,
     is_attended: bool,
     id: PaneId,
     title: &str,
     reported_status: Option<&crate::session::protocol::PaneStatus>,
 ) {
-    if !should_notify_pane_failure(config, is_controller, is_attended) {
+    if !should_notify_pane_failure(&ctx.state.config, is_controller, is_attended) {
         return;
     }
     let reason = reported_status
@@ -830,7 +829,7 @@ pub(crate) fn maybe_notify_pane_failure(
         Some(reason) => format!("Pane {id} ({title}) failed: {reason}"),
         None => format!("Pane {id} ({title}) failed"),
     };
-    crate::platform::notifications::notify("rozi", &body);
+    notify_pane(ctx, &body);
 }
 
 pub(crate) fn should_notify_pane_failure(
@@ -860,17 +859,17 @@ pub(crate) fn should_notify_pane_status(
 /// "tell me when an agent blocks / finishes" once. The controller and attendance tests those
 /// alerts apply have no counterpart here — this client has no attachment to the pane.
 pub(crate) fn maybe_notify_session_agent(
-    config: &crate::config::Config,
+    ctx: &Context<AppRoot>,
     host: Option<&str>,
     session: &str,
     label: &str,
     edges: &crate::update::session::status::AgentEdges,
 ) {
-    let Some(state) = host_agent_alert(config, edges) else {
+    let Some(state) = host_agent_alert(&ctx.state.config, edges) else {
         return;
     };
     let location = host.map_or_else(|| session.to_string(), |host| format!("{host}/{session}"));
-    crate::platform::notifications::notify("rozi", &format!("{label} in {location} {state}"));
+    notify_pane(ctx, &format!("{label} in {location} {state}"));
 }
 
 /// What a host-monitor alert would announce, or `None` when the user has not asked for one.
@@ -898,7 +897,7 @@ pub(crate) fn host_agent_alert(
 }
 
 pub(crate) fn maybe_notify_program_status(
-    config: &crate::config::Config,
+    ctx: &Context<AppRoot>,
     controller: bool,
     attended: bool,
     id: PaneId,
@@ -907,10 +906,10 @@ pub(crate) fn maybe_notify_program_status(
     message: Option<&str>,
 ) -> bool {
     let allowed = if state == tui_lipan::ProgramStatusState::Error {
-        should_notify_pane_failure(config, controller, attended)
+        should_notify_pane_failure(&ctx.state.config, controller, attended)
     } else {
         should_notify_pane_status(
-            config,
+            &ctx.state.config,
             controller,
             attended,
             state == tui_lipan::ProgramStatusState::Blocked,
@@ -926,7 +925,7 @@ pub(crate) fn maybe_notify_program_status(
         state.as_str(),
         detail.map_or(String::new(), |text| format!(": {text}"))
     );
-    crate::platform::notifications::notify("rozi", &body);
+    notify_pane(ctx, &body);
     true
 }
 

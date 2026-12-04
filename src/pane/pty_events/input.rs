@@ -1,57 +1,170 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use tui_lipan::core::event::MouseKind;
+use tui_lipan::host::ServiceResult;
 use tui_lipan::prelude::*;
-use tui_lipan::{ForwardedMouseEvent, TerminalInputKind, TerminalKeyModes, key_event_to_bytes};
+use tui_lipan::{ClipboardContent, ForwardedMouseEvent, TerminalInputKind};
 
 use crate::AppRoot;
 use crate::pane::id::PaneId;
-use crate::pane::lifecycle::find_pane_mut;
+use crate::pane::lifecycle::{find_pane_in_namespace_mut, find_pane_mut};
 use crate::pane::pty_events::notifications::{Notified, input_blocked};
 
+/// Orders input for this PTY while one or more host clipboard reads are pending.
+#[derive(Default)]
+pub(crate) struct PendingPasteQueue {
+    next_ticket: u64,
+    entries: VecDeque<PendingPaneInput>,
+}
+
+enum PendingPaneInput {
+    Read(u64),
+    Ready(ReadyPaneInput),
+}
+
+pub(crate) enum ReadyPaneInput {
+    Clipboard(ServiceResult<Option<ClipboardContent>>),
+    Bytes(Vec<u8>),
+}
+
+impl PendingPasteQueue {
+    pub(crate) fn reserve_read(&mut self) -> u64 {
+        self.next_ticket = self.next_ticket.wrapping_add(1);
+        self.entries
+            .push_back(PendingPaneInput::Read(self.next_ticket));
+        self.next_ticket
+    }
+
+    pub(crate) fn complete_read(
+        &mut self,
+        ticket: u64,
+        answer: ServiceResult<Option<ClipboardContent>>,
+    ) -> Vec<ReadyPaneInput> {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| matches!(entry, PendingPaneInput::Read(pending) if *pending == ticket))
+        else {
+            return Vec::new();
+        };
+        *entry = PendingPaneInput::Ready(ReadyPaneInput::Clipboard(answer));
+
+        let mut ready = Vec::new();
+        while let Some(PendingPaneInput::Ready(_)) = self.entries.front() {
+            if let Some(PendingPaneInput::Ready(item)) = self.entries.pop_front() {
+                ready.push(item);
+            }
+        }
+        ready
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.entries.clear();
+    }
+}
+
+fn send_or_queue_bytes(
+    pane: &mut crate::state::Pane,
+    client: &crate::session::client::SessionClient,
+    id: PaneId,
+    local: bool,
+    bytes: Vec<u8>,
+) {
+    let queue = &mut pane.terminal.pending_paste_queue.entries;
+    if !queue.is_empty() {
+        queue.push_back(PendingPaneInput::Ready(ReadyPaneInput::Bytes(bytes)));
+    } else {
+        client.send_input(id, pane.pty_generation, local, bytes);
+    }
+}
+
 pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: KeyEvent) -> Update {
-    if let Some(update) = crate::ops::session::handle_offline_session_key(ctx, key) {
+    if key.is_dispatched()
+        && let Some(update) = crate::ops::session::handle_offline_session_key(ctx, key)
+    {
         return update;
     }
+    if key.kind == tui_lipan::KeyEventKind::Release {
+        forward_key_release(&mut ctx.state, key);
+        return Update::none();
+    }
+    forward_keyboard_input(ctx, id, key.is_dispatched(), |pane| {
+        pane.terminal.encode_key(pane.pty_generation, key)
+    })
+}
+
+fn forward_key_release(state: &mut crate::state::State, key: KeyEvent) {
+    let allowed = state.pane_input_block_reason().is_none();
+    let client = state.current().session_client.clone();
+    let scratch_client = state.scratch_client();
+    let client = client.as_ref().filter(|_| allowed);
+    let scratch_client = scratch_client.as_ref().filter(|_| allowed);
+
+    // Each encoder admits releases for its own presses. Visit the whole attachment so a
+    // workspace switch or a change to synchronization cannot hide a press from its release.
+    for pane in state
+        .current_mut()
+        .workspaces
+        .iter_mut()
+        .flat_map(|ws| &mut ws.panes)
+    {
+        release_pane_key(pane, key, false, client);
+    }
+    if let Some(pane) = &mut state.popup {
+        release_pane_key(pane, key, true, client);
+    }
+    for pane in &mut state.scratch.panes {
+        release_pane_key(pane, key, true, scratch_client);
+    }
+}
+
+fn release_pane_key(
+    pane: &mut crate::state::Pane,
+    key: KeyEvent,
+    local: bool,
+    client: Option<&crate::session::client::SessionClient>,
+) {
+    if !pane.closing
+        && let Some(bytes) = pane.terminal.encode_key(pane.pty_generation, key)
+        && let Some(client) = client
+    {
+        send_or_queue_bytes(pane, client, pane.id, local, bytes);
+    }
+}
+
+/// Send the result of the keyboard route to each destination. Their input modes may differ.
+fn forward_keyboard_input(
+    ctx: &mut Context<AppRoot>,
+    source: PaneId,
+    typing: bool,
+    mut encode: impl FnMut(&mut crate::state::Pane) -> Option<Vec<u8>>,
+) -> Update {
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
     }
-    // The funnel every keystroke passes through on its way to a PTY, whichever route delivered it -
-    // the terminal widget's own handler, app-level key routing, a forwarded prefix. Acknowledging
-    // here rather than at one of those routes is what makes "typing answers the mark" hold for all
-    // of them. Only the pane the key was aimed at counts; synchronized siblings are echoes.
-    crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
-    let targets = synchronized_key_targets(&ctx.state, id);
-    forward_key_to_targets(ctx, &targets, key)
-}
-
-fn forward_key_to_targets(ctx: &mut Context<AppRoot>, targets: &[PaneId], key: KeyEvent) -> Update {
+    if typing {
+        crate::ops::focus::acknowledge_pane_input(&mut ctx.state, source);
+    }
     let mut repaint = false;
-    for id in targets {
-        let local = crate::pane::lifecycle::pane_is_local(&ctx.state, *id);
-        let scratch = crate::scratchpad::contains(&ctx.state, *id);
-        let client = ctx.state.pty_client_for_pane(*id);
-        if !scratch {
+    for id in synchronized_key_targets(&ctx.state, source) {
+        let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+        let scratch = crate::scratchpad::contains(&ctx.state, id);
+        let client = ctx.state.pty_client_for_pane(id);
+        if typing && !scratch {
             ctx.state.current_mut().engaged = true;
         }
-        let Some(pane) = find_pane_mut(&mut ctx.state, *id) else {
+        let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
             continue;
         };
         if let Some(client) = client {
-            if send_key_to_session_client(
-                &client,
-                *id,
-                pane.pty_generation,
-                local,
-                key,
-                pane.terminal.snapshot().key_modes,
-            )
-            .is_ok()
-                && pane.terminal.set_scrollback(0)
-            {
-                repaint = true;
+            if let Some(bytes) = encode(pane) {
+                send_or_queue_bytes(pane, &client, id, local, bytes);
+                if typing && pane.terminal.set_scrollback(0) {
+                    repaint = true;
+                }
             }
-        } else {
+        } else if typing {
             pane.terminal.status = ManagedTerminalStatus::Error("session disconnected".into());
             repaint = true;
         }
@@ -70,23 +183,47 @@ pub(crate) fn send_pane_bytes(
     id: PaneId,
     bytes: Vec<u8>,
 ) -> std::result::Result<(), String> {
+    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    send_pane_bytes_inner(ctx, id, local, bytes, true)
+}
+
+/// Send raw bytes directly to a pane's PTY without re-queuing behind later pending clipboard reads.
+pub(crate) fn send_pane_bytes_now(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    bytes: Vec<u8>,
+) -> std::result::Result<(), String> {
+    send_pane_bytes_inner(ctx, id, local, bytes, false)
+}
+
+fn send_pane_bytes_inner(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    bytes: Vec<u8>,
+    respect_paste_queue: bool,
+) -> std::result::Result<(), String> {
     if let Some(blocked) = input_blocked(ctx) {
         return Err(blocked.reason);
     }
-    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
-    let scratch = crate::scratchpad::contains(&ctx.state, id);
-    let client = ctx.state.pty_client_for_pane(id);
+    let scratch = local && crate::scratchpad::contains(&ctx.state, id);
+    let client = ctx.state.pty_client_in_namespace(id, local);
     if !scratch {
         ctx.state.current_mut().engaged = true;
     }
-    let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
+    let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, id, local) else {
         return Ok(());
     };
     let Some(client) = client else {
         pane.terminal.status = ManagedTerminalStatus::Error("session disconnected".into());
         return Err("session disconnected".to_string());
     };
-    client.send_input(id, pane.pty_generation, local, bytes);
+    if respect_paste_queue {
+        send_or_queue_bytes(pane, &client, id, local, bytes);
+    } else {
+        client.send_input(id, pane.pty_generation, local, bytes);
+    }
     Ok(())
 }
 
@@ -118,14 +255,17 @@ pub(crate) fn handle_pane_input(
     id: PaneId,
     input: TerminalInputEvent,
 ) -> Update {
-    if matches!(input.kind, TerminalInputKind::Key) {
-        // Key input is routed through Msg::PaneKey so prefix and held-modifier
-        // bindings can intercept before bytes reach the PTY. Keeping on_input
-        // installed still enables bracketed paste and focus reports.
-        return Update::none();
-    }
-    if matches!(input.kind, TerminalInputKind::Paste) {
-        return paste_pane_bytes(ctx, id, input.bytes.to_vec());
+    match input.kind {
+        // Msg::PaneKey runs Rozi's mode handling and encodes for each synchronized pane.
+        TerminalInputKind::Key => return Update::none(),
+        TerminalInputKind::Text => {
+            if ctx.state.mode != crate::state::Mode::Normal {
+                return Update::none();
+            }
+            return forward_keyboard_input(ctx, id, true, |_| Some(input.bytes.to_vec()));
+        }
+        TerminalInputKind::Paste => return paste_pane_bytes(ctx, id, input.bytes.to_vec()),
+        TerminalInputKind::FocusIn | TerminalInputKind::FocusOut => {}
     }
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
@@ -198,13 +338,36 @@ pub(crate) fn paste_pane_bytes_in_namespace(
     local: bool,
     bytes: Vec<u8>,
 ) -> Update {
+    paste_pane_bytes_inner(ctx, id, local, bytes, true)
+}
+
+pub(crate) fn paste_pane_bytes_in_namespace_now(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    bytes: Vec<u8>,
+) -> Update {
+    paste_pane_bytes_inner(ctx, id, local, bytes, false)
+}
+
+fn paste_pane_bytes_inner(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    bytes: Vec<u8>,
+    respect_paste_queue: bool,
+) -> Update {
     let (client, repaint) = match prepare_pane_paste_in_namespace(ctx, id, local) {
         Ok(accepted) => accepted,
         Err(update) => return update,
     };
     let pane = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
         .expect("accepted paste has a pane");
-    client.send_input(id, pane.pty_generation, local, bytes);
+    if respect_paste_queue {
+        send_or_queue_bytes(pane, &client, id, local, bytes);
+    } else {
+        client.send_input(id, pane.pty_generation, local, bytes);
+    }
     if repaint {
         Update::full()
     } else {
@@ -343,22 +506,4 @@ fn scroll_offset_shapes_view(state: &crate::state::State, id: PaneId) -> bool {
         .as_ref()
         .is_some_and(|copy| copy.target == id);
     searched || hinted || copying
-}
-
-pub(crate) fn terminal_key_event_bytes(key: KeyEvent, modes: TerminalKeyModes) -> Option<Vec<u8>> {
-    key_event_to_bytes(key, modes)
-}
-
-pub(crate) fn send_key_to_session_client(
-    client: &crate::session::client::SessionClient,
-    pane_id: PaneId,
-    generation: u64,
-    local: bool,
-    key: KeyEvent,
-    modes: TerminalKeyModes,
-) -> std::result::Result<(), String> {
-    let bytes = terminal_key_event_bytes(key, modes)
-        .ok_or_else(|| "key is not representable for session forwarding yet".to_string())?;
-    client.send_input(pane_id, generation, local, bytes);
-    Ok(())
 }

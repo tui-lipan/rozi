@@ -13,12 +13,16 @@
 //! process starts with its output discarded as before.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions, TryLockError};
+#[cfg(any(not(windows), test))]
+use std::fs::TryLockError;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(any(not(windows), test))]
+use std::time::Instant;
 
 use crate::platform::paths::{self, PlatformEnv};
 
@@ -39,9 +43,16 @@ const ROTATED_SUFFIX: &str = "log.1";
 const DRAIN_WAIT: Duration = Duration::from_millis(250);
 
 /// The longest a write or a read waits for another client to finish with a unit's files.
+#[cfg(not(windows))]
 const LOCK_WAIT: Duration = Duration::from_millis(250);
+/// Real-time antivirus scans on Windows can stretch a single write under the lock into tens of
+/// milliseconds, so give queued writers enough room to finish without dropping into unlocked
+/// appends.
+#[cfg(windows)]
+const LOCK_WAIT: Duration = Duration::from_millis(1000);
 
-/// How often a waiting write or read tries the lock again.
+/// How often a waiting write or read tries the lock again on Unix.
+#[cfg(any(not(windows), test))]
 const LOCK_POLL: Duration = Duration::from_millis(2);
 
 /// Every writer to one unit's file in this process.
@@ -86,8 +97,10 @@ impl Sink {
     fn append(&mut self, bytes: &[u8], on_fresh_line: bool) {
         // Opened for this write, so it is the lock file beside the log as it is now, and closing
         // it releases the lock.
-        let lock = open_lock(&self.path).ok();
-        let locked = lock.as_ref().is_some_and(lock_for_a_while);
+        let (lock, locked) = match acquire_unit_lock(&self.path, true) {
+            Ok((lock, locked)) => (Some(lock), locked),
+            Err(_) => (None, false),
+        };
         let _ = append_to(&self.path, bytes, on_fresh_line, locked);
         if let (true, Some(lock)) = (locked, &lock) {
             let _ = lock.unlock();
@@ -99,17 +112,32 @@ impl Sink {
 ///
 /// Read and write rather than append: Windows only locks a handle that can read or write.
 fn open_lock(path: &Path) -> io::Result<File> {
+    open_lock_handle(path, true, false)
+}
+
+fn open_lock_handle(
+    path: &Path,
+    create: bool,
+    #[allow(unused_variables)] overlapped: bool,
+) -> io::Result<File> {
     let lock_path = path.with_extension("lock");
     let open = || {
-        OpenOptions::new()
-            .create(true)
+        let mut options = OpenOptions::new();
+        options
+            .create(create)
             .read(true)
             .write(true)
-            .truncate(false)
-            .open(&lock_path)
+            .truncate(false);
+        #[cfg(windows)]
+        if overlapped {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
+            options.custom_flags(FILE_FLAG_OVERLAPPED);
+        }
+        options.open(&lock_path)
     };
     match open() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
             if let Some(dir) = path.parent() {
                 crate::platform::fs_security::ensure_private_dir(dir)?;
             }
@@ -119,19 +147,97 @@ fn open_lock(path: &Path) -> io::Result<File> {
     }
 }
 
+/// Open the unit's lock file and try to take its exclusive lock within [`LOCK_WAIT`].
+fn acquire_unit_lock(path: &Path, create: bool) -> io::Result<(File, bool)> {
+    #[cfg(not(windows))]
+    {
+        let lock = open_lock_handle(path, create, false)?;
+        let locked = lock_for_a_while(&lock);
+        Ok((lock, locked))
+    }
+    #[cfg(windows)]
+    {
+        let lock = open_lock_handle(path, create, true)?;
+        let locked = lock_overlapped(&lock, LOCK_WAIT);
+        Ok((lock, locked))
+    }
+}
+
 /// Take the unit's lock, waiting at most [`LOCK_WAIT`]. A client that holds it suspended must not
 /// hold up a caller that may be the UI, so a lock that is not free in time is given up on and the
 /// caller goes ahead without it.
+#[cfg(any(not(windows), test))]
 fn lock_for_a_while(lock: &File) -> bool {
-    let deadline = Instant::now() + LOCK_WAIT;
+    let start = Instant::now();
+    let deadline = start + LOCK_WAIT;
+    let spin_until = start + Duration::from_millis(2);
     loop {
         match lock.try_lock() {
             Ok(()) => return true,
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(LOCK_POLL);
+            Err(TryLockError::WouldBlock) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return false;
+                }
+                if now < spin_until {
+                    std::thread::yield_now();
+                } else {
+                    std::thread::sleep(LOCK_POLL);
+                }
             }
             Err(_) => return false,
         }
+    }
+}
+
+/// Queue for the exclusive lock in the Windows kernel using overlapped `LockFileEx`, bounded by
+/// `timeout`. Unlike polling `try_lock`, queued waiters wake as soon as the holder unlocks instead
+/// of missing the release window between ~15.6 ms timer ticks.
+#[cfg(windows)]
+fn lock_overlapped(lock: &File, timeout: Duration) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_IO_PENDING, FALSE, GetLastError, TRUE, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LockFileEx};
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+    let handle = lock.as_raw_handle();
+    let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    unsafe {
+        let event = CreateEventW(std::ptr::null(), TRUE, FALSE, std::ptr::null());
+        if event.is_null() {
+            return false;
+        }
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.hEvent = event;
+        let ok = LockFileEx(
+            handle,
+            LOCKFILE_EXCLUSIVE_LOCK,
+            0,
+            u32::MAX,
+            u32::MAX,
+            &mut overlapped,
+        );
+        let locked = if ok != 0 {
+            true
+        } else if GetLastError() == ERROR_IO_PENDING {
+            let mut transferred = 0u32;
+            if WaitForSingleObject(event, timeout_ms) == WAIT_OBJECT_0 {
+                GetOverlappedResult(handle, &overlapped, &mut transferred, TRUE) != 0
+            } else {
+                CancelIoEx(handle, &overlapped);
+                if GetOverlappedResult(handle, &overlapped, &mut transferred, TRUE) != 0 {
+                    let _ = lock.unlock();
+                }
+                false
+            }
+        } else {
+            false
+        };
+        CloseHandle(event);
+        locked
     }
 }
 
@@ -437,23 +543,17 @@ fn tail_in(
 /// generation without saying so. Where there is no lock file, nothing ever wrote, and the files
 /// are read as they are.
 fn snapshot(live: &Path) -> io::Result<String> {
-    let lock = match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(live.with_extension("lock"))
-    {
-        Ok(lock) => Some(lock),
+    let lock = match acquire_unit_lock(live, false) {
+        Ok((lock, true)) => Some(lock),
+        Ok((_, false)) => {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another rozi is writing this log right now; try again in a moment",
+            ));
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    if let Some(lock) = &lock
-        && !lock_for_a_while(lock)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "another rozi is writing this log right now; try again in a moment",
-        ));
-    }
     let mut text = String::new();
     let mut result = Ok(());
     for path in [live.with_extension(ROTATED_SUFFIX), live.to_path_buf()] {

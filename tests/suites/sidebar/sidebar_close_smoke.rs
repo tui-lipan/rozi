@@ -28,30 +28,30 @@ fn settle(backend: &mut TestBackend<AppRoot>) {
     backend.render();
 }
 
+fn panes_backend() -> TestBackend<AppRoot> {
+    rozi::test_support::isolate_user_dirs();
+    let mut backend = TestBackend::new(AppRoot::default());
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 100,
+        h: 30,
+    });
+    let state = backend.state_mut();
+    state.sidebar.shown = [true, false];
+    state.config.animations.sidebar = false;
+    state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("panes"));
+    state.config.sidebar.tabs = vec![SidebarTab::Panes];
+    backend
+}
+
 /// Render the Panes tab after `setup` has adjusted state, returning the sidebar's columns.
 fn panes_sidebar_lines(
     setup: impl FnOnce(&mut rozi::state::State) + Send + 'static,
 ) -> Vec<String> {
     rozi::test_support::on_large_stack(move || {
-        rozi::test_support::isolate_user_dirs();
-        let mut backend = TestBackend::new(AppRoot::default());
-        backend.set_viewport(Rect {
-            x: 0,
-            y: 0,
-            w: 100,
-            h: 30,
-        });
-        {
-            let state = backend.state_mut();
-            state.sidebar.shown = [true, false];
-            // Revealing the sidebar after the first frame is a real toggle, so it runs the
-            // real slide; these assertions are about the settled column, not a frame
-            // part-way through it.
-            state.config.animations.sidebar = false;
-            state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("panes"));
-            state.config.sidebar.tabs = vec![SidebarTab::Panes];
-            setup(state);
-        }
+        let mut backend = panes_backend();
+        setup(backend.state_mut());
         backend.render();
         backend
             .capture_frame()
@@ -104,21 +104,7 @@ fn the_close_affordance_is_revealed_by_hover_and_hidden_at_rest() {
 #[test]
 fn hovering_the_x_keeps_the_row_hover_and_adds_the_x_hover() {
     rozi::test_support::on_large_stack(|| {
-        rozi::test_support::isolate_user_dirs();
-        let mut backend = TestBackend::new(AppRoot::default());
-        backend.set_viewport(Rect {
-            x: 0,
-            y: 0,
-            w: 100,
-            h: 30,
-        });
-        {
-            let state = backend.state_mut();
-            state.sidebar.shown = [true, false];
-            state.config.animations.sidebar = false;
-            state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("panes"));
-            state.config.sidebar.tabs = vec![SidebarTab::Panes];
-        }
+        let mut backend = panes_backend();
         settle(&mut backend);
 
         let y = backend
@@ -221,16 +207,42 @@ fn an_armed_row_asks_on_its_detail_line_and_keeps_its_x_visible_unhovered() {
 /// The keyboard cursor is the same kind of aim as hover, so a focused sidebar reveals the ✕ on the
 /// selected row even with pointer hover suppressed.
 #[test]
-fn the_keyboard_cursor_reveals_the_close_affordance_while_focused() {
-    let lines = panes_sidebar_lines(|state| {
-        state.sidebar.focused = true;
+fn the_keyboard_cursor_reveals_the_close_affordance_only_in_the_focused_panel() {
+    use rozi::{Msg, input::Action};
+    use tui_lipan::{KeyCode, KeyEvent};
+
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = panes_backend();
+        let state = backend.state_mut();
+        state.sidebar.apply_configured_panels(&state.config.sidebar);
+        state.sidebar.shown = [true, true];
         state.sidebar.panels[0].cursor = PANE_ROW;
-        state.sidebar.panels[0].suppress_row_hover = true;
+        backend
+            .dispatch(Msg::RunAction(Action::FocusSidebar))
+            .unwrap();
+        settle(&mut backend);
+        let shows_close = |backend: &mut TestBackend<AppRoot>| {
+            backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .iter()
+                .any(|line| line.chars().take(32).any(|ch| ch == '✕'))
+        };
+        assert!(shows_close(&mut backend));
+        backend
+            .send_key(KeyEvent::new(KeyCode::Right, KeyMods::CTRL))
+            .unwrap();
+        settle(&mut backend);
+        assert!(
+            backend
+                .focused_key()
+                .is_some_and(|key| key.as_ref().contains("right-empty"))
+        );
+        assert!(
+            !shows_close(&mut backend),
+            "the previous panel still shows its cursor"
+        );
     });
-    assert!(
-        lines.iter().any(|line| line.contains('✕')),
-        "the focused cursor reveals the row's ✕: {lines:#?}"
-    );
 }
 
 /// A short pane name must not cap its program badge at half the row. ListItem descriptions share

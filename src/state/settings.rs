@@ -158,8 +158,6 @@ settings_actions! {
     CyclePaneCloseAnimation,
     ToggleSidebarBackgroundFollowsCanvas,
     ToggleSidebarStartup,
-    LeftSidebarPanels,
-    RightSidebarPanels,
     SidebarTabs,
     SidebarLayoutPreset,
     ToggleSidebarGap,
@@ -217,23 +215,6 @@ impl SettingsAction {
         match self {
             Self::ChooseTitlebar => Some(titlebar_choice_ring(&config.pane)),
             Self::ChooseWorkbar => Some(workbar_choice_ring(&config.pane)),
-            Self::LeftSidebarPanels | Self::RightSidebarPanels => {
-                let (title, dock) = if self == Self::LeftSidebarPanels {
-                    ("Left panels", &config.sidebar.layout.left)
-                } else {
-                    ("Right panels", &config.sidebar.layout.right)
-                };
-                Some(choice_ring(
-                    title,
-                    &[1_usize, 2, 3],
-                    dock.panel_count,
-                    |n| match n {
-                        1 => "1 panel",
-                        2 => "2 panels",
-                        _ => "3 panels",
-                    },
-                ))
-            }
             Self::SidebarLayoutPreset => Some(SettingsChoiceRing {
                 title: "Layout preset",
                 options: std::iter::once("Default layout".to_string())
@@ -275,14 +256,6 @@ impl SettingsAction {
         match self {
             Self::ChooseTitlebar => apply_titlebar_choice(config, index),
             Self::ChooseWorkbar => apply_workbar_choice(config, index),
-            Self::LeftSidebarPanels | Self::RightSidebarPanels => {
-                let dock = if self == Self::LeftSidebarPanels {
-                    &mut config.sidebar.layout.left
-                } else {
-                    &mut config.sidebar.layout.right
-                };
-                assign_choice(&[1_usize, 2, 3], index, &mut dock.panel_count)
-            }
             Self::SidebarLayoutPreset => index <= config.sidebar.presets.len(),
             _ => false,
         }
@@ -449,14 +422,6 @@ pub struct SettingsChoiceRing {
     pub index: usize,
 }
 
-fn assign_choice<T: Copy>(all: &[T], index: usize, slot: &mut T) -> bool {
-    let Some(&value) = all.get(index) else {
-        return false;
-    };
-    *slot = value;
-    true
-}
-
 fn titlebar_choice_ring(pane: &crate::config::PaneConfig) -> SettingsChoiceRing {
     let index = if pane.show_titles {
         PaneTitlebarMode::all()
@@ -529,27 +494,6 @@ fn apply_workbar_choice(config: &mut Config, index: usize) -> bool {
             true
         }
         _ => false,
-    }
-}
-
-fn choice_ring<T: Copy + PartialEq>(
-    title: &'static str,
-    all: &[T],
-    current: T,
-    label: fn(T) -> &'static str,
-) -> SettingsChoiceRing {
-    let index = all
-        .iter()
-        .position(|candidate| *candidate == current)
-        .unwrap_or(0);
-    SettingsChoiceRing {
-        title,
-        options: all
-            .iter()
-            .copied()
-            .map(|value| label(value).to_string())
-            .collect(),
-        index,
     }
 }
 

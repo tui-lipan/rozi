@@ -42,7 +42,6 @@ fn rendered_sidebar(position: SidebarPosition) -> Vec<String> {
             position == SidebarPosition::Right,
         ];
         state.sidebar.panels.truncate(2);
-        state.config.sidebar.layout.dock_mut(position).panel_count = 2;
         for panel in &mut state.sidebar.panels {
             panel.dock = position;
         }
@@ -86,12 +85,6 @@ fn live_dock_flip_keeps_configured_sidebar_width() {
             state.config.sidebar.layout.right.width = 30;
             state.sidebar.shown = [true, false];
             state.sidebar.panels.truncate(2);
-            state
-                .config
-                .sidebar
-                .layout
-                .dock_mut(SidebarPosition::Left)
-                .panel_count = 2;
             for panel in &mut state.sidebar.panels {
                 panel.dock = SidebarPosition::Left;
             }
@@ -113,13 +106,6 @@ fn live_dock_flip_keeps_configured_sidebar_width() {
 
         backend.state_mut().sidebar.shown = [false, true];
         backend.state_mut().sidebar.panels.truncate(2);
-        backend
-            .state_mut()
-            .config
-            .sidebar
-            .layout
-            .dock_mut(SidebarPosition::Right)
-            .panel_count = 2;
         for panel in &mut backend.state_mut().sidebar.panels {
             panel.dock = SidebarPosition::Right;
         }
@@ -254,7 +240,7 @@ fn an_empty_panel_puts_its_drop_hint_on_the_tab_bar() {
 }
 
 #[test]
-fn split_flag_changes_presentation_without_changing_panel_recipe() {
+fn hiding_all_tabs_in_a_panel_hides_the_panel_without_losing_its_recipe() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = sidebar_backend(100, 30);
         let configured_panels = vec![
@@ -272,7 +258,7 @@ fn split_flag_changes_presentation_without_changing_panel_recipe() {
             state.sidebar.shown = [true, false];
             state.config.sidebar.tabs = vec![SidebarTab::activity(), SidebarTab::Panes];
             state.config.sidebar.layout.left.panels = configured_panels.clone();
-            state.config.sidebar.layout.left.panel_count = 1;
+            state.config.sidebar.layout.hidden = vec!["panes".into()];
             state.sidebar.reconcile(&state.config.sidebar.clone());
         }
         backend.render();
@@ -285,7 +271,7 @@ fn split_flag_changes_presentation_without_changing_panel_recipe() {
 
         {
             let state = backend.state_mut();
-            state.config.sidebar.layout.left.panel_count = 2;
+            state.config.sidebar.layout.hidden.clear();
             state.sidebar.reconcile(&state.config.sidebar.clone());
         }
         backend.render();

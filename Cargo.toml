@@ -104,7 +104,8 @@ exclude = [
 # 0.46.5: `Context::skip_cursor_trail` from `view`.
 # 0.47.0: libghostty-vt 1.0.2, and the Ghostty engine API is stable.
 # 0.48.0: context-menu routing, cascading menus, and terminal selection rebasing.
-# 0.51.0: theme palette overrides and frame gradients.
+# 0.51.0: theme palette overrides and frame gradients, and draggable tab bar drag
+# callbacks and `DropTarget` interop.
 tui-lipan = { version = "0.51.0", features = [
   "terminal",
   "terminal-images",

@@ -11,10 +11,10 @@ pub(crate) const REFRESH: &str = "refresh";
 pub(crate) const MOVE_LEFT: &str = "move-left";
 pub(crate) const MOVE_RIGHT: &str = "move-right";
 pub(crate) const MOVE_PREFIX: &str = "move:";
+pub(crate) const MOVE_NEW_PREFIX: &str = "move-new:";
 pub(crate) const SHOW_PREFIX: &str = "show:";
 pub(crate) const DOCK_PREFIX: &str = "dock:";
 pub(crate) const HIDE_DOCK: &str = "hide-dock";
-pub(crate) const MAX_PANELS: usize = 3;
 pub(crate) const COPY_PATH: &str = "copy-path";
 pub(crate) const INSERT_PATH: &str = "insert-path";
 pub(crate) const VIEW_DIFF: &str = "view-diff";
@@ -78,18 +78,41 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
         return Update::full();
     };
     let tab_id = id.as_str();
-    if let Some((side, home)) = entry.strip_prefix(MOVE_PREFIX).and_then(move_destination) {
-        let layout = &mut ctx.state.config.sidebar.layout;
-        if layout.location(tab_id) == Some((side, home)) {
+    if let Some(side) = entry
+        .strip_prefix(MOVE_NEW_PREFIX)
+        .and_then(SidebarPosition::parse)
+    {
+        if !sidebar::place_in_new_panel(ctx, &id, side) {
             return Update::full();
         }
-        let dock = layout.dock_mut(side);
-        dock.panel_count = dock.panel_count.max(home + 1);
-        layout.place(tab_id, side, home);
         if !ctx.state.sidebar.shown[usize::from(side == SidebarPosition::Right)] {
             ctx.state.sidebar.toggle_dock(side);
         }
-        return apply_layout(ctx);
+        return apply_layout(ctx, Some(&id));
+    }
+    if let Some((side, home)) = entry.strip_prefix(MOVE_PREFIX).and_then(move_destination) {
+        let layout = &mut ctx.state.config.sidebar.layout;
+        if !ctx
+            .state
+            .sidebar
+            .panels
+            .iter()
+            .enumerate()
+            .any(|(index, target)| {
+                index != panel
+                    && target.dock == side
+                    && target.home == home
+                    && !target.tabs.is_empty()
+            })
+        {
+            return Update::full();
+        }
+        layout.place(tab_id, side, home);
+        layout.prune_empty_panels();
+        if !ctx.state.sidebar.shown[usize::from(side == SidebarPosition::Right)] {
+            ctx.state.sidebar.toggle_dock(side);
+        }
+        return apply_layout(ctx, Some(&id));
     }
     match entry {
         MOVE_LEFT | MOVE_RIGHT => {
@@ -109,7 +132,7 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
                 .layout
                 .hidden
                 .push(tab_id.to_string());
-            return apply_layout(ctx);
+            return apply_layout(ctx, None);
         }
         SETTINGS => return crate::ops::tab_settings::open(ctx, tab_id.to_string()),
         REFRESH if ctx.state.sidebar.active_tab_in(panel) == Some(&id) => {
@@ -132,7 +155,7 @@ pub(super) fn tab_entry(ctx: &mut Context<AppRoot>, id: SidebarTabId, entry: &st
 pub(super) fn panel_entry(
     ctx: &mut Context<AppRoot>,
     side: SidebarPosition,
-    home: usize,
+    home: Option<usize>,
     entry: &str,
 ) -> Update {
     if let Some(id) = entry.strip_prefix(SHOW_PREFIX) {
@@ -147,8 +170,13 @@ pub(super) fn panel_entry(
                 .any(|tab| tab.id().as_str() == id)
         {
             layout.hidden.retain(|tab| tab != id);
-            layout.place(id, side, home);
-            return apply_layout(ctx);
+            if let Some(home) = home {
+                layout.place(id, side, home);
+            } else if !layout.location(id).is_some_and(|(dock, _)| dock == side) {
+                layout.place_in_new_panel(id, side);
+            }
+            layout.prune_empty_panels();
+            return apply_layout(ctx, None);
         }
     }
     if let Some(dock) = entry
@@ -166,17 +194,16 @@ pub(super) fn panel_entry(
 
 fn move_destination(entry: &str) -> Option<(SidebarPosition, usize)> {
     let (side, home) = entry.split_once(':')?;
-    let home = home
-        .parse::<usize>()
-        .ok()
-        .filter(|home| *home < MAX_PANELS)?;
-    Some((SidebarPosition::parse(side)?, home))
+    Some((SidebarPosition::parse(side)?, home.parse().ok()?))
 }
 
-fn apply_layout(ctx: &mut Context<AppRoot>) -> Update {
+fn apply_layout(ctx: &mut Context<AppRoot>, select: Option<&SidebarTabId>) -> Update {
     ctx.state
         .sidebar
         .apply_configured_panels(&ctx.state.config.sidebar);
+    if let Some(id) = select {
+        sidebar::select_tab_panel(ctx, id);
+    }
     sidebar::save_layout(ctx);
     let update = sidebar::visibility_changed(ctx);
     sidebar::refocus_body(ctx);

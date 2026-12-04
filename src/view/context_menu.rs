@@ -54,7 +54,7 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
         .contrast_policy(ContrastPolicy::BlackOrWhite);
     // The selected row wears the picker's caps, so a menu matches the pickers beside it.
     let (cap_left, cap_right) = crate::view::picker_selection_cap_glyphs(&ctx.state.config);
-    ContextMenu::new(Text::new("").width(Length::Px(0)).height(Length::Px(0)))
+    let view = ContextMenu::new(Text::new("").width(Length::Px(0)).height(Length::Px(0)))
         .entries(entries)
         .symbol_column(true)
         .selection_symbol(Some(cap_left))
@@ -98,8 +98,13 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
         .on_close(
             ctx.link()
                 .callback(|()| Msg::ContextMenu(ContextMenuMsg::Close)),
-        )
-        .into()
+        );
+    if matches!(menu.target, ContextMenuTarget::SidebarTab(_)) {
+        // The menu borrows keyboard focus from the sidebar until the tab action finishes.
+        view.key(crate::view::sidebar_region_key())
+    } else {
+        view.into()
+    }
 }
 
 /// The first live shortcut of `action`, right-aligned beside its entry.

@@ -44,7 +44,8 @@ pub(crate) fn tab_selected(ctx: &mut Context<AppRoot>, panel: usize, index: usiz
         .any(|tab| tab.id() == id)
     {
         if ctx.state.sidebar.active_tab_in(panel) == Some(&id) {
-            let changed_panel = ctx.state.sidebar.active_panel_index() != panel;
+            let changed_panel = ctx.state.sidebar.active_panel().is_none()
+                || ctx.state.sidebar.active_panel_index() != panel;
             ctx.state.sidebar.select_panel(panel);
             if changed_panel {
                 refocus_body(ctx);
@@ -104,6 +105,13 @@ pub(crate) fn tab_transferred(
     let Some(to_panel) = crate::view::sidebar::panel_from_bar_id(&ctx.state, &event.to_bar) else {
         return Update::none();
     };
+    let moved_id = ctx
+        .state
+        .sidebar
+        .panels
+        .get(from_panel)
+        .and_then(|panel| panel.tabs.get(event.from))
+        .cloned();
     if !ctx
         .state
         .sidebar
@@ -114,9 +122,126 @@ pub(crate) fn tab_transferred(
     ctx.state.sidebar.layout_epoch = ctx.state.sidebar.layout_epoch.wrapping_add(1);
     ctx.state.sidebar.select_panel(to_panel);
     sync_and_persist_panels(ctx);
+    if ctx.state.sidebar.tab_drag.is_none()
+        && let Some(id) = moved_id
+    {
+        select_tab_panel(ctx, &id);
+    }
     let update = visibility_changed(ctx);
     refocus_body(ctx);
     update
+}
+
+pub(crate) fn tab_drag_started(
+    ctx: &mut Context<AppRoot>,
+    event: tui_lipan::DraggableTabDragStartEvent,
+) -> Update {
+    let Some(bar_id) = event.bar_id.as_deref() else {
+        return Update::none();
+    };
+    let Some(panel) = crate::view::sidebar::panel_from_bar_id(&ctx.state, bar_id) else {
+        return Update::none();
+    };
+    let Some(tab_id) = ctx
+        .state
+        .sidebar
+        .panels
+        .get(panel)
+        .and_then(|p| p.tabs.get(event.index))
+        .cloned()
+    else {
+        return Update::none();
+    };
+    ctx.state.sidebar.tab_drag = Some(crate::state::SidebarTabDrag {
+        tab_id,
+        hovered_drop_dock: None,
+    });
+    Update::full()
+}
+
+pub(crate) fn tab_drop_zone_hover(
+    ctx: &mut Context<AppRoot>,
+    side: crate::config::SidebarPosition,
+    hovered: bool,
+) -> Update {
+    let Some(drag) = ctx.state.sidebar.tab_drag.as_mut() else {
+        return Update::none();
+    };
+    let next = if hovered {
+        Some(side)
+    } else if drag.hovered_drop_dock == Some(side) {
+        None
+    } else {
+        return Update::none();
+    };
+    if drag.hovered_drop_dock == next {
+        return Update::none();
+    }
+    drag.hovered_drop_dock = next;
+    Update::render()
+}
+
+pub(crate) fn tab_drop_zone_dropped(
+    ctx: &mut Context<AppRoot>,
+    side: crate::config::SidebarPosition,
+    bar_id: Option<&str>,
+    index: usize,
+) -> Update {
+    let dragged = ctx.state.sidebar.tab_drag.take();
+    let tab_id = bar_id
+        .and_then(|bar_id| crate::view::sidebar::panel_from_bar_id(&ctx.state, bar_id))
+        .and_then(|panel| ctx.state.sidebar.panels.get(panel))
+        .and_then(|panel| panel.tabs.get(index))
+        .cloned()
+        .or_else(|| dragged.map(|d| d.tab_id));
+    let Some(tab_id) = tab_id else {
+        return Update::full();
+    };
+    place_in_new_panel(ctx, &tab_id, side);
+    ctx.state.config.sidebar.layout.prune_empty_panels();
+    ctx.state
+        .sidebar
+        .apply_configured_panels(&ctx.state.config.sidebar);
+    select_tab_panel(ctx, &tab_id);
+    save_layout(ctx);
+    let update = visibility_changed(ctx);
+    refocus_body(ctx);
+    Update::full().merge(update)
+}
+
+pub(crate) fn tab_drag_ended(
+    ctx: &mut Context<AppRoot>,
+    _event: tui_lipan::DraggableTabDragEndEvent,
+) -> Update {
+    let had_drag = ctx.state.sidebar.tab_drag.take().is_some();
+    let active = ctx.state.sidebar.active_tab().cloned();
+    if reconcile_panel_mapping(&mut ctx.state) {
+        if let Some(id) = active {
+            select_tab_panel(ctx, &id);
+        }
+        save_layout(ctx);
+        let update = visibility_changed(ctx);
+        refocus_body(ctx);
+        return Update::full().merge(update);
+    }
+    if had_drag {
+        Update::full()
+    } else {
+        Update::none()
+    }
+}
+
+pub(crate) fn select_tab_panel(ctx: &mut Context<AppRoot>, id: &crate::config::SidebarTabId) {
+    if let Some(index) = ctx
+        .state
+        .sidebar
+        .panels
+        .iter()
+        .position(|panel| panel.tabs.contains(id))
+    {
+        ctx.state.sidebar.panels[index].active_tab = Some(id.clone());
+        ctx.state.sidebar.select_panel(index);
+    }
 }
 
 pub(crate) fn dock_panels_resized(
@@ -127,27 +252,39 @@ pub(crate) fn dock_panels_resized(
     resize_weights(ctx, side, event.weights)
 }
 
+fn dock_panel_homes(ctx: &Context<AppRoot>, side: crate::config::SidebarPosition) -> Vec<usize> {
+    ctx.state
+        .sidebar
+        .panels
+        .iter()
+        .filter(|panel| panel.dock == side)
+        .map(|panel| panel.home)
+        .collect()
+}
+
 fn resize_weights(
     ctx: &mut Context<AppRoot>,
     side: crate::config::SidebarPosition,
     weights: Vec<f32>,
 ) -> Update {
-    let dock = ctx.state.config.sidebar.layout.dock_mut(side);
-    if weights.len() != dock.panel_count || weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+    let homes = dock_panel_homes(ctx, side);
+    if weights.len() != homes.len() || weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
         return Update::none();
     }
-    for (index, weight) in weights.iter().enumerate() {
-        let indices: Vec<_> = (index..dock.panels.len())
-            .filter(|i| (*i).min(dock.panel_count - 1) == index)
-            .collect();
-        let total: f64 = indices
-            .iter()
-            .map(|i| f64::from(dock.panels[*i].weight))
-            .sum();
-        for i in indices {
-            dock.panels[i].weight =
-                ((f64::from(dock.panels[i].weight) / total * f64::from(*weight)) as f32)
-                    .max(f32::MIN_POSITIVE);
+    let dock = ctx.state.config.sidebar.layout.dock_mut(side);
+    let visible_total: f64 = homes
+        .iter()
+        .map(|&home| {
+            dock.panels
+                .get(home)
+                .map_or(1.0, |panel| f64::from(panel.weight))
+        })
+        .sum();
+    let weight_sum: f64 = weights.iter().map(|&w| f64::from(w)).sum();
+    for (&home, weight) in homes.iter().zip(&weights) {
+        if let Some(panel) = dock.panels.get_mut(home) {
+            panel.weight =
+                ((f64::from(*weight) / weight_sum * visible_total) as f32).max(f32::MIN_POSITIVE);
         }
     }
     save_layout(ctx);
@@ -256,61 +393,84 @@ pub(crate) fn save_layout(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn active_side(ctx: &Context<AppRoot>) -> crate::config::SidebarPosition {
-    ctx.state
-        .sidebar
-        .active_panel()
-        .map(|p| p.dock)
+    let sidebar = &ctx.state.sidebar;
+    sidebar
+        .empty_dock_focus()
+        .or_else(|| sidebar.active_shown_panel().map(|p| p.dock))
+        .or_else(|| sidebar.shown_dock())
+        .or_else(|| sidebar.active_panel().map(|p| p.dock))
         .unwrap_or_default()
+}
+
+pub(crate) fn place_in_new_panel(
+    ctx: &mut Context<AppRoot>,
+    id: &crate::config::SidebarTabId,
+    side: crate::config::SidebarPosition,
+) -> bool {
+    if !ctx
+        .state
+        .sidebar
+        .can_create_panel(&ctx.state.config.sidebar, id, side)
+    {
+        return false;
+    }
+    ctx.state
+        .config
+        .sidebar
+        .layout
+        .place_in_new_panel(id.as_str(), side);
+    true
 }
 
 pub(crate) fn sync_and_persist_panels(ctx: &mut Context<AppRoot>) {
     let layout = &mut ctx.state.config.sidebar.layout;
-    // A move changes the saved home only when it crosses a resolved panel boundary. Within a
-    // compacted panel, order each home's subsequence independently; hidden/unavailable IDs keep
-    // their slots. Expanding therefore restores ownership deterministically.
     for panel in &ctx.state.sidebar.panels {
-        let count = layout.dock(panel.dock).panel_count;
+        let homes = panel.saved_homes();
         for id in &panel.tabs {
-            if layout
+            if !layout
                 .location(id.as_str())
-                .is_none_or(|(side, home)| side != panel.dock || home.min(count - 1) != panel.home)
+                .is_some_and(|(side, home)| side == panel.dock && homes.contains(&home))
             {
                 layout.place(id.as_str(), panel.dock, panel.home);
             }
         }
-        for saved in &mut layout.dock_mut(panel.dock).panels {
-            let order: Vec<_> = panel
-                .tabs
-                .iter()
-                .map(|id| id.as_str().to_string())
-                .filter(|id| saved.tabs.contains(id))
-                .collect();
-            let mut order = order.into_iter();
-            for slot in &mut saved.tabs {
-                if panel.tabs.iter().any(|id| id.as_str() == slot) {
-                    *slot = order.next().unwrap();
-                }
+        let dock = layout.dock_mut(panel.dock);
+        // Keep the slots of hidden and unavailable tabs, including in saved panels
+        // sharing the last visible panel.
+        let mut order = panel.tabs.iter();
+        for slot in dock
+            .panels
+            .iter_mut()
+            .enumerate()
+            .filter(|(home, _)| homes.contains(home))
+            .flat_map(|(_, saved)| &mut saved.tabs)
+        {
+            if panel.tabs.iter().any(|id| id.as_str() == slot) {
+                *slot = order.next().unwrap().as_str().to_string();
             }
         }
+    }
+    if ctx.state.sidebar.tab_drag.is_none() {
+        reconcile_panel_mapping(&mut ctx.state);
     }
     save_layout(ctx);
 }
 
-pub(crate) fn set_panel_count(
-    ctx: &mut Context<AppRoot>,
-    side: crate::config::SidebarPosition,
-    count: usize,
-) {
-    let dock = ctx.state.config.sidebar.layout.dock_mut(side);
-    dock.panel_count = count.clamp(1, 3);
-    dock.panels.resize_with(
-        dock.panels.len().max(dock.panel_count),
-        crate::config::SidebarDockPanel::default,
-    );
-    ctx.state
-        .sidebar
-        .apply_configured_panels(&ctx.state.config.sidebar);
-    save_layout(ctx);
+fn reconcile_panel_mapping(state: &mut crate::state::State) -> bool {
+    let config = &mut state.config.sidebar;
+    let layout = &mut config.layout;
+    let has_empty_saved_panel = layout
+        .left
+        .panels
+        .iter()
+        .chain(&layout.right.panels)
+        .any(|panel| panel.tabs.is_empty());
+    if !has_empty_saved_panel && !state.sidebar.panel_mapping_changed(config) {
+        return false;
+    }
+    config.layout.prune_empty_panels();
+    state.sidebar.apply_configured_panels(config);
+    true
 }
 
 pub(crate) fn persist_sidebar_preference(
@@ -370,16 +530,27 @@ pub(crate) fn set_width(ctx: &mut Context<AppRoot>, width: u16) -> Update {
 }
 
 pub(crate) fn resize_panel_split(ctx: &mut Context<AppRoot>, down: bool) -> Update {
-    let Some(panel) = ctx.state.sidebar.active_panel() else {
+    let Some(panel) = ctx.state.sidebar.active_shown_panel() else {
         return Update::none();
     };
     let side = panel.dock;
-    let dock = ctx.state.config.sidebar.layout.dock(side);
-    if dock.panel_count < 2 {
+    let active_home = panel.home;
+    let homes = dock_panel_homes(ctx, side);
+    if homes.len() < 2 {
         return Update::none();
     }
-    let boundary = panel.home.min(dock.panel_count - 2);
-    let mut weights = dock.displayed_weights();
+    let pos = homes
+        .iter()
+        .position(|&home| home == active_home)
+        .unwrap_or(0);
+    let boundary = pos.min(homes.len() - 2);
+    let mut weights = ctx
+        .state
+        .config
+        .sidebar
+        .layout
+        .dock(side)
+        .displayed_weights(&homes);
     let delta = if down {
         0.05_f32.min((weights[boundary + 1] - 0.1).max(0.0))
     } else {
@@ -413,6 +584,6 @@ pub(crate) fn ctrl_preview_active(state: &crate::state::State) -> bool {
                         )
                     )
                     && ((panel.hovered_row.is_some() && !panel.suppress_row_hover)
-                        || (state.sidebar.focused && state.sidebar.active_panel_index() == index))
+                        || state.sidebar.panel_has_keyboard_focus(index))
             })
 }

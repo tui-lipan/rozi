@@ -69,7 +69,12 @@ mod interaction {
                 ];
                 // One panel holding exactly these two tabs, so nothing the default split would
                 // put in a second panel can render its own rows into the assertions below.
-                state.config.sidebar.layout.left.panel_count = 1;
+                state.config.sidebar.layout.place(
+                    files.as_str(),
+                    rozi::config::SidebarPosition::Left,
+                    0,
+                );
+                state.config.sidebar.layout.prune_empty_panels();
                 state.sidebar.apply_configured_panels(&state.config.sidebar);
                 state.sidebar.panels[0].active_tab = Some(SidebarTab::Panes.id());
                 state.sidebar.command_output.insert(
@@ -238,7 +243,6 @@ mod appearance {
             state.sidebar.shown = [true, false];
             state.config.animations.sidebar = false;
             state.config.sidebar.tabs = vec![SidebarTab::Panes];
-            state.config.sidebar.layout.left.panel_count = 1;
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].active_tab = Some(SidebarTab::Panes.id());
         }

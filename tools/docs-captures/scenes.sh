@@ -80,7 +80,7 @@ run:rozi layout set --workspace 1 dwindle >/dev/null
 sleep:600
 run:for id in \$($others); do rozi pane close --target \$id >/dev/null; sleep 0.25; done
 sleep:1100" '[sidebar]
-layout = { left = { width = 34, panel_count = 2, panels = [{ weight = 1.0, tabs = ["files"] }, { weight = 1.0, tabs = ["git"] }] }, right = { width = 34, panel_count = 2, panels = [{ weight = 1.0, tabs = ["panes"] }, { weight = 1.0, tabs = ["sessions"] }] } }'
+layout = { left = { width = 34, panels = [{ weight = 1.0, tabs = ["files"] }, { weight = 1.0, tabs = ["git"] }] }, right = { width = 34, panels = [{ weight = 1.0, tabs = ["panes"] }, { weight = 1.0, tabs = ["sessions"] }] } }'
 
 # One workspace, six themes. Programs in panes use ANSI colors, so each theme recolors them too.
 for theme in catppuccin-mocha tokyo-night gruvbox-dark nord rose-pine-dawn; do
@@ -127,7 +127,7 @@ clock_format = "%H:%M"
 
 [sidebar]
 startup = true
-layout = { right = { width = 34, panel_count = 2, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] } }
+layout = { right = { width = 34, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] } }
 tab_style = "round"'
 
 # Layouts, from the same five panes.
@@ -157,7 +157,7 @@ PROFILE=web scene sidebar-projects "$wide" 4500 "key:ctrl+a; type:b; wait:600; k
 # Independent docks and visibility controls, using the same saved placement.
 sidebar_docks='[sidebar]
 startup = true
-layout = { left = { width = 32, panel_count = 3, panels = [{ weight = 1.0, tabs = ["panes"] }, { weight = 1.0, tabs = ["sessions"] }, { weight = 1.0, tabs = ["activity"] }] }, right = { width = 36, panel_count = 3, panels = [{ weight = 1.0, tabs = ["files"] }, { weight = 1.0, tabs = ["git"] }, { weight = 1.0, tabs = ["worktrees"] }] } }'
+layout = { left = { width = 32, panels = [{ weight = 1.0, tabs = ["panes"] }, { weight = 1.0, tabs = ["sessions"] }, { weight = 1.0, tabs = ["activity"] }] }, right = { width = 36, panels = [{ weight = 1.0, tabs = ["files"] }, { weight = 1.0, tabs = ["git"] }, { weight = 1.0, tabs = ["worktrees"] }] } }'
 PROFILE=web scene sidebar-docks "$wide" 4500 "wait:600" "$sidebar_docks"
 sidebar_visibility=${sidebar_docks/left =/hidden = [\"sessions\", \"git\", \"worktrees\"], left =}
 # A panel body accepts a tab even when its bar is empty.
@@ -307,7 +307,7 @@ sleep:1100
 key:Enter
 sleep:8000" '[sidebar]
 startup = true
-layout = { left = { width = 40, panel_count = 1, panels = [{ weight = 1.0, tabs = ["activity", "agents"] }] } }'
+layout = { left = { width = 40, panels = [{ weight = 1.0, tabs = ["activity", "agents"] }] } }'
 
 # Sessions on another machine. sandbox/bin/ssh stands in for ssh: the host `workbox` is this
 # machine under its own home in the sandbox's remote/, so rozi probes, lists, and attaches to it

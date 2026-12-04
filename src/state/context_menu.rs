@@ -62,7 +62,8 @@ pub enum ContextMenuTarget {
         epoch: super::AttachmentId,
     },
     SidebarTab(SidebarTabId),
-    SidebarPanel(SidebarPosition, usize),
+    /// A mounted panel by saved home, or the empty dock placeholder.
+    SidebarPanel(SidebarPosition, Option<usize>),
     SidebarFile(SidebarFileMenu),
     SidebarWorktree {
         path: String,

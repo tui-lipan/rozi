@@ -243,6 +243,17 @@ pub enum Msg {
         event: DraggableTabReorderEvent,
     },
     SidebarTabTransferred(DraggableTabTransferEvent),
+    SidebarTabDragStarted(tui_lipan::DraggableTabDragStartEvent),
+    SidebarTabDragEnded(tui_lipan::DraggableTabDragEndEvent),
+    SidebarDropZoneHover {
+        side: crate::config::SidebarPosition,
+        hovered: bool,
+    },
+    SidebarDropZoneDropped {
+        side: crate::config::SidebarPosition,
+        bar_id: Option<String>,
+        index: usize,
+    },
     SidebarUiEvent {
         epoch: u64,
         event: Box<Msg>,

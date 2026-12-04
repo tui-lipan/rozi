@@ -2221,46 +2221,73 @@ fn sidebar_context_menu_hides_and_recovers_the_clicked_inactive_tab() {
 }
 
 #[test]
-fn sidebar_context_menu_moves_a_compacted_tab_to_its_displayed_panel() {
+fn sidebar_context_menu_moves_an_inactive_tab_and_follows_it_with_focus() {
     use crate::config::SidebarPosition::Left;
     use crate::ops::context_menu::ContextMenuMsg;
 
     crate::test_support::on_large_stack(|| {
         let _config = crate::test_support::lock_config_file();
-        let mut backend = focused_sidebar_backend(vec![SidebarTab::Panes]);
-        backend.set_viewport(Rect {
-            x: 0,
-            y: 0,
-            w: 100,
-            h: 30,
-        });
-        let panes = SidebarTab::Panes.id();
-        let state = backend.state_mut();
-        state.config.sidebar.layout.left.panel_count = 1;
-        state.config.sidebar.layout.place(panes.as_str(), Left, 1);
-        state.sidebar.apply_configured_panels(&state.config.sidebar);
-        assert!(state.sidebar.panels[0].tabs.contains(&panes));
-        backend.render();
+        for existing_panel in [false, true] {
+            let mut tabs = vec![SidebarTab::activity(), SidebarTab::Panes];
+            if existing_panel {
+                tabs.push(SidebarTab::Sessions);
+            }
+            let mut backend = focused_sidebar_backend(tabs);
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 30,
+            });
+            let panes = SidebarTab::Panes.id();
+            {
+                let state = backend.state_mut();
+                let layout = &mut state.config.sidebar.layout;
+                layout.left.panels.truncate(1);
+                if existing_panel {
+                    layout.place("sessions", Left, 1);
+                }
+                state.sidebar.apply_configured_panels(&state.config.sidebar);
+            }
+            backend.render();
+            assert_eq!(
+                backend.state().sidebar.active_tab(),
+                Some(&SidebarTab::activity().id())
+            );
 
-        backend
-            .dispatch(crate::Msg::ContextMenu(ContextMenuMsg::SidebarTab(
-                panes.clone(),
-                (6, 0),
-            )))
-            .expect("open compacted tab menu");
-        // Move to → Left sidebar → Panel 1, the first enabled item in each menu.
-        for key in [KeyCode::Right, KeyCode::Right, KeyCode::Enter] {
-            send_sidebar_key(&mut backend, key, KeyMods::NONE);
-        }
-        assert_eq!(
             backend
-                .state()
-                .config
-                .sidebar
-                .layout
-                .location(panes.as_str()),
-            Some((Left, 0))
-        );
+                .dispatch(crate::Msg::ContextMenu(ContextMenuMsg::SidebarTab(
+                    panes.clone(),
+                    (12, 0),
+                )))
+                .expect("open tab menu");
+            // Move to → Left sidebar → first enabled destination.
+            for key in [
+                KeyCode::Down,
+                KeyCode::Right,
+                KeyCode::Right,
+                KeyCode::Enter,
+            ] {
+                send_sidebar_key(&mut backend, key, KeyMods::NONE);
+            }
+            assert_eq!(
+                backend
+                    .state()
+                    .config
+                    .sidebar
+                    .layout
+                    .location(panes.as_str()),
+                Some((Left, 1))
+            );
+            assert_eq!(backend.state().sidebar.active_tab(), Some(&panes));
+            assert!(
+                backend
+                    .focused_key()
+                    .is_some_and(|key| key.as_ref() == "rozi-sidebar-body-left-1"),
+                "existing_panel={existing_panel}, focus={:?}",
+                backend.focused_key()
+            );
+        }
     });
 }
 
@@ -2308,12 +2335,12 @@ fn cycling_tabs_in_an_empty_workspace_keeps_the_sidebar_focused() {
 fn modified_vim_keys_mirror_the_modified_arrows() {
     crate::test_support::on_large_stack(|| {
         let _config = crate::test_support::lock_config_file();
-        let mut backend = focused_sidebar_backend(vec![SidebarTab::activity(), SidebarTab::Panes]);
-        assert_eq!(
-            backend.state().config.sidebar.layout.left.panel_count,
-            2,
-            "two panels"
-        );
+        let mut backend = focused_sidebar_backend(vec![
+            SidebarTab::activity(),
+            SidebarTab::Panes,
+            SidebarTab::Worktrees,
+        ]);
+        assert_eq!(backend.state().sidebar.panels.len(), 2, "two panels");
         let alt = KeyMods {
             alt: true,
             ..KeyMods::NONE
@@ -2746,7 +2773,6 @@ fn agents_across_hosts(backend: &mut TestBackend<AppRoot>) -> crate::pane::id::P
     state
         .agent_attention
         .observe(&reference, 0, crate::state::FirstSighting::Baseline);
-    state.config.sidebar.layout.left.panel_count = 1;
     state.sidebar.apply_configured_panels(&state.config.sidebar);
     state.sidebar.panels[0].active_tab = Some(SidebarTab::agents().id());
     let workbox = crate::session::remote::RemoteTarget::Alias("workbox".into());
@@ -3548,7 +3574,6 @@ fn the_projects_tab_is_a_tree_the_keyboard_opens_and_closes() {
         let mut backend = focused_sidebar_backend(vec![SidebarTab::Projects]);
         {
             let state = backend.state_mut();
-            state.config.sidebar.layout.left.panel_count = 1;
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].active_tab = Some(SidebarTab::Projects.id());
             state.local_agent_snapshot = Some(crate::session::discovery::LocalAgentSnapshot {
@@ -3755,7 +3780,11 @@ fn stream_tabs_merge_producers_and_route_events_to_the_owner() {
         }]);
         {
             let state = backend.state_mut();
-            state.config.sidebar.layout.left.panel_count = 1;
+            state
+                .config
+                .sidebar
+                .layout
+                .place(id.as_str(), crate::config::SidebarPosition::Left, 0);
             state.sidebar.apply_configured_panels(&state.config.sidebar);
             state.sidebar.panels[0].tabs = vec![id.clone()];
             state.sidebar.panels[0].active_tab = Some(id.clone());

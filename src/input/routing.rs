@@ -232,7 +232,7 @@ fn handle_sidebar_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<Updat
         KeyCode::BackTab => return Some(sidebar::cycle_tab(ctx, false)),
         _ => {}
     }
-    if tree_tab_active(ctx) {
+    if ctx.state.sidebar.active_shown_panel().is_none() || tree_tab_active(ctx) {
         return None;
     }
     // A stream tab's producer may have bound a key to an action on the row under the cursor; `x`

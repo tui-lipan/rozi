@@ -118,6 +118,9 @@ pub(crate) fn cycle_tab(ctx: &mut Context<AppRoot>, forward: bool) -> Update {
         return Update::none();
     }
     ctx.state.sidebar.select_shown_panel();
+    if ctx.state.sidebar.active_shown_panel().is_none() {
+        return Update::none();
+    }
     let panel = ctx.state.sidebar.active_panel_index();
     ctx.state.sidebar.layout_epoch = ctx.state.sidebar.layout_epoch.wrapping_add(1);
     ctx.state.sidebar.cycle(panel, forward);
@@ -133,7 +136,7 @@ pub(crate) fn cycle_tab(ctx: &mut Context<AppRoot>, forward: bool) -> Update {
 
 pub(crate) fn focus_panel(ctx: &mut Context<AppRoot>, down: bool) -> Update {
     let current = ctx.state.sidebar.active_panel_index();
-    let Some(panel) = ctx.state.sidebar.panels.get(current) else {
+    let Some(panel) = ctx.state.sidebar.active_shown_panel() else {
         return Update::none();
     };
     let side = panel.dock;
@@ -188,7 +191,7 @@ pub(crate) fn reorder_active_tab(ctx: &mut Context<AppRoot>, right: bool) -> Upd
 
 pub(crate) fn move_active_tab_to_panel(ctx: &mut Context<AppRoot>, down: bool) -> Update {
     let from_panel = ctx.state.sidebar.active_panel_index();
-    let Some(panel) = ctx.state.sidebar.panels.get(from_panel) else {
+    let Some(panel) = ctx.state.sidebar.active_shown_panel() else {
         return Update::none();
     };
     let side = panel.dock;
@@ -208,19 +211,7 @@ pub(crate) fn move_active_tab_to_panel(ctx: &mut Context<AppRoot>, down: bool) -
         return Update::none();
     };
     if down && pos + 1 == side_indices.len() {
-        if ctx.state.sidebar.panels[from_panel].tabs.len() < 2
-            || side_indices.len() >= crate::config::SIDEBAR_MAX_PANELS
-        {
-            return Update::none();
-        }
-        if ctx
-            .state
-            .config
-            .sidebar
-            .layout
-            .place_in_new_panel(active.as_str(), side)
-            .is_none()
-        {
+        if !super::place_in_new_panel(ctx, &active, side) {
             return Update::none();
         }
         ctx.state
@@ -419,7 +410,7 @@ pub(crate) fn focus_dock(ctx: &mut Context<AppRoot>, right: bool) -> Update {
 
 /// Arrange tabs horizontally; at the inner edge, continue into the other visible dock.
 pub(crate) fn move_tab_horizontal(ctx: &mut Context<AppRoot>, right: bool) -> Update {
-    let Some(panel) = ctx.state.sidebar.active_panel() else {
+    let Some(panel) = ctx.state.sidebar.active_shown_panel() else {
         return Update::none();
     };
     let Some(at) = panel

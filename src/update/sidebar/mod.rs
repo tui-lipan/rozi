@@ -196,28 +196,8 @@ pub(crate) fn tab_drop_zone_dropped(
     let Some(tab_id) = tab_id else {
         return Update::full();
     };
-    // Moving the sole visible tab of the bottom-most panel into a new panel below it is a no-op;
-    // still collapse any other emptied panels from live transfers before finishing.
-    let non_empty_on_side: Vec<_> = ctx
-        .state
-        .sidebar
-        .panels
-        .iter()
-        .filter(|panel| panel.dock == side && !panel.tabs.is_empty())
-        .collect();
-    let is_bottom_sole_tab = non_empty_on_side
-        .last()
-        .is_some_and(|panel| panel.tabs.len() == 1 && panel.tabs[0] == tab_id);
-    if !is_bottom_sole_tab {
-        let _ = ctx
-            .state
-            .config
-            .sidebar
-            .layout
-            .place_in_new_panel(tab_id.as_str(), side);
-    } else {
-        ctx.state.config.sidebar.layout.prune_empty_panels();
-    }
+    place_in_new_panel(ctx, &tab_id, side);
+    ctx.state.config.sidebar.layout.prune_empty_panels();
     ctx.state
         .sidebar
         .apply_configured_panels(&ctx.state.config.sidebar);
@@ -233,13 +213,7 @@ pub(crate) fn tab_drag_ended(
     _event: tui_lipan::DraggableTabDragEndEvent,
 ) -> Update {
     let had_drag = ctx.state.sidebar.tab_drag.take().is_some();
-    let had_empty = ctx
-        .state
-        .sidebar
-        .panels
-        .iter()
-        .any(|panel| panel.tabs.is_empty());
-    if had_empty {
+    if panels_need_pruning(&ctx.state) {
         let active = ctx.state.sidebar.active_tab().cloned();
         ctx.state.config.sidebar.layout.prune_empty_panels();
         ctx.state
@@ -422,49 +396,86 @@ pub(crate) fn save_layout(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn active_side(ctx: &Context<AppRoot>) -> crate::config::SidebarPosition {
-    ctx.state
-        .sidebar
-        .active_panel()
+    let sidebar = &ctx.state.sidebar;
+    sidebar
+        .active_shown_panel()
         .map(|p| p.dock)
+        .or_else(|| sidebar.shown_dock())
+        .or_else(|| sidebar.active_panel().map(|p| p.dock))
         .unwrap_or_default()
+}
+
+pub(crate) fn place_in_new_panel(
+    ctx: &mut Context<AppRoot>,
+    id: &crate::config::SidebarTabId,
+    side: crate::config::SidebarPosition,
+) -> bool {
+    if !ctx
+        .state
+        .sidebar
+        .can_create_panel(&ctx.state.config.sidebar, id, side)
+    {
+        return false;
+    }
+    ctx.state
+        .config
+        .sidebar
+        .layout
+        .place_in_new_panel(id.as_str(), side);
+    true
 }
 
 pub(crate) fn sync_and_persist_panels(ctx: &mut Context<AppRoot>) {
     let layout = &mut ctx.state.config.sidebar.layout;
     for panel in &ctx.state.sidebar.panels {
+        let homes = panel.saved_homes();
         for id in &panel.tabs {
-            if layout.location(id.as_str()) != Some((panel.dock, panel.home)) {
+            if !layout
+                .location(id.as_str())
+                .is_some_and(|(side, home)| side == panel.dock && homes.contains(&home))
+            {
                 layout.place(id.as_str(), panel.dock, panel.home);
             }
         }
-        if let Some(saved) = layout.dock_mut(panel.dock).panels.get_mut(panel.home) {
-            let order: Vec<_> = panel
-                .tabs
-                .iter()
-                .map(|id| id.as_str().to_string())
-                .filter(|id| saved.tabs.contains(id))
-                .collect();
-            let mut order = order.into_iter();
-            for slot in &mut saved.tabs {
-                if panel.tabs.iter().any(|id| id.as_str() == slot) {
-                    *slot = order.next().unwrap();
-                }
+        let dock = layout.dock_mut(panel.dock);
+        // Keep the slots of hidden and unavailable tabs, including in saved panels
+        // sharing the last visible panel.
+        let mut order = panel.tabs.iter();
+        for slot in dock
+            .panels
+            .iter_mut()
+            .enumerate()
+            .filter(|(home, _)| homes.contains(home))
+            .flat_map(|(_, saved)| &mut saved.tabs)
+        {
+            if panel.tabs.iter().any(|id| id.as_str() == slot) {
+                *slot = order.next().unwrap().as_str().to_string();
             }
         }
     }
-    // Keep emptied panels mounted during an active live drag so splitter geometry does not jump
-    // under the pointer; `tab_drag_ended` prunes them on release.
-    if ctx.state.sidebar.tab_drag.is_none() {
-        let before: [usize; 2] = [layout.left.panels.len(), layout.right.panels.len()];
-        layout.prune_empty_panels();
-        let after: [usize; 2] = [layout.left.panels.len(), layout.right.panels.len()];
-        if before != after {
-            ctx.state
-                .sidebar
-                .apply_configured_panels(&ctx.state.config.sidebar);
-        }
+    // Keep emptied panels mounted until the pointer releases a live drag.
+    if ctx.state.sidebar.tab_drag.is_none() && panels_need_pruning(&ctx.state) {
+        ctx.state.config.sidebar.layout.prune_empty_panels();
+        ctx.state
+            .sidebar
+            .apply_configured_panels(&ctx.state.config.sidebar);
     }
     save_layout(ctx);
+}
+
+fn panels_need_pruning(state: &crate::state::State) -> bool {
+    let layout = &state.config.sidebar.layout;
+    state
+        .sidebar
+        .panels
+        .iter()
+        .any(|panel| panel.tabs.is_empty())
+        || layout
+            .left
+            .panels
+            .iter()
+            .chain(&layout.right.panels)
+            .any(|panel| panel.tabs.is_empty())
 }
 
 pub(crate) fn persist_sidebar_preference(
@@ -524,7 +535,7 @@ pub(crate) fn set_width(ctx: &mut Context<AppRoot>, width: u16) -> Update {
 }
 
 pub(crate) fn resize_panel_split(ctx: &mut Context<AppRoot>, down: bool) -> Update {
-    let Some(panel) = ctx.state.sidebar.active_panel() else {
+    let Some(panel) = ctx.state.sidebar.active_shown_panel() else {
         return Update::none();
     };
     let side = panel.dock;

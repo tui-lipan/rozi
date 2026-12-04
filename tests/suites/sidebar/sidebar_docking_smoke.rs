@@ -727,6 +727,48 @@ fn first_show_uses_available_tabs_and_explicit_actions_can_reveal_empty_docks() 
 }
 
 #[test]
+fn empty_right_dock_takes_focus_and_opens_its_context_menu() {
+    on_stack(|| {
+        use tui_lipan::core::event::{KeyCode, KeyEvent, MouseButton, MouseKind};
+
+        let _config = rozi::test_support::lock_config_file();
+        let mut b = backend(120, 24, [2, 0], [false, true]);
+        {
+            let state = b.state_mut();
+            state.config.sidebar.layout.hidden.push("left2".into());
+            state.sidebar.apply_configured_panels(&state.config.sidebar);
+        }
+        b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
+        assert!(b.state().sidebar.focused);
+        assert!(b.focused_key().unwrap().as_ref().contains("right-empty"));
+
+        for kind in [
+            MouseKind::Down(MouseButton::Right),
+            MouseKind::Up(MouseButton::Right),
+        ] {
+            b.send_mouse(mouse(105, 12, kind)).unwrap();
+        }
+        let menu = b.capture_frame().to_fixed_grid_lines().join("\n");
+        for label in [
+            "Show tab",
+            "Visible sidebars",
+            "Sidebar settings",
+            "Hide sidebar",
+        ] {
+            assert!(menu.contains(label), "missing {label} in:\n{menu}");
+        }
+        for code in [KeyCode::Right, KeyCode::Enter] {
+            b.send_key(KeyEvent::new(code, KeyMods::NONE)).unwrap();
+        }
+        assert_eq!(
+            b.state().config.sidebar.layout.location("left2"),
+            Some((Right, 0))
+        );
+        assert_eq!(b.state().sidebar.shown, [false, true]);
+    });
+}
+
+#[test]
 fn sidebar_mode_uses_directional_focus_and_alt_movement_across_visible_docks() {
     on_stack(|| {
         let _config = rozi::test_support::lock_config_file();
@@ -843,7 +885,7 @@ fn dragging_a_tab_onto_the_bottom_drop_zone_creates_a_new_panel_up_to_three() {
         let mut b = backend(100, 24, [1, 0], [true, false]);
         {
             let state = b.state_mut();
-            for name in ["left2", "left3", "left4"] {
+            for name in ["left2", "left3", "left4", "left5"] {
                 state.config.sidebar.tabs.push(SidebarTab::Launcher {
                     name: SidebarTabId::new(name),
                     label: name.to_uppercase(),
@@ -852,6 +894,9 @@ fn dragging_a_tab_onto_the_bottom_drop_zone_creates_a_new_panel_up_to_three() {
                 });
                 state.config.sidebar.layout.place(name, Left, 0);
             }
+            state.config.sidebar.layout.place("left5", Left, 1);
+            state.config.sidebar.layout.hidden.push("left5".into());
+            state.config.sidebar.layout.place("missing.tab", Left, 2);
             state.sidebar.apply_configured_panels(&state.config.sidebar);
         }
         b.render();
@@ -965,6 +1010,18 @@ fn dragging_a_tab_onto_the_bottom_drop_zone_creates_a_new_panel_up_to_three() {
         );
         b.send_mouse(mouse(2, 2, MouseKind::Up(MouseButton::Left)))
             .unwrap();
+
+        let state = b.state_mut();
+        let layout = &mut state.config.sidebar.layout;
+        assert_eq!(layout.location("left5"), Some((Left, 1)));
+        assert_eq!(layout.location("missing.tab"), Some((Left, 2)));
+        layout.hidden.clear();
+        state.sidebar.apply_configured_panels(&state.config.sidebar);
+        assert_eq!(state.sidebar.panels.len(), 3);
+        assert_eq!(
+            state.sidebar.panels[2].tabs,
+            [SidebarTabId::new("left1"), SidebarTabId::new("left2")]
+        );
     });
 }
 
@@ -1073,9 +1130,18 @@ fn alt_down_creates_panels_below_up_to_three_and_emptying_collapses_them() {
         b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 2);
 
-        // Move Left1 back up -> Panel 2 becomes empty and collapses automatically.
+        // A hidden tab keeps Panel 2's saved placement when its last visible tab moves up.
+        {
+            let layout = &mut b.state_mut().config.sidebar.layout;
+            layout.place("hidden.tab", Left, 1);
+            layout.hidden.push("hidden.tab".into());
+        }
         b.send_key(KeyEvent::new(KeyCode::Up, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 1);
+        assert_eq!(
+            b.state().config.sidebar.layout.location("hidden.tab"),
+            Some((Left, 1))
+        );
 
         // Split down twice to reach the 3-panel cap; a fourth panel is rejected.
         b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();

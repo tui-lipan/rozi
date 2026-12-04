@@ -116,19 +116,9 @@ fn show_new_panel_drop_zone(state: &State, side: crate::config::SidebarPosition)
     let Some(drag) = &state.sidebar.tab_drag else {
         return false;
     };
-    let non_empty: Vec<_> = state
+    state
         .sidebar
-        .panels
-        .iter()
-        .filter(|panel| panel.dock == side && !panel.tabs.is_empty())
-        .collect();
-    if non_empty.is_empty() || non_empty.len() >= crate::config::SIDEBAR_MAX_PANELS {
-        return false;
-    }
-    let is_bottom_sole = non_empty
-        .last()
-        .is_some_and(|panel| panel.tabs.len() == 1 && panel.tabs[0] == drag.tab_id);
-    !is_bottom_sole
+        .can_create_panel(&state.config.sidebar, &drag.tab_id, side)
 }
 
 fn drop_zone_box(
@@ -265,7 +255,7 @@ fn empty_dock(
         .on_context_menu(callback(ctx, move |event: MouseRegionEvent| {
             Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SidebarPanel(
                 side,
-                0,
+                None,
                 (event.x, event.y),
             ))
         }))
@@ -487,7 +477,7 @@ fn panel(ctx: &Context<AppRoot>, panel: usize) -> Element {
                 let anchor = (event.x, event.y);
                 let target = match index.and_then(|index| ids.get(index)) {
                     Some(id) => ContextMenuMsg::SidebarTab(id.clone(), anchor),
-                    None => ContextMenuMsg::SidebarPanel(side, home, anchor),
+                    None => ContextMenuMsg::SidebarPanel(side, Some(home), anchor),
                 };
                 Msg::ContextMenu(target)
             },
@@ -553,7 +543,7 @@ fn empty_body(ctx: &Context<AppRoot>, panel: usize, text: Option<&str>) -> Eleme
     view.on_context_menu(callback(ctx, move |event: MouseRegionEvent| {
         Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SidebarPanel(
             side,
-            home,
+            Some(home),
             (event.x, event.y),
         ))
     }))
@@ -633,15 +623,11 @@ pub(crate) fn agent_durations(state: &crate::state::State) -> Option<String> {
 /// switching projects does not inherit another directory's expansion state, so the focus target has
 /// to be derived from state rather than assumed constant.
 pub(crate) fn body_focus_key(ctx: &Context<AppRoot>) -> String {
-    if ctx.state.sidebar.active_panel().is_none() {
-        let side = if ctx.state.sidebar.shown[1] && !ctx.state.sidebar.shown[0] {
-            crate::config::SidebarPosition::Right
-        } else {
-            crate::config::SidebarPosition::Left
-        };
-        return empty_dock_body_key(side);
+    let sidebar = &ctx.state.sidebar;
+    if sidebar.active_shown_panel().is_some() {
+        return body_focus_key_for(ctx, sidebar.active_panel_index());
     }
-    body_focus_key_for(ctx, ctx.state.sidebar.active_panel_index())
+    empty_dock_body_key(sidebar.shown_dock().unwrap_or_default())
 }
 
 pub(crate) fn body_focus_key_for(ctx: &Context<AppRoot>, panel: usize) -> String {

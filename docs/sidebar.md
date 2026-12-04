@@ -23,7 +23,8 @@ While the sidebar is visible, these command keys work without focusing it:
 | `PageDown` | Next tab |
 | `PageUp` | Previous tab |
 
-Each dock displays only panels that hold at least one visible tab, up to three panels per dock.
+Each dock displays up to three panels. Hidden or unavailable tabs keep their saved panels.
+If more than three panels have visible tabs, the third panel also displays the remaining tabs.
 Drag a tab to the **New panel** drop zone at the bottom of a dock — or press `Alt+Down` / `Alt+j`
 from the bottom panel — to split it into a new panel; emptying a panel collapses it. An empty
 visible dock shows a placeholder and becomes a full-height drop target while you drag a tab.
@@ -458,7 +459,7 @@ background = true
 tab_style = "padded"
 ```
 
-The `layout` value can also be written as nested TOML tables. Each dock holds up to three panels.
+The `layout` value can also be written as nested TOML tables.
 
 `background_follows_canvas`, `gap`, `background`, and `tab_style` set the look of both docks.
 

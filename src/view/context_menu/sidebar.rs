@@ -39,7 +39,6 @@ pub(super) fn tab_menu(state: &State, id: &SidebarTabId) -> Vec<ContextMenuEntry
         return Vec::new();
     };
     let source = &state.sidebar.panels[panel];
-    let saved_location = state.config.sidebar.layout.location(id.as_str());
     let docks = [SidebarPosition::Left, SidebarPosition::Right].map(|side| {
         let side_panels: Vec<_> = state
             .sidebar
@@ -55,13 +54,13 @@ pub(super) fn tab_menu(state: &State, id: &SidebarTabId) -> Vec<ContextMenuEntry
                     format!("{MOVE_PREFIX}{}:{}", side.id(), panel.home),
                     format!("Panel {}", visible_index + 1),
                 )
-                .disabled(saved_location == Some((side, panel.home)))
+                .disabled(source.dock == side && source.home == panel.home)
             })
             .collect();
-        let is_bottom_sole = side_panels
-            .last()
-            .is_some_and(|panel| panel.tabs.len() == 1 && panel.tabs[0] == *id);
-        if side_panels.len() < MAX_PANELS && !is_bottom_sole {
+        if state
+            .sidebar
+            .can_create_panel(&state.config.sidebar, id, side)
+        {
             let label = if side_panels.is_empty() {
                 "Panel 1"
             } else {

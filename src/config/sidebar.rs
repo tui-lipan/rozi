@@ -1352,38 +1352,7 @@ mod docking_contract_tests {
     use super::super::schema::*;
 
     #[test]
-    fn placement_is_unique_and_new_panels_respect_cap() {
-        let mut layout = SidebarDockLayout::default();
-        layout.place("files", SidebarPosition::Right, 0);
-        assert_eq!(layout.location("files"), Some((SidebarPosition::Right, 0)));
-        assert!(
-            !layout
-                .left
-                .panels
-                .iter()
-                .any(|p| p.tabs.contains(&"files".into()))
-        );
-        assert_eq!(
-            layout.place_in_new_panel("git", SidebarPosition::Right),
-            Some(1)
-        );
-        assert_eq!(
-            layout.place_in_new_panel("worktrees", SidebarPosition::Right),
-            Some(2)
-        );
-        assert_eq!(
-            layout.place_in_new_panel("projects", SidebarPosition::Right),
-            None,
-            "capped at 3 panels per dock"
-        );
-        layout.hidden.push("files".into());
-        layout.validate(&mut Vec::new());
-        assert_eq!(layout.location("files"), Some((SidebarPosition::Right, 0)));
-        assert!(layout.hidden.contains(&"files".into()));
-    }
-
-    #[test]
-    fn validation_retains_unknown_tabs_and_caps_panels_at_three() {
+    fn validation_retains_unknown_tabs_and_saved_panels() {
         let mut layout = SidebarDockLayout::default();
         layout.right.panels = (0..5)
             .map(|i| SidebarDockPanel {
@@ -1394,13 +1363,9 @@ mod docking_contract_tests {
         layout.right.panels[0].tabs.push("files".into());
         let mut warnings = Vec::new();
         layout.validate(&mut warnings);
-        assert_eq!(layout.right.panels.len(), SIDEBAR_MAX_PANELS);
-        assert_eq!(
-            layout.location("ext.4"),
-            Some((SidebarPosition::Right, SIDEBAR_MAX_PANELS - 1))
-        );
+        assert_eq!(layout.right.panels.len(), 5);
+        assert_eq!(layout.location("ext.4"), Some((SidebarPosition::Right, 4)));
         assert!(warnings.iter().any(|w| w.contains("finite and positive")));
-        assert!(warnings.iter().any(|w| w.contains("at most 3 panels")));
         assert!(
             warnings
                 .iter()

@@ -205,6 +205,8 @@ impl State {
 pub struct SidebarPanelState {
     pub dock: crate::config::SidebarPosition,
     pub home: usize,
+    /// Last saved panel shown here when this panel also displays overflow tabs.
+    pub last_home: Option<usize>,
     pub tabs: Vec<SidebarTabId>,
     pub active_tab: Option<SidebarTabId>,
     pub cursor: usize,
@@ -219,6 +221,7 @@ impl Default for SidebarPanelState {
         Self {
             dock: crate::config::SidebarPosition::Left,
             home: 0,
+            last_home: None,
             tabs: Vec::new(),
             active_tab: None,
             cursor: 0,
@@ -230,6 +233,10 @@ impl Default for SidebarPanelState {
 }
 
 impl SidebarPanelState {
+    pub(crate) fn saved_homes(&self) -> std::ops::RangeInclusive<usize> {
+        self.home..=self.last_home.unwrap_or(self.home)
+    }
+
     fn reconcile_active(&mut self) {
         if self
             .active_tab
@@ -718,9 +725,7 @@ impl SidebarState {
 
     /// Recover a hidden keyboard target without changing which docks are shown.
     pub fn select_shown_panel(&mut self) {
-        if self.active_panel().is_some_and(|panel| {
-            self.shown[usize::from(panel.dock == crate::config::SidebarPosition::Right)]
-        }) {
+        if self.active_shown_panel().is_some() {
             self.select_panel(self.active_panel);
             return;
         }
@@ -742,6 +747,44 @@ impl SidebarState {
         if let Some(index) = target {
             self.select_panel(index);
         }
+    }
+
+    pub(crate) fn active_shown_panel(&self) -> Option<&SidebarPanelState> {
+        self.active_panel()
+            .filter(|panel| self.dock_shown(panel.dock))
+    }
+
+    pub(crate) fn dock_shown(&self, side: crate::config::SidebarPosition) -> bool {
+        self.shown[usize::from(side == crate::config::SidebarPosition::Right)]
+    }
+
+    pub(crate) fn shown_dock(&self) -> Option<crate::config::SidebarPosition> {
+        use crate::config::SidebarPosition::{Left, Right};
+
+        [Left, Right]
+            .into_iter()
+            .find(|&side| self.dock_shown(side))
+    }
+
+    pub(crate) fn can_create_panel(
+        &self,
+        config: &SidebarConfig,
+        id: &SidebarTabId,
+        side: crate::config::SidebarPosition,
+    ) -> bool {
+        let count = config
+            .layout
+            .dock(side)
+            .panels
+            .iter()
+            .filter(|saved| visible_tabs(config, saved).next().is_some())
+            .count();
+        let bottom = self
+            .panels
+            .iter()
+            .rfind(|panel| panel.dock == side && !panel.tabs.is_empty());
+        count < crate::config::SIDEBAR_MAX_PANELS
+            && bottom.is_none_or(|panel| panel.tabs.as_slice() != std::slice::from_ref(id))
     }
 
     pub fn active_panel(&self) -> Option<&SidebarPanelState> {
@@ -845,41 +888,45 @@ impl SidebarState {
     }
 }
 
+fn visible_tabs<'a>(
+    config: &'a SidebarConfig,
+    saved: &'a crate::config::SidebarDockPanel,
+) -> impl Iterator<Item = SidebarTabId> + 'a {
+    saved
+        .tabs
+        .iter()
+        .filter(|id| !config.layout.hidden.contains(id))
+        .map(|id| SidebarTabId::new(id.clone()))
+        .filter(|id| config.tabs.iter().any(|tab| tab.id() == *id))
+}
+
 fn resolved_panels(config: &SidebarConfig) -> Vec<SidebarPanelState> {
-    [
-        crate::config::SidebarPosition::Left,
-        crate::config::SidebarPosition::Right,
-    ]
-    .into_iter()
-    .flat_map(|side| {
-        let dock = config.layout.dock(side);
-        dock.panels
-            .iter()
-            .enumerate()
-            .filter_map(|(home, saved)| {
-                let tabs: Vec<_> = saved
-                    .tabs
-                    .iter()
-                    .filter(|id| !config.layout.hidden.contains(id))
-                    .map(|id| SidebarTabId::new(id.clone()))
-                    .filter(|id| config.tabs.iter().any(|tab| tab.id() == *id))
-                    .collect();
-                if tabs.is_empty() {
-                    return None;
-                }
-                let mut panel = SidebarPanelState {
-                    dock: side,
-                    home,
-                    tabs,
-                    ..SidebarPanelState::default()
-                };
-                panel.reconcile_active();
-                Some(panel)
-            })
-            .take(crate::config::SIDEBAR_MAX_PANELS)
-            .collect::<Vec<_>>()
-    })
-    .collect()
+    use crate::config::{SIDEBAR_MAX_PANELS, SidebarPosition};
+
+    let mut panels = Vec::new();
+    for side in [SidebarPosition::Left, SidebarPosition::Right] {
+        let start = panels.len();
+        for (home, saved) in config.layout.dock(side).panels.iter().enumerate() {
+            let tabs: Vec<_> = visible_tabs(config, saved).collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            if panels.len() - start == SIDEBAR_MAX_PANELS {
+                let panel: &mut SidebarPanelState = panels.last_mut().unwrap();
+                panel.tabs.extend(tabs);
+                panel.last_home = Some(home);
+                continue;
+            }
+            panels.push(SidebarPanelState {
+                dock: side,
+                home,
+                active_tab: tabs.first().cloned(),
+                tabs,
+                ..SidebarPanelState::default()
+            });
+        }
+    }
+    panels
 }
 
 #[cfg(test)]

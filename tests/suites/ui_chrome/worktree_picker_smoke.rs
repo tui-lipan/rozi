@@ -474,10 +474,7 @@ fn hidden_remote_paths_remain_searchable_and_copyable_by_key_and_click() {
             );
             assert!(!frame.contains("C:\\code"), "paths stay hidden: {frame}");
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('c'),
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL))
                 .unwrap();
             assert_eq!(&*copied.borrow(), "C:\\code\\repo-worktrees\\feature");
         }
@@ -565,10 +562,10 @@ fn footer_hints_click_through_to_their_key_action() {
         assert!(!backend.capture_frame().plain_text().contains("Esc"));
         assert!(backend.focus_key(&"rozi-worktree-form-input".into()));
         backend
-            .send_key(tui_lipan::KeyEvent {
-                code: tui_lipan::KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Esc,
+                KeyMods::NONE,
+            ))
             .unwrap();
         assert!(!form_open(&backend), "Esc cancels the form");
         assert!(
@@ -579,10 +576,10 @@ fn footer_hints_click_through_to_their_key_action() {
         assert!(!backend.capture_frame().plain_text().contains("Esc"));
         assert!(backend.focus_key(&"rozi-worktree-picker".into()));
         backend
-            .send_key(tui_lipan::KeyEvent {
-                code: tui_lipan::KeyCode::Esc,
-                mods: KeyMods::NONE,
-            })
+            .send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Esc,
+                KeyMods::NONE,
+            ))
             .unwrap();
         assert!(
             backend.state().worktree_picker.is_none(),

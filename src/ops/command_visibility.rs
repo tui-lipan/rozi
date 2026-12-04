@@ -186,19 +186,19 @@ mod tests {
                 backend.render();
                 for ch in "probe".chars() {
                     backend
-                        .send_key(tui_lipan::KeyEvent {
-                            code: tui_lipan::KeyCode::Char(ch),
-                            mods: tui_lipan::KeyMods::NONE,
-                        })
+                        .send_key(tui_lipan::KeyEvent::new(
+                            tui_lipan::KeyCode::Char(ch),
+                            tui_lipan::KeyMods::NONE,
+                        ))
                         .expect("type");
                 }
                 backend.advance(std::time::Duration::from_millis(200));
                 let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
                 backend
-                    .send_key(tui_lipan::KeyEvent {
-                        code: tui_lipan::KeyCode::Esc,
-                        mods: tui_lipan::KeyMods::NONE,
-                    })
+                    .send_key(tui_lipan::KeyEvent::new(
+                        tui_lipan::KeyCode::Esc,
+                        tui_lipan::KeyMods::NONE,
+                    ))
                     .expect("close the palette");
                 backend.render();
                 frame

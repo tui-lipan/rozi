@@ -26,10 +26,7 @@ fn frame(backend: &mut TestBackend<AppRoot>) -> String {
 
 fn press(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
     backend
-        .send_key(KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        })
+        .send_key(KeyEvent::new(code, KeyMods::NONE))
         .expect("send key");
     backend.render();
 }

@@ -35,7 +35,9 @@ fn load(backend: &mut TestBackend<AppRoot>, text: &str) {
 }
 
 fn press(backend: &mut TestBackend<AppRoot>, code: KeyCode, mods: KeyMods) {
-    backend.send_key(KeyEvent { code, mods }).expect("send key");
+    backend
+        .send_key(KeyEvent::new(code, mods))
+        .expect("send key");
     backend.render();
 }
 

@@ -1105,10 +1105,7 @@ mod tests {
             ));
             for (index, name) in [(0, "Local Codex"), (1, "Remote Codex")] {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Tab,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
                     .unwrap();
                 backend.render();
                 assert_eq!(
@@ -1116,20 +1113,14 @@ mod tests {
                     picker_tabs(backend.state())[index]
                 );
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char('x'),
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
                     .unwrap();
                 assert_eq!(
                     backend.state().agent_picker.as_ref().unwrap().input.text(),
                     "x"
                 );
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Backspace,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
                     .unwrap();
                 backend.render();
                 let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
@@ -1142,10 +1133,7 @@ mod tests {
                 }
             }
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Right,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
                 .unwrap();
             assert_eq!(
                 backend.state().agent_picker.as_ref().unwrap().tab,
@@ -1153,13 +1141,13 @@ mod tests {
             );
             backend.render();
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::BackTab,
-                    mods: KeyMods {
+                .send_key(KeyEvent::new(
+                    KeyCode::BackTab,
+                    KeyMods {
                         shift: true,
                         ..KeyMods::NONE
                     },
-                })
+                ))
                 .unwrap();
             assert_eq!(
                 backend
@@ -1224,10 +1212,7 @@ mod tests {
             );
             for ch in "ssh://workbox".chars() {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(ch),
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                     .unwrap();
             }
             backend.render();
@@ -1379,10 +1364,7 @@ mod tests {
                 .dispatch(Msg::RunAction(crate::input::Action::OpenAgentPicker))
                 .unwrap();
             backend.render();
-            let down = KeyEvent {
-                code: KeyCode::Down,
-                mods: KeyMods::NONE,
-            };
+            let down = KeyEvent::new(KeyCode::Down, KeyMods::NONE);
             let selected_pane = |backend: &TestBackend<AppRoot>| {
                 backend
                     .state()
@@ -1620,10 +1602,7 @@ mod tests {
             assert!(!frame.contains("go to"), "{frame}");
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Up,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
                 .unwrap();
             backend.render();
             let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");

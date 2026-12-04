@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn completed_popup_dismiss_keys_are_plain_enter_escape_and_space() {
-        let key = |code, mods| KeyEvent { code, mods };
+        let key = |code, mods| KeyEvent::new(code, mods);
         assert!(dismisses_completed(key(KeyCode::Enter, KeyMods::NONE)));
         assert!(dismisses_completed(key(KeyCode::Esc, KeyMods::NONE)));
         assert!(dismisses_completed(key(KeyCode::Char(' '), KeyMods::NONE)));

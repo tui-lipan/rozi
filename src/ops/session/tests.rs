@@ -890,10 +890,7 @@ fn plain_letters_reach_the_filter_instead_of_acting() {
 
         for letter in ['j', 'k', 'g', 'd', 'x'] {
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char(letter),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char(letter), KeyMods::NONE))
                 .expect("send letter");
         }
 
@@ -975,10 +972,7 @@ fn a_filter_that_hides_everyone_disarms_the_dialog() {
         // Positive control: unfiltered, the chord reaches the interceptor and arms the row.
         // Without this the negative below would pass even if no key arrived at all.
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('k'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
             .expect("send ctrl+k");
         assert_eq!(
             backend
@@ -999,10 +993,7 @@ fn a_filter_that_hides_everyone_disarms_the_dialog() {
         assert!(!rendered.contains("grant control"), "{rendered}");
 
         backend
-            .send_key(KeyEvent {
-                code: KeyCode::Char('k'),
-                mods: KeyMods::CTRL,
-            })
+            .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
             .expect("send ctrl+k");
         let sent: Vec<_> = rx.try_iter().collect();
         assert!(

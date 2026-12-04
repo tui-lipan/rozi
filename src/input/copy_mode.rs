@@ -365,13 +365,7 @@ mod tests {
             cursor_row_text: "",
             prompt_lines: &[],
         };
-        let _ = navigation.handle_key(
-            KeyEvent {
-                code: KeyCode::Char('v'),
-                mods: KeyMods::NONE,
-            },
-            grid,
-        );
+        let _ = navigation.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyMods::NONE), grid);
         navigation.goto(1, 2, 0);
         let selection = navigation
             .selection(0)
@@ -384,10 +378,7 @@ mod tests {
     fn framework_navigation_uses_display_columns_for_wide_text() {
         let mut navigation = TerminalCopyMode::new(0, 0, 0);
         let action = navigation.handle_key(
-            KeyEvent {
-                code: KeyCode::Char('w'),
-                mods: KeyMods::NONE,
-            },
+            KeyEvent::new(KeyCode::Char('w'), KeyMods::NONE),
             CopyModeGrid {
                 rows: 1,
                 cols: 20,
@@ -437,10 +428,7 @@ mod tests {
                 pane.activity.bell = true;
                 pane.terminal.finished_unseen = true;
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(key),
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char(key), KeyMods::NONE))
                     .expect("navigate retained search matches");
                 let copy = backend.state().copy_mode.as_ref().expect("copy mode");
                 assert_eq!(copy.search_current, expected_index);
@@ -824,10 +812,7 @@ mod tests {
             );
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
                 .expect("leave copy mode");
             backend.render();
             assert_eq!(backend.state().mode, Mode::Normal);

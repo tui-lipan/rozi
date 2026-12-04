@@ -144,11 +144,8 @@ fn tabs_picker_toggles_visibility_without_moving_tabs_or_closing() {
             .unwrap();
         b.render();
         for hidden in [true, false] {
-            b.send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
-            .unwrap();
+            b.send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
             assert_eq!(
                 b.state()
                     .config
@@ -395,13 +392,13 @@ fn compacted_reordering_preserves_home_panels_hidden_slots_and_selection() {
         state.sidebar.panels[0].active_tab = Some(SidebarTabId::new("left3"));
         b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
         b.render();
-        b.send_key(KeyEvent {
-            code: KeyCode::Left,
-            mods: KeyMods {
+        b.send_key(KeyEvent::new(
+            KeyCode::Left,
+            KeyMods {
                 alt: true,
                 ..KeyMods::NONE
             },
-        })
+        ))
         .unwrap();
         b.render();
         assert_eq!(
@@ -800,7 +797,7 @@ fn sidebar_mode_uses_directional_focus_and_alt_movement_across_visible_docks() {
         let mut b = backend(140, 36, [3, 3], [true, true]);
         b.state_mut().sidebar.select_panel(1);
         b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
-        let key = |code, mods| KeyEvent { code, mods };
+        let key = |code, mods| KeyEvent::new(code, mods);
         b.send_key(key(KeyCode::Left, KeyMods::CTRL)).unwrap();
         assert_eq!(
             b.state().sidebar.active_panel_index(),

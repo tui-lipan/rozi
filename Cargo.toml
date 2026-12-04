@@ -104,8 +104,8 @@ exclude = [
 # 0.46.5: `Context::skip_cursor_trail` from `view`.
 # 0.47.0: libghostty-vt 1.0.2, and the Ghostty engine API is stable.
 # 0.48.0: context-menu routing, cascading menus, and terminal selection rebasing.
-# Draft integration pin for the unreleased theme APIs. Replace with the crates.io release before merge.
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan.git", rev = "273c26a692fde5ae2af14b1fa18538840803f63a", version = "0.50.2", features = [
+# 0.51.0: theme palette overrides and frame gradients.
+tui-lipan = { version = "0.51.0", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",

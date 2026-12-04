@@ -140,15 +140,26 @@ pub(crate) fn apply_backdrop_policy(
 /// A custom file that no longer parses keeps the last theme that did. Policy is reapplied to
 /// that theme, so an invalid edit does not fall through to Lipan.
 pub(crate) fn reapply_active_theme(ctx: &mut Context<AppRoot>) -> Update {
-    let resolved =
-        crate::config::resolve_theme(&ctx.state.config.theme.name, ctx.host_terminal_colors());
-    let theme = if resolved.load_failed {
-        ctx.state.theme_source.clone()
-    } else {
-        resolved.theme
-    };
+    let configured_name = ctx.state.config.theme.name.clone();
+    let resolved = crate::config::resolve_theme(&configured_name, ctx.host_terminal_colors());
+    let theme = theme_to_install(ctx, &resolved, &configured_name);
     apply_resolved_theme(ctx, theme);
     Update::full()
+}
+
+/// The theme a resolve should paint. A file that no longer parses keeps the cached theme when
+/// `configured_name` is the one already active. Naming a different theme that does not parse
+/// installs the Lipan fallback, the same as selecting it.
+pub(crate) fn theme_to_install(
+    ctx: &Context<AppRoot>,
+    resolved: &crate::config::ResolvedTheme,
+    configured_name: &str,
+) -> Theme {
+    if resolved.load_failed && configured_name == ctx.state.config.theme.name {
+        ctx.state.theme_source.clone()
+    } else {
+        resolved.theme.clone()
+    }
 }
 
 pub(crate) fn host_terminal_colors_changed(ctx: &mut Context<AppRoot>) -> Update {
@@ -1122,6 +1133,71 @@ backdrop = \"#10181A\"
                 .expect("stop following the terminal");
             assert_eq!(backend.state().theme.accent.fg, accent);
             assert_eq!(backend.state().theme.surface.backdrop, authored);
+        });
+    }
+
+    #[test]
+    fn invalid_custom_theme_survives_a_config_reload_until_the_name_changes() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let _config_lock = crate::test_support::lock_config_file();
+            let path = crate::config::themes_dir().join("keep-me.toml");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                &path,
+                "\
+extends = \"lipan\"
+[accent]
+fg = \"#E8A77A\"
+[surface]
+backdrop = \"#10181A\"
+",
+            )
+            .unwrap();
+            let _remove = RemoveFile(path.clone());
+            let other = crate::config::themes_dir().join("switch-away.toml");
+            std::fs::write(&other, "nope = true\n").unwrap();
+            let _remove_other = RemoveFile(other);
+
+            let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
+            let index = crate::config::theme_choices()
+                .iter()
+                .position(|choice| choice.id() == "keep-me")
+                .expect("custom theme");
+            backend
+                .dispatch(Msg::SelectTheme(index))
+                .expect("select custom theme");
+
+            let accent = Some(Color::hex_u24(0xE8A77A).into());
+            let authored = Color::hex_u24(0x10181A);
+            assert_eq!(backend.state().theme.accent.fg, accent);
+            assert_eq!(backend.state().theme.surface.backdrop, authored);
+
+            std::fs::write(&path, "nope = true\n").unwrap();
+            let config_path = crate::config::config_path();
+            let mut config = std::fs::read_to_string(&config_path).unwrap();
+            config.push_str("\n# reload\n");
+            std::fs::write(&config_path, &config).unwrap();
+            backend
+                .dispatch(Msg::ConfigFileChanged)
+                .expect("reload the same theme");
+            assert_eq!(backend.state().theme.accent.fg, accent);
+            assert_eq!(backend.state().theme.surface.backdrop, authored);
+
+            let switched = config.replace("name = \"keep-me\"", "name = \"switch-away\"");
+            assert_ne!(switched, config, "the saved theme name is keep-me");
+            std::fs::write(&config_path, switched).unwrap();
+            backend
+                .dispatch(Msg::ConfigFileChanged)
+                .expect("reload a different invalid theme");
+            assert_eq!(
+                backend.state().theme.accent.fg,
+                Some(Color::hex_u24(0xC084FC).into())
+            );
+            assert_eq!(
+                backend.state().theme.surface.backdrop,
+                Color::hex_u24(0x04090D)
+            );
         });
     }
 

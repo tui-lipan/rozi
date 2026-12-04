@@ -1386,10 +1386,7 @@ mod tests {
 
             let before = backend.state().current().workspaces[0].panes.len();
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("activate first command");
 
             assert!(!backend.state().show_palette);
@@ -1408,10 +1405,7 @@ mod tests {
     fn holding_a_shortcut_runs_its_action_once() {
         crate::test_support::on_large_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());
-            let alt_enter = KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::ALT,
-            };
+            let alt_enter = KeyEvent::new(KeyCode::Enter, KeyMods::ALT);
             let panes = |backend: &TestBackend<AppRoot>| {
                 backend.state().current().workspaces[0].panes.len()
             };
@@ -1441,10 +1435,7 @@ mod tests {
                 ..KeyMods::ALT
             };
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: alt_shift,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, alt_shift))
                 .expect("open a floating pane");
             let focused = backend
                 .state()
@@ -1460,17 +1451,14 @@ mod tests {
                     .expect("floating pane")
                     .floating_rect
             };
-            let move_right = KeyEvent {
-                code: KeyCode::Right,
-                mods: KeyMods {
+            let move_right = KeyEvent::new(
+                KeyCode::Right,
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::ALT
                 },
-            };
-            let swap_down = KeyEvent {
-                code: KeyCode::Char('j'),
-                mods: alt_shift,
-            };
+            );
+            let swap_down = KeyEvent::new(KeyCode::Char('j'), alt_shift);
 
             backend.send_key(move_right).expect("press move");
             let after_press = rect(&backend);
@@ -1509,10 +1497,7 @@ mod tests {
 
                 for ch in "sidebar".chars() {
                     backend
-                        .send_key(KeyEvent {
-                            code: KeyCode::Char(ch),
-                            mods: KeyMods::NONE,
-                        })
+                        .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                         .expect("type sidebar query");
                 }
                 backend.render();
@@ -1545,10 +1530,7 @@ mod tests {
                 );
 
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Enter,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                     .expect("activate sidebar toggle");
                 assert_eq!(backend.state().sidebar_shown(), !initially_visible);
                 assert!(!backend.state().show_palette);
@@ -1571,25 +1553,16 @@ mod tests {
 
             for ch in "sidebar".chars() {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(ch),
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                     .expect("type sidebar query");
             }
             for _ in 0.."sidebar".len() {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Backspace,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
                     .expect("clear sidebar query");
             }
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("activate restored first command");
 
             assert!(!backend.state().show_palette);
@@ -1632,10 +1605,7 @@ mod tests {
             assert_eq!(editor.fields[0].input.selection(), Some((0, 1)));
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("advance to horizontal");
             assert_eq!(
                 backend.focused_key().map(|key| key.as_ref()),
@@ -1698,10 +1668,7 @@ mod tests {
             );
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
                 .expect("cancel editor");
             assert_eq!(backend.state().config.pane.padding, (0, 0, 0, 0));
             assert!(backend.state().settings_number_editor.is_none());
@@ -1779,10 +1746,7 @@ mod tests {
             // Type a query that narrows to a couple of matches.
             for c in ['q', 'u', 'i', 't'] {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(c),
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char(c), KeyMods::NONE))
                     .expect("send key");
             }
             backend.render();
@@ -2041,10 +2005,7 @@ mod tests {
                 .expect("open search");
             for ch in "needle".chars() {
                 backend
-                    .send_key(KeyEvent {
-                        code: KeyCode::Char(ch),
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                     .expect("type search query");
             }
             while backend
@@ -2085,27 +2046,18 @@ mod tests {
             );
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Down,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .expect("next scanned row");
             assert_eq!(backend.state().search.as_ref().expect("search").current, 1);
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Up,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
                 .expect("previous scanned row");
             assert_eq!(backend.state().search.as_ref().expect("search").current, 0);
 
             let expected_offset =
                 backend.state().search.as_ref().expect("search").matches[149].offset;
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::End,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::End, KeyMods::NONE))
                 .expect("select last scanned row");
             assert_eq!(
                 backend.state().search.as_ref().expect("search").current,
@@ -2117,10 +2069,7 @@ mod tests {
                     .contains("needle alpha")
             );
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("activate selected row");
             assert!(backend.state().search.is_none());
             assert_eq!(
@@ -2182,20 +2131,14 @@ mod tests {
                 .dispatch(Msg::SearchSelect(120))
                 .expect("select row past sync default");
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Down,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .expect("next row");
             assert_eq!(
                 backend.state().search.as_ref().expect("search").current,
                 121
             );
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Up,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
                 .expect("previous row");
             let expected = {
                 let search = backend.state().search.as_ref().expect("search");
@@ -2204,10 +2147,7 @@ mod tests {
             };
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("activate selected row");
             assert!(backend.state().search.is_none());
             assert_eq!(
@@ -2399,10 +2339,7 @@ mod tests {
             assert_eq!(search.matches[search.current], expected);
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .expect("activate controlled selection");
             assert!(backend.state().search.is_none());
             assert_eq!(

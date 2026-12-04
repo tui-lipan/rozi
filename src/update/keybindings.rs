@@ -699,7 +699,7 @@ mod tests {
     use super::*;
 
     fn captured(code: KeyCode, mods: KeyMods) -> String {
-        captured_binding(KeyEvent { code, mods }).canonical_lowercase()
+        captured_binding(KeyEvent::new(code, mods)).canonical_lowercase()
     }
 
     #[test]
@@ -725,21 +725,13 @@ mod tests {
     fn occupying_the_prefix_conflicts_with_prefix_not_every_command() {
         let input = crate::config::InputConfig::default();
         assert_eq!(input.prefix.canonical_lowercase(), "ctrl+a");
-        assert!(
-            captured_binding(KeyEvent {
-                code: KeyCode::Char('a'),
-                mods: KeyMods::CTRL,
-            }) == input.prefix
-        );
+        assert!(captured_binding(KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL)) == input.prefix);
         let conflict = KeybindingConflict::prefix();
         assert_eq!(conflict.label, "Prefix");
         assert!(conflict.is_prefix());
         assert!(conflict.config_id.is_none());
         assert_ne!(
-            captured_binding(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            }),
+            captured_binding(KeyEvent::new(KeyCode::Enter, KeyMods::NONE)),
             input.prefix
         );
     }
@@ -771,10 +763,7 @@ mod tests {
     /// and Tab act only where offered, and Esc goes back to listening.
     #[test]
     fn only_a_listening_card_records_keys() {
-        let key = |code: KeyCode| KeyEvent {
-            code,
-            mods: KeyMods::NONE,
-        };
+        let key = |code: KeyCode| KeyEvent::new(code, KeyMods::NONE);
         let binding = KeyBinding::from_str("ctrl-f11").unwrap();
         let target = KeybindingTarget::Action("close".to_string());
         let capture = KeybindingEditorStage::Capture {

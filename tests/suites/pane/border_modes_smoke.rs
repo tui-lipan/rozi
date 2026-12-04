@@ -106,10 +106,7 @@ fn stacked_resize_handle_distinguishes_title_clicks_from_drags() {
             assert_eq!(backend.state().current().focused_pane, Some(10));
             mouse(&mut backend, y, MouseKind::Up(MouseButton::Right));
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Esc,
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
                 .unwrap();
 
             mouse(&mut backend, y, MouseKind::Down(MouseButton::Left));

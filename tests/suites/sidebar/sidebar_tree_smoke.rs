@@ -954,10 +954,7 @@ fn clicking_a_directory_expands_it_and_styles_the_selection() {
         );
 
         // Escape hands the keyboard back and the cursor goes quiet again.
-        let _ = backend.send_key(KeyEvent {
-            code: KeyCode::Esc,
-            mods: KeyMods::NONE,
-        });
+        let _ = backend.send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE));
         frame(&mut backend);
         let blurred_row = (3u16..16)
             .find(|&row| row_text(&backend, row).contains("src"))
@@ -1032,7 +1029,7 @@ fn g_and_shift_g_jump_to_the_ends_of_the_files_tab() {
             .elevate_by(0.08)
             .blend_toward(theme.border_active, 0.25);
         let mut cursor_after = |code: KeyCode, mods: KeyMods| -> Option<u16> {
-            let _ = backend.send_key(KeyEvent { code, mods });
+            let _ = backend.send_key(KeyEvent::new(code, mods));
             backend.render();
             let frame = backend.capture_frame();
             (0..24u16).find(|&row| frame.cell(3, row).bg == selection_bg)

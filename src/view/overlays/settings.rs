@@ -233,14 +233,14 @@ fn settings_key_handler(
             actions
                 .iter()
                 .find(|(binding, _)| {
-                    binding.matches_sequence(&[KeyEvent {
-                        code: direction.unwrap_or(key.code),
-                        mods: if direction.is_some() {
+                    binding.matches_sequence(&[KeyEvent::new(
+                        direction.unwrap_or(key.code),
+                        if direction.is_some() {
                             KeyMods::NONE
                         } else {
                             key.mods
                         },
-                    }])
+                    )])
                 })
                 .map(|(_, msg)| msg.clone())
         })

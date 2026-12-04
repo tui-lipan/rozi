@@ -913,10 +913,7 @@ mod tests {
             drop(spawned_pane_dirs(&outbound));
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Enter,
-                    mods: KeyMods::CTRL,
-                })
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
                 .unwrap();
             assert_eq!(spawned_pane_dirs(&outbound), vec![Some(LINKED.to_string())]);
         });

@@ -188,7 +188,7 @@ mod tests {
                 (KeyCode::Char('l'), KeyMods::NONE),
             ] {
                 backend
-                    .send_key(KeyEvent { code, mods })
+                    .send_key(KeyEvent::new(code, mods))
                     .expect("try focus-right chord");
             }
             assert_eq!(backend.state().focused_pane(), Some(1));
@@ -198,10 +198,7 @@ mod tests {
                 "the blocked focus chord must not resize the split"
             );
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('l'),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('l'), KeyMods::NONE))
                 .expect("resize key");
 
             let after = crate::ops::resize_move::test_util::root_ratio(&backend.state().scratch);
@@ -227,10 +224,7 @@ mod tests {
                 .dispatch(Msg::RunAction(Action::EnterResizeMode))
                 .expect("enter resize mode");
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('k'),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::NONE))
                 .expect("resize key");
 
             let grown = crate::scratchpad::scratch_height_fraction(backend.state());
@@ -242,10 +236,7 @@ mod tests {
             );
 
             backend
-                .send_key(KeyEvent {
-                    code: KeyCode::Char('j'),
-                    mods: KeyMods::NONE,
-                })
+                .send_key(KeyEvent::new(KeyCode::Char('j'), KeyMods::NONE))
                 .expect("resize key");
             assert!(crate::scratchpad::scratch_height_fraction(backend.state()) < grown);
         });
@@ -271,10 +262,7 @@ mod tests {
                         .dispatch(Msg::RunAction(Action::EnterResizeMode))
                         .expect("enter resize mode");
                     backend
-                        .send_key(KeyEvent {
-                            code: key,
-                            mods: KeyMods::NONE,
-                        })
+                        .send_key(KeyEvent::new(key, KeyMods::NONE))
                         .expect("resize key");
                     extents.push(first_pane_extent(&mut backend, axis));
                 }
@@ -313,10 +301,7 @@ mod tests {
                         .dispatch(Msg::RunAction(Action::EnterResizeMode))
                         .expect("enter resize mode");
                     backend
-                        .send_key(KeyEvent {
-                            code,
-                            mods: KeyMods::NONE,
-                        })
+                        .send_key(KeyEvent::new(code, KeyMods::NONE))
                         .expect("resize key");
                 };
                 for _ in 0..3 {
@@ -378,10 +363,7 @@ mod tests {
                     .dispatch(Msg::RunAction(Action::EnterResizeMode))
                     .expect("enter resize mode");
                 backend
-                    .send_key(KeyEvent {
-                        code,
-                        mods: KeyMods::NONE,
-                    })
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
                     .expect("resize key");
             };
             press(&mut backend, KeyCode::Char('l'));

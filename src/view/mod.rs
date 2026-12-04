@@ -972,10 +972,7 @@ mod grouped_search_tests {
                         "no blank row below hints:\n{frame}"
                     );
 
-                    let escape = KeyEvent {
-                        code: KeyCode::Esc,
-                        mods: KeyMods::NONE,
-                    };
+                    let escape = KeyEvent::new(KeyCode::Esc, KeyMods::NONE);
                     if w == 100 {
                         let start = rows[hints].find("sessions Esc").unwrap();
                         let x = rows[hints][..start].chars().count() as u16;

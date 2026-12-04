@@ -1045,51 +1045,48 @@ mod tests {
     use tui_lipan::core::event::{KeyCode, KeyEvent, KeyMods};
 
     fn plain(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods::NONE,
-        }
+        KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE)
     }
 
     fn ctrl(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE
             },
-        }
+        )
     }
 
     fn alt(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyMods {
                 alt: true,
                 ..KeyMods::NONE
             },
-        }
+        )
     }
 
     fn shift(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyMods {
                 shift: true,
                 ..KeyMods::NONE
             },
-        }
+        )
     }
 
     fn alt_shift(ch: char) -> KeyEvent {
-        KeyEvent {
-            code: KeyCode::Char(ch),
-            mods: KeyMods {
+        KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyMods {
                 alt: true,
                 shift: true,
                 ..KeyMods::NONE
             },
-        }
+        )
     }
 
     /// The extension chord space is a promise, not a coincidence: if a built-in ever claims this
@@ -1152,12 +1149,9 @@ mod tests {
     #[test]
     fn modifier_shortcuts_toggle_controls_the_alt_mirror() {
         let has_alt = |shortcuts: &[KeyBinding], code: KeyCode| {
-            shortcuts.iter().any(|binding| {
-                binding.matches_sequence(&[KeyEvent {
-                    code,
-                    mods: KeyMods::ALT,
-                }])
-            })
+            shortcuts
+                .iter()
+                .any(|binding| binding.matches_sequence(&[KeyEvent::new(code, KeyMods::ALT)]))
         };
         let code_for = |key: &str| match key {
             "tab" => KeyCode::Tab,
@@ -1363,25 +1357,25 @@ mod tests {
         // Some terminals report Ctrl+Shift+3 as the shifted symbol with only ctrl set…
         assert!(shortcuts.iter().any(|binding| binding.matches_sequence(&[
             ctrl('a'),
-            KeyEvent {
-                code: KeyCode::Char('#'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('#'),
+                KeyMods {
                     ctrl: true,
                     ..KeyMods::NONE
-                },
-            }
+                }
+            )
         ])));
         // …and others as the base digit with both ctrl and shift set.
         assert!(shortcuts.iter().any(|binding| binding.matches_sequence(&[
             ctrl('a'),
-            KeyEvent {
-                code: KeyCode::Char('3'),
-                mods: KeyMods {
+            KeyEvent::new(
+                KeyCode::Char('3'),
+                KeyMods {
                     ctrl: true,
                     shift: true,
                     ..KeyMods::NONE
-                },
-            }
+                }
+            )
         ])));
     }
 
@@ -1605,14 +1599,14 @@ mod tests {
 
         let binding = KeyBinding::from_str("ctrl-shift-x").expect("binding parses");
         assert_eq!(binding.label(), "Ctrl+Shift+X");
-        assert!(binding.matches_sequence(&[KeyEvent {
-            code: KeyCode::Char('x'),
-            mods: KeyMods {
+        assert!(binding.matches_sequence(&[KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyMods {
                 ctrl: true,
                 shift: true,
                 ..KeyMods::NONE
-            },
-        }]));
+            }
+        )]));
     }
 
     #[test]

@@ -20,7 +20,7 @@ fn rect() -> FloatRect {
 }
 
 fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-    KeyEvent { code, mods }
+    KeyEvent::new(code, mods)
 }
 
 #[test]
@@ -53,7 +53,8 @@ fn server_key_forwarding_enqueues_session_input_bytes() {
             pane_id: 7,
             local: false,
             generation: 9,
-            bytes: b"\x1b\x1b[15~".to_vec(),
+            // tui-lipan 0.51 encodes Alt+F5 in xterm's parameterized CSI form.
+            bytes: b"\x1b[15;3~".to_vec(),
         }
     );
     assert_eq!(

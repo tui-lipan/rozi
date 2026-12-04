@@ -118,11 +118,8 @@ fn tabs_picker_toggles_visibility_without_moving_tabs_or_closing() {
             .unwrap();
         b.render();
         for hidden in [true, false] {
-            b.send_key(KeyEvent {
-                code: KeyCode::Enter,
-                mods: KeyMods::NONE,
-            })
-            .unwrap();
+            b.send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
             assert_eq!(
                 b.state()
                     .config
@@ -376,13 +373,13 @@ fn reordering_within_a_panel_preserves_unavailable_tab_slots() {
         state.sidebar.panels[1].active_tab = Some(SidebarTabId::new("left3"));
         b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
         b.render();
-        b.send_key(KeyEvent {
-            code: KeyCode::Left,
-            mods: KeyMods {
+        b.send_key(KeyEvent::new(
+            KeyCode::Left,
+            KeyMods {
                 alt: true,
                 ..KeyMods::NONE
             },
-        })
+        ))
         .unwrap();
         b.render();
         assert_eq!(
@@ -736,7 +733,7 @@ fn sidebar_mode_uses_directional_focus_and_alt_movement_across_visible_docks() {
         let mut b = backend(140, 36, [3, 3], [true, true]);
         b.state_mut().sidebar.select_panel(1);
         b.dispatch(Msg::RunAction(Action::FocusSidebar)).unwrap();
-        let key = |code, mods| KeyEvent { code, mods };
+        let key = |code, mods| KeyEvent::new(code, mods);
         b.send_key(key(KeyCode::Left, KeyMods::CTRL)).unwrap();
         assert_eq!(
             b.state().sidebar.active_panel_index(),
@@ -1061,19 +1058,11 @@ fn alt_down_creates_panels_below_up_to_three_and_emptying_collapses_them() {
         };
 
         // Alt+Up at the top panel does not create a panel above.
-        b.send_key(KeyEvent {
-            code: KeyCode::Up,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Up, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 1);
 
         // Alt+Down splits Left1 into Panel 2.
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 2);
         assert_eq!(
             b.state().sidebar.panels[1].tabs,
@@ -1081,74 +1070,33 @@ fn alt_down_creates_panels_below_up_to_three_and_emptying_collapses_them() {
         );
 
         // Alt+Down on a sole-tab bottom panel is a no-op.
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 2);
 
         // Move Left1 back up -> Panel 2 becomes empty and collapses automatically.
-        b.send_key(KeyEvent {
-            code: KeyCode::Up,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Up, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 1);
 
         // Split down twice to reach the 3-panel cap; a fourth panel is rejected.
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
-        b.send_key(KeyEvent {
-            code: KeyCode::Up,
-            mods: KeyMods::CTRL,
-        })
-        .unwrap();
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Up, KeyMods::CTRL))
+            .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         // Now Panel 2 has two tabs; split the active tab down into Panel 3.
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 3);
 
         // Move one more tab from Panel 1 down into Panel 3 so Panel 3 has 2 tabs,
         // then verify Alt+Down stops at the 3-panel cap.
-        b.send_key(KeyEvent {
-            code: KeyCode::Up,
-            mods: KeyMods::CTRL,
-        })
-        .unwrap();
-        b.send_key(KeyEvent {
-            code: KeyCode::Up,
-            mods: KeyMods::CTRL,
-        })
-        .unwrap();
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Up, KeyMods::CTRL))
+            .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Up, KeyMods::CTRL))
+            .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 3);
         assert_eq!(b.state().sidebar.panels[2].tabs.len(), 2);
-        b.send_key(KeyEvent {
-            code: KeyCode::Down,
-            mods: alt,
-        })
-        .unwrap();
+        b.send_key(KeyEvent::new(KeyCode::Down, alt)).unwrap();
         assert_eq!(b.state().sidebar.panels.len(), 3);
     });
 }

@@ -563,6 +563,7 @@ pub(crate) fn handle_control_request(
             target,
             agent,
             native_session,
+            from_hook,
         } => {
             return report_agent_session(
                 ctx,
@@ -570,6 +571,7 @@ pub(crate) fn handle_control_request(
                 caller_epoch,
                 agent,
                 native_session,
+                from_hook,
                 envelope.reply,
             );
         }
@@ -1479,6 +1481,7 @@ fn report_agent_session(
     origin_epoch: Option<u64>,
     agent: String,
     native_session: String,
+    from_hook: bool,
     reply: std::sync::mpsc::Sender<ControlResponse>,
 ) -> Update {
     let Some(id) = target else {
@@ -1495,7 +1498,12 @@ fn report_agent_session(
             return Update::none();
         }
     };
-    let capability = crate::session::protocol::Capability::AgentSessionReports;
+    use crate::session::protocol::Capability;
+    let capability = if from_hook {
+        Capability::AgentHookSessionReports
+    } else {
+        Capability::AgentSessionReports
+    };
     if !destination.client.supports(capability) {
         let _ = reply.send(ControlResponse::error_with(
             ControlErrorCode::Unsupported,
@@ -1527,6 +1535,7 @@ fn report_agent_session(
         destination.local,
         agent,
         native_session,
+        from_hook,
     );
     Update::none()
 }

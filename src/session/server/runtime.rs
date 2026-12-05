@@ -1751,6 +1751,7 @@ impl SessionServer {
         generation: u64,
         agent: &str,
         native_session: String,
+        from_hook: bool,
     ) -> IntegrationResult<()> {
         let Some(pane) = self.pane_mut(owner, pane_id) else {
             return Err(("pane-not-found", format!("pane {pane_id} not found")));
@@ -1762,6 +1763,22 @@ impl SessionServer {
             ));
         }
         validate_native_session(Some(&native_session))?;
+        if from_hook {
+            // A wrapper can keep the same foreground group across agent launches. Reconcile
+            // the replacement before recording its hook, while keeping the previous process
+            // identity available for the comparison.
+            pane.agent.detected_at = None;
+            self.sync_pane_runtime_inner(
+                owner,
+                pane_id,
+                generation,
+                true,
+                &mut LazyProcessScan::default(),
+            );
+        }
+        let pane = self
+            .pane_mut(owner, pane_id)
+            .expect("the pane is still present");
         // Only the agent the pane runs can name its conversation: the reference becomes an
         // argument to that agent's resume command.
         if pane.agent.identity.as_deref() != Some(agent) {
@@ -1775,7 +1792,7 @@ impl SessionServer {
             agent: agent.to_string(),
             session: native_session,
             reported_at: crate::runtime_metrics::unix_time_millis(),
-            reported: false,
+            reported: from_hook,
         });
         if super::resurrect::resume_target(pane) != before {
             self.mark_dirty();

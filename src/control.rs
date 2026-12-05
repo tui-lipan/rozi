@@ -253,6 +253,9 @@ impl ControlCommand {
             | Self::RecordUiMark { .. }
             | Self::Pick { .. }
             | Self::Prompt { .. } => None,
+            Self::AgentSession {
+                from_hook: true, ..
+            } => Some(crate::session::protocol::Capability::AgentHookSessionReports),
             Self::AgentSession { .. } => {
                 Some(crate::session::protocol::Capability::AgentSessionReports)
             }
@@ -1110,6 +1113,9 @@ pub enum ControlCommand {
         target: Option<PaneId>,
         agent: String,
         native_session: String,
+        /// Use the agent's resume command for conversations reported by its own hooks.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_hook: bool,
     },
     /// Raise a toast from a script.
     ///
@@ -3729,6 +3735,14 @@ mod tests {
             directed.required_session_capability(),
             Some(crate::session::protocol::Capability::SplitDirection)
         );
+        let hook: ControlCommand = serde_json::from_str(
+            r#"{"cmd":"agent-session","agent":"codex","native_session":"thread","from_hook":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hook.required_session_capability(),
+            Some(crate::session::protocol::Capability::AgentHookSessionReports)
+        );
         for cap in crate::session::protocol::Capability::ALL {
             let expected = match cap {
                 crate::session::protocol::Capability::DragAndDrop => "0.0.46",
@@ -3747,6 +3761,7 @@ mod tests {
                 | crate::session::protocol::Capability::SendMouse => "0.1.2",
                 crate::session::protocol::Capability::GitDiff
                 | crate::session::protocol::Capability::SplitDirection => "0.2.2",
+                crate::session::protocol::Capability::AgentHookSessionReports => "0.3.0",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

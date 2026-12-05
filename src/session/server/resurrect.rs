@@ -3473,12 +3473,13 @@ mod tests {
         let generation = pane.generation;
         server.panes.insert(1, pane);
 
-        let refused = server.apply_agent_session(None, 1, generation, "claude", "c-1".into());
+        let refused =
+            server.apply_agent_session(None, 1, generation, "claude", "c-1".into(), false);
         assert_eq!(refused.map_err(|(code, _)| code), Err("conflict"));
         assert!(!server.snapshot_dirty());
 
         server
-            .apply_agent_session(None, 1, generation, "antigravity", "c-1".into())
+            .apply_agent_session(None, 1, generation, "antigravity", "c-1".into(), false)
             .expect("the pane runs antigravity");
         assert!(server.snapshot_dirty());
         assert_eq!(
@@ -3486,6 +3487,83 @@ mod tests {
             Some(("antigravity".into(), "c-1".into(), false))
         );
         assert!(server.panes[&1].runtime.integration.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_startup_hook_for_a_replacement_agent_survives_snapshot_and_restore() {
+        use crate::config::RestoreMode::Auto;
+        use tui_lipan::{TerminalPty, TerminalPtyConfig, TerminalPtyEvent};
+
+        let temp = tempfile::tempdir().unwrap();
+        let codex = temp.path().join("codex");
+        fs::copy("/bin/sh", &codex).unwrap();
+        let (output, ready) = std::sync::mpsc::channel();
+        // The wrapper and its foreground group stay alive across both Codex processes.
+        let pty = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg(r#"while "$ROZI_TEST_AGENT" -c 'printf "."; read -r line'; do :; done"#)
+                .env("ROZI_TEST_AGENT", codex.to_str().unwrap()),
+            move |event| {
+                if matches!(event, TerminalPtyEvent::Output(bytes) if bytes.contains(&b'.')) {
+                    let _ = output.send(());
+                }
+            },
+        )
+        .unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut pane = test_pane();
+        pane.pty = Some(pty);
+        let mut server = restore_server(Auto, Auto);
+        server.panes.insert(1, pane);
+        let report = |server: &mut SessionServer, session: &str| {
+            let request = serde_json::from_value(serde_json::json!({
+                "cmd": "agent-session",
+                "target": 1,
+                "agent": "codex",
+                "native_session": session,
+                "from_hook": true,
+            }))
+            .unwrap();
+            let replies = server.handle_session_control(
+                1,
+                server.session_name.clone(),
+                protocol::PROTOCOL_VERSION,
+                protocol::MIN_SUPPORTED_PROTOCOL,
+                Some(protocol::Capabilities::current()),
+                request,
+            );
+            assert!(matches!(
+                replies.as_slice(),
+                [(_, ServerMessage::SessionControlResult { response, .. })] if response.ok
+            ));
+        };
+        report(&mut server, "first");
+        let previous_pid = server.panes[&1].agent.process.as_ref().unwrap().pid;
+        server.panes[&1].pty.as_ref().unwrap().write(b"\n").unwrap();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The cadence cache still describes the previous process when the new one reports.
+        server.panes.get_mut(&1).unwrap().agent.detected_at = Some(Instant::now());
+        report(&mut server, "replacement");
+        assert_ne!(
+            server.panes[&1].agent.process.as_ref().unwrap().pid,
+            previous_pid
+        );
+        assert!(server.panes[&1].runtime.integration.is_none());
+
+        let job = server.capture_snapshot(Instant::now()).unwrap();
+        let bytes = serde_json::to_vec(&job.meta).unwrap();
+        let saved: SnapshotMeta = serde_json::from_slice(&bytes).unwrap();
+        let RestoreAction::ResumeAgent(resume) =
+            server.restore_action(&saved.panes[0], &mut std::collections::HashSet::new())
+        else {
+            panic!("restore must resume the replacement conversation");
+        };
+        assert_eq!(
+            resume.launch.argv().unwrap(),
+            ["codex", "resume", "--no-daemon", "replacement"]
+        );
     }
 
     #[test]

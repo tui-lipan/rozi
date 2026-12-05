@@ -1727,6 +1727,9 @@
             "agent": {
               "type": "string"
             },
+            "from_hook": {
+              "type": "boolean"
+            },
             "generation": {
               "format": "uint64",
               "minimum": 0,
@@ -4503,6 +4506,10 @@
             "cmd": {
               "const": "agent-session",
               "type": "string"
+            },
+            "from_hook": {
+              "description": "Use the agent's resume command for conversations reported by its own hooks.",
+              "type": "boolean"
             },
             "native_session": {
               "type": "string"
@@ -10032,6 +10039,7 @@
     "agent-ask-now",
     "agent-attachments",
     "agent-conversations",
+    "agent-hook-session-reports",
     "agent-reply-later",
     "agent-request-updates",
     "agent-requests",

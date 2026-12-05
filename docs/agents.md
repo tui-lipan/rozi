@@ -630,6 +630,9 @@ This report claims nothing: screen detection keeps reading the pane, so it takes
 [extension process](writing-extensions.md#what-a-placed-process-may-do) may send it for any pane it
 can reach.
 
+Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. For
+embedded Codex clients, restore then reopens the thread with `--no-daemon`.
+
 Inside a rozi pane without `--session`, an omitted `--target` means the calling pane
 (`ROZI_PANE`), also in a remote pane and in a session with no window attached. With `--session`,
 always pass `--target`, because an inherited pane number may belong to a different session. Reports

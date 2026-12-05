@@ -1037,7 +1037,8 @@ impl SessionServer {
                 target,
                 agent,
                 native_session,
-            } => self.session_agent_session(target, &agent, native_session),
+                from_hook,
+            } => self.session_agent_session(target, &agent, native_session, from_hook),
             ControlCommand::AgentRelease {
                 target,
                 integration,
@@ -2203,6 +2204,7 @@ impl SessionServer {
         target: Option<PaneId>,
         agent: &str,
         native_session: String,
+        from_hook: bool,
     ) -> ControlResponse {
         let id = match self.session_target_pane(target) {
             Ok(id) => id,
@@ -2214,7 +2216,7 @@ impl SessionServer {
                 format!("pane {id} not found"),
             );
         };
-        match self.apply_agent_session(None, id, generation, agent, native_session) {
+        match self.apply_agent_session(None, id, generation, agent, native_session, from_hook) {
             Ok(()) => ControlResponse::empty(),
             Err((code, message)) => {
                 ControlResponse::error_with(runtime::integration_error_code(code), message)

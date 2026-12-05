@@ -23,9 +23,10 @@ def main() -> None:
 
     command = [
         os.environ.get("ROZI_BIN") or "rozi",
-        "agents", "report", "--agent", sys.argv[1], "--native-session", session,
+        "--here", "agents", "report", "--from-hook", "--agent", sys.argv[1],
+        "--native-session", session,
     ]
-    # SessionStart can run before the first foreground-process scan.
+    # SessionStart can run before the pane shows enough information to identify the agent.
     for delay in (0, 0.1, 0.2, 0.4, 0.8):
         time.sleep(delay)
         try:

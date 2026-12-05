@@ -3250,6 +3250,10 @@
               "const": "agent-session",
               "type": "string"
             },
+            "from_hook": {
+              "description": "Use the agent's resume command for conversations reported by its own hooks.",
+              "type": "boolean"
+            },
             "native_session": {
               "type": "string"
             },
@@ -5523,6 +5527,10 @@
             "cmd": {
               "const": "agent-session",
               "type": "string"
+            },
+            "from_hook": {
+              "description": "Use the agent's resume command for conversations reported by its own hooks.",
+              "type": "boolean"
             },
             "native_session": {
               "type": "string"

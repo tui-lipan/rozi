@@ -32,6 +32,13 @@ pub const ROZI: App = App {
     }),
 };
 
+#[cfg(target_os = "linux")]
+pub(crate) const ROZI_DESKTOP: App = App {
+    name: "rozi-desktop",
+    activation: ActivationStrategy::UnixSymlink,
+    ..ROZI
+};
+
 #[cfg(test)]
 mod tests {
     use super::ROZI;

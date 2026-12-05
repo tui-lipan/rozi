@@ -354,6 +354,14 @@ pub fn run() -> Result<()> {
         cli::ParsedCli::Pick(command) => return cli::run_pick_cli(command),
         cli::ParsedCli::Prompt(command) => return cli::run_prompt_cli(command),
         cli::ParsedCli::Record(command) => return cli::run_record_cli(command),
+        cli::ParsedCli::InstallDesktop => {
+            if let Err(message) = crate::platform::install::install_desktop() {
+                eprintln!("rozi: installation failed: {message}");
+                std::process::exit(1);
+            }
+            println!("Open Rozi from your application launcher.");
+            return Ok(());
+        }
         parsed => parsed,
     };
 
@@ -520,6 +528,7 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::ExtensionsRemoveHelp
         | cli::ParsedCli::ExtensionsUpdateHelp
         | cli::ParsedCli::Install
+        | cli::ParsedCli::InstallDesktop
         | cli::ParsedCli::Update(_) => unreachable!("early CLI command returned above"),
     };
 

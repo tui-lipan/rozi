@@ -8,6 +8,16 @@ use crate::platform::paths::{self, PlatformEnv};
 use crate::release_app::ROZI;
 use relswap::{Installation, NoFaultInjector, ProgressObserver, UreqDownloader};
 
+#[cfg(target_os = "linux")]
+mod desktop;
+#[cfg(target_os = "linux")]
+pub(crate) use desktop::install as install_desktop;
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn install_desktop() -> Result<(), String> {
+    Err("desktop installation through this command requires Linux. Download the native installer from https://github.com/tui-lipan/rozi/releases/latest".into())
+}
+
 /// Production constructor using the platform's managed data and command paths.
 pub fn from_platform_env(env: &PlatformEnv) -> Installation<UreqDownloader> {
     Installation::new(

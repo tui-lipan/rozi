@@ -262,6 +262,7 @@ pub(crate) enum ParsedCli {
     ExtensionsRemoveHelp,
     ExtensionsUpdateHelp,
     Install,
+    InstallDesktop,
     Update(UpdateCommand),
     Run(CliArgs),
     /// `--resume-handoff <ID>`: come back as the client that relaunched into this build. Only a
@@ -556,6 +557,11 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 return Ok(ParsedCli::Doctor { config_path });
             }
             "install" => {
+                if iter.peek().is_some_and(|argument| argument == "--desktop") {
+                    iter.next();
+                    reject_trailing_control_args(&mut iter, "install --desktop")?;
+                    return Ok(ParsedCli::InstallDesktop);
+                }
                 reject_trailing_control_args(&mut iter, "install")?;
                 return Ok(ParsedCli::Install);
             }

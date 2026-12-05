@@ -360,21 +360,27 @@ fn read_agent_hint(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
 
     #[test]
     fn replaced_executable_keeps_its_original_name() {
         let dir = crate::test_support::socket_safe_temp_dir()
             .join(format!("rozi-executable-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        let executable = dir.join("sleep (deleted)");
-        std::fs::copy("/bin/sleep", &executable).unwrap();
-        let mut child = std::process::Command::new(&executable)
-            .arg("30")
+        let executable = dir.join("sh (deleted)");
+        std::fs::copy("/bin/sh", &executable).unwrap();
+        let mut child = Command::new(&executable)
+            .arg0("sh")
+            .args(["-c", "printf .; read -r line"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
         let before = process_executable(child.id());
         std::fs::remove_file(&executable).unwrap();
-        std::fs::copy("/bin/sleep", &executable).unwrap();
+        std::fs::copy("/bin/sh", &executable).unwrap();
         let after = process_executable(child.id());
         child.kill().unwrap();
         child.wait().unwrap();

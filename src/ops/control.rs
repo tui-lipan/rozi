@@ -565,13 +565,19 @@ pub(crate) fn handle_control_request(
             native_session,
             from_hook,
         } => {
+            if from_hook {
+                let _ = envelope.reply.send(ControlResponse::error_with(
+                    ControlErrorCode::Unsupported,
+                    "use rozi --here agents report --from-hook to reach the pane's session directly",
+                ));
+                return Update::none();
+            }
             return report_agent_session(
                 ctx,
                 target.or(envelope.request.source_pane),
                 caller_epoch,
                 agent,
                 native_session,
-                from_hook,
                 envelope.reply,
             );
         }
@@ -1481,7 +1487,6 @@ fn report_agent_session(
     origin_epoch: Option<u64>,
     agent: String,
     native_session: String,
-    from_hook: bool,
     reply: std::sync::mpsc::Sender<ControlResponse>,
 ) -> Update {
     let Some(id) = target else {
@@ -1498,12 +1503,7 @@ fn report_agent_session(
             return Update::none();
         }
     };
-    use crate::session::protocol::Capability;
-    let capability = if from_hook {
-        Capability::AgentHookSessionReports
-    } else {
-        Capability::AgentSessionReports
-    };
+    let capability = crate::session::protocol::Capability::AgentSessionReports;
     if !destination.client.supports(capability) {
         let _ = reply.send(ControlResponse::error_with(
             ControlErrorCode::Unsupported,
@@ -1535,7 +1535,6 @@ fn report_agent_session(
         destination.local,
         agent,
         native_session,
-        from_hook,
     );
     Update::none()
 }

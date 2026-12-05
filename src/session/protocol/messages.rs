@@ -240,8 +240,6 @@ pub enum ClientMessage {
         generation: u64,
         agent: String,
         native_session: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        from_hook: bool,
     },
     /// Run one session-owned [`crate::control::ControlCommand`] on behalf of this attached
     /// client, answered by [`ServerMessage::AttachedControlResult`] with the same `request_id`.
@@ -1084,9 +1082,6 @@ impl ClientMessage {
             ClientMessage::PublishRows { .. } | ClientMessage::ActivatePublishedRow { .. } => {
                 Some(super::Capability::SessionPublish)
             }
-            ClientMessage::ReportAgentSession {
-                from_hook: true, ..
-            } => Some(super::Capability::AgentHookSessionReports),
             ClientMessage::ReportAgentSession { .. } => {
                 Some(super::Capability::AgentSessionReports)
             }

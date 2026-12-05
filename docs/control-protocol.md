@@ -48,7 +48,8 @@ through attached clients.
 
 `agent-session` takes `target`, `agent`, and `native_session`. It names the conversation a
 restore reopens without claiming the pane's state. Set `from_hook` to true for reports from
-the agent's own hooks. The `agent-hook-session-reports` session capability advertises support.
+the foreground agent's own hooks, sent directly to the local session server. The
+`agent-hook-session-reports` session capability advertises support.
 
 `agent-report` accepts an optional `response` object with those content fields except
 `response_id`, which rozi assigns. State and content share the same sequence validation.

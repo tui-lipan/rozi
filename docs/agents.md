@@ -631,7 +631,9 @@ This report claims nothing: screen detection keeps reading the pane, so it takes
 can reach.
 
 Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. For
-embedded Codex clients, restore then reopens the thread with `--no-daemon`.
+embedded Codex clients, restore then reopens the thread with `--no-daemon`. Startup reports
+come from the pane's foreground agent. A nested agent's startup hook cannot change the
+conversation that restores in that pane.
 
 Inside a rozi pane without `--session`, an omitted `--target` means the calling pane
 (`ROZI_PANE`), also in a remote pane and in a session with no window attached. With `--session`,

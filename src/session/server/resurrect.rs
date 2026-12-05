@@ -3473,13 +3473,12 @@ mod tests {
         let generation = pane.generation;
         server.panes.insert(1, pane);
 
-        let refused =
-            server.apply_agent_session(None, 1, generation, "claude", "c-1".into(), false);
+        let refused = server.apply_agent_session(None, 1, generation, "claude", "c-1".into(), None);
         assert_eq!(refused.map_err(|(code, _)| code), Err("conflict"));
         assert!(!server.snapshot_dirty());
 
         server
-            .apply_agent_session(None, 1, generation, "antigravity", "c-1".into(), false)
+            .apply_agent_session(None, 1, generation, "antigravity", "c-1".into(), None)
             .expect("the pane runs antigravity");
         assert!(server.snapshot_dirty());
         assert_eq!(
@@ -3490,66 +3489,73 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn hook_test_pane(
+        config: tui_lipan::TerminalPtyConfig,
+    ) -> (ServerPane, std::sync::mpsc::Receiver<u32>) {
+        use tui_lipan::{TerminalPty, TerminalPtyEvent};
+
+        let (output, ready) = std::sync::mpsc::channel();
+        let line = std::sync::Mutex::new(Vec::new());
+        let pty = TerminalPty::spawn(config, move |event| {
+            if let TerminalPtyEvent::Output(bytes) = event {
+                let mut line = line.lock().unwrap();
+                for &byte in bytes.iter() {
+                    if byte == b'\n' {
+                        if let Ok(pid) = String::from_utf8_lossy(&line).trim().parse() {
+                            let _ = output.send(pid);
+                        }
+                        line.clear();
+                    } else {
+                        line.push(byte);
+                    }
+                }
+            }
+        })
+        .unwrap();
+        let mut pane = test_pane();
+        pane.pty = Some(pty);
+        (pane, ready)
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_startup_hook_for_a_replacement_agent_survives_snapshot_and_restore() {
         use crate::config::RestoreMode::Auto;
-        use tui_lipan::{TerminalPty, TerminalPtyConfig, TerminalPtyEvent};
+        use tui_lipan::TerminalPtyConfig;
 
         let temp = tempfile::tempdir().unwrap();
         let codex = temp.path().join("codex");
+        let reporter = temp.path().join("reporter");
         fs::copy("/bin/sh", &codex).unwrap();
-        let (output, ready) = std::sync::mpsc::channel();
+        fs::copy("/bin/sh", &reporter).unwrap();
         // The wrapper and its foreground group stay alive across both Codex processes.
-        let pty = TerminalPty::spawn(
+        let (pane, ready) = hook_test_pane(
             TerminalPtyConfig::new("/bin/sh")
                 .arg("-c")
-                .arg(r#"while "$ROZI_TEST_AGENT" -c 'printf "."; read -r line'; do :; done"#)
-                .env("ROZI_TEST_AGENT", codex.to_str().unwrap()),
-            move |event| {
-                if matches!(event, TerminalPtyEvent::Output(bytes) if bytes.contains(&b'.')) {
-                    let _ = output.send(());
-                }
-            },
-        )
-        .unwrap();
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        let mut pane = test_pane();
-        pane.pty = Some(pty);
+                .arg(r#"while "$ROZI_TEST_AGENT" -c "$ROZI_TEST_COMMAND"; do :; done"#)
+                .env("ROZI_TEST_AGENT", codex.to_str().unwrap())
+                .env("ROZI_TEST_REPORTER", reporter.to_str().unwrap())
+                .env(
+                    "ROZI_TEST_COMMAND",
+                    r#"printf "%s\n" "$$"; "$ROZI_TEST_REPORTER" -c 'printf "%s\n" "$$"; read -r line' hook --agent codex; :"#,
+                ),
+        );
+        let generation = pane.generation;
         let mut server = restore_server(Auto, Auto);
         server.panes.insert(1, pane);
         let report = |server: &mut SessionServer, session: &str| {
-            let request = serde_json::from_value(serde_json::json!({
-                "cmd": "agent-session",
-                "target": 1,
-                "agent": "codex",
-                "native_session": session,
-                "from_hook": true,
-            }))
-            .unwrap();
-            let replies = server.handle_session_control(
-                1,
-                server.session_name.clone(),
-                protocol::PROTOCOL_VERSION,
-                protocol::MIN_SUPPORTED_PROTOCOL,
-                Some(protocol::Capabilities::current()),
-                request,
-            );
-            assert!(matches!(
-                replies.as_slice(),
-                [(_, ServerMessage::SessionControlResult { response, .. })] if response.ok
-            ));
+            let agent = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let peer = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            server
+                .apply_agent_session(None, 1, generation, "codex", session.into(), Some(peer))
+                .unwrap();
+            assert_eq!(server.panes[&1].agent.process.as_ref().unwrap().pid, agent);
         };
         report(&mut server, "first");
-        let previous_pid = server.panes[&1].agent.process.as_ref().unwrap().pid;
         server.panes[&1].pty.as_ref().unwrap().write(b"\n").unwrap();
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
         // The cadence cache still describes the previous process when the new one reports.
         server.panes.get_mut(&1).unwrap().agent.detected_at = Some(Instant::now());
         report(&mut server, "replacement");
-        assert_ne!(
-            server.panes[&1].agent.process.as_ref().unwrap().pid,
-            previous_pid
-        );
         assert!(server.panes[&1].runtime.integration.is_none());
 
         let job = server.capture_snapshot(Instant::now()).unwrap();
@@ -3564,6 +3570,61 @@ mod tests {
             resume.launch.argv().unwrap(),
             ["codex", "resume", "--no-daemon", "replacement"]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_nested_startup_hook_cannot_replace_the_foreground_conversation() {
+        use crate::config::RestoreMode::Auto;
+        use tui_lipan::TerminalPtyConfig;
+
+        let temp = tempfile::tempdir().unwrap();
+        let claude = temp.path().join("claude");
+        fs::copy("/bin/sh", &claude).unwrap();
+        let (pane, ready) = hook_test_pane(
+            TerminalPtyConfig::new(claude.to_str().unwrap())
+                .arg("-c")
+                .arg(r#"printf "%s\n" "$$"; read -r line; "$0" -c 'printf "%s\n" "$$"; read -r line'; printf "%s\n" "$$"; read -r line"#),
+        );
+        let generation = pane.generation;
+        let mut server = restore_server(Auto, Auto);
+        server.panes.insert(1, pane);
+        let foreground = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        server
+            .apply_agent_session(
+                None,
+                1,
+                generation,
+                "claude",
+                "foreground".into(),
+                Some(foreground),
+            )
+            .unwrap();
+
+        server.panes[&1].pty.as_ref().unwrap().write(b"\n").unwrap();
+        let nested = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(nested, foreground);
+        let refused = server.apply_agent_session(
+            None,
+            1,
+            generation,
+            "claude",
+            "nested".into(),
+            Some(nested),
+        );
+        assert_eq!(refused.map_err(|(code, _)| code), Err("not-permitted"));
+
+        server.panes[&1].pty.as_ref().unwrap().write(b"\n").unwrap();
+        assert_eq!(
+            ready.recv_timeout(Duration::from_secs(5)).unwrap(),
+            foreground
+        );
+        server.panes.get_mut(&1).unwrap().agent.detected_at = None;
+        server.sync_pane_runtime_inner(None, 1, generation, true, &mut Default::default());
+
+        let job = server.capture_snapshot(Instant::now()).unwrap();
+        let saved = job.meta.panes[0].agent_resume.as_ref().unwrap();
+        assert_eq!(saved.session, "foreground");
     }
 
     #[test]

@@ -143,6 +143,21 @@ impl ProcessScan {
             snapshot: windows::ProcessSnapshot::capture(),
         }
     }
+
+    /// Read a process and its parent for a caller's ancestry check.
+    pub fn process_with_parent(&self, pid: u32) -> Option<(u32, ForegroundProcess)> {
+        #[cfg(target_os = "linux")]
+        return linux::process_with_parent(pid);
+        #[cfg(target_os = "macos")]
+        return macos::process_with_parent(pid);
+        #[cfg(windows)]
+        return self.snapshot.process_with_parent(pid);
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        {
+            let _ = pid;
+            None
+        }
+    }
 }
 
 /// What identifies one process when walking up the process tree.

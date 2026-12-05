@@ -229,26 +229,39 @@ fn foreground_job_for_group(
 fn process_group_member(process_group_id: u32, pid: u32) -> Option<ForegroundProcess> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (group, name) = parse_process_stat(&stat)?;
-    (group == process_group_id).then(|| ForegroundProcess {
+    (group == process_group_id).then(|| process_details(pid, name, &stat))
+}
+
+fn process_details(pid: u32, name: String, stat: &str) -> ForegroundProcess {
+    ForegroundProcess {
         pid,
-        started: parse_start_time(&stat),
+        started: parse_start_time(stat),
         name,
         executable: process_executable(pid).map(|path| path.to_string_lossy().into_owned()),
         argv: read_nul_records(&format!("/proc/{pid}/cmdline")),
         agent_hint: read_agent_hint(&format!("/proc/{pid}/environ")),
-    })
+    }
+}
+
+pub(super) fn process_with_parent(pid: u32) -> Option<(u32, ForegroundProcess)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, name) = parse_process_stat(&stat)?;
+    Some((parent_from_stat(&stat)?, process_details(pid, name, &stat)))
+}
+
+fn parent_from_stat(stat: &str) -> Option<u32> {
+    stat.get(stat.rfind(')')? + 2..)?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
 }
 
 pub(super) fn identity(pid: u32) -> Option<super::ProcessIdentity> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let close = stat.rfind(')')?;
     let name = stat.get(stat.find('(')? + 1..close)?.to_string();
-    let parent = stat
-        .get(close + 2..)?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
+    let parent = parent_from_stat(&stat)?;
     let argv0 = read_nul_records(&format!("/proc/{pid}/cmdline"))
         .into_iter()
         .next();

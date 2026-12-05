@@ -812,7 +812,6 @@ impl SessionServer {
                 generation,
                 agent,
                 native_session,
-                from_hook,
             } => {
                 let response = if self.client_read_only(client_id) {
                     control::ControlResponse::error_with(
@@ -827,7 +826,7 @@ impl SessionServer {
                         generation,
                         &agent,
                         native_session,
-                        from_hook,
+                        None,
                     ) {
                         Ok(()) => control::ControlResponse::empty(),
                         Err((code, message)) => control::ControlResponse::error_with(

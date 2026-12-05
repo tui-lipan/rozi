@@ -1027,7 +1027,6 @@ impl SessionClient {
         local: bool,
         agent: String,
         native_session: String,
-        from_hook: bool,
     ) {
         self.send_control(ClientMessage::ReportAgentSession {
             request_id,
@@ -1036,7 +1035,6 @@ impl SessionClient {
             generation,
             agent,
             native_session,
-            from_hook,
         });
     }
 

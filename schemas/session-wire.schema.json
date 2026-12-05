@@ -1727,9 +1727,6 @@
             "agent": {
               "type": "string"
             },
-            "from_hook": {
-              "type": "boolean"
-            },
             "generation": {
               "format": "uint64",
               "minimum": 0,

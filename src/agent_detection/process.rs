@@ -51,7 +51,8 @@ pub(super) fn identify_set<'a, 's>(
     }
 }
 
-/// The group's most authoritative process recognizable by itself as an agent `accept` allows.
+/// The group's leader, when recognizable, or the strongest agent evidence among its other
+/// members. A helper's arguments can mention an agent without running it.
 fn best_match<'a, 's>(
     catalog: &'a AgentCatalog,
     set: &'s AgentProcessSet,
@@ -64,7 +65,7 @@ fn best_match<'a, 's>(
             let (definition, wrapped) = identify_process(catalog, process)?;
             accept(definition).then_some(())?;
             let leader = process.pid == set.root_pid;
-            Some(((leader as u8) * 2 + wrapped as u8, (definition, process)))
+            Some(((leader, !wrapped), (definition, process)))
         })
         .max_by_key(|(score, _)| *score)
         .map(|(_, named)| named)
@@ -143,6 +144,24 @@ pub(super) fn identify_process<'a>(
         return Some((definition, false));
     }
     identify_wrapped(catalog, &process.argv).map(|definition| (definition, true))
+}
+
+/// Recognize an agent in a hook's ancestry without treating its launcher or hook command as one.
+pub(crate) fn is_hook_agent_process(catalog: &AgentCatalog, process: &ForegroundProcess) -> bool {
+    if identify_process(catalog, process).is_some_and(|(_, wrapped)| !wrapped) {
+        return true;
+    }
+    // A runtime can run an agent package. A plain argument naming the agent also appears in
+    // `rozi agents report --agent …` and in hook scripts, so require a program path here.
+    process
+        .argv
+        .split_first()
+        .is_some_and(|(program, arguments)| {
+            WRAPPING_RUNTIMES.contains(&normalized_name(program).as_str())
+                && arguments.iter().any(|argument| {
+                    argument.contains(['/', '\\']) && catalog.by_path(argument).is_some()
+                })
+        })
 }
 
 /// Runtimes and launchers whose operands [`identify_wrapped`] reads for the program they run.

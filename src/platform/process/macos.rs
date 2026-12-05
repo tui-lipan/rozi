@@ -113,6 +113,13 @@ fn process_for_pid(pid: i32) -> Option<ForegroundProcess> {
     })
 }
 
+pub(super) fn process_with_parent(pid: u32) -> Option<(u32, ForegroundProcess)> {
+    let identity = identity(pid)?;
+    let mut process = process_for_pid(pid.try_into().ok()?)?;
+    process.argv.extend(identity.argv0);
+    Some((identity.parent, process))
+}
+
 pub(super) fn identity(pid: u32) -> Option<super::ProcessIdentity> {
     let pid = libc::c_int::try_from(pid).ok()?;
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };

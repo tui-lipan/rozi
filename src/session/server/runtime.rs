@@ -9,7 +9,7 @@
 use super::*;
 use crate::platform::process::{
     AgentProcessSet, ForegroundJob, ForegroundLaunch, ForegroundProcess, LazyProcessScan,
-    PlatformProcessInspector, ProcessInspector, ProcessTopology,
+    PlatformProcessInspector, ProcessInspector, ProcessScan, ProcessTopology,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 use tui_lipan::TerminalWorkingDirectory;
@@ -67,6 +67,7 @@ pub(super) fn integration_error_code(code: &str) -> crate::control::ControlError
     match code {
         "conflict" => crate::control::ControlErrorCode::Conflict,
         "invalid-argument" => crate::control::ControlErrorCode::InvalidArgument,
+        "not-permitted" => crate::control::ControlErrorCode::NotPermitted,
         "pane-not-found" => crate::control::ControlErrorCode::PaneNotFound,
         "stale-generation" => crate::control::ControlErrorCode::StaleReference,
         _ => crate::control::ControlErrorCode::RequestFailed,
@@ -1751,6 +1752,7 @@ impl SessionServer {
         generation: u64,
         agent: &str,
         native_session: String,
+        hook_peer: Option<u32>,
     ) -> IntegrationResult<()> {
         let Some(pane) = self.pane_mut(owner, pane_id) else {
             return Err(("pane-not-found", format!("pane {pane_id} not found")));
@@ -1762,6 +1764,18 @@ impl SessionServer {
             ));
         }
         validate_native_session(Some(&native_session))?;
+        let mut scan = LazyProcessScan::default();
+        if hook_peer.is_some() {
+            // A wrapper can keep the same foreground group across agent launches. Reconcile
+            // the replacement before recording its hook, while keeping the previous process
+            // identity available for the comparison.
+            pane.agent.detected_at = None;
+            self.sync_pane_runtime_inner(owner, pane_id, generation, true, &mut scan);
+        }
+        let agents = self.settings.agents.clone();
+        let pane = self
+            .pane_mut(owner, pane_id)
+            .expect("the pane is still present");
         // Only the agent the pane runs can name its conversation: the reference becomes an
         // argument to that agent's resume command.
         if pane.agent.identity.as_deref() != Some(agent) {
@@ -1770,12 +1784,20 @@ impl SessionServer {
                 format!("pane {pane_id} is not running `{agent}`"),
             ));
         }
+        if let Some(peer) = hook_peer
+            && !hook_belongs_to_agent(pane, peer, &agents, scan.get())
+        {
+            return Err((
+                "not-permitted",
+                "the startup hook does not belong to this pane's foreground agent".into(),
+            ));
+        }
         let before = super::resurrect::resume_target(pane);
         pane.agent.retained_resume = Some(RetainedResume {
             agent: agent.to_string(),
             session: native_session,
             reported_at: crate::runtime_metrics::unix_time_millis(),
-            reported: false,
+            reported: hook_peer.is_some(),
         });
         if super::resurrect::resume_target(pane) != before {
             self.mark_dirty();
@@ -3934,6 +3956,45 @@ fn agent_process_replaced(
         (_, 0) => false,
         (pid, _) => !set.contains(pid, previous.started),
     }
+}
+
+/// A hook belongs to the detected process only if its authenticated caller comes from that
+/// process and another agent has not started in between or launched it.
+fn hook_belongs_to_agent(
+    pane: &ServerPane,
+    pid: u32,
+    agents: &AgentCatalog,
+    scan: &ProcessScan,
+) -> bool {
+    let Some(agent) = pane.agent.process.as_ref().filter(|agent| !agent.stand_in) else {
+        return false;
+    };
+    let Some(root_pid) = pane.pty.as_ref().and_then(|pty| pty.pid()) else {
+        return false;
+    };
+    let mut matched = false;
+    let mut instances = 0;
+    let mut child: Option<ForegroundProcess> = None;
+    for process in scan.ancestors(pid) {
+        let anchor = process.pid == agent.pid;
+        if anchor {
+            matched = agent
+                .started
+                .is_none_or(|start| process.started == Some(start));
+        }
+        let launcher = child.as_ref().is_some_and(|child| {
+            crate::agent_detection::launches_hook_agent(agents, &process, child)
+        });
+        if !launcher && (anchor || crate::agent_detection::is_hook_agent_process(agents, &process))
+        {
+            instances += 1;
+        }
+        if process.pid == root_pid {
+            return matched && instances == 1;
+        }
+        child = Some(process);
+    }
+    false
 }
 
 fn agent_detection_set(

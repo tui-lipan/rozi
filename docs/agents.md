@@ -630,6 +630,11 @@ This report claims nothing: screen detection keeps reading the pane, so it takes
 [extension process](writing-extensions.md#what-a-placed-process-may-do) may send it for any pane it
 can reach.
 
+Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. For
+embedded Codex clients, restore then reopens the thread with `--no-daemon`. Startup reports
+come from the pane's foreground agent. A nested agent's startup hook cannot change the
+conversation that restores in that pane.
+
 Inside a rozi pane without `--session`, an omitted `--target` means the calling pane
 (`ROZI_PANE`), also in a remote pane and in a session with no window attached. With `--session`,
 always pass `--target`, because an inherited pane number may belong to a different session. Reports
@@ -719,8 +724,9 @@ running. Install it from the **Discover** tab of **Extensions…**, or with
 A pane whose client has only one thread gets that thread's row while it is on screen, which is
 also how rozi resumes it when it [restores the session](sessions.md#reopen-an-agent-conversation).
 The extension covers Linux and macOS panes, local and remote, whose Codex client uses the
-background server, which is Codex's default. A client started with `codex --no-daemon` keeps its
-threads to itself, so its pane lists no rows and restoring it starts Codex afresh.
+background server, which is Codex's default. A client with an embedded server, such as one started
+with `codex --no-daemon`, can report its thread for restore through a
+[SessionStart hook](../integrations/README.md#report-a-conversation-at-startup).
 
 Add the thread ID to the pane title once so the extension can tell threads with the same name
 apart: in Codex, run `/title`, select `thread-id`, and save. Without it, `rozi agents read` and

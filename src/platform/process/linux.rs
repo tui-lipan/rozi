@@ -5,7 +5,10 @@
 //! leader. `foreground_job` additionally scans `/proc/*/stat` for group members so wrapped agents
 //! and package runners can be identified from bounded argument and environment reads.
 
+use std::ffi::OsStr;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use tui_lipan::TerminalPty;
@@ -111,13 +114,7 @@ impl ProcessInspector for LinuxProcessInspector {
 
     fn foreground_launch(&self, pty: &TerminalPty) -> Option<ForegroundLaunch> {
         let pgid = pty.foreground_process_group_id()?;
-        // `/proc/<pid>/exe` resolves to the real file even when the process was started through a
-        // name that no longer reaches it (an alias, a relative path, a deleted-and-replaced
-        // build artifact), which is exactly the case this exists for. A replaced binary reads
-        // back as `<path> (deleted)`; that is not a runnable path, so drop it.
-        let executable = std::fs::read_link(format!("/proc/{pgid}/exe"))
-            .ok()
-            .filter(|path| path.is_absolute());
+        let executable = process_executable(pgid.try_into().ok()?);
         let argv = read_nul_records(&format!("/proc/{pgid}/cmdline"));
         (executable.is_some() || !argv.is_empty()).then_some(ForegroundLaunch { executable, argv })
     }
@@ -139,6 +136,28 @@ impl ProcessInspector for LinuxProcessInspector {
             &scan.entries,
         )
     }
+}
+
+fn process_executable(pid: u32) -> Option<PathBuf> {
+    let link = format!("/proc/{pid}/exe");
+    let path = std::fs::read_link(&link)
+        .ok()
+        .filter(|path| path.is_absolute())?;
+    let Some(original) = path.as_os_str().as_bytes().strip_suffix(b" (deleted)") else {
+        return Some(path);
+    };
+    // Keep an actual executable name ending in " (deleted)". A kernel suffix names a
+    // different inode or a missing file.
+    if std::fs::metadata(&path)
+        .ok()
+        .zip(std::fs::metadata(&link).ok())
+        .is_some_and(|(named, running)| {
+            named.dev() == running.dev() && named.ino() == running.ino()
+        })
+    {
+        return Some(path);
+    }
+    Some(PathBuf::from(OsStr::from_bytes(original)))
 }
 
 /// One process from the shared table walk: enough to decide group membership without the
@@ -210,28 +229,39 @@ fn foreground_job_for_group(
 fn process_group_member(process_group_id: u32, pid: u32) -> Option<ForegroundProcess> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (group, name) = parse_process_stat(&stat)?;
-    (group == process_group_id).then(|| ForegroundProcess {
+    (group == process_group_id).then(|| process_details(pid, name, &stat))
+}
+
+fn process_details(pid: u32, name: String, stat: &str) -> ForegroundProcess {
+    ForegroundProcess {
         pid,
-        started: parse_start_time(&stat),
+        started: parse_start_time(stat),
         name,
-        executable: std::fs::read_link(format!("/proc/{pid}/exe"))
-            .ok()
-            .map(|path| path.to_string_lossy().into_owned()),
+        executable: process_executable(pid).map(|path| path.to_string_lossy().into_owned()),
         argv: read_nul_records(&format!("/proc/{pid}/cmdline")),
         agent_hint: read_agent_hint(&format!("/proc/{pid}/environ")),
-    })
+    }
+}
+
+pub(super) fn process_with_parent(pid: u32) -> Option<(u32, ForegroundProcess)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, name) = parse_process_stat(&stat)?;
+    Some((parent_from_stat(&stat)?, process_details(pid, name, &stat)))
+}
+
+fn parent_from_stat(stat: &str) -> Option<u32> {
+    stat.get(stat.rfind(')')? + 2..)?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
 }
 
 pub(super) fn identity(pid: u32) -> Option<super::ProcessIdentity> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let close = stat.rfind(')')?;
     let name = stat.get(stat.find('(')? + 1..close)?.to_string();
-    let parent = stat
-        .get(close + 2..)?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
+    let parent = parent_from_stat(&stat)?;
     let argv0 = read_nul_records(&format!("/proc/{pid}/cmdline"))
         .into_iter()
         .next();
@@ -343,6 +373,36 @@ fn read_agent_hint(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn replaced_executable_keeps_its_original_name() {
+        let dir = crate::test_support::socket_safe_temp_dir()
+            .join(format!("rozi-executable-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let executable = dir.join("sh (deleted)");
+        std::fs::copy("/bin/sh", &executable).unwrap();
+        let mut child = Command::new(&executable)
+            .arg0("sh")
+            .args(["-c", "printf .; read -r line"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+        let before = process_executable(child.id());
+        std::fs::remove_file(&executable).unwrap();
+        std::fs::copy("/bin/sh", &executable).unwrap();
+        let after = process_executable(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_file(&executable).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+
+        assert_eq!(before.as_deref(), Some(executable.as_path()));
+        assert_eq!(after.as_deref(), Some(executable.as_path()));
+    }
 
     #[test]
     fn reports_cwd_and_foreground_program_for_a_live_child() {

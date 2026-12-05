@@ -728,7 +728,7 @@ impl SessionServer {
             });
         }
         let mut broadcasts = Vec::new();
-        let response = self.run_session_control(request, &mut broadcasts);
+        let response = self.run_session_control(client_id, request, &mut broadcasts);
         let mut messages = vec![(Target::Sender, reply.message(response))];
         messages.extend(broadcasts);
         messages
@@ -761,6 +761,7 @@ impl SessionServer {
 
     fn run_session_control(
         &mut self,
+        client_id: ClientId,
         request: ControlRequest,
         broadcasts: &mut Vec<(Target, ServerMessage)>,
     ) -> ControlResponse {
@@ -1037,7 +1038,8 @@ impl SessionServer {
                 target,
                 agent,
                 native_session,
-            } => self.session_agent_session(target, &agent, native_session),
+                from_hook,
+            } => self.session_agent_session(client_id, target, &agent, native_session, from_hook),
             ControlCommand::AgentRelease {
                 target,
                 integration,
@@ -2200,10 +2202,26 @@ impl SessionServer {
 
     fn session_agent_session(
         &mut self,
+        client_id: ClientId,
         target: Option<PaneId>,
         agent: &str,
         native_session: String,
+        from_hook: bool,
     ) -> ControlResponse {
+        let hook_peer = if from_hook {
+            let Some(pid) = self
+                .client(client_id)
+                .and_then(|client| client.stream.peer_pid())
+            else {
+                return ControlResponse::error_with(
+                    ControlErrorCode::Unsupported,
+                    "a startup hook must connect directly to its local session",
+                );
+            };
+            Some(pid)
+        } else {
+            None
+        };
         let id = match self.session_target_pane(target) {
             Ok(id) => id,
             Err(response) => return response,
@@ -2214,7 +2232,7 @@ impl SessionServer {
                 format!("pane {id} not found"),
             );
         };
-        match self.apply_agent_session(None, id, generation, agent, native_session) {
+        match self.apply_agent_session(None, id, generation, agent, native_session, hook_peer) {
             Ok(()) => ControlResponse::empty(),
             Err((code, message)) => {
                 ControlResponse::error_with(runtime::integration_error_code(code), message)

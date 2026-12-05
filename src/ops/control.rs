@@ -563,7 +563,15 @@ pub(crate) fn handle_control_request(
             target,
             agent,
             native_session,
+            from_hook,
         } => {
+            if from_hook {
+                let _ = envelope.reply.send(ControlResponse::error_with(
+                    ControlErrorCode::Unsupported,
+                    "use rozi --here agents report --from-hook to reach the pane's session directly",
+                ));
+                return Update::none();
+            }
             return report_agent_session(
                 ctx,
                 target.or(envelope.request.source_pane),

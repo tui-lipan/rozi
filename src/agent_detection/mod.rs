@@ -302,6 +302,8 @@ pub(crate) fn process_is_agent(
     process::identify_process(catalog, process).is_some_and(|(definition, _)| definition.id() == id)
 }
 
+pub(crate) use process::{is_hook_agent_process, launches_hook_agent};
+
 /// Whether `process`, the agent `definition` names, was launched with a prompt to work on.
 ///
 /// The agent's own arguments follow the first argv element that names it, which skips a runtime

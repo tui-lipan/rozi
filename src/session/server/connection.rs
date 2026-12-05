@@ -826,6 +826,7 @@ impl SessionServer {
                         generation,
                         &agent,
                         native_session,
+                        None,
                     ) {
                         Ok(()) => control::ControlResponse::empty(),
                         Err((code, message)) => control::ControlResponse::error_with(

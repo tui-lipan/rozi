@@ -74,7 +74,7 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "Report integration state",
             ),
             row(
-                "report --agent <ID> --native-session <ID>",
+                "report --agent <ID> --native-session <ID> [--from-hook]",
                 "Name the agent's conversation, for restore",
             ),
             row(
@@ -281,6 +281,7 @@ fn parse_report(
     let mut state = None;
     let mut reason = None;
     let mut native_session = None;
+    let mut from_hook = false;
     let mut unless_quiet = None;
     let mut ended = false;
     let mut response = None;
@@ -334,6 +335,7 @@ fn parse_report(
                         .ok_or_else(|| "--reason requires text".to_string())?,
                 );
             }
+            "--from-hook" => from_hook = true,
             "--native-session" => {
                 native_session = Some(super::require_value(
                     &mut iter,
@@ -370,6 +372,7 @@ fn parse_report(
             ControlCommand::AgentSession {
                 target,
                 agent,
+                from_hook,
                 native_session: native_session.ok_or_else(|| {
                     "agents report requires --state or --native-session".to_string()
                 })?,
@@ -377,6 +380,9 @@ fn parse_report(
             None,
         ));
     };
+    if from_hook {
+        return Err("--from-hook applies to a report without --state".into());
+    }
     Ok((
         ControlCommand::AgentReport {
             response,
@@ -1171,7 +1177,7 @@ mod tests {
         // Without a state, a report only names the conversation, and claims nothing.
         assert!(matches!(
             report("report --agent antigravity --native-session c-1"),
-            Ok(ControlCommand::AgentSession { agent, native_session, target: None })
+            Ok(ControlCommand::AgentSession { agent, native_session, target: None, from_hook: false })
                 if agent == "antigravity" && native_session == "c-1"
         ));
         assert_eq!(

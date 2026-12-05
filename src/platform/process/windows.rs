@@ -54,6 +54,13 @@ pub struct ProcessSnapshot {
 }
 
 impl ProcessSnapshot {
+    pub(super) fn process_with_parent(&self, pid: u32) -> Option<(u32, ForegroundProcess)> {
+        let entry = self.table.entry(pid)?;
+        let process = observe(entry);
+        process.started?;
+        Some((entry.parent_pid, process))
+    }
+
     /// One ToolHelp pass recording each process's PID, parent PID and executable name. No process
     /// is opened here; an unavailable snapshot is an empty table.
     pub fn capture() -> Self {

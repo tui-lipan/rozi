@@ -82,6 +82,8 @@ pub enum Capability {
     AgentAskNow,
     /// The server can deliver an agent message without waiting for a reply.
     AgentAskNoReply,
+    /// A conversation-only report can identify itself as coming from the agent's hook.
+    AgentHookSessionReports,
     /// The server takes [`super::ClientMessage::ReportAgentSession`] and the `agent-session`
     /// control command: a pane's conversation reported without claiming its state.
     AgentSessionReports,
@@ -96,11 +98,12 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 21] = [
+    pub const ALL: [Capability; 22] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
         Capability::AgentConversations,
+        Capability::AgentHookSessionReports,
         Capability::AgentReplyLater,
         Capability::AgentRequestUpdates,
         Capability::AgentRequests,
@@ -140,6 +143,7 @@ impl Capability {
             Capability::SpawnAgentResume => "spawn-agent-resume",
             Capability::AgentAskNow => "agent-ask-now",
             Capability::AgentAskNoReply => "agent-ask-no-reply",
+            Capability::AgentHookSessionReports => "agent-hook-session-reports",
             Capability::AgentSessionReports => "agent-session-reports",
             Capability::SendMouse => "send-mouse",
             Capability::GitDiff => "git-diff",
@@ -168,6 +172,7 @@ impl Capability {
             | Self::AgentSessionReports
             | Self::SendMouse => "0.1.2",
             Self::GitDiff | Self::SplitDirection => "0.2.2",
+            Self::AgentHookSessionReports => "0.3.0",
         }
     }
 

@@ -143,6 +143,37 @@ impl ProcessScan {
             snapshot: windows::ProcessSnapshot::capture(),
         }
     }
+
+    /// Walk from a caller toward its ancestors. Stop if a recorded parent PID now names a
+    /// process that started after its child.
+    pub fn ancestors(&self, mut pid: u32) -> impl Iterator<Item = ForegroundProcess> + '_ {
+        let mut child_started = None;
+        std::iter::from_fn(move || {
+            let (parent, process) = self.process_with_parent(pid)?;
+            if matches!((process.started, child_started), (Some(parent), Some(child)) if parent > child)
+            {
+                return None;
+            }
+            child_started = process.started;
+            pid = parent;
+            Some(process)
+        })
+        .take(64)
+    }
+
+    fn process_with_parent(&self, pid: u32) -> Option<(u32, ForegroundProcess)> {
+        #[cfg(target_os = "linux")]
+        return linux::process_with_parent(pid);
+        #[cfg(target_os = "macos")]
+        return macos::process_with_parent(pid);
+        #[cfg(windows)]
+        return self.snapshot.process_with_parent(pid);
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        {
+            let _ = pid;
+            None
+        }
+    }
 }
 
 /// What identifies one process when walking up the process tree.

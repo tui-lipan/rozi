@@ -69,6 +69,10 @@ impl ProcessTable {
         &self.entries
     }
 
+    pub fn entry(&self, pid: u32) -> Option<&TableEntry> {
+        self.by_pid.get(&pid).map(|&index| &self.entries[index])
+    }
+
     /// The entries outside `excluded` that `accept` takes, or `None` when there are more than
     /// `cap` of them. Only names are looked at, so nothing is opened to find out. Anything chosen
     /// from part of them could pass over the one that matters, so too many is no answer at all.

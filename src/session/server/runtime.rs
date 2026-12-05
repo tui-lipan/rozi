@@ -3962,7 +3962,7 @@ fn agent_process_replaced(
 /// process and another agent has not started in between or launched it.
 fn hook_belongs_to_agent(
     pane: &ServerPane,
-    mut pid: u32,
+    pid: u32,
     agents: &AgentCatalog,
     scan: &ProcessScan,
 ) -> bool {
@@ -3973,31 +3973,26 @@ fn hook_belongs_to_agent(
         return false;
     };
     let mut matched = false;
-    let mut child_started = None;
-    for _ in 0..64 {
-        let Some((parent, process)) = scan.process_with_parent(pid) else {
-            return false;
-        };
-        if matches!((process.started, child_started), (Some(parent), Some(child)) if parent > child)
-        {
-            return false;
-        }
-        if pid == agent.pid {
-            if agent
+    let mut instances = 0;
+    let mut child: Option<ForegroundProcess> = None;
+    for process in scan.ancestors(pid) {
+        let anchor = process.pid == agent.pid;
+        if anchor {
+            matched = agent
                 .started
-                .is_some_and(|start| process.started != Some(start))
-            {
-                return false;
-            }
-            matched = true;
-        } else if crate::agent_detection::is_hook_agent_process(agents, &process) {
-            return false;
+                .is_none_or(|start| process.started == Some(start));
         }
-        if pid == root_pid {
-            return matched;
+        let launcher = child.as_ref().is_some_and(|child| {
+            crate::agent_detection::launches_hook_agent(agents, &process, child)
+        });
+        if !launcher && (anchor || crate::agent_detection::is_hook_agent_process(agents, &process))
+        {
+            instances += 1;
         }
-        child_started = process.started;
-        pid = parent;
+        if process.pid == root_pid {
+            return matched && instances == 1;
+        }
+        child = Some(process);
     }
     false
 }

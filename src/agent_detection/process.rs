@@ -164,6 +164,37 @@ pub(crate) fn is_hook_agent_process(catalog: &AgentCatalog, process: &Foreground
         })
 }
 
+/// Codex's npm entry point can wait for the native binary it starts. On Windows a command shim
+/// can wait for Node in turn. Both direct launch edges belong to the same agent instance.
+pub(crate) fn launches_hook_agent(
+    catalog: &AgentCatalog,
+    launcher: &ForegroundProcess,
+    child: &ForegroundProcess,
+) -> bool {
+    if is_codex_npm_entrypoint(catalog, launcher) {
+        let native_image = child.executable.as_deref().unwrap_or(&child.name);
+        return catalog
+            .by_name(native_image)
+            .is_some_and(|agent| agent.id() == "codex");
+    }
+    let launcher_image = launcher.executable.as_deref().unwrap_or(&launcher.name);
+    WRAPPING_SHELLS.contains(&normalized_name(launcher_image).as_str())
+        && is_codex_npm_entrypoint(catalog, child)
+        && identify_process(catalog, launcher)
+            .is_some_and(|(agent, wrapped)| wrapped && agent.id() == "codex")
+}
+
+fn is_codex_npm_entrypoint(catalog: &AgentCatalog, process: &ForegroundProcess) -> bool {
+    let image = process.executable.as_deref().unwrap_or(&process.name);
+    matches!(normalized_name(image).as_str(), "node" | "nodejs")
+        && process.argv.get(1).is_some_and(|entrypoint| {
+            normalized_name(entrypoint) == "codex"
+                && catalog
+                    .by_path(entrypoint)
+                    .is_some_and(|agent| agent.id() == "codex")
+        })
+}
+
 /// Runtimes and launchers whose operands [`identify_wrapped`] reads for the program they run.
 const WRAPPING_RUNTIMES: &[&str] = &[
     "node", "nodejs", "bun", "deno", "python", "python3", "ruby", "env", "npm", "npx", "pnpm",

@@ -3574,6 +3574,82 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn an_npm_codex_launchers_native_child_can_report_its_startup_hook() {
+        use crate::config::RestoreMode::Auto;
+        use tui_lipan::TerminalPtyConfig;
+
+        let temp = tempfile::tempdir().unwrap();
+        let node = temp.path().join("node");
+        let codex = temp.path().join("codex");
+        let entrypoint = temp.path().join("@openai/codex/bin/codex.js");
+        fs::copy("/bin/sh", &node).unwrap();
+        fs::copy("/bin/sh", &codex).unwrap();
+        fs::create_dir_all(entrypoint.parent().unwrap()).unwrap();
+        // Model the launcher subprocess without a dependency on a particular Node version.
+        fs::write(
+            &entrypoint,
+            r#"printf "%s\n" "$$"; "$ROZI_TEST_AGENT" -c "$ROZI_TEST_COMMAND"; :"#,
+        )
+        .unwrap();
+        for expected in ["launcher", "native", "shim"] {
+            let node = node.to_str().unwrap();
+            let entrypoint = entrypoint.to_str().unwrap();
+            let config = match expected {
+                "launcher" => TerminalPtyConfig::new(node).arg(entrypoint),
+                "native" => TerminalPtyConfig::new("/bin/sh")
+                    .arg("-c")
+                    .arg(r#""$ROZI_TEST_NODE" "$ROZI_TEST_ENTRYPOINT"; :"#)
+                    .env("ROZI_TEST_ENTRYPOINT", entrypoint),
+                "shim" => TerminalPtyConfig::new("/bin/sh")
+                    .arg("-c")
+                    .arg(r#""$ROZI_TEST_NODE" "$1"; :"#)
+                    .arg("shim")
+                    .arg(entrypoint),
+                _ => unreachable!(),
+            }
+            .env("ROZI_TEST_NODE", node)
+            .env("ROZI_TEST_AGENT", codex.to_str().unwrap())
+            .env(
+                "ROZI_TEST_COMMAND",
+                r#"printf "%s\n" "$$"; /bin/sh -c 'printf "%s\n" "$$"; read -r line'; :"#,
+            );
+            let (pane, ready) = hook_test_pane(config);
+            let generation = pane.generation;
+            let root = pane.pty.as_ref().unwrap().pid().unwrap();
+            let launcher = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let native = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let peer = ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut server = restore_server(Auto, Auto);
+            server.panes.insert(1, pane);
+            server
+                .apply_agent_session(
+                    None,
+                    1,
+                    generation,
+                    "codex",
+                    "npm-thread".into(),
+                    Some(peer),
+                )
+                .unwrap();
+            let expected_anchor = match expected {
+                "launcher" => launcher,
+                "native" => native,
+                "shim" => root,
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                server.panes[&1].agent.process.as_ref().unwrap().pid,
+                expected_anchor
+            );
+            assert_eq!(
+                resume_target(&server.panes[&1]),
+                Some(("codex".into(), "npm-thread".into(), true))
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_nested_startup_hook_cannot_replace_the_foreground_conversation() {
         use crate::config::RestoreMode::Auto;
         use tui_lipan::TerminalPtyConfig;

@@ -11,7 +11,9 @@ $older = Join-Path $scratch 'older.msi'
 $installDir = Join-Path $env:LOCALAPPDATA 'rozi-desktop'
 $startMenu = [Environment]::GetFolderPath('Programs')
 $shortcut = Join-Path $startMenu 'rozi.lnk'
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+$upgradeCode = '{2DE915F9-CFF8-4F60-BCC9-DA3689AF35C7}'
+$perUserUnmanaged = 2
 
 function Invoke-Msi($Action, $Path, $LogName, $AllowedCodes = @(0)) {
     $log = Join-Path $scratch "$LogName.log"
@@ -23,11 +25,17 @@ function Invoke-Msi($Action, $Path, $LogName, $AllowedCodes = @(0)) {
 }
 
 function Get-InstalledRozi {
-    @(Get-ItemProperty "$uninstallKey\*" -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -ceq 'rozi' })
+    foreach ($productCode in $windowsInstaller.RelatedProducts($upgradeCode)) {
+        foreach ($product in $windowsInstaller.ProductsEx($productCode, '', $perUserUnmanaged)) {
+            [pscustomobject]@{
+                Code = $productCode
+                Version = $product.InstallProperty('VersionString')
+            }
+        }
+    }
 }
 
-if ((Test-Path $installDir) -or (Test-Path $shortcut) -or (Get-InstalledRozi).Count) {
+if ((Test-Path $installDir) -or (Test-Path $shortcut) -or @(Get-InstalledRozi).Count) {
     throw 'The installer smoke test needs a fresh Windows user account'
 }
 
@@ -48,14 +56,14 @@ try {
             throw "The older MSI payload is not distinguishable for $name"
         }
     }
-    $installed = Get-InstalledRozi
-    if ($installed.Count -ne 1 -or $installed[0].DisplayVersion -cne '0.0.0') {
+    $installed = @(Get-InstalledRozi)
+    if ($installed.Count -ne 1 -or $installed[0].Version -cne '0.0.0') {
         throw 'The older MSI did not register a per-user installation'
     }
 
     Invoke-Msi '/i' $installerPath 'upgrade'
-    $installed = Get-InstalledRozi
-    if ($installed.Count -ne 1 -or $installed[0].DisplayVersion -cne $Version) {
+    $installed = @(Get-InstalledRozi)
+    if ($installed.Count -ne 1 -or $installed[0].Version -cne $Version) {
         throw 'The upgrade did not replace the per-user installation'
     }
     foreach ($name in 'rozi.exe', 'rozi-desktop.exe', 'conpty.dll', 'OpenConsole.exe') {
@@ -75,12 +83,12 @@ try {
     }
 
     Invoke-Msi '/x' $installerPath 'uninstall'
-    if ((Test-Path $installDir) -or (Test-Path $shortcut) -or (Get-InstalledRozi).Count) {
+    if ((Test-Path $installDir) -or (Test-Path $shortcut) -or @(Get-InstalledRozi).Count) {
         throw 'Uninstall left files, a shortcut, or a registered product'
     }
 } finally {
     foreach ($installed in (Get-InstalledRozi)) {
-        Invoke-Msi '/x' $installed.PSChildName 'cleanup' @(0, 1605)
+        Invoke-Msi '/x' $installed.Code 'cleanup' @(0, 1605)
     }
     Remove-Item $scratch -Recurse -Force
 }

@@ -21,12 +21,19 @@ const LAUNCHER_TEMPLATE: &str =
 const ICON_BYTES: &[u8] = include_bytes!("../../../docs/public/logo.svg");
 
 pub(crate) fn install() -> Result<(), String> {
+    let env = paths::PlatformEnv::from_process();
+    if env.rozi_runtime_dir.is_some() {
+        return Err(
+            "desktop installation requires the regular user data directory. Rerun without --runtime-dir or ROZI_RUNTIME_DIR"
+                .into(),
+        );
+    }
     let target = match std::env::consts::ARCH {
         "x86_64" => Target::X86_64_UNKNOWN_LINUX_GNU,
         "aarch64" => Target::AARCH64_UNKNOWN_LINUX_GNU,
         arch => return Err(format!("no desktop release for Linux {arch}")),
     };
-    let data_dir = paths::data_dir(&paths::PlatformEnv::from_process());
+    let data_dir = paths::data_dir(&env);
     let data_home = data_dir
         .parent()
         .filter(|path| path.is_absolute())
@@ -90,9 +97,8 @@ fn install_release(
         )
         .into());
     }
+    write_atomic(directory, ICON, ICON_BYTES)?;
     if let Some(stage) = stage {
-        fs_security::write_private_file(&stage.path().join(ICON), ICON_BYTES)?;
-        sync_dir(stage.path())?;
         fs::rename(stage.path(), &destination)?;
     }
     sync_dir(&root)?;
@@ -102,11 +108,19 @@ fn install_release(
     let applications = data_home.join("applications");
     fs::create_dir_all(&applications)?;
     sync_dir(data_home)?;
-    let mut launcher = tempfile::NamedTempFile::new_in(&applications)?;
-    launcher.write_all(entry.as_bytes())?;
-    launcher.as_file().sync_all()?;
-    launcher.persist(applications.join(LAUNCHER))?;
-    sync_dir(&applications)?;
+    write_atomic(&applications, LAUNCHER, entry.as_bytes())
+}
+
+fn write_atomic(
+    directory: &Path,
+    filename: &str,
+    contents: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    temporary.write_all(contents)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(directory.join(filename))?;
+    sync_dir(directory)?;
     Ok(())
 }
 

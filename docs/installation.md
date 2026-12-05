@@ -159,6 +159,7 @@ curl -fsSL https://rozi.tui-lipan.dev/install | bash -s -- --desktop
 Open **Rozi** from your application launcher. The installer verifies and installs the native window
 and its matching CLI together for your user account. The Linux desktop builds require x86-64 or
 ARM64 and glibc 2.39 or later. Run the same command to update, then close and reopen the window.
+Run the installer outside an isolated rozi runtime.
 
 To install from an archive, extract the `rozi-desktop` build and put the matching `rozi` CLI
 beside it or on `PATH`. To remove the script installation, close its windows, stop its sessions,

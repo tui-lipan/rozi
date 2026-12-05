@@ -435,6 +435,30 @@ mod unix {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_install_refuses_an_isolated_runtime() {
+        let root = isolated_home("desktop-install");
+        let runtime = root.join("isolated");
+        let output = command(&root)
+            .arg("--runtime-dir")
+            .arg(&runtime)
+            .args(["install", "--desktop"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("Rerun without --runtime-dir or ROZI_RUNTIME_DIR"),
+            "{stderr}"
+        );
+        for data_home in [runtime, root.join("data")] {
+            assert!(!data_home.join("applications").exists());
+            assert!(!data_home.join("rozi-desktop").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn unmanaged_update_refuses_before_runtime_or_session_startup() {
         let root = isolated_home("unmanaged-update");

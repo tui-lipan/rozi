@@ -719,8 +719,9 @@ running. Install it from the **Discover** tab of **Extensions…**, or with
 A pane whose client has only one thread gets that thread's row while it is on screen, which is
 also how rozi resumes it when it [restores the session](sessions.md#reopen-an-agent-conversation).
 The extension covers Linux and macOS panes, local and remote, whose Codex client uses the
-background server, which is Codex's default. A client started with `codex --no-daemon` keeps its
-threads to itself, so its pane lists no rows and restoring it starts Codex afresh.
+background server, which is Codex's default. A client with an embedded server, such as one started
+with `codex --no-daemon`, can report its thread for restore through a
+[SessionStart hook](../integrations/README.md#report-a-conversation-at-startup).
 
 Add the thread ID to the pane title once so the extension can tell threads with the same name
 apart: in Codex, run `/title`, select `thread-id`, and save. Without it, `rozi agents read` and

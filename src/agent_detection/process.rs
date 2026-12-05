@@ -202,7 +202,16 @@ const WRAPPING_RUNTIMES: &[&str] = &[
 ];
 
 /// Shells whose command operands [`identify_wrapped`] splits into words for the program they run.
-const WRAPPING_SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh"];
+const WRAPPING_SHELLS: &[&str] = &[
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "cmd",
+    "powershell",
+    "pwsh",
+];
 
 /// Whether a process with this executable name could be recognized as an agent once its arguments
 /// are read: an agent's own name, or a runtime or shell an agent is commonly started through.

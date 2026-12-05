@@ -102,8 +102,8 @@ cargo install rozi --locked
 Building from source requires Rust 1.96 or newer. See [Installation](docs/installation.md) for
 PATH setup, updates, rollback, and source builds.
 
-The [native window](docs/installation.md#install-the-native-window) has a macOS DMG and a Windows
-installer.
+The [native window](docs/installation.md#install-the-native-window) installs with `--desktop` on
+Linux, a DMG on macOS, or an MSI on Windows.
 
 There are also [nightly builds](docs/installation.md#nightly-builds): a disposable binary of the
 newest `master` commit that passed CI, for trying a fix before it is released. They are unsigned,

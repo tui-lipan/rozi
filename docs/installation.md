@@ -152,8 +152,19 @@ The macOS and Windows installers include the matching `rozi` command.
 
 ### Linux
 
-Install the matching `rozi` CLI version, then extract the `rozi-desktop` archive for x86-64 or
-ARM64. Run `rozi-desktop` with `rozi` on `PATH` or place both binaries in the same directory.
+```bash
+curl -fsSL https://rozi.tui-lipan.dev/install | bash -s -- --desktop
+```
+
+Open **Rozi** from your application launcher. The installer verifies and installs the native window
+and its matching CLI together for your user account. The Linux desktop builds require x86-64 or
+ARM64 and glibc 2.39 or later. Run the same command to update, then close and reopen the window.
+Run the installer outside an isolated rozi runtime.
+
+To install from an archive, extract the `rozi-desktop` build and put the matching `rozi` CLI
+beside it or on `PATH`. To remove the script installation, close its windows, stop its sessions,
+and remove `rozi-desktop/` and `applications/dev.tui_lipan.rozi.desktop` from your user data
+directory (`${XDG_DATA_HOME:-~/.local/share}`).
 
 ### macOS
 

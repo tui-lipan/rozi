@@ -194,9 +194,10 @@ usage_error() {
 usage() {
   cat <<EOF
 Usage:
-  install.sh [--version VERSION]
+  install.sh [--version VERSION] [--desktop]
 
 The default version is the current GitHub release. --version selects an exact release archive.
+On Linux, --desktop installs the native window and its matching CLI for your user account.
 ROZI_RELEASE_BASE_URL may point at an HTTPS release mirror, and ROZI_RELEASE_LATEST_URL
 selects an HTTPS /releases/latest redirect endpoint whose final URL must contain a v-prefixed tag.
 
@@ -459,13 +460,19 @@ validate_tar_members() {
 }
 
 managed_cli() {
-  local payload="$1" help output
+  local payload="$1" desktop="$2" help output
+  local -a install_args=(install)
   [[ -x "$payload" ]] || fail "archive payload is not executable: $payload"
   help="$("$payload" --help 2>&1)" ||
     fail "verified archive payload could not print --help: $payload"
   grep -Eq '(^|[[:space:]])install([[:space:]]|$)' <<<"$help" ||
     fail "verified archive payload has no 'install' command; no managed files were changed"
-  if ! output="$("$payload" install 2>&1)"; then
+  if [[ "$desktop" == true ]]; then
+    grep -Eq '(^|[[:space:]])install --desktop([[:space:]]|$)' <<<"$help" ||
+      fail 'this release predates the desktop bootstrap option. See https://rozi.tui-lipan.dev/installation#install-the-native-window'
+    install_args+=(--desktop)
+  fi
+  if ! output="$("$payload" "${install_args[@]}" 2>&1)"; then
     output="${output#rozi: installation failed: }"
     if [[ "$output" == *'release verification error'* || "$output" == *certificate* || "$output" == *signature* ]]; then
       status_failed 'Signature' 'verification failed'
@@ -477,8 +484,12 @@ managed_cli() {
     exit 1
   fi
   status_done 'Signature' 'Ed25519 verified'
-  status_active 'Install' 'activating command'
-  status_done 'Install' '~/.local/bin/rozi'
+  if [[ "$desktop" == true ]]; then
+    status_done 'Install' 'Rozi application launcher'
+  else
+    status_active 'Install' 'activating command'
+    status_done 'Install' '~/.local/bin/rozi'
+  fi
 }
 
 # `rozi` as a bare word only resolves if the managed directory is on PATH, and this script
@@ -503,7 +514,7 @@ command_hint() {
 }
 
 install_version() {
-  local version="$1" target="$2" base="$3"
+  local version="$1" target="$2" base="$3" desktop="$4"
   local archive_name stem archive checksum temp_extract payload payload_limit_kib
   archive_name="rozi-${version}-${target}.tar.gz"
   stem="${archive_name%.tar.gz}"
@@ -548,25 +559,32 @@ install_version() {
   version_line="${version_output%%$'\n'*}"
   [[ "$version_line" == "rozi $version" ]] ||
     fail "archive payload version line is not exactly: rozi $version"
-  managed_cli "$payload"
+  managed_cli "$payload" "$desktop"
 
   printf '\n'
   # The one line worth catching an eye on: the only green in the run, with the version painted
   # in the wordmark's own gradient so the result reads as the same object the banner announced.
   printf '%s%s%s %s\n' "$C_OK" '✓' "$C_RESET" "$(format_gradient "Installed $version")"
-  command_hint
+  if [[ "$desktop" == true ]]; then
+    printf '  Open Rozi from your application launcher.\n'
+  else
+    command_hint
+  fi
   trap - EXIT
   rm -rf "$temp_extract"
 }
 
 main() {
-  local version='' target base resolved_detail
+  local version='' target base resolved_detail desktop=false
   while (($#)); do
     case "$1" in
       --version)
         (($# >= 2)) || usage_error '--version requires a value'
         version="$2"
         shift
+        ;;
+      --desktop)
+        desktop=true
         ;;
       --help|-h)
         usage
@@ -579,6 +597,9 @@ main() {
   done
 
   target="$(target_triple)"
+  if [[ "$desktop" == true && "$target" != *-linux-gnu ]]; then
+    usage_error 'desktop installation through this script requires Linux. Download the DMG from https://github.com/tui-lipan/rozi/releases/latest'
+  fi
   require_command curl
   require_command tar
   require_command mktemp
@@ -602,7 +623,7 @@ main() {
   printf '%s  %s%s  %s%s%s\n\n' "$(format_gradient "rozi $version")" "$C_DIM" '·' "$C_VIOLET" "$target" "$C_RESET"
   status_done 'Resolve' "$resolved_detail"
   base="${ROZI_RELEASE_BASE_URL:-https://github.com/${RELEASE_REPO}/releases/download/v${version}}"
-  install_version "$version" "$target" "$base"
+  install_version "$version" "$target" "$base" "$desktop"
 }
 
 main "$@"

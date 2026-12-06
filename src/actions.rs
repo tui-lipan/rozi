@@ -413,7 +413,6 @@ pub(crate) fn admit_action(
             ctx.set_command_chord_reveal_delay(delay);
         }
         ctx.state.settings_number_editor = None;
-        ctx.state.desktop_setting_editor = None;
     }
     // Any action can flip a dynamic label (a toggle, layout cycling) or the `commands_active`
     // gate (mode/overlay changes). Marking dirty unconditionally here covers both the
@@ -652,7 +651,6 @@ fn dispatch_action(
         }
         Action::TogglePalette => {
             ctx.state.settings_number_editor = None;
-            ctx.state.desktop_setting_editor = None;
             ctx.state.show_palette = !ctx.state.show_palette;
             ctx.state.command_palette_sidebar_query = false;
             if ctx.state.show_palette {
@@ -663,7 +661,6 @@ fn dispatch_action(
         }
         Action::ToggleHelp => {
             ctx.state.settings_number_editor = None;
-            ctx.state.desktop_setting_editor = None;
             if ctx.state.keybindings.take().is_some() {
                 request_current_pane_focus(ctx);
             } else {
@@ -816,7 +813,6 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
         ctx.set_command_chord_reveal_delay(delay);
     }
     ctx.state.settings_number_editor = None;
-    ctx.state.desktop_setting_editor = None;
     ctx.state.search = None;
     ctx.state.rename = None;
     ctx.state.rename_session = None;

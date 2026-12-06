@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-rozi = { path = ".." }
+rozi = { path = "..", features = ["desktop-font-picker"] }
 tui-lipan-desktop = "0.2.0"
 
 [features]

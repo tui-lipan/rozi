@@ -267,10 +267,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::OpenReleaseNotesPage => crate::ops::release_notes::open_page(ctx),
         Msg::ReleaseNotesTab(index) => crate::ops::release_notes::select_tab(ctx, index),
         Msg::CloseSettingsNumberEditor => overlays::close_settings_number_editor(ctx),
-        Msg::DesktopSettingChanged(event) => overlays::desktop_setting_changed(ctx, event),
-        Msg::DesktopSettingSave => overlays::desktop_setting_save(ctx),
         Msg::DesktopSettingsSaved => crate::ops::config::reload_config_quiet(ctx),
-        Msg::DesktopSettingCancel => overlays::desktop_setting_cancel(ctx),
         Msg::SettingsNumberChanged(field, event) => {
             overlays::settings_number_changed(ctx, field, event)
         }

@@ -345,7 +345,6 @@ pub struct State {
     pub do_not_disturb: bool,
     pub(crate) sound_cues: HashMap<crate::platform::sound::Cue, std::time::Instant>,
     pub settings_number_editor: Option<SettingsNumberEditor>,
-    pub desktop_setting_editor: Option<DesktopSettingEditor>,
     pub show_theme_picker: bool,
     pub theme_picker_preview: Option<ThemePickerPreview>,
     /// The theme picker's highlighted row, index into `theme_choices()`. Drives the palette's
@@ -810,7 +809,6 @@ impl State {
             do_not_disturb: false,
             sound_cues: HashMap::new(),
             settings_number_editor: None,
-            desktop_setting_editor: None,
             show_theme_picker: false,
             theme_picker_preview: None,
             theme_picker_selected: None,

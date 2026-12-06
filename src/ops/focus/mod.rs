@@ -3259,7 +3259,10 @@ mod tests {
                     p2.x >= visible.x - 0.5 && p2.x + p2.w <= visible.x + visible.w + 0.5,
                     "precondition: pane 2 fully visible"
                 );
-                assert!(p1.x < visible.x - 0.5, "precondition: pane 1 left-clipped");
+                assert!(
+                    p1.x < visible.x - 0.5 && p1.x + p1.w > visible.x + 0.5,
+                    "precondition: pane 1 partly left-clipped ({p1:?} vs {visible:?})"
+                );
             }
 
             let before = placement_x(backend.state(), 4);
@@ -3301,6 +3304,7 @@ mod tests {
             );
             assert_eq!(backend.state().animation, GeometryAnimation::AxisChange);
             assert!((placement_x(backend.state(), 4) - before).abs() > 0.5);
+            assert_fully_in_visible(backend.state(), 1);
             assert_left_edge_aligned(backend.state(), 1);
         });
     }
@@ -3476,60 +3480,6 @@ mod tests {
             );
             assert_eq!(backend.state().animation, GeometryAnimation::None);
             assert!((placement_x(backend.state(), 1) - before).abs() < 1e-5);
-        });
-    }
-
-    #[test]
-    fn scrollable_focus_reveals_partly_left_clipped_local_pane() {
-        crate::test_support::on_large_stack(|| {
-            use crate::{AppRoot, Msg};
-            use tui_lipan::TestBackend;
-
-            let mut backend = TestBackend::new(AppRoot::default());
-            backend.set_viewport(Rect {
-                x: 0,
-                y: 0,
-                w: 100,
-                h: 30,
-            });
-            {
-                let state = backend.state_mut();
-                let rect = FloatRect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 80.0,
-                    h: 24.0,
-                };
-                state.current_mut().workspaces[0].layout_kind = LayoutKind::Scrollable;
-                state.current_mut().workspaces[0].panes.clear();
-                for id in [1, 2, 3, 4, 5] {
-                    let mut pane = Pane::new(id, 100, rect);
-                    pane.scrollable_width = 0.35;
-                    state.current_mut().workspaces[0].panes.push(pane);
-                    append_tiled_window(&mut state.current_mut().workspaces[0], id);
-                }
-                // Anchor near the right so pane 2 straddles the left visible edge.
-                focus_pane(state, 4);
-                state.animation = GeometryAnimation::None;
-            }
-            backend.render();
-            let visible = visible_tile(backend.state());
-            let pane2 = placement_of(backend.state(), 2);
-            assert!(
-                pane2.x < visible.x - 0.5 && pane2.x + pane2.w > visible.x + 0.5,
-                "precondition: pane 2 partly left-clipped ({pane2:?} vs {visible:?})"
-            );
-            let before = pane2.x;
-            backend.dispatch(Msg::FocusPane(2)).expect("focus partial");
-            assert_eq!(backend.state().current().focused_pane, Some(2));
-            assert_eq!(
-                backend.state().current().workspaces[0].scrollable_anchor,
-                Some(2)
-            );
-            assert_eq!(backend.state().animation, GeometryAnimation::AxisChange);
-            assert!((placement_of(backend.state(), 2).x - before).abs() > 0.5);
-            assert_fully_in_visible(backend.state(), 2);
-            assert_left_edge_aligned(backend.state(), 2);
         });
     }
 

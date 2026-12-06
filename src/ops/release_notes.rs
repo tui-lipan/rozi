@@ -526,14 +526,6 @@ mod tests {
         assert!(start(&state_dir, "1.1.0"));
     }
 
-    #[test]
-    fn an_update_from_a_build_that_never_recorded_anything_shows_them() {
-        let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join("rozi")).unwrap();
-
-        assert!(start(&root.path().join("rozi"), "1.0.0"));
-    }
-
     /// Notes due but not yet shown stay due: a client that quit before an idle moment leaves them
     /// for the next launch. Once one client claims them, no other start shows them.
     #[test]

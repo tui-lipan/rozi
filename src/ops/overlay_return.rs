@@ -302,12 +302,24 @@ mod tests {
                     .map(|rename| rename.input.text().to_string()),
                 Some("dev".to_string())
             );
+            // The prompt carries the host so the session is created there.
+            assert_eq!(
+                backend
+                    .state()
+                    .rename_session
+                    .as_ref()
+                    .unwrap()
+                    .host_target
+                    .as_ref(),
+                Some(&target)
+            );
 
             backend
                 .dispatch(Msg::CloseRenameSession)
                 .expect("close create prompt");
             assert!(backend.state().rename_session.is_none());
             assert!(backend.state().show_session_picker);
+            assert!(backend.state().remote_picker.is_none());
             assert_eq!(
                 backend
                     .state()
@@ -320,6 +332,9 @@ mod tests {
                 backend.state().session_picker.as_ref().unwrap().tab,
                 crate::state::SessionPickerTab::Host(Some(target))
             );
+            backend.dispatch(Msg::CloseSessionPicker).unwrap();
+            assert!(!backend.state().show_session_picker);
+            assert!(backend.state().remote_picker.is_none());
         });
     }
 
@@ -458,42 +473,6 @@ mod tests {
             let picker = backend.state().session_picker.as_ref().unwrap();
             assert_eq!(picker.entries[picker.selected].name, "alpha");
             assert!(picker.in_tab(&picker.entries[picker.selected]));
-        });
-    }
-
-    #[test]
-    fn remote_create_prompt_returns_to_the_shared_host_tab() {
-        with_backend(|backend| {
-            let target = crate::session::remote::RemoteTarget::Alias("workbox".into());
-            let mut sessions = SessionPickerState::new(Vec::new()).on_tab(Some(target.clone()));
-            sessions.input.set_text("new-name");
-            backend.state_mut().session_picker = Some(sessions);
-            backend.state_mut().show_session_picker = true;
-
-            backend
-                .dispatch(Msg::SessionPickerCreateFromQuery)
-                .expect("open remote create prompt");
-            assert_eq!(
-                backend
-                    .state()
-                    .rename_session
-                    .as_ref()
-                    .unwrap()
-                    .host_target
-                    .as_ref(),
-                Some(&target)
-            );
-            backend
-                .dispatch(Msg::CloseRenameSession)
-                .expect("return to the shared host tab");
-            let picker = backend.state().session_picker.as_ref().unwrap();
-            assert!(backend.state().show_session_picker);
-            assert!(backend.state().remote_picker.is_none());
-            assert_eq!(picker.tab.remote_target(), Some(&target));
-            assert_eq!(picker.input.text(), "new-name");
-            backend.dispatch(Msg::CloseSessionPicker).unwrap();
-            assert!(!backend.state().show_session_picker);
-            assert!(backend.state().remote_picker.is_none());
         });
     }
 

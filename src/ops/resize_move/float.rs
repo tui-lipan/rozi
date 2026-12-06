@@ -1209,6 +1209,17 @@ mod tests {
                 sibling_before.x,
                 sibling_after.x
             );
+
+            // Once the anchor change has played, further drag steps must not re-arm it.
+            backend.state_mut().animation = GeometryAnimation::None;
+            backend
+                .dispatch(Msg::ResizePane(4, ResizeCorner::LowerRight, 10, 10, 20, 10))
+                .expect("drag again");
+            assert_eq!(
+                backend.state().animation,
+                GeometryAnimation::None,
+                "drag must not re-arm once the Scrollable anchor is unchanged"
+            );
         });
     }
 
@@ -1533,26 +1544,6 @@ mod tests {
             assert!(
                 placement_of(backend.state(), 2).x > target.x,
                 "the dropped column lands right of its target, where it was dropped"
-            );
-        });
-    }
-
-    #[test]
-    fn scrollable_resize_drag_does_not_rearm_when_anchor_unchanged() {
-        in_test_stack(|| {
-            let mut backend = scrollable_backend(1);
-            backend
-                .dispatch(Msg::BeginResize(4, ResizeCorner::LowerRight, 10, 10, true))
-                .expect("begin on other pane");
-            assert_eq!(backend.state().animation, GeometryAnimation::AxisChange);
-            backend.state_mut().animation = GeometryAnimation::None;
-            backend
-                .dispatch(Msg::ResizePane(4, ResizeCorner::LowerRight, 10, 10, 20, 10))
-                .expect("drag");
-            assert_eq!(
-                backend.state().animation,
-                GeometryAnimation::None,
-                "drag must not re-arm once the Scrollable anchor is unchanged"
             );
         });
     }

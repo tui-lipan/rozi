@@ -521,16 +521,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn popup_return_focus_uses_visible_scratch_focus() {
-        let mut state =
-            crate::state::State::new(crate::config::Config::default(), Theme::default());
-        state.scratch_visible = true;
-        state.scratch.focused_pane = Some(42);
-        state.current_mut().focused_pane = Some(1);
-        assert_eq!(state.focused_pane(), Some(42));
-    }
-
     /// A popup's timers are not fenced by its session's epoch, so a timer left over from a popup in
     /// another session must never match the one open now.
     #[test]

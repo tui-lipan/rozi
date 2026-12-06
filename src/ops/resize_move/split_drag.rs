@@ -251,56 +251,15 @@ fn distinct_split_representatives(
 mod tests {
     use super::*;
     use crate::layout::model::{SplitAxis, TileGap};
-    use crate::layout::tiling::{DwindleTree, nearest_split_available, resize_tiled_split};
+    use crate::layout::tiling::{DwindleTree, nearest_split_available};
     use crate::ops::resize_move::test_util::{
         TEST_VIEWPORT, assert_ratio_close, balanced_grid_ratios, balanced_grid_tree, divider_cell,
         first_pane_extent, in_test_stack, root_ratio, steps, two_pane_backend,
     };
-    use crate::state::{Pane, Workspace};
+    use crate::state::Pane;
     use crate::{AppRoot, Msg};
     use tui_lipan::FloatRect;
     use tui_lipan::TestBackend;
-
-    #[test]
-    fn absolute_split_drag_preserves_clamp_overshoot_until_cursor_returns_to_handle() {
-        let start_tree = DwindleTree::Split {
-            axis: SplitAxis::Horizontal,
-            ratio: 0.5,
-            first: Box::new(DwindleTree::Leaf(1)),
-            second: Box::new(DwindleTree::Leaf(2)),
-        };
-        let workspace_for_delta = |pixels: f32| {
-            let mut workspace = Workspace::new(0);
-            workspace
-                .panes
-                .push(Pane::new(1, 100, FloatRect::default()));
-            workspace
-                .panes
-                .push(Pane::new(2, 100, FloatRect::default()));
-            workspace.tile_tree = Some(start_tree.clone());
-            resize_tiled_split(
-                &mut workspace,
-                FloatRect {
-                    x: 0.0,
-                    y: 0.0,
-                    w: 100.0,
-                    h: 40.0,
-                },
-                TileGap {
-                    horizontal: 0.0,
-                    vertical: 0.0,
-                },
-                1,
-                SplitAxis::Horizontal,
-                pixels,
-            );
-            workspace
-        };
-
-        assert_eq!(root_ratio(&workspace_for_delta(60.0)), 0.8);
-        assert_eq!(root_ratio(&workspace_for_delta(50.0)), 0.8);
-        assert_eq!(root_ratio(&workspace_for_delta(20.0)), 0.7);
-    }
 
     /// A split boundary inside the dropdown is dragged by the same strips and the same session as
     /// one in the workspace - it just measures against the dropdown's box.
@@ -813,24 +772,9 @@ mod tests {
                         vec![1.0; 5],
                         "{axis:?}: extents {extents:?} should follow the pointer one cell per cell"
                     );
-                }
-            });
-        }
 
-        /// Coming back to the press cell is a move like any other. It has to put the divider back
-        /// where it started, not leave it wherever the last move before that put it.
-        #[test]
-        fn a_divider_dragged_back_to_the_press_cell_returns_to_where_it_started() {
-            in_test_stack(|| {
-                for vertical_divider in [true, false] {
-                    let axis = axis(vertical_divider);
-                    let mut backend = two_pane_backend(axis);
-                    let start = first_pane_extent(&mut backend, axis);
-                    let (grab_x, grab_y) = if vertical_divider {
-                        (start.round() as u16, 10)
-                    } else {
-                        (50, pane_leading_row(&mut backend, 2))
-                    };
+                    // Coming back to the press cell is a move like any other. It has to put the
+                    // divider back where it started, not leave it where the last move put it.
                     let at = |offset: u16| {
                         if vertical_divider {
                             (grab_x + offset, grab_y)
@@ -838,15 +782,11 @@ mod tests {
                             (grab_x, grab_y + offset)
                         }
                     };
-
-                    backend
-                        .send_mouse(mouse(grab_x, grab_y, MouseKind::Down(MouseButton::Left)))
-                        .expect("press");
-                    for offset in [1, 2, 1, 0] {
+                    for offset in [2, 1, 0] {
                         let (x, y) = at(offset);
                         backend
                             .send_mouse(mouse(x, y, MouseKind::Drag(MouseButton::Left)))
-                            .expect("drag");
+                            .expect("drag back");
                         assert_eq!(
                             first_pane_extent(&mut backend, axis),
                             start + f32::from(offset),

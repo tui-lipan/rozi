@@ -267,10 +267,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::OpenReleaseNotesPage => crate::ops::release_notes::open_page(ctx),
         Msg::ReleaseNotesTab(index) => crate::ops::release_notes::select_tab(ctx, index),
         Msg::CloseSettingsNumberEditor => overlays::close_settings_number_editor(ctx),
-        Msg::DesktopSettingChanged(event) => overlays::desktop_setting_changed(ctx, event),
-        Msg::DesktopSettingSave => overlays::desktop_setting_save(ctx),
         Msg::DesktopSettingsSaved => crate::ops::config::reload_config_quiet(ctx),
-        Msg::DesktopSettingCancel => overlays::desktop_setting_cancel(ctx),
         Msg::SettingsNumberChanged(field, event) => {
             overlays::settings_number_changed(ctx, field, event)
         }
@@ -589,13 +586,13 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::BeginMove(id, rect, x, y, width, height, modified) => {
             panes::begin_move(ctx, id, rect, x, y, width, height, modified)
         }
-        Msg::MovePane(id, dx, dy, modified) => panes::move_pane(ctx, id, dx, dy, modified),
+        Msg::MovePane(id, dx, dy) => panes::move_pane(ctx, id, dx, dy),
         Msg::EndMove(id, x, y) => panes::end_move(ctx, id, x, y),
         Msg::BeginResize(id, corner, x, y, modified) => {
             panes::begin_resize(ctx, id, corner, x, y, modified)
         }
-        Msg::ResizePane(id, corner, from_x, from_y, x, y, modified) => {
-            panes::resize_pane(ctx, id, corner, from_x, from_y, x, y, modified)
+        Msg::ResizePane(id, corner, from_x, from_y, x, y) => {
+            panes::resize_pane(ctx, id, corner, from_x, from_y, x, y)
         }
         Msg::EndResize(id) => panes::end_resize(ctx, id),
         Msg::BeginResizeSplit(id, horizontal, x, y) => {

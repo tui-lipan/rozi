@@ -1684,55 +1684,50 @@ pub(crate) fn pane_element(
     } else {
         ctx.state.config.input.modifier.key_mods()
     };
-    let mut window_region = MouseRegion::new()
-        .disabled(pane.closing)
-        .capture_requires_mods(mouse_gesture_mods)
-        .drag_requires_mods(mouse_gesture_mods)
-        .right_drag_requires_mods(mouse_gesture_mods)
-        .on_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
-            Msg::BeginMove(
-                id,
-                animated_rect,
-                event.from_local_x,
-                event.from_local_y,
-                event.target_w,
-                event.target_h,
-                prefix_active || event.mods.alt || event.mods.super_key,
+    let mut window_region =
+        MouseRegion::new()
+            .disabled(pane.closing)
+            .capture_requires_mods(mouse_gesture_mods)
+            .drag_requires_mods(mouse_gesture_mods)
+            .right_drag_requires_mods(mouse_gesture_mods)
+            .on_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
+                Msg::BeginMove(
+                    id,
+                    animated_rect,
+                    event.from_local_x,
+                    event.from_local_y,
+                    event.target_w,
+                    event.target_h,
+                    prefix_active || event.mods.alt || event.mods.super_key,
+                )
+            }))
+            .on_drag(ctx.link().callback(move |event: MouseDragEvent| {
+                Msg::MovePane(id, event.delta_x, event.delta_y)
+            }))
+            .on_drag_end(
+                ctx.link()
+                    .callback(move |event: MouseDragEvent| Msg::EndMove(id, event.x, event.y)),
             )
-        }))
-        .on_drag(ctx.link().callback(move |event: MouseDragEvent| {
-            Msg::MovePane(
-                id,
-                event.delta_x,
-                event.delta_y,
-                prefix_active || event.mods.alt || event.mods.super_key,
-            )
-        }))
-        .on_drag_end(
-            ctx.link()
-                .callback(move |event: MouseDragEvent| Msg::EndMove(id, event.x, event.y)),
-        )
-        .on_right_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
-            Msg::BeginResize(
-                id,
-                crate::layout::geometry::nearest_resize_corner(event),
-                event.from_x,
-                event.from_y,
-                prefix_active || event.mods.alt || event.mods.super_key,
-            )
-        }))
-        .on_right_drag(ctx.link().callback(move |event: MouseDragEvent| {
-            Msg::ResizePane(
-                id,
-                crate::layout::geometry::nearest_resize_corner(event),
-                event.from_x,
-                event.from_y,
-                event.x,
-                event.y,
-                prefix_active || event.mods.alt || event.mods.super_key,
-            )
-        }))
-        .on_right_drag_end(ctx.link().callback(move |_| Msg::EndResize(id)));
+            .on_right_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
+                Msg::BeginResize(
+                    id,
+                    crate::layout::geometry::nearest_resize_corner(event),
+                    event.from_x,
+                    event.from_y,
+                    prefix_active || event.mods.alt || event.mods.super_key,
+                )
+            }))
+            .on_right_drag(ctx.link().callback(move |event: MouseDragEvent| {
+                Msg::ResizePane(
+                    id,
+                    crate::layout::geometry::nearest_resize_corner(event),
+                    event.from_x,
+                    event.from_y,
+                    event.x,
+                    event.y,
+                )
+            }))
+            .on_right_drag_end(ctx.link().callback(move |_| Msg::EndResize(id)));
 
     if ctx.state.config.pane.focus_on_hover {
         window_region = window_region.on_mouse_move(

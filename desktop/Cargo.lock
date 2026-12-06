@@ -5361,8 +5361,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-desktop"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a3915ba1c16255f40736c59afd8422b1a14381e2a13f17611931fdf07d85c88"
+source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
 dependencies = [
  "thiserror 2.0.21",
  "tui-lipan",
@@ -5374,8 +5373,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-desktop-render"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c908e2afc599b6002a4e31e5fe7100793c4bfb7d5806e4337993b83142285e16"
+source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
 dependencies = [
  "png",
  "pollster",
@@ -5387,8 +5385,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-desktop-text"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e063d4ccb20414b769b3550774b68811f15facd8e58eec138123d16d268a452c"
+source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -5404,8 +5401,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-desktop-window"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2190c4eff9655733acccebb3652aaf24973734aab58f2f20ae87c163513a2d5"
+source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
 dependencies = [
  "accesskit",
  "accesskit_winit",

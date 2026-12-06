@@ -316,10 +316,15 @@ the failed row.
 
 ## `[desktop]`
 
-In Rozi Desktop, open **Settings → Desktop** to edit these preferences and the font
-settings below. The page saves to the same `config.toml` as the other Settings pages.
-Font changes apply immediately. Relaunch for the icon, macOS title bar, or Option-key
-behavior. Changes to `second_instance` take effect on the next launch.
+Open **Settings → Desktop** to pick an installed monospace family or the system default,
+set font size and ligatures, or choose what a second launch does. On macOS, the page also
+offers title bar and Option-key settings. Choosing a family replaces the configured family list.
+Reopen the font picker to see fonts installed while rozi is running.
+
+The page saves to the same `config.toml` as the other Settings pages. Edit the file for
+the window icon, an ordered font fallback list, OpenType features, font variations,
+hinting, Nerd Font cell span, and row height adjustment. Font changes apply immediately.
+Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |

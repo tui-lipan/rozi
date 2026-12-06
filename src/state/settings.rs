@@ -7,7 +7,8 @@ use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 
 mod catalog;
 mod desktop;
-pub use desktop::{DesktopSetting, DesktopSettingEditor};
+pub use desktop::DesktopSetting;
+pub(crate) use desktop::{family_choice_value, family_choices};
 
 pub use catalog::*;
 
@@ -223,13 +224,7 @@ settings_actions! {
     DesktopFamily,
     DesktopSize,
     DesktopLigatures,
-    DesktopFeatures,
-    DesktopVariations,
-    DesktopHinting,
-    DesktopIcons,
-    DesktopCellHeight,
     DesktopTitlebar,
-    DesktopIcon,
     DesktopOptionAsAlt,
     DesktopSecondInstance,
 }
@@ -238,7 +233,7 @@ impl SettingsAction {
     /// Multi-value rows. Enter opens a compact picker; Shift+Enter cycles the live value.
     pub fn choice_ring(self, config: &Config) -> Option<SettingsChoiceRing> {
         if let SettingControl::Desktop(setting) = self.spec().control {
-            if config.input.frontend == crate::config::InputFrontend::Terminal {
+            if !setting.available_on(config.input.frontend) {
                 return None;
             }
             return setting.choice(self.spec().label, config);
@@ -270,10 +265,12 @@ impl SettingsAction {
     /// lists more than two options, so Enter is visible on the row; two-option toggles stay
     /// unmarked.
     pub fn shows_choice_ellipsis(self, config: &Config) -> bool {
-        matches!(self, Self::SidebarTabs | Self::SidebarLayoutPreset)
-            || self
-                .choice_ring(config)
-                .is_some_and(|ring| ring.options.len() > 2)
+        matches!(
+            self,
+            Self::SidebarTabs | Self::SidebarLayoutPreset | Self::DesktopFamily
+        ) || self
+            .choice_ring(config)
+            .is_some_and(|ring| ring.options.len() > 2)
     }
 
     /// Preview only static appearance choices; behavior and event-driven effects need confirmation.
@@ -344,10 +341,14 @@ impl SettingsAction {
     }
 
     pub fn disabled_reason(self, config: &Config) -> Option<&'static str> {
-        if self.spec().group.tab() == SettingsTab::Desktop
-            && config.input.frontend == crate::config::InputFrontend::Terminal
-        {
-            return Some("Requires the desktop app");
+        if !self.spec().visible_in(config.input.frontend) {
+            return Some(
+                if config.input.frontend == crate::config::InputFrontend::Terminal {
+                    "Requires the desktop app"
+                } else {
+                    "Requires macOS"
+                },
+            );
         }
         let pane = &config.pane;
         match self {
@@ -650,18 +651,36 @@ pub fn abandon_settings_choice(state: &mut super::State) -> Option<std::time::Du
         .then(|| state.config.input.which_key.reveal_delay())
 }
 
-/// One bounded whole-number field of a [`SettingsNumberEditor`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingsNumberValue {
+    Whole(u16),
+    Decimal(f32),
+}
+
+/// One bounded numeric field of a [`SettingsNumberEditor`].
 pub struct SettingsNumberField {
     pub label: &'static str,
     pub input: TextInput,
-    pub min: u16,
-    pub max: u16,
+    min: u16,
+    max: u16,
+    decimal: bool,
 }
 
 impl SettingsNumberField {
     fn new(label: &'static str, value: Option<u16>, min: u16, max: u16) -> Self {
-        let mut input = TextInput::new(value.map(|value| value.to_string()).unwrap_or_default());
-        if value.is_some() {
+        Self::with_format(label, value.map(|value| value.to_string()), min, max, false)
+    }
+
+    fn with_format(
+        label: &'static str,
+        value: Option<String>,
+        min: u16,
+        max: u16,
+        decimal: bool,
+    ) -> Self {
+        let selected = value.is_some();
+        let mut input = TextInput::new(value.unwrap_or_default());
+        if selected {
             // Selected, so the first keystroke replaces the current value.
             input.set_anchor(Some(0));
         }
@@ -670,23 +689,41 @@ impl SettingsNumberField {
             input,
             min,
             max,
+            decimal,
         }
     }
 
-    /// Whether `text` may stand in the field while typing: digits only, never above `max`. A value
-    /// below `min` is allowed mid-edit and refused when applied.
+    /// Allow incomplete text and values below the minimum while typing.
     pub fn accepts(&self, text: &str) -> bool {
         text.is_empty()
-            || (text.bytes().all(|byte| byte.is_ascii_digit())
-                && text.parse::<u16>().is_ok_and(|value| value <= self.max))
+            || if self.decimal {
+                text == "."
+                    || (text
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+                        && text
+                            .parse::<f32>()
+                            .is_ok_and(|value| value <= f32::from(self.max)))
+            } else {
+                text.bytes().all(|byte| byte.is_ascii_digit())
+                    && text.parse::<u16>().is_ok_and(|value| value <= self.max)
+            }
     }
 
-    pub fn value(&self) -> Option<u16> {
-        self.input
-            .text()
-            .parse()
-            .ok()
-            .filter(|value| (self.min..=self.max).contains(value))
+    pub fn value(&self) -> Option<SettingsNumberValue> {
+        let text = self.input.text();
+        if self.decimal {
+            let range = f32::from(self.min)..=f32::from(self.max);
+            text.parse()
+                .ok()
+                .filter(|value| range.contains(value))
+                .map(SettingsNumberValue::Decimal)
+        } else {
+            text.parse()
+                .ok()
+                .filter(|value| (self.min..=self.max).contains(value))
+                .map(SettingsNumberValue::Whole)
+        }
     }
 
     pub fn range_hint(&self) -> String {
@@ -721,6 +758,20 @@ impl SettingsNumberEditor {
             SettingsAction::EditUnfocusedDim => {
                 Some(Self::unfocused_dim(config.pane.unfocused_dim))
             }
+            SettingsAction::DesktopSize => Some(Self {
+                action,
+                title: action.spec().label,
+                invalid_title: "Invalid font size",
+                fields: vec![SettingsNumberField::with_format(
+                    "Points",
+                    Some(config.desktop_font.points.to_string()),
+                    tui_lipan::host::WindowFont::MIN_POINTS as u16,
+                    tui_lipan::host::WindowFont::MAX_POINTS as u16,
+                    true,
+                )],
+                focus: 0,
+                note: None,
+            }),
             _ => None,
         }
     }
@@ -820,7 +871,7 @@ mod tests {
         assert!(editor.is_last(0));
         let field = &mut editor.fields[0];
         assert_eq!(field.input.text(), "3");
-        assert_eq!(field.value(), Some(3));
+        assert_eq!(field.value(), Some(SettingsNumberValue::Whole(3)));
 
         assert!(field.accepts("") && field.accepts("0") && field.accepts("50"));
         assert!(!field.accepts("51") && !field.accepts("4a") && !field.accepts("-1"));

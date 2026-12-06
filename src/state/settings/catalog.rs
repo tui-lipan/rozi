@@ -114,6 +114,15 @@ pub struct SettingSpec {
     pub control: SettingControl,
 }
 
+impl SettingSpec {
+    pub fn visible_in(&self, frontend: crate::config::InputFrontend) -> bool {
+        match self.control {
+            SettingControl::Desktop(setting) => setting.available_on(frontend),
+            _ => true,
+        }
+    }
+}
+
 /// How a row's value is read, changed, and saved.
 pub enum SettingControl {
     /// An on/off key: Enter flips it and saves it.
@@ -1528,53 +1537,11 @@ pub static SETTINGS: &[SettingSpec] = {
             SettingControl::Desktop(DesktopSetting::Ligatures),
         ),
         row(
-            DesktopFeatures,
-            G::Desktop,
-            "OpenType features",
-            &["stylistic sets", "slashed zero"],
-            SettingControl::Desktop(DesktopSetting::Features),
-        ),
-        row(
-            DesktopVariations,
-            G::Desktop,
-            "Font variations",
-            &["variable font", "weight", "font axes"],
-            SettingControl::Desktop(DesktopSetting::Variations),
-        ),
-        row(
-            DesktopHinting,
-            G::Desktop,
-            "Font hinting",
-            &["pixel grid", "antialiasing"],
-            SettingControl::Desktop(DesktopSetting::Hinting),
-        ),
-        row(
-            DesktopIcons,
-            G::Desktop,
-            "Nerd Font cell span",
-            &["glyph width", "icon overlap"],
-            SettingControl::Desktop(DesktopSetting::Icons),
-        ),
-        row(
-            DesktopCellHeight,
-            G::Desktop,
-            "Row height adjustment",
-            &["line spacing", "cell height"],
-            SettingControl::Desktop(DesktopSetting::CellHeight),
-        ),
-        row(
             DesktopTitlebar,
             G::Desktop,
             "macOS title bar",
             &["window chrome", "caption"],
             SettingControl::Desktop(DesktopSetting::Titlebar),
-        ),
-        row(
-            DesktopIcon,
-            G::Desktop,
-            "Window icon",
-            &["PNG", "dock", "taskbar"],
-            SettingControl::Desktop(DesktopSetting::Icon),
         ),
         row(
             DesktopOptionAsAlt,

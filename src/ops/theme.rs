@@ -63,11 +63,9 @@ fn install_theme(ctx: &mut Context<AppRoot>, theme: Theme, retain: bool) {
         ctx.state.theme_source = theme.clone();
     }
     let host_bg = ctx.host_terminal_colors().map(|colors| colors.bg);
-    ctx.state.theme = apply_backdrop_policy(
-        theme,
-        host_bg,
-        ctx.state.config.pane.background_follows_terminal,
-    );
+    let follow_terminal = ctx.state.config.pane.background_follows_terminal
+        && ctx.state.config.input.frontend == crate::config::InputFrontend::Terminal;
+    ctx.state.theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
     apply_terminal_palette_to_state(&mut ctx.state);
 }
 
@@ -1037,6 +1035,37 @@ mod tests {
         let resolved = apply_backdrop_policy(theme, None, true);
 
         assert_eq!(resolved.surface.backdrop, panel);
+    }
+
+    #[test]
+    fn desktop_frontend_keeps_theme_backdrop_even_when_follow_terminal_is_enabled() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let _config_lock = crate::test_support::lock_config_file();
+            let theme = ThemePreset::parse("nord").unwrap().theme();
+            let authored_backdrop = theme.surface.backdrop;
+            let mut config = Config::default();
+            config.input.frontend = crate::config::InputFrontend::Desktop;
+            config.theme.name = "nord".to_owned();
+            config.pane.background_follows_terminal = true;
+
+            let mut backend =
+                tui_lipan::TestBackend::new(AppRoot::configured_for_test_without_control(config));
+            assert_eq!(backend.state().theme.surface.backdrop, authored_backdrop);
+
+            backend
+                .dispatch(Msg::RunAction(
+                    crate::input::Action::ToggleBackgroundFollowsTerminal,
+                ))
+                .unwrap();
+            backend
+                .dispatch(Msg::RunAction(
+                    crate::input::Action::ToggleBackgroundFollowsTerminal,
+                ))
+                .unwrap();
+            assert!(backend.state().config.pane.background_follows_terminal);
+            assert_eq!(backend.state().theme.surface.backdrop, authored_backdrop);
+        });
     }
 
     #[test]

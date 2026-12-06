@@ -5309,9 +5309,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan"
-version = "0.51.0"
+version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f9a5436edf34861e29359e8d4054de3cb918f6f2432d34c244abc7277c51c6"
+checksum = "775830a9015da6648f3c8a10e3c002e3d2deb4a02a4bbaec018aed981bc0bea1"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -5360,8 +5360,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.2.0"
-source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2d90282ca3534fc619f375e01268cb8db3c1b62f43e8a3656a9da5439484bd2"
 dependencies = [
  "thiserror 2.0.21",
  "tui-lipan",
@@ -5372,8 +5373,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.2.0"
-source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64419700567a7e7854297b70fa4100e4065f1bbac9ff37aa5fe4d3886985edef"
 dependencies = [
  "png",
  "pollster",
@@ -5384,8 +5386,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.2.0"
-source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cd4857f3837f42fac4499feb8bcd93b316b5549fbc99d24aca6341d88454222"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -5400,8 +5403,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.2.0"
-source = "git+https://github.com/tui-lipan/tui-lipan-desktop.git?rev=94484d9d4a86b6fb5043116a00c1cef49b2566ec#94484d9d4a86b6fb5043116a00c1cef49b2566ec"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6357d3884bcfacb7e45701e1c8174232b6fe8cf609ca4a62ba498288c58884ce"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -5443,9 +5447,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.51.0"
+version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6aa9271ba822b5a1548c6a58c961cdae24f52c96bd29b7227ff21158930670d8"
+checksum = "3bf8f2d559264810f6aee8001cda92c8dc1b11b194db4f51c8ca945b07779a50"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",

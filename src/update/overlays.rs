@@ -772,6 +772,7 @@ fn apply_settings_number(
         (DesktopBackgroundOpacity, &[Whole(percent)]) => {
             let opacity = f32::from(percent) / 100.0;
             ctx.state.config.desktop_background_opacity = opacity;
+            crate::ops::config::sync_desktop_background_opacity(ctx);
             if let Err(error) = persist_desktop_setting(
                 ctx,
                 crate::state::DesktopSetting::BackgroundOpacity,

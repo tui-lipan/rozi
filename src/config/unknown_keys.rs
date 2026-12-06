@@ -282,6 +282,8 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
             "macos_titlebar",
             "icon",
             "background_opacity",
+            "background_opacity_cells",
+            "window_padding",
             "bold_is_bright",
             "window_size",
             "font",

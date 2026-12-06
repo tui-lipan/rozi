@@ -106,6 +106,10 @@
 #icon = "rozi-icon.png"
 # Window background opacity, from 0.0 (transparent) to 1.0 (opaque).
 #background_opacity = 1.0
+# Apply background_opacity to explicitly colored cell backgrounds as well.
+#background_opacity_cells = true
+# Inner padding [horizontal, vertical] around the terminal grid, in logical pixels.
+#window_padding = [0, 0]
 # Use bright ANSI palette slots for bold text in standard colors.
 #bold_is_bright = false
 # Initial window size as [columns, rows]. Unset uses the default (100x32).

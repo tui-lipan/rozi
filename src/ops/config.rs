@@ -236,9 +236,19 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     // Compare the name before replacing the config so a bad edit keeps the cached theme.
     let theme = crate::ops::theme::theme_to_install(ctx, &resolved, &new_config.theme.name);
     let font_changed = ctx.state.config.desktop_font != new_config.desktop_font;
+    let opacity_changed = ctx.state.config.desktop_background_opacity.to_bits()
+        != new_config.desktop_background_opacity.to_bits();
+    let padding_changed =
+        ctx.state.config.desktop_window_padding != new_config.desktop_window_padding;
     ctx.state.config = new_config;
     if font_changed {
         sync_desktop_font(ctx);
+    }
+    if opacity_changed {
+        sync_desktop_background_opacity(ctx);
+    }
+    if padding_changed {
+        sync_desktop_window_padding(ctx);
     }
     crate::ops::theme::apply_resolved_theme(ctx, theme);
     // And again for the release check. A changed `interval_hours` needs no kick: the loop reads
@@ -330,6 +340,17 @@ pub(crate) fn sync_desktop_font(ctx: &Context<AppRoot>) {
             ctx.link().callback(Msg::DesktopFontApplied),
         );
     }
+}
+
+pub(crate) fn sync_desktop_background_opacity(ctx: &Context<AppRoot>) {
+    let _ = ctx
+        .host()
+        .set_background_opacity(ctx.state.config.desktop_background_opacity);
+}
+
+pub(crate) fn sync_desktop_window_padding(ctx: &Context<AppRoot>) {
+    let [horizontal, vertical] = ctx.state.config.desktop_window_padding;
+    let _ = ctx.host().set_window_padding(horizontal, vertical);
 }
 
 pub(crate) fn report_desktop_font(

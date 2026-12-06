@@ -15,9 +15,9 @@ tiling layout and keyboard flow take their cues from the Hyprland window manager
   integration test that builds `AppRoot` calls `rozi::test_support::isolate_user_dirs()` first.
 - Test production behavior. Do not reproduce application logic in test-only stand-ins. Read
   `.agents/instructions/testing.md` before adding, changing, or removing tests.
-- Add a test only when it would catch a bug someone could plausibly introduce and no existing test
-  already does. Most changes need one test or an extra assertion in an existing one; some need
-  none. Do not test wiring, defaults, styling, or the same branch twice.
+- Before adding a test, name a realistic production defect we would fix promptly and check whether
+  an existing test would catch it. Cover meaningful gaps with the smallest effective test or
+  assertion. A change with adequate coverage needs no new test.
 - Do not run Cargo commands concurrently in this workspace; they only contend on build locks.
 - New OS-specific behavior belongs behind `src/platform/`. Existing exceptions are not precedent.
 - Reusable framework behavior and framework defects belong in the sibling `../tui-lipan`

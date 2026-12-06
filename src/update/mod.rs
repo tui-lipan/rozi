@@ -8,6 +8,7 @@ mod local_agents;
 pub(crate) use attach::spawn_state_panes_on_session;
 pub(crate) mod keybindings;
 mod overlays;
+pub(crate) use overlays::discard_settings_choice;
 mod panes;
 mod ports;
 mod prompts;

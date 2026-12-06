@@ -1537,6 +1537,13 @@ pub static SETTINGS: &[SettingSpec] = {
             SettingControl::Desktop(DesktopSetting::Ligatures),
         ),
         row(
+            DesktopBackgroundOpacity,
+            G::Desktop,
+            "Background opacity",
+            &["transparency", "alpha", "translucent", "window"],
+            SettingControl::Desktop(DesktopSetting::BackgroundOpacity),
+        ),
+        row(
             DesktopTitlebar,
             G::Desktop,
             "macOS title bar",

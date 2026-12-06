@@ -147,6 +147,9 @@ struct DesktopFileConfig {
     macos_option_as_alt: Option<String>,
     macos_titlebar: Option<String>,
     icon: Option<String>,
+    background_opacity: Option<f32>,
+    bold_is_bright: Option<bool>,
+    window_size: Option<Vec<u16>>,
     font: DesktopFontFileConfig,
 }
 
@@ -995,6 +998,38 @@ fn load_config_for_client(
         let icon = expand_path(icon);
         path.parent().unwrap_or_else(|| Path::new("")).join(icon)
     });
+    if let Some(opacity) = parsed.desktop.background_opacity {
+        if opacity.is_finite() {
+            let clamped = opacity.clamp(0.0, 1.0);
+            if clamped.to_bits() != opacity.to_bits() {
+                warnings.push(format!(
+                    "Clamped desktop.background_opacity {opacity} to {clamped} (expected 0.0..=1.0)"
+                ));
+            }
+            config.desktop_background_opacity = clamped;
+        } else {
+            warnings.push(
+                "Ignored desktop.background_opacity (expected a number between 0.0 and 1.0)"
+                    .to_string(),
+            );
+        }
+    }
+    if let Some(bold_is_bright) = parsed.desktop.bold_is_bright {
+        config.desktop_bold_is_bright = bold_is_bright;
+    }
+    if let Some(size) = parsed.desktop.window_size {
+        if let [columns, rows] = size.as_slice()
+            && *columns > 0
+            && *rows > 0
+        {
+            config.desktop_window_size = Some((*columns, *rows));
+        } else {
+            warnings.push(
+                "Ignored desktop.window_size (expected [columns, rows] with positive values)"
+                    .to_string(),
+            );
+        }
+    }
     config.desktop_font = parsed.desktop.font.resolve(&mut warnings);
     if let Some(shell) = non_empty_argv(parsed.shell) {
         config.shell = Some(shell);
@@ -2091,6 +2126,54 @@ mod file_tests {
                 .iter()
                 .any(|warning| warning.contains("desktop.font.size"))
         );
+    }
+
+    #[test]
+    fn desktop_window_options_parse_clamp_and_validate() {
+        let loaded = load_config_from_text(
+            "[desktop]\nbackground_opacity = 0.85\nbold_is_bright = true\nwindow_size = [120, 36]",
+            Path::new("config.toml"),
+        );
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(
+            loaded.config.desktop_background_opacity.to_bits(),
+            0.85_f32.to_bits()
+        );
+        assert!(loaded.config.desktop_bold_is_bright);
+        assert_eq!(loaded.config.desktop_window_size, Some((120, 36)));
+
+        let clamped = load_config_from_text(
+            "[desktop]\nbackground_opacity = 1.5\nwindow_size = [0, 36]",
+            Path::new("config.toml"),
+        );
+        assert_eq!(
+            clamped.config.desktop_background_opacity.to_bits(),
+            1.0_f32.to_bits()
+        );
+        assert_eq!(clamped.config.desktop_window_size, None);
+        assert!(
+            clamped
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("desktop.background_opacity"))
+        );
+        assert!(
+            clamped
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("desktop.window_size"))
+        );
+
+        let nan = load_config_from_text(
+            "[desktop]\nbackground_opacity = nan\nwindow_size = [120]",
+            Path::new("config.toml"),
+        );
+        assert_eq!(
+            nan.config.desktop_background_opacity.to_bits(),
+            1.0_f32.to_bits()
+        );
+        assert_eq!(nan.config.desktop_window_size, None);
+        assert_eq!(nan.warnings.len(), 2, "{:?}", nan.warnings);
     }
 
     #[test]

@@ -317,14 +317,14 @@ the failed row.
 ## `[desktop]`
 
 Open **Settings → Desktop** to pick an installed monospace family or the system default,
-set font size and ligatures, or choose what a second launch does. On macOS, the page also
-offers title bar and Option-key settings. Choosing a family replaces the configured family list.
-Reopen the font picker to see fonts installed while rozi is running.
+set font size, ligatures, and background opacity, or choose what a second launch does. On macOS,
+the page also offers title bar and Option-key settings. Choosing a family replaces the configured
+family list. Reopen the font picker to see fonts installed while rozi is running.
 
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
-the window icon, an ordered font fallback list, OpenType features, font variations,
-hinting, Nerd Font cell span, and row height adjustment. Font changes apply immediately.
-Relaunch for the other desktop settings.
+the window icon, bold-as-bright, initial window size, an ordered font fallback list, OpenType
+features, font variations, hinting, Nerd Font cell span, and row height adjustment. Font changes
+apply immediately. Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
@@ -332,6 +332,9 @@ Relaunch for the other desktop settings.
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
+| `background_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the desktop window's default background; `1.0` is opaque. Values outside `0.0..=1.0` are clamped with a warning. Relaunch to apply it. |
+| `bold_is_bright` | bool | `false` | Use bright ANSI palette slots for bold text in standard colors. Relaunch to apply it. |
+| `window_size` | `[columns, rows]` | unset (`100×32`) | Initial desktop window size in terminal cells; both values must be positive. Relaunch to apply it. |
 
 On Windows 11 the caption tracks the current Rozi background. On Wayland, the launcher and
 taskbar get the icon from the `Icon=` field of `dev.tui_lipan.rozi.desktop`. Wayland client-side

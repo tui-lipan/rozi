@@ -224,6 +224,7 @@ settings_actions! {
     DesktopFamily,
     DesktopSize,
     DesktopLigatures,
+    DesktopBackgroundOpacity,
     DesktopTitlebar,
     DesktopOptionAsAlt,
     DesktopSecondInstance,
@@ -275,12 +276,20 @@ impl SettingsAction {
 
     /// Preview only static appearance choices; behavior and event-driven effects need confirmation.
     pub fn previews_choice(self) -> bool {
-        matches!(self, Self::ChooseTitlebar | Self::ChooseWorkbar)
-            || self.choice().is_some_and(|choice| choice.previews())
+        matches!(
+            self,
+            Self::ChooseTitlebar
+                | Self::ChooseWorkbar
+                | Self::DesktopFamily
+                | Self::DesktopLigatures
+        ) || self.choice().is_some_and(|choice| choice.previews())
     }
 
     /// Write `index` into live config without persisting.
     pub fn apply_choice(self, config: &mut Config, index: usize) -> bool {
+        if let SettingControl::Desktop(setting) = self.spec().control {
+            return setting.apply_choice(config, index);
+        }
         if let Some(choice) = self.choice() {
             return choice.apply(config, index);
         }
@@ -541,7 +550,7 @@ fn apply_workbar_choice(config: &mut Config, index: usize) -> bool {
 ///
 /// A single-field row stores its original index. A composite row stores every key it can change,
 /// because Hidden is one visible choice that must not overwrite the remembered layout or position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsChoiceSnapshot {
     Index(usize),
     Titlebar {
@@ -552,6 +561,7 @@ pub enum SettingsChoiceSnapshot {
         show_workbar: bool,
         workbar_at_bottom: bool,
     },
+    DesktopFamilies(Vec<String>),
 }
 
 impl SettingsChoiceSnapshot {
@@ -565,6 +575,9 @@ impl SettingsChoiceSnapshot {
                 show_workbar: config.pane.show_workbar,
                 workbar_at_bottom: config.pane.workbar_at_bottom,
             },
+            SettingsAction::DesktopFamily => {
+                Self::DesktopFamilies(config.desktop_font.families.clone())
+            }
             _ => Self::Index(
                 action
                     .choice_ring(config)
@@ -574,20 +587,21 @@ impl SettingsChoiceSnapshot {
         }
     }
 
-    fn unchanged(self, editor_index: usize, config: &Config) -> bool {
+    fn unchanged(&self, editor_index: usize, config: &Config) -> bool {
         match self {
-            Self::Index(original) => editor_index == original,
+            Self::Index(original) => editor_index == *original,
             Self::Titlebar {
                 show_titles,
                 titlebar,
-            } => config.pane.show_titles == show_titles && config.pane.titlebar == titlebar,
+            } => config.pane.show_titles == *show_titles && config.pane.titlebar == *titlebar,
             Self::Workbar {
                 show_workbar,
                 workbar_at_bottom,
             } => {
-                config.pane.show_workbar == show_workbar
-                    && config.pane.workbar_at_bottom == workbar_at_bottom
+                config.pane.show_workbar == *show_workbar
+                    && config.pane.workbar_at_bottom == *workbar_at_bottom
             }
+            Self::DesktopFamilies(families) => config.desktop_font.families == *families,
         }
     }
 
@@ -609,6 +623,9 @@ impl SettingsChoiceSnapshot {
             } => {
                 config.pane.show_workbar = show_workbar;
                 config.pane.workbar_at_bottom = workbar_at_bottom;
+            }
+            Self::DesktopFamilies(families) => {
+                config.desktop_font.families = families;
             }
         }
     }
@@ -635,10 +652,32 @@ impl SettingsChoiceEditor {
             snapshot: SettingsChoiceSnapshot::capture(action, config),
         }
     }
+
+    pub fn desktop_families_at(&self, index: usize) -> Option<Vec<String>> {
+        if self.action != SettingsAction::DesktopFamily || index >= self.options.len() {
+            return None;
+        }
+        if index == self.original_index
+            && let SettingsChoiceSnapshot::DesktopFamilies(original) = &self.snapshot
+        {
+            return Some(original.clone());
+        }
+        Some(if index == 0 {
+            Vec::new()
+        } else {
+            vec![self.options[index].clone()]
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbandonedSettingsEffect {
+    WhichKeyDelay(std::time::Duration),
+    DesktopFont,
 }
 
 /// Drop a live-preview picker and restore the value from before it opened.
-pub fn abandon_settings_choice(state: &mut super::State) -> Option<std::time::Duration> {
+pub fn abandon_settings_choice(state: &mut super::State) -> Option<AbandonedSettingsEffect> {
     let editor = state.settings_choice.take()?;
     if !editor.action.previews_choice() {
         return None;
@@ -647,8 +686,15 @@ pub fn abandon_settings_choice(state: &mut super::State) -> Option<std::time::Du
         return None;
     }
     editor.snapshot.restore(editor.action, &mut state.config);
-    matches!(editor.action, SettingsAction::CycleWhichKey)
-        .then(|| state.config.input.which_key.reveal_delay())
+    match editor.action {
+        SettingsAction::CycleWhichKey => Some(AbandonedSettingsEffect::WhichKeyDelay(
+            state.config.input.which_key.reveal_delay(),
+        )),
+        SettingsAction::DesktopFamily | SettingsAction::DesktopLigatures => {
+            Some(AbandonedSettingsEffect::DesktopFont)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -768,6 +814,19 @@ impl SettingsNumberEditor {
                     tui_lipan::host::WindowFont::MIN_POINTS as u16,
                     tui_lipan::host::WindowFont::MAX_POINTS as u16,
                     true,
+                )],
+                focus: 0,
+                note: None,
+            }),
+            SettingsAction::DesktopBackgroundOpacity => Some(Self {
+                action,
+                title: action.spec().label,
+                invalid_title: "Invalid background opacity",
+                fields: vec![SettingsNumberField::new(
+                    "Percent",
+                    Some((config.desktop_background_opacity * 100.0).round() as u16),
+                    10,
+                    100,
                 )],
                 focus: 0,
                 note: None,

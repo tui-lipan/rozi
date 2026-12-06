@@ -409,9 +409,7 @@ pub(crate) fn admit_action(
     if closes_settings(action) {
         ctx.state.show_settings = false;
         ctx.state.settings_selected = None;
-        if let Some(delay) = crate::state::abandon_settings_choice(&mut ctx.state) {
-            ctx.set_command_chord_reveal_delay(delay);
-        }
+        crate::update::discard_settings_choice(ctx);
         ctx.state.settings_number_editor = None;
     }
     // Any action can flip a dynamic label (a toggle, layout cycling) or the `commands_active`
@@ -809,9 +807,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.keybindings = None;
     ctx.state.show_settings = false;
     ctx.state.settings_selected = None;
-    if let Some(delay) = crate::state::abandon_settings_choice(&mut ctx.state) {
-        ctx.set_command_chord_reveal_delay(delay);
-    }
+    crate::update::discard_settings_choice(ctx);
     ctx.state.settings_number_editor = None;
     ctx.state.search = None;
     ctx.state.rename = None;

@@ -1539,6 +1539,12 @@ pub struct Config {
     pub desktop_macos_titlebar: DesktopMacosTitlebar,
     pub desktop_icon: Option<PathBuf>,
     pub desktop_font: tui_lipan::host::WindowFont,
+    /// Opacity of the native desktop window's default background (`0.0..=1.0`; `1.0` is opaque).
+    pub desktop_background_opacity: f32,
+    /// Whether bold text in normal ANSI colors uses the bright palette slots in the desktop app.
+    pub desktop_bold_is_bright: bool,
+    /// Optional initial desktop window size as `(columns, rows)`.
+    pub desktop_window_size: Option<(u16, u16)>,
     pub cursor: super::CursorConfig,
     pub input: InputConfig,
     pub animations: WindowAnimationConfig,
@@ -2828,6 +2834,9 @@ impl Default for Config {
             desktop_macos_titlebar: DesktopMacosTitlebar::default(),
             desktop_icon: None,
             desktop_font: tui_lipan::host::WindowFont::default(),
+            desktop_background_opacity: 1.0,
+            desktop_bold_is_bright: false,
+            desktop_window_size: None,
             cursor: super::CursorConfig::default(),
             input: InputConfig::default(),
             animations: WindowAnimationConfig::default(),

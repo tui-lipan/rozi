@@ -462,11 +462,13 @@ pub(crate) const fn named_cap_style_id(style: CapStyle) -> &'static str {
 /// Human-facing label for a cap style.
 pub(crate) const fn cap_style_label(style: CapStyle) -> &'static str {
     match style {
+        CapStyle::Padded => "Padded",
         CapStyle::Half => "Half block",
         CapStyle::Round => "Round",
         CapStyle::Arrow => "Arrow",
         CapStyle::Slant => "Slant",
         CapStyle::Trapezoid => "Trapezoid",
+        // Only a custom character pair; CapStyle is non-exhaustive.
         _ => "Custom",
     }
 }

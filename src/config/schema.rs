@@ -3194,7 +3194,7 @@ impl WorkbarConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{cap_style_id, next_cap_style, parse_cap_style};
+    use crate::state::{cap_style_id, cap_style_label, next_cap_style, parse_cap_style};
 
     #[test]
     fn session_startup_parses_known_values_and_defaults_to_picker() {
@@ -3395,6 +3395,8 @@ mod tests {
             right: '◣',
         };
         assert_eq!(parse_cap_style(" ◥◣ "), Some(custom));
+        assert_eq!(cap_style_label(CapStyle::Padded), "Padded");
+        assert_eq!(cap_style_label(custom), "Custom");
         assert_eq!(parse_cap_style(&cap_style_id(custom)), Some(custom));
         assert_eq!(parse_cap_style("【】"), None, "caps must be one cell wide");
         assert_eq!(parse_cap_style("<->"), None);

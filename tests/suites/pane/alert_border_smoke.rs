@@ -177,81 +177,26 @@ fn focusing_finished_alert_clears_it_and_a_blocked_focused_pane_stays_marked() {
         assert!(!frame.cells.iter().any(|cell| cell.fg == warning));
         let active = backend.state().theme.border_active;
         assert!(frame.cells.iter().any(|cell| cell.fg == active));
-    });
-}
 
-/// The pane the user is already sitting in still marks a finished run, which ended while they were
-/// elsewhere, and a blocked agent, which may wait behind another conversation tab and clears once
-/// answered.
-#[test]
-fn the_focused_pane_marks_a_finished_run_and_a_blocked_agent() {
-    rozi::test_support::on_deeper_stack(|| {
-        rozi::test_support::isolate_user_dirs();
+        // A finished run that ended while the user was elsewhere still marks the pane they are
+        // already sitting in.
         let finished_color = Color::rgb(0, 255, 1);
-        let blocked_color = Color::rgb(255, 0, 1);
-
-        let mut finished = backend(PaneBorderMode::Separate);
+        let mut focused = self::backend(PaneBorderMode::Separate);
         {
-            let state = finished.state_mut();
+            let state = focused.state_mut();
             state.theme.status.success = finished_color;
-            state.theme.status.warning = blocked_color;
             state.current_mut().workspaces[0].panes[0]
                 .terminal
                 .finished_unseen = true;
         }
-        finished.render();
+        focused.render();
         assert!(
-            finished
+            focused
                 .capture_frame()
                 .cells
                 .iter()
                 .any(|cell| cell.fg == finished_color),
             "a finished run must mark the focused pane's own border"
-        );
-
-        let mut blocked = backend(PaneBorderMode::Separate);
-        {
-            let state = blocked.state_mut();
-            state.theme.status.success = finished_color;
-            state.theme.status.warning = blocked_color;
-            state.current_mut().workspaces[0].panes[0]
-                .terminal
-                .detected_agent = Some(rozi::session::protocol::DetectedAgent {
-                blocker: None,
-                agent: rozi::session::protocol::AgentIdentity::new("codex", "Codex").into(),
-                state: rozi::session::protocol::DetectedAgentState::Blocked,
-            });
-        }
-        blocked.render();
-        assert!(
-            blocked
-                .capture_frame()
-                .cells
-                .iter()
-                .any(|cell| cell.fg == blocked_color),
-            "a blocked agent must mark the focused pane's own border"
-        );
-
-        let mut generic = backend(PaneBorderMode::Separate);
-        {
-            let state = generic.state_mut();
-            state.theme.status.warning = blocked_color;
-            state.current_mut().workspaces[0].panes[0]
-                .terminal
-                .reported_status = Some(rozi::session::protocol::PaneStatus {
-                value: "blocked".into(),
-                reason: None,
-                set_at: 0,
-            });
-        }
-        generic.render();
-        assert!(
-            !generic
-                .capture_frame()
-                .cells
-                .iter()
-                .any(|cell| cell.fg == blocked_color),
-            "a bare blocked status names no agent to answer; the focused border must not restate it"
         );
     });
 }

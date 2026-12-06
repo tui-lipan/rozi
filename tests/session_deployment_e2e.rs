@@ -846,7 +846,8 @@ fn deployed_generation(reply: &ControlResponse) -> (u64, bool) {
 }
 
 /// Deploying the same thing twice, as a script that runs on every change does, must not disturb
-/// what is running.
+/// what is running. New host settings or different files are a different deployment, so they
+/// still restart the service.
 #[cfg(target_os = "linux")]
 #[test]
 fn redeploying_what_is_already_running_changes_nothing() {
@@ -854,7 +855,7 @@ fn redeploying_what_is_already_running_changes_nothing() {
     write_config(&root, "[session]\nresurrect = true\n");
     let session = unique_session_name();
     let mut server = ServerGuard::new(spawn(&session, &root), root.clone());
-    let bundle = service_bundle("always", "", RECORDS_ITS_PID);
+    let bundle = service_bundle("always", "[settings]\nmode = 'a'", RECORDS_ITS_PID);
     let first = ask(&mut server, &root, &session, deploy_command(&bundle));
     assert_eq!(deployed_generation(&first), (1, false));
     let state = root.join("data/rozi/extension-state/demo");
@@ -870,29 +871,28 @@ fn redeploying_what_is_already_running_changes_nothing() {
     assert!(process_is_running(pid), "the service was stopped");
     assert!(!state.join("pid").exists(), "the service was started again");
     assert_eq!(service_state(&mut server, &root, &session), "running");
-}
 
-/// Redeploying is how a host's new settings reach a session, so it still has to restart for them.
-#[cfg(target_os = "linux")]
-#[test]
-fn redeploying_with_changed_settings_restarts_the_service() {
-    let root = private_temp_dir();
-    std::fs::write(root.join("config.toml"), "").unwrap();
-    let session = unique_session_name();
-    let mut server = ServerGuard::new(spawn(&session, &root), root.clone());
-    let bundle = service_bundle("always", "[settings]\nmode = 'a'", RECORDS_ITS_PID);
-    ask(&mut server, &root, &session, deploy_command(&bundle));
-    let state = root.join("data/rozi/extension-state/demo");
-    service_pid(&state);
+    // A host's new settings reach a session through a redeploy, so it still restarts for them.
+    write_config(
+        &root,
+        "[session]\nresurrect = true\n[extensions.demo]\nmode = 'b'\n",
+    );
+    let again = ask(&mut server, &root, &session, deploy_command(&bundle));
+    assert_eq!(deployed_generation(&again), (2, false));
+    let restarted = service_pid(&state);
+    assert_ne!(restarted, pid, "the service was not restarted");
     wait_until("the service to be running", || {
         service_state(&mut server, &root, &session) == "running"
     });
-    std::fs::remove_file(state.join("pid")).unwrap();
 
-    std::fs::write(root.join("config.toml"), "[extensions.demo]\nmode = 'b'\n").unwrap();
-    let again = ask(&mut server, &root, &session, deploy_command(&bundle));
-    assert_eq!(deployed_generation(&again), (2, false));
-    service_pid(&state);
+    // Different files are a different deployment, whatever is running.
+    let changed = service_bundle(
+        "always",
+        "[settings]\nmode = 'a'",
+        &format!("# changed\n{RECORDS_ITS_PID}"),
+    );
+    let again = ask(&mut server, &root, &session, deploy_command(&changed));
+    assert_eq!(deployed_generation(&again), (3, false));
 }
 
 /// A service that has stopped gets another chance from a redeploy, which is how someone starts it.
@@ -909,24 +909,6 @@ fn redeploying_restarts_a_service_that_has_stopped() {
         service_state(&mut server, &root, &session) == "stopped"
     });
     let again = ask(&mut server, &root, &session, deploy_command(&bundle));
-    assert_eq!(deployed_generation(&again), (2, false));
-}
-
-/// Different files are a different deployment, whatever is running.
-#[cfg(target_os = "linux")]
-#[test]
-fn redeploying_different_files_restarts_the_service() {
-    let root = private_temp_dir();
-    std::fs::write(root.join("config.toml"), "").unwrap();
-    let session = unique_session_name();
-    let mut server = ServerGuard::new(spawn(&session, &root), root.clone());
-    let first = service_bundle("always", "", RECORDS_ITS_PID);
-    ask(&mut server, &root, &session, deploy_command(&first));
-    wait_until("the service to be running", || {
-        service_state(&mut server, &root, &session) == "running"
-    });
-    let changed = service_bundle("always", "", &format!("# changed\n{RECORDS_ITS_PID}"));
-    let again = ask(&mut server, &root, &session, deploy_command(&changed));
     assert_eq!(deployed_generation(&again), (2, false));
 }
 

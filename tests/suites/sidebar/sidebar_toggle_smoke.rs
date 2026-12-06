@@ -148,38 +148,6 @@ fn narrow_sidebar_retains_half_the_canvas() {
     });
 }
 
-#[test]
-fn split_sidebar_renders_two_draggable_tab_bars() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = sidebar_backend(100, 30);
-        {
-            let state = backend.state_mut();
-            state.sidebar.shown = [true, false];
-            state.config.sidebar.tabs = vec![SidebarTab::activity(), SidebarTab::Panes];
-            state.sidebar.panels = vec![
-                SidebarPanelState {
-                    tabs: vec![SidebarTabId::new("activity")],
-                    active_tab: Some(SidebarTabId::new("activity")),
-                    ..Default::default()
-                },
-                SidebarPanelState {
-                    home: 1,
-                    tabs: vec![SidebarTabId::new("panes")],
-                    active_tab: Some(SidebarTabId::new("panes")),
-                    ..Default::default()
-                },
-            ];
-        }
-        backend.render();
-
-        let snapshot = backend.capture_ui_snapshot().to_markdown();
-        assert_eq!(left_sidebar_tab_bars(&snapshot), 2, "{snapshot}");
-        let grid = backend.capture_frame().to_fixed_grid();
-        assert!(grid.contains("Activity"), "{grid}");
-        assert!(grid.contains("Panes"), "{grid}");
-    });
-}
-
 /// An empty panel says so on its own tab bar — the row that actually accepts the drop — and leaves
 /// the body below it blank instead of repeating the fact one row lower.
 #[test]

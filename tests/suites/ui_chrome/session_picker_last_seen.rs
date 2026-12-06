@@ -140,26 +140,6 @@ fn an_explicit_host_tab_survives_local_browsing_and_nested_prompt_cancellation()
     });
 }
 
-/// The row itself has to carry the news. A bare pane count is the same thing a live session says,
-/// and the user cannot tell from it that nothing has answered on that host this sweep.
-#[test]
-fn a_remembered_session_says_so_instead_of_reading_as_live() {
-    on_a_big_stack(|| {
-        let target = RemoteTarget::Alias("winvm".to_string());
-        let mut backend = picker_showing(vec![last_seen("test", 1, &target)]);
-
-        let rendered = screen(&mut backend);
-        assert!(
-            rendered.contains("test") && !rendered.contains("test@winvm"),
-            "the session is listed by name; its tab already names the host:\n{rendered}"
-        );
-        assert!(
-            rendered.contains("Last seen"),
-            "a remembered row is dated, not presented as live:\n{rendered}"
-        );
-    });
-}
-
 /// Rows no longer spell out their host, so a query for the host still has to keep them.
 #[test]
 fn a_host_query_keeps_its_rows() {
@@ -216,26 +196,6 @@ fn unheld_rows_get_a_dot_beside_a_marked_row() {
     });
 }
 
-/// The host's own state belongs on the picker's header beside its tab, the way the sidebar has
-/// always badged it. A tab named `winvm` alone describes a machine that might be on or might be gone.
-#[test]
-fn the_remote_tab_names_the_hosts_state() {
-    on_a_big_stack(|| {
-        let target = RemoteTarget::Alias("winvm".to_string());
-        let mut backend = picker_showing(vec![last_seen("test", 1, &target)]);
-
-        let rendered = screen(&mut backend);
-        assert!(
-            rendered.contains("winvm"),
-            "the tab names its host:\n{rendered}"
-        );
-        assert!(
-            rendered.contains("Disconnected"),
-            "an unreached host says so in the header:\n{rendered}"
-        );
-    });
-}
-
 /// Restart is withheld: there is no live server to recreate. Kill is withheld for the same reason.
 /// Forget is offered instead — the row is local cached knowledge, and Ctrl+K drops that memory
 /// using the same arm-then-confirm the picker already uses for snapshots.
@@ -257,6 +217,26 @@ fn a_remembered_row_offers_forget_not_kill() {
         assert!(
             !rendered.contains("kill"),
             "forgetting a cache entry is not a live kill:\n{rendered}"
+        );
+
+        // The row itself has to carry the news: a bare pane count reads as live, and nothing
+        // there says that no host answered this sweep.
+        assert!(
+            rendered.contains("test") && !rendered.contains("test@winvm"),
+            "the session is listed by name; its tab already names the host:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("Last seen"),
+            "a remembered row is dated, not presented as live:\n{rendered}"
+        );
+        // The host's own state belongs on the picker's header beside its tab.
+        assert!(
+            rendered.contains("winvm"),
+            "the tab names its host:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("Disconnected"),
+            "an unreached host says so in the header:\n{rendered}"
         );
 
         backend

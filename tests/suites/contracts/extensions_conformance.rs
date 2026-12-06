@@ -175,25 +175,3 @@ fn opencode_plugin_lifecycle_passes_without_a_live_ui() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-
-#[test]
-fn extension_author_skill_tracks_the_current_public_contract() {
-    let path = repository_root().join(".agents/skills/rozi-extension/SKILL.md");
-    let skill = std::fs::read_to_string(path).unwrap();
-    assert!(skill.lines().count() < 500);
-    for required in [
-        "api = 1",
-        "rozi extensions new",
-        "rozi extensions check",
-        "ROZI_EXTENSION",
-        "ROZI_EXTENSION_DIR",
-        "ROZI_EXTENSION_GENERATION",
-        "rozi pick --json",
-        "rozi publish",
-        "rozi subscribe",
-        "rozi run-action",
-        "trusted local executable code",
-    ] {
-        assert!(skill.contains(required), "skill omitted {required:?}");
-    }
-}

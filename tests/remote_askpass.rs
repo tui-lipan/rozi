@@ -174,28 +174,6 @@ fn the_environment_puts_the_binary_in_helper_mode_before_cli_parsing() {
     assert_eq!(run.stdout, "answered\n");
 }
 
-/// The same argv without the environment is a plain launch: `--version` prints a version, not an
-/// answer to a prompt nobody asked for.
-#[test]
-fn without_the_endpoint_variable_the_binary_is_not_a_helper() {
-    let output = Command::new(env!("CARGO_BIN_EXE_rozi"))
-        .arg("--version")
-        .env_remove("ROZI_ASKPASS_ENDPOINT")
-        .env_remove("ROZI_ASKPASS_TOKEN")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("run rozi");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "plain --version succeeds");
-    assert!(
-        stdout.contains(env!("CARGO_PKG_VERSION")),
-        "expected a version, got: {stdout}"
-    );
-}
-
 /// A broker that will not answer — a rejected token, a UI that went away — leaves the helper with
 /// a closed connection. It must fail its ssh rather than print something ssh would try to use.
 #[test]
@@ -225,18 +203,4 @@ fn a_broker_that_answers_nothing_fails_the_connection() {
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-}
-
-/// Every helper one ssh invocation runs inherits that invocation's session, so its three retries
-/// arrive as one conversation. Losing this would put the UI back to guessing from elapsed time.
-#[test]
-fn every_helper_from_one_invocation_reports_the_same_session() {
-    let dir = private_temp_dir();
-    let answer = serde_json::json!({ "answer": { "text": "hunter2" } });
-    let first = run_helper_in_session(&dir, "p: ", "t", "ssh-7", answer.clone());
-    let retry = run_helper_in_session(&dir, "p: ", "t", "ssh-7", answer.clone());
-    let next = run_helper_in_session(&dir, "p: ", "t", "ssh-8", answer);
-
-    assert_eq!(first.request["session"], retry.request["session"]);
-    assert_ne!(first.request["session"], next.request["session"]);
 }

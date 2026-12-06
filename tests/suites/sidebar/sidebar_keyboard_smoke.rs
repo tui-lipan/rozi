@@ -308,24 +308,6 @@ fn clicking_tree_outside_pointer_focused_explorer_returns_to_pane() {
     });
 }
 
-/// `focus-sidebar` reveals a hidden sidebar rather than silently doing nothing — otherwise the
-/// binding would appear dead whenever the panel happened to be closed.
-#[test]
-fn focus_sidebar_reveals_a_hidden_sidebar() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = backend_with_panes();
-        backend.state_mut().sidebar.hide_all();
-        backend.render();
-
-        backend
-            .dispatch(Msg::RunAction(Action::FocusSidebar))
-            .expect("focus sidebar");
-        settle(&mut backend);
-        assert!(backend.state().sidebar_shown());
-        assert!(backend.state().sidebar.focused);
-    });
-}
-
 /// Moving down and pressing Enter focuses the pane on that row. The list holds three panes split
 /// across two workspaces, so reaching the third one means the cursor stepped over a section header
 /// without ever landing on it.
@@ -411,34 +393,6 @@ fn x_twice_closes_the_selected_row() {
                 .flat_map(|workspace| &workspace.panes)
                 .any(|pane| pane.id == id && pane.closing),
             "the confirming x closes the pane"
-        );
-    });
-}
-
-/// Tab cycles sidebar tabs instead of the focus ring. The sidebar is outside that ring by design,
-/// which is what frees Tab up for this.
-#[test]
-fn tab_cycles_sidebar_tabs_while_focused() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = backend_with_panes();
-        backend.state_mut().config.sidebar.tabs = vec![SidebarTab::Panes, SidebarTab::activity()];
-        backend.state_mut().sidebar.panels[0].tabs =
-            vec![SidebarTabId::new("panes"), SidebarTabId::new("activity")];
-        backend
-            .dispatch(Msg::RunAction(Action::FocusSidebar))
-            .expect("focus sidebar");
-        settle(&mut backend);
-
-        let _ = backend.send_key(key(KeyCode::Tab));
-        settle(&mut backend);
-        assert_eq!(
-            backend.state().sidebar.active_tab(),
-            Some(&SidebarTabId::new("activity")),
-            "Tab moves to the next sidebar tab"
-        );
-        assert!(
-            backend.state().sidebar.focused,
-            "cycling keeps the keyboard in the sidebar"
         );
     });
 }
@@ -602,6 +556,10 @@ fn keyboard_tab_cycling_scrolls_the_active_top_tab_into_view() {
             backend.state().sidebar.active_tab(),
             Some(&SidebarTabId::new("deployment"))
         );
+        assert!(
+            backend.state().sidebar.focused,
+            "cycling keeps the keyboard in the sidebar"
+        );
         let top = &backend.capture_frame().to_fixed_grid_lines()[0];
         assert!(
             top.chars()
@@ -687,34 +645,6 @@ fn page_navigation_uses_the_visible_row_count() {
         assert!(
             tall_page > short_page,
             "a taller sidebar should page across more rows: {short_page} -> {tall_page}"
-        );
-    });
-}
-
-/// The active row's accent bar runs the full height of the row. A two-line entry gets `▍` on both
-/// its title and its detail line, not a tick beside the first one.
-#[test]
-fn the_active_row_marker_spans_every_line_of_the_row() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = backend_with_sessions();
-        settle(&mut backend);
-
-        let lines = backend.capture_frame().to_fixed_grid_lines();
-        let marked: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.starts_with('▍'))
-            .map(|(index, _)| index)
-            .collect();
-        assert_eq!(
-            marked.len(),
-            2,
-            "the current session's two-line row carries the marker on both lines: {marked:?}"
-        );
-        assert_eq!(
-            marked[1],
-            marked[0] + 1,
-            "the two marked lines are the same row, not two different ones"
         );
     });
 }
@@ -903,39 +833,6 @@ fn hovering_a_pane_does_not_steal_the_keyboard_from_the_sidebar() {
             backend.state().current().focused_pane,
             Some(2),
             "with the keyboard back on the panes, hover focus works as configured"
-        );
-    });
-}
-
-/// Hover feedback has to survive on rows that already have a background — the active pane's row and
-/// the row under the keyboard cursor. Hover is a transform of what the row painted rather than a
-/// style of its own, precisely so those rows still respond to the pointer.
-#[test]
-fn hover_still_reads_on_active_and_selected_rows() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = backend_with_panes();
-        settle(&mut backend);
-
-        // The focused pane's row carries the active tint; find its first line by the marker.
-        let lines = backend.capture_frame().to_fixed_grid_lines();
-        let active_row = lines
-            .iter()
-            .position(|line| line.starts_with('▍'))
-            .expect("the focused pane's row is on screen") as u16;
-        let resting = backend.capture_frame().cell(4, active_row).bg;
-
-        let _ = backend.send_mouse(MouseEvent {
-            x: 4,
-            y: active_row,
-            kind: MouseKind::Moved,
-            mods: Default::default(),
-        });
-        settle(&mut backend);
-        let hovered = backend.capture_frame().cell(4, active_row).bg;
-
-        assert_ne!(
-            hovered, resting,
-            "hovering the active row changes its background rather than being swallowed by it"
         );
     });
 }

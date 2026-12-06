@@ -96,30 +96,6 @@ fn list_gap_after_tabs(frame: &str) -> usize {
 /// `sidebar_toggle_smoke`.
 
 #[test]
-fn settings_lists_both_effect_rows_with_their_current_modes() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = settings_backend(100, 196);
-        {
-            let state = backend.state_mut();
-            state.config.pane.alert_border = AlertMode::Static;
-            state.config.workbar.alert.mode = AlertMode::Pulse;
-        }
-        let frame = rendered_rows(&mut backend);
-
-        // Distinct modes per surface: one shared status string would pass even if both rows read
-        // the same config key.
-        assert!(
-            setting_row(&frame, "Pane effect").contains("Static"),
-            "pane alert row is misbound:\n{frame}"
-        );
-        assert!(
-            setting_row(&frame, "Workspace tab").contains("Pulse"),
-            "workspace alert row is misbound:\n{frame}"
-        );
-    });
-}
-
-#[test]
 fn settings_marks_multi_value_rows_with_an_ellipsis() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = settings_backend(100, 196);
@@ -363,32 +339,6 @@ fn settings_matches_keybindings_chrome_without_hints() {
 }
 
 /// The behavioral group sits last and reads `[session]`, which no other row does.
-#[test]
-fn settings_reports_startup_and_session_values() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = settings_backend(100, 196);
-        {
-            let state = backend.state_mut();
-            state.config.session.startup = rozi::config::SessionStartup::Last;
-            state.config.session.autosave = true;
-        }
-        let frame = rendered_rows(&mut backend);
-
-        assert!(
-            setting_row(&frame, "Startup mode").contains("Last"),
-            "startup row is misbound:\n{frame}"
-        );
-        assert!(
-            setting_row(&frame, "Layout autosave").contains("Enabled"),
-            "autosave row is misbound:\n{frame}"
-        );
-        assert!(
-            setting_row(&frame, "Resurrect named sessions").contains("Enabled"),
-            "resurrect row is misbound:\n{frame}"
-        );
-    });
-}
-
 /// Sidebar chrome lives in its own group, so a shared label with Workbar cannot hide a miswire.
 #[test]
 fn settings_reports_sidebar_values() {
@@ -403,8 +353,35 @@ fn settings_reports_sidebar_values() {
             state.config.sidebar.gap = false;
             state.config.sidebar.background = false;
             state.config.sidebar.tab_style = tui_lipan::CapStyle::Round;
+            // Distinct modes per surface: one shared status string would pass even if both
+            // alert rows read the same config key.
+            state.config.pane.alert_border = AlertMode::Static;
+            state.config.workbar.alert.mode = AlertMode::Pulse;
+            // `[session]` is read by no other row.
+            state.config.session.startup = rozi::config::SessionStartup::Last;
+            state.config.session.autosave = true;
         }
         let frame = rendered_rows(&mut backend);
+        assert!(
+            setting_row(&frame, "Pane effect").contains("Static"),
+            "pane alert row is misbound:\n{frame}"
+        );
+        assert!(
+            setting_row(&frame, "Workspace tab").contains("Pulse"),
+            "workspace alert row is misbound:\n{frame}"
+        );
+        assert!(
+            setting_row(&frame, "Startup mode").contains("Last"),
+            "startup row is misbound:\n{frame}"
+        );
+        assert!(
+            setting_row(&frame, "Layout autosave").contains("Enabled"),
+            "autosave row is misbound:\n{frame}"
+        );
+        assert!(
+            setting_row(&frame, "Resurrect named sessions").contains("Enabled"),
+            "resurrect row is misbound:\n{frame}"
+        );
         let workbar = group_rows(&frame, "Workbar", "Sidebar");
         assert!(
             setting_row(workbar, "Position").contains("Top"),
@@ -801,6 +778,24 @@ fn settings_searches_globally_and_escape_restores_browse_selection() {
         );
         let frame = rendered_rows(&mut backend);
         assert!(!frame.contains("Startup mode"), "{frame}");
+
+        // Deleting the query by hand restores the category and selection just as Escape does.
+        type_query(&mut backend, "startup mode");
+        assert_eq!(
+            backend.state().settings_selected,
+            Some(SettingsAction::CycleStartupMode)
+        );
+        for _ in 0.."startup mode".len() {
+            key(&mut backend, KeyCode::Backspace);
+        }
+        assert_eq!(
+            backend.state().settings_navigation.tab,
+            SettingsTab::Appearance
+        );
+        assert_eq!(
+            backend.state().settings_selected,
+            Some(SettingsAction::CycleBorderMode)
+        );
         key(&mut backend, KeyCode::Esc);
         assert!(!backend.state().show_settings);
     });
@@ -1184,57 +1179,6 @@ fn settings_categories_cover_all_controls_and_keep_motion_together() {
 }
 
 #[test]
-fn deleting_the_query_restores_category_and_selection() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = settings_backend(100, 35);
-        backend.state_mut().settings_navigation.tab = SettingsTab::Appearance;
-        backend.state_mut().settings_selected = Some(SettingsAction::CycleBorderMode);
-        type_query(&mut backend, "startup mode");
-        assert_eq!(
-            backend.state().settings_selected,
-            Some(SettingsAction::CycleStartupMode)
-        );
-        for _ in 0.."startup mode".len() {
-            key(&mut backend, KeyCode::Backspace);
-        }
-        assert_eq!(
-            backend.state().settings_navigation.tab,
-            SettingsTab::Appearance
-        );
-        assert_eq!(
-            backend.state().settings_selected,
-            Some(SettingsAction::CycleBorderMode)
-        );
-    });
-}
-
-#[test]
-fn sessions_show_current_sleep_policy_as_boolean_row() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = settings_backend(100, 40);
-        backend.state_mut().settings_navigation.tab = SettingsTab::Sessions;
-        backend
-            .state_mut()
-            .config
-            .session
-            .keep_awake_while_agents_work = false;
-        assert!(
-            setting_row(&rendered_rows(&mut backend), "Keep awake while agents work")
-                .contains("Disabled")
-        );
-        backend
-            .state_mut()
-            .config
-            .session
-            .keep_awake_while_agents_work = true;
-        assert!(
-            setting_row(&rendered_rows(&mut backend), "Keep awake while agents work")
-                .contains("Enabled")
-        );
-    });
-}
-
-#[test]
 fn remote_sleep_policy_row_shows_host_configuration_instead_of_local_value() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = settings_backend(100, 40);
@@ -1258,6 +1202,13 @@ fn remote_sleep_policy_row_shows_host_configuration_instead_of_local_value() {
         backend.state_mut().current_mut().remote_target = None;
         let frame = rendered_rows(&mut backend);
         assert!(setting_row(&frame, "Keep awake while agents work").contains("Enabled"));
+        backend
+            .state_mut()
+            .config
+            .session
+            .keep_awake_while_agents_work = false;
+        let frame = rendered_rows(&mut backend);
+        assert!(setting_row(&frame, "Keep awake while agents work").contains("Disabled"));
     });
 }
 
@@ -1442,6 +1393,25 @@ fn settings_caret_obeys_global_blink_policy_through_timer_ticks() {
 fn settings_search_results_have_pointer_feedback_and_follow_the_global_mode() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = settings_backend(100, 40);
+        // A row the current config makes unavailable keeps the normal pointer.
+        backend.state_mut().config.animations.enabled = false;
+        type_query(&mut backend, "Workspace switching");
+        rendered_rows(&mut backend);
+        let rows = backend.capture_frame().to_fixed_grid_lines();
+        let (y, row) = rows
+            .iter()
+            .enumerate()
+            .rfind(|(_, row)| row.contains("Workspace switching"))
+            .unwrap();
+        let x = row.chars().position(|c| c == 'W').unwrap() as u16;
+        assert_eq!(
+            backend.pointer_shape_at(x, y as u16),
+            Some(tui_lipan::PointerShape::Default)
+        );
+        for _ in 0.."Workspace switching".len() {
+            key(&mut backend, KeyCode::Backspace);
+        }
+
         type_query(&mut backend, "Mouse pointer");
         let frame = rendered_rows(&mut backend);
         assert!(frame.contains("Rozi and pane apps"), "{frame}");
@@ -1460,27 +1430,6 @@ fn settings_search_results_have_pointer_feedback_and_follow_the_global_mode() {
         // The app applies pointer feedback after an update, as a settings change arrives.
         backend.dispatch(rozi::Msg::RefreshPaintLayers).unwrap();
         assert_eq!(backend.pointer_shape_at(x, y as u16), None);
-    });
-}
-
-#[test]
-fn unavailable_settings_rows_keep_the_normal_pointer() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = settings_backend(100, 40);
-        backend.state_mut().config.animations.enabled = false;
-        type_query(&mut backend, "Workspace switching");
-        rendered_rows(&mut backend);
-        let rows = backend.capture_frame().to_fixed_grid_lines();
-        let (y, row) = rows
-            .iter()
-            .enumerate()
-            .rfind(|(_, row)| row.contains("Workspace switching"))
-            .unwrap();
-        let x = row.chars().position(|c| c == 'W').unwrap() as u16;
-        assert_eq!(
-            backend.pointer_shape_at(x, y as u16),
-            Some(tui_lipan::PointerShape::Default)
-        );
     });
 }
 

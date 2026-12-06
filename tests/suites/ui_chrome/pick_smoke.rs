@@ -128,13 +128,8 @@ fn pick_overlay_filters_rows() {
             !frame.contains("origin/pr-12"),
             "non-matching row filtered out:\n{frame}"
         );
-    });
-}
 
-#[test]
-fn typing_a_miss_on_a_populated_picker_shows_no_matches() {
-    rozi::test_support::on_large_stack(|| {
-        let (mut backend, _rx) = pick_backend(100, 30);
+        // A live filter miss on a populated list says so and drops every row.
         type_query(&mut backend, "zzzzz-not-a-branch");
         let frame = rendered_lines(&mut backend);
         assert!(

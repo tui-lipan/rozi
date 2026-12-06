@@ -57,19 +57,19 @@ fn percentage_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) ->
     let (min, max) = field.bounds();
     let slider_key = settings_number_slider_key();
     let accent = fg_only(&theme.accent);
-    let keys = ctx.link().key_handler(|event| {
-        if event.mods.is_empty()
-            && let KeyCode::Char(digit @ '0'..='9') = event.code
-        {
+    let keys = ctx.link().key_handler(|event| match event.code {
+        KeyCode::Char(digit @ '0'..='9') if event.mods.is_empty() => {
             Some(Msg::SettingsPercentType(digit))
-        } else {
-            number_keys(event, 0)
         }
+        // The slider steps by `key_step` itself.
+        KeyCode::Left | KeyCode::Right => None,
+        _ => number_keys(event, 0),
     });
     let slider = Slider::new(field.slider_value())
         .min(f64::from(min))
         .max(f64::from(max))
         .step(5.0)
+        .key_step(1.0)
         .show_value(false)
         .style(fg_only(&theme.muted))
         .filled_track_style(accent)

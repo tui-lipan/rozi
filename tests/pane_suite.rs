@@ -8,6 +8,8 @@ mod border_modes_smoke;
 mod fullscreen_focus_smoke;
 #[path = "suites/pane/fullscreen_tui_click_focus.rs"]
 mod fullscreen_tui_click_focus;
+#[path = "suites/pane/native_graphics_smoke.rs"]
+mod native_graphics_smoke;
 #[path = "suites/pane/pane_output_repaint.rs"]
 mod pane_output_repaint;
 #[path = "suites/pane/pane_reveal_smoke.rs"]

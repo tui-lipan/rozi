@@ -50,3 +50,8 @@ cargo clippy --features terminal
 
 Then rerun the relevant Rozi tests and lints. CI checks out only Rozi, so no pushed change may depend
 on an uncommitted sibling checkout.
+
+After a `tui-lipan` version bump, and before a Rozi release, run the browser case of the owned
+Ghostty graphics benchmark in [dev/benchmarks.md](../../dev/benchmarks.md) on Linux. Compare its
+`graphics_direct` and `frames_composed` counters with the previous release. Nearly every frame should
+be direct; a run where most frames are composed is a regression, even when every test passes.

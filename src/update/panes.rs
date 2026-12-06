@@ -66,14 +66,8 @@ pub(super) fn begin_move(
     )
 }
 
-pub(super) fn move_pane(
-    ctx: &mut Context<AppRoot>,
-    id: PaneId,
-    dx: i16,
-    dy: i16,
-    modified: bool,
-) -> Update {
-    crate::ops::resize_move::move_pane(ctx, id, dx, dy, modified)
+pub(super) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16) -> Update {
+    crate::ops::resize_move::move_pane(ctx, id, dx, dy)
 }
 
 pub(super) fn end_move(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) -> Update {

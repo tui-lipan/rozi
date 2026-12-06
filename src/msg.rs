@@ -682,7 +682,7 @@ pub enum Msg {
     },
     HoverPane(PaneId, KeyMods),
     BeginMove(PaneId, FloatRect, u16, u16, u16, u16, bool),
-    MovePane(PaneId, i16, i16, bool),
+    MovePane(PaneId, i16, i16),
     EndMove(PaneId, u16, u16),
     BeginResize(PaneId, ResizeCorner, u16, u16, bool),
     ResizePane(PaneId, ResizeCorner, u16, u16, u16, u16, bool),

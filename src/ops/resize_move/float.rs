@@ -194,16 +194,9 @@ fn publish_tiled_drag(ctx: &mut Context<AppRoot>, session: Option<MoveSession>) 
     }
 }
 
-pub(crate) fn move_pane(
-    ctx: &mut Context<AppRoot>,
-    id: PaneId,
-    dx: i16,
-    dy: i16,
-    modified: bool,
-) -> Update {
-    if !modified {
-        return Update::none();
-    }
+pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16) -> Update {
+    // The modifier or prefix authorizes pickup. The captured mouse button owns the move
+    // until release, even if later pointer reports omit the modifier.
     let layout_bounds = ctx.state.layout_bounds(ctx.viewport());
     let floating_bounds = ctx.state.floating_bounds(ctx.viewport());
     let scratch = ctx.state.scratch_visible;
@@ -676,6 +669,60 @@ mod tests {
     fn floating_rect(backend: &mut TestBackend<AppRoot>) -> FloatRect {
         let state = backend.state_mut();
         state.current().workspaces[state.current().active_workspace].panes[0].floating_rect
+    }
+
+    #[test]
+    fn captured_alt_drag_tracks_motion_after_the_modifier_is_released() {
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        in_test_stack(|| {
+            let start = FloatRect {
+                x: 20.0,
+                y: 8.0,
+                w: 40.0,
+                h: 12.0,
+            };
+            let mut backend = floating_backend(start);
+            backend.state_mut().config.input.modifier = crate::config::WmModifier::Alt;
+            backend.render();
+            let button = MouseButton::Left;
+            for (x, kind, mods) in [
+                (25, MouseKind::Down(button), KeyMods::ALT),
+                (30, MouseKind::Drag(button), KeyMods::ALT),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y: 12,
+                        kind,
+                        mods,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(floating_rect(&mut backend).x, 25.0);
+            backend
+                .send_mouse(MouseEvent {
+                    x: 42,
+                    y: 12,
+                    kind: MouseKind::Drag(button),
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert_eq!(
+                floating_rect(&mut backend).x,
+                37.0,
+                "the mouse button still owns the move"
+            );
+            backend
+                .send_mouse(MouseEvent {
+                    x: 42,
+                    y: 12,
+                    kind: MouseKind::Up(button),
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert!(backend.state().moving_pane.is_none());
+        });
     }
 
     #[test]
@@ -1584,9 +1631,7 @@ mod tests {
             backend
                 .dispatch(Msg::BeginMove(1, start, 0, 0, 20, 5, true))
                 .expect("begin move");
-            backend
-                .dispatch(Msg::MovePane(1, 6, -20, true))
-                .expect("drag");
+            backend.dispatch(Msg::MovePane(1, 6, -20)).expect("drag");
 
             let session = backend.state().moving_pane.expect("drag session");
             assert_eq!(session.drag_rect.x, start.x + 6.0, "tracks the pointer");
@@ -1640,7 +1685,7 @@ mod tests {
                 .dispatch(Msg::BeginMove(1, rendered, 0, 0, 30, 8, true))
                 .expect("begin floating scratch move");
             backend
-                .dispatch(Msg::MovePane(1, 0, -10, true))
+                .dispatch(Msg::MovePane(1, 0, -10))
                 .expect("drag above dock");
             let moved = backend.state().scratch.panes[0].floating_rect;
             let canvas = backend
@@ -1996,12 +2041,8 @@ mod tests {
             in_test_stack(|| {
                 let (mut backend, rx) = shared_backend(true);
                 let start = pickup(&mut backend);
-                backend
-                    .dispatch(Msg::MovePane(1, 6, 2, true))
-                    .expect("drag");
-                backend
-                    .dispatch(Msg::MovePane(1, 6, 2, true))
-                    .expect("drag");
+                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
+                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
 
                 let lifted: Vec<_> = control_messages(&rx)
                     .into_iter()
@@ -2038,9 +2079,7 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend
-                    .dispatch(Msg::MovePane(1, 4, 0, true))
-                    .expect("drag");
+                backend.dispatch(Msg::MovePane(1, 4, 0)).expect("drag");
 
                 assert!(
                     !control_messages(&rx)
@@ -2116,9 +2155,7 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend
-                    .dispatch(Msg::MovePane(1, 4, 0, true))
-                    .expect("move");
+                backend.dispatch(Msg::MovePane(1, 4, 0)).expect("move");
                 assert_eq!(flushed_liveness(&mut backend, &rx), vec![true]);
                 backend.dispatch(Msg::EndMove(1, 50, 10)).expect("drop");
 
@@ -2151,7 +2188,7 @@ mod tests {
                 flushed_liveness(&mut backend, &rx);
                 pickup(&mut backend);
                 backend
-                    .dispatch(Msg::MovePane(1, 40, 0, true))
+                    .dispatch(Msg::MovePane(1, 40, 0))
                     .expect("drag across");
                 backend
                     .dispatch(Msg::EndMove(1, 80, 15))
@@ -2382,7 +2419,7 @@ mod tests {
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
                 backend
-                    .dispatch(Msg::MovePane(1, 4, 0, true))
+                    .dispatch(Msg::MovePane(1, 4, 0))
                     .expect("move before the commit goes out");
                 backend.dispatch(Msg::EndMove(1, 50, 10)).expect("drop");
                 backend
@@ -2407,7 +2444,7 @@ mod tests {
                 let (mut backend, rx) = shared_backend(true);
                 pickup(&mut backend);
                 backend
-                    .dispatch(Msg::MovePane(1, 40, 0, true))
+                    .dispatch(Msg::MovePane(1, 40, 0))
                     .expect("drag across");
                 let _ = control_messages(&rx);
 
@@ -2441,9 +2478,7 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend
-                    .dispatch(Msg::MovePane(1, 6, 2, true))
-                    .expect("drag");
+                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
                 backend.dispatch(Msg::EndMove(1, 40, 10)).expect("drop");
 
                 assert!(backend.state().moving_pane.is_none());

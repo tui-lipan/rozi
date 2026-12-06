@@ -589,7 +589,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::BeginMove(id, rect, x, y, width, height, modified) => {
             panes::begin_move(ctx, id, rect, x, y, width, height, modified)
         }
-        Msg::MovePane(id, dx, dy, modified) => panes::move_pane(ctx, id, dx, dy, modified),
+        Msg::MovePane(id, dx, dy) => panes::move_pane(ctx, id, dx, dy),
         Msg::EndMove(id, x, y) => panes::end_move(ctx, id, x, y),
         Msg::BeginResize(id, corner, x, y, modified) => {
             panes::begin_resize(ctx, id, corner, x, y, modified)

@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_kind_labels_are_distinct() {
+    fn from_label_round_trips_every_layout_case_insensitively() {
         let labels: Vec<&str> = LayoutKind::all().iter().map(|k| k.label()).collect();
         assert_eq!(
             labels,
@@ -218,10 +218,6 @@ mod tests {
                 "monocle"
             ]
         );
-    }
-
-    #[test]
-    fn from_label_round_trips_every_layout_case_insensitively() {
         for kind in LayoutKind::all() {
             assert_eq!(LayoutKind::from_label(kind.label()), Some(*kind));
         }

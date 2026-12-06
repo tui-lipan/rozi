@@ -540,29 +540,6 @@ fn independent_dock_commands_open_only_the_requested_dock_from_hidden_startup() 
 }
 
 #[test]
-fn hiding_the_last_dock_updates_the_global_restore_combination() {
-    on_stack(|| {
-        for action in [Action::ToggleLeftSidebar, Action::ToggleRightSidebar] {
-            let mut b = backend(120, 30, [2, 2], [true, true]);
-            b.dispatch(Msg::RunAction(Action::ToggleSidebar)).unwrap();
-            b.dispatch(Msg::RunAction(action)).unwrap();
-            assert!(b.state().sidebar_shown());
-            assert_eq!(b.state().sidebar.shown.iter().filter(|v| **v).count(), 1);
-            b.dispatch(Msg::RunAction(action)).unwrap();
-            assert!(!b.state().sidebar_shown());
-            b.dispatch(Msg::RunAction(Action::ToggleSidebar)).unwrap();
-            assert_eq!(
-                b.state().sidebar.shown,
-                [
-                    action == Action::ToggleLeftSidebar,
-                    action == Action::ToggleRightSidebar
-                ]
-            );
-        }
-    });
-}
-
-#[test]
 fn visibility_actions_round_trip_every_shown_and_restore_combination() {
     on_stack(|| {
         for shown in [[false, false], [true, false], [false, true], [true, true]] {
@@ -593,6 +570,25 @@ fn visibility_actions_round_trip_every_shown_and_restore_combination() {
         assert_eq!(b.state().sidebar.restore, [true, false]);
         b.dispatch(Msg::RunAction(Action::ToggleSidebar)).unwrap();
         assert_eq!(b.state().sidebar.shown, [true, false]);
+
+        // Whichever dock closes last is the one the global toggle brings back.
+        for action in [Action::ToggleLeftSidebar, Action::ToggleRightSidebar] {
+            let mut b = backend(120, 30, [2, 2], [true, true]);
+            b.dispatch(Msg::RunAction(Action::ToggleSidebar)).unwrap();
+            b.dispatch(Msg::RunAction(action)).unwrap();
+            assert!(b.state().sidebar_shown());
+            assert_eq!(b.state().sidebar.shown.iter().filter(|v| **v).count(), 1);
+            b.dispatch(Msg::RunAction(action)).unwrap();
+            assert!(!b.state().sidebar_shown());
+            b.dispatch(Msg::RunAction(Action::ToggleSidebar)).unwrap();
+            assert_eq!(
+                b.state().sidebar.shown,
+                [
+                    action == Action::ToggleLeftSidebar,
+                    action == Action::ToggleRightSidebar
+                ]
+            );
+        }
     });
 }
 

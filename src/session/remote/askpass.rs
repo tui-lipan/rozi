@@ -675,11 +675,8 @@ mod tests {
             host_key_fingerprint("MD5:0123456789abcdef0123456789abcdef"),
             Some("MD5:0123456789abcdef0123456789abcdef")
         );
-    }
-
-    /// Nothing to lift is a normal outcome, not a failure: the question above it is still complete.
-    #[test]
-    fn a_prompt_naming_no_fingerprint_lifts_nothing() {
+        // Nothing to lift is a normal outcome, not a failure: the question above it is still
+        // complete.
         assert_eq!(host_key_fingerprint("dev@workbox's password: "), None);
         assert_eq!(
             host_key_fingerprint("Please type 'yes', 'no' or the fingerprint: "),
@@ -709,10 +706,7 @@ mod tests {
         let mut wrong = expected.clone();
         wrong.replace_range(0..1, if expected.starts_with('a') { "b" } else { "a" });
         assert!(!token_matches(&wrong, &expected));
-    }
-
-    #[test]
-    fn fresh_tokens_do_not_repeat() {
-        assert_ne!(fresh_token(), fresh_token());
+        // A constant token would let any caller past the broker.
+        assert_ne!(expected, fresh_token());
     }
 }

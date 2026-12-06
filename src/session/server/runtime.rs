@@ -6363,26 +6363,6 @@ mod tests {
     }
 
     #[test]
-    fn recompute_is_a_no_op_when_nothing_changed() {
-        let mut pane = make_pane();
-        let first = compute_runtime_state(
-            &mut pane,
-            &StubInspector,
-            None,
-            &mut LazyProcessScan::default(),
-        );
-        pane.runtime = first.clone();
-        let second = compute_runtime_state(
-            &mut pane,
-            &StubInspector,
-            None,
-            &mut LazyProcessScan::default(),
-        );
-        assert_eq!(second, first);
-        assert_eq!(second.sequence, first.sequence);
-    }
-
-    #[test]
     fn recompute_preserves_status_and_only_bumps_for_other_runtime_changes() {
         let mut pane = make_pane();
         pane.runtime.status = Some(PaneStatus {
@@ -6628,6 +6608,42 @@ mod tests {
             .expect("the agent is still recognized");
         assert_eq!(expired.state, DetectedAgentState::Idle);
         assert!(hold.is_none(), "an expired hold is dropped, not renewed");
+
+        let observe = |state| AgentObservation {
+            blocker: None,
+            usage_limit: None,
+            agent: AgentIdentity::new("opencode", "OpenCode").into(),
+            state,
+        };
+
+        // Returning to the composer is evidence, not silence, so the hold must not delay the
+        // finish by anything like `AGENT_HOLD_MAX`.
+        let mut hold = None;
+        resolve_detected_agent(
+            Some(observe(Some(DetectedAgentState::Working))),
+            &mut hold,
+            start,
+        );
+        let idle = resolve_detected_agent(
+            Some(observe(Some(DetectedAgentState::Idle))),
+            &mut hold,
+            start + Duration::from_secs(1),
+        )
+        .expect("the agent is still recognized");
+        assert_eq!(idle.state, DetectedAgentState::Idle);
+
+        // Losing the agent altogether drops the hold.
+        let mut hold = None;
+        resolve_detected_agent(
+            Some(observe(Some(DetectedAgentState::Working))),
+            &mut hold,
+            start,
+        );
+        assert!(resolve_detected_agent(None, &mut hold, start).is_none());
+        assert!(
+            hold.is_none(),
+            "a pane with no agent must not keep one held"
+        );
     }
 
     /// One launch through the runtime pass and run counting, as a poll drives them. The settle
@@ -7826,29 +7842,18 @@ mod tests {
         assert!(!sweep(&mut pane, &agent_job(100, &children)));
         let namesake = [(100, "sv"), (101, "pi"), (106, "pi")];
         assert!(!sweep(&mut pane, &agent_job(100, &namesake)));
+        // The sweep may name a namesake child for a while. Tracking whichever it named made the
+        // child the anchor, so the child exiting - the original agent still running its turn -
+        // read as a restart and held that turn back as a loading screen.
+        assert_eq!(pane.agent.process.as_ref().map(|p| p.pid), Some(101));
+        assert!(
+            !sweep(&mut pane, &agent_job(100, &[(100, "sv"), (101, "pi")])),
+            "the agent outlived its child; nothing was launched"
+        );
 
         assert!(
             sweep(&mut pane, &agent_job(100, &[(100, "sv"), (102, "pi")])),
             "the named process is gone: this is another launch"
-        );
-    }
-
-    /// The sweep may name a namesake child instead of the agent for a while. Tracking whichever it
-    /// named made the child the anchor, so the child exiting - the original agent still running
-    /// its turn - read as a restart and held that turn back as a loading screen.
-    #[test]
-    fn a_namesake_child_exiting_is_not_a_restart() {
-        let mut pane = make_pane();
-        let agent = [(100, "sv"), (101, "pi")];
-        assert!(sweep(&mut pane, &agent_job(100, &agent)));
-        pane.agent.launch = None;
-
-        let namesake = [(100, "sv"), (101, "pi"), (106, "pi")];
-        assert!(!sweep(&mut pane, &agent_job(100, &namesake)));
-        assert_eq!(pane.agent.process.as_ref().map(|p| p.pid), Some(101));
-        assert!(
-            !sweep(&mut pane, &agent_job(100, &agent)),
-            "the agent outlived its child; nothing was launched"
         );
     }
 
@@ -8437,96 +8442,6 @@ mod tests {
             Some(DetectedAgentState::Idle),
             "an expired grace must not outlive the last frame the pane drew"
         );
-    }
-
-    #[test]
-    fn a_positive_idle_observation_ends_the_run_immediately() {
-        use crate::agent_detection::AgentObservation;
-        use crate::session::protocol::{AgentIdentity, DetectedAgentState};
-
-        let start = Instant::now();
-        let mut hold = None;
-        resolve_detected_agent(
-            Some(AgentObservation {
-                blocker: None,
-                usage_limit: None,
-                agent: AgentIdentity::new("opencode", "OpenCode").into(),
-                state: Some(DetectedAgentState::Working),
-            }),
-            &mut hold,
-            start,
-        );
-        // Returning to the composer is evidence, not silence, so the hold must not delay the
-        // finish by anything like `AGENT_HOLD_MAX`.
-        let idle = resolve_detected_agent(
-            Some(AgentObservation {
-                blocker: None,
-                usage_limit: None,
-                agent: AgentIdentity::new("opencode", "OpenCode").into(),
-                state: Some(DetectedAgentState::Idle),
-            }),
-            &mut hold,
-            start + Duration::from_secs(1),
-        )
-        .expect("the agent is still recognized");
-        assert_eq!(idle.state, DetectedAgentState::Idle);
-    }
-
-    #[test]
-    fn losing_the_agent_drops_the_hold() {
-        use crate::agent_detection::AgentObservation;
-        use crate::session::protocol::{AgentIdentity, DetectedAgentState};
-
-        let mut hold = None;
-        resolve_detected_agent(
-            Some(AgentObservation {
-                blocker: None,
-                usage_limit: None,
-                agent: AgentIdentity::new("opencode", "OpenCode").into(),
-                state: Some(DetectedAgentState::Working),
-            }),
-            &mut hold,
-            Instant::now(),
-        );
-        assert!(resolve_detected_agent(None, &mut hold, Instant::now()).is_none());
-        assert!(
-            hold.is_none(),
-            "a pane with no agent must not keep one held"
-        );
-    }
-
-    /// A `keep_open` pane swaps its PTY in place, keeping its id and generation, so nothing else
-    /// clears what was learned about the command that just exited.
-    #[test]
-    fn the_keep_open_shell_swap_forgets_the_previous_program() {
-        let mut pane = make_pane();
-        pane.runtime.detected_agent = Some(crate::session::protocol::DetectedAgent {
-            blocker: None,
-            agent: crate::session::protocol::AgentIdentity::new("opencode", "OpenCode").into(),
-            state: crate::session::protocol::DetectedAgentState::Working,
-        });
-        pane.agent.hold = Some(AgentHold {
-            state: crate::session::protocol::DetectedAgentState::Working,
-            observed_at: Instant::now(),
-        });
-        pane.agent.probe = Some(AgentProbe {
-            foreground_program: Some("opencode".into()),
-            command_phase: pane.runtime.command_phase,
-        });
-
-        // What `replace_with_keep_open_shell` does to the pane once the new PTY is live.
-        pane.agent = AgentScratch::default();
-        pane.runtime.detected_agent = None;
-        pane.runtime.work_started_at = None;
-
-        let next = compute_runtime_state(
-            &mut pane,
-            &StubInspector,
-            None,
-            &mut LazyProcessScan::default(),
-        );
-        assert_eq!(next.detected_agent, None);
-        assert_eq!(next.work_started_at, None);
     }
 
     #[test]

@@ -185,10 +185,7 @@ mod tests {
                 "remote sessions list failed: the remote rozi is older than 0.0.16 and does not understand `rozi sessions list`"
             );
         }
-    }
-
-    #[test]
-    fn unrelated_remote_failures_keep_raw_stderr() {
+        // An unrelated failure is not version skew: the raw stderr is the useful part.
         assert_eq!(
             sessions_command_failure("kill", " ssh: Connection refused\n"),
             "remote sessions kill failed: ssh: Connection refused"

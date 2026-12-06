@@ -251,19 +251,26 @@ mod tests {
     #[test]
     fn every_resize_mode_press_moves_the_divider_the_same_number_of_cells() {
         in_test_stack(|| {
-            for (axis, key) in [
-                (SplitAxis::Horizontal, KeyCode::Char('l')),
-                (SplitAxis::Vertical, KeyCode::Char('j')),
+            for (axis, key, shrink) in [
+                (
+                    SplitAxis::Horizontal,
+                    KeyCode::Char('l'),
+                    KeyCode::Char('h'),
+                ),
+                (SplitAxis::Vertical, KeyCode::Char('j'), KeyCode::Char('k')),
             ] {
                 let mut backend = two_pane_backend(axis);
                 let mut extents = vec![first_pane_extent(&mut backend, axis)];
-                for _ in 0..5 {
+                let press = |backend: &mut TestBackend<AppRoot>, code| {
                     backend
                         .dispatch(Msg::RunAction(Action::EnterResizeMode))
                         .expect("enter resize mode");
                     backend
-                        .send_key(KeyEvent::new(key, KeyMods::NONE))
+                        .send_key(KeyEvent::new(code, KeyMods::NONE))
                         .expect("resize key");
+                };
+                for _ in 0..5 {
+                    press(&mut backend, key);
                     extents.push(first_pane_extent(&mut backend, axis));
                 }
 
@@ -277,40 +284,17 @@ mod tests {
                     steps.iter().all(|step| *step == first),
                     "{axis:?}: uneven steps {steps:?} from extents {extents:?}"
                 );
-            }
-        });
-    }
 
-    /// Growing and then shrinking by the same number of presses returns the divider to its
-    /// column. A step that rounds differently on the way back would leave it adrift.
-    #[test]
-    fn resize_mode_presses_undo_each_other_exactly() {
-        in_test_stack(|| {
-            for (axis, grow, shrink) in [
-                (
-                    SplitAxis::Horizontal,
-                    KeyCode::Char('l'),
-                    KeyCode::Char('h'),
-                ),
-                (SplitAxis::Vertical, KeyCode::Char('j'), KeyCode::Char('k')),
-            ] {
-                let mut backend = two_pane_backend(axis);
-                let before = first_pane_extent(&mut backend, axis);
-                let press = |backend: &mut TestBackend<AppRoot>, code| {
-                    backend
-                        .dispatch(Msg::RunAction(Action::EnterResizeMode))
-                        .expect("enter resize mode");
-                    backend
-                        .send_key(KeyEvent::new(code, KeyMods::NONE))
-                        .expect("resize key");
-                };
-                for _ in 0..3 {
-                    press(&mut backend, grow);
-                }
-                for _ in 0..3 {
+                // The same number of shrink presses returns the divider to where it started; a
+                // step that rounds differently on the way back would leave it adrift.
+                for _ in 0..5 {
                     press(&mut backend, shrink);
                 }
-                assert_eq!(first_pane_extent(&mut backend, axis), before, "{axis:?}");
+                assert_eq!(
+                    first_pane_extent(&mut backend, axis),
+                    extents[0],
+                    "{axis:?}"
+                );
             }
         });
     }

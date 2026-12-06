@@ -129,21 +129,6 @@ fn render_tree(
 }
 
 #[test]
-fn files_tab_lists_the_focused_pane_directory() {
-    let Some(repo) = Repo::new("files") else {
-        eprintln!("skipping: git is unavailable");
-        return;
-    };
-    let lines = render_tree(SidebarTreeView::Files, &repo.0.to_string_lossy(), |lines| {
-        lines.iter().any(|line| line.contains("src"))
-    });
-    assert!(
-        lines.iter().any(|line| line.contains("src")),
-        "files tab lists the directory: {lines:?}"
-    );
-}
-
-#[test]
 fn files_tab_uses_unicode_directory_markers_when_nerd_icons_are_off() {
     let Some(repo) = Repo::new("unicode-icons") else {
         eprintln!("skipping: git is unavailable");

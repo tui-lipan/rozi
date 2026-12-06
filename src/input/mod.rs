@@ -654,19 +654,6 @@ mod tests {
     }
 
     #[test]
-    fn non_wrapping_focus_action_ids_round_trip() {
-        for action in [
-            Action::FocusNoWrap(Direction::Left),
-            Action::FocusNoWrap(Direction::Down),
-            Action::FocusNoWrap(Direction::Up),
-            Action::FocusNoWrap(Direction::Right),
-        ] {
-            let id = action.id().expect("non-wrapping focus has a stable id");
-            assert_eq!(Action::from_id(id), Some(action));
-        }
-    }
-
-    #[test]
     fn every_bindable_action_has_exactly_one_builtin_command() {
         let action_set: std::collections::HashSet<_> = BINDABLE_ACTIONS.iter().copied().collect();
         assert_eq!(

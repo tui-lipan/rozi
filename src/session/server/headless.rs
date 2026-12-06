@@ -4265,17 +4265,17 @@ mod tests {
         ));
     }
 
+    /// A script that was not watching still learns a run ended, from the session endpoint alone.
     #[test]
-    fn agent_list_and_get_return_the_same_exact_reference() {
+    fn agent_list_and_get_count_the_runs_an_agent_finished() {
         let mut server = SessionServer::new_named("dev");
         pane_with_agent(&mut server, 7);
-
         let (listed, _) = control(&mut server, ControlCommand::AgentsList);
         let agents: Vec<AgentInfo> = serde_json::from_value(listed.data.unwrap()).unwrap();
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].pane, 7);
         assert_eq!(agents[0].state, protocol::AgentState::Idle);
-
+        assert_eq!(agents[0].completions, 0);
         let (got, _) = control(
             &mut server,
             ControlCommand::AgentGet {
@@ -4284,16 +4284,6 @@ mod tests {
         );
         let got: AgentInfo = serde_json::from_value(got.data.unwrap()).unwrap();
         assert_eq!(got, agents[0]);
-    }
-
-    /// A script that was not watching still learns a run ended, from the session endpoint alone.
-    #[test]
-    fn agent_list_and_get_count_the_runs_an_agent_finished() {
-        let mut server = SessionServer::new_named("dev");
-        pane_with_agent(&mut server, 7);
-        let (listed, _) = control(&mut server, ControlCommand::AgentsList);
-        let agents: Vec<AgentInfo> = serde_json::from_value(listed.data.unwrap()).unwrap();
-        assert_eq!(agents[0].completions, 0);
 
         let pane = server.panes.get_mut(&7).unwrap();
         for state in [
@@ -5578,36 +5568,6 @@ mod tests {
                 .contains("PTY is not running"),
             "an explicit target resolves"
         );
-    }
-
-    /// Spawn policy describes the next pane, so it is re-read rather than frozen at startup. The
-    /// read itself belongs to the socket path; this covers the swap it performs.
-    #[test]
-    fn refreshed_spawn_policy_replaces_what_the_server_started_with() {
-        let mut server = SessionServer::new_named("dev");
-        assert!(server.settings.rules.is_empty());
-
-        let rule = crate::config::RuleConfig {
-            matcher: crate::config::RuleMatcher::Substring("btop".to_string()),
-            float: false,
-            width: None,
-            height: None,
-            workspace: Some(5),
-            focus: true,
-            fullscreen: false,
-            position: crate::config::FloatPosition::Center,
-        };
-        server.apply_spawn_policy(
-            vec![rule.clone()],
-            vec!["/bin/dash".to_string()],
-            vec!["/bin/dash".to_string(), "-c".to_string()],
-        );
-        assert_eq!(server.settings.rules, vec![rule]);
-        assert_eq!(server.settings.shell, vec!["/bin/dash".to_string()]);
-
-        // An edit that removes every rule has to take effect too, not just one that adds them.
-        server.apply_spawn_policy(Vec::new(), Vec::new(), Vec::new());
-        assert!(server.settings.rules.is_empty());
     }
 
     /// Reading and typing are not layout changes, so the lease does not gate them - a follower

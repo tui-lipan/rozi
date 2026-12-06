@@ -325,17 +325,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_old_remote_rozi_cannot_be_left_waiting_for_a_call() {
-        let skew = control_forward_failure(
-            Some(1),
-            "unknown flag `--remote-call`\nRun `rozi --help` for usage.",
-            "dev",
-            "work",
-        );
-        assert!(skew.contains("too old to call actions"), "{skew}");
-    }
-
     /// Old runners must report version skew rather than a typo in the caller's command.
     #[test]
     fn an_old_remote_rozi_is_named_as_the_problem() {
@@ -347,6 +336,13 @@ mod tests {
         );
         assert!(skew.contains("too old"), "{skew}");
         assert!(skew.contains("workbox"), "{skew}");
+        let skew = control_forward_failure(
+            Some(1),
+            "unknown flag `--remote-call`\nRun `rozi --help` for usage.",
+            "dev",
+            "work",
+        );
+        assert!(skew.contains("too old to call actions"), "{skew}");
 
         assert!(
             control_forward_failure(Some(UNREACHABLE_EXIT), "", "dev", "workbox")

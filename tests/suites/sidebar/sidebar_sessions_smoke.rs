@@ -183,6 +183,7 @@ fn sessions_sidebar_renders_group_and_child_hierarchy() {
         // invitation, rather than hiding it under the pointer.
         let winvm = row("WINVM");
         assert!(lines[winvm].starts_with(" WINVM"));
+        assert!(lines[winvm].contains("Disconnected"), "{:?}", lines[winvm]);
         assert!(lines[winvm + 1].starts_with(" click to connect"));
         assert!(lines[winvm + 2].starts_with(" └ dev") && lines[winvm + 2].contains("Last seen"));
         assert!(lines[winvm + 3].starts_with("   2 panes"));
@@ -464,6 +465,22 @@ fn a_failed_host_offers_the_connect_affordance_in_place_of_its_status() {
             "nothing about connecting until the pointer arrives: {:?}",
             lines[host]
         );
+        assert!(
+            lines[host + 1].contains("No rozi on host"),
+            "the reason rides directly under the host: {:?}",
+            &lines[host..host + 2]
+        );
+
+        // Both lines are one row, so pointing at the reason aims at the host it belongs to
+        // rather than at nothing.
+        let host = host_row_index(&sidebar_lines(&mut backend)) as u16;
+        let title_row = hover_row(&mut backend, host);
+        let host = host_row_index(&sidebar_lines(&mut backend)) as u16;
+        let reason_row = hover_row(&mut backend, host + 1);
+        assert_eq!(
+            title_row, reason_row,
+            "the reason belongs to the host's row"
+        );
 
         let (lines, host) = hover_host_row_until(&mut backend, "connect");
         assert!(
@@ -480,54 +497,6 @@ fn a_failed_host_offers_the_connect_affordance_in_place_of_its_status() {
             lines[host + 1].contains("No rozi on host"),
             "and the reason keeps its line: {:?}",
             lines[host + 1]
-        );
-    });
-}
-
-/// An offline host with nothing to explain has its second line free, so the invitation stands
-/// there rather than waiting for the pointer.
-#[test]
-fn an_offline_host_keeps_a_standing_invitation_to_connect() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = host_backend(HostProbe::Idle);
-        let lines = sidebar_lines(&mut backend);
-        let host = host_row_index(&lines);
-        assert!(lines[host].contains("Disconnected"), "{:?}", lines[host]);
-        assert!(
-            lines[host + 1].contains("click to connect"),
-            "the invitation stands without hovering: {:?}",
-            lines[host + 1]
-        );
-    });
-}
-
-/// Why the last attempt failed is the one thing the badge cannot say, so it earns the second line —
-/// on the host's own row, not a third row of its own.
-#[test]
-fn a_failed_probe_explains_itself_on_the_host_row() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = host_backend(HostProbe::Failed(
-            "bash: line 1: rozi: command not found".into(),
-        ));
-        let lines = sidebar_lines(&mut backend);
-        let host = host_row_index(&lines);
-
-        assert!(lines[host].contains("Unreachable"), "{:?}", lines[host]);
-        assert!(
-            lines[host + 1].contains("No rozi on host"),
-            "the reason rides directly under the host: {:?}",
-            &lines[host..host + 2]
-        );
-
-        // Both lines are one row, so pointing at the reason aims at the host it belongs to
-        // rather than at nothing.
-        let host = host_row_index(&sidebar_lines(&mut backend)) as u16;
-        let title_row = hover_row(&mut backend, host);
-        let host = host_row_index(&sidebar_lines(&mut backend)) as u16;
-        let reason_row = hover_row(&mut backend, host + 1);
-        assert_eq!(
-            title_row, reason_row,
-            "the reason belongs to the host's row"
         );
     });
 }

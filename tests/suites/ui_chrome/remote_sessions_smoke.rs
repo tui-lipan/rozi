@@ -68,26 +68,20 @@ fn a_remote_session_this_client_holds_is_not_reported_as_shared() {
 
         // Now that one client is this rozi, holding the session.
         backend.state_mut().current_mut().session_name = Some("dev".to_string());
-        backend.state_mut().current_mut().remote_target = Some(target);
+        backend.state_mut().current_mut().remote_target = Some(target.clone());
         let frame = rendered_lines(&mut backend);
         assert!(frame.contains("dev"), "still listed:\n{frame}");
         assert!(
             !frame.contains("shared with"),
             "our own connection is not somebody else:\n{frame}"
         );
-    });
-}
 
-/// Discounting our own connection must not hide a real one: a session we hold *and* someone else
-/// is on still reports the someone else.
-#[test]
-fn a_session_we_hold_still_reports_the_other_client_on_it() {
-    rozi::test_support::on_large_stack(|| {
-        let target = RemoteTarget::Alias("localhost".to_string());
-        let mut backend = host_sessions_backend(&target, vec![running("dev", 2, &target)]);
-        backend.state_mut().current_mut().session_name = Some("dev".to_string());
-        backend.state_mut().current_mut().remote_target = Some(target);
-
+        // Discounting our own connection must not hide a real one: a session we hold *and*
+        // someone else is on still reports the someone else.
+        backend.state_mut().session_picker = Some(
+            rozi::state::SessionPickerState::new(vec![running("dev", 2, &target)])
+                .on_tab(Some(target)),
+        );
         let frame = rendered_lines(&mut backend);
         assert!(
             frame.contains("shared with 1 other"),

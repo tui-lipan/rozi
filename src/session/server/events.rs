@@ -407,38 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn buffer_evicts_oldest_events_when_count_limit_is_reached() {
-        let inst = instance("inst-count");
-        let mut buffer = SessionEventBuffer::with_limits(inst.clone(), 3, 64 * 1024);
-
-        for idx in 1..=5 {
-            buffer.record(
-                EventKind::PaneExited,
-                vec![("pane", idx.to_string()), ("code", "0".to_string())],
-            );
-        }
-
-        assert_eq!(buffer.events.len(), 3);
-        assert_eq!(buffer.oldest_seq(), Some(3));
-        assert_eq!(buffer.latest_seq(), 5);
-
-        let events = buffer.after(&inst, 2).expect("seq 3..=5 still retained");
-        let seqs: Vec<u64> = events.iter().map(|event| event.seq).collect();
-        assert_eq!(seqs, vec![3, 4, 5]);
-        assert_eq!(events[0].data["pane"], "3");
-        assert_eq!(events[2].data["pane"], "5");
-
-        assert_eq!(
-            buffer.after(&inst, 1),
-            Err(CursorExpired {
-                current_instance: inst,
-                oldest_seq: Some(3),
-                latest_seq: 5,
-            })
-        );
-    }
-
-    #[test]
     fn buffer_evicts_oldest_events_when_byte_limit_is_reached() {
         let inst = instance("inst-bytes");
         let mut probe = SessionEventBuffer::new(inst.clone());
@@ -492,8 +460,8 @@ mod tests {
             })
         );
 
-        buffer.record(EventKind::ClientJoined, vec![("count", "1".to_string())]);
-        buffer.record(EventKind::ClientLeft, vec![("count", "0".to_string())]);
+        buffer.record(EventKind::ClientJoined, vec![("count", "c1".to_string())]);
+        buffer.record(EventKind::ClientLeft, vec![("count", "c2".to_string())]);
 
         let all = buffer
             .after(&inst, 0)
@@ -529,7 +497,7 @@ mod tests {
         );
 
         // Push a third event so seq 1 is evicted; seq 0 now expires, while seq 1..=3 work.
-        buffer.record(EventKind::ClientJoined, vec![("count", "1".to_string())]);
+        buffer.record(EventKind::ClientJoined, vec![("count", "c3".to_string())]);
         assert_eq!(
             buffer.after(&inst, 0),
             Err(CursorExpired {
@@ -543,7 +511,16 @@ mod tests {
         assert_eq!(buffer.after(&inst, 3), Ok(Vec::new()));
 
         // Push a fourth event so seq 2 is also evicted; now seq 1 expires too.
-        buffer.record(EventKind::ClientLeft, vec![("count", "0".to_string())]);
+        buffer.record(EventKind::ClientLeft, vec![("count", "c4".to_string())]);
+        assert_eq!(buffer.events.len(), 2);
+        assert_eq!(buffer.oldest_seq(), Some(3));
+        assert_eq!(buffer.latest_seq(), 4);
+        let retained = buffer.after(&inst, 2).expect("seq 3..=4 still retained");
+        let order: Vec<(u64, &str)> = retained
+            .iter()
+            .map(|event| (event.seq, event.data["count"].as_str()))
+            .collect();
+        assert_eq!(order, vec![(3, "c3"), (4, "c4")]);
         assert_eq!(
             buffer.after(&inst, 1),
             Err(CursorExpired {

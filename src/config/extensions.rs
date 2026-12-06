@@ -1838,7 +1838,15 @@ mod tests {
     #[test]
     fn disabled_extension_remains_visible_but_contributes_nothing() {
         let temp = tempfile::tempdir().unwrap();
-        write_manifest(temp.path(), "docker-install", &manifest("docker", "1"));
+        write_manifest(
+            temp.path(),
+            "docker-install",
+            &format!(
+                "{}[[sidebar_tabs]]\nname = \"agents\"\nlabel = \"Agents\"\n\
+                 entries = [{{ label = \"rozi\", run = \"claude\" }}]\n",
+                manifest("docker", "1")
+            ),
+        );
         let mut scan = scan_extensions_in(temp.path());
         scan.apply_disabled(&["docker".to_string()]);
         assert_eq!(scan.entries()[0].status, ExtensionStatus::Disabled);
@@ -1848,6 +1856,10 @@ mod tests {
         assert!(contributions.agents.is_empty());
         assert!(contributions.active_ids.is_empty());
         assert!(contributions.warnings.is_empty());
+        // Disabling withdraws its tab but keeps the extension in `installed_ids`, which is what
+        // lets a sidebar placement naming that tab survive until the extension is really gone.
+        assert!(contributions.sidebar_tabs.is_empty());
+        assert!(contributions.installed_ids.contains("docker"));
     }
 
     #[test]
@@ -1932,20 +1944,6 @@ mod tests {
                 .iter()
                 .any(|error| error.contains("is not executable"))
         );
-    }
-
-    #[test]
-    fn moving_an_installation_keeps_public_identity_and_updates_environment() {
-        let temp = tempfile::tempdir().unwrap();
-        let first = write_manifest(temp.path(), "first-name", &manifest("movable", "1"));
-        let before = scan_extensions_in(temp.path()).entries().remove(0);
-        let second = temp.path().join("second-name");
-        std::fs::rename(&first, &second).unwrap();
-        let after = scan_extensions_in(temp.path()).entries().remove(0);
-        assert_eq!(before.id, after.id);
-        assert_eq!(before.status, ExtensionStatus::Loaded);
-        assert_eq!(after.status, ExtensionStatus::Loaded);
-        assert_ne!(before.path, after.path);
     }
 
     #[cfg(unix)]
@@ -2181,6 +2179,7 @@ mod tests {
         let moved_entry = scan_extensions_in(temp.path()).entries().remove(0);
         assert_eq!(moved_entry.id.as_deref(), Some("renamed-id"));
         assert!(Path::new(&moved_entry.path).ends_with("install-b"));
+        assert_eq!(moved_entry.status, ExtensionStatus::Loaded);
 
         write_manifest(temp.path(), "install-c", &manifest("renamed-id", "1"));
         assert!(
@@ -2631,27 +2630,6 @@ mod tests {
         prepare_state_dir(plain.iter().map(|(key, value)| (key, value))).unwrap();
         let escape = env("../escape");
         assert!(prepare_state_dir(escape.iter().map(|(key, value)| (key, value))).is_err());
-    }
-
-    /// Disabling an extension withdraws its tab but keeps the extension in `installed_ids`, which is
-    /// what lets a sidebar placement naming that tab survive until the extension is really gone.
-    #[test]
-    fn a_disabled_extension_contributes_nothing_but_stays_installed() {
-        let temp = tempfile::tempdir().unwrap();
-        write_manifest(
-            temp.path(),
-            "git-tools",
-            &format!(
-                "{}[[sidebar_tabs]]\nname = \"agents\"\nlabel = \"Agents\"\n\
-                 entries = [{{ label = \"rozi\", run = \"claude\" }}]\n",
-                manifest("git-tools", "1")
-            ),
-        );
-        let contributions = scan_extensions_in(temp.path())
-            .into_contributions(&["git-tools".to_string()], &Default::default());
-        assert!(contributions.sidebar_tabs.is_empty());
-        assert!(!contributions.active_ids.contains("git-tools"));
-        assert!(contributions.installed_ids.contains("git-tools"));
     }
 
     fn placed_manifest(id: &str, body: &str) -> String {

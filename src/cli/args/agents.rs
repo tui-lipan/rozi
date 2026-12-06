@@ -1184,6 +1184,38 @@ mod tests {
             report("report --agent agy --native-session c-1 --integration t --seq 1").unwrap_err(),
             "--integration requires --state"
         );
+
+        let (command, _) = parse_agents_args(vec![
+            "report".into(),
+            "--target".into(),
+            "3".into(),
+            "--agent".into(),
+            "claude".into(),
+            "--integration".into(),
+            "hook-abc".into(),
+            "--state".into(),
+            "working".into(),
+            "--native-session".into(),
+            "opaque-123".into(),
+            "--seq".into(),
+            "42".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            ControlCommand::AgentReport {
+                response: None,
+                target: Some(3),
+                agent: "claude".into(),
+                integration: "hook-abc".into(),
+                state: crate::session::protocol::AgentState::Working,
+                reason: None,
+                native_session: Some("opaque-123".into()),
+                seq: 42,
+                unless_quiet: None,
+                ended: false,
+            }
+        );
     }
 
     #[test]
@@ -1300,11 +1332,7 @@ mod tests {
                 timeout_ms: Some(21_600_000),
             }
         );
-    }
 
-    /// A failed agent can be waited for directly, by `wait --until` and by `prompt --wait`.
-    #[test]
-    fn wait_and_prompt_take_the_error_state() {
         let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_string()).collect();
         let (command, _) = parse_agents_args(args(&[
             "wait",
@@ -1342,6 +1370,30 @@ mod tests {
                 ..
             }
         ));
+
+        let (command, _) = parse_agents_args(vec![
+            "prompt".into(),
+            "--target".into(),
+            "3".into(),
+            "--wait".into(),
+            "idle".into(),
+            "--timeout".into(),
+            "45s".into(),
+            "fix the test".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            ControlCommand::AgentPrompt {
+                result: false,
+                target: AgentTarget::Pane(3),
+                prompt: "fix the test".into(),
+                wait: Some(AgentWaitCondition::Idle),
+                timeout_ms: Some(45_000),
+                capture: None,
+                allow_working: false,
+            }
+        );
     }
 
     /// `list --all` asks for every agent anywhere, and `go` takes back the location it printed.
@@ -1463,68 +1515,6 @@ mod tests {
         );
         let error = parse_agents_args(args(&["await", "--timeout", "1m", "rq_1"])).unwrap_err();
         assert!(error.contains("takes a request id first"), "{error}");
-    }
-
-    #[test]
-    fn parses_atomic_prompt_wait() {
-        let (command, _) = parse_agents_args(vec![
-            "prompt".into(),
-            "--target".into(),
-            "3".into(),
-            "--wait".into(),
-            "idle".into(),
-            "--timeout".into(),
-            "45s".into(),
-            "fix the test".into(),
-        ])
-        .unwrap();
-        assert_eq!(
-            command,
-            ControlCommand::AgentPrompt {
-                result: false,
-                target: AgentTarget::Pane(3),
-                prompt: "fix the test".into(),
-                wait: Some(AgentWaitCondition::Idle),
-                timeout_ms: Some(45_000),
-                capture: None,
-                allow_working: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parses_sequence_fenced_integration_report() {
-        let (command, _) = parse_agents_args(vec![
-            "report".into(),
-            "--target".into(),
-            "3".into(),
-            "--agent".into(),
-            "claude".into(),
-            "--integration".into(),
-            "hook-abc".into(),
-            "--state".into(),
-            "working".into(),
-            "--native-session".into(),
-            "opaque-123".into(),
-            "--seq".into(),
-            "42".into(),
-        ])
-        .unwrap();
-        assert_eq!(
-            command,
-            ControlCommand::AgentReport {
-                response: None,
-                target: Some(3),
-                agent: "claude".into(),
-                integration: "hook-abc".into(),
-                state: crate::session::protocol::AgentState::Working,
-                reason: None,
-                native_session: Some("opaque-123".into()),
-                seq: 42,
-                unless_quiet: None,
-                ended: false,
-            }
-        );
     }
 
     #[test]

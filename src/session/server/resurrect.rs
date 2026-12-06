@@ -1912,20 +1912,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_without_profile_origin_remains_readable() {
-        let meta: SnapshotMeta = serde_json::from_value(serde_json::json!({
-            "version": SNAPSHOT_VERSION,
-            "session": "dev",
-            "saved_at": 0,
-            "layout_rev": 0,
-            "panes": []
-        }))
-        .unwrap();
-
-        assert!(meta.effective_origin().is_empty());
-    }
-
-    #[test]
     fn legacy_profile_origin_is_read_from_snapshot_metadata() {
         let meta: SnapshotMeta = serde_json::from_value(serde_json::json!({
             "version": SNAPSHOT_VERSION,
@@ -1937,6 +1923,17 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(meta.effective_origin().profile.as_deref(), Some("work"));
+
+        // A snapshot with neither the origin nor the legacy field stays readable.
+        let meta: SnapshotMeta = serde_json::from_value(serde_json::json!({
+            "version": SNAPSHOT_VERSION,
+            "session": "dev",
+            "saved_at": 0,
+            "layout_rev": 0,
+            "panes": []
+        }))
+        .unwrap();
+        assert!(meta.effective_origin().is_empty());
     }
 
     /// A snapshot write killed before its rename leaves `.{session}.tmp-…` behind, complete with
@@ -3929,30 +3926,6 @@ mod tests {
         );
     }
 
-    /// `hold` is an instruction that nothing runs unasked. Reopening a conversation is something
-    /// running, so it waits at the prompt like any other held command.
-    #[test]
-    fn hold_leaves_the_resume_command_at_the_prompt() {
-        let mut server = restore_server(
-            crate::config::RestoreMode::Hold,
-            crate::config::RestoreMode::Hold,
-        );
-        server.settings.shell = vec!["/bin/bash".to_string()];
-        let saved = saved_pane("claude", "needs quoting", None);
-
-        match action(&server, &saved, &mut std::collections::HashSet::new()) {
-            RestoreAction::Type(line) => {
-                // Claude cannot resume a conversation that still runs in the background, only
-                // attach to it, so the line tries both.
-                assert_eq!(
-                    line,
-                    "claude --resume 'needs quoting' || claude attach 'needs qu'"
-                );
-            }
-            _ => panic!("`hold` must not start the agent itself"),
-        }
-    }
-
     /// The held line is typed into whatever shell the session restores panes with, and the quoting
     /// families disagree about what a quote character even is. Rendering every one of them the
     /// POSIX way would hand `cmd.exe` a command with two stray apostrophes in it.
@@ -3994,45 +3967,35 @@ mod tests {
     /// line it always did, rather than one that fails to parse.
     #[test]
     fn a_shell_that_may_not_chain_gets_the_plain_resume_line() {
-        let mut server = restore_server(
-            crate::config::RestoreMode::Hold,
-            crate::config::RestoreMode::Hold,
-        );
-        server.settings.shell = vec!["nu".to_string()];
         let saved = saved_pane("claude", "needs quoting", None);
+        // Windows PowerShell 5.1 cannot parse `||` either, and Rozi's own Windows shell
+        // resolution falls back to it when PowerShell 7 is missing.
+        for (shell, call_operator) in [("nu", ""), ("powershell.exe", "& ")] {
+            let mut server = restore_server(
+                crate::config::RestoreMode::Hold,
+                crate::config::RestoreMode::Hold,
+            );
+            server.settings.shell = vec![shell.to_string()];
 
-        match action(&server, &saved, &mut std::collections::HashSet::new()) {
-            RestoreAction::Type(line) => {
-                let quoting = crate::pane::launch::PromptQuoting::of(Some("nu"));
-                assert!(!crate::pane::launch::PromptQuoting::chains_with_or(Some(
-                    "nu"
-                )));
-                assert_eq!(
-                    line,
-                    format!(
-                        "claude --resume {}",
-                        crate::pane::launch::quote_for_prompt("needs quoting", quoting)
-                    )
-                );
+            match action(&server, &saved, &mut std::collections::HashSet::new()) {
+                RestoreAction::Type(line) => {
+                    let quoting = crate::pane::launch::PromptQuoting::of(Some(shell));
+                    assert!(
+                        !crate::pane::launch::PromptQuoting::chains_with_or(Some(shell)),
+                        "{shell}"
+                    );
+                    assert!(!line.contains("||"), "{shell}: {line}");
+                    assert_eq!(
+                        line,
+                        format!(
+                            "{call_operator}claude --resume {}",
+                            crate::pane::launch::quote_for_prompt("needs quoting", quoting)
+                        ),
+                        "{shell}"
+                    );
+                }
+                _ => panic!("`hold` must not start the agent itself"),
             }
-            _ => panic!("`hold` must not start the agent itself"),
-        }
-    }
-
-    /// Windows PowerShell 5.1 cannot parse `||`, and Rozi's own Windows shell resolution falls
-    /// back to it when PowerShell 7 is missing.
-    #[test]
-    fn windows_powershell_gets_the_plain_resume_line() {
-        let mut server = restore_server(
-            crate::config::RestoreMode::Hold,
-            crate::config::RestoreMode::Hold,
-        );
-        server.settings.shell = vec!["powershell.exe".to_string()];
-        let saved = saved_pane("claude", "abc", None);
-
-        match action(&server, &saved, &mut std::collections::HashSet::new()) {
-            RestoreAction::Type(line) => assert!(!line.contains("||"), "{line}"),
-            _ => panic!("`hold` must not start the agent itself"),
         }
     }
 

@@ -3315,18 +3315,15 @@ mod tests {
             label: None,
         };
         assert_eq!(send.label(), "Send: ls -la\\n");
-    }
 
-    #[test]
-    fn user_command_label_truncates_long_commands() {
-        let run = UserCommand {
+        let long = UserCommand {
             action: UserCommandAction::run("x".repeat(60)),
             trigger: crate::config::BindingExpr::parse("ctrl-a g").unwrap(),
             bindings: vec![KeyBinding::from_str("ctrl-a g").unwrap()],
             hint: "ctrl+a g".to_string(),
             label: None,
         };
-        let label = run.label();
+        let label = long.label();
         assert!(label.starts_with("Run: "));
         assert!(label.ends_with('…'));
         assert!(label.chars().count() < 60);
@@ -3335,6 +3332,16 @@ mod tests {
     #[test]
     fn workbar_defaults_match_documented_values() {
         let workbar = WorkbarConfig::default();
+        assert_eq!(
+            workbar.left,
+            vec![
+                WorkbarItem::new(WorkbarSegment::Title),
+                WorkbarItem::new(WorkbarSegment::Workspaces),
+            ]
+        );
+        assert!(!workbar.has_clock());
+        assert_eq!(workbar.clock_format, "%H:%M");
+        assert!(workbar.command_specs().is_empty());
         assert_eq!(
             workbar.right,
             vec![
@@ -3379,6 +3386,10 @@ mod tests {
         );
         assert!(PaneConfig::default().keep_special_borders);
         assert!(PaneConfig::default().highlight_focused_titlebar);
+        assert_eq!(
+            LayoutConfig::default().default,
+            crate::layout::model::LayoutKind::Dwindle
+        );
     }
 
     #[test]
@@ -3513,28 +3524,6 @@ mod tests {
                 interval_secs: DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS,
             })
         );
-    }
-
-    #[test]
-    fn workbar_config_default_matches_current_layout() {
-        let workbar = WorkbarConfig::default();
-        assert_eq!(
-            workbar.left,
-            vec![
-                WorkbarItem::new(WorkbarSegment::Title),
-                WorkbarItem::new(WorkbarSegment::Workspaces),
-            ]
-        );
-        assert_eq!(
-            workbar.right,
-            vec![
-                WorkbarItem::new(WorkbarSegment::Location),
-                WorkbarItem::new(WorkbarSegment::Session),
-            ]
-        );
-        assert!(!workbar.has_clock());
-        assert_eq!(workbar.clock_format, "%H:%M");
-        assert!(workbar.command_specs().is_empty());
     }
 
     #[test]

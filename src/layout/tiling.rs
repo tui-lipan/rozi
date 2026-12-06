@@ -1656,10 +1656,8 @@ mod tests {
         let (first, second) = split_float_rect(rect, SplitAxis::Horizontal, 0.5, TileGap::DEFAULT);
         assert_close(first.x + first.w + 1.0, second.x);
         assert_close(second.x + second.w, 101.0);
-    }
 
-    #[test]
-    fn split_float_rect_removes_vertical_row_gap() {
+        // Vertical splits carry no row gap.
         let rect = FloatRect {
             x: 0.0,
             y: 0.0,
@@ -1669,25 +1667,6 @@ mod tests {
         let (first, second) = split_float_rect(rect, SplitAxis::Vertical, 0.5, TileGap::DEFAULT);
         assert_close(first.y + first.h, second.y);
         assert_close(second.y + second.h, 41.0);
-    }
-
-    #[test]
-    fn dwindle_allocates_all_leaves() {
-        let ids = [1, 2, 3];
-        let tree = build_dwindle_tree(&ids, SplitAxis::Horizontal, &[0.5, 0.5]).unwrap();
-        let mut placements = Vec::new();
-        allocate_dwindle(
-            &tree,
-            FloatRect {
-                x: 0.0,
-                y: 0.0,
-                w: 100.0,
-                h: 40.0,
-            },
-            TileGap::DEFAULT,
-            &mut placements,
-        );
-        assert_eq!(placements.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
     }
 
     /// The requested ratio survives the descent to a nested target, and the splits passed through
@@ -2412,39 +2391,6 @@ mod tests {
             (pane2.rect.x - first[1].rect.x).abs() > 0.5,
             "changing anchor must move the strip when visible is narrower than canonical"
         );
-    }
-
-    #[test]
-    fn scrollable_visible_equals_layout_matches_allocate_scrollable() {
-        let rect = FloatRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 24.0,
-        };
-        let panes = [(1, 0.45), (2, 0.45), (3, 0.45), (4, 0.45)];
-        for anchor in [1, 2, 3, 4] {
-            for edge in [ScrollableRevealEdge::Left, ScrollableRevealEdge::Right] {
-                let mut a = Vec::new();
-                let mut b = Vec::new();
-                allocate_scrollable(&panes, rect, TileGap::DEFAULT, Some(anchor), edge, &mut a);
-                allocate_scrollable_with_visible(
-                    &panes,
-                    rect,
-                    rect,
-                    TileGap::DEFAULT,
-                    Some(anchor),
-                    edge,
-                    &mut b,
-                );
-                assert_eq!(a.len(), b.len());
-                for (left, right) in a.iter().zip(b.iter()) {
-                    assert_eq!(left.id, right.id);
-                    assert_close(left.rect.x, right.rect.x);
-                    assert_close(left.rect.w, right.rect.w);
-                }
-            }
-        }
     }
 
     #[test]

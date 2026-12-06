@@ -533,18 +533,13 @@ mod tests {
         assert_eq!(rows, [extension_row.as_str(), upgrade_note().as_str()]);
     }
 
-    /// Without release metadata the notice says nothing it cannot back up.
-    #[test]
-    fn unknown_compatibility_adds_no_rows() {
-        let update = update(InstallSource::Managed);
-        assert!(!update.needs_caution());
-        assert_eq!(update.toast_body(false).lines().count(), 2);
-        assert_eq!(update.extension_note(), None);
-    }
-
     /// The body is rows a glance can take in, not a sentence: the step, then what to do.
     #[test]
     fn toast_body_leads_with_the_version_step() {
+        // Without release metadata the notice says nothing it cannot back up.
+        let unknown = update(InstallSource::Managed);
+        assert!(!unknown.needs_caution());
+        assert_eq!(unknown.extension_note(), None);
         let body = update(InstallSource::Managed).toast_body(false);
         let running = env!("CARGO_PKG_VERSION");
         assert_eq!(body, format!("v{running} → v9.0.0\nrun `rozi update`"));

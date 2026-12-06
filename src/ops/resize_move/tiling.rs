@@ -901,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn directional_swap_trades_slots_instead_of_splitting_target() {
+    fn directional_swap_returns_to_the_previous_stacked_slot() {
         let (bounds, mut workspace) = three_pane_stack_workspace();
 
         assert!(swap_tiled_neighbor_in_direction(
@@ -912,7 +912,7 @@ mod tests {
             3,
             Direction::Left,
         ));
-
+        // The swap trades leaf slots in place instead of splitting the target.
         assert_eq!(
             workspace.tile_tree,
             Some(DwindleTree::Split {
@@ -927,20 +927,6 @@ mod tests {
                 }),
             })
         );
-    }
-
-    #[test]
-    fn directional_swap_returns_to_the_previous_stacked_slot() {
-        let (bounds, mut workspace) = three_pane_stack_workspace();
-
-        assert!(swap_tiled_neighbor_in_direction(
-            &mut workspace,
-            bounds,
-            0.0,
-            TileGap::DEFAULT,
-            3,
-            Direction::Left,
-        ));
         assert!(swap_tiled_neighbor_in_direction(
             &mut workspace,
             bounds,

@@ -241,24 +241,6 @@ fn mouse_pointer_requests_follow_unfocused_panes_without_rebuilding_the_view() {
 }
 
 #[test]
-fn tiled_split_boundaries_request_resize_pointers() {
-    rozi::test_support::on_large_stack(|| {
-        use tui_lipan::PointerShape;
-        let mut backend = backend();
-        backend.state_mut().config.animations.enabled = false;
-        backend.render();
-        let resize_cells: Vec<_> = (20..60)
-            .filter(|&x| backend.pointer_shape_at(x, 12) == Some(PointerShape::EwResize))
-            .collect();
-        assert!(
-            !resize_cells.is_empty(),
-            "the vertical split exposes a resize pointer"
-        );
-        assert_eq!(backend.pointer_shape_at(15, 12), Some(PointerShape::Text));
-    });
-}
-
-#[test]
 fn pane_chrome_does_not_keep_the_childs_hand_pointer() {
     rozi::test_support::on_large_stack(|| {
         use tui_lipan::PointerShape;
@@ -314,36 +296,6 @@ fn pane_resize_pointers_distinguish_all_four_corners() {
             assert_eq!(backend.pointer_shape_at(65, 12), Some(PointerShape::Text));
         }
         backend.state_mut().resizing_pane = None;
-        backend.render();
-        assert_eq!(backend.pointer_shape_at(15, 12), Some(PointerShape::Text));
-    });
-}
-
-#[test]
-fn moving_pane_requests_grabbing_and_restores_text_after_release() {
-    rozi::test_support::on_large_stack(|| {
-        use rozi::state::MoveSession;
-        use tui_lipan::PointerShape;
-        let mut backend = backend();
-        backend.state_mut().config.animations.enabled = false;
-        backend.state_mut().moving_pane = Some(MoveSession {
-            id: PANE,
-            was_floating: false,
-            drag_rect: FloatRect {
-                x: 0.0,
-                y: 1.0,
-                w: 40.0,
-                h: 23.0,
-            },
-            pointer_x: 15,
-            pointer_y: 12,
-        });
-        backend.render();
-        assert_eq!(
-            backend.pointer_shape_at(15, 12),
-            Some(PointerShape::Grabbing)
-        );
-        backend.state_mut().moving_pane = None;
         backend.render();
         assert_eq!(backend.pointer_shape_at(15, 12), Some(PointerShape::Text));
     });

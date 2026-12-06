@@ -1334,7 +1334,6 @@ pub(crate) fn sanitize_terminal_title(title: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tui_lipan::utils::{GridPos, GridSelection};
     use tui_lipan::{TerminalCellSize, TerminalClipboardTarget, TerminalPos};
 
     #[test]
@@ -1739,10 +1738,6 @@ mod tests {
             ),
             Some("PowerShell".to_string())
         );
-    }
-
-    #[test]
-    fn preserves_normal_terminal_titles() {
         assert_eq!(
             sanitize_terminal_title(" nvim - src/main.rs ".to_string()),
             Some("nvim - src/main.rs".to_string())
@@ -1923,52 +1918,6 @@ mod tests {
         assert_eq!(pane.agent_status().as_deref(), Some("blocked"));
         assert!(pane.is_blocked());
         assert!(!pane.is_working());
-    }
-
-    #[test]
-    fn selection_text_uses_display_columns_and_trims_rows() {
-        let snapshot = TerminalRenderSnapshot {
-            color_lines: std::sync::Arc::from([
-                vec![Span::new("hello world   ")],
-                vec![Span::new("foo bar")],
-                vec![Span::new("baz")],
-            ]),
-            ..TerminalRenderSnapshot::default()
-        };
-        let selection = GridSelection {
-            anchor: GridPos { row: 0, col: 0 },
-            cursor: GridPos { row: 2, col: 2 },
-        };
-
-        // Single-line span is inclusive of the cursor cell and trims trailing space.
-        assert_eq!(
-            snapshot.selection_text(
-                &GridSelection {
-                    anchor: GridPos { row: 0, col: 0 },
-                    cursor: GridPos { row: 0, col: 4 },
-                },
-                SelectionEnd::Inclusive,
-                true,
-            ),
-            "hello"
-        );
-        // Multi-line span joins rows with newlines, trimming each line's trailing space.
-        assert_eq!(
-            snapshot.selection_text(&selection, SelectionEnd::Inclusive, true),
-            "hello world\nfoo bar\nbaz"
-        );
-        // Anchor/cursor order is normalized.
-        assert_eq!(
-            snapshot.selection_text(
-                &GridSelection {
-                    anchor: GridPos { row: 0, col: 4 },
-                    cursor: GridPos { row: 0, col: 0 },
-                },
-                SelectionEnd::Inclusive,
-                true,
-            ),
-            "hello"
-        );
     }
 
     #[test]

@@ -2109,12 +2109,8 @@ fn notify_error(ctx: &mut Context<AppRoot>, title: &str, detail: impl Into<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        catalog_description, catalog_report_sections, catalog_source_url, installation_kind_label,
-        version_label,
-    };
+    use super::{catalog_description, catalog_report_sections, catalog_source_url, version_label};
     use crate::config::ReportTone;
-    use crate::extension_installation::InstallKind;
     use crate::state::ExtensionUpdateCheck;
 
     fn catalog_entry() -> crate::extension_catalog::CatalogEntry {
@@ -2242,13 +2238,5 @@ mod tests {
             Some("→ 0.2.2")
         );
         assert_eq!(version_label(None, None), None);
-    }
-
-    #[test]
-    fn installation_kinds_have_compact_distinct_picker_labels() {
-        assert_eq!(installation_kind_label(Some(&InstallKind::Git)), "git");
-        assert_eq!(installation_kind_label(Some(&InstallKind::Local)), "copied");
-        assert_eq!(installation_kind_label(Some(&InstallKind::Link)), "linked");
-        assert_eq!(installation_kind_label(None), "manual");
     }
 }

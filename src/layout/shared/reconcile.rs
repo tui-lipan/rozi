@@ -1676,50 +1676,6 @@ mod reconciler_tests {
     }
 
     #[test]
-    fn shared_layout_reconcile_preserves_directional_focus_hint() {
-        in_stack(|| {
-            let mut backend = TestBackend::new(AppRoot::default());
-            backend.set_viewport(VIEWPORT);
-            let (client, _rx) = SessionClient::test_channel();
-            attach_follower(&mut backend, client);
-            backend.render();
-
-            let layout = layout_with_panes(&[(1, 0), (2, 0)]);
-            backend
-                .dispatch_server(Msg::SessionLayoutCommitted {
-                    epoch: 0,
-                    rev: 1,
-                    author: 2,
-                    layout: layout.clone(),
-                    live: false,
-                })
-                .expect("seed shared layout");
-
-            let hint = DirectionalFocusHint {
-                pane: 1,
-                entry_direction: Direction::Left,
-                target: 2,
-            };
-            backend.state_mut().current_mut().workspaces[0].last_directional_focus = Some(hint);
-
-            backend
-                .dispatch_server(Msg::SessionLayoutCommitted {
-                    epoch: 0,
-                    rev: 2,
-                    author: 2,
-                    layout,
-                    live: false,
-                })
-                .expect("reconcile shared layout");
-
-            assert_eq!(
-                backend.state().current().workspaces[0].last_directional_focus,
-                Some(hint)
-            );
-        });
-    }
-
-    #[test]
     fn directional_focus_keeps_entry_row_across_shared_reconciles() {
         in_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());

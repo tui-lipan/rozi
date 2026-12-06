@@ -223,10 +223,7 @@ mod tests {
         let decoded = read_preamble(&mut &buf[..]).unwrap();
         assert_eq!(decoded, preamble);
         decoded.validate_for_client().unwrap();
-    }
 
-    #[test]
-    fn missing_session_preamble_round_trips() {
         let preamble = RemotePreamble::missing();
         let mut buf = Vec::new();
         write_preamble(&mut buf, &preamble).unwrap();

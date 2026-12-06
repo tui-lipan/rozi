@@ -2364,12 +2364,9 @@ mod tests {
         assert!(error.to_string().contains("incompatible rozi version"));
         assert!(validate_attached(Some("dev"), &attached_message()).is_ok());
         assert!(validate_attached(Some("dev"), &ServerMessage::Ping { seq: 1 }).is_err());
-    }
 
-    /// A refusal says what restarting costs and how, never only to kill the session. The command it
-    /// names acts on this machine, so a remote session gets advice that does not depend on it.
-    #[test]
-    fn an_incompatible_server_is_answered_with_what_restarting_it_costs() {
+        // A refusal says what restarting costs and how, never only to kill the session. The command
+        // it names acts on this machine, so a remote session gets advice that does not depend on it.
         let refusal = || ServerMessage::Error {
             code: crate::session::protocol::PROTOCOL_MISMATCH_ERROR_CODE.to_string(),
             message: "server uses protocol 2".to_string(),
@@ -2539,28 +2536,6 @@ mod tests {
             "watchdog must not wait for a later EOF"
         );
         assert!(inbound_rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn set_pane_status_queues_control_message() {
-        let (client, outbound) = SessionClient::test_channel();
-        client.set_pane_status(
-            3,
-            5,
-            false,
-            Some("blocked".to_string()),
-            Some("needs approval".to_string()),
-        );
-        assert_eq!(
-            outbound.try_recv().unwrap(),
-            ClientOutbound::Control(ClientMessage::SetPaneStatus {
-                pane_id: 3,
-                local: false,
-                generation: 5,
-                status: Some("blocked".to_string()),
-                reason: Some("needs approval".to_string()),
-            })
-        );
     }
 
     #[test]

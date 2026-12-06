@@ -1130,83 +1130,52 @@ mod tests {
     #[test]
     fn open_as_queues_entered_session_with_selected_profile_seed() {
         crate::test_support::on_large_stack(|| {
-            let path = temp_profile_path();
-            save_profile(&path, &Profile::default()).expect("write profile");
-            let mut backend = TestBackend::new(AppRoot::default());
-            backend.state_mut().profile_picker = Some(ProfilePickerState::new(vec![entry(
-                "rust-dev",
-                path.clone(),
-            )]));
-            backend.state_mut().show_profile_picker = true;
-            backend.state_mut().current_mut().pending_session_attach = None;
+            // A typed name is used as is; an empty one queues an ephemeral session instead.
+            for typed in ["work-copy", ""] {
+                let path = temp_profile_path();
+                save_profile(&path, &Profile::default()).expect("write profile");
+                let mut backend = TestBackend::new(AppRoot::default());
+                backend.state_mut().profile_picker = Some(ProfilePickerState::new(vec![entry(
+                    "rust-dev",
+                    path.clone(),
+                )]));
+                backend.state_mut().show_profile_picker = true;
+                backend.state_mut().current_mut().pending_session_attach = None;
 
-            backend
-                .dispatch(Msg::ProfilePickerOpenAs)
-                .expect("open session-name prompt");
-            let rename = backend.state_mut().rename_session.as_mut().unwrap();
-            rename.input.set_text("work-copy");
-            // `update_level`, not `dispatch`: the assertion is about the attach this queues, and
-            // `dispatch` drains until idle - long enough for the attach thread to fail against a
-            // session that does not exist and clear `pending_session_attach` again.
-            backend
-                .update_level(Msg::SubmitRenameSession)
-                .expect("queue seeded attach");
-
-            let pending = backend
-                .state()
-                .current()
-                .pending_session_attach
-                .as_ref()
-                .unwrap();
-            assert_eq!(pending.request.name, "work-copy");
-            assert_eq!(
-                pending.request.intent,
-                crate::state::AttachIntent::ProfileSeed {
-                    profile: "rust-dev".to_string(),
-                    path: path.clone(),
+                backend
+                    .dispatch(Msg::ProfilePickerOpenAs)
+                    .expect("open session-name prompt");
+                if !typed.is_empty() {
+                    let rename = backend.state_mut().rename_session.as_mut().unwrap();
+                    rename.input.set_text(typed);
                 }
-            );
-            std::fs::remove_file(path).expect("remove profile");
-        });
-    }
+                // `update_level`, not `dispatch`: the assertion is about the attach this queues,
+                // and `dispatch` drains until idle - long enough for the attach thread to fail
+                // against a session that does not exist and clear `pending_session_attach` again.
+                backend
+                    .update_level(Msg::SubmitRenameSession)
+                    .expect("queue seeded attach");
 
-    #[test]
-    fn open_as_without_name_queues_ephemeral_profile_seed() {
-        crate::test_support::on_large_stack(|| {
-            let path = temp_profile_path();
-            save_profile(&path, &Profile::default()).expect("write profile");
-            let mut backend = TestBackend::new(AppRoot::default());
-            backend.state_mut().profile_picker = Some(ProfilePickerState::new(vec![entry(
-                "rust-dev",
-                path.clone(),
-            )]));
-            backend.state_mut().show_profile_picker = true;
-            backend.state_mut().current_mut().pending_session_attach = None;
-
-            backend
-                .dispatch(Msg::ProfilePickerOpenAs)
-                .expect("open session-name prompt");
-            // Synchronous outcome only - see
-            // `open_as_queues_entered_session_with_selected_profile_seed` above.
-            backend
-                .update_level(Msg::SubmitRenameSession)
-                .expect("queue ephemeral profile attach");
-
-            let pending = backend
-                .state()
-                .current()
-                .pending_session_attach
-                .as_ref()
-                .unwrap();
-            assert!(pending.request.name.starts_with("eph-"));
-            assert_eq!(
-                pending.request.intent,
-                crate::state::AttachIntent::ProfileSeed {
-                    profile: "rust-dev".to_string(),
-                    path: path.clone(),
+                let pending = backend
+                    .state()
+                    .current()
+                    .pending_session_attach
+                    .as_ref()
+                    .unwrap();
+                if typed.is_empty() {
+                    assert!(pending.request.name.starts_with("eph-"));
+                } else {
+                    assert_eq!(pending.request.name, typed);
                 }
-            );
-            std::fs::remove_file(path).expect("remove profile");
+                assert_eq!(
+                    pending.request.intent,
+                    crate::state::AttachIntent::ProfileSeed {
+                        profile: "rust-dev".to_string(),
+                        path: path.clone(),
+                    }
+                );
+                std::fs::remove_file(path).expect("remove profile");
+            }
         });
     }
 
@@ -1256,6 +1225,12 @@ mod tests {
             let path = temp_profile_path();
             save_profile(&path, &Profile::default()).expect("write profile");
             let mut backend = TestBackend::new(AppRoot::default());
+            // The command does not open the picker from the launcher either.
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::ApplyProfile))
+                .expect("apply-profile from launcher");
+            assert!(!backend.state().show_profile_picker);
+            assert!(backend.state().profile_picker.is_none());
             backend.state_mut().profile_picker =
                 Some(ProfilePickerState::new(vec![entry("dev", path.clone())]));
             backend.state_mut().show_profile_picker = true;
@@ -1279,18 +1254,6 @@ mod tests {
             );
             assert!(backend.state().show_profile_picker);
             let _ = std::fs::remove_file(&path);
-        });
-    }
-
-    #[test]
-    fn apply_profile_command_does_not_open_from_the_launcher() {
-        crate::test_support::on_large_stack(|| {
-            let mut backend = TestBackend::new(AppRoot::default());
-            backend
-                .dispatch(Msg::RunAction(crate::input::Action::ApplyProfile))
-                .expect("apply-profile from launcher");
-            assert!(!backend.state().show_profile_picker);
-            assert!(backend.state().profile_picker.is_none());
         });
     }
 

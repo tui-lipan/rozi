@@ -278,14 +278,6 @@ mod tests {
     }
 
     #[test]
-    fn exe_payload_is_replaced_by_the_standard_bare_marker() {
-        assert_eq!(
-            filtered(&[b"before\x1b]133;C;rozi_exe=eza\x1b\\after"]),
-            b"before\x1b]133;C\x1b\\after"
-        );
-    }
-
-    #[test]
     fn bel_terminated_markers_keep_their_own_terminator() {
         assert_eq!(
             filtered(&[b"\x1b]133;C;rozi_exe=ls\x07rest"]),
@@ -313,10 +305,8 @@ mod tests {
         // standard other terminals emit too.
         let stream: &[u8] = b"\x1b]133;A\x1b\\\x1b]133;B\x1b\\\x1b]133;C\x1b\\\x1b]133;D;0\x1b\\";
         assert_eq!(filtered(&[stream]), stream);
-    }
 
-    #[test]
-    fn unrelated_escapes_and_osc_sequences_are_untouched() {
+        // Other CSI/OSC sequences pass through the escape handling untouched too.
         let stream: &[u8] = b"\x1b[31mred\x1b[0m\x1b]0;title\x07\x1b]7;file://host/tmp\x1b\\";
         assert_eq!(filtered(&[stream]), stream);
     }

@@ -1812,10 +1812,7 @@ mod tests {
             classify_pick_stream_event(&serde_json::json!({ "selected": "feature" })),
             PickStreamEvent::Selected("feature")
         );
-    }
 
-    #[test]
-    fn a_tab_switch_is_non_terminal_and_a_tabbed_selection_still_ends_the_picker() {
         assert_eq!(
             classify_pick_stream_event(&serde_json::json!({ "tab": "tags" })),
             PickStreamEvent::Tab

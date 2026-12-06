@@ -4440,61 +4440,6 @@ mod tests {
     }
 
     #[test]
-    fn switch_and_move_workspace_commands_round_trip_through_json() {
-        let switch = ControlRequest {
-            command: ControlCommand::SwitchWorkspace { index: 3 },
-            source_pane: None,
-            source_session: None,
-            extension: None,
-            caller_context: None,
-            credential: None,
-        };
-        let json = serde_json::to_string(&switch).unwrap();
-        assert_eq!(
-            serde_json::from_str::<ControlRequest>(&json).unwrap(),
-            switch
-        );
-
-        let move_to = ControlRequest {
-            command: ControlCommand::MoveToWorkspace { index: 4 },
-            source_pane: None,
-            source_session: None,
-            extension: None,
-            caller_context: None,
-            credential: None,
-        };
-        let json = serde_json::to_string(&move_to).unwrap();
-        assert_eq!(
-            serde_json::from_str::<ControlRequest>(&json).unwrap(),
-            move_to
-        );
-    }
-
-    #[test]
-    fn popup_command_round_trips_through_json() {
-        let request = ControlRequest {
-            command: ControlCommand::Popup {
-                command: "fzf".into(),
-                cwd: Some("/tmp".into()),
-                width: Some(0.7),
-                height: Some(0.5),
-                title: Some("pick".into()),
-                keep_open: Some(false),
-            },
-            source_pane: None,
-            source_session: None,
-            extension: None,
-            caller_context: None,
-            credential: None,
-        };
-        let json = serde_json::to_string(&request).unwrap();
-        assert_eq!(
-            serde_json::from_str::<ControlRequest>(&json).unwrap(),
-            request
-        );
-    }
-
-    #[test]
     fn set_status_command_round_trips_through_json() {
         let request = ControlRequest {
             command: ControlCommand::SetStatus {

@@ -842,16 +842,6 @@ mod tests {
     }
 
     #[test]
-    fn checks_for_an_older_commit_are_not_applied_to_local_work() {
-        let value = pr("OPEN", false, Some("SUCCESS"));
-        assert_eq!(
-            parse_status(&value, Some("new")).unwrap().status,
-            WorkStatus::Open
-        );
-        assert_eq!(parse_status(&value, None).unwrap().status, WorkStatus::Open);
-    }
-
-    #[test]
     fn branch_names_are_graphql_strings() {
         assert!(query(&["fix/a\"b"], &BTreeMap::new()).contains("headRefName:\"fix/a\\\"b\""));
     }
@@ -1008,6 +998,13 @@ mod tests {
                 expected
             );
         }
+        // Without a local head commit the open PR is still associated.
+        assert_eq!(
+            parse_status(&pr("OPEN", false, Some("SUCCESS")), None)
+                .unwrap()
+                .status,
+            WorkStatus::Open
+        );
     }
 
     #[test]

@@ -681,30 +681,21 @@ mod tests {
                 "expected layout commit before detach, got {sent:?}"
             );
             assert!(!backend.state().current().session_attached);
+            // Leaving a named session takes nothing away: no prompt, and it is never shut down.
+            assert!(backend.state().rename_session.is_none());
+            assert!(
+                !sent.iter().any(|message| matches!(
+                    message,
+                    ClientOutbound::Control(ClientMessage::Shutdown)
+                )),
+                "leaving must never shut down a named session, got {sent:?}"
+            );
             let event: serde_json::Value =
                 serde_json::from_str(&events.try_recv().expect("session-detached event")).unwrap();
             assert_eq!(
                 event,
                 serde_json::json!({"event":"session-detached","data":{"session":"named"}})
             );
-        });
-    }
-
-    #[test]
-    fn named_session_quit_emits_session_detached() {
-        crate::test_support::on_large_stack(|| {
-            let (mut backend, _outbound, events) = named_attached_backend();
-            backend.render();
-
-            backend
-                .dispatch(Msg::RunAction(Action::Quit))
-                .expect("dispatch quit");
-
-            let event: serde_json::Value =
-                serde_json::from_str(&events.try_recv().expect("session-detached event")).unwrap();
-            assert_eq!(event["event"], "session-detached");
-            assert_eq!(event["data"]["session"], "named");
-            assert!(!backend.state().current().session_attached);
         });
     }
 
@@ -762,6 +753,9 @@ mod tests {
                 }];
                 state.current_mut().shared = Some(shared);
             }
+            // The prompt counts temporary sessions parked in the background too: they are just
+            // as unreachable once this client is gone.
+            assert_eq!(keepable_temporary_count(backend.state()), 1);
 
             backend
                 .dispatch(Msg::RunAction(Action::Quit))
@@ -773,7 +767,7 @@ mod tests {
                     .state()
                     .rename_session
                     .as_ref()
-                    .is_some_and(|rename| rename.leave.is_some())
+                    .is_some_and(|rename| rename.leave.as_ref().is_some_and(|l| l.temporary == 1))
             );
             assert!(
                 backend
@@ -798,55 +792,6 @@ mod tests {
             assert_eq!(event["event"], "session-detached");
             assert_eq!(event["data"]["session"], "named");
             assert!(!backend.state().current().session_attached);
-        });
-    }
-
-    /// The leave prompt asks about every temporary session leaving would close, including the ones
-    /// parked in the background — those are just as unreachable once this client is gone.
-    #[test]
-    fn the_leave_prompt_counts_retained_live_temporary_sessions() {
-        crate::test_support::on_large_stack(|| {
-            let mut backend = confirming_backend();
-            {
-                let state = backend.state_mut();
-                state.runtime_epoch = 3;
-                state.park_current(3, crate::state::Attachment::new());
-                state.runtime_epoch = 4;
-                state.current_mut().session_name = Some("named".to_string());
-            }
-
-            assert_eq!(keepable_temporary_count(backend.state()), 1);
-        });
-    }
-
-    /// Leaving with a named session takes nothing away: it detaches and goes, no prompt, because
-    /// there is nothing about it that leaving could destroy.
-    #[test]
-    fn leaving_a_named_session_asks_nothing_and_detaches() {
-        crate::test_support::on_large_stack(|| {
-            let (mut backend, outbound, _events) = named_attached_backend();
-            backend.render();
-
-            backend
-                .dispatch(Msg::RunAction(Action::Quit))
-                .expect("dispatch quit");
-
-            assert!(backend.state().rename_session.is_none());
-            let sent: Vec<_> = outbound.try_iter().collect();
-            assert!(
-                sent.iter().any(|message| matches!(
-                    message,
-                    ClientOutbound::Control(ClientMessage::Detach)
-                )),
-                "a named session must be left running, got {sent:?}"
-            );
-            assert!(
-                !sent.iter().any(|message| matches!(
-                    message,
-                    ClientOutbound::Control(ClientMessage::Shutdown)
-                )),
-                "leaving must never shut down a named session, got {sent:?}"
-            );
         });
     }
 

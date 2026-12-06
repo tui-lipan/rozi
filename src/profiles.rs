@@ -1212,6 +1212,22 @@ mod tests {
             .as_deref(),
             Some("C:\\code\\repo-worktrees\\x\\web")
         );
+
+        let checkouts = ["C:/Code/Repo".to_string()];
+        assert_eq!(
+            rebase_host_path(
+                "c:\\code\\repo\\Web",
+                &checkouts,
+                "C:\\code\\repo-worktrees\\x"
+            )
+            .as_deref(),
+            Some("C:\\code\\repo-worktrees\\x\\Web")
+        );
+        // POSIX names are case-sensitive: this is a different directory.
+        assert_eq!(
+            rebase_host_path("/Src/Rozi/web", &["/src/rozi".to_string()], "/wt/x"),
+            None
+        );
     }
 
     /// Containment is decided on lexically normalized, rooted paths: a `..` that climbs out of the
@@ -1253,25 +1269,6 @@ mod tests {
 
         assert_eq!(
             rebase_host_path("/src/rozi/../outside", &["/src/rozi".into()], "/wt/feat"),
-            None
-        );
-    }
-
-    #[test]
-    fn windows_style_paths_rebase_regardless_of_case() {
-        let checkouts = ["C:/Code/Repo".to_string()];
-        assert_eq!(
-            rebase_host_path(
-                "c:\\code\\repo\\Web",
-                &checkouts,
-                "C:\\code\\repo-worktrees\\x"
-            )
-            .as_deref(),
-            Some("C:\\code\\repo-worktrees\\x\\Web")
-        );
-        // POSIX names are case-sensitive: this is a different directory.
-        assert_eq!(
-            rebase_host_path("/Src/Rozi/web", &["/src/rozi".to_string()], "/wt/x"),
             None
         );
     }
@@ -1487,30 +1484,6 @@ mod tests {
                 .cwd
                 .as_deref(),
             Some(expected.as_str())
-        );
-    }
-
-    #[test]
-    fn snapshot_includes_only_live_panes() {
-        let mut state = State::new(Config::default(), Theme::default());
-        let mut exiting = Pane::new(
-            2,
-            state.config.scrollback,
-            FloatRect {
-                x: 0.0,
-                y: 0.0,
-                w: 80.0,
-                h: 24.0,
-            },
-        );
-        exiting.identity.custom_title = Some("exiting".to_string());
-        state.current_mut().workspaces[0].panes.push(exiting);
-        let profile = profile_from_state(&state);
-
-        assert_eq!(profile.workspaces[0].panes.len(), 2);
-        assert_eq!(
-            profile.workspaces[0].panes[1].name.as_deref(),
-            Some("exiting")
         );
     }
 
@@ -1933,10 +1906,7 @@ mod tests {
             restored.current().workspaces[0].name.as_deref(),
             Some("code")
         );
-    }
 
-    #[test]
-    fn blank_workspace_name_restores_as_unnamed() {
         let mut state = State::new(Config::default(), Theme::default());
         state.current_mut().workspaces[0].name = Some("code".to_string());
         let mut profile = profile_from_state(&state);

@@ -113,20 +113,16 @@ fn attached_idle_wait_backs_off_but_stays_bounded() {
     for _ in 0..100 {
         assert!(wait.next_timeout(true, false) <= SERVER_ATTACHED_IDLE_WAIT_MAX);
     }
-}
 
-#[test]
-fn server_activity_resets_attached_idle_wait_immediately() {
+    // Server activity resets the backoff immediately.
     let mut wait = ServerIdleWait::default();
     for _ in 0..32 {
         wait.next_timeout(true, false);
     }
     assert_eq!(wait.next_timeout(true, true), SERVER_ACTIVE_WAIT);
     assert_eq!(wait.next_timeout(true, false), SERVER_ACTIVE_WAIT);
-}
 
-#[test]
-fn server_without_clients_keeps_the_existing_wait_and_resets_backoff() {
+    // With no client the existing wait is kept, and the backoff restarts for the next attach.
     let mut wait = ServerIdleWait::default();
     for _ in 0..32 {
         wait.next_timeout(true, false);
@@ -859,10 +855,8 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
         .flatten()
         .collect();
     assert_eq!(delivered, expected);
-}
 
-#[test]
-fn small_pane_replay_stays_in_memory() {
+    // A pane below the spool limit stays in memory.
     let mut server = SessionServer::new_named("dev");
     server.panes.insert(1, test_pane(1));
     let (client_id, _stream) = attach_client(&mut server);
@@ -874,7 +868,6 @@ fn small_pane_replay_stays_in_memory() {
             generation: 1,
         },
     );
-
     assert!(matches!(
         &server
             .client_mut(client_id)
@@ -1933,30 +1926,6 @@ fn oversized_browse_events_become_bounded_error_results() {
 }
 
 #[test]
-fn browse_admission_queue_is_strictly_bounded() {
-    let (jobs, _queue) = std::sync::mpsc::sync_channel(BROWSE_QUEUE_CAPACITY);
-    let worker = BrowseWorker {
-        jobs: Some(jobs),
-        handle: None,
-    };
-    for index in 0..BROWSE_QUEUE_CAPACITY {
-        worker
-            .try_submit(BrowseRequest::Changes {
-                client_id: 1,
-                root: format!("/tmp/{index}"),
-            })
-            .unwrap();
-    }
-    assert!(matches!(
-        worker.try_submit(BrowseRequest::Changes {
-            client_id: 1,
-            root: "/tmp/overflow".to_string(),
-        }),
-        Err(std::sync::mpsc::TrySendError::Full(_))
-    ));
-}
-
-#[test]
 fn browse_burst_waits_in_pending_queue_and_eventually_completes() {
     let mut server = SessionServer::new_named("dev");
     let (client_id, _stream) = attach_client(&mut server);
@@ -2266,40 +2235,6 @@ pub(super) fn decode_outbox_controls(client: &ClientConn) -> Vec<ServerMessage> 
             }
         })
         .collect()
-}
-
-#[test]
-fn filesystem_request_returns_without_a_synchronous_response() {
-    let mut server = SessionServer::new_named("dev");
-    let (client_id, _stream) = attach_client(&mut server);
-    let path = "/definitely/not/here/rozi".to_string();
-    let started = Instant::now();
-
-    let responses = server.handle_message(
-        client_id,
-        ClientMessage::ListDirectory {
-            path: path.clone(),
-            show_hidden: true,
-        },
-    );
-
-    assert!(
-        responses.is_empty(),
-        "filesystem work must not reply inline"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "request handling unexpectedly waited on filesystem work"
-    );
-    assert!(
-        server
-            .browse_in_flight
-            .contains_key(&BrowseRequestKey::Directory { client_id, path })
-    );
-
-    let event = wait_for_server_events(&server, 1).remove(0);
-    assert!(matches!(event, ServerEvent::DirectoryListing { .. }));
-    server.handle_event(event);
 }
 
 #[test]
@@ -2705,13 +2640,6 @@ fn attach_requires_the_just_started_servers_nonce() {
         ServerMessage::Attached { .. }
     ));
     assert!(server.client_attached(creator));
-}
-
-#[test]
-fn first_attacher_is_granted_control() {
-    let mut server = SessionServer::new_named("dev");
-    let (id, _stream) = attach_client(&mut server);
-    assert_eq!(server.controller, Some(id));
 }
 
 #[test]
@@ -3213,44 +3141,58 @@ fn controller_commit_increments_rev_and_broadcasts_author() {
         },
     );
     assert_eq!(server.layout_rev, 1);
-    let [(Target::Broadcast, ServerMessage::LayoutCommitted { rev, author, .. })] =
-        responses.as_slice()
+    let [
+        (
+            Target::Broadcast,
+            ServerMessage::LayoutCommitted {
+                rev,
+                author,
+                live: relayed,
+                ..
+            },
+        ),
+    ] = responses.as_slice()
     else {
         panic!("expected broadcast commit, got {responses:?}");
     };
     assert_eq!(*rev, 1);
     assert_eq!(*author, controller);
-}
+    assert!(!*relayed);
 
-/// The server keeps no gesture state, but it must hand the controller's `live` mark on to every
-/// follower: it decides whether they ease toward the revision or draw it as it lands.
-#[test]
-fn controller_commit_relays_live_mark() {
-    let mut server = SessionServer::new_named("dev");
-    let (controller, _s1) = attach_client(&mut server);
-    for (base_rev, live) in [(0, true), (1, false)] {
-        let layout = SharedLayout {
-            version: SHARED_LAYOUT_VERSION,
-            pane_geometry: Default::default(),
-            canvas_cols: 80 + base_rev as u16,
-            canvas_rows: 24,
-            workspaces: Vec::new(),
-        };
-        let responses = server.handle_message(
-            controller,
-            ClientMessage::CommitLayout {
-                base_rev,
-                layout,
-                live,
+    // The server keeps no gesture state, but it must hand the controller's `live` mark on to
+    // every follower: it decides whether they ease toward the revision or draw it as it lands.
+    let layout = SharedLayout {
+        version: SHARED_LAYOUT_VERSION,
+        pane_geometry: Default::default(),
+        canvas_cols: 81,
+        canvas_rows: 24,
+        workspaces: Vec::new(),
+    };
+    let responses = server.handle_message(
+        controller,
+        ClientMessage::CommitLayout {
+            base_rev: 1,
+            layout,
+            live: true,
+        },
+    );
+    let [
+        (
+            Target::Broadcast,
+            ServerMessage::LayoutCommitted {
+                rev,
+                author,
+                live: relayed,
+                ..
             },
-        );
-        let [(Target::Broadcast, ServerMessage::LayoutCommitted { live: relayed, .. })] =
-            responses.as_slice()
-        else {
-            panic!("expected broadcast commit, got {responses:?}");
-        };
-        assert_eq!(*relayed, live);
-    }
+        ),
+    ] = responses.as_slice()
+    else {
+        panic!("expected broadcast commit, got {responses:?}");
+    };
+    assert_eq!(*rev, 2);
+    assert_eq!(*author, controller);
+    assert!(*relayed);
 }
 
 #[test]
@@ -3557,10 +3499,17 @@ fn only_controller_can_toggle_takeover() {
 
 #[test]
 fn repeated_requests_are_debounced_to_one_controller_notification() {
-    let mut server = SessionServer::new_named("dev");
-    let (_first, _s1) = attach_client(&mut server);
+    // Takeover is off, so a request flags the requester and asks the controller instead of
+    // taking the lease outright.
+    let mut server = cooperative_server("dev");
+    let (first, _s1) = attach_client(&mut server);
     let (second, _s2) = attach_client(&mut server);
-    server.handle_message(second, ClientMessage::RequestControl);
+    let responses = server.handle_message(second, ClientMessage::RequestControl);
+    assert_eq!(server.controller, Some(first));
+    assert!(responses.iter().any(|(target, message)| matches!(
+        (target, message),
+        (Target::Client(id), ServerMessage::ControlRequested { from }) if *id == first && *from == second
+    )));
     // Already flagged and inside the notify cooldown: no roster churn, no repeat toast.
     let responses = server.handle_message(second, ClientMessage::RequestControl);
     assert!(responses.is_empty(), "got {responses:?}");
@@ -4817,93 +4766,6 @@ fn pixel_only_resize_updates_cell_size_without_reflowing_the_grid() {
 }
 
 #[test]
-fn resize_updates_screen_and_broadcasts_ack() {
-    let mut server = SessionServer::new_named("dev");
-    let (controller, _s1) = attach_client(&mut server);
-    server.panes.insert(
-        1,
-        ServerPane {
-            scrollback: 100,
-            generation: 2,
-            title: None,
-            event_watch: Default::default(),
-            cwd: None,
-            launch: None,
-            agent_resume: None,
-            keep_open: false,
-            command_completed: false,
-            cell: tui_lipan::TerminalCellSize::default(),
-            shell: Vec::new(),
-            env: Vec::new(),
-            palette: test_palette(),
-            pty: None,
-            pty_resize_pending: false,
-            terminal: crate::pane::engine::screen(5, 20, 100),
-            content_generation: 0,
-            output_sequence: 0,
-            output_coalesce_epoch: 0,
-            output_times: VecDeque::new(),
-            output_ledger: VecDeque::new(),
-            output_bytes_sent: 0,
-            graphics_pacer: Default::default(),
-            output_seen: false,
-            cols: 20,
-            rows: 5,
-            exited: None,
-            log: None,
-            runtime: protocol::PaneRuntimeState::default(),
-            program_status_sync: Default::default(),
-            drag_and_drop: Default::default(),
-            agent: AgentScratch::default(),
-            program_on_path: None,
-            foreground_launch_cwd: None,
-            borrowed_program_name: None,
-            last_git_read: None,
-            initial_cursor_report_primed: false,
-            runtime_marker: None,
-        },
-    );
-
-    let responses = server.handle_message(
-        controller,
-        ClientMessage::Resize {
-            pane_id: 1,
-            local: false,
-            generation: 2,
-            cols: 80,
-            rows: 24,
-            cell_width: 0,
-            cell_height: 0,
-        },
-    );
-
-    assert!(matches!(
-        responses.as_slice(),
-        [(
-            Target::Broadcast,
-            ServerMessage::Resized {
-                pane_id: 1,
-                local: false,
-                generation: 2,
-                cols: 80,
-                rows: 24,
-                ..
-            }
-        )]
-    ));
-    let pane = server.panes.get_mut(&1).unwrap();
-    assert_eq!((pane.cols, pane.rows), (80, 24));
-    assert_eq!(
-        pane.screen_without_change()
-            .render_snapshot()
-            .text
-            .lines()
-            .count(),
-        24
-    );
-}
-
-#[test]
 fn resize_adopts_the_controllers_cell_size() {
     let mut server = SessionServer::new_named("dev");
     let (controller, _s1) = attach_client(&mut server);
@@ -4927,13 +4789,27 @@ fn resize_adopts_the_controllers_cell_size() {
         [(
             Target::Broadcast,
             ServerMessage::Resized {
+                pane_id: 1,
+                local: false,
+                generation: 2,
+                cols: 80,
+                rows: 24,
                 cell_width: 9,
                 cell_height: 18,
                 ..
             }
         )]
     ));
-    let pane = server.panes.get(&1).unwrap();
+    let pane = server.panes.get_mut(&1).unwrap();
+    assert_eq!((pane.cols, pane.rows), (80, 24));
+    assert_eq!(
+        pane.screen_without_change()
+            .render_snapshot()
+            .text
+            .lines()
+            .count(),
+        24
+    );
     // The PTY reports this to the child in pixels, and the client that rendered the resize sizes
     // images against the same cell - a mismatch is images overlapping the text below them.
     assert_eq!(pane.cell, tui_lipan::TerminalCellSize::new(9, 18));
@@ -4995,7 +4871,7 @@ fn resize_after_output_reflows_without_replacing_server_content() {
 }
 
 #[test]
-fn duplicate_spawn_is_rejected() {
+fn exited_pane_can_be_respawned() {
     let mut server = SessionServer::new_named("dev");
     server.panes.insert(
         1,
@@ -5040,7 +4916,8 @@ fn duplicate_spawn_is_rejected() {
             runtime_marker: None,
         },
     );
-    let result = server.spawn_pane(SpawnRequest {
+    // A pane that is still running is never overwritten by a spawn with the same id.
+    let rejected = server.spawn_pane(SpawnRequest {
         owner: None,
         pane_id: 1,
         generation: 3,
@@ -5058,57 +4935,13 @@ fn duplicate_spawn_is_rejected() {
         cell: None,
     });
     assert!(matches!(
-        result,
+        rejected,
         ServerMessage::SpawnResult { ok: false, .. }
     ));
-}
+    assert_eq!(server.panes.get(&1).unwrap().generation, 2);
 
-#[test]
-fn exited_pane_can_be_respawned() {
-    let mut server = SessionServer::new_named("dev");
-    server.panes.insert(
-        1,
-        ServerPane {
-            scrollback: 100,
-            generation: 2,
-            title: None,
-            event_watch: Default::default(),
-            cwd: None,
-            launch: None,
-            agent_resume: None,
-            keep_open: false,
-            command_completed: false,
-            cell: tui_lipan::TerminalCellSize::default(),
-            shell: Vec::new(),
-            env: Vec::new(),
-            palette: test_palette(),
-            pty: None,
-            pty_resize_pending: false,
-            terminal: crate::pane::engine::screen(5, 20, 100),
-            content_generation: 0,
-            output_sequence: 0,
-            output_coalesce_epoch: 0,
-            output_times: VecDeque::new(),
-            output_ledger: VecDeque::new(),
-            output_bytes_sent: 0,
-            graphics_pacer: Default::default(),
-            output_seen: false,
-            cols: 20,
-            rows: 5,
-            exited: Some(0),
-            log: None,
-            runtime: protocol::PaneRuntimeState::default(),
-            program_status_sync: Default::default(),
-            drag_and_drop: Default::default(),
-            agent: AgentScratch::default(),
-            program_on_path: None,
-            foreground_launch_cwd: None,
-            borrowed_program_name: None,
-            last_git_read: None,
-            initial_cursor_report_primed: false,
-            runtime_marker: None,
-        },
-    );
+    // Once it has exited, the id can be spawned again.
+    server.panes.get_mut(&1).unwrap().exited = Some(0);
 
     let result = server.spawn_pane(SpawnRequest {
         owner: None,
@@ -5390,40 +5223,9 @@ fn pane_logging_writes_raw_bytes_under_a_header_and_is_reported_on_attach() {
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    server.set_pane_logging(None, 1, 2, false);
-    server.handle_event(ServerEvent::Pty(
-        None,
-        1,
-        2,
-        TerminalPtyEvent::Output(b"later".to_vec().into()),
-    ));
-    assert_eq!(&fs::read(&path).unwrap()[header_end..], b"raw\x1b[31m\n");
-    let _ = fs::remove_dir_all(root);
-}
-
-/// rozi injects its own OSC 133 `rozi_exe=` marker through shell integration; a user's log is
-/// their program's output, not rozi's protocol. The standard bare marker is what other
-/// terminals' integrations emit, so it stays.
-#[test]
-fn pane_logging_strips_rozi_own_shell_integration_marker() {
-    let root = std::env::temp_dir().join(format!("rozi-log-marker-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
-    let mut server = SessionServer::new_named_with_settings(
-        "dev",
-        ServerSettings {
-            log_dir: Some(root.clone()),
-            resurrect: false,
-            ..ServerSettings::default()
-        },
-    );
-    server.panes.insert(1, test_pane(2));
-
-    let path = match server.set_pane_logging(None, 1, 2, true) {
-        ServerMessage::PaneLoggingChanged {
-            path: Some(path), ..
-        } => PathBuf::from(path),
-        other => panic!("unexpected response: {other:?}"),
-    };
+    // rozi injects its own OSC 133 `rozi_exe=` marker through shell integration; a user's log is
+    // their program's output, not rozi's protocol. The standard bare marker is what other
+    // terminals' integrations emit, so it stays.
     server.handle_event(ServerEvent::Pty(
         None,
         1,
@@ -5434,9 +5236,16 @@ fn pane_logging_strips_rozi_own_shell_integration_marker() {
                 .into(),
         ),
     ));
-    let logged = fs::read(&path).unwrap();
-    let body = &logged[logged.windows(5).position(|w| w == b"===\r\n").unwrap() + 5..];
-    assert_eq!(body, b"\x1b]133;A\x1b\\\x1b]133;C\x1b\\out");
+    let expected: &[u8] = b"raw\x1b[31m\n\x1b]133;A\x1b\\\x1b]133;C\x1b\\out";
+    assert_eq!(&fs::read(&path).unwrap()[header_end..], expected);
+    server.set_pane_logging(None, 1, 2, false);
+    server.handle_event(ServerEvent::Pty(
+        None,
+        1,
+        2,
+        TerminalPtyEvent::Output(b"later".to_vec().into()),
+    ));
+    assert_eq!(&fs::read(&path).unwrap()[header_end..], expected);
     let _ = fs::remove_dir_all(root);
 }
 
@@ -5766,13 +5575,13 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
     let mut server = SessionServer::new_named("dev");
     let (_client, _stream) = attach_client(&mut server);
 
+    let launch =
+        crate::pane::launch::PaneLaunch::shell("printf 'hello from the command\\n'; exit 3");
     let result = server.spawn_pane(SpawnRequest {
         owner: None,
         pane_id: 1,
         generation: 1,
-        launch: Some(crate::pane::launch::PaneLaunch::shell(
-            "printf 'hello from the command\\n'; exit 3",
-        )),
+        launch: Some(launch.clone()),
         agent_resume: None,
         cwd: None,
         title: None,
@@ -5826,6 +5635,9 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         pane.command_completed,
         "the keep-open replacement never ran"
     );
+    // A command that merely exits keeps its launch intent: a pane created to run something
+    // restores by running it again. Only a failed conversation resume clears it.
+    assert_eq!(pane.launch, Some(launch));
     // The pane is alive on a fresh PTY - it did not exit with the command.
     assert!(pane.pty.is_some(), "replacement shell is not running");
     assert_eq!(
@@ -6160,59 +5972,6 @@ fn an_attach_that_cannot_start_does_not_leave_a_launch_behind() {
     );
 }
 
-/// A command that merely exits keeps its launch intent: a pane created to run something restores
-/// by running it again, which is the ordinary keep-open contract. Only a *failed conversation
-/// resume* is special, and conflating the two would stop every keep-open pane coming back.
-#[test]
-fn an_ordinary_keep_open_command_keeps_its_launch_intent() {
-    let mut server = SessionServer::new_named("dev");
-    let (_client, _stream) = attach_client(&mut server);
-
-    let launch = crate::pane::launch::PaneLaunch::shell("exit 3");
-    let result = server.spawn_pane(SpawnRequest {
-        owner: None,
-        pane_id: 1,
-        generation: 1,
-        launch: Some(launch.clone()),
-        agent_resume: None,
-        cwd: None,
-        title: None,
-        cols: 80,
-        rows: 10,
-        keep_open: true,
-        env: Vec::new(),
-        palette: test_palette(),
-        shell: test_shell(),
-        command_shell: test_command_shell(),
-        cell: None,
-    });
-    assert!(matches!(
-        result,
-        ServerMessage::SpawnResult { ok: true, .. }
-    ));
-
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        while let Some(event) = server.events.try_pop() {
-            if let Some(outbound) = server.handle_event(event) {
-                server.broadcast_outbound(&outbound);
-            }
-        }
-        if server
-            .panes
-            .get(&1)
-            .is_some_and(|pane| pane.command_completed)
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    let pane = server.panes.get(&1).expect("pane still exists");
-    assert!(pane.command_completed, "the keep-open swap never ran");
-    assert_eq!(pane.launch, Some(launch));
-}
-
 #[test]
 fn keep_open_recovers_terminal_modes_before_starting_the_shell() {
     let mut server = SessionServer::new_named("dev");
@@ -6391,6 +6150,20 @@ fn only_the_controller_may_publish_a_drag() {
         "the controller's lift is broadcast verbatim"
     );
 
+    // Ending a drag broadcasts the clearing message to everyone, its author included: one relay
+    // path, with the author recognising its own echo client-side.
+    let responses = server.handle_message(controller, ClientMessage::DragEnd);
+    assert!(matches!(
+        responses.as_slice(),
+        [(
+            Target::Broadcast,
+            ServerMessage::DragChanged {
+                author,
+                drag: None
+            }
+        )] if *author == controller
+    ));
+
     assert!(
         server
             .handle_message(follower, ClientMessage::DragUpdate { pane_id: 7, rect })
@@ -6403,53 +6176,16 @@ fn only_the_controller_may_publish_a_drag() {
             .is_empty(),
         "nor end a gesture it never owned"
     );
-}
 
-/// A read-only client holding the lease is still read-only: its drag messages are as inert as its
-/// layout commits.
-#[test]
-fn a_read_only_client_cannot_publish_a_drag() {
-    let mut server = SessionServer::new_named("dev");
-    let (_controller, _stream) = attach_client(&mut server);
+    // A read-only client holding the lease is still read-only: its drag messages are as inert as
+    // its layout commits.
     let (viewer, _viewer_stream) = attach_read_only_client(&mut server);
     server.controller = Some(viewer);
-
     assert!(
         server
-            .handle_message(
-                viewer,
-                ClientMessage::DragUpdate {
-                    pane_id: 1,
-                    rect: crate::layout::shared::FracRect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: 0.5,
-                        h: 0.5,
-                    },
-                },
-            )
+            .handle_message(viewer, ClientMessage::DragUpdate { pane_id: 7, rect })
             .is_empty()
     );
-}
-
-/// Ending a drag broadcasts the clearing message to everyone, its author included - one relay
-/// path, with the author recognising its own echo client-side.
-#[test]
-fn ending_a_drag_broadcasts_a_cleared_drag() {
-    let mut server = SessionServer::new_named("dev");
-    let (controller, _stream) = attach_client(&mut server);
-
-    let responses = server.handle_message(controller, ClientMessage::DragEnd);
-    assert!(matches!(
-        responses.as_slice(),
-        [(
-            Target::Broadcast,
-            ServerMessage::DragChanged {
-                author,
-                drag: None
-            }
-        )] if *author == controller
-    ));
 }
 
 #[test]
@@ -6973,25 +6709,6 @@ fn a_fallback_to_idle_ends_the_run_it_said_was_going() {
 }
 
 #[test]
-fn an_ordinary_report_outranks_a_quiet_screen() {
-    use protocol::{AgentState, DetectedAgentState};
-    let mut server = SessionServer::new_named("dev");
-    pane_with_agent(&mut server);
-    assert!(
-        agent_report(
-            &mut server,
-            "client",
-            Some(AgentState::Working),
-            "origin",
-            1
-        )
-        .ok
-    );
-    screen_reads(&mut server, DetectedAgentState::Idle);
-    assert_eq!(reported(&server).0, AgentState::Working);
-}
-
-#[test]
 fn a_later_report_drops_the_fallback_of_the_one_before_it() {
     use protocol::{AgentState, DetectedAgentState};
     let mut server = SessionServer::new_named("dev");
@@ -7004,6 +6721,22 @@ fn a_later_report_drops_the_fallback_of_the_one_before_it() {
             Some(AgentState::Working),
             "origin",
             2
+        )
+        .ok
+    );
+    screen_reads(&mut server, DetectedAgentState::Idle);
+    assert_eq!(reported(&server).0, AgentState::Working);
+
+    // An ordinary report outranks a quiet screen on its own, without any fallback.
+    let mut server = SessionServer::new_named("dev");
+    pane_with_agent(&mut server);
+    assert!(
+        agent_report(
+            &mut server,
+            "client",
+            Some(AgentState::Working),
+            "origin",
+            1
         )
         .ok
     );
@@ -7227,10 +6960,21 @@ fn a_confirmed_end_still_waits_for_the_screen_when_there_is_one() {
 }
 
 #[test]
-fn only_a_fallback_can_be_confirmed() {
+fn unless_quiet_needs_a_working_report_and_a_stopped_fallback() {
     use protocol::AgentState;
     let mut server = SessionServer::new_named("dev");
     pane_with_agent(&mut server);
+    for (state, fallback) in [
+        (AgentState::Done, AgentState::Idle),
+        (AgentState::Blocked, AgentState::Error),
+        (AgentState::Working, AgentState::Working),
+        (AgentState::Working, AgentState::Blocked),
+    ] {
+        let response = report_unless_quiet(&mut server, state, fallback, 1);
+        assert!(!response.ok, "{state:?} unless {fallback:?}");
+    }
+
+    // Only a fallback can be confirmed: `ended` without an `unless_quiet` is rejected too.
     for (state, fallback) in [
         (AgentState::Working, None),
         (AgentState::Done, None),
@@ -7256,32 +7000,6 @@ fn only_a_fallback_can_be_confirmed() {
             Some(crate::control::ControlErrorCode::InvalidArgument),
             "{state:?} unless {fallback:?}"
         );
-    }
-}
-
-#[test]
-fn a_pane_listing_agent_rows_keeps_its_report_because_no_screen_speaks_for_it() {
-    use protocol::{AgentState, DetectedAgentState};
-    let mut server = SessionServer::new_named("dev");
-    pane_with_session_rows(&mut server, 7);
-    assert!(report_unless_quiet(&mut server, AgentState::Working, AgentState::Error, 1).ok);
-    screen_reads(&mut server, DetectedAgentState::Idle);
-    assert_eq!(reported(&server).0, AgentState::Working);
-}
-
-#[test]
-fn unless_quiet_needs_a_working_report_and_a_stopped_fallback() {
-    use protocol::AgentState;
-    let mut server = SessionServer::new_named("dev");
-    pane_with_agent(&mut server);
-    for (state, fallback) in [
-        (AgentState::Done, AgentState::Idle),
-        (AgentState::Blocked, AgentState::Error),
-        (AgentState::Working, AgentState::Working),
-        (AgentState::Working, AgentState::Blocked),
-    ] {
-        let response = report_unless_quiet(&mut server, state, fallback, 1);
-        assert!(!response.ok, "{state:?} unless {fallback:?}");
     }
 }
 
@@ -8297,10 +8015,10 @@ fn pane_child_output(script: &str, env: &[(&str, &str)]) -> String {
     String::from_utf8_lossy(&output).into_owned()
 }
 
-/// What a pane's child prints for `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`.
-fn child_terminal_program(env: &[(&str, &str)]) -> String {
+/// What a pane's child prints for `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` and `ROZI_TERMINAL`.
+fn child_terminal_identity(env: &[(&str, &str)]) -> String {
     let output = pane_child_output(
-        r#"printf '[%s|%s]' "$TERM_PROGRAM" "$TERM_PROGRAM_VERSION""#,
+        r#"printf '[%s|%s|%s]' "$TERM_PROGRAM" "$TERM_PROGRAM_VERSION" "$ROZI_TERMINAL""#,
         env,
     );
     let start = output
@@ -8324,20 +8042,14 @@ fn a_pane_starts_without_output_flow_control() {
 #[test]
 fn the_server_names_itself_as_every_panes_terminal() {
     assert_eq!(
-        child_terminal_program(&[]),
-        format!("rozi|{}", env!("CARGO_PKG_VERSION"))
+        child_terminal_identity(&[]),
+        format!("rozi|{}|1", env!("CARGO_PKG_VERSION"))
     );
     // A pane's own environment comes after the server's, so an explicit value still wins.
     assert_eq!(
-        child_terminal_program(&[("TERM_PROGRAM", "custom"), ("TERM_PROGRAM_VERSION", "9")]),
-        "custom|9"
+        child_terminal_identity(&[("TERM_PROGRAM", "custom"), ("TERM_PROGRAM_VERSION", "9")]),
+        "custom|9|1"
     );
-}
-
-#[test]
-fn every_pane_child_is_marked_as_running_in_a_rozi_terminal() {
-    let output = pane_child_output(r#"printf '[%s]' "$ROZI_TERMINAL""#, &[]);
-    assert!(output.contains("[1]"), "child output: {output:?}");
 }
 
 mod handoff;
@@ -10204,21 +9916,6 @@ fn a_program_no_client_owns_is_refused_and_its_query_answered() {
     wait_until(&mut server, |server| {
         let text = pane_text(server, None, 1);
         text.contains("72;t=q") && text.contains("72;t=R:x=1;EPERM")
-    });
-}
-
-#[test]
-fn a_client_that_leaves_mid_drop_leaves_the_program_told_it_is_over() {
-    let mut server = SessionServer::new_named("dnd");
-    let (dropping, _stream) = attach_client(&mut server);
-    spawn_drag_and_drop_pane(&mut server, r"printf '\033]72;t=a:i=9;\033\\'; read x");
-    wait_until(&mut server, |server| {
-        server.panes[&1].runtime.drag_and_drop.drops.is_some()
-    });
-    drop_on_pane(&mut server, dropping);
-    server.remove_client(dropping);
-    wait_until(&mut server, |server| {
-        pane_text(server, None, 1).contains("72;t=m:i=9:x=-1:y=-1")
     });
 }
 

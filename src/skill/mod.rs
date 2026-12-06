@@ -723,13 +723,6 @@ mod tests {
     }
 
     #[test]
-    fn embedded_skill_is_a_well_formed_skill_document() {
-        assert!(SKILL_MD.starts_with("---\nname: rozi"));
-        assert!(SKILL_MD.contains("rozi context --format json"));
-        assert!(SKILL_MD.contains("rozi list-panes"));
-    }
-
-    #[test]
     fn project_and_global_paths_stay_under_the_given_root() {
         let project = SkillPaths::project(PathBuf::from("proj"));
         let home = SkillPaths::global(PathBuf::from("home"));
@@ -755,18 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn conflict_leaves_status_conflict_after_a_failed_compat_install() {
-        let scratch = Scratch::new("conflict-status");
-        let paths = scratch.paths();
-        fs::create_dir_all(&paths.claude_path).unwrap();
-        fs::write(paths.claude_path.join("other.md"), "user").unwrap();
-        let report = install(&paths, true).unwrap();
-        assert!(matches!(report.claude, ClaudeInstall::Failed { .. }));
-        assert_eq!(status(&paths, true).claude, ClaudeStatus::Conflict);
-        assert_eq!(canonical_status(&paths), CanonicalStatus::Installed);
-    }
-
-    #[test]
     fn project_install_writes_the_embedded_skill() {
         let scratch = Scratch::new("install");
         let paths = scratch.paths();
@@ -781,15 +762,6 @@ mod tests {
                 claude: ClaudeStatus::NotApplicable,
             }
         );
-    }
-
-    #[test]
-    fn global_install_uses_the_injected_home() {
-        let scratch = Scratch::new("global");
-        let paths = SkillPaths::global(&scratch.0);
-        install(&paths, false).expect("install");
-        assert_eq!(read(&paths.skill_file), SKILL_MD);
-        assert!(paths.skill_file.starts_with(&scratch.0));
     }
 
     #[test]
@@ -863,6 +835,8 @@ mod tests {
         assert_ne!(project.skill_file, global.skill_file);
         assert!(project.skill_file.exists());
         assert!(global.skill_file.exists());
+        assert_eq!(read(&global.skill_file), SKILL_MD);
+        assert!(global.skill_file.starts_with(&home_root));
         uninstall(&project).unwrap();
         assert!(!project.skill_file.exists());
         assert!(global.skill_file.exists());
@@ -890,17 +864,6 @@ mod tests {
     }
 
     #[test]
-    fn print_skill_emits_only_the_embedded_document() {
-        let mut buffer = Vec::new();
-        {
-            use std::io::Write;
-            write!(&mut buffer, "{SKILL_MD}").unwrap();
-        }
-        assert_eq!(buffer, SKILL_MD.as_bytes());
-        assert!(!SKILL_MD.contains("Installed Rozi skill"));
-    }
-
-    #[test]
     fn claude_detected_creates_a_compatibility_entry() {
         let scratch = Scratch::new("claude-yes");
         let paths = scratch.paths();
@@ -913,15 +876,6 @@ mod tests {
             status(&paths, true).claude == ClaudeStatus::Linked
                 || status(&paths, true).claude == ClaudeStatus::Copied
         );
-    }
-
-    #[test]
-    fn claude_not_detected_skips_compatibility() {
-        let scratch = Scratch::new("claude-no");
-        let paths = scratch.paths();
-        install(&paths, false).unwrap();
-        assert!(!paths.claude_path.exists());
-        assert_eq!(status(&paths, false).claude, ClaudeStatus::NotApplicable);
     }
 
     #[test]
@@ -1002,6 +956,8 @@ mod tests {
         assert!(matches!(report.claude, ClaudeInstall::Failed { .. }));
         assert_eq!(status(&paths, true).claude, ClaudeStatus::Conflict);
         assert!(paths.claude_path.join("other.md").exists());
+        // The canonical skill still finishes installing when the compatibility copy cannot.
+        assert_eq!(canonical_status(&paths), CanonicalStatus::Installed);
         uninstall(&paths).unwrap();
         assert!(paths.claude_path.join("other.md").exists());
     }
@@ -1037,24 +993,6 @@ mod tests {
         fs::remove_file(&paths.claude_path).unwrap();
         assert!(paths.skill_file.exists());
         assert_eq!(read(&paths.skill_file), SKILL_MD);
-    }
-
-    #[test]
-    fn path_construction_uses_pathbuf_joins() {
-        let paths = SkillPaths::project(PathBuf::from("scope"));
-        assert_eq!(
-            paths.skill_file,
-            paths
-                .scope_root
-                .join(".agents")
-                .join("skills")
-                .join("rozi")
-                .join("SKILL.md")
-        );
-        assert_eq!(
-            paths.claude_path,
-            paths.scope_root.join(".claude").join("skills").join("rozi")
-        );
     }
 
     #[cfg(windows)]

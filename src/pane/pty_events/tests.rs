@@ -707,16 +707,6 @@ fn copy_mode_drops_pastes_into_its_pane() {
 }
 
 #[test]
-fn synchronized_targets_default_to_source_only() {
-    let mut state = State::new(crate::config::Config::default(), Theme::default());
-    state.current_mut().workspaces[0]
-        .panes
-        .push(Pane::new(2, 100, rect()));
-
-    assert_eq!(synchronized_key_targets(&state, 1), vec![1]);
-}
-
-#[test]
 fn pane_status_notification_policy_is_controller_only_and_configurable() {
     let mut config = crate::config::Config::default();
     config.notifications.enabled = true;
@@ -1473,7 +1463,6 @@ fn pane_animation_styles_keep_the_pty_grid_stable() {
 #[test]
 fn synchronized_targets_exclude_floating_and_scratch() {
     let mut state = State::new(crate::config::Config::default(), Theme::default());
-    state.current_mut().workspaces[0].synchronized = true;
     state.current_mut().workspaces[0]
         .panes
         .push(Pane::new(2, 100, rect()));
@@ -1485,6 +1474,10 @@ fn synchronized_targets_exclude_floating_and_scratch() {
         .push(Pane::new(4, 100, rect()));
     state.scratch.panes.push(Pane::new(5, 100, rect()));
 
+    // Without synchronization a key reaches only its own pane.
+    assert_eq!(synchronized_key_targets(&state, 1), vec![1]);
+
+    state.current_mut().workspaces[0].synchronized = true;
     assert_eq!(synchronized_key_targets(&state, 1), vec![1, 2, 4]);
     assert_eq!(synchronized_key_targets(&state, 3), vec![3]);
     assert_eq!(synchronized_key_targets(&state, 5), vec![5]);

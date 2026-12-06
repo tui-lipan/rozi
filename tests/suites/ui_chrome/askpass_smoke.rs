@@ -158,20 +158,14 @@ fn a_second_prompt_queues_behind_the_one_on_screen() {
             .expect("answer the first");
         let frame = rendered_lines(&mut backend);
         assert!(frame.contains("dev@second"), "second follows:\n{frame}");
-    });
-}
 
-/// Answering the last prompt takes the modal down; nothing is left covering the workspace once
-/// ssh has what it asked for.
-#[test]
-fn answering_the_last_prompt_closes_the_modal() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = askpass_backend(AskpassKind::Secret, "dev@workbox's password: ");
+        // Answering the last prompt takes the modal down; nothing is left covering the workspace
+        // once ssh has what it asked for.
         backend
             .dispatch(rozi::Msg::SubmitRemoteAskpass)
-            .expect("answer");
+            .expect("answer the second");
         let frame = rendered_lines(&mut backend);
-        assert!(!frame.contains("dev@workbox"), "modal dismissed:\n{frame}");
+        assert!(!frame.contains("dev@second"), "modal dismissed:\n{frame}");
     });
 }
 
@@ -389,32 +383,24 @@ fn remote_install_names_what_it_would_write_and_offers_the_two_answers() {
         // screen asks "install?", so a bare `Yes` would answer nothing.
         assert!(frame.contains("Install"), "{frame}");
         assert!(frame.contains("Cancel"), "{frame}");
-        backend.dispatch(rozi::Msg::CancelRemoteAskpass).unwrap();
-        assert!(backend.state().askpass.is_none());
-    });
-}
 
-/// The facts are rows, not one grey paragraph: the host — what the user is deciding about —
-/// stands out from the labels beside it.
-#[test]
-fn remote_install_highlights_the_host_against_muted_labels() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = askpass_backend(
-            AskpassKind::Install { probe_epoch: None },
-            "Host: dev@workbox\nDestination: ~/.local/share/rozi/remote/0.0.17/rozi\nVersion: 0.0.17",
-        );
+        // The facts are rows, not one grey paragraph: the host — what the user is deciding about —
+        // stands out from the labels beside it.
         let (label_x, label_y) = label_cell(&mut backend, "Host");
         let (host_x, host_y) = label_cell(&mut backend, "dev@workbox");
         let (path_x, path_y) = label_cell(&mut backend, "~/.local/share/rozi/remote/0.0.17/rozi");
         assert_eq!(label_y, host_y, "label and value share a row");
-        let frame = backend.capture_frame();
-        let label = frame.cell(label_x, label_y).fg;
-        let host = frame.cell(host_x, host_y).fg;
-        let path = frame.cell(path_x, path_y).fg;
+        let cells = backend.capture_frame();
+        let label = cells.cell(label_x, label_y).fg;
+        let host = cells.cell(host_x, host_y).fg;
+        let path = cells.cell(path_x, path_y).fg;
         assert_ne!(label, host, "the host is not drawn in the label's colour");
         assert_ne!(label, path, "a value is not drawn in the label's colour");
         assert_ne!(host, path, "the host is the accented value");
         assert!(!rendered_lines(&mut backend).contains("Host:"));
+
+        backend.dispatch(rozi::Msg::CancelRemoteAskpass).unwrap();
+        assert!(backend.state().askpass.is_none());
     });
 }
 
@@ -502,23 +488,6 @@ fn label_cell(backend: &mut TestBackend<AppRoot>, label: &str) -> (u16, u16) {
     panic!("`{label}` is not on screen:\n{}", lines.join("\n"));
 }
 
-/// The whole point of the answer row: which answer `Enter` commits is legible without reading a
-/// word of it. A grid of characters cannot see that, so this measures the fill.
-#[test]
-fn the_focused_answer_is_filled_and_the_other_one_is_not() {
-    rozi::test_support::on_large_stack(|| {
-        let mut backend = askpass_backend(AskpassKind::Confirm, "Allow use of key?");
-        let (yes_x, yes_y) = label_cell(&mut backend, "Yes");
-        let (no_x, no_y) = label_cell(&mut backend, "No");
-        let filled = backend.capture_frame().cell(yes_x, yes_y).bg;
-        let plain = backend.capture_frame().cell(no_x, no_y).bg;
-        assert_ne!(
-            filled, plain,
-            "the focused chip carries a fill the unfocused one does not: {filled:?} / {plain:?}"
-        );
-    });
-}
-
 /// Focus is the selection in an answer row, so what the arrows move is what `Enter` commits.
 #[test]
 fn the_answer_row_opens_on_the_affirmative_and_the_arrows_walk_it() {
@@ -530,6 +499,16 @@ fn the_answer_row_opens_on_the_affirmative_and_the_arrows_walk_it() {
                 .focused_key()
                 .is_some_and(|key| key.as_ref() == "rozi-dialog-answer-1"),
             "the dialog opens on the answer the user came for"
+        );
+        // Which answer `Enter` commits is legible without reading a word of it. A grid of
+        // characters cannot see that, so this measures the fill.
+        let (yes_x, yes_y) = label_cell(&mut backend, "Yes");
+        let (no_x, no_y) = label_cell(&mut backend, "No");
+        let filled = backend.capture_frame().cell(yes_x, yes_y).bg;
+        let plain = backend.capture_frame().cell(no_x, no_y).bg;
+        assert_ne!(
+            filled, plain,
+            "the focused chip carries a fill the unfocused one does not: {filled:?} / {plain:?}"
         );
         backend
             .send_key(KeyEvent::new(KeyCode::Left, KeyMods::NONE))

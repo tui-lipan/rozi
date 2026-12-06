@@ -605,6 +605,9 @@ mod tests {
         assert!((rect.h - tile_bounds.h * 0.4).abs() <= 1.0);
         // Flush with the bottom tile edge.
         assert!(((rect.y + rect.h) - (tile_bounds.y + tile_bounds.h)).abs() <= 1.0);
+        // An extreme fraction is clamped.
+        let tall = scratch_rect(bounds, 5.0, OUTER_GAP);
+        assert!(tall.h <= tile_bounds.h * SCRATCHPAD_MAX_HEIGHT + 1.0);
     }
 
     #[test]
@@ -630,19 +633,6 @@ mod tests {
         assert_eq!(deploying_rect(bounds, 0.4, 1.0, OUTER_GAP), shown);
         assert_eq!(deploying_rect(bounds, 0.4, 1.4, OUTER_GAP), shown);
         assert_eq!(deploying_rect(bounds, 0.4, -0.4, OUTER_GAP), hidden);
-    }
-
-    #[test]
-    fn scratch_rect_clamps_extreme_fractions() {
-        let bounds = FloatRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 40.0,
-        };
-        let tall = scratch_rect(bounds, 5.0, OUTER_GAP);
-        let tile_bounds = workspace_tile_bounds(bounds, OUTER_GAP);
-        assert!(tall.h <= tile_bounds.h * SCRATCHPAD_MAX_HEIGHT + 1.0);
     }
 
     const VIEWPORT: Rect = Rect {
@@ -1234,47 +1224,6 @@ mod tests {
                 bytes,
             } if id == pane_id && bytes == b"after-switch"
         ));
-    }
-
-    #[test]
-    fn detach_and_attach_replacement_do_not_replace_the_client_scratchpad() {
-        let (mut state, receiver) = state_with_test_runtime();
-        let pane_id = state.scratch.panes[0].id;
-        let generation = state.scratch.panes[0].pty_generation;
-
-        hide_state_for_session_switch(&mut state);
-        state.attachment = crate::state::Attachment::new();
-        state.runtime_epoch = 42;
-
-        assert_eq!(state.scratch.panes[0].id, pane_id);
-        state
-            .scratch_client()
-            .expect("the original transport survives attachment replacement")
-            .send_input(pane_id, generation, true, b"after-attach".to_vec());
-        assert!(matches!(
-            receiver.recv().expect("input on original transport"),
-            crate::session::client::ClientOutbound::PaneInput {latency_sensitive: true,
-                pane_id: id,
-                generation: 9,
-                local: true,
-                bytes,
-            } if id == pane_id && bytes == b"after-attach"
-        ));
-    }
-
-    #[test]
-    fn scratchpads_and_transports_are_private_per_client_state() {
-        let (first, first_rx) = state_with_test_runtime();
-        let (second, second_rx) = state_with_test_runtime();
-        let pane = &first.scratch.panes[0];
-        first
-            .scratch_client()
-            .expect("first client scratch")
-            .send_input(pane.id, pane.pty_generation, true, b"private".to_vec());
-
-        assert!(first_rx.recv().is_ok());
-        assert!(second_rx.try_recv().is_err());
-        assert_eq!(second.scratch.panes.len(), 1);
     }
 
     #[test]

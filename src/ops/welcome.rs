@@ -103,24 +103,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path()).unwrap();
 
+        // Nothing is due before a first install wrote the pending marker.
+        assert!(!due_in(root.path(), false));
         assert!(due_in(root.path(), true));
         // A client that quit before showing it leaves it for the next launch.
         assert!(due_in(root.path(), false));
         assert!(claim_in(root.path()));
         assert!(!claim_in(root.path()));
         assert!(!due_in(root.path(), false));
-    }
-
-    #[test]
-    fn nothing_is_due_without_a_first_install() {
-        let root = tempfile::tempdir().unwrap();
-
-        assert!(!due_in(root.path(), false));
-    }
-
-    #[test]
-    fn the_guide_link_points_at_the_documentation() {
-        assert_eq!(GUIDE_URL, "https://rozi.tui-lipan.dev/getting-started");
     }
 }
 

@@ -906,18 +906,6 @@ mod tests {
     }
 
     #[test]
-    fn undeploy_forgets_the_record_and_removes_an_unshared_bundle() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = store(&temp);
-        let bundle = bundle("demo", "hello");
-        send(&store, &bundle, 1024);
-        assert!(store.undeploy("demo").unwrap());
-        assert!(store.status().unwrap().is_empty());
-        assert!(!temp.path().join(BUNDLES).join(bundle.digest()).exists());
-        assert!(!store.undeploy("demo").unwrap());
-    }
-
-    #[test]
     fn metadata_survives_a_new_store_for_the_same_session() {
         let temp = tempfile::tempdir().unwrap();
         let bundle = bundle("demo", "hello");
@@ -992,6 +980,8 @@ mod tests {
         assert_eq!(stored_bundles(&temp), [second.digest().to_string()]);
         assert!(store.undeploy("demo").unwrap());
         assert!(stored_bundles(&temp).is_empty());
+        assert!(store.status().unwrap().is_empty());
+        assert!(!store.undeploy("demo").unwrap());
     }
 
     #[test]

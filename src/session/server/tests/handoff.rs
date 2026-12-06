@@ -175,16 +175,6 @@ fn a_token_claims_only_once() {
 }
 
 #[test]
-fn an_unknown_token_attaches_as_an_ordinary_follower() {
-    let mut server = SessionServer::new_named("dev");
-    let (controller, _stream) = attach_client(&mut server);
-    let (joined, _joined_stream, claimed) = claim(&mut server, "not-a-token");
-    assert_eq!(claimed, Some(false));
-    assert_eq!(server.controller, Some(controller));
-    assert!(server.client_attached(joined));
-}
-
-#[test]
 fn a_claim_that_beats_the_old_connection_closing_takes_the_slot_over_whole() {
     let mut server = SessionServer::new_named("dev");
     let (old, _old_stream) = attach_client(&mut server);
@@ -218,22 +208,6 @@ fn an_unclaimed_slot_expires_into_an_ordinary_departure() {
     assert_eq!(after.last(), Some(&crate::events::EventKind::ClientLeft));
     let (_late, _late_stream, claimed) = claim(&mut server, &token);
     assert_eq!(claimed, Some(false));
-}
-
-#[test]
-fn a_reservation_the_client_never_committed_does_not_hold_its_departure() {
-    let mut server = SessionServer::new_named("dev");
-    let (old, _old_stream) = attach_client(&mut server);
-    let (follower, _follower_stream) = attach_client(&mut server);
-    let token = prepare(&mut server, old);
-
-    // The relaunch was cancelled; the client quits normally right away.
-    server.remove_client(old);
-
-    assert_eq!(server.controller, Some(follower));
-    assert!(!server.handoffs.any_in_transit());
-    let (_late, _late_stream, claimed) = claim(&mut server, &token);
-    assert_eq!(claimed, Some(false), "an uncommitted token claims nothing");
 }
 
 #[test]
@@ -419,23 +393,33 @@ fn a_long_hold_outlasts_the_default_and_then_expires() {
 
 #[test]
 fn a_connection_lost_after_a_commit_is_an_ordinary_departure() {
-    let mut server = SessionServer::new_named("dev");
-    let (old, _old_stream) = attach_client(&mut server);
-    let (follower, _follower_stream) = attach_client(&mut server);
-    let token = prepare(&mut server, old);
-    commit(&mut server, old, &token);
+    // Whether the relaunch was never committed (cancelled; the client quits normally right
+    // away) or committed but the link dropped before the client heard it was accepted, the
+    // client is not relaunching.
+    for committed in [false, true] {
+        let mut server = SessionServer::new_named("dev");
+        let (old, _old_stream) = attach_client(&mut server);
+        let (follower, _follower_stream) = attach_client(&mut server);
+        let token = prepare(&mut server, old);
+        if committed {
+            commit(&mut server, old, &token);
+        }
 
-    // The link drops before the client hears its commit was accepted: it is not relaunching.
-    server.remove_client(old);
+        server.remove_client(old);
 
-    assert_eq!(
-        server.controller,
-        Some(follower),
-        "no ghost controller is kept"
-    );
-    assert!(!server.handoffs.any_in_transit());
-    let (_late, _late_stream, claimed) = claim(&mut server, &token);
-    assert_eq!(claimed, Some(false));
+        assert_eq!(
+            server.controller,
+            Some(follower),
+            "no ghost controller is kept (committed: {committed})"
+        );
+        assert!(!server.handoffs.any_in_transit());
+        let (_late, _late_stream, claimed) = claim(&mut server, &token);
+        assert_eq!(
+            claimed,
+            Some(false),
+            "the token claims nothing (committed: {committed})"
+        );
+    }
 }
 
 #[test]

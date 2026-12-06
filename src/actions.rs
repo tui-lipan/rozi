@@ -1232,37 +1232,6 @@ mod tests {
                 "the picker highlights the workspace's current layout",
             );
 
-            let grid = LayoutKind::all()
-                .iter()
-                .position(|kind| *kind == LayoutKind::Grid)
-                .expect("grid is a layout");
-            backend
-                .dispatch(Msg::SelectLayout(grid))
-                .expect("select grid layout");
-
-            assert!(
-                !backend.state().show_layout_picker,
-                "selecting a layout closes the picker",
-            );
-            assert!(backend.state().layout_picker.is_none());
-            let active = backend.state().current().active_workspace;
-            assert_eq!(
-                backend.state().current().workspaces[active].layout_kind,
-                LayoutKind::Grid,
-            );
-        });
-    }
-
-    #[test]
-    fn layout_picker_previews_on_highlight_and_reverts_on_cancel() {
-        use crate::Msg;
-        use crate::layout::model::LayoutKind;
-
-        with_backend(|mut backend| {
-            backend
-                .dispatch(Msg::RunAction(Action::OpenLayoutPicker))
-                .expect("open layout picker");
-
             let columns = LayoutKind::all()
                 .iter()
                 .position(|kind| *kind == LayoutKind::Columns)
@@ -1286,6 +1255,28 @@ mod tests {
                 backend.state().current().workspaces[active].layout_kind,
                 LayoutKind::Dwindle,
             );
+
+            backend
+                .dispatch(Msg::RunAction(Action::OpenLayoutPicker))
+                .expect("reopen layout picker");
+            let grid = LayoutKind::all()
+                .iter()
+                .position(|kind| *kind == LayoutKind::Grid)
+                .expect("grid is a layout");
+            backend
+                .dispatch(Msg::SelectLayout(grid))
+                .expect("select grid layout");
+
+            assert!(
+                !backend.state().show_layout_picker,
+                "selecting a layout closes the picker",
+            );
+            assert!(backend.state().layout_picker.is_none());
+            let active = backend.state().current().active_workspace;
+            assert_eq!(
+                backend.state().current().workspaces[active].layout_kind,
+                LayoutKind::Grid,
+            );
         });
     }
 
@@ -1295,42 +1286,6 @@ mod tests {
     // handler at all here, since no shared session exists to enable it.
     const NOT_ATTACHED: &str = "Not attached to a session";
     const COMMAND_FAILED: &str = "Command failed\0toast test failure";
-
-    #[test]
-    fn a_channel_replaces_its_own_toast_when_the_state_behind_it_changes() {
-        use crate::Msg;
-
-        with_backend(|mut backend| {
-            let layout_slot = crate::pane::pty_events::ToastKey::Channel(ToastChannel::LayoutMode);
-
-            backend
-                .dispatch(Msg::RunAction(Action::ToggleLayout))
-                .expect("dispatch first layout cycle");
-            let first = backend
-                .state()
-                .replaceable_toasts
-                .get(&layout_slot)
-                .expect("the layout toast is tracked")
-                .id();
-
-            backend
-                .dispatch(Msg::RunAction(Action::ToggleLayout))
-                .expect("dispatch second layout cycle");
-            let second = backend
-                .state()
-                .replaceable_toasts
-                .get(&layout_slot)
-                .expect("the replacement layout toast is tracked")
-                .id();
-
-            // A new overlay id, unlike the renew case: the layout name changed, so the channel's
-            // previous message is superseded rather than kept alive.
-            assert_ne!(
-                first, second,
-                "changed text in a channel must replace, not renew",
-            );
-        });
-    }
 
     /// Column and row where `needle` starts on the painted screen.
     fn painted_at(
@@ -1420,6 +1375,7 @@ mod tests {
                 .expect("dispatch first layout cycle");
             backend.advance(std::time::Duration::from_millis(500));
             let first = tracked_text(&backend, layout_slot).expect("the layout toast is tracked");
+            let first_id = backend.state().replaceable_toasts[&layout_slot].id();
             let (_, row) = painted_at(&backend, &first).expect("the first toast settles");
 
             backend
@@ -1427,6 +1383,13 @@ mod tests {
                 .expect("dispatch second layout cycle");
             let second = tracked_text(&backend, layout_slot).expect("the replacement is tracked");
             assert_ne!(first, second);
+            // A new overlay id, unlike the renew case: the layout name changed, so the channel's
+            // previous message is superseded rather than kept alive.
+            assert_ne!(
+                first_id,
+                backend.state().replaceable_toasts[&layout_slot].id(),
+                "changed text in a channel must replace, not renew",
+            );
             assert!(
                 !travels(&mut backend, &second),
                 "the replacement does not travel"

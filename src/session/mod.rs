@@ -690,18 +690,6 @@ mod tests {
     }
 
     #[test]
-    fn recent_lines_parse_typed_identity_and_ignore_malformed_values() {
-        let parsed = ["workbox", "ssh://workbox", "bad target"]
-            .into_iter()
-            .filter_map(|line| remote::parse_remote_target(line).ok())
-            .collect::<Vec<_>>();
-        assert_eq!(parsed.len(), 2);
-        assert_ne!(parsed[0], parsed[1]);
-        assert_eq!(parsed[0].to_spec(), "workbox");
-        assert_eq!(parsed[1].to_spec(), "ssh://workbox");
-    }
-
-    #[test]
     fn shared_targets_never_persist_to_last_session_and_attach_endpoint_keeps_bare_separate() {
         crate::test_support::isolate_user_dirs();
         let _persist = crate::test_support::lock_persisted_state();

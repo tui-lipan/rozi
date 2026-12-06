@@ -59,7 +59,6 @@
 //! workspace**; treat CI as the first real verification of any of it.
 
 pub(crate) mod attachments;
-pub(crate) mod desktop_fonts;
 pub(crate) mod desktop_identity;
 pub(crate) mod desktop_instance;
 pub mod fs_security;

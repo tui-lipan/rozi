@@ -5,7 +5,7 @@ use std::process::Command;
 
 use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar};
 use tui_lipan_desktop::{
-    CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, WindowIcon,
+    CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, SystemFonts, WindowIcon,
 };
 
 const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo.png");
@@ -38,7 +38,12 @@ fn main() -> std::process::ExitCode {
                 },
                 None => WindowIcon::from_png(ROZI_ICON)?,
             };
+            let fonts = SystemFonts::discover();
+            let picker_fonts = fonts.clone();
+            root =
+                root.with_desktop_font_families(move || picker_fonts.refresh_monospace_families());
             let mut options = DesktopOptions::default()
+                .with_system_fonts(fonts)
                 .with_title("rozi")
                 .with_app_id(rozi::app::DESKTOP_APP_ID)
                 .with_open_documents(open_documents)

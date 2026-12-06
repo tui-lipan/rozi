@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use tui_lipan::FocusChanged;
@@ -24,6 +25,7 @@ use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
 
 pub struct AppRoot {
     config: Config,
+    desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
     startup_profile: Option<StartupProfile>,
     /// The first pane's directory for a created session (`sessions new --cwd`, `worktrees open`).
     startup_cwd: Option<StartupCwd>,
@@ -85,6 +87,7 @@ impl Default for AppRoot {
         let config = Config::default();
         Self {
             config,
+            desktop_font_families: None,
             startup_profile: None,
             startup_cwd: None,
             startup_messages: Vec::new(),
@@ -140,6 +143,7 @@ impl AppRoot {
         });
         Self {
             config,
+            desktop_font_families: None,
             startup_profile,
             startup_cwd: None,
             startup_messages,
@@ -172,6 +176,15 @@ impl AppRoot {
     /// Queue a frontend warning for the first frame.
     pub fn with_startup_warning(mut self, message: impl Into<String>) -> Self {
         self.startup_messages.push(message.into());
+        self
+    }
+
+    /// Provide the desktop renderer's refreshed list of installed monospace families.
+    pub fn with_desktop_font_families(
+        mut self,
+        families: impl Fn() -> Vec<String> + 'static,
+    ) -> Self {
+        self.desktop_font_families = Some(Rc::new(families));
         self
     }
 
@@ -332,6 +345,9 @@ impl Component for AppRoot {
                 }
             }
         }
+        state
+            .desktop_font_families
+            .clone_from(&self.desktop_font_families);
         state.relaunch.handover = self.handover.clone();
         state.relaunch.finds_binaries = self.finds_binaries;
         state.control_socket_path = self

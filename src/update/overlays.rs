@@ -333,7 +333,9 @@ pub(super) fn settings_choice_save(ctx: &mut Context<AppRoot>) -> Update {
         return Update::none();
     };
     if editor.action == crate::state::SettingsAction::DesktopFamily {
-        if editor.index != editor.original_index {
+        if editor.index == editor.original_index {
+            crate::ops::config::sync_desktop_font(ctx);
+        } else {
             let value =
                 crate::state::family_choice_value(editor.index, &editor.options[editor.index]);
             if let Err(error) =
@@ -369,7 +371,11 @@ fn open_settings_choice(
         return Update::full();
     }
     let ring = if action == crate::state::SettingsAction::DesktopFamily {
-        let installed = crate::platform::desktop_fonts::monospace_families();
+        let installed = ctx
+            .state
+            .desktop_font_families
+            .as_ref()
+            .map_or_else(Vec::new, |families| families());
         crate::state::family_choices(action.spec().label, &ctx.state.config, installed)
     } else if let Some(ring) = action.choice_ring(&ctx.state.config) {
         ring

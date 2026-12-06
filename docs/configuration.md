@@ -319,7 +319,7 @@ the failed row.
 Open **Settings → Desktop** to pick an installed monospace family or the system default,
 set font size, ligatures, and background opacity, or choose what a second launch does. On macOS,
 the page also offers title bar and Option-key settings. Choosing a family replaces the configured
-family list.
+family list. Reopen the font picker to see fonts installed while rozi is running.
 
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, bold-as-bright, initial window size, an ordered font fallback list, OpenType

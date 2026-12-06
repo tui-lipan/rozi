@@ -9,8 +9,9 @@ publish = false
 [workspace]
 
 [dependencies]
-rozi = { path = "..", features = ["desktop-font-picker"] }
-tui-lipan-desktop = "0.2.0"
+rozi = { path = ".." }
+# Return to the registry release once it includes the shared system font catalog.
+tui-lipan-desktop = { git = "https://github.com/tui-lipan/tui-lipan-desktop.git", rev = "94484d9d4a86b6fb5043116a00c1cef49b2566ec" }
 
 [features]
 ghostty-engine = ["rozi/ghostty-engine"]

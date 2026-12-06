@@ -206,13 +206,14 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     // visibility is client-local view chrome, so the file must not reach in and open or close a
     // running client's sidebar - not on an unrelated edit, and not on an edit to the key itself.
     ctx.state.sidebar.reconcile(&new_config.sidebar);
-    // Dynamic preset indices belong to the configuration the choice dialog was opened from.
-    if ctx
-        .state
-        .settings_choice
-        .as_ref()
-        .is_some_and(|editor| editor.action == crate::state::SettingsAction::SidebarLayoutPreset)
-    {
+    // Preset indices and font preview snapshots belong to the config that opened the picker.
+    if ctx.state.settings_choice.as_ref().is_some_and(|editor| {
+        matches!(
+            editor.action,
+            crate::state::SettingsAction::SidebarLayoutPreset
+                | crate::state::SettingsAction::DesktopFamily
+        )
+    }) {
         ctx.state.settings_choice = None;
         ctx.request_focus(crate::view::settings_palette_key());
     }

@@ -44,8 +44,6 @@ exclude = [
 ]
 
 [dependencies]
-fontdb = { version = "0.24", optional = true }
-ttf-parser = { version = "0.25", optional = true }
 tui-lipan = { version = "0.51.0", features = [
   "terminal",
   "terminal-images",
@@ -93,8 +91,6 @@ schemars = { version = "1.2.2", features = ["semver1"], optional = true }
 jsonschema = { version = "0.56", default-features = false }
 
 [features]
-desktop-font-picker = ["dep:fontdb", "dep:ttf-parser"]
-
 # Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
 # for `capture-pane --render png`; this only turns those tests on. Rozi captures run the built
 # binary; see the `tui-lipan-visual` skill.

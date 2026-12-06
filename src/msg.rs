@@ -202,10 +202,16 @@ pub enum Msg {
     DesktopSettingsSaved,
     /// An edit to the Settings number editor's field at this index.
     SettingsNumberChanged(usize, InputEvent),
-    /// Focus landed on the number editor's field at this index, so the dialog can mark it.
+    SettingsNumberStep {
+        field: usize,
+        direction: i8,
+        select_value: bool,
+    },
+    /// Index of the numeric field to focus.
     SettingsNumberFocus(usize),
-    /// Enter on the field at this index: advance to the next field, or apply from the last.
-    SettingsNumberEnter(usize),
+    SettingsPercentChanged(u16),
+    SettingsPercentType(char),
+    SettingsNumberApply,
     CloseThemePicker,
     /// Index into [`crate::config::theme_choices`]: preview the highlighted theme.
     PreviewTheme(usize),

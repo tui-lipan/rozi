@@ -26,7 +26,7 @@ use tui_lipan::TestBackend;
 use tui_lipan::core::event::{MouseEvent, MouseKind};
 use tui_lipan::{FloatRect, KeyMods, Rect};
 
-const SCENARIOS: [(&str, &str, fn()); 23] = [
+const SCENARIOS: [(&str, &str, fn()); 24] = [
     (
         "session-compatibility",
         "in-window version badge, Upgrade session, and capability-disabled actions",
@@ -61,6 +61,11 @@ const SCENARIOS: [(&str, &str, fn()); 23] = [
         "session-picker-settings",
         "Sessions opening preference and its choice editor",
         session_picker_settings,
+    ),
+    (
+        "desktop-settings-editors",
+        "the desktop font-size and background-opacity editors",
+        desktop_settings_editors,
     ),
     (
         "cursor-settings",
@@ -1170,6 +1175,38 @@ fn session_picker() {
     }
 }
 
+fn desktop_settings_editors() {
+    use rozi::config::InputFrontend;
+    use rozi::state::{SettingsAction, SettingsTab};
+
+    for (action, name) in [
+        (SettingsAction::DesktopSize, "font-size"),
+        (
+            SettingsAction::DesktopBackgroundOpacity,
+            "background-opacity",
+        ),
+    ] {
+        let mut backend = TestBackend::new(AppRoot::default());
+        let state = backend.state_mut();
+        state.config.animations.enabled = false;
+        state.config.input.frontend = InputFrontend::Desktop;
+        state.config.desktop_font.points = 12.5;
+        state.config.desktop_background_opacity = 0.72;
+        state.show_session_picker = false;
+        state.session_picker = None;
+        state.show_settings = true;
+        state.settings_navigation.tab = SettingsTab::Desktop;
+        backend.set_viewport(viewport(88, 24));
+        backend.render();
+        backend.dispatch(Msg::SettingsActivate(action)).unwrap();
+        for (width, height) in [(88, 24), (52, 16)] {
+            backend.set_viewport(viewport(width, height));
+            backend.render();
+            write_png(&mut backend, &format!("settings-{name}-{width}x{height}"));
+        }
+    }
+}
+
 fn cursor_settings() {
     use rozi::layout::anim::{CursorTrailMode, CursorTrailStyle};
     use rozi::state::SettingsAction::CycleCursorTrailStyle;
@@ -1995,10 +2032,10 @@ fn sidebar_projects() {
     backend.render();
     write_png(&mut backend, "sidebar-projects-selected-unicode");
     backend
-        .send_key(tui_lipan::KeyEvent {
-            code: tui_lipan::KeyCode::Esc,
-            mods: KeyMods::NONE,
-        })
+        .send_key(tui_lipan::KeyEvent::new(
+            tui_lipan::KeyCode::Esc,
+            KeyMods::NONE,
+        ))
         .unwrap();
     backend.render();
     let y = backend
@@ -2276,10 +2313,10 @@ fn session_compatibility() {
         .unwrap();
     for ch in "session".chars() {
         backend
-            .send_key(tui_lipan::KeyEvent {
-                code: tui_lipan::KeyCode::Char(ch),
-                mods: KeyMods::NONE,
-            })
+            .send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Char(ch),
+                KeyMods::NONE,
+            ))
             .unwrap();
     }
     backend.render();

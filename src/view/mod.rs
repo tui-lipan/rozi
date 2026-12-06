@@ -33,9 +33,9 @@ pub use widget_keys::{
     pane_terminal_key, pick_key, pick_prompt_input_key, port_form_input_key, ports_overlay_key,
     profile_picker_key, recording_mark_input_key, release_notes_key, remote_picker_key,
     rename_input_key, rename_session_input_key, save_profile_key, search_input_key,
-    session_picker_key, settings_choice_key, settings_number_field_key, settings_palette_key,
-    sharing_key, sidebar_body_key, sidebar_region_key, theme_picker_key, welcome_key,
-    worktree_form_input_key, worktree_picker_key,
+    session_picker_key, settings_choice_key, settings_number_field_key, settings_number_slider_key,
+    settings_palette_key, sharing_key, sidebar_body_key, sidebar_region_key, theme_picker_key,
+    welcome_key, worktree_form_input_key, worktree_picker_key,
 };
 pub(crate) use workbar::{
     UiRecordingChip, ui_recording_chip, ui_recording_label, workspace_tab_shows_recording,
@@ -230,10 +230,12 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     } else {
         animation::scratch_transition_config(ctx)
     };
+    // Keep the panes visible while Settings previews their individual dim levels.
+    let dialog_backdrop = dialog_open && ctx.state.unfocused_dim_preview().is_none();
     let previous_dim = ctx.state.dialog_dim_snapshot.get();
     let dialog_snapshot = crate::layout::anim::DimSnapshot::for_target(
         previous_dim,
-        dialog_open,
+        dialog_backdrop,
         ctx.elapsed(),
         dim_transition,
     );
@@ -241,11 +243,11 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     let dialog_dim_progress = dialog_snapshot.progress(ctx.elapsed());
     // The workspace layer dims for whichever focused layer is most deployed; the dims never
     // compound.
-    let workspace_dimmed = dialog_open || crate::scratchpad::backdrop_shown(&ctx.state);
+    let workspace_dimmed = dialog_backdrop || crate::scratchpad::backdrop_shown(&ctx.state);
     let (was_workspace_dimmed, was_dialog_open) = ctx
         .state
         .dim_targets
-        .replace((workspace_dimmed, dialog_open));
+        .replace((workspace_dimmed, dialog_backdrop));
     let dim = |progress: f32, dimmed: bool, was_dimmed: bool| animation::Fade {
         current: crate::scratchpad::backdrop_dim(progress),
         target: crate::scratchpad::backdrop_dim(if dimmed { 1.0 } else { 0.0 }),
@@ -262,7 +264,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         workspace_dimmed,
         was_workspace_dimmed,
     );
-    let dialog_dim = dim(dialog_dim_progress, dialog_open, was_dialog_open);
+    let dialog_dim = dim(dialog_dim_progress, dialog_backdrop, was_dialog_open);
     // A session switch resolves the workbar and panes in place over the backdrop. The sidebar is
     // composed outside this layer and stays put: it navigates between sessions, so it is the
     // anchor while the thing it navigates changes. Sampled before the workbar, panes, and sidebar

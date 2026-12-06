@@ -4,7 +4,7 @@ use super::fg_only;
 use crate::{AppRoot, Msg};
 
 const HINT_PAD_TOP: u16 = 1;
-const HINT_PAD_X: u16 = 1;
+pub(super) const HINT_PAD_X: u16 = 1;
 const HINT_GAP: u16 = 3;
 
 /// Ctrl plus `letter`, case-insensitive. Overlay interceptors share this so a chord the footer

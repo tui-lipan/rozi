@@ -272,8 +272,15 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SettingsNumberChanged(field, event) => {
             overlays::settings_number_changed(ctx, field, event)
         }
-        Msg::SettingsNumberFocus(field) => overlays::settings_number_focus(ctx, field),
-        Msg::SettingsNumberEnter(field) => overlays::settings_number_enter(ctx, field),
+        Msg::SettingsNumberStep {
+            field,
+            direction,
+            select_value,
+        } => overlays::settings_number_step(ctx, field, direction, select_value),
+        Msg::SettingsNumberFocus(index) => overlays::settings_number_focus(ctx, index),
+        Msg::SettingsPercentChanged(value) => overlays::settings_percent_changed(ctx, value),
+        Msg::SettingsPercentType(digit) => overlays::settings_percent_type(ctx, digit),
+        Msg::SettingsNumberApply => overlays::settings_number_apply(ctx),
         Msg::CloseThemePicker => overlays::close_theme_picker(ctx),
         Msg::PreviewTheme(index) => overlays::preview_theme(ctx, index),
         Msg::SelectTheme(index) => overlays::select_theme(ctx, index),

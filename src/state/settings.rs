@@ -706,19 +706,34 @@ pub enum SettingsNumberValue {
 /// One bounded numeric field of a [`SettingsNumberEditor`].
 pub struct SettingsNumberField {
     pub label: &'static str,
+    pub unit: &'static str,
     pub input: TextInput,
     min: u16,
     max: u16,
-    decimal: bool,
+    pub(crate) decimal: bool,
 }
 
 impl SettingsNumberField {
-    fn new(label: &'static str, value: Option<u16>, min: u16, max: u16) -> Self {
-        Self::with_format(label, value.map(|value| value.to_string()), min, max, false)
+    fn new(
+        label: &'static str,
+        unit: &'static str,
+        value: Option<u16>,
+        min: u16,
+        max: u16,
+    ) -> Self {
+        Self::with_format(
+            label,
+            unit,
+            value.map(|value| value.to_string()),
+            min,
+            max,
+            false,
+        )
     }
 
     fn with_format(
         label: &'static str,
+        unit: &'static str,
         value: Option<String>,
         min: u16,
         max: u16,
@@ -732,6 +747,7 @@ impl SettingsNumberField {
         }
         Self {
             label,
+            unit,
             input,
             min,
             max,
@@ -772,26 +788,40 @@ impl SettingsNumberField {
         }
     }
 
+    pub fn bounds(&self) -> (u16, u16) {
+        (self.min, self.max)
+    }
+
     pub fn range_hint(&self) -> String {
         format!("Enter {} to {}", self.min, self.max)
     }
+
+    pub fn slider_value(&self) -> f64 {
+        self.input.text().parse().unwrap_or(f64::from(self.min))
+    }
+
+    pub fn step(&mut self, direction: i8) {
+        let step = if self.decimal { 0.5 } else { 1.0 };
+        let min = f32::from(self.min);
+        let max = f32::from(self.max);
+        let value = self.input.text().parse().unwrap_or(min);
+        self.set_value((value + f32::from(direction) * step).clamp(min, max));
+    }
+
+    pub fn set_value(&mut self, value: impl ToString) {
+        self.input = TextInput::new(value.to_string());
+        self.input.set_anchor(Some(0));
+    }
 }
 
-/// Temporary values for a Settings row edited as typed numbers rather than a list of choices.
-/// Enter advances through the fields and applies from the last one; focus, rather than a stage
-/// flag, says which.
+/// Draft values for a Settings row. Validate every field before applying the draft.
 pub struct SettingsNumberEditor {
     pub action: SettingsAction,
     pub title: &'static str,
-    /// Title of the toast shown when a field is empty or out of range.
-    pub invalid_title: &'static str,
     pub fields: Vec<SettingsNumberField>,
-    /// Mirrors where the runtime put focus, so the dialog can mark the active field. Tracked rather
-    /// than derived: fields sit side by side, and nothing else here says which one the next
-    /// keystroke reaches.
-    pub focus: usize,
-    /// A status row under the fields, such as the form that applying writes.
-    pub note: Option<(&'static str, &'static str)>,
+    pub invalid_field: Option<usize>,
+    /// An existing four-sided value needs explicit input before it becomes symmetric.
+    pub asymmetric_padding: Option<(u16, u16, u16, u16)>,
 }
 
 impl SettingsNumberEditor {
@@ -807,29 +837,29 @@ impl SettingsNumberEditor {
             SettingsAction::DesktopSize => Some(Self {
                 action,
                 title: action.spec().label,
-                invalid_title: "Invalid font size",
                 fields: vec![SettingsNumberField::with_format(
-                    "Points",
+                    "Size",
+                    " pt",
                     Some(config.desktop_font.points.to_string()),
                     tui_lipan::host::WindowFont::MIN_POINTS as u16,
                     tui_lipan::host::WindowFont::MAX_POINTS as u16,
                     true,
                 )],
-                focus: 0,
-                note: None,
+                invalid_field: None,
+                asymmetric_padding: None,
             }),
             SettingsAction::DesktopBackgroundOpacity => Some(Self {
                 action,
                 title: action.spec().label,
-                invalid_title: "Invalid background opacity",
                 fields: vec![SettingsNumberField::new(
-                    "Percent",
+                    "Window background",
+                    "%",
                     Some((config.desktop_background_opacity * 100.0).round() as u16),
                     10,
                     100,
                 )],
-                focus: 0,
-                note: None,
+                invalid_field: None,
+                asymmetric_padding: None,
             }),
             _ => None,
         }
@@ -841,14 +871,24 @@ impl SettingsNumberEditor {
         Self {
             action: SettingsAction::EditPadding,
             title: "Terminal padding",
-            invalid_title: "Invalid padding",
             fields: vec![
-                SettingsNumberField::new("Vertical", symmetric.then_some(padding.0), 0, max),
-                SettingsNumberField::new("Horizontal", symmetric.then_some(padding.1), 0, max),
+                SettingsNumberField::new(
+                    "Vertical",
+                    " rows",
+                    symmetric.then_some(padding.0),
+                    0,
+                    max,
+                ),
+                SettingsNumberField::new(
+                    "Horizontal",
+                    " cols",
+                    symmetric.then_some(padding.1),
+                    0,
+                    max,
+                ),
             ],
-            focus: 0,
-            // Applying always writes the two-axis form.
-            note: (!symmetric).then_some(("Apply", "Symmetric")),
+            invalid_field: None,
+            asymmetric_padding: (!symmetric).then_some(padding),
         }
     }
 
@@ -856,15 +896,15 @@ impl SettingsNumberEditor {
         Self {
             action: SettingsAction::EditScrollMultiplier,
             title: "Scroll multiplier",
-            invalid_title: "Invalid scroll multiplier",
             fields: vec![SettingsNumberField::new(
-                "Multiplier",
+                "Speed",
+                "×",
                 Some(multiplier),
                 crate::config::INPUT_MIN_SCROLL_MULTIPLIER,
                 crate::config::INPUT_MAX_SCROLL_MULTIPLIER,
             )],
-            focus: 0,
-            note: None,
+            invalid_field: None,
+            asymmetric_padding: None,
         }
     }
 
@@ -874,20 +914,29 @@ impl SettingsNumberEditor {
         Self {
             action: SettingsAction::EditUnfocusedDim,
             title: "Unfocused dim",
-            invalid_title: "Invalid unfocused dim",
             fields: vec![SettingsNumberField::new(
-                "Percent",
+                "Unfocused panes",
+                "%",
                 Some(unfocused_dim_percent(dim)),
                 0,
                 100,
             )],
-            focus: 0,
-            note: None,
+            invalid_field: None,
+            asymmetric_padding: None,
         }
     }
 
-    pub fn is_last(&self, field: usize) -> bool {
-        field + 1 >= self.fields.len()
+    pub fn uses_slider(&self) -> bool {
+        matches!(
+            self.action,
+            SettingsAction::DesktopBackgroundOpacity | SettingsAction::EditUnfocusedDim
+        )
+    }
+
+    pub fn clear_field_error(&mut self, field: usize) {
+        if self.invalid_field == Some(field) && self.fields[field].value().is_some() {
+            self.invalid_field = None;
+        }
     }
 }
 
@@ -897,6 +946,21 @@ pub fn scroll_multiplier_label(multiplier: u16) -> String {
 
 fn unfocused_dim_percent(dim: f32) -> u16 {
     (dim * 100.0).round() as u16
+}
+
+impl super::State {
+    /// The pane dim currently being edited. Incomplete input previews the saved value.
+    pub(crate) fn unfocused_dim_preview(&self) -> Option<f32> {
+        let editor = self.settings_number_editor.as_ref()?;
+        if !self.show_settings || editor.action != SettingsAction::EditUnfocusedDim {
+            return None;
+        }
+        let dim = match editor.fields.first().and_then(SettingsNumberField::value) {
+            Some(SettingsNumberValue::Whole(percent)) => f32::from(percent) / 100.0,
+            _ => self.config.pane.unfocused_dim,
+        };
+        Some(dim)
+    }
 }
 
 pub fn unfocused_dim_label(dim: f32) -> String {
@@ -915,19 +979,18 @@ mod tests {
         let symmetric = SettingsNumberEditor::padding((2, 1, 2, 1));
         assert_eq!(symmetric.fields[0].input.text(), "2");
         assert_eq!(symmetric.fields[1].input.text(), "1");
-        assert!(symmetric.note.is_none());
+        assert!(symmetric.asymmetric_padding.is_none());
 
         let asymmetric = SettingsNumberEditor::padding((1, 2, 3, 4));
         assert!(asymmetric.fields[0].input.text().is_empty());
         assert!(asymmetric.fields[1].input.text().is_empty());
-        assert_eq!(asymmetric.note, Some(("Apply", "Symmetric")));
+        assert_eq!(asymmetric.asymmetric_padding, Some((1, 2, 3, 4)));
     }
 
     #[test]
     fn scroll_multiplier_field_types_within_range_and_applies_only_valid_values() {
         let mut editor = SettingsNumberEditor::scroll_multiplier(3);
         assert_eq!(editor.fields.len(), 1);
-        assert!(editor.is_last(0));
         let field = &mut editor.fields[0];
         assert_eq!(field.input.text(), "3");
         assert_eq!(field.value(), Some(SettingsNumberValue::Whole(3)));

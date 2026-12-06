@@ -89,7 +89,7 @@ fn percentage_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) ->
         .height(Length::Auto)
         .child(value_row(
             theme,
-            editor.note.unwrap_or(field.label),
+            editor.description().unwrap_or_default(),
             field,
             number_input(ctx, 0, field, invalid, true),
             invalid,
@@ -117,7 +117,11 @@ fn stepper_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> El
             .child(step_button(ctx, index, "−", -1, "decrease"))
             .child(number_input(ctx, index, field, invalid, false))
             .child(step_button(ctx, index, "+", 1, "increase"));
-        let label = editor.note.unwrap_or(field.label);
+        let label = if editor.fields.len() == 1 {
+            editor.description().unwrap_or_default()
+        } else {
+            field.label
+        };
         controls = controls.child(value_row(theme, label, field, stepper.into(), invalid));
     }
     if let Some(padding) = editor.asymmetric_padding {
@@ -131,7 +135,7 @@ fn stepper_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> El
     controls.into()
 }
 
-/// `label` names a field among several, or says what a lone field's value means.
+/// `label` names a field among several, or says what a lone field's current value means.
 fn value_row(
     theme: &Theme,
     label: &str,

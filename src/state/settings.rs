@@ -822,9 +822,9 @@ pub struct SettingsNumberEditor {
     pub invalid_field: Option<usize>,
     /// An existing four-sided value needs explicit input before it becomes symmetric.
     pub asymmetric_padding: Option<(u16, u16, u16, u16)>,
-    /// Shown in place of a lone field's label, which would only repeat the title: what the value
-    /// means or where it applies.
-    pub note: Option<&'static str>,
+    /// Says what a lone field's draft value means, in place of a label that would only repeat the
+    /// title.
+    pub describe: Option<fn(SettingsNumberValue) -> &'static str>,
 }
 
 impl SettingsNumberEditor {
@@ -850,7 +850,7 @@ impl SettingsNumberEditor {
                 )],
                 invalid_field: None,
                 asymmetric_padding: None,
-                note: Some("Every window"),
+                describe: Some(describe_font_size),
             }),
             SettingsAction::DesktopBackgroundOpacity => Some(Self {
                 action,
@@ -864,7 +864,7 @@ impl SettingsNumberEditor {
                 )],
                 invalid_field: None,
                 asymmetric_padding: None,
-                note: Some("100% is fully opaque"),
+                describe: Some(describe_background_opacity),
             }),
             _ => None,
         }
@@ -894,7 +894,7 @@ impl SettingsNumberEditor {
             ],
             invalid_field: None,
             asymmetric_padding: (!symmetric).then_some(padding),
-            note: None,
+            describe: None,
         }
     }
 
@@ -911,7 +911,7 @@ impl SettingsNumberEditor {
             )],
             invalid_field: None,
             asymmetric_padding: None,
-            note: Some("Wheel scrolling"),
+            describe: Some(describe_scroll_multiplier),
         }
     }
 
@@ -930,8 +930,16 @@ impl SettingsNumberEditor {
             )],
             invalid_field: None,
             asymmetric_padding: None,
-            note: Some("0% leaves panes undimmed"),
+            describe: Some(describe_unfocused_dim),
         }
+    }
+
+    /// What the lone field's draft value means, or nothing while it is incomplete or out of range.
+    pub fn description(&self) -> Option<&'static str> {
+        let [field] = self.fields.as_slice() else {
+            return None;
+        };
+        Some((self.describe?)(field.value()?))
     }
 
     pub fn uses_slider(&self) -> bool {
@@ -950,6 +958,57 @@ impl SettingsNumberEditor {
 
 pub fn scroll_multiplier_label(multiplier: u16) -> String {
     format!("{multiplier}×")
+}
+
+impl SettingsNumberValue {
+    fn as_f32(self) -> f32 {
+        match self {
+            Self::Whole(value) => f32::from(value),
+            Self::Decimal(value) => value,
+        }
+    }
+}
+
+fn describe_font_size(value: SettingsNumberValue) -> &'static str {
+    match value.as_f32() {
+        points if points < 9.0 => "Very small",
+        points if points < 11.0 => "Compact",
+        points if points < 14.0 => "Standard",
+        points if points < 18.0 => "Comfortable",
+        points if points < 28.0 => "Large",
+        _ => "Presentation size",
+    }
+}
+
+fn describe_scroll_multiplier(value: SettingsNumberValue) -> &'static str {
+    match value.as_f32() {
+        times if times <= 1.0 => "Terminal's own speed",
+        times if times < 5.0 => "Accelerated scrolling",
+        times if times < 10.0 => "Fast scrolling",
+        times if times < 25.0 => "Very fast scrolling",
+        _ => "Whole screens at once",
+    }
+}
+
+fn describe_background_opacity(value: SettingsNumberValue) -> &'static str {
+    match value.as_f32() {
+        percent if percent >= 100.0 => "Opaque",
+        percent if percent >= 85.0 => "Slightly translucent",
+        percent if percent >= 60.0 => "Translucent",
+        percent if percent >= 30.0 => "Mostly see-through",
+        _ => "Almost clear",
+    }
+}
+
+fn describe_unfocused_dim(value: SettingsNumberValue) -> &'static str {
+    match value.as_f32() {
+        percent if percent <= 0.0 => "Off",
+        percent if percent < 15.0 => "Barely dimmed",
+        percent if percent < 40.0 => "Gently dimmed",
+        percent if percent < 70.0 => "Strongly dimmed",
+        percent if percent < 100.0 => "Nearly hidden",
+        _ => "Hidden",
+    }
 }
 
 fn unfocused_dim_percent(dim: f32) -> u16 {

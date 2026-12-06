@@ -2347,6 +2347,11 @@ mod tests {
                 "65",
                 "dragging snaps to five percentage points"
             );
+            let dragged = frame(&mut backend);
+            assert!(
+                dragged.contains("Strongly dimmed"),
+                "the description follows the draft, not the saved 30%:\n{dragged}"
+            );
             press(&mut backend, KeyCode::Char('2'));
             assert_eq!(
                 backend.focused_key().map(|key| key.as_ref()),

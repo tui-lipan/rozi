@@ -53,7 +53,9 @@ fn main() -> std::process::ExitCode {
                 .with_macos_titlebar(titlebar)
                 .with_icon(icon)
                 .with_window_font(window.font)
-                .with_background_opacity(window.background_opacity);
+                .with_background_opacity(window.background_opacity)
+                .with_background_opacity_cells(window.background_opacity_cells)
+                .with_window_padding(window.window_padding[0], window.window_padding[1]);
             if window.bold_is_bright {
                 let mut light = Palette::light();
                 let mut dark = Palette::dark();

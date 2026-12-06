@@ -148,6 +148,8 @@ struct DesktopFileConfig {
     macos_titlebar: Option<String>,
     icon: Option<String>,
     background_opacity: Option<f32>,
+    background_opacity_cells: Option<bool>,
+    window_padding: Option<Vec<u16>>,
     bold_is_bright: Option<bool>,
     window_size: Option<Vec<u16>>,
     font: DesktopFontFileConfig,
@@ -1011,6 +1013,18 @@ fn load_config_for_client(
             warnings.push(
                 "Ignored desktop.background_opacity (expected a number between 0.0 and 1.0)"
                     .to_string(),
+            );
+        }
+    }
+    if let Some(opacity_cells) = parsed.desktop.background_opacity_cells {
+        config.desktop_background_opacity_cells = opacity_cells;
+    }
+    if let Some(padding) = parsed.desktop.window_padding {
+        if let [horizontal, vertical] = padding.as_slice() {
+            config.desktop_window_padding = [*horizontal, *vertical];
+        } else {
+            warnings.push(
+                "Ignored desktop.window_padding (expected [horizontal, vertical])".to_string(),
             );
         }
     }
@@ -2131,7 +2145,7 @@ mod file_tests {
     #[test]
     fn desktop_window_options_parse_clamp_and_validate() {
         let loaded = load_config_from_text(
-            "[desktop]\nbackground_opacity = 0.85\nbold_is_bright = true\nwindow_size = [120, 36]",
+            "[desktop]\nbackground_opacity = 0.85\nbackground_opacity_cells = false\nwindow_padding = [12, 8]\nbold_is_bright = true\nwindow_size = [120, 36]",
             Path::new("config.toml"),
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
@@ -2139,23 +2153,33 @@ mod file_tests {
             loaded.config.desktop_background_opacity.to_bits(),
             0.85_f32.to_bits()
         );
+        assert!(!loaded.config.desktop_background_opacity_cells);
+        assert_eq!(loaded.config.desktop_window_padding, [12, 8]);
         assert!(loaded.config.desktop_bold_is_bright);
         assert_eq!(loaded.config.desktop_window_size, Some((120, 36)));
 
         let clamped = load_config_from_text(
-            "[desktop]\nbackground_opacity = 1.5\nwindow_size = [0, 36]",
+            "[desktop]\nbackground_opacity = 1.5\nwindow_padding = [8]\nwindow_size = [0, 36]",
             Path::new("config.toml"),
         );
         assert_eq!(
             clamped.config.desktop_background_opacity.to_bits(),
             1.0_f32.to_bits()
         );
+        assert!(clamped.config.desktop_background_opacity_cells);
+        assert_eq!(clamped.config.desktop_window_padding, [0, 0]);
         assert_eq!(clamped.config.desktop_window_size, None);
         assert!(
             clamped
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("desktop.background_opacity"))
+        );
+        assert!(
+            clamped
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("desktop.window_padding"))
         );
         assert!(
             clamped

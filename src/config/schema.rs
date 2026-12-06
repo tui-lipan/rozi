@@ -1541,6 +1541,10 @@ pub struct Config {
     pub desktop_font: tui_lipan::host::WindowFont,
     /// Opacity of the native desktop window's default background (`0.0..=1.0`; `1.0` is opaque).
     pub desktop_background_opacity: f32,
+    /// Whether `desktop_background_opacity` also applies to cells with explicit non-default backgrounds.
+    pub desktop_background_opacity_cells: bool,
+    /// Inner padding `[horizontal, vertical]` around the desktop window's cell grid in logical pixels.
+    pub desktop_window_padding: [u16; 2],
     /// Whether bold text in normal ANSI colors uses the bright palette slots in the desktop app.
     pub desktop_bold_is_bright: bool,
     /// Optional initial desktop window size as `(columns, rows)`.
@@ -2835,6 +2839,8 @@ impl Default for Config {
             desktop_icon: None,
             desktop_font: tui_lipan::host::WindowFont::default(),
             desktop_background_opacity: 1.0,
+            desktop_background_opacity_cells: true,
+            desktop_window_padding: [0, 0],
             desktop_bold_is_bright: false,
             desktop_window_size: None,
             cursor: super::CursorConfig::default(),

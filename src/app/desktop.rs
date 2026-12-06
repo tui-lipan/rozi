@@ -30,6 +30,8 @@ pub struct DesktopWindowOptions {
     pub icon: Option<PathBuf>,
     pub font: tui_lipan::host::WindowFont,
     pub background_opacity: f32,
+    pub background_opacity_cells: bool,
+    pub window_padding: [u16; 2],
     pub bold_is_bright: bool,
     pub window_size: Option<(u16, u16)>,
 }
@@ -126,6 +128,8 @@ pub unsafe fn run_desktop(
         icon: plan.config.desktop_icon.clone(),
         font: plan.config.desktop_font.clone(),
         background_opacity: plan.config.desktop_background_opacity,
+        background_opacity_cells: plan.config.desktop_background_opacity_cells,
+        window_padding: plan.config.desktop_window_padding,
         bold_is_bright: plan.config.desktop_bold_is_bright,
         window_size: plan.config.desktop_window_size,
     };

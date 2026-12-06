@@ -660,8 +660,8 @@ fn builtin_default_keybinding_hint_parts(
     if id == "paste" && config.input.frontend == crate::config::InputFrontend::MacosDesktop {
         hints.push(macos_paste_binding().label());
     }
-    if let Some(keys) = zoom_bindings(&config.input, id) {
-        hints.extend(keys.iter().map(KeyBinding::label));
+    if let Some(key) = zoom_hint_binding(&config.input, id).flatten() {
+        hints.push(key.label());
     }
     if let Some(suggested) = config.extension_action_key_defaults.get(id) {
         hints.extend(suggested.iter().map(KeyBinding::label));
@@ -774,6 +774,28 @@ fn binding_exprs(
     } else {
         steps.map(BindingExpr::Scheme).collect()
     }
+}
+
+fn zoom_hint_binding(input: &crate::config::InputConfig, id: &str) -> Option<Option<KeyBinding>> {
+    use crate::config::{InputFrontend, WmModifier};
+
+    let mac_using_super = input.frontend == InputFrontend::MacosDesktop
+        && input.modifier_shortcuts
+        && input.modifier == WmModifier::Super;
+    let key = match (input.frontend, id) {
+        (InputFrontend::Terminal, "zoom-in" | "zoom-out" | "zoom-reset") => return Some(None),
+        (InputFrontend::Desktop, "zoom-in") => "ctrl-plus",
+        (InputFrontend::Desktop, "zoom-out") => "ctrl-minus",
+        (InputFrontend::Desktop, "zoom-reset") => "ctrl-0",
+        (InputFrontend::MacosDesktop, "zoom-in") => "super-plus",
+        (InputFrontend::MacosDesktop, "zoom-out") if mac_using_super => return Some(None),
+        (InputFrontend::MacosDesktop, "zoom-out") => "super-minus",
+        (InputFrontend::MacosDesktop, "zoom-reset") => "super-0",
+        _ => return None,
+    };
+    Some(Some(
+        KeyBinding::from_str(key).expect("native zoom shortcut parses"),
+    ))
 }
 
 fn zoom_bindings(input: &crate::config::InputConfig, id: &str) -> Option<Vec<KeyBinding>> {
@@ -1721,6 +1743,28 @@ mod tests {
         assert_eq!(
             builtin_keybinding_hint(&config, "choose-layout", &["shift-m"]),
             Some(Arc::<str>::from("M"))
+        );
+
+        let mut desktop = Config::default();
+        desktop.input.frontend = crate::config::InputFrontend::Desktop;
+        assert_eq!(
+            builtin_keybinding_hint(&desktop, "zoom-in", &[]),
+            Some(Arc::<str>::from("Ctrl++"))
+        );
+        assert_eq!(
+            builtin_keybinding_hint(&desktop, "zoom-out", &[]),
+            Some(Arc::<str>::from("Ctrl+-"))
+        );
+        assert_eq!(
+            builtin_keybinding_hint(&desktop, "zoom-reset", &[]),
+            Some(Arc::<str>::from("Ctrl+0"))
+        );
+
+        let mut macos = Config::default();
+        macos.input.frontend = crate::config::InputFrontend::MacosDesktop;
+        assert_eq!(
+            builtin_keybinding_hint(&macos, "zoom-in", &[]),
+            Some(Arc::<str>::from("Super++"))
         );
 
         let binding = KeyBinding::from_str("ctrl-shift-x").expect("binding parses");

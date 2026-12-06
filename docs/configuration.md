@@ -322,9 +322,10 @@ the page also offers title bar and Option-key settings. Choosing a family replac
 family list. Reopen the font picker to see fonts installed while rozi is running.
 
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
-the window icon, bold-as-bright, initial window size, an ordered font fallback list, OpenType
-features, font variations, hinting, Nerd Font cell span, and row height adjustment. Font changes
-apply immediately. Relaunch for the other desktop settings.
+the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
+font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
+height adjustment. Font, background opacity, and window padding changes apply immediately.
+Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
@@ -332,7 +333,9 @@ apply immediately. Relaunch for the other desktop settings.
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
-| `background_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the desktop window's default background; `1.0` is opaque. Values outside `0.0..=1.0` are clamped with a warning. Relaunch to apply it. |
+| `background_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the desktop window background; `1.0` is opaque. Values outside `0.0..=1.0` are clamped with a warning. Applies immediately. |
+| `background_opacity_cells` | bool | `true` | Also apply `background_opacity` to explicitly colored cell backgrounds (chrome, panels, and colored terminal backgrounds) while keeping text opaque. Relaunch to apply it. |
+| `window_padding` | `[horizontal, vertical]` | `[0, 0]` | Logical-pixel padding around the terminal grid. Applies immediately. |
 | `bold_is_bright` | bool | `false` | Use bright ANSI palette slots for bold text in standard colors. Relaunch to apply it. |
 | `window_size` | `[columns, rows]` | unset (`100×32`) | Initial desktop window size in terminal cells; both values must be positive. Relaunch to apply it. |
 

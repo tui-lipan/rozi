@@ -29,6 +29,9 @@ pub struct DesktopWindowOptions {
     pub titlebar: DesktopMacosTitlebar,
     pub icon: Option<PathBuf>,
     pub font: tui_lipan::host::WindowFont,
+    pub background_opacity: f32,
+    pub bold_is_bright: bool,
+    pub window_size: Option<(u16, u16)>,
 }
 
 /// Run the regular Rozi client through a native frontend. The frontend owns its window loop.
@@ -122,6 +125,9 @@ pub unsafe fn run_desktop(
         titlebar: plan.config.desktop_macos_titlebar,
         icon: plan.config.desktop_icon.clone(),
         font: plan.config.desktop_font.clone(),
+        background_opacity: plan.config.desktop_background_opacity,
+        bold_is_bright: plan.config.desktop_bold_is_bright,
+        window_size: plan.config.desktop_window_size,
     };
     let mut root = client_root(plan);
     root.watch_hangup = false;

@@ -415,7 +415,9 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
         }
         SettingControl::Choice(_) => return open_settings_choice(ctx, action),
         SettingControl::Cycle(_) => return cycle_settings_choice(ctx, action),
-        SettingControl::Desktop(crate::state::DesktopSetting::Size) => {
+        SettingControl::Desktop(
+            crate::state::DesktopSetting::Size | crate::state::DesktopSetting::BackgroundOpacity,
+        ) => {
             ctx.state.settings_number_editor =
                 crate::state::SettingsNumberEditor::for_action(action, &ctx.state.config);
             crate::state::assign_settings_selection(&mut ctx.state, Some(action));
@@ -757,6 +759,17 @@ fn apply_settings_number(
                 ctx,
                 crate::state::DesktopSetting::Size,
                 &points.to_string(),
+            ) {
+                preference_error(ctx, error);
+            }
+        }
+        (DesktopBackgroundOpacity, &[Whole(percent)]) => {
+            let opacity = f32::from(percent) / 100.0;
+            ctx.state.config.desktop_background_opacity = opacity;
+            if let Err(error) = persist_desktop_setting(
+                ctx,
+                crate::state::DesktopSetting::BackgroundOpacity,
+                &opacity.to_string(),
             ) {
                 preference_error(ctx, error);
             }
@@ -1909,6 +1922,7 @@ mod tests {
                     "Font family",
                     "Font size",
                     "Font ligatures",
+                    "Background opacity",
                     "Second instance",
                 ] {
                     assert!(
@@ -1952,6 +1966,47 @@ mod tests {
                 saved.config.desktop_font.points.to_bits(),
                 13.5_f32.to_bits()
             );
+
+            backend
+                .dispatch(Msg::SettingsActivate(
+                    SettingsAction::DesktopBackgroundOpacity,
+                ))
+                .unwrap();
+            backend
+                .state_mut()
+                .settings_number_editor
+                .as_mut()
+                .unwrap()
+                .fields[0]
+                .input = TextInput::new("5");
+            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            assert!(backend.state().settings_number_editor.is_some());
+
+            backend
+                .state_mut()
+                .settings_number_editor
+                .as_mut()
+                .unwrap()
+                .fields[0]
+                .input = TextInput::new("85");
+            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
+            assert!(backend.state().settings_number_editor.is_none());
+            assert_eq!(
+                backend.state().config.desktop_background_opacity.to_bits(),
+                0.85_f32.to_bits()
+            );
+            assert_eq!(
+                crate::config::load_config()
+                    .config
+                    .desktop_background_opacity
+                    .to_bits(),
+                0.85_f32.to_bits()
+            );
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
+            let rendered = frame(&mut backend);
+            assert!(rendered.contains("85%"), "{rendered}");
 
             // 2-option desktop rows toggle directly on Enter without opening a choice picker.
             backend

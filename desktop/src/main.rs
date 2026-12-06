@@ -5,7 +5,8 @@ use std::process::Command;
 
 use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar};
 use tui_lipan_desktop::{
-    CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, WindowIcon,
+    CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, Palette, ThemePalette,
+    WindowIcon,
 };
 
 const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo.png");
@@ -46,7 +47,18 @@ fn main() -> std::process::ExitCode {
                 .with_macos_option_as_alt(option_as_alt)
                 .with_macos_titlebar(titlebar)
                 .with_icon(icon)
-                .with_window_font(window.font);
+                .with_window_font(window.font)
+                .with_background_opacity(window.background_opacity);
+            if window.bold_is_bright {
+                let mut light = Palette::light();
+                let mut dark = Palette::dark();
+                light.bold_is_bright = true;
+                dark.bold_is_bright = true;
+                options.palette = ThemePalette::Adaptive { light, dark };
+            }
+            if let Some((columns, rows)) = window.window_size {
+                options = options.with_cells(columns, rows);
+            }
             if let Some(capture) = CaptureOptions::from_env() {
                 options = options.with_capture(capture);
             }

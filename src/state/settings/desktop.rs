@@ -73,6 +73,47 @@ impl DesktopSetting {
         }
     }
 
+    pub(crate) fn is_binary(self) -> bool {
+        self.options().len() == 2
+    }
+
+    pub(crate) fn apply_choice(self, config: &mut Config, index: usize) -> bool {
+        use DesktopSetting::*;
+        match self {
+            Ligatures if index < 2 => {
+                config.desktop_font.ligatures = index == 1;
+                true
+            }
+            Titlebar if index < 2 => {
+                config.desktop_macos_titlebar = if index == 1 {
+                    DesktopMacosTitlebar::Native
+                } else {
+                    DesktopMacosTitlebar::Themed
+                };
+                true
+            }
+            OptionAsAlt => {
+                config.desktop_macos_option_as_alt = match index {
+                    0 => DesktopMacosOptionAsAlt::None,
+                    1 => DesktopMacosOptionAsAlt::Left,
+                    2 => DesktopMacosOptionAsAlt::Right,
+                    3 => DesktopMacosOptionAsAlt::Both,
+                    _ => return false,
+                };
+                true
+            }
+            SecondInstance if index < 2 => {
+                config.desktop_second_instance = if index == 1 {
+                    DesktopSecondInstance::NewWindow
+                } else {
+                    DesktopSecondInstance::Focus
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn choice(self, title: &'static str, config: &Config) -> Option<SettingsChoiceRing> {
         let options = self.options();
         (!options.is_empty()).then(|| SettingsChoiceRing {

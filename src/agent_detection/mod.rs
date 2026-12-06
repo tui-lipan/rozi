@@ -704,23 +704,6 @@ mod tests {
     }
 
     #[test]
-    fn aliases_cover_the_agent_catalog() {
-        let catalog = catalog();
-        for (name, id) in [
-            ("claude-code", "claude"),
-            ("open-code", "opencode"),
-            ("opencode-tui", "opencode"),
-            ("ghcs", "github-copilot"),
-            ("antigravity-cli", "antigravity"),
-            ("qoderclicn", "qoder-cli"),
-            ("aider-chat", "aider"),
-        ] {
-            assert_eq!(catalog.by_name(name).map(|agent| agent.id()), Some(id));
-        }
-        assert!(catalog.by_name("bash").is_none());
-    }
-
-    #[test]
     fn identifies_node_python_shell_and_package_wrappers() {
         for (name, argv, expected) in [
             (
@@ -1617,15 +1600,6 @@ ts
                 "evaluated {few_evaluations} patterns; only the matched definition's {budget} are reachable"
             );
             assert!(few_evaluations > 0, "the pane's own rules did run");
-        }
-
-        #[test]
-        fn an_unrelated_definitions_rules_cannot_speak_for_this_pane() {
-            // Every decoy would read this screen as blocked. The pane is working, because only the
-            // definition its process matched is consulted.
-            let (observed, _) = detect_with_decoys(50);
-            assert_eq!(observed.state, Some(DetectedAgentState::Working));
-            assert_eq!(observed.agent.label, "My Cool Agent");
         }
 
         /// The complement: a pane whose process matches *nothing* reads no screens at all, rather

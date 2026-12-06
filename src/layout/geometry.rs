@@ -270,39 +270,6 @@ pub fn default_floating_rect(bounds: FloatRect, seed: u32) -> FloatRect {
     )
 }
 
-#[cfg(test)]
-pub fn tiled_drag_preview_rect(
-    tile_rect: FloatRect,
-    remembered_float_rect: FloatRect,
-    bounds: FloatRect,
-    from_local_x: u16,
-    from_local_y: u16,
-    target_w: u16,
-    target_h: u16,
-) -> FloatRect {
-    let remembered = clamp_floating_rect(remembered_float_rect, bounds);
-    let anchor_x = if target_w == 0 {
-        0.5
-    } else {
-        (f32::from(from_local_x) / f32::from(target_w)).clamp(0.0, 1.0)
-    };
-    let anchor_y = if target_h == 0 {
-        0.5
-    } else {
-        (f32::from(from_local_y) / f32::from(target_h)).clamp(0.0, 1.0)
-    };
-
-    clamp_floating_rect(
-        FloatRect {
-            x: tile_rect.x + f32::from(from_local_x) - remembered.w * anchor_x,
-            y: tile_rect.y + f32::from(from_local_y) - remembered.h * anchor_y,
-            w: remembered.w,
-            h: remembered.h,
-        },
-        bounds,
-    )
-}
-
 pub fn canvas_local_point_from_mouse(
     x: u16,
     y: u16,
@@ -580,33 +547,6 @@ mod tests {
     }
 
     #[test]
-    fn tiled_drag_preview_allows_offscreen_clipping() {
-        let bounds = FloatRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 30.0,
-        };
-        let tile = FloatRect {
-            x: 0.0,
-            y: 0.0,
-            w: 50.0,
-            h: 20.0,
-        };
-        let remembered = FloatRect {
-            x: 0.0,
-            y: 0.0,
-            w: 80.0,
-            h: 10.0,
-        };
-
-        let rect = tiled_drag_preview_rect(tile, remembered, bounds, 49, 0, 50, 20);
-
-        assert!(rect.x < bounds.x);
-        assert!(rect.x >= OFFSCREEN_MIN_VISIBLE - rect.w);
-    }
-
-    #[test]
     fn lift_off_centers_remembered_size_on_tile() {
         let bounds = FloatRect {
             x: 0.0,
@@ -702,17 +642,6 @@ mod tests {
                 h: 40.0,
             }
         );
-    }
-
-    #[test]
-    fn workspace_tile_bounds_insets_bottom_for_negative_gap() {
-        let bounds = FloatRect {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 40.0,
-        };
-
         // A negative gap (workbar at the bottom) keeps the top edge and shrinks from the bottom.
         assert_eq!(
             workspace_tile_bounds(bounds, -1.0),

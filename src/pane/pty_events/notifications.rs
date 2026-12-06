@@ -994,14 +994,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_hint_is_no_hint() {
-        assert_eq!(
-            ToastBody::new("Service failed").hint("").source(),
-            "Service failed"
-        );
-    }
-
-    #[test]
     fn trailing_whitespace_is_not_an_empty_last_row() {
         let body = ToastBody::new("Config parse failed\nin `scrollback`\n").hint("Fix it \n");
         assert_eq!(
@@ -1009,6 +1001,10 @@ mod tests {
             "Config parse failed\nin `scrollback`\nFix it"
         );
         assert_eq!(ToastBody::new("\n").hint(" \n").source(), "");
+        assert_eq!(
+            ToastBody::new("Service failed").hint("").source(),
+            "Service failed"
+        );
         assert_eq!(ToastBody::verbatim("~/a.cast\n").source(), "~/a.cast");
     }
 

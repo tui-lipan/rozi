@@ -808,6 +808,15 @@ fn a_reader_skips_what_it_does_not_know() {
     file.push(b'\n');
     assert!(Replay::new(BufReader::new(file.as_slice())).is_err());
     assert!(Replay::new(BufReader::new(&b"{\"format\":\"other\"}\n"[..])).is_err());
+
+    let mut newer = header(2, 1);
+    newer.spans_version = SPAN_FRAME_VERSION + 1;
+    let mut file = serde_json::to_vec(&newer).unwrap();
+    file.push(b'\n');
+    let refused = Replay::new(BufReader::new(file.as_slice()))
+        .err()
+        .expect("refused");
+    assert!(refused.contains("rozi-spans"), "{refused}");
 }
 
 #[test]
@@ -1162,18 +1171,6 @@ fn a_recording_that_is_ending_takes_no_mark() {
     let recorder = Recorder::start_paused(options(&path, u64::MAX)).unwrap();
     recorder.finish(10, EndReason::Stopped);
     assert!(!recorder.mark(20, "late".to_string()));
-}
-
-#[test]
-fn a_reader_refuses_frames_newer_than_it_reads() {
-    let mut newer = header(2, 1);
-    newer.spans_version = SPAN_FRAME_VERSION + 1;
-    let mut file = serde_json::to_vec(&newer).unwrap();
-    file.push(b'\n');
-    let refused = Replay::new(BufReader::new(file.as_slice()))
-        .err()
-        .expect("refused");
-    assert!(refused.contains("rozi-spans"), "{refused}");
 }
 
 /// Step through `events` after a valid header, and say why reading stopped.

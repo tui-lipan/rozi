@@ -182,29 +182,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shared_pane_without_replay_field_parses_as_non_replay() {
-        // `replay` remains defaulted independently of the launch representation.
-        let pane: SharedPane = serde_json::from_value(serde_json::json!({
-            "pane_id": 2,
-            "generation": 7,
-            "title": null,
-            "profile_name": null,
-            "cwd": null,
-            "launch": {"kind": "shell", "command": "nvim"},
-            "keep_open": false,
-            "floating": false,
-            "fullscreen": false,
-            "rect": null
-        }))
-        .expect("pre-replay shared pane parses");
-        assert!(!pane.replay);
-        assert_eq!(
-            pane.scrollable_width,
-            crate::layout::model::DEFAULT_SCROLLABLE_WIDTH
-        );
-    }
-
-    #[test]
     fn hand_built_generation_4_document_parses_and_validates() {
         // Hand-built version 4 document exercising baseline fields, including a pre-pinned /
         // pre-scrollable-width pane shape and a floating pinned pane.

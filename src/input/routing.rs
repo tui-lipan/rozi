@@ -420,15 +420,12 @@ mod tests {
             &state,
             key(KeyCode::Esc, KeyMods::NONE)
         ));
-    }
 
-    /// With a session attached, Enter is the shell's, not the app's.
-    #[test]
-    fn bare_enter_is_not_claimed_outside_the_launcher() {
-        let state = State::new(Config::default(), Theme::default());
-        assert!(!state.is_launcher());
+        // With a session attached, Enter is the shell's, not the app's.
+        let attached = State::new(Config::default(), Theme::default());
+        assert!(!attached.is_launcher());
         assert!(!launcher_start_key(
-            &state,
+            &attached,
             key(KeyCode::Enter, KeyMods::NONE)
         ));
     }

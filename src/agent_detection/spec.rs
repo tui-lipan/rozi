@@ -633,10 +633,8 @@ mod tests {
                 "1c51ce68".to_string()
             ])
         );
-    }
 
-    #[test]
-    fn an_invalid_attach_is_dropped_but_resume_survives() {
+        // An attach that embeds the placeholder is dropped; resume survives.
         let (built, warnings) = build(
             r#"
             [[agents]]
@@ -727,24 +725,9 @@ mod tests {
                 "{session}".to_string(),
             ])
         );
-    }
 
-    #[test]
-    fn a_builtin_override_can_explicitly_disable_resume() {
-        let mut warnings = Vec::new();
-        let inherit = vec![AgentDefinition {
-            identity: crate::session::protocol::AgentIdentity::new("claude", "Claude Code").into(),
-            names: vec!["claude".into()],
-            paths: Vec::new(),
-            base: true,
-            states: Vec::new(),
-            resume_argv: Some(vec!["claude".into(), "--resume".into(), "{session}".into()]),
-            attach_argv: None,
-            reported_resume_argv: None,
-            history: AgentHistory::None,
-            launch_prompt: None,
-            follow_ups: false,
-        }];
+        // An explicit `resume = false` still disables what the definition declared.
+        warnings.clear();
         let built = build_definitions(
             parse(
                 r#"

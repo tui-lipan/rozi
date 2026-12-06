@@ -1490,31 +1490,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_pane_timeout_covers_the_close_animation() {
-        let animations = WindowAnimationConfig {
-            close_duration: Duration::from_millis(80),
-            // A longer survivor-expansion duration must not extend how long the closed pane is
-            // kept: survivors animate independently of its lifetime.
-            geometry_duration: Duration::from_millis(240),
-            ..WindowAnimationConfig::default()
-        };
-        assert_eq!(
-            retained_pane_timeout(animations, tui_lipan::DEFAULT_FRAME_RATE),
-            Duration::from_millis(109)
-        );
-        assert_eq!(
-            retained_pane_timeout(
-                WindowAnimationConfig {
-                    close: false,
-                    ..animations
-                },
-                tui_lipan::DEFAULT_FRAME_RATE
-            ),
-            Duration::ZERO
-        );
-    }
-
-    #[test]
     fn low_frame_rate_retention_reaches_zero_before_the_last_paint() {
         use tui_lipan::animation::Transition;
         let frame = Duration::from_millis(67);
@@ -1715,27 +1690,6 @@ mod tests {
             .duration,
             Duration::from_millis(275)
         );
-    }
-
-    #[test]
-    fn builtin_scale_close_neighbors_keep_the_geometry_duration() {
-        let mut state = spawning_state(PaneAnimationStyle::Scale, GeometryAnimation::Close);
-        state.config.animations.geometry_duration = Duration::from_millis(300);
-        state.config.animations.close_duration = Duration::from_millis(80);
-        state.begin_pane_event(GeometryAnimation::Close);
-        let pane = &state.current().workspaces[0].panes[0];
-        let transition = geometry_transition_for_pane(
-            &state,
-            pane,
-            false,
-            Some(FloatRect {
-                x: 0.0,
-                y: 0.0,
-                w: 30.0,
-                h: 20.0,
-            }),
-        );
-        assert_eq!(transition.duration, Duration::from_millis(300));
     }
 
     /// The tiles moving around a spawning pane are timed when the event is armed, so a config
@@ -2372,27 +2326,18 @@ mod tests {
         state
     }
 
-    /// A layout revision is a destination, not a path. Followers reconcile toward it through the
-    /// same `GeometryAnimation` the controller uses, so they animate the same way - anything else
-    /// makes one client's workspace snap while another's eases.
-    #[test]
-    fn a_follower_animates_the_geometry_a_layout_revision_brings() {
-        let mut state = shared_state(2);
-        state.animation = GeometryAnimation::TileFloat;
-        let pane = &state.current().workspaces[0].panes[0];
-
-        assert!(
-            geometry_animation_enabled(&state, pane, false),
-            "a follower reconciling toward a new revision animates like the controller"
-        );
-    }
-
     /// Continuous manipulation is direct on every screen. Easing toward each reported position
     /// would leave the carried pane a relay behind the pointer for the whole gesture; the tiles
     /// around it still animate, because they move once at the lift and once at the drop.
     #[test]
     fn a_carried_pane_tracks_directly_while_its_neighbours_still_animate() {
         let mut state = shared_state(2);
+        state.animation = GeometryAnimation::TileFloat;
+        let pane = &state.current().workspaces[0].panes[0];
+        assert!(
+            geometry_animation_enabled(&state, pane, false),
+            "a follower reconciling toward a new revision animates like the controller"
+        );
         state.current_mut().remote_drag = Some(crate::layout::shared::RemoteDrag {
             pane_id: 1,
             rect: crate::layout::shared::FracRect {

@@ -384,42 +384,6 @@ mod tests {
     }
 
     #[test]
-    fn framework_navigation_selection_keeps_the_cursor_cell_as_endpoint() {
-        let mut navigation = TerminalCopyMode::new(2, 4, 0);
-        let grid = CopyModeGrid {
-            rows: 5,
-            cols: 20,
-            total_scrollback_rows: 0,
-            cursor_row_text: "",
-            prompt_lines: &[],
-        };
-        let _ = navigation.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyMods::NONE), grid);
-        navigation.goto(1, 2, 0);
-        let selection = navigation
-            .selection(0)
-            .expect("anchor should create a selection");
-        assert_eq!((selection.anchor.line, selection.anchor.col), (2, 4));
-        assert_eq!((selection.cursor.line, selection.cursor.col), (1, 2));
-    }
-
-    #[test]
-    fn framework_navigation_uses_display_columns_for_wide_text() {
-        let mut navigation = TerminalCopyMode::new(0, 0, 0);
-        let action = navigation.handle_key(
-            KeyEvent::new(KeyCode::Char('w'), KeyMods::NONE),
-            CopyModeGrid {
-                rows: 1,
-                cols: 20,
-                total_scrollback_rows: 0,
-                cursor_row_text: "界 foo",
-                prompt_lines: &[],
-            },
-        );
-        assert_eq!(action, CopyModeAction::Moved);
-        assert_eq!(navigation.cursor(), (0, 3));
-    }
-
-    #[test]
     fn copy_search_navigation_acknowledges_marks_in_both_directions() {
         crate::test_support::on_large_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());

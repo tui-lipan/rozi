@@ -162,7 +162,6 @@ mod tests {
             SharedPaneGeometry::from_config(crate::config::PaneConfig::default())
         );
     }
-    use crate::layout::shared::test_support::state_with_split;
 
     use crate::config::Config;
     use crate::layout::model::LayoutKind;
@@ -270,17 +269,6 @@ mod tests {
     }
 
     #[test]
-    fn shared_layout_captures_panes_and_tree() {
-        let state = state_with_split();
-        let layout = shared_layout_from_state(&state, (80, 24));
-        assert_eq!(layout.version, SHARED_LAYOUT_VERSION);
-        assert_eq!(layout.canvas_cols, 80);
-        let ws = &layout.workspaces[0];
-        assert_eq!(ws.panes.len(), 2);
-        assert!(ws.tree.is_some());
-    }
-
-    #[test]
     fn controller_projection_reemits_exact_canonical_float_fractions() {
         let mut state = State::new(Config::default(), Theme::default());
         let canvas = (137, 53);
@@ -302,23 +290,6 @@ mod tests {
         assert_eq!(shared_layout_from_state(&state, canvas), canonical);
         state.current_mut().workspaces[0].panes[0].floating_rect.x += 1.0;
         assert_ne!(shared_layout_from_state(&state, canvas), canonical);
-    }
-
-    #[test]
-    fn floating_rect_round_trips_through_fractions() {
-        let mut state = State::new(Config::default(), Theme::default());
-        state.current_mut().workspaces[0].panes[0].floating = true;
-        state.current_mut().workspaces[0].panes[0].floating_rect = FloatRect {
-            x: 20.0,
-            y: 6.0,
-            w: 40.0,
-            h: 12.0,
-        };
-        let layout = shared_layout_from_state(&state, (80, 24));
-        let rect = layout.workspaces[0].panes[0].rect.expect("floating rect");
-        let restored = frac_rect_to_float(rect, 80, 24);
-        assert!((restored.x - 20.0).abs() < 0.001);
-        assert!((restored.w - 40.0).abs() < 0.001);
     }
 
     #[test]

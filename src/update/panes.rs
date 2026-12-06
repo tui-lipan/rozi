@@ -85,7 +85,6 @@ pub(super) fn begin_resize(
     crate::ops::resize_move::begin_resize(ctx, id, corner, x, y, modified)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resize_pane(
     ctx: &mut Context<AppRoot>,
     id: PaneId,
@@ -94,9 +93,8 @@ pub(super) fn resize_pane(
     from_y: u16,
     x: u16,
     y: u16,
-    modified: bool,
 ) -> Update {
-    crate::ops::resize_move::resize_pane(ctx, id, corner, (from_x, from_y), (x, y), modified)
+    crate::ops::resize_move::resize_pane(ctx, id, corner, (from_x, from_y), (x, y))
 }
 
 pub(super) fn end_resize(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {

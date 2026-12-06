@@ -1725,7 +1725,6 @@ pub(crate) fn pane_element(
                     event.from_y,
                     event.x,
                     event.y,
-                    prefix_active || event.mods.alt || event.mods.super_key,
                 )
             }))
             .on_right_drag_end(ctx.link().callback(move |_| Msg::EndResize(id)));

@@ -682,7 +682,7 @@ pub enum Msg {
     MovePane(PaneId, i16, i16),
     EndMove(PaneId, u16, u16),
     BeginResize(PaneId, ResizeCorner, u16, u16, bool),
-    ResizePane(PaneId, ResizeCorner, u16, u16, u16, u16, bool),
+    ResizePane(PaneId, ResizeCorner, u16, u16, u16, u16),
     EndResize(PaneId),
     BeginResizeSplit(PaneId, bool, u16, u16),
     /// Drag a tiled split boundary: (left/top pane, horizontal_split, from_x, from_y, x, y).

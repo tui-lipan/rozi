@@ -136,9 +136,9 @@ or moving it to a workspace with `Shift+1` through `Shift+9` or `rozi pane move`
 Killing a workspace leaves a pinned pane open. When you switch to a workspace, focus goes to the
 pane you last used there, not to the pinned pane.
 
-To move a pane with the mouse, start a left drag with the modifier (`Alt` by default) held.
-Once the pane starts moving, you can release the modifier and keep dragging. Right-drag to
-resize.
+To move or resize a pane with the mouse, start a left drag (move) or right drag (resize) with
+the modifier (`Alt` by default) held. Once the drag starts, you can release the modifier and
+keep dragging.
 Instead of holding the modifier, you can press the prefix before dragging.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane

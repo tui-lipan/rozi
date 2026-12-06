@@ -591,8 +591,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::BeginResize(id, corner, x, y, modified) => {
             panes::begin_resize(ctx, id, corner, x, y, modified)
         }
-        Msg::ResizePane(id, corner, from_x, from_y, x, y, modified) => {
-            panes::resize_pane(ctx, id, corner, from_x, from_y, x, y, modified)
+        Msg::ResizePane(id, corner, from_x, from_y, x, y) => {
+            panes::resize_pane(ctx, id, corner, from_x, from_y, x, y)
         }
         Msg::EndResize(id) => panes::end_resize(ctx, id),
         Msg::BeginResizeSplit(id, horizontal, x, y) => {

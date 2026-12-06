@@ -848,6 +848,16 @@ mod tests {
                 "{args:?}"
             );
         }
+
+        let created = launch(&["sessions", "new", "dev", "--cwd", "~/src/rozi"]);
+        assert_eq!(
+            created.session_command,
+            SessionCommand::New(NewSession {
+                cwd: Some("~/src/rozi".into()),
+                ..NewSession::default()
+            }),
+            "argv never records a worktree origin"
+        );
     }
 
     #[test]
@@ -1034,19 +1044,6 @@ mod tests {
                 "{args:?}"
             );
         }
-    }
-
-    #[test]
-    fn cwd_seeds_only_a_created_session() {
-        let created = launch(&["sessions", "new", "dev", "--cwd", "~/src/rozi"]);
-        assert_eq!(
-            created.session_command,
-            SessionCommand::New(NewSession {
-                cwd: Some("~/src/rozi".into()),
-                ..NewSession::default()
-            }),
-            "argv never records a worktree origin"
-        );
     }
 
     #[test]

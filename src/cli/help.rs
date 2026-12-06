@@ -935,12 +935,8 @@ mod tests {
     }
 
     #[test]
-    fn a_release_build_reports_no_nightly_provenance() {
-        assert!(nightly_version_lines(None, None).is_empty());
-    }
-
-    #[test]
     fn a_nightly_build_reports_the_commit_it_came_from() {
+        assert!(nightly_version_lines(None, None).is_empty());
         // Every added line stays `key=value`: the release workflow reads `--version` that way to
         // build rozi-compatibility.json, and a bare word there would fail the release, not this.
         let lines = nightly_version_lines(Some("a257206"), Some("2026-09-10T03:17:00Z"));

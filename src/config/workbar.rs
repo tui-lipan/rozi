@@ -271,10 +271,8 @@ mod tests {
                 super::super::schema::DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS
             )]
         );
-    }
 
-    #[test]
-    fn workbar_segment_table_form_overrides_color() {
+        // The table form with an omitted priority, followed by a bare segment, on `right`.
         let raw: WorkbarFileConfig =
             toml::from_str(r#"right = [{ segment = "clock", color = "info" }, "session"]"#)
                 .expect("config parses");
@@ -368,10 +366,8 @@ mod tests {
         assert_eq!(colors.idle, None);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains(BadgeColor::NAMES));
-    }
 
-    #[test]
-    fn pane_error_color_can_be_disabled_without_disabling_blocked() {
+        // Turning one role off leaves the others at their defaults.
         let raw: PaneFileConfig = toml::from_str("[alert]\nerror = \"off\"").unwrap();
         let mut colors = PaneAlertColors::default();
         apply_pane_alert_colors(&mut colors, raw.alert, &mut Vec::new());
@@ -404,10 +400,7 @@ mod tests {
         apply_workbar_style_config(&mut pane, &parsed, &mut warnings);
         assert!(warnings.is_empty());
         assert_eq!(pane.toast_opacity, 0.82);
-    }
 
-    #[test]
-    fn toast_opacity_outside_the_unit_range_warns_and_keeps_the_default() {
         for raw in ["toast_opacity = 1.5", "toast_opacity = -0.2"] {
             let parsed: PaneFileConfig = toml::from_str(raw).expect("config parses");
             let mut pane = PaneConfig::default();
@@ -482,10 +475,9 @@ mod tests {
         assert_eq!(pane.picker_tab_style, TuiCapStyle::Round);
         assert_eq!(pane.picker_selection_style, TuiCapStyle::Padded);
         assert!(pane.picker_tab_background);
-    }
 
-    #[test]
-    fn omitted_picker_tab_style_follows_badge_inherited_tabs() {
+        // The inheritance is transitive: a tab style that was itself inherited from the badge
+        // style carries through to the picker.
         let parsed: PaneFileConfig =
             toml::from_str(r#"workbar_badge_style = "arrow""#).expect("config parses");
         let mut pane = PaneConfig::default();

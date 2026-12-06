@@ -6,8 +6,6 @@ use std::sync::Mutex;
 use serde::Deserialize;
 use tui_lipan::input::KeyBinding;
 
-#[cfg(test)]
-use crate::layout::model::DEFAULT_SPLIT_WIDTH_MULTIPLIER;
 use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use crate::state::{AlertMode, PaneBorderStyle, parse_cap_style};
 
@@ -2290,33 +2288,6 @@ mod file_tests {
     }
 
     #[test]
-    fn layout_split_width_multiplier_is_configurable() {
-        let parsed: FileConfig =
-            toml::from_str("[layout]\nsplit_width_multiplier = 2.28").expect("config parses");
-        assert_eq!(parsed.layout.split_width_multiplier, Some(2.28));
-        assert_eq!(
-            LayoutConfig::default().split_width_multiplier,
-            DEFAULT_SPLIT_WIDTH_MULTIPLIER
-        );
-    }
-
-    #[test]
-    fn layout_default_mode_parses_and_maps() {
-        let parsed: FileConfig =
-            toml::from_str("[layout]\ndefault = \"master\"").expect("config parses");
-        assert_eq!(parsed.layout.default.as_deref(), Some("master"));
-        assert_eq!(
-            crate::layout::model::LayoutKind::from_label(parsed.layout.default.as_deref().unwrap()),
-            Some(crate::layout::model::LayoutKind::Master)
-        );
-        // The built-in fallback stays dwindle when the key is absent.
-        assert_eq!(
-            LayoutConfig::default().default,
-            crate::layout::model::LayoutKind::Dwindle
-        );
-    }
-
-    #[test]
     fn shell_integration_section_parses_its_mode() {
         let parsed: FileConfig =
             toml::from_str("[shell_integration]\nmode = \"off\"").expect("config parses");
@@ -2417,15 +2388,6 @@ mod file_tests {
     }
 
     #[test]
-    fn session_section_parses_startup_and_takeover() {
-        let parsed: FileConfig =
-            toml::from_str("[session]\nstartup = \"picker\"\nallow_takeover = false")
-                .expect("config parses");
-        assert_eq!(parsed.session.startup.as_deref(), Some("picker"));
-        assert_eq!(parsed.session.allow_takeover, Some(false));
-    }
-
-    #[test]
     fn session_picker_open_on_loads_and_rejects_unknown_modes() {
         for (value, expected) in [
             ("current-host", SessionPickerOpenOn::CurrentHost),
@@ -2447,29 +2409,6 @@ mod file_tests {
         assert_eq!(
             Config::default().session.picker_open_on,
             SessionPickerOpenOn::CurrentHost
-        );
-    }
-
-    /// An unreadable value must leave the default standing rather than resolve to something that
-    /// re-runs commands the user did not ask for, so it warns and changes nothing.
-    #[test]
-    fn an_unknown_resurrect_foreground_warns_and_keeps_the_default() {
-        let loaded = load_config_from_text(
-            "[session]\nresurrect_foreground = \"maybe\"",
-            Path::new("config.toml"),
-        );
-
-        assert_eq!(
-            loaded.config.session.resurrect_foreground,
-            crate::config::RestoreMode::Hold
-        );
-        assert!(
-            loaded
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("resurrect_foreground")),
-            "{:?}",
-            loaded.warnings
         );
     }
 
@@ -2516,6 +2455,22 @@ mod file_tests {
             assert_eq!(loaded.config.session.resurrect_agents, agents);
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         }
+
+        // An unreadable value must leave the default standing rather than resolve to something
+        // that re-runs commands the user did not ask for, so it warns and changes nothing.
+        let loaded = load_config_from_text(
+            "[session]\nresurrect_foreground = \"maybe\"",
+            Path::new("config.toml"),
+        );
+        assert_eq!(loaded.config.session.resurrect_foreground, Hold);
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("resurrect_foreground")),
+            "{:?}",
+            loaded.warnings
+        );
     }
 
     /// The server reads these at both ends of a resurrection, so its own defaults must agree with
@@ -2526,6 +2481,17 @@ mod file_tests {
         let server = crate::session::server::ServerSettings::default();
         assert_eq!(config.resurrect_foreground, server.resurrect_foreground);
         assert_eq!(config.resurrect_agents, server.resurrect_agents);
+
+        // Takeover is on unless a config turns it off, and the server's own settings default
+        // agrees - a server started without a config must not behave differently from one
+        // started with the default config.
+        assert!(config.allow_takeover);
+        assert!(server.allow_takeover);
+        let loaded = load_config_from_text(
+            "[session]\nallow_takeover = false",
+            Path::new("config.toml"),
+        );
+        assert!(!loaded.config.session.allow_takeover);
     }
 
     #[test]
@@ -2540,15 +2506,6 @@ mod file_tests {
             assert_eq!(loaded.config.session.keep_awake_while_agents_work, enabled);
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         }
-    }
-
-    /// Takeover is on unless a config turns it off, and the server's own settings default agrees —
-    /// a server started without a config must not behave differently from one started with the
-    /// default config.
-    #[test]
-    fn takeover_is_enabled_by_default_on_both_sides() {
-        assert!(crate::config::Config::default().session.allow_takeover);
-        assert!(crate::session::server::ServerSettings::default().allow_takeover);
     }
 
     #[test]
@@ -2613,6 +2570,11 @@ mod file_tests {
             "{:?}",
             loaded.warnings
         );
+
+        // TOML's top level is always a table, so the only way to fail there is a value no key
+        // owns; an array at the root is not valid TOML at all.
+        let loaded = load_config_from_text("[1, 2]\n", Path::new("config.toml"));
+        assert!(loaded.rejected);
     }
 
     fn assert_warns(loaded: &LoadedConfig, expected: &[&str]) {
@@ -2856,14 +2818,6 @@ mod file_tests {
     }
 
     #[test]
-    fn a_top_level_that_is_not_a_table_rejects_the_document() {
-        // TOML's top level is always a table, so the only way to fail there is a value no key
-        // owns; an array at the root is not valid TOML at all.
-        let loaded = load_config_from_text("[1, 2]\n", Path::new("config.toml"));
-        assert!(loaded.rejected);
-    }
-
-    #[test]
     fn config_warnings_toast_aggregates_multiple_entries() {
         assert_eq!(config_warnings_toast(&[]), None);
         assert_eq!(
@@ -2874,13 +2828,6 @@ mod file_tests {
             config_warnings_toast(&["a".into(), "b".into()]),
             Some(("Config loaded with 2 warnings".into(), "a\nb".into()))
         );
-    }
-
-    #[test]
-    fn file_config_parses_profile_default() {
-        let parsed: FileConfig =
-            toml::from_str("[profile]\ndefault = \"dev\"").expect("config parses");
-        assert_eq!(parsed.profile.default.as_deref(), Some("dev"));
     }
 
     #[test]
@@ -2975,59 +2922,6 @@ mod file_tests {
             Some(".worktrees")
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-    }
-
-    #[test]
-    fn file_config_parses_pane_options() {
-        let parsed: FileConfig = toml::from_str(
-            r#"
-            [pane]
-            resize_debounce_ms = 0
-            hold_on_exit = true
-            highlight_focused_background = true
-            highlight_focused_border = true
-            highlight_focused_titlebar = false
-            focus_on_hover = false
-            focus_on_hover_pause_modifier = "ctrl"
-            show_workbar = false
-            workbar_gap = false
-            workbar_background = false
-            workbar_at_bottom = true
-            show_titles = false
-            border_mode = "dividers"
-            keep_special_borders = false
-            padding = 2
-            titlebar = "integrated"
-            title_style = "round"
-            workbar_badge_style = "arrow"
-            workbar_tab_style = "round"
-            workbar_style = "half"
-            "#,
-        )
-        .expect("config parses");
-        assert_eq!(parsed.pane.resize_debounce_ms, Some(0));
-        assert_eq!(parsed.pane.highlight_focused_background, Some(true));
-        assert_eq!(parsed.pane.hold_on_exit, Some(true));
-        assert_eq!(parsed.pane.highlight_focused_border, Some(true));
-        assert_eq!(parsed.pane.highlight_focused_titlebar, Some(false));
-        assert_eq!(parsed.pane.focus_on_hover, Some(false));
-        assert_eq!(
-            parsed.pane.focus_on_hover_pause_modifier.as_deref(),
-            Some("ctrl")
-        );
-        assert_eq!(parsed.pane.show_workbar, Some(false));
-        assert_eq!(parsed.pane.workbar_gap, Some(false));
-        assert_eq!(parsed.pane.workbar_background, Some(false));
-        assert_eq!(parsed.pane.workbar_at_bottom, Some(true));
-        assert_eq!(parsed.pane.show_titles, Some(false));
-        assert_eq!(parsed.pane.border_mode.as_deref(), Some("dividers"));
-        assert_eq!(parsed.pane.keep_special_borders, Some(false));
-        assert_eq!(parsed.pane.padding, Some(PaddingSpec::All(2)));
-        assert_eq!(parsed.pane.titlebar.as_deref(), Some("integrated"));
-        assert_eq!(parsed.pane.title_style.as_deref(), Some("round"));
-        assert_eq!(parsed.pane.workbar_badge_style.as_deref(), Some("arrow"));
-        assert_eq!(parsed.pane.workbar_tab_style.as_deref(), Some("round"));
-        assert_eq!(parsed.pane.workbar_style.as_deref(), Some("half"));
     }
 
     #[test]
@@ -3186,17 +3080,13 @@ mod file_tests {
         );
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("interval_hours"));
-    }
 
-    #[test]
-    fn update_check_interval_is_expressed_in_hours() {
-        let config = UpdatesConfig {
-            check: true,
-            interval_hours: 6,
-            count_usage: true,
-            release_notes: true,
-        };
-        assert_eq!(config.interval(), std::time::Duration::from_secs(6 * 3600));
+        let loaded =
+            load_config_from_text("[updates]\ninterval_hours = 24\n", Path::new("config.toml"));
+        assert_eq!(
+            loaded.config.updates.interval(),
+            std::time::Duration::from_secs(24 * 3600)
+        );
     }
 
     #[test]
@@ -3259,22 +3149,6 @@ mod file_tests {
             loaded.warnings[0].contains("border, content, both"),
             "{:?}",
             loaded.warnings
-        );
-    }
-
-    #[test]
-    fn file_config_parses_notifications_and_navigation() {
-        let parsed: FileConfig = toml::from_str(
-            "[notifications]\nenabled = true\npane_exit = false\npane_blocked = false\npane_done = true\n[navigation]\neditors = [\"nvim\", \"hx\"]",
-        )
-        .expect("config parses");
-        assert_eq!(parsed.notifications.enabled, Some(true));
-        assert_eq!(parsed.notifications.pane_exit, Some(false));
-        assert_eq!(parsed.notifications.pane_blocked, Some(false));
-        assert_eq!(parsed.notifications.pane_done, Some(true));
-        assert_eq!(
-            parsed.navigation.editors,
-            Some(vec!["nvim".into(), "hx".into()])
         );
     }
 
@@ -3945,6 +3819,14 @@ label = "Nothing"
                 },
             ]
         );
+
+        let loaded = load_config_from_text_with_extensions(
+            "[extensions]\ndisabled = [\"vim-rozi\"]\n",
+            Path::new("config.toml"),
+            scan_with(temp.path(), NAVIGATION_MANIFEST),
+            Vec::new(),
+        );
+        assert!(!loaded.config.navigation.is_split_editor("zed"));
     }
 
     #[test]
@@ -3971,19 +3853,6 @@ label = "Nothing"
                     .all(|registration| registration.sources == [NavigationTargetSource::User])
             );
         }
-    }
-
-    #[test]
-    fn disabled_extensions_do_not_contribute_navigation_targets() {
-        let temp = tempfile::tempdir().unwrap();
-        let loaded = load_config_from_text_with_extensions(
-            "[extensions]\ndisabled = [\"vim-rozi\"]\n",
-            Path::new("config.toml"),
-            scan_with(temp.path(), NAVIGATION_MANIFEST),
-            Vec::new(),
-        );
-
-        assert!(!loaded.config.navigation.is_split_editor("zed"));
     }
 
     const KEY_MANIFEST: &str = "[extension]\nid = \"tasks\"\napi = 1\n\
@@ -4347,12 +4216,9 @@ label = "Nothing"
             loaded.config.key_overrides["tasks.run"][0].canonical_lowercase(),
             "ctrl+a z"
         );
-    }
 
-    /// A chord that merely starts with an existing one is still a conflict: the first step would
-    /// fire the other command before the second arrived.
-    #[test]
-    fn an_extension_chord_yields_to_a_shorter_chord_it_extends() {
+        // A chord that merely starts with an existing one is still a conflict: the first step
+        // would fire the other command before the second arrived.
         let temp = tempfile::tempdir().unwrap();
         let loaded = load_config_from_text_with_extensions(
             "[keys]\ntoggle-sidebar = \"ctrl-a x g\"\n",

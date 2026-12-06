@@ -865,10 +865,7 @@ mod tests {
             parse_cli_args(vec!["extensions".into(), "lst".into()]).expect_err("must reject"),
             "unknown extensions command `lst` (expected list, install, update, remove, new, check, deploy, undeploy, status, or logs)"
         );
-    }
 
-    #[test]
-    fn extensions_list_carries_the_config_path() {
         assert!(matches!(
             parse_cli_args(vec![
                 "--config".into(),

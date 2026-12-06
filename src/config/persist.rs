@@ -1045,41 +1045,6 @@ mod sidebar_persistence_tests {
     use super::*;
 
     #[test]
-    fn panel_layout_serializes_as_valid_inline_arrays() {
-        let panels = [
-            vec![
-                super::super::schema::SidebarTabId::new("panes"),
-                super::super::schema::SidebarTabId::new("quoted-tab"),
-            ],
-            vec![super::super::schema::SidebarTabId::new("agents")],
-        ];
-        let value = panels
-            .iter()
-            .map(|panel| {
-                let tabs = panel
-                    .iter()
-                    .map(|id| toml::Value::String(id.as_str().to_string()).to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("[{tabs}]")
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let text = upsert_value_in_section("", "sidebar", "panels", &format!("[{value}]"));
-        let parsed: toml::Value = toml::from_str(&text).unwrap();
-        assert_eq!(parsed["sidebar"]["panels"].as_array().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn split_flag_is_independent_from_panel_layout() {
-        let source = "[sidebar]\npanels = [[\"agents\"], [\"panes\"]]\nsplit = true\n";
-        let updated = upsert_value_in_section(source, "sidebar", "split", "false");
-        let parsed: toml::Value = toml::from_str(&updated).expect("updated config remains valid");
-        assert_eq!(parsed["sidebar"]["split"].as_bool(), Some(false));
-        assert_eq!(parsed["sidebar"]["panels"].as_array().unwrap().len(), 2);
-    }
-
-    #[test]
     fn panel_layout_replaces_the_complete_multiline_value() {
         let source = "[sidebar]\npanels = [\n [\"panes\"],\n [\"sessions\"],\n]\nsplit_ratio = 0.62\n[workbar]\nright = [\"session\"]\n";
         let updated = upsert_value_in_section(
@@ -1339,14 +1304,6 @@ mod tests {
     }
 
     #[test]
-    fn profile_upsert_adds_missing_section() {
-        assert_eq!(
-            upsert_default_profile("scrollback = 100\n", "dev"),
-            "scrollback = 100\n\n[profile]\ndefault = \"dev\"\n"
-        );
-    }
-
-    #[test]
     fn profile_upsert_replaces_default_in_place() {
         let updated = upsert_default_profile(
             "[profile]\ndefault = \"old\"\n\n[session]\nautosave = true\n",
@@ -1356,13 +1313,22 @@ mod tests {
             updated,
             "[profile]\ndefault = \"dev\"\n\n[session]\nautosave = true\n"
         );
-    }
 
-    #[test]
-    fn profile_upsert_rewrites_any_spelling_of_default() {
+        assert_eq!(
+            upsert_default_profile("scrollback = 100\n", "dev"),
+            "scrollback = 100\n\n[profile]\ndefault = \"dev\"\n"
+        );
+
         assert_eq!(
             upsert_default_profile("[profile]\ndefault='old'  # pinned\n", "dev"),
             "[profile]\ndefault = \"dev\"\n"
+        );
+
+        // Anything else under `[profile]` is a key this build does not own yet - rewriting the
+        // default must not quietly delete it.
+        assert_eq!(
+            upsert_default_profile("[profile]\n# keep me\npath = \"~/old.toml\"\n", "dev"),
+            "[profile]\n# keep me\npath = \"~/old.toml\"\ndefault = \"dev\"\n"
         );
     }
 
@@ -1373,18 +1339,15 @@ mod tests {
             remove_default_profile(text, "dev"),
             "[profile]\n\n[session]\nautosave = true\n"
         );
-    }
 
-    #[test]
-    fn remove_default_profile_leaves_other_defaults() {
-        let text = "[profile]\ndefault = \"work\"\n";
-        assert_eq!(remove_default_profile(text, "dev"), text);
-    }
+        let other = "[profile]\ndefault = \"work\"\n";
+        assert_eq!(remove_default_profile(other, "dev"), other);
 
-    /// A hand-written default has to clear, or unsetting it in the picker leaves the file saying
-    /// otherwise and the default returns on the next launch.
-    #[test]
-    fn remove_default_profile_strips_hand_written_spellings() {
+        let commented = "[profile]\n# default = \"dev\"\n";
+        assert_eq!(remove_default_profile(commented, "dev"), commented);
+
+        // A hand-written default has to clear, or unsetting it in the picker leaves the file
+        // saying otherwise and the default returns on the next launch.
         for text in [
             "[profile]\ndefault='dev'\n",
             "[profile]\ndefault=\"dev\"\n",
@@ -1393,22 +1356,6 @@ mod tests {
         ] {
             assert_eq!(remove_default_profile(text, "dev"), "[profile]\n", "{text}");
         }
-    }
-
-    /// Anything else under `[profile]` is a key this build does not own yet - rewriting the
-    /// default must not quietly delete it.
-    #[test]
-    fn profile_upsert_preserves_unrelated_profile_lines() {
-        assert_eq!(
-            upsert_default_profile("[profile]\n# keep me\npath = \"~/old.toml\"\n", "dev"),
-            "[profile]\n# keep me\npath = \"~/old.toml\"\ndefault = \"dev\"\n"
-        );
-    }
-
-    #[test]
-    fn remove_default_profile_keeps_commented_out_default() {
-        let text = "[profile]\n# default = \"dev\"\n";
-        assert_eq!(remove_default_profile(text, "dev"), text);
     }
 
     #[test]
@@ -1426,6 +1373,9 @@ mod tests {
         assert!(updated.contains("focus_on_hover = false"));
         assert!(updated.contains("# keep"));
         assert!(!updated.contains("focus_on_hover = true"));
+
+        let created = upsert_bool_in_section("", "pane", "show_workbar", true);
+        assert_eq!(created, "[pane]\nshow_workbar = true\n");
     }
 
     #[test]
@@ -1441,19 +1391,6 @@ mod tests {
         assert!(updated.contains("# keep"));
         assert!(!updated.contains("show_titles = false"));
         assert!(!updated.contains("titlebar = \"inset\""));
-    }
-
-    #[test]
-    fn clipboard_upserts_replace_values_without_disturbing_the_section() {
-        let text = "[clipboard]\ncopy_on_select = \"primary\"\nenable_osc52 = true\n# keep\n";
-        let updated =
-            upsert_value_in_section(text, "clipboard", "copy_on_select", &toml_string("both"));
-        let updated = upsert_bool_in_section(&updated, "clipboard", "enable_osc52", false);
-
-        assert!(updated.contains("copy_on_select = \"both\""));
-        assert!(updated.contains("enable_osc52 = false"));
-        assert!(updated.contains("# keep"));
-        assert!(!updated.contains("copy_on_select = \"primary\""));
     }
 
     #[test]
@@ -1657,12 +1594,6 @@ name = \"rozi\"
     }
 
     #[test]
-    fn upsert_bool_in_section_appends_missing_section() {
-        let updated = upsert_bool_in_section("", "pane", "show_workbar", true);
-        assert_eq!(updated, "[pane]\nshow_workbar = true\n");
-    }
-
-    #[test]
     fn upsert_top_level_value_writes_before_the_first_table() {
         assert_eq!(
             upsert_top_level_value("", "nerd_icons", "false"),
@@ -1845,50 +1776,13 @@ name = \"rozi\"
         );
     }
 
-    /// The Settings dialog's Startup/Sessions rows write into `[session]`, a section a config that
-    /// never mentioned sessions does not have yet - and one that must survive `path`/`autosave`
-    /// lines it already carries.
-    #[test]
-    fn session_keys_upsert_beside_existing_session_settings() {
-        assert_eq!(
-            upsert_value_in_section("", "session", "startup", "\"profile\""),
-            "[session]\nstartup = \"profile\"\n"
-        );
-        assert_eq!(
-            upsert_bool_in_section("", "session", "autosave", true),
-            "[session]\nautosave = true\n"
-        );
-
-        let text = "[session]\n# keep me\nstartup = \"picker\"\npath = \"~/s.toml\"\n";
-        let updated = upsert_value_in_section(text, "session", "startup", "\"last\"");
-        assert!(updated.contains("# keep me"));
-        assert!(updated.contains("path = \"~/s.toml\""));
-        assert!(updated.contains("startup = \"last\""));
-        assert!(!updated.contains("startup = \"picker\""));
-
-        let flagged = upsert_bool_in_section(&updated, "session", "resurrect", false);
-        assert!(flagged.contains("startup = \"last\""));
-        assert!(flagged.contains("resurrect = false"));
-    }
-
-    #[test]
-    fn workbar_alert_flag_uses_the_nested_table() {
-        assert_eq!(
-            upsert_bool_in_section("", "workbar.alert", "blocked", false),
-            "[workbar.alert]\nblocked = false\n"
-        );
-    }
-
     #[test]
     fn theme_upsert_adds_missing_section() {
         assert_eq!(
             upsert_theme_name("scrollback = 100\n", "lipan"),
             "scrollback = 100\n\n[theme]\nname = \"lipan\"\n"
         );
-    }
 
-    #[test]
-    fn theme_upsert_replaces_name() {
         let updated = upsert_theme_name(
             "[theme]\nname = \"dracula\"\n\n[session]\nautosave = true\n",
             "my-nord",

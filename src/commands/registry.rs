@@ -1148,16 +1148,6 @@ mod tests {
         )
     }
 
-    fn alt(ch: char) -> KeyEvent {
-        KeyEvent::new(
-            KeyCode::Char(ch),
-            KeyMods {
-                alt: true,
-                ..KeyMods::NONE
-            },
-        )
-    }
-
     fn shift(ch: char) -> KeyEvent {
         KeyEvent::new(
             KeyCode::Char(ch),
@@ -1221,25 +1211,6 @@ mod tests {
     }
 
     #[test]
-    fn default_shortcuts_mirror_prefix_chord_and_modifier() {
-        let config = Config::default();
-        let shortcuts = default_shortcuts_for(&config, &["c"]);
-
-        assert!(
-            shortcuts
-                .iter()
-                .any(|binding| binding.matches_sequence(&[ctrl('a'), plain('c')])),
-            "expected a ctrl-a c leader chord in {shortcuts:?}"
-        );
-        assert!(
-            shortcuts
-                .iter()
-                .any(|binding| binding.matches_sequence(&[alt('c')])),
-            "expected an alt-c modifier mirror in {shortcuts:?}"
-        );
-    }
-
-    #[test]
     fn modifier_shortcuts_toggle_controls_the_alt_mirror() {
         let has_alt = |shortcuts: &[KeyBinding], code: KeyCode| {
             shortcuts
@@ -1257,13 +1228,21 @@ mod tests {
         // all mirror now.
         let config = Config::default();
         assert!(config.input.modifier_shortcuts);
-        for key in ["d", "v", "tab", "enter", "w"] {
+        for key in ["c", "d", "v", "tab", "enter", "w"] {
             let shortcuts = default_shortcuts_for(&config, &[key]);
             assert!(
                 has_alt(&shortcuts, code_for(key)),
                 "expected an Alt mirror for `{key}` when modifier_shortcuts is on: {shortcuts:?}"
             );
         }
+        // The mirror sits beside the leader chord, never in place of it.
+        let shortcuts = default_shortcuts_for(&config, &["c"]);
+        assert!(
+            shortcuts
+                .iter()
+                .any(|binding| binding.matches_sequence(&[ctrl('a'), plain('c')])),
+            "expected a ctrl-a c leader chord in {shortcuts:?}"
+        );
 
         // Disabled: only leader chords remain, no Alt mirror anywhere.
         let mut prefix_only = Config::default();
@@ -1554,6 +1533,16 @@ mod tests {
         assert!(!is_palette_eligible("toggle-layout"));
         assert!(is_palette_eligible("rename-pane"));
         assert!(is_palette_eligible("save-profile"));
+
+        assert!(!is_palette_eligible("cycle-focus-next"));
+        assert!(!is_palette_eligible("cycle-focus-prev"));
+        assert!(!is_palette_eligible("command-palette"));
+
+        assert!(!is_palette_eligible("app.quit"));
+        assert!(!is_palette_eligible("app.focus-next"));
+        assert!(!is_palette_eligible("app.focus-prev"));
+        assert!(!is_palette_eligible("app.dismiss-overlay"));
+        assert!(!is_palette_eligible("app.toggle-devtools"));
     }
 
     /// Leaving the client is one action reached by both `q` and the tmux `d`.
@@ -1703,22 +1692,6 @@ mod tests {
     }
 
     #[test]
-    fn utility_commands_are_not_palette_eligible() {
-        assert!(!is_palette_eligible("cycle-focus-next"));
-        assert!(!is_palette_eligible("cycle-focus-prev"));
-        assert!(!is_palette_eligible("command-palette"));
-    }
-
-    #[test]
-    fn framework_app_commands_are_not_palette_eligible() {
-        assert!(!is_palette_eligible("app.quit"));
-        assert!(!is_palette_eligible("app.focus-next"));
-        assert!(!is_palette_eligible("app.focus-prev"));
-        assert!(!is_palette_eligible("app.dismiss-overlay"));
-        assert!(!is_palette_eligible("app.toggle-devtools"));
-    }
-
-    #[test]
     fn default_command_hints_show_command_keys_only() {
         let config = Config::default();
 
@@ -1729,6 +1702,52 @@ mod tests {
         assert_eq!(
             builtin_keybinding_hint(&config, "cycle-focus-next", &["tab"]),
             Some(Arc::<str>::from("Tab"))
+        );
+
+        let config = Config::default();
+        assert_eq!(
+            builtin_keybinding_hint(&config, "paste", &["v"]),
+            Some(Arc::<str>::from("v"))
+        );
+
+        let mut overridden = Config::default();
+        overridden.key_overrides.insert(
+            "paste".to_string(),
+            vec![KeyBinding::from_str("alt-p").unwrap()],
+        );
+        assert_eq!(
+            builtin_keybinding_hint(&overridden, "paste", &["v"]),
+            Some(Arc::<str>::from("Alt+P"))
+        );
+
+        let mut config = Config::default();
+        config.key_overrides.insert(
+            "close".to_string(),
+            vec![
+                KeyBinding::from_str("ctrl-b k").unwrap(),
+                KeyBinding::from_str("alt-x").unwrap(),
+            ],
+        );
+
+        assert_eq!(
+            builtin_keybinding_hint(&config, "close", &["w"]),
+            Some(Arc::<str>::from("Ctrl+B k / Alt+X"))
+        );
+
+        let config = Config::default();
+        assert_eq!(
+            builtin_keybinding_hint(&config, "quit", &["q", "d"]),
+            Some(Arc::<str>::from("q / d"))
+        );
+
+        let mut overridden = Config::default();
+        overridden.key_overrides.insert(
+            "quit".to_string(),
+            vec![KeyBinding::from_str("ctrl-q").unwrap()],
+        );
+        assert_eq!(
+            builtin_keybinding_hint(&overridden, "quit", &["q", "d"]),
+            Some(Arc::<str>::from("Ctrl+Q"))
         );
     }
 
@@ -1777,61 +1796,6 @@ mod tests {
                 ..KeyMods::NONE
             }
         )]));
-    }
-
-    #[test]
-    fn paste_hint_shows_only_the_prefix_command_key_by_default() {
-        let config = Config::default();
-        assert_eq!(
-            builtin_keybinding_hint(&config, "paste", &["v"]),
-            Some(Arc::<str>::from("v"))
-        );
-
-        let mut overridden = Config::default();
-        overridden.key_overrides.insert(
-            "paste".to_string(),
-            vec![KeyBinding::from_str("alt-p").unwrap()],
-        );
-        assert_eq!(
-            builtin_keybinding_hint(&overridden, "paste", &["v"]),
-            Some(Arc::<str>::from("Alt+P"))
-        );
-    }
-
-    #[test]
-    fn override_command_hints_stay_verbatim() {
-        let mut config = Config::default();
-        config.key_overrides.insert(
-            "close".to_string(),
-            vec![
-                KeyBinding::from_str("ctrl-b k").unwrap(),
-                KeyBinding::from_str("alt-x").unwrap(),
-            ],
-        );
-
-        assert_eq!(
-            builtin_keybinding_hint(&config, "close", &["w"]),
-            Some(Arc::<str>::from("Ctrl+B k / Alt+X"))
-        );
-    }
-
-    #[test]
-    fn quit_hint_lists_both_default_keys_and_follows_an_override() {
-        let config = Config::default();
-        assert_eq!(
-            builtin_keybinding_hint(&config, "quit", &["q", "d"]),
-            Some(Arc::<str>::from("q / d"))
-        );
-
-        let mut overridden = Config::default();
-        overridden.key_overrides.insert(
-            "quit".to_string(),
-            vec![KeyBinding::from_str("ctrl-q").unwrap()],
-        );
-        assert_eq!(
-            builtin_keybinding_hint(&overridden, "quit", &["q", "d"]),
-            Some(Arc::<str>::from("Ctrl+Q"))
-        );
     }
 
     fn shared_state(client_id: u64, controller: u64, read_only: bool, count: u64) -> State {

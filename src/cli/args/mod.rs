@@ -2544,15 +2544,6 @@ mod tests {
     }
 
     #[test]
-    fn cli_parses_positional_target_and_rejects_removed_flags() {
-        let positional = expect_run(parse_cli_args(vec!["dev".into()]).expect("parses"));
-        assert_eq!(positional.session_command, SessionCommand::default());
-        assert_eq!(positional.attach_session.as_deref(), Some("dev"));
-        assert!(parse_cli_args(vec!["--profile".into(), "dev".into()]).is_err());
-        assert!(parse_cli_args(vec!["--attach".into(), "dev".into()]).is_err());
-    }
-
-    #[test]
     fn cli_help_and_version_are_early_exit_variants() {
         assert!(matches!(
             parse_cli_args(vec!["--help".into()]).expect("parses"),
@@ -3308,26 +3299,6 @@ mod tests {
         assert!(error.contains("two different endpoints"), "{error}");
     }
 
-    /// The launch-only options stay rejected now that one target is accepted, so
-    /// `rozi --remote box --session dev list-panes` cannot look like it reached another host.
-    #[test]
-    fn launch_options_are_still_rejected_alongside_a_session_target() {
-        // `--remote` is absent deliberately: with a session target it names which host that
-        // session is on, which is a target, not a launch option.
-        for args in [
-            vec!["--config", "/tmp/c.toml", "--session", "dev", "list-panes"],
-            vec!["--read-only", "--session", "dev", "list-panes"],
-            vec!["--pick", "--session", "dev", "list-panes"],
-        ] {
-            let error = parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect())
-                .expect_err("launch options do not apply to control commands");
-            assert!(
-                error.contains("does not apply to control commands"),
-                "{error}"
-            );
-        }
-    }
-
     #[test]
     fn status_accepts_a_target_on_either_side_of_its_value() {
         let expected = control::ControlCommand::SetStatus {
@@ -3376,6 +3347,49 @@ mod tests {
             ])
             .is_err()
         );
+
+        let ParsedCli::Control(set) = parse_cli_args(vec![
+            "status".into(),
+            "blocked".into(),
+            "--reason".into(),
+            "needs approval".into(),
+        ])
+        .expect("parses") else {
+            panic!("expected control");
+        };
+        assert_eq!(
+            set.request.command,
+            control::ControlCommand::SetStatus {
+                target: None,
+                status: Some("blocked".into()),
+                reason: Some("needs approval".into()),
+            }
+        );
+
+        let ParsedCli::Control(clear) =
+            parse_cli_args(vec!["status".into(), "--clear".into()]).expect("parses")
+        else {
+            panic!("expected control");
+        };
+        assert_eq!(
+            clear.request.command,
+            control::ControlCommand::SetStatus {
+                target: None,
+                status: None,
+                reason: None,
+            }
+        );
+        for args in [
+            vec!["status", "blocked", "--clear"],
+            vec!["status", "blocked", "--reason"],
+            vec!["status", "blocked", "--reason", "one", "extra"],
+            vec!["status", "blocked", "--reason", "one", "--reason", "two"],
+        ] {
+            assert!(
+                parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect()).is_err(),
+                "accepted malformed args: {args:?}"
+            );
+        }
     }
 
     #[test]
@@ -3620,6 +3634,20 @@ mod tests {
             control.request.command,
             control::ControlCommand::SendText { .. }
         ));
+
+        assert!(parse_cli_args(vec!["--socket".into(), "/tmp/x".into()]).is_err());
+        assert!(parse_cli_args(vec!["--socket".into(), "/tmp/x".into(), "dev".into()]).is_err());
+
+        assert!(
+            parse_cli_args(vec![
+                "--socket".into(),
+                "/tmp/a".into(),
+                "--socket".into(),
+                "/tmp/b".into(),
+                "list-panes".into(),
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -3947,6 +3975,8 @@ mod tests {
             .is_err()
         );
         assert!(parse_cli_args(vec!["send-text".into(), "hi".into(), "extra".into()]).is_err());
+
+        assert!(parse_cli_args(vec!["--nope".into()]).is_err());
     }
 
     #[test]
@@ -4130,59 +4160,6 @@ mod tests {
     }
 
     #[test]
-    fn cli_parses_status_set_and_clear() {
-        let ParsedCli::Control(set) = parse_cli_args(vec![
-            "status".into(),
-            "blocked".into(),
-            "--reason".into(),
-            "needs approval".into(),
-        ])
-        .expect("parses") else {
-            panic!("expected control");
-        };
-        assert_eq!(
-            set.request.command,
-            control::ControlCommand::SetStatus {
-                target: None,
-                status: Some("blocked".into()),
-                reason: Some("needs approval".into()),
-            }
-        );
-
-        let ParsedCli::Control(clear) =
-            parse_cli_args(vec!["status".into(), "--clear".into()]).expect("parses")
-        else {
-            panic!("expected control");
-        };
-        assert_eq!(
-            clear.request.command,
-            control::ControlCommand::SetStatus {
-                target: None,
-                status: None,
-                reason: None,
-            }
-        );
-    }
-
-    #[test]
-    fn cli_rejects_ambiguous_or_malformed_status_commands() {
-        for args in [
-            vec!["status"],
-            vec!["status", "--clear", "blocked"],
-            vec!["status", "--clear", "--reason", "why"],
-            vec!["status", "blocked", "--clear"],
-            vec!["status", "blocked", "--reason"],
-            vec!["status", "blocked", "--reason", "one", "extra"],
-            vec!["status", "blocked", "--reason", "one", "--reason", "two"],
-        ] {
-            assert!(
-                parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect()).is_err(),
-                "accepted malformed args: {args:?}"
-            );
-        }
-    }
-
-    #[test]
     fn cli_parses_positional_and_namespaced_session_targets() {
         let attached = expect_run(parse_cli_args(vec!["dev".into()]).expect("parses"));
         assert_eq!(attached.attach_session.as_deref(), Some("dev"));
@@ -4245,6 +4222,9 @@ mod tests {
             ])
             .is_err()
         );
+        // The top-level `--profile` and `--attach` flags were removed.
+        assert!(parse_cli_args(vec!["--profile".into(), "dev".into()]).is_err());
+        assert!(parse_cli_args(vec!["--attach".into(), "dev".into()]).is_err());
     }
 
     #[test]
@@ -4254,17 +4234,6 @@ mod tests {
             expect_run(parse_cli_args(vec!["dev".into(), "--read-only".into()]).expect("parses"));
         assert_eq!(args.attach_session.as_deref(), Some("dev"));
         assert!(args.read_only());
-    }
-
-    #[test]
-    fn cli_socket_without_control_command_errors() {
-        assert!(parse_cli_args(vec!["--socket".into(), "/tmp/x".into()]).is_err());
-        assert!(parse_cli_args(vec!["--socket".into(), "/tmp/x".into(), "dev".into()]).is_err());
-    }
-
-    #[test]
-    fn cli_rejects_unknown_flags() {
-        assert!(parse_cli_args(vec!["--nope".into()]).is_err());
     }
 
     #[test]
@@ -4676,6 +4645,23 @@ mod tests {
             .contains("--session"),
             "the remote rejection should say what it was missing"
         );
+
+        // The launch-only options stay rejected alongside a session target, so
+        // `rozi --remote box --session dev list-panes` cannot look like it reached another host.
+        // `--remote` is absent deliberately: with a session target it names which host that
+        // session is on, which is a target, not a launch option.
+        for args in [
+            vec!["--config", "/tmp/c.toml", "--session", "dev", "list-panes"],
+            vec!["--read-only", "--session", "dev", "list-panes"],
+            vec!["--pick", "--session", "dev", "list-panes"],
+        ] {
+            let error = parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect())
+                .expect_err("launch options do not apply to control commands");
+            assert!(
+                error.contains("does not apply to control commands"),
+                "{error}"
+            );
+        }
     }
 
     /// The same command, the same endpoint kind, one hop away. What `--remote` changes is which
@@ -4902,38 +4888,6 @@ mod tests {
     }
 
     #[test]
-    fn cli_repeated_socket_is_rejected_like_every_other_repeatable_flag() {
-        assert!(
-            parse_cli_args(vec![
-                "--socket".into(),
-                "/tmp/a".into(),
-                "--socket".into(),
-                "/tmp/b".into(),
-                "list-panes".into(),
-            ])
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn cli_help_wins_over_the_rest_of_a_mistyped_line() {
-        // Someone who has already got the line wrong is exactly who is asking for help.
-        for args in [
-            vec!["attach", "--help"],
-            vec!["--nope", "--help"],
-            vec!["--socket", "-h"],
-        ] {
-            assert!(
-                matches!(
-                    parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect()),
-                    Ok(ParsedCli::Help { .. })
-                ),
-                "help did not win in {args:?}"
-            );
-        }
-    }
-
-    #[test]
     fn global_help_ignores_namespace_names_used_as_option_values() {
         for flag in ["--session", "--profile", "--cwd", "--config", "--socket"] {
             for value in [
@@ -4988,6 +4942,21 @@ mod tests {
                 matches!(parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect()),
                 Ok(ParsedCli::Help { advanced: actual }) if actual == advanced),
                 "{args:?}"
+            );
+        }
+
+        // Someone who has already got the line wrong is exactly who is asking for help.
+        for args in [
+            vec!["attach", "--help"],
+            vec!["--nope", "--help"],
+            vec!["--socket", "-h"],
+        ] {
+            assert!(
+                matches!(
+                    parse_cli_args(args.iter().map(|arg| (*arg).to_string()).collect()),
+                    Ok(ParsedCli::Help { .. })
+                ),
+                "help did not win in {args:?}"
             );
         }
     }

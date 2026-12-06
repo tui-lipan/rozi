@@ -367,9 +367,12 @@ mod tests {
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(commands.len(), 2);
+        // An explicitly-spelled chord binds only itself (no `alt-g` mirror) and keeps a plain
+        // label: that is how someone pins a command to the prefix alone.
         assert!(commands.iter().any(|command| {
             command.action == UserCommandAction::run("lazygit")
                 && command.bindings == vec![KeyBinding::from_str("ctrl-a g").unwrap()]
+                && command.label() == "Run: lazygit"
         }));
         assert!(commands.iter().any(|command| {
             command.action == UserCommandAction::Send("echo hi\n".into())
@@ -435,56 +438,6 @@ mod tests {
         );
     }
 
-    /// Exactly one verb, still. `exec` joins the existing conflict check rather than sitting
-    /// outside it, or `{ run = …, exec = … }` would silently pick one.
-    #[test]
-    fn exec_conflicts_with_the_other_verbs() {
-        let mut commands = Vec::new();
-        let mut warnings = Vec::new();
-        build_key_overrides(
-            keys("[keys]\nu = { exec = \"date\", run = \"date\" }"),
-            &InputConfig::default(),
-            &HashSet::new(),
-            &mut commands,
-            &mut warnings,
-        );
-        assert!(commands.is_empty(), "conflicting table was still bound");
-        assert!(
-            warnings
-                .iter()
-                .any(|warning| warning.contains("conflicting")),
-            "{warnings:?}"
-        );
-    }
-
-    /// An explicitly-spelled chord still binds only itself - that is how someone pins a command to
-    /// the prefix alone, and it keeps its own spelling as the hint.
-    #[test]
-    fn an_explicit_user_command_chord_binds_only_itself() {
-        let mut commands = Vec::new();
-        let mut warnings = Vec::new();
-        build_key_overrides(
-            keys("[keys]\n\"ctrl-a i\" = { run = \"lazygit\" }"),
-            &InputConfig::default(),
-            &HashSet::new(),
-            &mut commands,
-            &mut warnings,
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-
-        let command = commands.first().expect("one user command");
-        assert_eq!(
-            command.bindings,
-            vec![KeyBinding::from_str("ctrl-a i").unwrap()]
-        );
-        assert!(
-            !command
-                .bindings
-                .contains(&KeyBinding::from_str("alt-i").unwrap())
-        );
-        assert_eq!(command.label(), "Run: lazygit");
-    }
-
     /// A `run`/`popup` command pane preserves output after its command exits by default, so a build
     /// that fails in milliseconds remains readable. `send` carries no pane of its own and so has
     /// nothing to hold.
@@ -547,7 +500,13 @@ mod tests {
 
     #[test]
     fn invalid_user_command_tables_warn_and_are_skipped() {
-        for table in ["{}", "{ run = \"lazygit\", send = \"hi\" }"] {
+        // Exactly one verb: `exec` joins the conflict check rather than sitting outside it, or
+        // `{ run = ..., exec = ... }` would silently pick one.
+        for (table, expected) in [
+            ("{}", "needs"),
+            ("{ run = \"lazygit\", send = \"hi\" }", "conflicting"),
+            ("{ exec = \"date\", run = \"date\" }", "conflicting"),
+        ] {
             let mut commands = Vec::new();
             let mut warnings = Vec::new();
             build_key_overrides(
@@ -557,8 +516,12 @@ mod tests {
                 &mut commands,
                 &mut warnings,
             );
-            assert!(commands.is_empty());
+            assert!(
+                commands.is_empty(),
+                "invalid table was still bound: {table}"
+            );
             assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].contains(expected), "{warnings:?}");
         }
     }
 

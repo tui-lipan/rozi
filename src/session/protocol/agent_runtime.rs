@@ -1032,6 +1032,8 @@ mod tests {
             ],
         );
         assert_eq!(projected.len(), 2);
+        // An agent publisher with no screen detection behind it is still an agent.
+        assert_eq!(projected[0].identity.id, "one");
         assert_eq!(projected[0].state, AgentState::Working);
         assert_eq!(projected[1].state, AgentState::Done);
         assert_eq!(projected[1].reason.as_deref(), Some("complete"));
@@ -1216,19 +1218,6 @@ mod tests {
             agent_occupant_identities(&runtime),
             [(None, "codex".to_string())]
         );
-    }
-
-    /// An agent publisher with no screen detection behind it is still an agent.
-    #[test]
-    fn a_declared_agent_publisher_is_an_agent_without_detection() {
-        let runtime = PaneRuntimeState {
-            rows: vec![session_row("api-run", "working", None)],
-            ..PaneRuntimeState::default()
-        };
-        let agents = effective_agent_runtimes(&runtime, &[reference(Some("api-run"), 1).into()]);
-        assert_eq!(agents.len(), 1);
-        assert_eq!(agents[0].identity.id, "api-run");
-        assert_eq!(agents[0].state, AgentState::Working);
     }
 
     /// A plain `rozi status`, and a generic publisher, in a pane nothing detected: both are

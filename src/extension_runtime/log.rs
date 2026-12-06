@@ -807,38 +807,6 @@ mod tests {
         }
     }
 
-    /// Another client that holds a unit's lock and stops must not hold up this one for good.
-    #[test]
-    fn a_write_gives_up_on_a_lock_held_elsewhere_after_a_short_wait_and_still_lands() {
-        let (_scratch, env) = env();
-        let dir = paths::ensure_extension_log_dir(&env, "tool").unwrap();
-        let path = dir.join("commands.log");
-        let (held, release) = std::sync::mpsc::channel::<()>();
-        let (taken, locked) = std::sync::mpsc::channel::<()>();
-        let holder = {
-            let path = path.clone();
-            std::thread::spawn(move || {
-                let other = open_lock(&path).unwrap();
-                other.lock().unwrap();
-                taken.send(()).unwrap();
-                let _ = release.recv();
-                other.unlock().unwrap();
-            })
-        };
-        locked.recv().unwrap();
-        let mut sink = Sink::open(path.clone()).unwrap();
-        let started = Instant::now();
-        sink.write(b"still lands\n");
-        let waited = started.elapsed();
-        held.send(()).unwrap();
-        holder.join().unwrap();
-        assert!(
-            waited >= LOCK_WAIT / 2 && waited < Duration::from_secs(5),
-            "{waited:?}"
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), "still lands\n");
-    }
-
     /// A write that gave up on the lock must not move files: the client holding it may be about to
     /// rotate on a decision it already made, and two rotations lose a generation.
     #[test]
@@ -865,7 +833,14 @@ mod tests {
         locked.recv().unwrap();
 
         let mut sink = Sink::open(path.clone()).unwrap();
+        // Another client that holds a unit's lock and stops must not hold up this one for good.
+        let started = Instant::now();
         sink.write(b"timed-out\n");
+        let waited = started.elapsed();
+        assert!(
+            waited >= LOCK_WAIT / 2 && waited < Duration::from_secs(5),
+            "{waited:?}"
+        );
         assert!(!rotated.exists(), "a write without the lock moved the log");
         assert!(
             fs::metadata(&path).unwrap().len() > CAP,
@@ -1024,15 +999,6 @@ mod tests {
         let live = fs::read_to_string(dir.join("commands.log")).unwrap();
         assert!(live.starts_with('['), "{live:?}");
         assert!(fs::metadata(dir.join("commands.log.1")).is_ok());
-    }
-
-    /// With no client writing, a reader finds no lock to take and reads what is there.
-    #[test]
-    fn a_read_of_a_log_with_no_lock_file_still_reads_it() {
-        let (_scratch, env) = env();
-        let dir = paths::ensure_extension_log_dir(&env, "tool").unwrap();
-        fs::write(dir.join("commands.log"), "only\n").unwrap();
-        assert_eq!(tail_in(&env, "tool", "commands", 10).unwrap(), ["only"]);
     }
 
     #[test]

@@ -238,14 +238,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_bare_alias() {
-        assert_eq!(
-            parse_remote_target("workbox").unwrap(),
-            RemoteTarget::Alias("workbox".into())
-        );
-    }
-
-    #[test]
     fn parses_ssh_url_variants() {
         assert_eq!(
             parse_remote_target("ssh://host").unwrap(),

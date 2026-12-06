@@ -1672,10 +1672,7 @@ mod tests {
         assert!(!valid_session_name("bad name"));
         // The `eph-` prefix is reserved for auto-managed ephemeral sessions.
         assert!(!valid_session_name("eph-1234"));
-    }
 
-    #[test]
-    fn attach_target_permits_ephemeral_but_not_junk() {
         // Attaching to an already-running ephemeral (our own current row) is legitimate even though
         // it can never be *created* by the user.
         assert!(valid_attach_target("eph-1234"));
@@ -1683,6 +1680,12 @@ mod tests {
         assert!(!valid_attach_target(""));
         assert!(!valid_attach_target("bad/name"));
         assert!(!valid_attach_target("bad name"));
+
+        // A name is spelled into a socket path, so an unbounded one is a session that cannot be
+        // served. Rejecting it where names are admitted turns a bind failure into a refused name.
+        assert!(valid_attach_target(&"a".repeat(MAX_SESSION_NAME_LEN)));
+        assert!(!valid_attach_target(&"a".repeat(MAX_SESSION_NAME_LEN + 1)));
+        assert!(!valid_session_name(&"a".repeat(MAX_SESSION_NAME_LEN + 1)));
     }
 
     #[test]
@@ -1779,14 +1782,5 @@ mod tests {
         ));
         assert_eq!(parsed[1].status, DiscoveredSessionStatus::Restorable);
         assert_eq!(parsed[2].status, DiscoveredSessionStatus::Unreadable);
-    }
-
-    /// A name is spelled into a socket path, so an unbounded one is a session that cannot be
-    /// served. Rejecting it where names are admitted turns a bind failure into a refused name.
-    #[test]
-    fn a_name_too_long_to_bind_is_not_a_valid_target() {
-        assert!(valid_attach_target(&"a".repeat(MAX_SESSION_NAME_LEN)));
-        assert!(!valid_attach_target(&"a".repeat(MAX_SESSION_NAME_LEN + 1)));
-        assert!(!valid_session_name(&"a".repeat(MAX_SESSION_NAME_LEN + 1)));
     }
 }

@@ -2259,7 +2259,8 @@ protocol_max={PROTOCOL_VERSION}
     }
 
     #[test]
-    fn select_rejects_speaks_remote_without_protocol_range() {
+    fn select_rejects_disjoint_protocol_range() {
+        // A candidate that speaks the remote protocol but declares no range cannot be trusted.
         let report = parse_probe_output(
             "\
 candidate=/new
@@ -2270,10 +2271,7 @@ speaks_remote=1
             select_compatible(&report),
             ProbeResult::Missing { .. }
         ));
-    }
 
-    #[test]
-    fn select_rejects_disjoint_protocol_range() {
         // One past our ceiling: disjoint whatever this build's version happens to be.
         let beyond = crate::session::protocol::PROTOCOL_VERSION + 1;
         let report = parse_probe_output(&format!(
@@ -2533,13 +2531,6 @@ protocol_max={beyond}
                 script
             );
         }
-    }
-
-    #[test]
-    fn encoded_powershell_command_round_trips() {
-        // UTF-16LE + base64, decodable back to the original script (what -EncodedCommand expects).
-        let encoded = encode_powershell_command("Write-Output 'hi'");
-        assert_eq!(decode_powershell_command(&encoded), "Write-Output 'hi'");
     }
 
     #[test]

@@ -695,8 +695,15 @@ mod tests {
             queue.try_push(vec![6], 1),
             Err(PushError::Full(_))
         ));
-        assert_eq!(queue.try_pop(), Some(vec![1, 2]));
-        assert_eq!(queue.try_pop(), Some(vec![3, 4, 5]));
+        // A weighted pop also says how many bytes left and whether an entry remains.
+        assert_eq!(
+            queue.try_pop_with_bytes_and_more(),
+            Some((vec![1, 2], 2, true))
+        );
+        assert_eq!(
+            queue.try_pop_with_bytes_and_more(),
+            Some((vec![3, 4, 5], 3, false))
+        );
         assert_eq!(queue.stats().high_water_bytes, 5);
     }
 
@@ -753,16 +760,6 @@ mod tests {
         assert_eq!(queue.try_pop(), Some((2, vec![2])));
         assert_eq!(queue.try_pop(), Some((0, Vec::new())));
         assert_eq!(queue.try_pop(), Some((1, vec![4])));
-    }
-
-    #[test]
-    fn weighted_pop_reports_whether_an_entry_remains() {
-        let queue = ByteQueue::new(2);
-        queue.try_push(1, 1).unwrap();
-        queue.try_push(2, 1).unwrap();
-
-        assert_eq!(queue.try_pop_with_bytes_and_more(), Some((1, 1, true)));
-        assert_eq!(queue.try_pop_with_bytes_and_more(), Some((2, 1, false)));
     }
 
     #[test]

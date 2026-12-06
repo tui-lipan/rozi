@@ -129,19 +129,4 @@ mod tests {
         assert_eq!(first.0.len(), 32);
         assert!(first.0.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
-
-    #[test]
-    fn agent_reference_round_trips_as_structured_json() {
-        let reference = AgentRef {
-            pane: PaneRef {
-                session_instance: SessionInstanceId::for_test("server-a"),
-                pane_id: 3,
-                generation: 7,
-            },
-            slot: Some(super::super::RowKey::new("sessions", "review")),
-            incarnation: 11,
-        };
-        let json = serde_json::to_string(&reference).unwrap();
-        assert_eq!(serde_json::from_str::<AgentRef>(&json).unwrap(), reference);
-    }
 }

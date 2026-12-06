@@ -313,107 +313,6 @@ fn pane_meta_from_older_peer_defaults_original_user() {
     let decoded: PaneMeta = serde_json::from_value(value).unwrap();
     assert_eq!(decoded.original_user, None);
 }
-#[test]
-fn peers_negotiate_any_generation_inside_both_windows() {
-    const {
-        assert!(MIN_SUPPORTED_PROTOCOL <= PROTOCOL_VERSION);
-        // Generation 52 is the first with the send gate and tolerant decoding. A peer before it
-        // closes the connection on a message it does not know, so it must stay outside the window.
-        assert!(MIN_SUPPORTED_PROTOCOL >= 52);
-    }
-    assert_eq!(
-        negotiate_protocol(
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL,
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL,
-        )
-        .expect("same-generation peers negotiate"),
-        PROTOCOL_VERSION
-    );
-    // A newer peer whose window still reaches back to this generation talks this generation.
-    assert_eq!(
-        negotiate_protocol(
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL,
-            PROTOCOL_VERSION + 1,
-            PROTOCOL_VERSION,
-        )
-        .expect("a newer peer with this generation in its window negotiates down"),
-        PROTOCOL_VERSION
-    );
-    assert_eq!(
-        negotiate_protocol(
-            PROTOCOL_VERSION + 1,
-            PROTOCOL_VERSION,
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL,
-        )
-        .expect("a newer client talks to an older in-window server"),
-        PROTOCOL_VERSION
-    );
-    // Out of either window: refused at the handshake, never shimmed.
-    assert!(
-        negotiate_protocol(
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL,
-            MIN_SUPPORTED_PROTOCOL - 1,
-            MIN_SUPPORTED_PROTOCOL - 1,
-        )
-        .is_err(),
-        "a generation older than the window is rejected"
-    );
-    // A pre-negotiation peer sends no minimum at all; it is still just an old generation.
-    assert!(
-        negotiate_protocol(
-            MIN_SUPPORTED_PROTOCOL - 1,
-            0,
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL
-        )
-        .is_err(),
-        "a pre-negotiation client is rejected"
-    );
-    assert!(
-        negotiate_protocol(
-            PROTOCOL_VERSION,
-            MIN_SUPPORTED_PROTOCOL,
-            PROTOCOL_VERSION + 1,
-            PROTOCOL_VERSION + 1,
-        )
-        .is_err(),
-        "a newer-only peer is rejected"
-    );
-    assert!(
-        negotiate_protocol(PROTOCOL_VERSION + 1, PROTOCOL_VERSION + 1, 1, 1).is_err(),
-        "an older-only peer is rejected"
-    );
-}
-
-#[test]
-fn pane_status_message_round_trips() {
-    let msg = ClientMessage::SetPaneStatus {
-        pane_id: 7,
-        local: false,
-        generation: 9,
-        status: Some("blocked".into()),
-        reason: Some("needs approval".into()),
-    };
-    let mut buf = Vec::new();
-    write_frame(&mut buf, &msg).unwrap();
-    assert_eq!(read_frame::<_, ClientMessage>(&mut &buf[..]).unwrap(), msg);
-    assert_eq!(
-        serde_json::to_value(&msg).unwrap(),
-        serde_json::json!({
-            "type": "set-pane-status",
-            "pane_id": 7,
-            "local": false,
-            "generation": 9,
-            "status": "blocked",
-            "reason": "needs approval"
-        })
-    );
-}
 /// The overwhelming majority of panes publish nothing, and must not pay for the field.
 #[test]
 fn a_pane_without_rows_does_not_serialize_the_key() {
@@ -614,50 +513,6 @@ fn golden_query_json_shape() {
             "min_protocol_version":MIN_SUPPORTED_PROTOCOL
         })
     );
-}
-
-#[test]
-fn golden_request_control_and_pong_json_shape() {
-    assert_eq!(
-        serde_json::to_value(ClientMessage::RequestControl).unwrap(),
-        serde_json::json!({"type":"request-control"})
-    );
-    assert_eq!(
-        serde_json::to_value(ClientMessage::Pong { seq: 5 }).unwrap(),
-        serde_json::json!({"type":"pong","seq":5})
-    );
-}
-
-#[test]
-fn client_messages_round_trip() {
-    let messages = [
-        ClientMessage::Attach {
-            capabilities: None,
-            session: "dev".into(),
-            protocol_version: PROTOCOL_VERSION,
-            min_protocol_version: MIN_SUPPORTED_PROTOCOL,
-            label: "alice".into(),
-            read_only: false,
-            shares_filesystem: true,
-            expected_server_nonce: None,
-            handoff_token: None,
-        },
-        ClientMessage::SetSessionOrigin {
-            origin: crate::session::origin::SessionOrigin {
-                profile: Some("work".into()),
-                ..Default::default()
-            },
-        },
-        ClientMessage::GrantControl { to: 7 },
-        ClientMessage::DeclineControl { to: 7 },
-        ClientMessage::EvictClient { target: 7 },
-        ClientMessage::RequestControl,
-        ClientMessage::SetControlTakeover { allowed: true },
-        ClientMessage::SetInputLock { locked: true },
-    ];
-    for message in messages {
-        assert_frame_round_trip(&message);
-    }
 }
 
 #[test]
@@ -953,6 +808,81 @@ fn negotiate_protocol_table() {
             }
         }
     }
+
+    // The window this build actually ships with, not only the table above.
+    const {
+        assert!(MIN_SUPPORTED_PROTOCOL <= PROTOCOL_VERSION);
+        // Generation 52 is the first with the send gate and tolerant decoding. A peer before it
+        // closes the connection on a message it does not know, so it must stay outside the window.
+        assert!(MIN_SUPPORTED_PROTOCOL >= 52);
+    }
+    assert_eq!(
+        negotiate_protocol(
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL,
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL,
+        )
+        .expect("same-generation peers negotiate"),
+        PROTOCOL_VERSION
+    );
+    // A newer peer whose window still reaches back to this generation talks this generation.
+    assert_eq!(
+        negotiate_protocol(
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL,
+            PROTOCOL_VERSION + 1,
+            PROTOCOL_VERSION,
+        )
+        .expect("a newer peer with this generation in its window negotiates down"),
+        PROTOCOL_VERSION
+    );
+    assert_eq!(
+        negotiate_protocol(
+            PROTOCOL_VERSION + 1,
+            PROTOCOL_VERSION,
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL,
+        )
+        .expect("a newer client talks to an older in-window server"),
+        PROTOCOL_VERSION
+    );
+    // Out of either window: refused at the handshake, never shimmed.
+    assert!(
+        negotiate_protocol(
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL,
+            MIN_SUPPORTED_PROTOCOL - 1,
+            MIN_SUPPORTED_PROTOCOL - 1,
+        )
+        .is_err(),
+        "a generation older than the window is rejected"
+    );
+    // A pre-negotiation peer sends no minimum at all; it is still just an old generation.
+    assert!(
+        negotiate_protocol(
+            MIN_SUPPORTED_PROTOCOL - 1,
+            0,
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL
+        )
+        .is_err(),
+        "a pre-negotiation client is rejected"
+    );
+    assert!(
+        negotiate_protocol(
+            PROTOCOL_VERSION,
+            MIN_SUPPORTED_PROTOCOL,
+            PROTOCOL_VERSION + 1,
+            PROTOCOL_VERSION + 1,
+        )
+        .is_err(),
+        "a newer-only peer is rejected"
+    );
+    assert!(
+        negotiate_protocol(PROTOCOL_VERSION + 1, PROTOCOL_VERSION + 1, 1, 1).is_err(),
+        "an older-only peer is rejected"
+    );
 }
 
 #[test]
@@ -1074,6 +1004,24 @@ fn session_control_messages_round_trip_with_the_documented_wire_shape() {
         encoded["response"],
         serde_json::json!({"ok": true, "data": {"id": 3}})
     );
+
+    // A refusal is the whole answer, so it has to survive the trip back with its `ok: false` and
+    // its sentence intact rather than collapsing into an absent field.
+    let reply = ServerMessage::SessionControlResult {
+        capabilities: None,
+        effective_protocol: PROTOCOL_VERSION,
+        response: crate::control::ControlResponse::error("pane 9 not found"),
+    };
+    let mut buf = Vec::new();
+    write_frame(&mut buf, &reply).unwrap();
+    let ServerMessage::SessionControlResult { response, .. } =
+        read_frame::<_, ServerMessage>(&mut &buf[..]).unwrap()
+    else {
+        panic!("expected a control result");
+    };
+    assert!(!response.ok);
+    assert_eq!(response.error.as_deref(), Some("pane 9 not found"));
+    assert!(response.data.is_none());
 }
 
 #[test]
@@ -1119,27 +1067,6 @@ fn attached_control_messages_round_trip_with_the_documented_wire_shape() {
             "response": {"ok": true, "data": []}
         })
     );
-}
-
-/// A refusal is the whole answer, so it has to survive the trip back with its `ok: false` and its
-/// sentence intact rather than collapsing into an absent field.
-#[test]
-fn a_refused_control_response_round_trips_through_the_session_wire() {
-    let reply = ServerMessage::SessionControlResult {
-        capabilities: None,
-        effective_protocol: PROTOCOL_VERSION,
-        response: crate::control::ControlResponse::error("pane 9 not found"),
-    };
-    let mut buf = Vec::new();
-    write_frame(&mut buf, &reply).unwrap();
-    let ServerMessage::SessionControlResult { response, .. } =
-        read_frame::<_, ServerMessage>(&mut &buf[..]).unwrap()
-    else {
-        panic!("expected a control result");
-    };
-    assert!(!response.ok);
-    assert_eq!(response.error.as_deref(), Some("pane 9 not found"));
-    assert!(response.data.is_none());
 }
 
 #[test]

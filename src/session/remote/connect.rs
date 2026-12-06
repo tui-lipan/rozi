@@ -617,14 +617,6 @@ mod tests {
             let error = create_remote_detached_session(&target, session, true, None, &config)
                 .expect_err("hostile session must be rejected before ssh");
             assert_eq!(error, "invalid session name");
-        }
-    }
-
-    #[test]
-    fn kill_remote_session_rejects_hostile_session_before_spawning_ssh() {
-        let target = RemoteTarget::Alias("workbox".to_string());
-        let config = RemoteConfig::default();
-        for session in ["dev;touch /tmp/pwned", "dev\nnext", "dev\u{1b}[31m"] {
             let error = kill_remote_session(&target, session, &config)
                 .expect_err("hostile session must be rejected before ssh");
             assert_eq!(error, "invalid session name");

@@ -822,6 +822,9 @@ pub struct SettingsNumberEditor {
     pub invalid_field: Option<usize>,
     /// An existing four-sided value needs explicit input before it becomes symmetric.
     pub asymmetric_padding: Option<(u16, u16, u16, u16)>,
+    /// Shown in place of a lone field's label, which would only repeat the title: what the value
+    /// means or where it applies.
+    pub note: Option<&'static str>,
 }
 
 impl SettingsNumberEditor {
@@ -838,7 +841,7 @@ impl SettingsNumberEditor {
                 action,
                 title: action.spec().label,
                 fields: vec![SettingsNumberField::with_format(
-                    "Size",
+                    "Font size",
                     " pt",
                     Some(config.desktop_font.points.to_string()),
                     tui_lipan::host::WindowFont::MIN_POINTS as u16,
@@ -847,12 +850,13 @@ impl SettingsNumberEditor {
                 )],
                 invalid_field: None,
                 asymmetric_padding: None,
+                note: Some("Every window"),
             }),
             SettingsAction::DesktopBackgroundOpacity => Some(Self {
                 action,
                 title: action.spec().label,
                 fields: vec![SettingsNumberField::new(
-                    "Window background",
+                    "Background opacity",
                     "%",
                     Some((config.desktop_background_opacity * 100.0).round() as u16),
                     10,
@@ -860,6 +864,7 @@ impl SettingsNumberEditor {
                 )],
                 invalid_field: None,
                 asymmetric_padding: None,
+                note: Some("100% is fully opaque"),
             }),
             _ => None,
         }
@@ -889,6 +894,7 @@ impl SettingsNumberEditor {
             ],
             invalid_field: None,
             asymmetric_padding: (!symmetric).then_some(padding),
+            note: None,
         }
     }
 
@@ -897,7 +903,7 @@ impl SettingsNumberEditor {
             action: SettingsAction::EditScrollMultiplier,
             title: "Scroll multiplier",
             fields: vec![SettingsNumberField::new(
-                "Speed",
+                "Scroll multiplier",
                 "×",
                 Some(multiplier),
                 crate::config::INPUT_MIN_SCROLL_MULTIPLIER,
@@ -905,6 +911,7 @@ impl SettingsNumberEditor {
             )],
             invalid_field: None,
             asymmetric_padding: None,
+            note: Some("Wheel scrolling"),
         }
     }
 
@@ -915,7 +922,7 @@ impl SettingsNumberEditor {
             action: SettingsAction::EditUnfocusedDim,
             title: "Unfocused dim",
             fields: vec![SettingsNumberField::new(
-                "Unfocused panes",
+                "Unfocused dim",
                 "%",
                 Some(unfocused_dim_percent(dim)),
                 0,
@@ -923,6 +930,7 @@ impl SettingsNumberEditor {
             )],
             invalid_field: None,
             asymmetric_padding: None,
+            note: Some("0% leaves panes undimmed"),
         }
     }
 

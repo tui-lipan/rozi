@@ -12,7 +12,7 @@ pub(crate) fn settings_number_overlay(ctx: &Context<AppRoot>) -> Element {
         return Spacer::new().into();
     };
     let controls = if editor.uses_slider() {
-        percentage_controls(ctx, &editor.fields[0], editor.invalid_field.is_some())
+        percentage_controls(ctx, editor)
     } else {
         stepper_controls(ctx, editor)
     };
@@ -50,12 +50,10 @@ fn number_hints(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> Flow {
     hints.child(hint_button(ctx, "apply", "enter", Msg::SettingsNumberApply))
 }
 
-fn percentage_controls(
-    ctx: &Context<AppRoot>,
-    field: &SettingsNumberField,
-    invalid: bool,
-) -> Element {
+fn percentage_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> Element {
     let theme = &ctx.state.theme;
+    let field = &editor.fields[0];
+    let invalid = editor.invalid_field.is_some();
     let (min, max) = field.bounds();
     let slider_key = settings_number_slider_key();
     let accent = fg_only(&theme.accent);
@@ -91,9 +89,9 @@ fn percentage_controls(
         .height(Length::Auto)
         .child(value_row(
             theme,
+            editor.note.unwrap_or(field.label),
             field,
             number_input(ctx, 0, field, invalid, true),
-            false,
             invalid,
         ))
         .child(Spacer::new().height(Length::Px(1)))
@@ -110,7 +108,6 @@ fn percentage_controls(
 
 fn stepper_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> Element {
     let theme = &ctx.state.theme;
-    let single = editor.fields.len() == 1;
     let mut controls = VStack::new().height(Length::Auto);
     for (index, field) in editor.fields.iter().enumerate() {
         let invalid = editor.invalid_field == Some(index);
@@ -120,12 +117,8 @@ fn stepper_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> El
             .child(step_button(ctx, index, "−", -1, "decrease"))
             .child(number_input(ctx, index, field, invalid, false))
             .child(step_button(ctx, index, "+", 1, "increase"));
-        controls = controls.child(value_row(theme, field, stepper.into(), single, invalid));
-    }
-    if !single {
-        let (min, max) = editor.fields[0].bounds();
-        controls =
-            controls.child(Text::new(format!("{min}–{max} per axis")).style(fg_only(&theme.muted)));
+        let label = editor.note.unwrap_or(field.label);
+        controls = controls.child(value_row(theme, label, field, stepper.into(), invalid));
     }
     if let Some(padding) = editor.asymmetric_padding {
         controls = controls
@@ -138,24 +131,24 @@ fn stepper_controls(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> El
     controls.into()
 }
 
+/// `label` names a field among several, or says what a lone field's value means.
 fn value_row(
     theme: &Theme,
+    label: &str,
     field: &SettingsNumberField,
     control: Element,
-    show_range: bool,
     invalid: bool,
 ) -> VStack {
-    let mut label = vec![Span::new(field.label).style(fg_only(&theme.primary))];
-    if show_range {
-        let (min, max) = field.bounds();
-        label.push(Span::new(format!("  {min}–{max}{}", field.unit)).style(fg_only(&theme.muted)));
-    }
     let mut value = VStack::new().height(Length::Auto).child(
         HStack::new()
             .height(Length::Auto)
             .gap(1)
             .justify(Justify::SpaceBetween)
-            .child(Text::from_spans(label).overflow(Overflow::Clip))
+            .child(
+                Text::new(label)
+                    .style(fg_only(&theme.primary))
+                    .overflow(Overflow::Clip),
+            )
             .child(control),
     );
     if invalid {

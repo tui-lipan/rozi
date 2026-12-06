@@ -194,16 +194,9 @@ fn publish_tiled_drag(ctx: &mut Context<AppRoot>, session: Option<MoveSession>) 
     }
 }
 
-pub(crate) fn move_pane(
-    ctx: &mut Context<AppRoot>,
-    id: PaneId,
-    dx: i16,
-    dy: i16,
-    modified: bool,
-) -> Update {
-    if !modified {
-        return Update::none();
-    }
+pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16) -> Update {
+    // The modifier or prefix authorizes pickup. The captured mouse button owns the move
+    // until release, even if later pointer reports omit the modifier.
     let layout_bounds = ctx.state.layout_bounds(ctx.viewport());
     let floating_bounds = ctx.state.floating_bounds(ctx.viewport());
     let scratch = ctx.state.scratch_visible;
@@ -369,11 +362,9 @@ pub(crate) fn resize_pane(
     _corner: ResizeCorner,
     from: (u16, u16),
     current: (u16, u16),
-    modified: bool,
 ) -> Update {
-    if !modified {
-        return Update::none();
-    }
+    // The modifier or prefix authorizes pickup. The captured mouse button owns the resize
+    // until release, even if later pointer reports omit the modifier.
     // The drag delta is applied relative to the start snapshot captured by `begin_resize`. Without
     // a matching session (a follower blocked from mutating the layout, or a stray drag event) there
     // is no tree to restore first, so each event would restack the delta onto the already-resized
@@ -679,6 +670,114 @@ mod tests {
     }
 
     #[test]
+    fn captured_alt_drag_tracks_motion_after_the_modifier_is_released() {
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        in_test_stack(|| {
+            let start = FloatRect {
+                x: 20.0,
+                y: 8.0,
+                w: 40.0,
+                h: 12.0,
+            };
+            let mut backend = floating_backend(start);
+            backend.state_mut().config.input.modifier = crate::config::WmModifier::Alt;
+            backend.render();
+            let button = MouseButton::Left;
+            for (x, kind, mods) in [
+                (25, MouseKind::Down(button), KeyMods::ALT),
+                (30, MouseKind::Drag(button), KeyMods::ALT),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y: 12,
+                        kind,
+                        mods,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(floating_rect(&mut backend).x, 25.0);
+            backend
+                .send_mouse(MouseEvent {
+                    x: 42,
+                    y: 12,
+                    kind: MouseKind::Drag(button),
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert_eq!(
+                floating_rect(&mut backend).x,
+                37.0,
+                "the mouse button still owns the move"
+            );
+            backend
+                .send_mouse(MouseEvent {
+                    x: 42,
+                    y: 12,
+                    kind: MouseKind::Up(button),
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert!(backend.state().moving_pane.is_none());
+        });
+    }
+
+    #[test]
+    fn captured_alt_resize_tracks_motion_after_the_modifier_is_released() {
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        in_test_stack(|| {
+            let start = FloatRect {
+                x: 20.0,
+                y: 8.0,
+                w: 40.0,
+                h: 12.0,
+            };
+            let mut backend = floating_backend(start);
+            backend.state_mut().config.input.modifier = crate::config::WmModifier::Alt;
+            backend.render();
+            let button = MouseButton::Right;
+            for (x, kind, mods) in [
+                (55, MouseKind::Down(button), KeyMods::ALT),
+                (60, MouseKind::Drag(button), KeyMods::ALT),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y: 18,
+                        kind,
+                        mods,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(floating_rect(&mut backend).w, 45.0);
+            backend
+                .send_mouse(MouseEvent {
+                    x: 68,
+                    y: 18,
+                    kind: MouseKind::Drag(button),
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert_eq!(
+                floating_rect(&mut backend).w,
+                53.0,
+                "the mouse button still owns the resize"
+            );
+            backend
+                .send_mouse(MouseEvent {
+                    x: 68,
+                    y: 18,
+                    kind: MouseKind::Up(button),
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert!(backend.state().resizing_pane.is_none());
+        });
+    }
+
+    #[test]
     fn both_directional_actions_slide_a_floating_pane() {
         in_test_stack(|| {
             let start = FloatRect {
@@ -832,7 +931,6 @@ mod tests {
                         10,
                         10 + step,
                         10,
-                        true,
                     ))
                     .expect("dispatch follower resize");
             }
@@ -902,15 +1000,7 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerRight, 10, 10, true))
                 .expect("begin");
             backend
-                .dispatch(Msg::ResizePane(
-                    1,
-                    ResizeCorner::LowerRight,
-                    10,
-                    10,
-                    20,
-                    40,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerRight, 10, 10, 20, 40))
                 .expect("resize right");
             let after_right = backend.state().current().workspaces[0].panes[0].scrollable_width;
             assert!(after_right > before, "right corner grows with +dx");
@@ -920,15 +1010,7 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerLeft, 50, 10, true))
                 .expect("begin left");
             backend
-                .dispatch(Msg::ResizePane(
-                    1,
-                    ResizeCorner::LowerLeft,
-                    50,
-                    10,
-                    60,
-                    40,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerLeft, 50, 10, 60, 40))
                 .expect("resize left");
             let after_left = backend.state().current().workspaces[0].panes[0].scrollable_width;
             assert!(
@@ -956,7 +1038,6 @@ mod tests {
                     0,
                     EXTREME,
                     0,
-                    true,
                 ))
                 .expect("extreme scrollable resize");
             let after = scrollable.state().current().workspaces[0].panes[0].scrollable_width;
@@ -984,7 +1065,6 @@ mod tests {
                     0,
                     EXTREME,
                     EXTREME,
-                    true,
                 ))
                 .expect("extreme float resize");
             let grown = floating_rect(&mut floating);
@@ -1011,7 +1091,6 @@ mod tests {
                         10,
                         10 + step,
                         10,
-                        true,
                     ))
                     .expect("resize step");
             }
@@ -1092,15 +1171,7 @@ mod tests {
             }
 
             backend
-                .dispatch(Msg::ResizePane(
-                    4,
-                    ResizeCorner::LowerRight,
-                    10,
-                    10,
-                    18,
-                    10,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(4, ResizeCorner::LowerRight, 10, 10, 18, 10))
                 .expect("drag");
             assert_eq!(
                 backend.state().animation,
@@ -1165,15 +1236,7 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerRight, 10, 10, true))
                 .expect("begin");
             backend
-                .dispatch(Msg::ResizePane(
-                    1,
-                    ResizeCorner::LowerRight,
-                    10,
-                    10,
-                    30,
-                    10,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerRight, 10, 10, 30, 10))
                 .expect("resize");
             assert_eq!(
                 backend.state().animation,
@@ -1484,15 +1547,7 @@ mod tests {
             assert_eq!(backend.state().animation, GeometryAnimation::AxisChange);
             backend.state_mut().animation = GeometryAnimation::None;
             backend
-                .dispatch(Msg::ResizePane(
-                    4,
-                    ResizeCorner::LowerRight,
-                    10,
-                    10,
-                    20,
-                    10,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(4, ResizeCorner::LowerRight, 10, 10, 20, 10))
                 .expect("drag");
             assert_eq!(
                 backend.state().animation,
@@ -1584,9 +1639,7 @@ mod tests {
             backend
                 .dispatch(Msg::BeginMove(1, start, 0, 0, 20, 5, true))
                 .expect("begin move");
-            backend
-                .dispatch(Msg::MovePane(1, 6, -20, true))
-                .expect("drag");
+            backend.dispatch(Msg::MovePane(1, 6, -20)).expect("drag");
 
             let session = backend.state().moving_pane.expect("drag session");
             assert_eq!(session.drag_rect.x, start.x + 6.0, "tracks the pointer");
@@ -1640,7 +1693,7 @@ mod tests {
                 .dispatch(Msg::BeginMove(1, rendered, 0, 0, 30, 8, true))
                 .expect("begin floating scratch move");
             backend
-                .dispatch(Msg::MovePane(1, 0, -10, true))
+                .dispatch(Msg::MovePane(1, 0, -10))
                 .expect("drag above dock");
             let moved = backend.state().scratch.panes[0].floating_rect;
             let canvas = backend
@@ -1736,15 +1789,7 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerRight, 20, 5, true))
                 .expect("begin floating scratch resize");
             backend
-                .dispatch(Msg::ResizePane(
-                    1,
-                    ResizeCorner::LowerRight,
-                    20,
-                    5,
-                    26,
-                    8,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerRight, 20, 5, 26, 8))
                 .expect("resize floating scratch pane");
 
             assert_ne!(backend.state().scratch.panes[0].floating_rect, start);
@@ -1790,15 +1835,7 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::UpperLeft, 10, 20, true))
                 .expect("begin resize");
             backend
-                .dispatch(Msg::ResizePane(
-                    1,
-                    ResizeCorner::UpperLeft,
-                    10,
-                    20,
-                    10,
-                    16,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(1, ResizeCorner::UpperLeft, 10, 20, 10, 16))
                 .expect("drag up");
             let grown = crate::scratchpad::scratch_height_fraction(backend.state());
             assert!(
@@ -1813,15 +1850,7 @@ mod tests {
 
             // Absolute from the drag origin, so reversing past the start shrinks it again.
             backend
-                .dispatch(Msg::ResizePane(
-                    1,
-                    ResizeCorner::UpperLeft,
-                    10,
-                    20,
-                    10,
-                    24,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(1, ResizeCorner::UpperLeft, 10, 20, 10, 24))
                 .expect("drag back down");
             assert!(crate::scratchpad::scratch_height_fraction(backend.state()) < start);
 
@@ -1832,15 +1861,7 @@ mod tests {
                 .dispatch(Msg::BeginResize(2, ResizeCorner::UpperLeft, 10, 25, true))
                 .expect("begin resize");
             backend
-                .dispatch(Msg::ResizePane(
-                    2,
-                    ResizeCorner::UpperLeft,
-                    10,
-                    25,
-                    10,
-                    22,
-                    true,
-                ))
+                .dispatch(Msg::ResizePane(2, ResizeCorner::UpperLeft, 10, 25, 10, 22))
                 .expect("drag");
             assert_eq!(
                 crate::scratchpad::scratch_height_fraction(backend.state()),
@@ -1996,12 +2017,8 @@ mod tests {
             in_test_stack(|| {
                 let (mut backend, rx) = shared_backend(true);
                 let start = pickup(&mut backend);
-                backend
-                    .dispatch(Msg::MovePane(1, 6, 2, true))
-                    .expect("drag");
-                backend
-                    .dispatch(Msg::MovePane(1, 6, 2, true))
-                    .expect("drag");
+                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
+                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
 
                 let lifted: Vec<_> = control_messages(&rx)
                     .into_iter()
@@ -2038,9 +2055,7 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend
-                    .dispatch(Msg::MovePane(1, 4, 0, true))
-                    .expect("drag");
+                backend.dispatch(Msg::MovePane(1, 4, 0)).expect("drag");
 
                 assert!(
                     !control_messages(&rx)
@@ -2116,9 +2131,7 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend
-                    .dispatch(Msg::MovePane(1, 4, 0, true))
-                    .expect("move");
+                backend.dispatch(Msg::MovePane(1, 4, 0)).expect("move");
                 assert_eq!(flushed_liveness(&mut backend, &rx), vec![true]);
                 backend.dispatch(Msg::EndMove(1, 50, 10)).expect("drop");
 
@@ -2135,7 +2148,6 @@ mod tests {
                         y,
                         x + 4,
                         y + 2,
-                        true,
                     ))
                     .expect("resize");
                 assert_eq!(flushed_liveness(&mut backend, &rx), vec![true]);
@@ -2151,7 +2163,7 @@ mod tests {
                 flushed_liveness(&mut backend, &rx);
                 pickup(&mut backend);
                 backend
-                    .dispatch(Msg::MovePane(1, 40, 0, true))
+                    .dispatch(Msg::MovePane(1, 40, 0))
                     .expect("drag across");
                 backend
                     .dispatch(Msg::EndMove(1, 80, 15))
@@ -2382,7 +2394,7 @@ mod tests {
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
                 backend
-                    .dispatch(Msg::MovePane(1, 4, 0, true))
+                    .dispatch(Msg::MovePane(1, 4, 0))
                     .expect("move before the commit goes out");
                 backend.dispatch(Msg::EndMove(1, 50, 10)).expect("drop");
                 backend
@@ -2407,7 +2419,7 @@ mod tests {
                 let (mut backend, rx) = shared_backend(true);
                 pickup(&mut backend);
                 backend
-                    .dispatch(Msg::MovePane(1, 40, 0, true))
+                    .dispatch(Msg::MovePane(1, 40, 0))
                     .expect("drag across");
                 let _ = control_messages(&rx);
 
@@ -2441,9 +2453,7 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend
-                    .dispatch(Msg::MovePane(1, 6, 2, true))
-                    .expect("drag");
+                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
                 backend.dispatch(Msg::EndMove(1, 40, 10)).expect("drop");
 
                 assert!(backend.state().moving_pane.is_none());

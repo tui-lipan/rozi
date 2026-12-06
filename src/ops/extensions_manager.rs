@@ -50,7 +50,6 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
         ctx.set_command_chord_reveal_delay(delay);
     }
     ctx.state.settings_number_editor = None;
-    ctx.state.desktop_setting_editor = None;
     ctx.state.extensions = Some(ExtensionsState {
         tab: ExtensionsTab::Installed,
         entries: scan.entries,

@@ -17,7 +17,6 @@ mod widget_keys;
 mod workbar;
 mod workspace;
 
-pub(crate) use overlays::desktop_setting_field_key;
 pub(crate) use pane::{
     PaneKind, PaneMerge, covers_a_recording, fullscreen_pane, has_pane_alert, pane_alert,
     pane_alert_breathes, pane_chrome_shows_recording, pane_content_alert_can_tint, pane_element,
@@ -58,14 +57,14 @@ pub(crate) use overlays::{
 };
 
 use overlays::{
-    agent_picker_overlay, askpass_overlay, collaboration_overlay, desktop_setting_overlay,
-    extension_detail_overlay, extension_install_progress_overlay, extension_install_prompt_overlay,
-    extensions_overlay, follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay,
-    layout_picker_overlay, palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay,
-    profile_picker_overlay, reconnecting_overlay, recording_mark_overlay, remote_picker_overlay,
-    rename_overlay, rename_session_overlay, save_profile_overlay, search_overlay,
-    session_picker_overlay, settings_choice_overlay, settings_number_overlay, settings_overlay,
-    sharing_overlay, theme_picker_overlay, worktree_overlay,
+    agent_picker_overlay, askpass_overlay, collaboration_overlay, extension_detail_overlay,
+    extension_install_progress_overlay, extension_install_prompt_overlay, extensions_overlay,
+    follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay, layout_picker_overlay,
+    palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay, profile_picker_overlay,
+    reconnecting_overlay, recording_mark_overlay, remote_picker_overlay, rename_overlay,
+    rename_session_overlay, save_profile_overlay, search_overlay, session_picker_overlay,
+    settings_choice_overlay, settings_number_overlay, settings_overlay, sharing_overlay,
+    theme_picker_overlay, worktree_overlay,
 };
 pub(crate) use workbar::{
     connecting_workspace_panel, empty_workspace_panel, launcher_panel, workbar,
@@ -540,9 +539,6 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.show_settings && ctx.state.settings_number_editor.is_some() {
         root = root.child(settings_number_overlay(ctx));
-    }
-    if ctx.state.show_settings && ctx.state.desktop_setting_editor.is_some() {
-        root = root.child(desktop_setting_overlay(ctx));
     }
     if ctx.state.show_settings && ctx.state.settings_choice.is_some() {
         root = root.child(settings_choice_overlay(ctx));

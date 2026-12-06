@@ -199,10 +199,7 @@ pub enum Msg {
     },
     CloseExtensionDetail,
     CloseSettingsNumberEditor,
-    DesktopSettingChanged(InputEvent),
-    DesktopSettingSave,
     DesktopSettingsSaved,
-    DesktopSettingCancel,
     /// An edit to the Settings number editor's field at this index.
     SettingsNumberChanged(usize, InputEvent),
     /// Focus landed on the number editor's field at this index, so the dialog can mark it.
@@ -682,10 +679,10 @@ pub enum Msg {
     },
     HoverPane(PaneId, KeyMods),
     BeginMove(PaneId, FloatRect, u16, u16, u16, u16, bool),
-    MovePane(PaneId, i16, i16, bool),
+    MovePane(PaneId, i16, i16),
     EndMove(PaneId, u16, u16),
     BeginResize(PaneId, ResizeCorner, u16, u16, bool),
-    ResizePane(PaneId, ResizeCorner, u16, u16, u16, u16, bool),
+    ResizePane(PaneId, ResizeCorner, u16, u16, u16, u16),
     EndResize(PaneId),
     BeginResizeSplit(PaneId, bool, u16, u16),
     /// Drag a tiled split boundary: (left/top pane, horizontal_split, from_x, from_y, x, y).

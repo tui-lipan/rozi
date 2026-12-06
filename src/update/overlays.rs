@@ -268,7 +268,6 @@ pub(super) fn close_settings(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.show_settings = false;
     ctx.state.settings_selected = None;
     ctx.state.settings_number_editor = None;
-    ctx.state.desktop_setting_editor = None;
     ctx.state.commands_dirty = true;
     request_current_pane_focus(ctx);
     Update::full()
@@ -333,7 +332,19 @@ pub(super) fn settings_choice_save(ctx: &mut Context<AppRoot>) -> Update {
     let Some(editor) = ctx.state.settings_choice.take() else {
         return Update::none();
     };
-    apply_settings_choice(ctx, editor.action, editor.index, true);
+    if editor.action == crate::state::SettingsAction::DesktopFamily {
+        if editor.index != editor.original_index {
+            let value =
+                crate::state::family_choice_value(editor.index, &editor.options[editor.index]);
+            if let Err(error) =
+                persist_desktop_setting(ctx, crate::state::DesktopSetting::Family, &value)
+            {
+                preference_error(ctx, error);
+            }
+        }
+    } else {
+        apply_settings_choice(ctx, editor.action, editor.index, true);
+    }
     ctx.state.show_settings = true;
     crate::state::assign_settings_selection(&mut ctx.state, Some(editor.action));
     ctx.request_focus(crate::view::settings_palette_key());
@@ -357,7 +368,12 @@ fn open_settings_choice(
         ctx.request_focus(crate::view::settings_palette_key());
         return Update::full();
     }
-    let Some(ring) = action.choice_ring(&ctx.state.config) else {
+    let ring = if action == crate::state::SettingsAction::DesktopFamily {
+        let installed = crate::platform::desktop_fonts::monospace_families();
+        crate::state::family_choices(action.spec().label, &ctx.state.config, installed)
+    } else if let Some(ring) = action.choice_ring(&ctx.state.config) {
+        ring
+    } else {
         return Update::none();
     };
     ctx.state.settings_choice = Some(crate::state::SettingsChoiceEditor::from_ring(
@@ -390,20 +406,14 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
         }
         SettingControl::Choice(_) => return open_settings_choice(ctx, action),
         SettingControl::Cycle(_) => return cycle_settings_choice(ctx, action),
-        SettingControl::Desktop(setting) => {
-            if action.choice_ring(&ctx.state.config).is_some() {
-                return open_settings_choice(ctx, action);
-            }
-            ctx.state.desktop_setting_editor = Some(crate::state::DesktopSettingEditor {
-                setting: *setting,
-                title: action.spec().label,
-                input: TextInput::new(setting.editor_text(&ctx.state.config)),
-                error: None,
-            });
+        SettingControl::Desktop(crate::state::DesktopSetting::Size) => {
+            ctx.state.settings_number_editor =
+                crate::state::SettingsNumberEditor::for_action(action, &ctx.state.config);
             crate::state::assign_settings_selection(&mut ctx.state, Some(action));
-            ctx.request_focus(crate::view::desktop_setting_field_key());
+            ctx.request_focus(crate::view::settings_number_field_key(0));
             return Update::full();
         }
+        SettingControl::Desktop(_) => return open_settings_choice(ctx, action),
         SettingControl::Custom => match action {
             Theme => {
                 execute_action(ctx, Action::OpenThemePicker);
@@ -599,38 +609,6 @@ fn persist_desktop_setting(
     Ok(())
 }
 
-pub(super) fn desktop_setting_changed(ctx: &mut Context<AppRoot>, event: InputEvent) -> Update {
-    let Some(editor) = ctx.state.desktop_setting_editor.as_mut() else {
-        return Update::none();
-    };
-    event.apply_to(&mut editor.input);
-    editor.error = None;
-    Update::full()
-}
-
-pub(super) fn desktop_setting_save(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(editor) = ctx.state.desktop_setting_editor.as_ref() else {
-        return Update::none();
-    };
-    let setting = editor.setting;
-    let result = setting
-        .parse_edit(editor.input.text())
-        .and_then(|value| persist_desktop_setting(ctx, setting, &value));
-    if let Err(error) = result {
-        if let Some(editor) = &mut ctx.state.desktop_setting_editor {
-            editor.error = Some(error);
-        }
-        return Update::full();
-    }
-    desktop_setting_cancel(ctx)
-}
-
-pub(super) fn desktop_setting_cancel(ctx: &mut Context<AppRoot>) -> Update {
-    ctx.state.desktop_setting_editor = None;
-    ctx.request_focus(crate::view::settings_palette_key());
-    Update::full()
-}
-
 pub(super) fn close_settings_number_editor(ctx: &mut Context<AppRoot>) -> Update {
     if ctx.state.settings_number_editor.is_none() {
         return Update::none();
@@ -704,7 +682,7 @@ pub(super) fn settings_number_enter(ctx: &mut Context<AppRoot>, field: usize) ->
         return Update::full();
     }
     let action = editor.action;
-    let values: Vec<u16> = editor
+    let values: Vec<_> = editor
         .fields
         .iter()
         .filter_map(|slot| slot.value())
@@ -720,17 +698,18 @@ pub(super) fn settings_number_enter(ctx: &mut Context<AppRoot>, field: usize) ->
 fn apply_settings_number(
     ctx: &mut Context<AppRoot>,
     action: crate::state::SettingsAction,
-    values: &[u16],
+    values: &[crate::state::SettingsNumberValue],
 ) {
     use crate::state::SettingsAction::*;
+    use crate::state::SettingsNumberValue::{Decimal, Whole};
     match (action, values) {
-        (EditPadding, &[vertical, horizontal]) => {
+        (EditPadding, &[Whole(vertical), Whole(horizontal)]) => {
             ctx.state.config.pane.padding = (vertical, horizontal, vertical, horizontal);
             if let Err(error) = crate::config::persist_pane_padding(vertical, horizontal) {
                 crate::pane::pty_events::notify_error(ctx, "Padding not saved", error);
             }
         }
-        (EditScrollMultiplier, &[multiplier]) => {
+        (EditScrollMultiplier, &[Whole(multiplier)]) => {
             ctx.state.config.input.scroll_multiplier = multiplier;
             ctx.set_scroll_wheel_multiplier(multiplier);
             if let Err(err) = crate::config::persist_section_values(
@@ -740,7 +719,7 @@ fn apply_settings_number(
                 preference_error(ctx, err);
             }
         }
-        (EditUnfocusedDim, &[percent]) => {
+        (EditUnfocusedDim, &[Whole(percent)]) => {
             let dim = f32::from(percent) / 100.0;
             ctx.state.config.pane.unfocused_dim = dim;
             if let Err(err) = crate::config::persist_section_values(
@@ -748,6 +727,15 @@ fn apply_settings_number(
                 &[("unfocused_dim", &dim.to_string())],
             ) {
                 preference_error(ctx, err);
+            }
+        }
+        (DesktopSize, &[Decimal(points)]) => {
+            if let Err(error) = persist_desktop_setting(
+                ctx,
+                crate::state::DesktopSetting::Size,
+                &points.to_string(),
+            ) {
+                preference_error(ctx, error);
             }
         }
         _ => {}
@@ -1869,6 +1857,9 @@ mod tests {
 
             let _guard = crate::test_support::lock_config_file();
             let mut backend = TestBackend::new(AppRoot::default());
+            sized(&mut backend);
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
             backend.state_mut().show_settings = true;
             backend
                 .dispatch(Msg::SettingsTabSelected(SettingsTab::Desktop))
@@ -1880,53 +1871,55 @@ mod tests {
             backend
                 .dispatch(Msg::SettingsActivate(SettingsAction::DesktopSize))
                 .unwrap();
-            assert!(backend.state().desktop_setting_editor.is_none());
+            assert!(backend.state().settings_number_editor.is_none());
 
-            assert_eq!(
-                SettingsTab::Appearance.stepped(false, InputFrontend::Terminal),
-                SettingsTab::Bars
-            );
-            assert_eq!(
-                SettingsTab::Appearance.stepped(false, InputFrontend::Desktop),
-                SettingsTab::Desktop
-            );
-            backend.state_mut().config.input.frontend = InputFrontend::Desktop;
-            backend
-                .dispatch(Msg::SettingsTabSelected(SettingsTab::Desktop))
-                .unwrap();
-            assert_eq!(
-                backend.state().settings_navigation.tab,
-                SettingsTab::Desktop
-            );
+            for (frontend, macos) in [
+                (InputFrontend::Desktop, false),
+                (InputFrontend::MacosDesktop, true),
+            ] {
+                backend.state_mut().config.input.frontend = frontend;
+                backend
+                    .dispatch(Msg::SettingsTabSelected(SettingsTab::Desktop))
+                    .unwrap();
+                let rendered = frame(&mut backend);
+                for label in [
+                    "Font family",
+                    "Font size",
+                    "Font ligatures",
+                    "Second instance",
+                ] {
+                    assert!(
+                        rendered.contains(label),
+                        "{frontend:?} missing {label}: {rendered}"
+                    );
+                }
+                for label in ["macOS title bar", "macOS Option as Alt"] {
+                    assert_eq!(rendered.contains(label), macos, "{frontend:?}: {rendered}");
+                }
+            }
             backend
                 .dispatch(Msg::SettingsActivate(SettingsAction::DesktopSize))
                 .unwrap();
             backend
                 .state_mut()
-                .desktop_setting_editor
+                .settings_number_editor
                 .as_mut()
                 .unwrap()
+                .fields[0]
                 .input = TextInput::new("0");
-            backend.dispatch(Msg::DesktopSettingSave).unwrap();
-            assert!(
-                backend
-                    .state()
-                    .desktop_setting_editor
-                    .as_ref()
-                    .unwrap()
-                    .error
-                    .is_some()
-            );
+            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            assert!(backend.state().settings_number_editor.is_some());
 
             backend
                 .state_mut()
-                .desktop_setting_editor
+                .settings_number_editor
                 .as_mut()
                 .unwrap()
+                .fields[0]
                 .input = TextInput::new("13.5");
-            backend.dispatch(Msg::DesktopSettingSave).unwrap();
+            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
             backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
-            assert!(backend.state().desktop_setting_editor.is_none());
+            assert!(backend.state().settings_number_editor.is_none());
             assert_eq!(
                 backend.state().config.desktop_font.points.to_bits(),
                 13.5_f32.to_bits()
@@ -1944,6 +1937,35 @@ mod tests {
             backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
             assert!(backend.state().config.desktop_font.ligatures);
             assert!(crate::config::load_config().config.desktop_font.ligatures);
+
+            let configured_families = r#"["Preferred", "Fallback"]"#;
+            crate::config::persist_section_values(
+                "desktop.font",
+                &[("family", configured_families)],
+            )
+            .unwrap();
+            backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopFamily))
+                .unwrap();
+            let editor = backend.state().settings_choice.as_ref().unwrap();
+            assert_eq!(editor.options[editor.index], "Preferred, Fallback");
+            backend.dispatch(Msg::SettingsChoiceSave).unwrap();
+            assert_eq!(
+                crate::config::load_config().config.desktop_font.families,
+                ["Preferred", "Fallback"]
+            );
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopFamily))
+                .unwrap();
+            backend.dispatch(Msg::SettingsChoicePick(0)).unwrap();
+            assert!(
+                crate::config::load_config()
+                    .config
+                    .desktop_font
+                    .families
+                    .is_empty()
+            );
         });
     }
 

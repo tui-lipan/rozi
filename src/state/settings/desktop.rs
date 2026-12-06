@@ -1,6 +1,6 @@
-use tui_lipan::TextInput;
-
-use crate::config::{Config, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopSecondInstance};
+use crate::config::{
+    Config, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopSecondInstance, InputFrontend,
+};
 
 use super::SettingsChoiceRing;
 
@@ -9,40 +9,29 @@ pub enum DesktopSetting {
     Family,
     Size,
     Ligatures,
-    Features,
-    Variations,
-    Hinting,
-    Icons,
-    CellHeight,
     Titlebar,
-    Icon,
     OptionAsAlt,
     SecondInstance,
 }
 
-pub struct DesktopSettingEditor {
-    pub setting: DesktopSetting,
-    pub title: &'static str,
-    pub input: TextInput,
-    pub error: Option<String>,
-}
-
 impl DesktopSetting {
+    pub(crate) fn available_on(self, frontend: InputFrontend) -> bool {
+        match frontend {
+            InputFrontend::Terminal => false,
+            InputFrontend::Desktop => !matches!(self, Self::Titlebar | Self::OptionAsAlt),
+            InputFrontend::MacosDesktop => true,
+        }
+    }
+
     pub(crate) fn path(self) -> (&'static str, &'static str) {
         use DesktopSetting::*;
         let key = match self {
             Titlebar => return ("desktop", "macos_titlebar"),
-            Icon => return ("desktop", "icon"),
             OptionAsAlt => return ("desktop", "macos_option_as_alt"),
             SecondInstance => return ("desktop", "second_instance"),
             Family => "family",
             Size => "size",
             Ligatures => "ligatures",
-            Features => "features",
-            Variations => "variations",
-            Hinting => "hinting",
-            Icons => "icons",
-            CellHeight => "adjust_cell_height",
         };
         ("desktop.font", key)
     }
@@ -50,12 +39,7 @@ impl DesktopSetting {
     fn options(self) -> &'static [(&'static str, &'static str)] {
         use DesktopSetting::*;
         match self {
-            Ligatures => &[("Off", "false"), ("On", "true")],
-            Hinting => &[("Light", "light"), ("None", "none")],
-            Icons => &[
-                ("Next blank cell", "next-blank"),
-                ("Assigned cells", "own-cells"),
-            ],
+            Ligatures => &[("Disabled", "false"), ("Enabled", "true")],
             Titlebar => &[("Themed", "themed"), ("Native", "native")],
             OptionAsAlt => &[
                 ("Neither", "none"),
@@ -75,8 +59,6 @@ impl DesktopSetting {
         use DesktopSetting::*;
         match self {
             Ligatures => usize::from(config.desktop_font.ligatures),
-            Hinting => usize::from(!config.desktop_font.hinting),
-            Icons => usize::from(!config.desktop_font.wide_icons),
             Titlebar => usize::from(config.desktop_macos_titlebar == DesktopMacosTitlebar::Native),
             OptionAsAlt => match config.desktop_macos_option_as_alt {
                 DesktopMacosOptionAsAlt::None => 0,
@@ -113,86 +95,50 @@ impl DesktopSetting {
     }
 
     pub(crate) fn status(self, config: &Config) -> String {
-        if let Some((label, _)) = self.options().get(self.choice_index(config)) {
-            return (*label).to_owned();
-        }
-        let font = &config.desktop_font;
         match self {
-            Self::Family if font.families.is_empty() => "System monospace".to_owned(),
-            Self::Family => font.families.join(", "),
-            Self::Size => format!("{} pt", font.points),
-            Self::Icon if config.desktop_icon.is_none() => "Rozi icon".to_owned(),
-            _ => self.editor_text(config),
+            Self::Family if config.desktop_font.families.is_empty() => SYSTEM_MONOSPACE.to_owned(),
+            Self::Family => config.desktop_font.families.join(", "),
+            Self::Size => format!("{} pt", config.desktop_font.points),
+            _ => self.options()[self.choice_index(config)].0.to_owned(),
         }
     }
+}
 
-    pub(crate) fn editor_text(self, config: &Config) -> String {
-        use DesktopSetting::*;
-        let font = &config.desktop_font;
-        match self {
-            Family => match font.families.as_slice() {
-                [] => String::new(),
-                [name] if !name.starts_with(['[', '"', '\'']) => name.clone(),
-                names => {
-                    toml::Value::Array(names.iter().cloned().map(toml::Value::String).collect())
-                        .to_string()
-                }
-            },
-            Size => font.points.to_string(),
-            CellHeight => font.adjust_cell_height.to_string(),
-            Features => inline_map(
-                font.features
-                    .iter()
-                    .map(|(tag, value)| (*tag, value.to_string())),
-            ),
-            Variations => inline_map(
-                font.variations
-                    .iter()
-                    .map(|(tag, value)| (*tag, value.to_string())),
-            ),
-            Icon => config
-                .desktop_icon
-                .as_deref()
-                .map_or_else(String::new, |path| path.to_string_lossy().into_owned()),
-            _ => String::new(),
+const SYSTEM_MONOSPACE: &str = "System monospace";
+
+pub(crate) fn family_choices(
+    title: &'static str,
+    config: &Config,
+    installed: Vec<String>,
+) -> SettingsChoiceRing {
+    let families = &config.desktop_font.families;
+    let mut options = vec![SYSTEM_MONOSPACE.to_owned()];
+    options.extend(installed);
+    let index = match families.as_slice() {
+        [] => 0,
+        [family] if let Some(index) = options[1..].iter().position(|name| name == family) => {
+            index + 1
         }
-    }
-
-    pub(crate) fn hint(self) -> &'static str {
-        match self {
-            Self::Family => {
-                "Family name or list, e.g. [\"Menlo\", \"Monaco\"]. Empty uses the system font."
-            }
-            Self::Size => "6 to 72 points",
-            Self::CellHeight => "Signed row height adjustment in logical pixels",
-            Self::Features => "OpenType values, e.g. { zero = true, ss01 = 1 }",
-            Self::Variations => "Variable font axes, e.g. { wght = 500 }",
-            Self::Icon => "PNG path. Empty uses the Rozi icon. Relaunch to apply.",
-            _ => "",
+        _ => {
+            options.push(families.join(", "));
+            options.len() - 1
         }
+    };
+    SettingsChoiceRing {
+        title,
+        options,
+        index,
     }
+}
 
-    pub(crate) fn parse_edit(self, text: &str) -> Result<String, String> {
-        let text = text.trim();
-        let value = match self {
-            Self::Family if text.is_empty() => "[]".to_owned(),
-            Self::Family if !text.starts_with(['[', '"', '\'']) => string(text),
-            Self::Icon => return Ok(string(text)),
-            _ => text.to_owned(),
-        };
-        let (_, key) = self.path();
-        crate::config::validate_desktop_font_setting(key, &value)?;
-        Ok(value)
+pub(crate) fn family_choice_value(index: usize, label: &str) -> String {
+    if index == 0 {
+        "[]".to_owned()
+    } else {
+        string(label)
     }
 }
 
 fn string(value: &str) -> String {
     toml::Value::String(value.to_owned()).to_string()
-}
-
-fn inline_map(entries: impl Iterator<Item = ([u8; 4], String)>) -> String {
-    let values = entries
-        .map(|(tag, value)| format!("{} = {value}", string(&String::from_utf8_lossy(&tag))))
-        .collect::<Vec<_>>();
-    format!("{{ {} }}", values.join(", "))
 }

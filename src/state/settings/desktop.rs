@@ -9,6 +9,7 @@ pub enum DesktopSetting {
     Family,
     Size,
     Ligatures,
+    BackgroundOpacity,
     Titlebar,
     OptionAsAlt,
     SecondInstance,
@@ -26,6 +27,7 @@ impl DesktopSetting {
     pub(crate) fn path(self) -> (&'static str, &'static str) {
         use DesktopSetting::*;
         let key = match self {
+            BackgroundOpacity => return ("desktop", "background_opacity"),
             Titlebar => return ("desktop", "macos_titlebar"),
             OptionAsAlt => return ("desktop", "macos_option_as_alt"),
             SecondInstance => return ("desktop", "second_instance"),
@@ -73,6 +75,47 @@ impl DesktopSetting {
         }
     }
 
+    pub(crate) fn is_binary(self) -> bool {
+        self.options().len() == 2
+    }
+
+    pub(crate) fn apply_choice(self, config: &mut Config, index: usize) -> bool {
+        use DesktopSetting::*;
+        match self {
+            Ligatures if index < 2 => {
+                config.desktop_font.ligatures = index == 1;
+                true
+            }
+            Titlebar if index < 2 => {
+                config.desktop_macos_titlebar = if index == 1 {
+                    DesktopMacosTitlebar::Native
+                } else {
+                    DesktopMacosTitlebar::Themed
+                };
+                true
+            }
+            OptionAsAlt => {
+                config.desktop_macos_option_as_alt = match index {
+                    0 => DesktopMacosOptionAsAlt::None,
+                    1 => DesktopMacosOptionAsAlt::Left,
+                    2 => DesktopMacosOptionAsAlt::Right,
+                    3 => DesktopMacosOptionAsAlt::Both,
+                    _ => return false,
+                };
+                true
+            }
+            SecondInstance if index < 2 => {
+                config.desktop_second_instance = if index == 1 {
+                    DesktopSecondInstance::NewWindow
+                } else {
+                    DesktopSecondInstance::Focus
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn choice(self, title: &'static str, config: &Config) -> Option<SettingsChoiceRing> {
         let options = self.options();
         (!options.is_empty()).then(|| SettingsChoiceRing {
@@ -99,6 +142,12 @@ impl DesktopSetting {
             Self::Family if config.desktop_font.families.is_empty() => SYSTEM_MONOSPACE.to_owned(),
             Self::Family => config.desktop_font.families.join(", "),
             Self::Size => format!("{} pt", config.desktop_font.points),
+            Self::BackgroundOpacity => {
+                format!(
+                    "{}%",
+                    (config.desktop_background_opacity * 100.0).round() as u16
+                )
+            }
             _ => self.options()[self.choice_index(config)].0.to_owned(),
         }
     }

@@ -104,6 +104,12 @@
 #macos_titlebar = "themed"
 # Optional custom PNG. Relative paths start beside this config file.
 #icon = "rozi-icon.png"
+# Window background opacity, from 0.0 (transparent) to 1.0 (opaque).
+#background_opacity = 1.0
+# Use bright ANSI palette slots for bold text in standard colors.
+#bold_is_bright = false
+# Initial window size as [columns, rows]. Unset uses the default (100x32).
+#window_size = [100, 32]
 
 [desktop.font]
 # Family names in fallback order. Empty selects the system monospace font.

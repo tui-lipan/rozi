@@ -6,6 +6,16 @@ use crate::state::SettingControl;
 const SETTINGS_MODAL_WIDTH: u16 = 64;
 const SETTINGS_CHOICE_WIDTH: u16 = 40;
 
+/// Width that fits the modal frame and every visible Settings tab without overflow when the
+/// viewport allows it, keeping `SETTINGS_MODAL_WIDTH` as the floor.
+fn settings_modal_width(tabs: &[crate::state::SettingsTab]) -> u16 {
+    let tab_cells: usize = tabs.iter().map(|tab| tab.label().len() + 2).sum();
+    let dividers = tabs.len().saturating_sub(1);
+    let border = 2;
+    let needed = u16::try_from(tab_cells + dividers + border).unwrap_or(u16::MAX);
+    SETTINGS_MODAL_WIDTH.max(needed)
+}
+
 type SettingEntry = SearchEntry<(SettingsAction, String)>;
 type SettingGroup = (crate::state::SettingsGroup, Vec<SettingEntry>);
 
@@ -383,6 +393,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
                 .map(Msg::SettingsActivate)
         }));
     let visible_tabs = crate::state::SettingsTab::visible(ctx.state.config.input.frontend);
+    let modal_width = settings_modal_width(&visible_tabs);
     let labels: Vec<_> = visible_tabs.iter().map(|tab| tab.label()).collect();
     let active_tab = if query.is_empty() {
         ctx.state.settings_navigation.tab
@@ -427,7 +438,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .animation(crate::view::animation::picker_animation(
             ctx.state.config.animations,
         ))
-        .width(Length::Px(SETTINGS_MODAL_WIDTH))
+        .width(Length::Px(modal_width))
         .height(Length::Auto)
         .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
         .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
@@ -775,4 +786,52 @@ pub(crate) fn theme_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         palette,
         60,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tui_lipan::TestBackend;
+
+    #[test]
+    fn desktop_settings_modal_fits_every_visible_tab_without_overflow() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut config = crate::config::Config::default();
+            config.input.frontend = crate::config::InputFrontend::Desktop;
+            config.animations.enabled = false;
+            let mut backend = TestBackend::new_with_viewport(
+                AppRoot::configured_for_test_without_control(config),
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 100,
+                    h: 32,
+                },
+            );
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::OpenSettings))
+                .unwrap();
+            let screen = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            for label in [
+                "Appearance",
+                "Desktop",
+                "Bars",
+                "Motion",
+                "Input",
+                "Alerts",
+                "Sessions",
+                "All",
+            ] {
+                assert!(
+                    screen.contains(label),
+                    "expected desktop Settings tab {label:?} to be visible:\n{screen}"
+                );
+            }
+            assert!(
+                !screen.contains('❯'),
+                "desktop Settings tab row should not overflow on a 100-column viewport:\n{screen}"
+            );
+        });
+    }
 }

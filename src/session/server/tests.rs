@@ -3499,10 +3499,17 @@ fn only_controller_can_toggle_takeover() {
 
 #[test]
 fn repeated_requests_are_debounced_to_one_controller_notification() {
-    let mut server = SessionServer::new_named("dev");
-    let (_first, _s1) = attach_client(&mut server);
+    // Takeover is off, so a request flags the requester and asks the controller instead of
+    // taking the lease outright.
+    let mut server = cooperative_server("dev");
+    let (first, _s1) = attach_client(&mut server);
     let (second, _s2) = attach_client(&mut server);
-    server.handle_message(second, ClientMessage::RequestControl);
+    let responses = server.handle_message(second, ClientMessage::RequestControl);
+    assert_eq!(server.controller, Some(first));
+    assert!(responses.iter().any(|(target, message)| matches!(
+        (target, message),
+        (Target::Client(id), ServerMessage::ControlRequested { from }) if *id == first && *from == second
+    )));
     // Already flagged and inside the notify cooldown: no roster churn, no repeat toast.
     let responses = server.handle_message(second, ClientMessage::RequestControl);
     assert!(responses.is_empty(), "got {responses:?}");

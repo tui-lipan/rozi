@@ -652,33 +652,37 @@ fn message_element(
             .style(muted),
         );
     let key = message_key(message);
-    let highlight = message.clone();
+    // The highlighted message folds wherever it is clicked; another is highlighted, and folds only
+    // by its label.
+    let folds_on_click = selected && fold != Fold::Short;
+    let toggle = Msg::AgentConversationsToggle(message.clone());
+    let click = if folds_on_click {
+        toggle.clone()
+    } else {
+        Msg::AgentConversationsMessage(message.clone())
+    };
+    let header = {
+        let click = click.clone();
+        MouseRegion::new()
+            .on_click(ctx.link().callback(move |_| click.clone()))
+            .child(header)
+    };
     let mut content = VStack::new().height(Length::Auto).child(header);
-    let toggle = message.clone();
     content = match body {
-        Body::Markdown(text) => content.child(message_document(ctx, text, true, fold, highlight)),
-        Body::Plain(text) => content.child(message_document(ctx, text, false, fold, highlight)),
+        Body::Markdown(text) => {
+            content.child(message_document(ctx, text, true, fold, click.clone()))
+        }
+        Body::Plain(text) => content.child(message_document(ctx, text, false, fold, click.clone())),
         Body::Note(note, style) => content.child(Text::new(note).style(style)),
     };
-    // The highlighted message folds wherever it is clicked; another only by its label, since a
-    // click elsewhere on it highlights it.
-    let folds_on_click = selected && fold != Fold::Short;
     if let Some(label) = fold.label() {
-        let label = Text::new(label).style(muted);
-        content = if folds_on_click {
-            content.child(label)
-        } else {
-            let toggle = toggle.clone();
-            content.child(
-                MouseRegion::new()
-                    .hover_effect(VisualEffect::transform_fg(crate::view::hover_lift()))
-                    .on_click(
-                        ctx.link()
-                            .callback(move |_| Msg::AgentConversationsToggle(toggle.clone())),
-                    )
-                    .child(label),
-            )
-        };
+        let mut label = MouseRegion::new()
+            .on_click(ctx.link().callback(move |_| toggle.clone()))
+            .child(Text::new(label).style(muted));
+        if !folds_on_click {
+            label = label.hover_effect(VisualEffect::transform_fg(crate::view::hover_lift()));
+        }
+        content = content.child(label);
     }
     if !message.reply
         && let Some(status) = pending_status(request, addressee, now)
@@ -701,40 +705,28 @@ fn message_element(
         .height(Length::Auto)
         .child(content);
     if selected {
-        frame =
-            frame.style(Style::new().bg(theme.surface.element.elevate_by(crate::view::HOVER_LIFT)));
+        let lifted = theme.surface.element.elevate_by(crate::view::HOVER_LIFT);
+        frame = frame.style(Style::new().bg(lifted));
+        if folds_on_click {
+            frame = frame.hover_style(Style::new().bg(lifted.elevate_by(crate::view::HOVER_LIFT)));
+        }
     }
-    let region = if folds_on_click {
-        MouseRegion::new()
-            .capture_click(true)
-            .hover_effect(VisualEffect::transform_bg(crate::view::hover_lift()))
-            .on_click(
-                ctx.link()
-                    .callback(move |_| Msg::AgentConversationsToggle(toggle.clone())),
-            )
-    } else {
-        let message = message.clone();
-        MouseRegion::new().on_click(
-            ctx.link()
-                .callback(move |_| Msg::AgentConversationsMessage(message.clone())),
-        )
-    };
     // A request asked on behalf of another sits under it, as a side conversation.
     VStack::new()
         .height(Length::Auto)
         .padding((0, 0, 0, NEST_INDENT * depth))
-        .child(region.child(frame))
+        .child(frame)
         .key(key)
 }
 
 /// A message's text, read-only and selectable with the rest of the transcript, cut to its first
-/// rows while `fold` keeps it collapsed. A click highlights the message.
+/// rows while `fold` keeps it collapsed. A click sends `click`.
 fn message_document(
     ctx: &Context<AppRoot>,
     text: String,
     markdown: bool,
     fold: Fold,
-    highlight: TranscriptMessage,
+    click: Msg,
 ) -> DocumentView {
     let mut document = DocumentView::new(text);
     if markdown {
@@ -751,10 +743,7 @@ fn message_document(
         .focusable(false)
         .style(fg_only(&ctx.state.theme.primary))
         .shared_selection_id(TRANSCRIPT_SELECTION)
-        .on_click(
-            ctx.link()
-                .callback(move |_| Msg::AgentConversationsMessage(highlight.clone())),
-        );
+        .on_click(ctx.link().callback(move |_| click.clone()));
     if fold == Fold::Collapsed {
         document
             .height(Length::Px(PREVIEW_ROWS))

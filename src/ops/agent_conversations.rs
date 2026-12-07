@@ -363,8 +363,10 @@ mod tests {
                     _ => None,
                 })
                 .expect("the transcript fetches what was asked");
-            let prompt = (1..=30)
-                .map(|line| format!("Point {line} of the review."))
+            // Headings drop the blank line after them, so the message is shorter drawn than its
+            // source: it must be measured as drawn.
+            let prompt = (1..=7)
+                .map(|line| format!("## Part {line}\n\nPoint {line} of the review."))
                 .collect::<Vec<_>>()
                 .join("\n\n");
             backend
@@ -394,6 +396,13 @@ mod tests {
                 .unwrap();
             let expanded = screen(&mut backend);
             assert!(expanded.contains("Point 4 of"), "{expanded}");
+            // Expanded, the message ends where its text does, with no empty rows below.
+            let rows: Vec<&str> = expanded.lines().collect();
+            let last = rows
+                .iter()
+                .position(|row| row.contains("is answering"))
+                .expect("the request says what it waits on");
+            assert!(!rows[last + 1].contains('▌'), "{expanded}");
 
             // Highlighted, the message folds again wherever it is clicked, its text included.
             let (row, line) = expanded

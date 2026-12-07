@@ -3,7 +3,7 @@ use tui_lipan::{
     DecorationGlyph, Edge, EdgeDecoration, MarkdownSpacing, SearchEntry, SourceSpacing,
 };
 
-use crate::control::{AgentRequestState, AgentRequestSummary};
+use crate::control::{AgentRequestState, AgentRequestSummary, AgentResponseSource};
 use crate::session::protocol::AgentRef;
 use crate::state::{RequestText, TranscriptMessage};
 use crate::view::agent_requests::{
@@ -14,6 +14,17 @@ use crate::view::vocabulary::{ASKING, SEPARATOR, fields};
 use crate::view::widget_keys::{agent_conversations_key, agent_conversations_transcript_key};
 
 const WIDTH: u16 = 110;
+/// The widest a transcript grows on a wide screen; past it, prose lines get too long to follow.
+const TRANSCRIPT_MAX_WIDTH: u16 = 140;
+
+/// A transcript takes the screen's width, less a margin, between the list's width and
+/// [`TRANSCRIPT_MAX_WIDTH`].
+fn transcript_width(ctx: &Context<AppRoot>) -> u16 {
+    let screen = ctx.viewport().w;
+    screen
+        .saturating_sub(10)
+        .clamp(WIDTH.min(screen), TRANSCRIPT_MAX_WIDTH)
+}
 /// Modal border and the hint footer around a transcript.
 const TRANSCRIPT_CHROME_ROWS: u16 = 4;
 /// Lets a selection run from one message into the next.
@@ -372,6 +383,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         .height(Length::Auto);
     let mut speaker_of_selected = None;
     let mut fold_of_selected = Fold::Short;
+    let width = transcript_width(ctx);
     for message in &messages {
         let Some(request) = conversation
             .requests
@@ -388,7 +400,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         let is_selected = selected.as_ref() == Some(message);
         let depth = nesting(&conversation.requests, request);
         let text = message_body(theme, message, request, view.texts.get(&request.id));
-        let fold = Fold::of(&text, depth, view.expanded.contains(message));
+        let fold = Fold::of(&text, width, depth, view.expanded.contains(message));
         if is_selected {
             speaker_of_selected = Some(speaker.clone());
             fold_of_selected = fold;
@@ -438,15 +450,10 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         OverlayAction::new("esc", "back", Msg::AgentConversationsBack, true),
     ];
     let mut actions = actions;
-    if let (Some(label), Some(message)) = (fold_of_selected.label(), selected.clone()) {
+    if let (Some(label), Some(message)) = (fold_of_selected.action(), selected.clone()) {
         actions.insert(
             0,
-            OverlayAction::new(
-                "enter",
-                label.trim_start_matches(['▸', '▴', ' ']),
-                Msg::AgentConversationsToggle(message),
-                true,
-            ),
+            OverlayAction::new("enter", label, Msg::AgentConversationsToggle(message), true),
         );
     }
     let index = selected
@@ -508,7 +515,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         "rozi-agent-conversation-transcript",
         Msg::AgentConversationsBack,
         content,
-        Length::Px(WIDTH),
+        Length::Px(transcript_width(ctx)),
         0,
         Some(spotlight),
     )
@@ -542,7 +549,7 @@ fn gone_overlay(ctx: &Context<AppRoot>) -> Element {
         "rozi-agent-conversation-transcript",
         Msg::AgentConversationsBack,
         content,
-        Length::Px(WIDTH),
+        Length::Px(transcript_width(ctx)),
         0,
         Some(Vec::new()),
     )
@@ -649,43 +656,29 @@ fn message_element(
     let mut content = VStack::new().height(Length::Auto).child(header);
     let toggle = message.clone();
     content = match body {
-        Body::Markdown(markdown) => content.child({
-            let document = DocumentView::new(markdown)
-                .markdown_spacing(MarkdownSpacing {
-                    heading_after: SourceSpacing::Never,
-                    ..MarkdownSpacing::BALANCED
-                })
-                .wrap(true)
-                .line_numbers(false)
-                .border(false)
-                .scrollbar(false)
-                .focusable(false)
-                .style(fg_only(&theme.primary))
-                .shared_selection_id(TRANSCRIPT_SELECTION)
-                .on_click(
-                    ctx.link()
-                        .callback(move |_| Msg::AgentConversationsMessage(highlight.clone())),
-                );
-            if fold == Fold::Collapsed {
-                document
-                    .height(Length::Px(PREVIEW_ROWS))
-                    .scroll_wheel(false)
-            } else {
-                document
-            }
-        }),
+        Body::Markdown(text) => content.child(message_document(ctx, text, true, fold, highlight)),
+        Body::Plain(text) => content.child(message_document(ctx, text, false, fold, highlight)),
         Body::Note(note, style) => content.child(Text::new(note).style(style)),
     };
+    // The highlighted message folds wherever it is clicked; another only by its label, since a
+    // click elsewhere on it highlights it.
+    let folds_on_click = selected && fold != Fold::Short;
     if let Some(label) = fold.label() {
-        content = content.child(
-            MouseRegion::new()
-                .hover_effect(VisualEffect::transform_fg(crate::view::hover_lift()))
-                .on_click(
-                    ctx.link()
-                        .callback(move |_| Msg::AgentConversationsToggle(toggle.clone())),
-                )
-                .child(Text::new(label).style(muted)),
-        );
+        let label = Text::new(label).style(muted);
+        content = if folds_on_click {
+            content.child(label)
+        } else {
+            let toggle = toggle.clone();
+            content.child(
+                MouseRegion::new()
+                    .hover_effect(VisualEffect::transform_fg(crate::view::hover_lift()))
+                    .on_click(
+                        ctx.link()
+                            .callback(move |_| Msg::AgentConversationsToggle(toggle.clone())),
+                    )
+                    .child(label),
+            )
+        };
     }
     if !message.reply
         && let Some(status) = pending_status(request, addressee, now)
@@ -711,12 +704,64 @@ fn message_element(
         frame =
             frame.style(Style::new().bg(theme.surface.element.elevate_by(crate::view::HOVER_LIFT)));
     }
+    let region = if folds_on_click {
+        MouseRegion::new()
+            .capture_click(true)
+            .hover_effect(VisualEffect::transform_bg(crate::view::hover_lift()))
+            .on_click(
+                ctx.link()
+                    .callback(move |_| Msg::AgentConversationsToggle(toggle.clone())),
+            )
+    } else {
+        let message = message.clone();
+        MouseRegion::new().on_click(
+            ctx.link()
+                .callback(move |_| Msg::AgentConversationsMessage(message.clone())),
+        )
+    };
     // A request asked on behalf of another sits under it, as a side conversation.
     VStack::new()
         .height(Length::Auto)
         .padding((0, 0, 0, NEST_INDENT * depth))
-        .child(frame)
+        .child(region.child(frame))
         .key(key)
+}
+
+/// A message's text, read-only and selectable with the rest of the transcript, cut to its first
+/// rows while `fold` keeps it collapsed. A click highlights the message.
+fn message_document(
+    ctx: &Context<AppRoot>,
+    text: String,
+    markdown: bool,
+    fold: Fold,
+    highlight: TranscriptMessage,
+) -> DocumentView {
+    let mut document = DocumentView::new(text);
+    if markdown {
+        document = document.markdown_spacing(MarkdownSpacing {
+            heading_after: SourceSpacing::Never,
+            ..MarkdownSpacing::BALANCED
+        });
+    }
+    let document = document
+        .wrap(true)
+        .line_numbers(false)
+        .border(false)
+        .scrollbar(false)
+        .focusable(false)
+        .style(fg_only(&ctx.state.theme.primary))
+        .shared_selection_id(TRANSCRIPT_SELECTION)
+        .on_click(
+            ctx.link()
+                .callback(move |_| Msg::AgentConversationsMessage(highlight.clone())),
+        );
+    if fold == Fold::Collapsed {
+        document
+            .height(Length::Px(PREVIEW_ROWS))
+            .scroll_wheel(false)
+    } else {
+        document
+    }
 }
 
 /// How far each level of asking on another's behalf is set in.
@@ -737,11 +782,11 @@ enum Fold {
 }
 
 impl Fold {
-    fn of(body: &Body, depth: u16, expanded: bool) -> Self {
-        let Body::Markdown(markdown) = body else {
+    fn of(body: &Body, width: u16, depth: u16, expanded: bool) -> Self {
+        let (Body::Markdown(markdown) | Body::Plain(markdown)) = body else {
             return Self::Short;
         };
-        let width = WIDTH.saturating_sub(MESSAGE_CHROME_COLS + NEST_INDENT * depth);
+        let width = width.saturating_sub(MESSAGE_CHROME_COLS + NEST_INDENT * depth);
         match (estimated_rows(markdown, width) > COLLAPSE_OVER, expanded) {
             (false, _) => Self::Short,
             (true, false) => Self::Collapsed,
@@ -752,8 +797,17 @@ impl Fold {
     fn label(self) -> Option<&'static str> {
         match self {
             Self::Short => None,
-            Self::Collapsed => Some("▸ show more"),
-            Self::Expanded => Some("▴ show less"),
+            Self::Collapsed => Some("▸ Click to expand"),
+            Self::Expanded => Some("▴ Click to collapse"),
+        }
+    }
+
+    /// The footer's name for what `Enter` does to the highlighted message.
+    fn action(self) -> Option<&'static str> {
+        match self {
+            Self::Short => None,
+            Self::Collapsed => Some("expand"),
+            Self::Expanded => Some("collapse"),
         }
     }
 }
@@ -781,6 +835,8 @@ fn indented(text: String, style: Style) -> VStack {
 
 enum Body {
     Markdown(String),
+    /// Text read off an agent's screen rather than given as its answer, shown as it was drawn.
+    Plain(String),
     /// A line about the message rather than its text.
     Note(String, Style),
 }
@@ -825,6 +881,9 @@ fn message_body(
     }
     match text {
         Some(RequestText::Loaded(info)) if message.reply => match info.response.as_ref() {
+            Some(response) if response.content.source == AgentResponseSource::Terminal => {
+                Body::Plain(response.content.text.clone())
+            }
             Some(response) if response.content.truncated => {
                 Body::Markdown(format!("{}\n\n*(cut short)*", response.content.text))
             }

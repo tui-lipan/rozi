@@ -101,11 +101,13 @@ impl PendingHistoryRead {
 fn bounded_terminal_text(screen: &TerminalScreen) -> String {
     use std::ops::ControlFlow;
     let mut text = String::new();
-    let _ = screen.try_for_each_text_line(0, screen.total_text_lines(), |row, line| {
-        if row > 0 {
+    // Rows the terminal wrapped are one line again, so the text rewraps to wherever it is read.
+    let mut first = true;
+    let _ = screen.try_for_each_logical_text_line(0, screen.total_text_lines(), |line| {
+        if !std::mem::take(&mut first) {
             text.push('\n');
         }
-        text.push_str(line);
+        text.push_str(line.text());
         if text.len() > MAX_RESPONSE_BYTES {
             ControlFlow::Break(())
         } else {

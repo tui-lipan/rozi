@@ -384,7 +384,7 @@ mod tests {
             let collapsed = screen(&mut backend);
             assert!(collapsed.contains("Point 1 of"), "{collapsed}");
             assert!(!collapsed.contains("Point 4 of"), "{collapsed}");
-            assert!(collapsed.contains("show more"), "{collapsed}");
+            assert!(collapsed.contains("Click to expand"), "{collapsed}");
 
             backend
                 .send_key(tui_lipan::KeyEvent::new(
@@ -394,7 +394,29 @@ mod tests {
                 .unwrap();
             let expanded = screen(&mut backend);
             assert!(expanded.contains("Point 4 of"), "{expanded}");
-            assert!(expanded.contains("show less"), "{expanded}");
+
+            // Highlighted, the message folds again wherever it is clicked, its text included.
+            let (row, line) = expanded
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains("Point 2 of"))
+                .expect("point 2 is on screen");
+            let column = line.chars().take_while(|&ch| ch != 'P').count() as u16 + 2;
+            for kind in [
+                tui_lipan::core::event::MouseKind::Down(tui_lipan::core::event::MouseButton::Left),
+                tui_lipan::core::event::MouseKind::Up(tui_lipan::core::event::MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(tui_lipan::core::event::MouseEvent {
+                        x: column,
+                        y: row as u16,
+                        kind,
+                        mods: tui_lipan::KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            let folded = screen(&mut backend);
+            assert!(!folded.contains("Point 4 of"), "{folded}");
         });
     }
 }

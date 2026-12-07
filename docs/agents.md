@@ -577,8 +577,9 @@ Done mark, sound, or notification, since its answer went to the agent that asked
 conversations, the ones still waiting first, each with its agents and how its first request began.
 The agents of the highlighted one stay lit while the rest of the screen dims. `Enter` reads it as a
 chat: every request and answer in the order they were sent, rendered as Markdown, with
-what each agent asked on the conversation's behalf. `Up` and `Down` move between messages and light
-the pane of the agent who sent the highlighted one; `Ctrl+G` goes to it. An answer the agent did not
+what each agent asked on the conversation's behalf set in under it. `Up` and `Down` move between
+messages and light the pane of the agent who sent the highlighted one; `Ctrl+G` goes to it. A long
+message shows its first lines until `Enter` or a click on **show more** expands it. An answer the agent did not
 give with `agents reply` is marked `last message` or `from terminal`, by where it was read. A
 client that may not read what agents say, such as a guest who only watches, sees who talked but not
 what was said.

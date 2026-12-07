@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use tui_lipan::rank_search_palette_indices_with_mode;
@@ -544,6 +544,8 @@ pub struct AgentConversationsState {
     /// What each request said, fetched from the session server while the view is open. Requests
     /// arrive without their text, which only a client allowed to read agent content may fetch.
     pub texts: HashMap<String, RequestText>,
+    /// Long messages read in full; the rest show their first lines.
+    pub expanded: HashSet<TranscriptMessage>,
 }
 
 impl AgentConversationsState {
@@ -554,12 +556,13 @@ impl AgentConversationsState {
             open: None,
             message: None,
             texts: HashMap::new(),
+            expanded: HashSet::new(),
         }
     }
 }
 
 /// One message in a transcript: a request as asked, or what came back for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TranscriptMessage {
     pub request: String,
     /// The answer, or how the request ended, rather than the request itself.

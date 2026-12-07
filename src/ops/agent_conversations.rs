@@ -76,6 +76,17 @@ pub(crate) fn highlight(ctx: &mut Context<AppRoot>, message: TranscriptMessage) 
     Update::full()
 }
 
+/// Expand `message`, or collapse it again, and highlight it.
+pub(crate) fn toggle(ctx: &mut Context<AppRoot>, message: TranscriptMessage) -> Update {
+    if let Some(view) = ctx.state.agent_conversations.as_mut() {
+        if !view.expanded.remove(&message) {
+            view.expanded.insert(message.clone());
+        }
+        view.message = Some(message);
+    }
+    Update::full()
+}
+
 pub(crate) fn back(ctx: &mut Context<AppRoot>) -> Update {
     let Some(view) = ctx.state.agent_conversations.as_mut() else {
         return Update::none();
@@ -313,6 +324,77 @@ mod tests {
                     .collect::<Vec<_>>(),
                 ["b"]
             );
+        });
+    }
+
+    #[test]
+    fn a_long_message_shows_its_first_lines_until_enter_expands_it() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 160,
+                h: 60,
+            });
+            let (client, outbound) = SessionClient::test_channel();
+            let asked = request("a", "a", 10, AgentRequestState::Active);
+            {
+                let state = backend.state_mut();
+                state.current_mut().session_attached = true;
+                state.current_mut().session_name = Some("dev".into());
+                state.current_mut().session_client = Some(client);
+                state.current_mut().agent_requests = vec![asked.clone()];
+            }
+            let epoch = backend.state().runtime_epoch;
+            backend
+                .dispatch(crate::Msg::RunAction(Action::OpenAgentConversations))
+                .unwrap();
+            backend
+                .dispatch(crate::Msg::AgentConversationsOpen("a".into()))
+                .unwrap();
+            let request_id = outbound
+                .try_iter()
+                .find_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::AttachedControl {
+                        request_id, ..
+                    }) => Some(request_id),
+                    _ => None,
+                })
+                .expect("the transcript fetches what was asked");
+            let prompt = (1..=30)
+                .map(|line| format!("Point {line} of the review."))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id,
+                    response: info(&asked, &prompt),
+                })
+                .unwrap();
+            let screen = |backend: &mut TestBackend<AppRoot>| {
+                backend.render();
+                backend.advance(std::time::Duration::from_secs(1));
+                backend.render();
+                backend.capture_frame().to_fixed_grid_lines().join("\n")
+            };
+
+            let collapsed = screen(&mut backend);
+            assert!(collapsed.contains("Point 1 of"), "{collapsed}");
+            assert!(!collapsed.contains("Point 4 of"), "{collapsed}");
+            assert!(collapsed.contains("show more"), "{collapsed}");
+
+            backend
+                .send_key(tui_lipan::KeyEvent::new(
+                    KeyCode::Enter,
+                    tui_lipan::KeyMods::NONE,
+                ))
+                .unwrap();
+            let expanded = screen(&mut backend);
+            assert!(expanded.contains("Point 4 of"), "{expanded}");
+            assert!(expanded.contains("show less"), "{expanded}");
         });
     }
 }

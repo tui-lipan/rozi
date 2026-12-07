@@ -561,6 +561,8 @@ pub enum Msg {
     AgentConversationsOpen(String),
     /// Highlight one message of the open transcript.
     AgentConversationsMessage(crate::state::TranscriptMessage),
+    /// Show all of a long transcript message, or only its first lines again.
+    AgentConversationsToggle(crate::state::TranscriptMessage),
     /// From a transcript back to the list.
     AgentConversationsBack,
     /// Focus an agent's pane and close the view.

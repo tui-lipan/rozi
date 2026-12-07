@@ -1,5 +1,7 @@
 use super::*;
-use tui_lipan::{MarkdownSpacing, SearchEntry, SourceSpacing};
+use tui_lipan::{
+    DecorationGlyph, Edge, EdgeDecoration, MarkdownSpacing, SearchEntry, SourceSpacing,
+};
 
 use crate::control::{AgentRequestState, AgentRequestSummary};
 use crate::session::protocol::AgentRef;
@@ -50,7 +52,8 @@ impl Speakers {
         }
     }
 
-    /// The color `name` speaks in: the first agent the accent, the second info, and so on.
+    /// The color `name` speaks in: the first agent info, the second success, and so on. The
+    /// accent comes last, since Markdown headings and list markers already wear it.
     fn style(&self, theme: &Theme, name: &str) -> Style {
         let index = self
             .agents
@@ -58,10 +61,10 @@ impl Speakers {
             .position(|(_, known)| known == name)
             .unwrap_or(0);
         match index % 4 {
-            0 => fg_only(&theme.accent),
-            1 => Style::new().fg(theme.status.info),
-            2 => Style::new().fg(theme.status.success),
-            _ => Style::new().fg(theme.status.warning),
+            0 => Style::new().fg(theme.status.info),
+            1 => Style::new().fg(theme.status.success),
+            2 => Style::new().fg(theme.status.warning),
+            _ => fg_only(&theme.accent),
         }
     }
 
@@ -368,6 +371,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         .scrollbar_config(modal_scrollbar_config(theme))
         .height(Length::Auto);
     let mut speaker_of_selected = None;
+    let mut fold_of_selected = Fold::Short;
     for message in &messages {
         let Some(request) = conversation
             .requests
@@ -382,8 +386,12 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
             (from_name(&ctx.state, request), to_name(&ctx.state, request))
         };
         let is_selected = selected.as_ref() == Some(message);
+        let depth = nesting(&conversation.requests, request);
+        let text = message_body(theme, message, request, view.texts.get(&request.id));
+        let fold = Fold::of(&text, depth, view.expanded.contains(message));
         if is_selected {
             speaker_of_selected = Some(speaker.clone());
+            fold_of_selected = fold;
         }
         body = body.child(message_element(
             ctx,
@@ -393,8 +401,10 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
                 speaker: &speaker,
                 addressee: &addressee,
                 selected: is_selected,
-                text: view.texts.get(&request.id),
+                body: text,
+                fold,
                 now,
+                depth,
             },
             &speakers,
         ));
@@ -427,6 +437,18 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         ),
         OverlayAction::new("esc", "back", Msg::AgentConversationsBack, true),
     ];
+    let mut actions = actions;
+    if let (Some(label), Some(message)) = (fold_of_selected.label(), selected.clone()) {
+        actions.insert(
+            0,
+            OverlayAction::new(
+                "enter",
+                label.trim_start_matches(['▸', '▴', ' ']),
+                Msg::AgentConversationsToggle(message),
+                true,
+            ),
+        );
+    }
     let index = selected
         .as_ref()
         .and_then(|message| messages.iter().position(|candidate| candidate == message));
@@ -526,6 +548,22 @@ fn gone_overlay(ctx: &Context<AppRoot>) -> Element {
     )
 }
 
+/// How many of `request`'s ancestors in its conversation it was asked on behalf of.
+fn nesting(requests: &[&AgentRequestSummary], request: &AgentRequestSummary) -> u16 {
+    let mut depth = 0;
+    let mut parent = request.parent.as_deref();
+    while let Some(id) = parent
+        && depth < 3
+    {
+        let Some(above) = requests.iter().find(|candidate| candidate.id == id) else {
+            break;
+        };
+        depth += 1;
+        parent = above.parent.as_deref();
+    }
+    depth
+}
+
 fn message_key(message: &TranscriptMessage) -> String {
     format!(
         "rozi-agent-message-{}-{}",
@@ -540,8 +578,11 @@ struct MessageParts<'a> {
     speaker: &'a str,
     addressee: &'a str,
     selected: bool,
-    text: Option<&'a RequestText>,
+    body: Body,
+    fold: Fold,
     now: u64,
+    /// How many requests up the chain this one was asked on behalf of.
+    depth: u16,
 }
 
 /// One message: who sent it to whom and when, then what it said, rendered as Markdown.
@@ -557,8 +598,10 @@ fn message_element(
         speaker,
         addressee,
         selected,
-        text,
+        body,
+        fold,
         now,
+        depth,
     } = parts;
     let muted = fg_only(&theme.muted);
     let voice = speakers.style(theme, speaker);
@@ -586,24 +629,28 @@ fn message_element(
     } else {
         ""
     };
-    let marker = if selected { "▌ " } else { "  " };
-    let mut header = vec![
-        Span::new(marker).style(voice),
-        Span::new(speaker.to_string()).style(voice.bold()),
-        Span::new(format!(" {ASKING} {addressee}")).style(muted),
-        Span::new(format!("{SEPARATOR}{when}")).style(muted),
-    ];
-    if !tag.is_empty() {
-        header.push(Span::new(format!("{SEPARATOR}{tag}")).style(muted));
-    }
+    let header = HStack::new()
+        .height(Length::Px(1))
+        .child(Text::from_spans(vec![
+            Span::new(speaker.to_string()).style(voice.bold()),
+            Span::new(format!(" {ASKING} {addressee}")).style(muted),
+        ]))
+        .child(Spacer::new())
+        .child(
+            Text::new(if tag.is_empty() {
+                when
+            } else {
+                format!("{tag}{SEPARATOR}{when}")
+            })
+            .style(muted),
+        );
     let key = message_key(message);
     let highlight = message.clone();
-    let mut element = VStack::new()
-        .height(Length::Auto)
-        .child(Text::from_spans(header));
-    element = match message_body(theme, message, request, text) {
-        Body::Markdown(markdown) => element.child(
-            DocumentView::new(markdown)
+    let mut content = VStack::new().height(Length::Auto).child(header);
+    let toggle = message.clone();
+    content = match body {
+        Body::Markdown(markdown) => content.child({
+            let document = DocumentView::new(markdown)
                 .markdown_spacing(MarkdownSpacing {
                     heading_after: SourceSpacing::Never,
                     ..MarkdownSpacing::BALANCED
@@ -613,25 +660,118 @@ fn message_element(
                 .border(false)
                 .scrollbar(false)
                 .focusable(false)
-                .padding((0, 0, 0, 2))
                 .style(fg_only(&theme.primary))
                 .shared_selection_id(TRANSCRIPT_SELECTION)
                 .on_click(
                     ctx.link()
                         .callback(move |_| Msg::AgentConversationsMessage(highlight.clone())),
-                ),
-        ),
-        Body::Note(note, style) => element.child(indented(note, style)),
+                );
+            if fold == Fold::Collapsed {
+                document
+                    .height(Length::Px(PREVIEW_ROWS))
+                    .scroll_wheel(false)
+            } else {
+                document
+            }
+        }),
+        Body::Note(note, style) => content.child(Text::new(note).style(style)),
     };
+    if let Some(label) = fold.label() {
+        content = content.child(
+            MouseRegion::new()
+                .hover_effect(VisualEffect::transform_fg(crate::view::hover_lift()))
+                .on_click(
+                    ctx.link()
+                        .callback(move |_| Msg::AgentConversationsToggle(toggle.clone())),
+                )
+                .child(Text::new(label).style(muted)),
+        );
+    }
     if !message.reply
         && let Some(status) = pending_status(request, addressee, now)
     {
-        element = element.child(indented(status, muted.italic()));
+        content = content.child(Text::new(status).style(muted.italic()));
     }
-    element.key(key)
+    // The speaker's colour runs down the whole message, so where one message ends and the next
+    // begins never rests on blank lines, which the text itself has too.
+    let rule = EdgeDecoration::new(Edge::Left)
+        .glyph(if selected {
+            DecorationGlyph::HalfBlockLeft
+        } else {
+            DecorationGlyph::VerticalThin
+        })
+        .style(voice);
+    let mut frame = Frame::new()
+        .border(false)
+        .decoration(rule)
+        .padding((0, 1, 0, 1))
+        .height(Length::Auto)
+        .child(content);
+    if selected {
+        frame =
+            frame.style(Style::new().bg(theme.surface.element.elevate_by(crate::view::HOVER_LIFT)));
+    }
+    // A request asked on behalf of another sits under it, as a side conversation.
+    VStack::new()
+        .height(Length::Auto)
+        .padding((0, 0, 0, NEST_INDENT * depth))
+        .child(frame)
+        .key(key)
 }
 
-/// A line set in under its message's header, as the message's text is.
+/// How far each level of asking on another's behalf is set in.
+const NEST_INDENT: u16 = 3;
+/// A message longer than this many rows shows only its first [`PREVIEW_ROWS`] until expanded.
+const COLLAPSE_OVER: usize = 12;
+const PREVIEW_ROWS: u16 = 6;
+/// Columns a message's text loses to the dialog, the scrollbar, the rule, and padding.
+const MESSAGE_CHROME_COLS: u16 = 8;
+
+/// Whether a message shows all of its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fold {
+    /// Short enough to show whole.
+    Short,
+    Collapsed,
+    Expanded,
+}
+
+impl Fold {
+    fn of(body: &Body, depth: u16, expanded: bool) -> Self {
+        let Body::Markdown(markdown) = body else {
+            return Self::Short;
+        };
+        let width = WIDTH.saturating_sub(MESSAGE_CHROME_COLS + NEST_INDENT * depth);
+        match (estimated_rows(markdown, width) > COLLAPSE_OVER, expanded) {
+            (false, _) => Self::Short,
+            (true, false) => Self::Collapsed,
+            (true, true) => Self::Expanded,
+        }
+    }
+
+    fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Short => None,
+            Self::Collapsed => Some("▸ show more"),
+            Self::Expanded => Some("▴ show less"),
+        }
+    }
+}
+
+/// About how many rows `markdown` takes wrapped at `width`: its source lines, each wrapped.
+fn estimated_rows(markdown: &str, width: u16) -> usize {
+    let width = usize::from(width.max(1));
+    markdown
+        .lines()
+        .map(|line| {
+            unicode_width::UnicodeWidthStr::width(line)
+                .div_ceil(width)
+                .max(1)
+        })
+        .sum()
+}
+
+/// A line set in under a header.
 fn indented(text: String, style: Style) -> VStack {
     VStack::new()
         .height(Length::Auto)

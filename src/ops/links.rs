@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tui_lipan::TerminalLinkKind;
 use tui_lipan::prelude::*;
 use tui_lipan::utils::hints::PathPosition;
+use tui_lipan::{TerminalLinkKind, TerminalLinkPattern};
 
 use crate::AppRoot;
 use crate::config::{LinkAction, LinkHandler, UserCommandAction};
@@ -123,6 +123,170 @@ fn open_destination_with_file(
     }
 }
 
+/// Custom terminal link tag for `rozi:<handle>` agent handles.
+pub(crate) const AGENT_HANDLE_LINK_TAG: u16 = 1;
+/// Custom terminal link tag for `rq_<16 hex>` agent request ids.
+pub(crate) const AGENT_REQUEST_LINK_TAG: u16 = 2;
+
+const REQUEST_ID_PREFIX: &str = "rq_";
+const REQUEST_ID_HEX_LEN: usize = 16;
+
+/// Custom terminal link patterns registered on every pane terminal.
+pub(crate) fn agent_link_patterns() -> Vec<TerminalLinkPattern> {
+    vec![
+        TerminalLinkPattern::new(AGENT_HANDLE_LINK_TAG, scan_agent_handle_links),
+        TerminalLinkPattern::new(AGENT_REQUEST_LINK_TAG, scan_agent_request_links),
+    ]
+}
+
+fn is_handle_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+fn is_request_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Scan one rejoined logical terminal line for `rozi:<handle>` agent handles.
+pub(crate) fn scan_agent_handle_links(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+    use crate::session::protocol::{AGENT_HANDLE_PREFIX, parse_agent_handle};
+
+    let bytes = line.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = line[cursor..].find(AGENT_HANDLE_PREFIX) {
+        let start = cursor + rel;
+        let prefix_end = start + AGENT_HANDLE_PREFIX.len();
+        if start > 0 && is_handle_word_byte(bytes[start - 1]) {
+            cursor = prefix_end;
+            continue;
+        }
+        let mut end = prefix_end;
+        while end < bytes.len() && is_handle_word_byte(bytes[end]) {
+            end += 1;
+        }
+        if end > prefix_end && parse_agent_handle(&line[start..end]).is_some() {
+            out.push(start..end);
+        }
+        cursor = end.max(prefix_end);
+    }
+}
+
+/// Scan one rejoined logical terminal line for `rq_<16 lowercase hex>` request ids.
+pub(crate) fn scan_agent_request_links(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+    let bytes = line.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = line[cursor..].find(REQUEST_ID_PREFIX) {
+        let start = cursor + rel;
+        let hex_start = start + REQUEST_ID_PREFIX.len();
+        let end = hex_start + REQUEST_ID_HEX_LEN;
+        let left_ok = start == 0 || !is_request_word_byte(bytes[start - 1]);
+        let right_ok =
+            end <= bytes.len() && (end == bytes.len() || !is_request_word_byte(bytes[end]));
+        if left_ok
+            && right_ok
+            && bytes[hex_start..end]
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        {
+            out.push(start..end);
+            cursor = end;
+        } else {
+            cursor = hex_start;
+        }
+    }
+}
+
+/// The live pane in the current session running an agent with `handle` (on screen or in the
+/// background).
+pub(crate) fn pane_for_agent_handle(state: &State, text: &str) -> Option<PaneId> {
+    let handle = crate::session::protocol::parse_agent_handle(text)?;
+    state
+        .current()
+        .workspaces
+        .iter()
+        .flat_map(|workspace| workspace.panes.iter())
+        .filter(|pane| !pane.closing && pane.id != crate::pane::id::POPUP_PANE_ID)
+        .find(|pane| {
+            pane.agent_runtimes()
+                .iter()
+                .any(|runtime| runtime.handle.as_deref() == Some(handle))
+        })
+        .map(|pane| pane.id)
+}
+
+/// The live pane of the agent that request `id` went to.
+pub(crate) fn pane_for_agent_request(state: &State, id: &str) -> Option<PaneId> {
+    let request = crate::view::agent_requests::requests(state)
+        .iter()
+        .find(|request| request.id == id)?;
+    crate::view::agent_requests::pane_of(state, &request.to)
+}
+
+/// The most recent request touching any agent in `pane`, for clicking the title marks.
+pub(crate) fn most_recent_request_for_pane(
+    state: &State,
+    pane: &crate::state::Pane,
+) -> Option<String> {
+    let server_panes: Vec<_> = pane
+        .agent_runtimes()
+        .into_iter()
+        .map(|runtime| runtime.reference.pane)
+        .collect();
+    if server_panes.is_empty() {
+        return None;
+    }
+    crate::view::agent_requests::requests(state)
+        .iter()
+        .filter(|request| {
+            server_panes.contains(&request.to.pane)
+                || request
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| server_panes.contains(&from.pane))
+        })
+        .max_by_key(|request| request.created_at_unix_ms)
+        .map(|request| request.id.clone())
+}
+
+/// Update which pane breathes while the pointer hovers an agent handle or request id link.
+pub(crate) fn hover(
+    ctx: &mut Context<AppRoot>,
+    source: PaneId,
+    link: Option<(TerminalLinkKind, std::sync::Arc<str>)>,
+) -> Update {
+    let target = link.and_then(|(kind, text)| match kind {
+        TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG) => pane_for_agent_handle(&ctx.state, &text),
+        TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG) => {
+            pane_for_agent_request(&ctx.state, &text)
+        }
+        _ => None,
+    });
+    let next = match target {
+        Some(target) => Some((source, target)),
+        None => ctx
+            .state
+            .link_hover_pane
+            .filter(|(owner, _)| *owner != source),
+    };
+    if ctx.state.link_hover_pane == next {
+        return Update::none();
+    }
+    ctx.state.link_hover_pane = next;
+    Update::full()
+}
+
+fn open_agent_handle(ctx: &mut Context<AppRoot>, text: &str) -> Update {
+    let Some(handle) = crate::session::protocol::parse_agent_handle(text) else {
+        return Update::none();
+    };
+    if let Some(target) = pane_for_agent_handle(&ctx.state, text) {
+        crate::ops::focus::focus_pane_anywhere(ctx, target);
+        return Update::full();
+    }
+    crate::pane::pty_events::notify_info(ctx, format!("`{handle}` is no longer running"));
+    Update::full()
+}
+
 /// Open a link a pane activated, by what the terminal recognized it as.
 pub(crate) fn activate(
     ctx: &mut Context<AppRoot>,
@@ -132,6 +296,10 @@ pub(crate) fn activate(
 ) -> Update {
     match kind {
         TerminalLinkKind::Path => open_path(ctx, source, text),
+        TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG) => open_agent_handle(ctx, text),
+        TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG) => {
+            crate::ops::agent_conversations::open_request(ctx, text.to_string())
+        }
         _ => open(ctx, source, text),
     }
 }
@@ -1100,5 +1268,326 @@ mod tests {
             .unwrap();
         backend.pump().unwrap();
         assert!(!out.exists());
+    }
+
+    #[test]
+    fn agent_link_scanners_match_handles_and_request_ids_with_word_boundaries() {
+        fn scan_handles(line: &str) -> Vec<&str> {
+            let mut ranges = Vec::new();
+            scan_agent_handle_links(line, &mut ranges);
+            ranges.into_iter().map(|r| &line[r]).collect()
+        }
+        assert_eq!(
+            scan_handles(
+                "ask rozi:codex-2, (rozi:claude-code-12), `rozi:a-1`: done; skip myrozi:codex-3 rozi:codex-0 rozi:CODEX-1 rozi:codex-2abc rozi:codex"
+            ),
+            vec!["rozi:codex-2", "rozi:claude-code-12", "rozi:a-1"]
+        );
+
+        fn scan_requests(line: &str) -> Vec<&str> {
+            let mut ranges = Vec::new();
+            scan_agent_request_links(line, &mut ranges);
+            ranges.into_iter().map(|r| &line[r]).collect()
+        }
+        assert_eq!(
+            scan_requests(
+                "see rq_0123456789abcdef and (rq_fedcba9876543210). skip rq_0123456789abcde rq_0123456789abcdef0 rq_0123456789ABCDEF foo_rq_0123456789abcdef rq_0123456789abcdef_x"
+            ),
+            vec!["rq_0123456789abcdef", "rq_fedcba9876543210"]
+        );
+    }
+
+    fn ready_app_backend() -> TestBackend<AppRoot> {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 36,
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while backend.state().command_link.is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            backend.pump().unwrap();
+            std::thread::yield_now();
+        }
+        backend.render();
+        backend
+    }
+
+    fn detected_agent(
+        id: &str,
+        label: &str,
+        state: crate::session::protocol::DetectedAgentState,
+    ) -> crate::session::protocol::DetectedAgent {
+        crate::session::protocol::DetectedAgent {
+            agent: std::sync::Arc::new(crate::session::protocol::AgentIdentity {
+                id: id.into(),
+                label: label.into(),
+            }),
+            state,
+            blocker: None,
+        }
+    }
+
+    #[test]
+    fn agent_handle_link_hover_and_click_focus_target_pane_or_toast_when_gone() {
+        crate::test_support::on_large_stack(check_agent_handle_links);
+    }
+
+    fn check_agent_handle_links() {
+        use crate::session::protocol::{
+            AgentRecord, AgentRef, DetectedAgentState, PublishedRow, RowKey,
+        };
+        use crate::state::{Pane, Workspace};
+
+        let mut backend = ready_app_backend();
+
+        let (source_id, ws1_pane_id, bg_pane_id) = {
+            let state = backend.state_mut();
+            let source = state.focused_pane().expect("initial pane");
+            if let Some(source_pane) = crate::pane::lifecycle::find_pane_mut(state, source) {
+                source_pane.opening = false;
+                source_pane.terminal_active = true;
+            }
+
+            // A pane on workspace 1 running an on-screen agent `codex-2`.
+            let ws1_id = source + 1;
+            let mut ws1_pane = Pane::new(ws1_id, 1000, tui_lipan::FloatRect::default());
+            ws1_pane.opening = false;
+            ws1_pane.terminal_active = true;
+            ws1_pane.terminal.detected_agent =
+                Some(detected_agent("codex", "Codex", DetectedAgentState::Idle));
+            let mut ws1_record = AgentRecord::from(AgentRef::for_test(ws1_id, 1, None));
+            ws1_record.handle = Some("codex-2".into());
+            ws1_pane.agents.push(ws1_record);
+            if state.current().workspaces.len() < 2 {
+                state.current_mut().workspaces.push(Workspace::new(2));
+            }
+            state.current_mut().workspaces[1].panes.push(ws1_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[1],
+                ws1_id,
+            );
+
+            // A second pane on workspace 0 with a background published agent `claude-3`.
+            let bg_id = source + 2;
+            let mut bg_pane = Pane::new(bg_id, 1000, tui_lipan::FloatRect::default());
+            bg_pane.opening = false;
+            bg_pane.terminal_active = true;
+            let row: PublishedRow = serde_json::from_value(serde_json::json!({
+                "id": "bg-conv",
+                "publisher": "sessions",
+                "kind": "agent",
+                "title": "Background",
+                "status": "idle",
+                "active": false
+            }))
+            .expect("published row");
+            let key = RowKey::new("sessions", "bg-conv");
+            bg_pane.terminal.published_rows.push(row);
+            let mut bg_record = AgentRecord::from(AgentRef::for_test(bg_id, 1, Some(key)));
+            bg_record.handle = Some("claude-3".into());
+            bg_pane.agents.push(bg_record);
+            state.current_mut().workspaces[0].panes.push(bg_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                bg_id,
+            );
+            (source, ws1_id, bg_id)
+        };
+
+        // Hovering `rozi:claude-3` breathes the pane running that background agent and arms the pulse.
+        backend
+            .dispatch(Msg::PaneLinkHover(
+                source_id,
+                Some((
+                    TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                    "rozi:claude-3".into(),
+                )),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), Some(bg_pane_id));
+        assert!(backend.state().alert_pulse_armed);
+
+        // Leaving clears the breathe immediately.
+        backend
+            .dispatch(Msg::PaneLinkHover(source_id, None))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), None);
+
+        // Clicking `rozi:claude-3` focuses the pane hosting that background conversation.
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                "rozi:claude-3".into(),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(bg_pane_id));
+
+        // Clicking `rozi:codex-2` switches to workspace 1 and focuses its pane.
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                "rozi:codex-2".into(),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().current().active_workspace, 1);
+        assert_eq!(backend.state().focused_pane(), Some(ws1_pane_id));
+
+        // Clicking a handle no agent has shows the gone toast without changing focus.
+        backend.state_mut().config.animations.enabled = false;
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                ws1_pane_id,
+                TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                "rozi:codex-99".into(),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(ws1_pane_id));
+        let rendered = backend.capture_frame().plain_text();
+        assert!(
+            rendered.contains("codex-99 is no longer running"),
+            "expected gone-agent toast in frame:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn agent_request_link_hover_breathes_recipient_and_click_opens_request_dialog() {
+        crate::test_support::on_large_stack(check_agent_request_links);
+    }
+
+    fn check_agent_request_links() {
+        use crate::control::{AgentRequestState, AgentRequestSummary};
+        use crate::session::protocol::{AgentRecord, AgentRef, DetectedAgentState};
+        use crate::state::Pane;
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        let mut backend = ready_app_backend();
+
+        let (source_id, target_id) = {
+            let state = backend.state_mut();
+            let source = state.focused_pane().expect("initial pane");
+            // Give the source pane an agent too so pane titles render handles (>1 agent).
+            if let Some(source_pane) = crate::pane::lifecycle::find_pane_mut(state, source) {
+                source_pane.opening = false;
+                source_pane.terminal_active = true;
+                source_pane.terminal.detected_agent = Some(detected_agent(
+                    "claude",
+                    "Claude Code",
+                    DetectedAgentState::Idle,
+                ));
+                let mut record = AgentRecord::from(AgentRef::for_test(source, 1, None));
+                record.handle = Some("claude-1".into());
+                source_pane.agents.push(record);
+            }
+            let target = source + 1;
+            let mut pane = Pane::new(target, 1000, tui_lipan::FloatRect::default());
+            pane.opening = false;
+            pane.terminal_active = true;
+            pane.terminal.detected_agent = Some(detected_agent(
+                "codex",
+                "Codex",
+                DetectedAgentState::Working,
+            ));
+            let mut record = AgentRecord::from(AgentRef::for_test(target, 1, None));
+            record.handle = Some("codex-1".into());
+            pane.agents.push(record);
+            state.current_mut().workspaces[0].panes.push(pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                target,
+            );
+            state.attachment.agent_requests.push(AgentRequestSummary {
+                id: "rq_0123456789abcdef".into(),
+                // A follow-up, so its conversation is not its own id.
+                root: "rq_fedcba9876543210".into(),
+                conversation: None,
+                parent: None,
+                from: Some(AgentRef::for_test(source, 1, None)),
+                from_label: Some("Claude Code".into()),
+                from_handle: Some("claude-1".into()),
+                to: AgentRef::for_test(target, 1, None),
+                to_label: Some("Codex".into()),
+                to_handle: Some("codex-1".into()),
+                no_reply: false,
+                state: AgentRequestState::Active,
+                reason: None,
+                response_source: None,
+                response_complete: None,
+                response_truncated: None,
+                created_at_unix_ms: 1000,
+                updated_at_unix_ms: 1000,
+                delivered_at_unix_ms: Some(1000),
+            });
+            (source, target)
+        };
+
+        // Hovering the request id breathes the recipient pane.
+        backend
+            .dispatch(Msg::PaneLinkHover(
+                source_id,
+                Some((
+                    TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                    "rq_0123456789abcdef".into(),
+                )),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), Some(target_id));
+
+        // Ctrl+clicking the request id reads its conversation, at that request.
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                "rq_0123456789abcdef".into(),
+            ))
+            .unwrap();
+        let reading = |backend: &TestBackend<AppRoot>| {
+            let view = backend.state().agent_conversations.as_ref()?;
+            Some((view.open.clone()?, view.message.as_ref()?.request.clone()))
+        };
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba9876543210".into(), "rq_0123456789abcdef".into()))
+        );
+
+        // Close the dialog, render, and click the actual `codex-1` handle/marks group in the
+        // target pane's titlebar to verify the click target opens Agent conversations on that
+        // request.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        assert!(backend.state().agent_conversations.is_none());
+        backend.render();
+        let frame = backend.capture_frame();
+        let text = frame.plain_text();
+        let (click_x, click_y) = text
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find("codex-1")?;
+                let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
+                Some((col as u16 + 1, row as u16))
+            })
+            .unwrap_or_else(|| panic!("expected `codex-1` title mark in frame:\n{text}"));
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: click_x,
+                    y: click_y,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba9876543210".into(), "rq_0123456789abcdef".into()))
+        );
     }
 }

@@ -316,6 +316,12 @@ pub struct State {
     /// How many half periods have passed since [`Self::alert_pulse_armed_at`], as of the latest
     /// tick. The phases follow from it.
     pub alert_pulse_turns: u32,
+    /// `(source_pane, target_pane)` for a modifier-hovered agent handle or request id link.
+    /// While set, `target_pane` breathes via the shared alert-pulse machinery.
+    pub link_hover_pane: Option<(PaneId, PaneId)>,
+    /// Shared custom terminal link patterns (agent handles and request ids), cloned cheaply into
+    /// each pane's `Terminal` widget.
+    pub pane_link_patterns: Vec<tui_lipan::TerminalLinkPattern>,
     /// How far the sidebar has slid in: `0.0` fully retracted, `1.0` fully deployed. Recorded by the
     /// view each frame, because the transition driving it lives there.
     ///
@@ -801,6 +807,8 @@ impl State {
             alert_pulse_armed_at: std::time::Duration::ZERO,
             alert_pulse_half: std::time::Duration::ZERO,
             alert_pulse_turns: 0,
+            link_hover_pane: None,
+            pane_link_patterns: crate::ops::links::agent_link_patterns(),
             sidebar_slide: Cell::new(if sidebar.shown[0] { 1.0 } else { 0.0 }),
             sidebar,
             workbar: WorkbarState::default(),
@@ -946,6 +954,11 @@ impl State {
     /// The current session attachment.
     pub fn current(&self) -> &Attachment {
         &self.attachment
+    }
+
+    /// The pane currently breathing because the pointer hovers a link to it.
+    pub fn hovered_link_target(&self) -> Option<PaneId> {
+        self.link_hover_pane.map(|(_, target)| target)
     }
 
     /// Pane-backed sources for global navigation: the foreground session and connected parked

@@ -655,6 +655,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::PaneInput(id, input) => panes::pane_input(ctx, id, input),
         Msg::PaneKey(id, key) => panes::pane_key(ctx, id, key),
         Msg::PaneLinkActivate(id, kind, link) => panes::pane_link_activate(ctx, id, kind, link),
+        Msg::PaneLinkHover(id, link) => panes::pane_link_hover(ctx, id, link),
+        Msg::OpenAgentRequest(id) => crate::ops::agent_conversations::open_request(ctx, id),
         Msg::ForwardPrefix(key) => panes::forward_prefix(ctx, key),
         Msg::PaneMouse(id, event) => panes::pane_mouse(ctx, id, event),
         Msg::PaneSelection(id, event) => crate::input::copy_mode::handle_selection(ctx, id, &event),

@@ -137,16 +137,13 @@ fn push_title_status(
     }
 }
 
+/// Role colour a pane breathes with while the pointer hovers a link naming its agent.
+pub(crate) const LINK_HOVER_COLOR: BadgeColor = BadgeColor::Accent;
+
 /// The agent's handle and the requests between this pane's agents and others: `codex-2 →2 ←1`,
 /// `→2` asked and waiting, `←1` asked of it. The handle shows once the session runs more than one
-/// agent, the only time a name has to tell them apart. They wear the title's own colour, as
-/// everything else in it does.
-fn push_agent_links(
-    ctx: &Context<AppRoot>,
-    pane: &Pane,
-    spans: &mut Vec<Span>,
-    lead: &'static str,
-) {
+/// agent, the only time a name has to tell them apart.
+fn agent_links_text(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
     use super::vocabulary::{ANSWERING, ASKING};
     let handle = super::agent_requests::title_handle(&ctx.state, pane);
     let links = super::agent_requests::pane_links(&ctx.state, pane);
@@ -159,20 +156,32 @@ fn push_agent_links(
                 .map(|(mark, count)| format!("{mark}{count}")),
         )
         .collect::<Vec<_>>();
-    if marks.is_empty() {
+    (!marks.is_empty()).then(|| marks.join(" "))
+}
+
+/// Append the agent handle and request marks to a title row's `spans`.
+fn push_agent_links(
+    ctx: &Context<AppRoot>,
+    pane: &Pane,
+    spans: &mut Vec<Span>,
+    lead: &'static str,
+) {
+    let Some(marks) = agent_links_text(ctx, pane) else {
         return;
-    }
+    };
     let gap = if spans.is_empty() { lead } else { " " };
     if !gap.is_empty() {
         spans.push(Span::new(gap));
     }
-    spans.push(Span::new(marks.join(" ")));
+    spans.push(Span::new(marks));
 }
 
-/// What ends a title row: the pane's badge, preformatted by the layout, then the recording marker.
+/// What ends a title row: the pane's badge, preformatted by the layout, agent handle/request marks,
+/// then the recording marker.
 ///
 /// Kept apart from the title so the title alone truncates: the marker always shows whole at the end
-/// of the row, since a recording must never be invisible.
+/// of the row, since a recording must never be invisible. When the pane's agents have a request,
+/// clicking the handle/marks group opens Agent conversations on its most recent request.
 fn title_trailer(
     ctx: &Context<AppRoot>,
     pane: &Pane,
@@ -180,6 +189,35 @@ fn title_trailer(
     style: Style,
     marker: Color,
 ) -> Option<Element> {
+    let agent_links = agent_links_text(ctx, pane);
+    let request_id = agent_links
+        .as_ref()
+        .and_then(|_| crate::ops::links::most_recent_request_for_pane(&ctx.state, pane));
+    if let (Some(marks), Some(request_id)) = (agent_links, request_id) {
+        let mut row = HStack::new().width(Length::Auto).height(Length::Px(1));
+        if let Some(badge) = badge {
+            row = row.child(Text::new(badge).style(style).height(Length::Px(1)));
+        }
+        row = row.child(Text::new(" ").style(style).height(Length::Px(1)));
+        row = row.child(
+            MouseRegion::new()
+                .disabled(pane.closing)
+                .capture_click(true)
+                .hover_style(style.underline())
+                .on_click(
+                    ctx.link()
+                        .callback(move |_| Msg::OpenAgentRequest(request_id.clone())),
+                )
+                .child(Text::new(marks).style(style).height(Length::Px(1))),
+        );
+        if let Some(status) = title_recording_spans(ctx, pane, marker) {
+            let mut rec = Vec::with_capacity(status.len() + 1);
+            rec.push(Span::new(" · "));
+            rec.extend(status);
+            row = row.child(Text::from_spans(rec).style(style).height(Length::Px(1)));
+        }
+        return Some(row.into());
+    }
     let mut spans: Vec<Span> = badge.into_iter().map(Span::new).collect();
     push_title_status(ctx, pane, marker, &mut spans, " ");
     (!spans.is_empty()).then(|| {
@@ -340,27 +378,41 @@ pub(crate) fn pane_frame_chrome(
         && ctx.state.focused_pane_target() == Some((pane.id, kind == PaneKind::Scratch)))
     .then(|| animation::mode_border_color(ctx))
     .flatten();
+    let link_hovered = !matches!(kind, PaneKind::Scratch | PaneKind::Popup)
+        && ctx.state.hovered_link_target() == Some(pane.id);
     let alert = (border_mode.draws_frames() && mode_color.is_none())
         .then(|| {
-            pane_border_alert(
-                pane,
-                focused,
-                &ctx.state.config.pane,
-                &ctx.state.agent_attention,
-            )
+            if link_hovered {
+                Some((crate::state::PaneAlert::Working, LINK_HOVER_COLOR))
+            } else {
+                pane_border_alert(
+                    pane,
+                    focused,
+                    &ctx.state.config.pane,
+                    &ctx.state.agent_attention,
+                )
+            }
         })
         .flatten();
     let alert_pulses = alert.is_some_and(|(state, color)| {
-        pane_alert_breathes(state, pane, focused)
-            && pane_alert_pulses(
-                theme,
-                color,
-                &ctx.state.config.pane,
-                ctx.state.alert_pulse_armed,
-                ctx.state.config.animations,
-            )
+        if link_hovered {
+            let animations = ctx.state.config.animations;
+            ctx.state.alert_pulse_armed
+                && animations.enabled
+                && animations.focus_chrome
+                && crate::ops::theme::pane_frame_alert_can_pulse(theme, color)
+        } else {
+            pane_alert_breathes(state, pane, focused)
+                && pane_alert_pulses(
+                    theme,
+                    color,
+                    &ctx.state.config.pane,
+                    ctx.state.alert_pulse_armed,
+                    ctx.state.config.animations,
+                )
+        }
     });
-    let alert_calm = alert.is_some_and(|(state, _)| state.is_calm());
+    let alert_calm = !link_hovered && alert.is_some_and(|(state, _)| state.is_calm());
     // Another client carrying the pane, or a drag from another application over it: either way the
     // border says this pane is where a drag lands.
     let carried_by_other_client = !matches!(kind, PaneKind::Scratch | PaneKind::Popup)
@@ -590,23 +642,33 @@ fn pane_content_alert_tint(
     pane: &Pane,
     focused: bool,
 ) -> Option<(Color, EffectAmount)> {
+    let link_hovered = ctx.state.hovered_link_target() == Some(pane.id);
     let config = &ctx.state.config.pane;
-    if !config.alert_paint.paints_content() {
-        return None;
-    }
-    let (alert, color) = pane_alert(pane, focused, config, &ctx.state.agent_attention)?;
+    let animations = ctx.state.config.animations;
+    let (color, pulses, calm) = if link_hovered {
+        (
+            LINK_HOVER_COLOR,
+            animations.enabled && animations.focus_chrome,
+            false,
+        )
+    } else {
+        if !config.alert_paint.paints_content() {
+            return None;
+        }
+        let (alert, color) = pane_alert(pane, focused, config, &ctx.state.agent_attention)?;
+        let pulses = config.alert_border == AlertMode::Pulse
+            && animations.enabled
+            && animations.focus_chrome
+            && pane_alert_breathes(alert, pane, focused);
+        (color, pulses, alert.is_calm())
+    };
     let theme = &ctx.state.theme;
     if !pane_content_alert_can_tint(theme, color) {
         return None;
     }
     let target = crate::ops::theme::pane_frame_alert_foreground(theme, color);
-    let animations = ctx.state.config.animations;
-    let pulses = config.alert_border == AlertMode::Pulse
-        && animations.enabled
-        && animations.focus_chrome
-        && pane_alert_breathes(alert, pane, focused);
     let amount = pulses
-        .then(|| animation::alert_tint_pulse(ctx, alert.is_calm()))
+        .then(|| animation::alert_tint_pulse(ctx, calm))
         .flatten()
         .unwrap_or(EffectAmount::from(crate::layout::anim::ALERT_CONTENT_TINT));
     Some((target, amount))
@@ -640,6 +702,7 @@ fn pane_unfocused_dim(
         };
     let dimmed = !focused
         && !under_backdrop
+        && ctx.state.hovered_link_target() != Some(pane.id)
         && pane_alert(pane, focused, config, &ctx.state.agent_attention).is_none();
     Some(ctx.animated_amount(
         pane.keys.content_dim.clone(),
@@ -1433,6 +1496,13 @@ pub(crate) fn pane_element(
         }
         if !copying && pinned_target.is_none() {
             terminal_widget = terminal_widget
+                .link_patterns(ctx.state.pane_link_patterns.clone())
+                .on_link_hover(
+                    ctx.link()
+                        .callback(move |event: Option<TerminalLinkEvent>| {
+                            Msg::PaneLinkHover(id, event.map(|link| (link.kind, link.uri)))
+                        }),
+                )
                 .on_link_activate(ctx.link().callback(move |event: TerminalLinkEvent| {
                     Msg::PaneLinkActivate(id, event.kind, event.uri)
                 }))
@@ -2411,8 +2481,36 @@ fn resize_junction_hitboxes(
     junctions
 }
 
+/// Horizontal range `[start_x, end_x)` inside `title` covering `pane`'s clickable agent handle and
+/// request marks, paired with its most recent request id. Used by split-resize overlays that sit on
+/// top of a pane's titlebar so clicking the marks still opens Agent conversations.
+fn title_agent_marks_hitbox(
+    ctx: &Context<AppRoot>,
+    id: PaneId,
+    title: Rect,
+) -> Option<(i16, i16, String)> {
+    let pane = crate::pane::lifecycle::find_pane(&ctx.state, id)?;
+    if pane.closing {
+        return None;
+    }
+    let marks = agent_links_text(ctx, pane)?;
+    let request_id = crate::ops::links::most_recent_request_for_pane(&ctx.state, pane)?;
+    let marks_w = unicode_width::UnicodeWidthStr::width(marks.as_str()) as i16;
+    let rec_w = title_recording_spans(ctx, pane, ctx.state.theme.status.error).map_or(0, |spans| {
+        3 + spans
+            .iter()
+            .map(|span| unicode_width::UnicodeWidthStr::width(span.content.as_ref()) as i16)
+            .sum::<i16>()
+    });
+    let right_pad = 1;
+    let end_x = title.x + title.w as i16 - right_pad - rec_w;
+    let start_x = (end_x - marks_w).max(title.x);
+    (start_x < end_x).then_some((start_x, end_x, request_id))
+}
+
 /// A handle overlays its titlebars and dividers. Only a completed left click on a title focuses
-/// its pane; the same press can instead turn into a resize as soon as it moves a cell.
+/// its pane (or opens Agent conversations when it lands on the agent handle/request marks); the
+/// same press can instead turn into a resize as soon as it moves a cell.
 fn resize_handle_content(
     ctx: &Context<AppRoot>,
     mut handle: MouseRegion,
@@ -2431,22 +2529,37 @@ fn resize_handle_content(
             if overlap.w == 0 || overlap.h == 0 {
                 return None;
             }
+            let marks = title_agent_marks_hitbox(ctx, id, title)
+                .map(|(start_x, end_x, req)| (start_x - rect.x, end_x - rect.x, req));
             overlap.x -= rect.x;
             overlap.y -= rect.y;
-            Some((id, overlap))
+            Some((id, overlap, marks))
         })
         .collect();
     if !titles.is_empty() {
         let titles = std::sync::Arc::new(titles);
-        let title_at = move |x: u16, y: u16| {
-            titles
-                .iter()
-                .find(|(_, title)| title.contains(x as i16, y as i16))
-                .map(|&(id, _)| id)
+        let title_at = {
+            let titles = titles.clone();
+            move |x: u16, y: u16| {
+                titles
+                    .iter()
+                    .find(|(_, title, _)| title.contains(x as i16, y as i16))
+                    .map(|(id, _, _)| *id)
+            }
         };
-        let click_title = title_at.clone();
+        let click_titles = titles.clone();
         handle = handle.on_click(ctx.link().callback_opt(move |event: MouseRegionEvent| {
-            click_title(event.local_x, event.local_y).map(Msg::FocusPane)
+            let (x, y) = (event.local_x as i16, event.local_y as i16);
+            let (id, _, marks) = click_titles
+                .iter()
+                .find(|(_, title, _)| title.contains(x, y))?;
+            if let Some((start_x, end_x, request_id)) = marks
+                && x >= *start_x
+                && x < *end_x
+            {
+                return Some(Msg::OpenAgentRequest(request_id.clone()));
+            }
+            Some(Msg::FocusPane(*id))
         }));
         if ctx.state.config.mouse.context_menus {
             // Restrict the right-click hitbox to titles without shrinking the left drag hitbox.

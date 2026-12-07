@@ -62,6 +62,28 @@ pub(crate) fn select(ctx: &mut Context<AppRoot>, conversation: String) -> Update
     Update::full()
 }
 
+/// Open the view on the transcript of the conversation request `id` is in, at that request.
+pub(crate) fn open_request(ctx: &mut Context<AppRoot>, id: String) -> Update {
+    let Some(conversation) = requests(&ctx.state)
+        .iter()
+        .find(|request| request.id == id)
+        .map(|request| request.conversation().to_string())
+    else {
+        return open(ctx);
+    };
+    let mut view = AgentConversationsState::new(Some(conversation.clone()));
+    view.open = Some(conversation);
+    view.message = Some(TranscriptMessage {
+        request: id,
+        reply: false,
+    });
+    ctx.state.agent_conversations = Some(view);
+    ctx.state.commands_dirty = true;
+    fetch_texts(ctx);
+    request_focus(ctx);
+    Update::full()
+}
+
 /// Read `conversation` as a transcript, at its latest message.
 pub(crate) fn open_conversation(ctx: &mut Context<AppRoot>, conversation: String) -> Update {
     let latest = transcript(conversation_requests(&ctx.state), &conversation).pop();

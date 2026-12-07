@@ -471,6 +471,10 @@ mod tests {
     #[test]
     fn a_pane_gets_a_token_while_either_setting_resumes_reported_commands() {
         use crate::config::RestoreMode::{Hold, Never};
+        if crate::platform::process::running_elevated() {
+            // An elevated server offers no token at all (CI's Windows runners are elevated).
+            return;
+        }
         let offers = |programs, agents| {
             SessionServer::new_named_with_settings(
                 "dev",

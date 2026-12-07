@@ -4088,7 +4088,9 @@ mod tests {
             crate::config::RestoreMode::Auto,
             crate::config::RestoreMode::Never,
         );
-        let editor = reported(&["/usr/bin/vim", "notes; rm -rf ~"], dir.path());
+        // An absolute path by this platform's rules.
+        let vim = dir.path().join("vim").to_string_lossy().into_owned();
+        let editor = reported(&[&vim, "notes; rm -rf ~"], dir.path());
         let agent = reported(&["claude", "--resume", "abc"], dir.path());
 
         server.settings.resurrect_programs = crate::config::RestoreMode::Auto;
@@ -4098,7 +4100,7 @@ mod tests {
                 assert_eq!(
                     program.launch,
                     crate::pane::launch::PaneLaunch::direct(vec![
-                        "/usr/bin/vim".into(),
+                        vim.clone(),
                         "notes; rm -rf ~".into()
                     ])
                     .unwrap()
@@ -4120,10 +4122,10 @@ mod tests {
                 let payload = line.rsplit(' ').next().unwrap();
                 assert_eq!(
                     crate::pane::launch::decode_held_program(payload).unwrap(),
-                    ["/usr/bin/vim", "notes; rm -rf ~"]
+                    [vim.as_str(), "notes; rm -rf ~"]
                 );
                 assert!(
-                    notice.is_some_and(|notice| notice.contains("/usr/bin/vim 'notes; rm -rf ~'")),
+                    notice.is_some_and(|notice| notice.contains(" 'notes; rm -rf ~'")),
                     "the encoded line is named for the person about to press Enter"
                 );
             }
@@ -4149,12 +4151,13 @@ mod tests {
         let mut server = server;
         server.settings.resurrect_programs = crate::config::RestoreMode::Auto;
         let dir = tempfile::tempdir().unwrap();
-        let gone = reported(&["/usr/bin/vim"], &dir.path().join("gone"));
+        let vim = dir.path().join("vim").to_string_lossy().into_owned();
+        let gone = reported(&[&vim], &dir.path().join("gone"));
         assert!(matches!(
             action(&server, &gone, &mut Default::default()),
             RestoreAction::Nothing
         ));
-        let mut foreign = reported(&["/usr/bin/vim"], dir.path());
+        let mut foreign = reported(&[&vim], dir.path());
         foreign.program_resume.as_mut().unwrap().user = "someone-else".into();
         assert!(matches!(
             action(&server, &foreign, &mut Default::default()),

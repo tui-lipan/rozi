@@ -134,6 +134,7 @@ pub struct Attachment {
     /// A session event follows the state it describes, and closing an exited pane moves focus, so
     /// by the time the events about its death arrive the pane no longer looks focused.
     pub(crate) exited_while_focused: Vec<PaneId>,
+    pub(crate) recent_pane_exits: crate::pane::id::RecentPaneExits,
     /// Latest pending terminal size per `(local, pane)`. This outlives a transport reconnect so an
     /// unchanged viewport is still delivered after the new client is installed.
     pub pending_resizes: HashMap<(bool, PaneId), (u16, u16)>,
@@ -254,6 +255,7 @@ impl Attachment {
             remote_drag_snap: Cell::new(None),
             pending_background_closes: Vec::new(),
             exited_while_focused: Vec::new(),
+            recent_pane_exits: Default::default(),
             pending_resizes: HashMap::new(),
             resize_flush_scheduled: false,
             resize_flush_generation: 0,
@@ -390,6 +392,7 @@ impl Attachment {
         self.session_attached = false;
         self.session_client = None;
         self.session_instance = None;
+        self.recent_pane_exits = Default::default();
         self.shared = None;
         // A layout deferred while parked needs the pane metadata just dropped; the reconnect's
         // attach carries the whole layout again. Pending closes stay: the server keeps an exited

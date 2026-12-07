@@ -1158,6 +1158,7 @@ impl SessionServer {
                 self.local_panes.insert((owner, id), pane);
             }
             None => {
+                self.recent_pane_exits.forget_replaced(id, pane.generation);
                 self.panes.insert(id, pane);
             }
         }

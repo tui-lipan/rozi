@@ -124,7 +124,8 @@ caller's UI when that UI displays the verified session. It first tries `ROZI_SOC
 unavailable or displays another session, it searches for exactly one live UI displaying the
 caller's session. This works after a UI replacement, for panes created while detached, and with UIs
 displaying other sessions. It preserves controller, input-lock, and read-only rules. A session
-switch before execution refuses the command. If no unique matching UI is found, `pane reveal` and
+switch before execution refuses the command. When several local windows show the session,
+`split` prefers the window that controls its layout. If no matching UI is selected, `pane reveal` and
 `focus` return `unsupported`; other UI-authority commands use direct session control, where layout
 control must be free and input locks still apply. Other commands use direct session control.
 
@@ -545,7 +546,9 @@ rozi split --workspace 3 --focus --argv cargo test -- --nocapture
 ```
 
 The reply waits up to five seconds for the pane's process to be ready. `pty_ready: false` means the
-pane exists but has not reported ready yet.
+pane exists but has not reported ready yet. A ready process can exit before the next command.
+If its pane closes, a follow-up capture or agent wait can report the recent exit code.
+Use `split --keep-open` to keep the command's output available for inspection.
 
 ### Choose where a pane opens
 
@@ -615,8 +618,8 @@ alone splits the last tile that way. `--target` splits the pane it names, as it 
 
 A session endpoint refuses `split` when:
 
-- **Another client holds layout control.** Detach it, or open the pane from that client. Reading
-  and typing do not need layout control and keep working.
+- **Another client holds layout control.** Run `rozi --here split …` from a local pane in that
+  session, or run `rozi --socket PATH split …` on the host running the controlling window.
 - **`--focus` is given.** There is no focus to move.
 - **The session has an invalid layout.** Restore a valid session snapshot before adding panes.
 

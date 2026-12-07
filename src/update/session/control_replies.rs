@@ -77,6 +77,9 @@ pub(crate) fn pane_metadata(
         return Update::none();
     }
     if let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) {
+        attachment
+            .recent_pane_exits
+            .forget_replaced(meta.pane_id, meta.generation);
         store_pane_metadata(attachment, &meta);
         super::pane_events::apply_or_hold_geometry(
             attachment,

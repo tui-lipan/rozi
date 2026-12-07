@@ -196,9 +196,16 @@ pub(crate) fn attachment_agent_rows(
                     // Presented as merged with the hooks' report, the same as the occupant's state,
                     // so the status, activity, age, and sort order never disagree with automation.
                     let effective = pane.terminal.effective_rows();
+                    let hidden = crate::session::protocol::hidden_agent_slots(&effective);
                     pane.occupants()
                         .into_iter()
                         .enumerate()
+                        .filter(move |(_, occupant)| {
+                            occupant
+                                .slot
+                                .as_ref()
+                                .is_none_or(|slot| !hidden.contains(slot))
+                        })
                         .map(move |(order, occupant)| {
                             let place = pane.agent_place(occupant.slot.as_ref());
                             let subpath = place

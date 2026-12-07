@@ -93,6 +93,8 @@ impl SessionServer {
     /// goes first, since nothing can change it now and nothing may follow the exit.
     pub(super) fn record_pane_exited(&mut self, pane_id: PaneId, code: i32) {
         let pending = self.panes.get_mut(&pane_id).and_then(|pane| {
+            self.recent_pane_exits
+                .record(pane_id, pane.generation, code);
             pane.event_watch.exit_recorded = true;
             pane.event_watch.title.settle_now()
         });

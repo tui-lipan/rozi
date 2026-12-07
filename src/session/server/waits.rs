@@ -284,7 +284,11 @@ impl SessionServer {
                         gone_evaluation(
                             until,
                             ControlErrorCode::AgentGone,
-                            &format!("pane {pane_id} exited before an agent appeared in it"),
+                            &self.agent_pane_gone_message(
+                                pane_id,
+                                generation,
+                                "closed or was replaced before an agent appeared",
+                            ),
                         ),
                     );
                 };
@@ -608,11 +612,17 @@ impl SessionServer {
         match target {
             AgentTarget::Pane(pane_id) => {
                 let Some(pane) = self.panes.get(&pane_id) else {
-                    return Err(ControlResponse::error_with(
-                        ControlErrorCode::PaneNotFound,
-                        format!("pane {pane_id} does not exist"),
+                    return Err(ControlResponse::missing_pane(
+                        pane_id,
+                        self.recent_pane_exits.code(pane_id, None),
                     ));
                 };
+                if let Some(code) = pane.exited {
+                    return Err(ControlResponse::error_with(
+                        ControlErrorCode::AgentGone,
+                        format!("pane {pane_id} exited with code {code}"),
+                    ));
+                }
                 match protocol::pane_agent(
                     self.agent_runtimes_for(pane_id, pane),
                     &pane.runtime.rows,
@@ -668,22 +678,40 @@ impl SessionServer {
         })
     }
 
+    fn agent_pane_gone_message(&self, pane_id: PaneId, generation: u64, fallback: &str) -> String {
+        self.recent_pane_exits
+            .code(pane_id, Some(generation))
+            .map_or_else(
+                || format!("pane {pane_id} {fallback}"),
+                |code| format!("pane {pane_id} exited with code {code}"),
+            )
+    }
+
     fn evaluate_agent_wait(
         &self,
         reference: &protocol::AgentRef,
         until: AgentWaitCondition,
     ) -> WaitEvaluation {
-        let Some(pane) = self.panes.get(&reference.pane.pane_id) else {
-            return gone_evaluation(until, ControlErrorCode::AgentGone, "agent pane is gone");
+        let pane_id = reference.pane.pane_id;
+        let Some(pane) = self.panes.get(&pane_id) else {
+            return gone_evaluation(
+                until,
+                ControlErrorCode::AgentGone,
+                &self.agent_pane_gone_message(pane_id, reference.pane.generation, "is gone"),
+            );
         };
-        if pane.exited.is_some() {
-            return gone_evaluation(until, ControlErrorCode::AgentGone, "agent pane has exited");
-        }
         if pane.generation != reference.pane.generation {
             return gone_evaluation(
                 until,
                 ControlErrorCode::AgentReplaced,
                 "agent pane was replaced",
+            );
+        }
+        if let Some(code) = pane.exited {
+            return gone_evaluation(
+                until,
+                ControlErrorCode::AgentGone,
+                &format!("pane {pane_id} exited with code {code}"),
             );
         }
         let runtimes = self.agent_runtimes_for(reference.pane.pane_id, pane);

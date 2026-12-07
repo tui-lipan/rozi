@@ -31,7 +31,9 @@ impl SessionServer {
             let runtimes =
                 protocol::effective_agent_runtimes(&pane.runtime, &pane.agent.records(pane_ref));
             let title = pane.effective_title();
-            for runtime in runtimes {
+            for runtime in
+                crate::control::AgentListing::Conversations.runtimes(runtimes, &pane.runtime.rows)
+            {
                 // The terminal title is the pane's own agent's; a published row's title is its
                 // task.
                 let screen_title = title

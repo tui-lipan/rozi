@@ -482,6 +482,11 @@ pub(crate) fn exited(
                     !should_hold_on_exit(hold_on_exit, pane.closing)
                 })
                 .unwrap_or(false);
+            if should_defer {
+                attachment
+                    .recent_pane_exits
+                    .record(pane_id, generation, code);
+            }
             if should_defer
                 && !attachment
                     .pending_background_closes
@@ -505,6 +510,12 @@ pub(crate) fn exited(
     pane.terminal.status = ManagedTerminalStatus::Exited(code);
     pane.terminal.clear_held_keys();
     let already_closing = pane.closing;
+    if !local && !already_closing {
+        ctx.state
+            .current_mut()
+            .recent_pane_exits
+            .record(pane_id, generation, code);
+    }
     crate::ops::capture_wait::pane_exited(ctx, pane_id, local);
     let should_close = local || !should_hold_on_exit(hold_on_exit, already_closing);
     if !local && ctx.state.focused_pane_target() == Some((pane_id, false)) {

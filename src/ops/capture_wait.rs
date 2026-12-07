@@ -127,9 +127,9 @@ fn register(
         };
         let local = pane_is_local(&ctx.state, id);
         let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
-            return Err(ControlResponse::error_with(
-                ControlErrorCode::PaneNotFound,
-                format!("pane {id} not found"),
+            return Err(ControlResponse::missing_pane(
+                id,
+                ctx.state.current().recent_pane_exits.code(id, None),
             ));
         };
         let screen = pane.terminal.with_screen_mut(|screen| {

@@ -143,9 +143,9 @@ pub(crate) fn handle_control_request(
             let _ = envelope.reply.send(response);
             return update;
         }
-        ControlCommand::AgentsList => {
-            ControlResponse::ok(crate::control::AgentListPayload(list_agents(ctx)))
-        }
+        ControlCommand::AgentsList => ControlResponse::ok(crate::control::AgentListPayload(
+            list_agents(ctx, crate::control::AgentListing::Conversations),
+        )),
         ControlCommand::AgentsOverview => ControlResponse::ok(
             crate::control::GlobalAgentListPayload(crate::ops::agents::overview(&ctx.state)),
         ),
@@ -471,6 +471,8 @@ pub(crate) fn handle_control_request(
             ControlResponse::ok(crate::control::UiContextMetadata {
                 displayed_session: displayed,
                 held_sessions: held,
+                controls_layout: ctx.state.current().session_attached
+                    && ctx.state.current().is_controller(),
                 terminal_engine: Some(crate::pane::engine::active().name().to_string()),
             })
         }
@@ -1284,13 +1286,16 @@ fn scratch_panes(ctx: &Context<AppRoot>) -> Vec<PaneInfo> {
         .collect()
 }
 
-fn list_agents(ctx: &Context<AppRoot>) -> Vec<crate::control::AgentInfo> {
+fn list_agents(
+    ctx: &Context<AppRoot>,
+    listing: crate::control::AgentListing,
+) -> Vec<crate::control::AgentInfo> {
     let attachment = ctx.state.current();
     let session = session_label(attachment);
     let mut agents = Vec::new();
     for (workspace_index, workspace) in attachment.workspaces.iter().enumerate() {
         for pane in workspace.panes.iter().filter(|pane| !pane.closing) {
-            for runtime in pane.agent_runtimes() {
+            for runtime in listing.runtimes(pane.agent_runtimes(), &pane.terminal.published_rows) {
                 agents.push(crate::control::AgentInfo {
                     session: session.clone(),
                     pane: pane.id,
@@ -1331,7 +1336,7 @@ fn resolve_agent(
     ctx: &Context<AppRoot>,
     target: &crate::control::AgentTarget,
 ) -> std::result::Result<crate::control::AgentInfo, ControlResponse> {
-    let mut agents = list_agents(ctx);
+    let mut agents = list_agents(ctx, crate::control::AgentListing::AllSlots);
     match target {
         crate::control::AgentTarget::Pane(pane_id) => {
             let Some(pane) = crate::pane::lifecycle::find_pane(&ctx.state, *pane_id) else {
@@ -2075,9 +2080,9 @@ fn capture_pane(
         );
     };
     let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
-        return ControlResponse::error_with(
-            ControlErrorCode::PaneNotFound,
-            format!("pane {id} not found"),
+        return ControlResponse::missing_pane(
+            id,
+            ctx.state.current().recent_pane_exits.code(id, None),
         );
     };
     let content = match pane.terminal.with_screen_mut(|screen| {

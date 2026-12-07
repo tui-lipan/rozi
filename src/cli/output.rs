@@ -1580,6 +1580,15 @@ fn format_recordings_text(data: Option<&serde_json::Value>, styles: OutputStyles
     out
 }
 
+fn agent_slot_text(slot: Option<&serde_json::Value>) -> String {
+    slot.and_then(|slot| {
+        let publisher = slot.get("publisher")?.as_str()?;
+        let id = slot.get("id")?.as_str()?;
+        Some(format!("{publisher}/{id}"))
+    })
+    .unwrap_or_else(|| "—".into())
+}
+
 fn format_agents_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
     let agents: Vec<&serde_json::Value> = match data {
         Some(serde_json::Value::Array(agents)) => agents.iter().collect(),
@@ -1601,13 +1610,9 @@ fn format_agents_text(data: Option<&serde_json::Value>, styles: OutputStyles) ->
             };
             vec![
                 TableCell::plain(text("label")),
-                TableCell::plain(
-                    agent
-                        .get("ref")
-                        .and_then(|reference| reference.get("slot"))
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("—"),
-                ),
+                TableCell::plain(agent_slot_text(
+                    agent.get("ref").and_then(|reference| reference.get("slot")),
+                )),
                 TableCell::plain(text("task")),
                 TableCell::plain(text("state")),
                 TableCell::plain(text("reason")),
@@ -1674,6 +1679,7 @@ fn format_global_agents_text(data: Option<&serde_json::Value>, styles: OutputSty
                 TableCell::plain(text(agent.get("task"))),
                 TableCell::plain(text(agent.get("state"))),
                 TableCell::plain(text(agent.get("reason"))),
+                TableCell::plain(agent_slot_text(location.and_then(|place| place.get("row")))),
                 TableCell::plain(place),
                 TableCell::plain(
                     location
@@ -1685,7 +1691,9 @@ fn format_global_agents_text(data: Option<&serde_json::Value>, styles: OutputSty
         })
         .collect::<Vec<_>>();
     format_table(
-        &["AGENT", "TASK", "STATE", "REASON", "SESSION", "PANE"],
+        &[
+            "AGENT", "TASK", "STATE", "REASON", "ACTIVITY", "SESSION", "PANE",
+        ],
         &rows,
         styles,
     )
@@ -2399,14 +2407,15 @@ mod tests {
     }
 
     #[test]
-    fn global_agents_text_shows_reason_column() {
+    fn global_agents_text_shows_reason_and_published_slot() {
         let payload = serde_json::json!({
             "ok": true,
             "data": [{
                 "location": {
                     "host": "workbox",
                     "session": "backend",
-                    "pane": 4
+                    "pane": 4,
+                    "row": {"publisher": "0/publish:default", "id": "current"}
                 },
                 "label": "Claude Code",
                 "task": "Fix tests",
@@ -2425,6 +2434,7 @@ mod tests {
             OutputStyles::plain(),
         );
         assert!(table.contains("REASON"), "{table}");
+        assert!(table.contains("0/publish:default/current"), "{table}");
         assert!(
             table.contains("Usage limit reached · resets 2pm"),
             "{table}"

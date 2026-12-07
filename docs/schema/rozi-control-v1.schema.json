@@ -10415,6 +10415,11 @@
     "UiContextMetadata": {
       "description": "Attachment identities supplied by a UI, independent of verified caller identity.",
       "properties": {
+        "controls_layout": {
+          "default": false,
+          "description": "Whether this window controls the layout of its displayed session.",
+          "type": "boolean"
+        },
         "displayed_session": {
           "anyOf": [
             {

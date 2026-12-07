@@ -327,6 +327,31 @@ pub fn pane_occupants(runtime: &PaneRuntimeState) -> Vec<PaneOccupant> {
     occupants
 }
 
+/// Alias slots to omit in discovery lists. Exact references still address every published row.
+pub(crate) fn hidden_agent_slots(rows: &[PublishedRow]) -> std::collections::HashSet<RowKey> {
+    use std::collections::{HashSet, hash_map::Entry};
+
+    let mut preferred = std::collections::HashMap::<_, &PublishedRow>::new();
+    let mut hidden = HashSet::new();
+    for row in rows.iter().filter(|row| row.is_agent()) {
+        let Some(session) = row.native_session.as_deref() else {
+            continue;
+        };
+        match preferred.entry((row.publisher.as_str(), session)) {
+            Entry::Vacant(slot) => {
+                slot.insert(row);
+            }
+            Entry::Occupied(mut slot) if row.active && !slot.get().active => {
+                hidden.insert(slot.insert(row).key());
+            }
+            Entry::Occupied(_) => {
+                hidden.insert(row.key());
+            }
+        }
+    }
+    hidden
+}
+
 /// The pane's agents, before references are attached.
 ///
 /// An agent publisher's rows are the authoritative list while it has any, because one client can
@@ -338,7 +363,7 @@ pub fn pane_occupants(runtime: &PaneRuntimeState) -> Vec<PaneOccupant> {
 /// Activity rows never enter here, so a generic publisher can neither hide the pane's detected or
 /// reported agent nor borrow its identity.
 fn agent_occupants(runtime: &PaneRuntimeState) -> Vec<PaneOccupant> {
-    let agent_rows: Vec<&PublishedRow> = runtime.rows.iter().filter(|row| row.is_agent()).collect();
+    let agent_rows: Vec<_> = runtime.rows.iter().filter(|row| row.is_agent()).collect();
     if !agent_rows.is_empty() {
         return agent_rows
             .into_iter()

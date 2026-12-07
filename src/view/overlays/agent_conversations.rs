@@ -708,7 +708,13 @@ fn message_element(
         let lifted = theme.surface.element.elevate_by(crate::view::HOVER_LIFT);
         frame = frame.style(Style::new().bg(lifted));
         if folds_on_click {
-            frame = frame.hover_style(Style::new().bg(lifted.elevate_by(crate::view::HOVER_LIFT)));
+            // Barely there: enough to say the message answers a click, not to compete with
+            // the highlight itself.
+            frame = frame.hover_style(
+                Style::new()
+                    .bg(lifted)
+                    .transform_bg(ColorTransform::elevate(MESSAGE_HOVER_LIFT)),
+            );
         }
     }
     // A request asked on behalf of another sits under it, as a side conversation.
@@ -753,6 +759,8 @@ fn message_document(
     }
 }
 
+/// How much the highlighted message lifts under the pointer when a click folds it.
+const MESSAGE_HOVER_LIFT: f32 = 0.03;
 /// How far each level of asking on another's behalf is set in.
 const NEST_INDENT: u16 = 3;
 /// A message longer than this many rows shows only its first [`PREVIEW_ROWS`] until expanded.

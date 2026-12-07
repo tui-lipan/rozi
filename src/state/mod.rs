@@ -218,6 +218,9 @@ pub struct State {
     /// Next client pane to visit for bounded idle history compression.
     #[cfg(feature = "ghostty-engine")]
     pub(crate) idle_compression_cursor: usize,
+    /// Whether the client's history compression timer is running.
+    #[cfg(feature = "ghostty-engine")]
+    pub(crate) idle_compression_timer: bool,
     /// Bumped whenever the session shown in the foreground actually changes: switching to a
     /// parked session, a fresh attach landing, or dropping to the launcher. Deliberately not
     /// `runtime_epoch`, which a pending attach allocates before the Connecting scene - keying the
@@ -753,6 +756,8 @@ impl State {
             runtime_epoch: 0,
             #[cfg(feature = "ghostty-engine")]
             idle_compression_cursor: 0,
+            #[cfg(feature = "ghostty-engine")]
+            idle_compression_timer: false,
             session_view_revision: 0,
             next_attachment_id: 1,
             command_link: None,

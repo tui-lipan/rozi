@@ -782,6 +782,12 @@ impl TerminalPane {
             .poll(&mut self.screen.borrow_mut(), now);
     }
 
+    /// Whether this pane's history still waits to be compressed.
+    #[cfg(feature = "ghostty-engine")]
+    pub(crate) fn idle_compression_pending(&self) -> bool {
+        self.idle_compression.pending()
+    }
+
     pub fn is_ready(&self) -> bool {
         matches!(self.status, ManagedTerminalStatus::Ready)
     }

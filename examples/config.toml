@@ -448,6 +448,9 @@
 # The same choice for an agent conversation a pane reported: "auto" reopens it, "hold" types the
 # resume command and waits, "never" keeps the conversation reference out of the snapshot.
 #resurrect_agents = "auto"
+# The same choice for the command a program reported to bring itself back (OSC 7577): "auto" runs
+# it, "hold" types it and waits, "never" keeps it out of the snapshot.
+#resurrect_programs = "hold"
 
 # When another client controls a writable attach: "ask", "follow", or "take".
 #on_attach = "ask"

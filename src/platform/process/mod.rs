@@ -253,6 +253,81 @@ pub fn process_gone(pid: u32, started: Option<u64>) -> bool {
     }
 }
 
+/// Where process `pid` sits in a pane whose first process is `root`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneMember {
+    /// When `pid` started, in the units of [`process_gone`], so a reused PID is told apart.
+    pub started: Option<u64>,
+    /// `pid` and its ancestors up to and including `root`, nearest first.
+    pub lineage: Vec<u32>,
+}
+
+/// `pid`'s place under `root`, when `pid` is `root` or descends from it and runs as this user.
+///
+/// This is how a pane tells its own processes from any other: membership is by ancestry, which a
+/// process cannot claim for itself, and a process started under another account, through `sudo`
+/// for one, is not a member however it descends. `None` when `pid` is gone, or the platform cannot
+/// tell.
+pub fn pane_member(pid: u32, root: u32) -> Option<PaneMember> {
+    // Only Windows answers ancestry from a captured table; elsewhere each step reads one process.
+    #[cfg(windows)]
+    let scan = ProcessScan::capture();
+    #[cfg(not(windows))]
+    let scan = ProcessScan::default();
+    let mut started = None;
+    let mut lineage = Vec::new();
+    for process in scan.ancestors(pid) {
+        if lineage.is_empty() {
+            started = process.started;
+        }
+        lineage.push(process.pid);
+        if process.pid == root {
+            return runs_as_current_user(pid).then_some(PaneMember { started, lineage });
+        }
+    }
+    None
+}
+
+/// Whether `pid` runs as the account this process runs as.
+fn runs_as_current_user(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: `geteuid` has no preconditions.
+        let euid = unsafe { libc::geteuid() };
+        std::fs::metadata(format!("/proc/{pid}")).is_ok_and(|meta| meta.uid() == euid)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: `geteuid` has no preconditions.
+        macos::process_uid(pid) == Some(unsafe { libc::geteuid() })
+    }
+    // A Windows process in a pane's tree descends from the pane's console session; another
+    // account's process would need an explicit `runas`, whose child this check cannot see yet.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// Whether this process runs with administrative rights: as root, or elevated on Windows.
+pub fn running_elevated() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` has no preconditions.
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(windows)]
+    {
+        windows::current_process_elevated()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
 /// The variable carrying a pane's marker; see [`new_pane_marker`].
 pub const PANE_RUNTIME_ID_ENV: &str = "ROZI_PANE_RUNTIME_ID";
 

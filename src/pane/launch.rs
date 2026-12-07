@@ -231,6 +231,63 @@ pub fn prompt_line(argv: &[String], quoting: PromptQuoting) -> String {
     }
 }
 
+/// Whether every shell Rozi types into reads `word` as itself, with no quoting at all: no
+/// expansion, splitting, globbing, assignment or operator in POSIX shells, fish, PowerShell or
+/// `cmd.exe`.
+fn shell_neutral(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('@')
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./:+-".contains(&b))
+}
+
+/// Whether a shell given `program` as a line's first word runs that program: an executable, not a
+/// builtin or keyword such as `.`, `exec` or `eval` that happens to share the spelling.
+fn runs_as_program(program: &str) -> bool {
+    shell_neutral(program)
+        && program.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '/')
+        && crate::platform::command::program_exists(program)
+}
+
+/// The hidden flag that runs [`held_program_line`]'s encoded command.
+pub const RESUME_PROGRAM_FLAG: &str = "--resume-program";
+
+/// The line a restored pane types, unsubmitted, for a reported command it holds: the command
+/// itself when its program is an executable and every word reads the same in every shell, and
+/// otherwise `rozi` running it from an encoded copy.
+///
+/// The command came from a program, not from the user, so it is never turned into quoted shell
+/// source: a quoting rule a shell disagrees with would run something other than what was reported.
+/// The encoded form keeps each argument exactly, and `rozi` starts the program from the shell, as
+/// the shell's own foreground job, without the shell reading any of it. `rozi` is `binary` when its
+/// path is itself shell-neutral, and found on `PATH` otherwise.
+pub fn held_program_line(argv: &[String], binary: Option<&std::path::Path>) -> String {
+    if argv.first().is_some_and(|program| runs_as_program(program))
+        && argv.iter().all(|word| shell_neutral(word))
+    {
+        return argv.join(" ");
+    }
+    use base64::Engine;
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(argv).unwrap_or_default());
+    let rozi = binary
+        .and_then(std::path::Path::to_str)
+        .filter(|path| shell_neutral(path))
+        .unwrap_or("rozi");
+    format!("{rozi} {RESUME_PROGRAM_FLAG} {payload}")
+}
+
+/// The command a [`held_program_line`] payload carries.
+pub fn decode_held_program(payload: &str) -> Option<Vec<String>> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let argv: Vec<String> = serde_json::from_slice(&bytes).ok()?;
+    (!argv.first()?.is_empty()).then_some(argv)
+}
+
 /// The program a pane is running right now, other than its shell.
 ///
 /// A reported `program` alone is not enough: shell integration keeps naming the last command while
@@ -294,6 +351,42 @@ fn validate_argv(argv: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// A held command is typed as itself only when every shell reads every word literally and runs
+    /// the program it names; otherwise it is carried encoded, and comes back exactly.
+    #[test]
+    fn a_held_program_is_typed_without_shell_source() {
+        #[cfg(unix)]
+        {
+            let plain = vec!["/bin/sh".to_string(), "-n".to_string(), "+42".to_string()];
+            assert_eq!(held_program_line(&plain, None), "/bin/sh -n +42");
+        }
+
+        for hostile in [
+            vec!["vim".to_string(), "$(touch x)".to_string()],
+            vec!["vim".to_string(), "a b".to_string()],
+            vec!["vim".to_string(), "%PATH%".to_string()],
+            vec!["/bin/sh".to_string(), "=sh".to_string()],
+            // An assignment, a builtin, and a name nothing on `PATH` answers to.
+            vec!["FOO=bar".to_string(), "x".to_string()],
+            vec![".".to_string(), "script".to_string()],
+            vec!["exec".to_string(), "sh".to_string()],
+            vec!["vim".to_string(), String::new()],
+        ] {
+            let line = held_program_line(&hostile, Some(std::path::Path::new("/opt/rozi/rozi")));
+            let mut words = line.split(' ');
+            assert_eq!(words.next(), Some("/opt/rozi/rozi"));
+            assert_eq!(words.next(), Some(RESUME_PROGRAM_FLAG));
+            assert_eq!(decode_held_program(words.next().unwrap()), Some(hostile));
+            assert_eq!(words.next(), None);
+        }
+        // A binary path a shell would read as more than a path is not typed.
+        let line = held_program_line(
+            &["vim".to_string(), "a b".to_string()],
+            Some(std::path::Path::new("/home/me/my tools/rozi")),
+        );
+        assert!(line.starts_with("rozi "));
+    }
+
     use super::*;
 
     #[test]

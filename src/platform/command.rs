@@ -96,6 +96,7 @@ where
     command
         .args(args)
         .env_remove(crate::pane::TERMINAL_MARKER_ENV)
+        .env_remove(tui_lipan::program_resume::TOKEN_ENV)
         .envs(env.iter().map(|(key, value)| (key, value)));
     command
 }

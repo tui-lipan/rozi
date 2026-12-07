@@ -155,7 +155,7 @@ back and runs it. Set `"hold"`, the default, to leave it at the prompt for you t
 
 A command explicitly configured when creating a pane or in a profile still runs automatically. An
 agent conversation follows `resurrect_agents` instead, which reopens it by default; set `"hold"` or
-`"never"` there.
+`"never"` there. A command a program reported for itself follows `resurrect_programs`.
 
 The session server reads this setting when it starts, so restart the session for it to apply. See
 [Commands a pane was running](sessions.md#commands-a-pane-was-running).

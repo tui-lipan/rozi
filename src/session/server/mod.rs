@@ -52,6 +52,7 @@ mod lease;
 mod pane_log;
 mod panes;
 mod power;
+mod program_resume;
 mod program_status;
 mod project_summary;
 mod prompt_input;
@@ -357,6 +358,10 @@ pub struct ServerSettings {
     /// [`crate::config::SessionConfig::resurrect_agents`] and, like `resurrect_foreground`, is read
     /// at both ends.
     pub resurrect_agents: crate::config::RestoreMode,
+    /// What a snapshot does with a command a program reported through OSC 7577. Mirrors
+    /// [`crate::config::SessionConfig::resurrect_programs`]. Read when a pane spawns, since
+    /// `Never` withholds the token, and at both ends of a resurrection.
+    pub resurrect_programs: crate::config::RestoreMode,
     pub snapshot_dir: Option<PathBuf>,
     pub snapshot_interval: Duration,
     /// Maximum time an attached client may go without a heartbeat pong.
@@ -420,6 +425,7 @@ impl Default for ServerSettings {
             keep_awake_while_agents_work: false,
             resurrect_foreground: crate::config::RestoreMode::Hold,
             resurrect_agents: crate::config::RestoreMode::Auto,
+            resurrect_programs: crate::config::RestoreMode::Hold,
             snapshot_dir: None,
             snapshot_interval: Duration::from_secs(30),
             heartbeat_timeout: DEFAULT_HEARTBEAT_TIMEOUT,
@@ -543,6 +549,11 @@ pub struct ServerPane {
     /// spawn of the pane carries, where the platform marks panes. It finds an agent that left the
     /// pane's process tree.
     pub runtime_marker: Option<String>,
+    /// Commands this pane's programs reported to bring themselves back (OSC 7577).
+    pub program_resume: program_resume::PaneProgramResume,
+    /// The label of a reported command a restore started in place of the pane's launch intent,
+    /// while it runs. Like an agent resume, it is held when it exits, so the pane keeps a shell.
+    pub resumed_program: Option<String>,
 }
 
 /// Cheap foreground fingerprint used to decide whether agent detection can be skipped.
@@ -2331,6 +2342,7 @@ impl SessionServer {
         #[cfg(feature = "ghostty-engine")]
         self.pump_idle_compression();
         self.flush_pending_foreground();
+        self.reap_program_resume_records();
         self.adopt_pending_listener(listener);
         if let Err(err) = self.drain_snapshot_results() {
             eprintln!("rozi: session snapshot failed: {err}");
@@ -2643,6 +2655,8 @@ struct SpawnRequest {
     /// Runs in place of `launch` without replacing it, for resurrection or a client reopening a
     /// conversation; see [`AgentResumeLaunch`].
     agent_resume: Option<AgentResumeLaunch>,
+    /// A command a program reported (OSC 7577), run in place of `launch` the same way.
+    program_resume: Option<program_resume::ProgramResumeLaunch>,
     cwd: Option<String>,
     title: Option<String>,
     cols: u16,
@@ -3032,6 +3046,7 @@ pub fn run_named_session_mode_with_nonce(
             resurrect: resurrect && !client_scratch && loaded.config.session.resurrect,
             resurrect_foreground: loaded.config.session.resurrect_foreground,
             resurrect_agents: loaded.config.session.resurrect_agents,
+            resurrect_programs: loaded.config.session.resurrect_programs,
             keep_awake_while_agents_work: loaded.config.session.keep_awake_while_agents_work,
             allow_takeover: !client_scratch && loaded.config.session.allow_takeover,
             scrollback: loaded.config.scrollback,

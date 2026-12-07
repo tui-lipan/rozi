@@ -209,6 +209,7 @@ settings_actions! {
     ToggleSessionResurrect,
     CycleResurrectForeground,
     CycleResurrectAgents,
+    CycleResurrectPrograms,
     CycleSessionOnAttach,
     CycleDefaultLayout,
     ToggleHoldOnExit,

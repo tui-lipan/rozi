@@ -637,6 +637,34 @@ fn wide_until_nul(units: &[u16]) -> String {
 /// Whether `pid` has certainly exited: no such process, one that has finished but whose handle is
 /// still held, or one whose creation time is not `started`, so the PID was reused. A process this
 /// user may not open is not known to be gone.
+/// Whether this process's token is elevated, as an administrator's console is.
+pub(super) fn current_process_elevated() -> bool {
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle needs no closing; `token` is closed exactly once below, and
+    // `elevation` is a `TOKEN_ELEVATION` of exactly the size passed.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut written = 0_u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast::<c_void>(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut written,
+        ) != 0;
+        CloseHandle(token);
+        ok && elevation.TokenIsElevated != 0
+    }
+}
+
 pub(super) fn process_gone(pid: u32, started: Option<u64>) -> bool {
     if pid == 0 {
         return false;

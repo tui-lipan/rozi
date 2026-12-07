@@ -1401,6 +1401,22 @@ pub static SETTINGS: &[SettingSpec] = {
                 ),
             )),
         ),
+        row(
+            CycleResurrectPrograms,
+            G::Sessions,
+            "Programs after restart",
+            &["resume", "osc 7577", "program", "restore", "resurrect"],
+            Choice(&EnumChoice::new(
+                "Programs after restart",
+                Choices::Fixed(RestoreMode::all),
+                config_field!(session.resurrect_programs),
+                RestoreMode::label,
+                ChoiceSave::Key(
+                    ConfigKey::new("session", "resurrect_programs"),
+                    RestoreMode::as_str,
+                ),
+            )),
+        ),
         // Workspaces
         row(
             CycleDefaultLayout,

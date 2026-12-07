@@ -249,11 +249,20 @@ impl SessionServer {
         // a second one - the interactive shell - from the same directory and environment.
         let login_shell = self.settings.login_shell;
         let runtime_marker = crate::platform::process::new_pane_marker();
+        // One token per process tree. An attempt that failed to start ran nothing, so the fallback
+        // below may reuse it.
+        let resume_token = self
+            .offers_program_resume(owner)
+            .then(|| tui_lipan::program_resume::ProgramResumeToken::generate().ok())
+            .flatten();
         let build_config = |launch: Option<&crate::pane::launch::PaneLaunch>| {
             let mut config =
                 pty_config(launch, &request.shell, &request.command_shell, login_shell)
                     .size(cols.max(1), rows.max(1))
                     .cell_size(cell);
+            if let Some(token) = &resume_token {
+                config = config.program_resume_token(token);
+            }
             if let Some(cwd) = effective_cwd.as_ref() {
                 config = config.cwd(cwd.clone());
             }
@@ -282,12 +291,27 @@ impl SessionServer {
             attached: false,
             started: Instant::now(),
         });
+        let program = request.program_resume.take();
+        let mut resumed_program = program.as_ref().map(|program| program.label.clone());
         let mut spawned = start(build_config(
             resume
                 .as_ref()
                 .map(|resume| &resume.launch)
+                .or(program.as_ref().map(|program| &program.launch))
                 .or(request.launch.as_ref()),
         ));
+        if let (Err(error), Some(program)) = (&spawned, program.as_ref()) {
+            // The command is gone or moved since it was reported. The pane still comes back, with
+            // the failure above it and whatever it was created to run, and the record is not tried
+            // again.
+            let banner = format!(
+                "\r\n\x1b[2m[rozi] {} resume failed · {error}\x1b[0m\r\n",
+                program.label
+            );
+            screen.process_bytes(banner.as_bytes());
+            resumed_program = None;
+            spawned = start(build_config(request.launch.as_ref()));
+        }
         if let (Err(error), Some(resume)) = (&spawned, resume.as_ref()) {
             // A resume command that cannot start at all is the ordinary shape of an outdated
             // snapshot: the agent was renamed, uninstalled, or moved since it was written. The
@@ -321,6 +345,14 @@ impl SessionServer {
             Ok(pty) => {
                 let pid = pty.pid();
                 screen.resize(rows.max(1), cols.max(1));
+                // After any replayed history: what a restore fed this screen can never report.
+                screen.set_program_resume_token(resume_token);
+                let mut program_resume = program_resume::PaneProgramResume::default();
+                if let (Some(_), Some(program), Some(pid)) = (&resumed_program, program, pid)
+                    && let Some(member) = crate::platform::process::pane_member(pid, pid)
+                {
+                    program_resume.adopt(program.record, member);
+                }
                 self.insert_owned_pane(
                     owner,
                     id,
@@ -363,6 +395,8 @@ impl SessionServer {
                         last_git_read: None,
                         initial_cursor_report_primed: cfg!(windows),
                         runtime_marker,
+                        program_resume,
+                        resumed_program,
                     },
                 );
                 if owner.is_none() {
@@ -424,6 +458,8 @@ impl SessionServer {
                             last_git_read: None,
                             initial_cursor_report_primed: false,
                             runtime_marker: None,
+                            program_resume: Default::default(),
+                            resumed_program: None,
                         },
                     );
                 }
@@ -711,6 +747,7 @@ impl SessionServer {
                             );
                         }
                         self.sync_program_status(owner, id, generation, false);
+                        self.apply_program_resume_reports(owner, id, generation);
                         self.route_drag_and_drop(owner, id, generation);
                         let registration_changed = self.pane(owner, id).is_some_and(|pane| {
                             protocol::PaneDragAndDrop::from(
@@ -742,6 +779,7 @@ impl SessionServer {
                         // nothing to do.
                         let keep_open = !pane.command_completed
                             && (pane.agent_resume.is_some()
+                                || pane.resumed_program.is_some()
                                 || (pane.keep_open && pane.launch.is_some()));
                         if !keep_open {
                             if owner.is_none() {
@@ -931,13 +969,22 @@ impl SessionServer {
         let (cols, rows) = (pane.cols, pane.rows);
         let cwd = cwd.filter(|cwd| Path::new(cwd).is_dir());
         let (shell, env, cell) = (pane.shell.clone(), pane.env.clone(), pane.cell);
+        // The command that exited took its resume with it: this is a shell.
+        pane.resumed_program = None;
         let login_shell = self.settings.login_shell;
         let events = Arc::clone(&self.events);
         let runtime_marker = crate::platform::process::new_pane_marker();
+        let resume_token = self
+            .offers_program_resume(owner)
+            .then(|| tui_lipan::program_resume::ProgramResumeToken::generate().ok())
+            .flatten();
         let start = |launch: Option<&crate::pane::launch::PaneLaunch>| {
             let mut config = pty_config(launch, &shell, &[], login_shell)
                 .size(cols.max(1), rows.max(1))
                 .cell_size(cell);
+            if let Some(token) = &resume_token {
+                config = config.program_resume_token(token);
+            }
             if let Some(cwd) = cwd.clone() {
                 config = config.cwd(cwd);
             }
@@ -978,6 +1025,10 @@ impl SessionServer {
         };
 
         let pane = self.pane_mut(owner, id)?;
+        if spawned.is_ok() {
+            pane.screen_without_change()
+                .set_program_resume_token(resume_token);
+        }
         match spawned {
             Ok(pty) if attaching => {
                 // The conversation, not a shell: it keeps the identity and the retained session,

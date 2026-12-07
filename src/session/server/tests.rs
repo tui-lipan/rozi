@@ -56,6 +56,8 @@ pub(super) fn test_pane(generation: u64) -> ServerPane {
         last_git_read: None,
         initial_cursor_report_primed: false,
         runtime_marker: None,
+        program_resume: Default::default(),
+        resumed_program: None,
     }
 }
 
@@ -5030,6 +5032,8 @@ fn exited_pane_can_be_respawned() {
             last_git_read: None,
             initial_cursor_report_primed: false,
             runtime_marker: None,
+            program_resume: Default::default(),
+            resumed_program: None,
         },
     );
     // A pane that is still running is never overwritten by a spawn with the same id.
@@ -5039,6 +5043,7 @@ fn exited_pane_can_be_respawned() {
         generation: 3,
         launch: None,
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 20,
@@ -5065,6 +5070,7 @@ fn exited_pane_can_be_respawned() {
         generation: 3,
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 20,
@@ -5253,6 +5259,8 @@ fn attach_reports_layout_and_panes() {
         last_git_read: None,
         initial_cursor_report_primed: false,
         runtime_marker: None,
+        program_resume: Default::default(),
+        resumed_program: None,
     };
     pane.screen_mut().process_bytes(b"ready");
     server.panes.insert(4, pane);
@@ -5436,6 +5444,8 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
             last_git_read: None,
             initial_cursor_report_primed: false,
             runtime_marker: None,
+            program_resume: Default::default(),
+            resumed_program: None,
         },
     );
 
@@ -5535,6 +5545,8 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
                 last_git_read: None,
                 initial_cursor_report_primed: false,
                 runtime_marker: None,
+                program_resume: Default::default(),
+                resumed_program: None,
             },
         );
     }
@@ -5637,6 +5649,7 @@ fn structured_argv_reaches_the_child_without_shell_interpretation() {
             argv: vec!["printf".into(), "%s".into(), literal.into()],
         }),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 80,
@@ -5699,6 +5712,7 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         generation: 1,
         launch: Some(launch.clone()),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 40,
@@ -5792,6 +5806,7 @@ fn a_resume_command_that_cannot_start_still_leaves_a_working_shell() {
         owner: None,
         pane_id: 1,
         generation: 1,
+        program_resume: None,
         // The pane was created to run the agent. Falling back to *this* would open a fresh
         // conversation, which is the one thing a failed resume must not do.
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
@@ -5853,6 +5868,7 @@ fn a_failed_agent_resume_names_the_failure_and_leaves_a_usable_shell() {
         owner: None,
         pane_id: 1,
         generation: 1,
+        program_resume: None,
         // The pane was created to run the agent, so its launch intent is the thing that must not
         // outlive a failed resume into the next snapshot.
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
@@ -5939,6 +5955,7 @@ fn a_refused_agent_resume_falls_back_to_attaching() {
         owner: None,
         pane_id: 1,
         generation: 1,
+        program_resume: None,
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
         agent_resume: Some(AgentResumeLaunch {
             label: "Claude Code".to_string(),
@@ -6012,6 +6029,7 @@ fn pane_after_refused_resume(attach: Vec<String>) -> SessionServer {
         owner: None,
         pane_id: 1,
         generation: 1,
+        program_resume: None,
         // The pane was created to run the agent: restoring this would open a fresh conversation.
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
         agent_resume: Some(AgentResumeLaunch {
@@ -6101,6 +6119,7 @@ fn keep_open_recovers_terminal_modes_before_starting_the_shell() {
             "printf 'primary marker\\n\\033[?1049h\\033[?1003h\\033[?1006h\\033[?1004h\\033[?2004h\\033[?1h\\033=stale app'; exit 3",
         )),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 40,
@@ -6177,6 +6196,7 @@ fn keep_open_popup_retains_output_without_starting_a_shell() {
             "printf 'popup result\\n'; exit 3",
         )),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 40,
@@ -9809,6 +9829,7 @@ fn spawn_drag_and_drop_pane(server: &mut SessionServer, script: &str) {
         generation: 1,
         launch: Some(crate::pane::launch::PaneLaunch::shell(script)),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 200,
@@ -10178,6 +10199,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
         generation: 1,
         launch: None,
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 240,
@@ -10219,6 +10241,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
         generation: 1,
         launch: None,
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 120,
@@ -10247,6 +10270,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
                 "echo BASH_NONINT_OK",
             )),
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             title: None,
             cols: 120,
@@ -10288,6 +10312,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
             generation: 1,
             launch: None,
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             title: None,
             cols: 120,
@@ -10313,6 +10338,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
             generation: 1,
             launch: None,
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             title: None,
             cols: 120,

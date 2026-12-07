@@ -148,6 +148,24 @@ pub(super) fn identity(pid: u32) -> Option<super::ProcessIdentity> {
     })
 }
 
+/// The effective user of `pid`, from `proc_pidinfo(PROC_PIDTBSDINFO)`.
+pub(super) fn process_uid(pid: u32) -> Option<libc::uid_t> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>();
+    // SAFETY: `info` is a zeroed `proc_bsdinfo` of exactly the size passed.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            &mut info as *mut _ as *mut c_void,
+            size as libc::c_int,
+        )
+    };
+    (written as usize == size).then_some(info.pbi_uid)
+}
+
 /// `argv[0]` from `KERN_PROCARGS2`: an `int` argument count, the executable path, NUL padding,
 /// then the arguments.
 fn argv0_for_pid(pid: libc::c_int) -> Option<String> {

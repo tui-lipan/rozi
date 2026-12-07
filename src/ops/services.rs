@@ -146,6 +146,7 @@ fn service_command(
     command.env("ROZI_SERVICE", &config.name);
     // A client inside another rozi's pane has that pane's marker. A service is not in a pane.
     command.env_remove(crate::pane::TERMINAL_MARKER_ENV);
+    command.env_remove(tui_lipan::program_resume::TOKEN_ENV);
     command.envs(&config.env);
     // Rozi never writes to the pipe. It stays open while rozi runs, so a service sees end of file
     // on stdin once rozi is gone, however it went: the portable way to notice an orphaning.

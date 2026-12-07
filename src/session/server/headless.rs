@@ -52,7 +52,7 @@ const SERVER_LAYOUT_AUTHOR: ClientId = 0;
 /// state directly rather than the copy a client keeps - but the shapes are shared, so a script
 /// parses one document whichever endpoint answered it.
 use crate::control::{
-    AgentListPayload, CellSize, LayoutReport, NewPaneAccepted, PaneCapture, PaneInfo,
+    AgentListPayload, AgentListing, CellSize, LayoutReport, NewPaneAccepted, PaneCapture, PaneInfo,
     PaneListPayload, WorkspaceLayout,
 };
 
@@ -840,9 +840,9 @@ impl SessionServer {
                 target,
                 if_revision,
             } => self.session_pane_close(target, if_revision, broadcasts),
-            ControlCommand::AgentsList => {
-                ControlResponse::ok(AgentListPayload(self.session_agent_report()))
-            }
+            ControlCommand::AgentsList => ControlResponse::ok(AgentListPayload(
+                self.session_agent_report(AgentListing::Conversations),
+            )),
             ControlCommand::AgentGet { target } => self.session_agent_get(target),
             ControlCommand::AgentResponse { target } => {
                 match self.resolve_agent_wait_target(target) {
@@ -1546,14 +1546,16 @@ impl SessionServer {
         panes
     }
 
-    fn session_agent_report(&self) -> Vec<AgentInfo> {
+    fn session_agent_report(&self, listing: AgentListing) -> Vec<AgentInfo> {
         let workspaces = self.layout_workspace_index();
         let mut agents = Vec::new();
         for (&pane_id, pane) in &self.panes {
             if pane.exited.is_some() {
                 continue;
             }
-            for runtime in self.agent_runtimes_for(pane_id, pane) {
+            for runtime in
+                listing.runtimes(self.agent_runtimes_for(pane_id, pane), &pane.runtime.rows)
+            {
                 agents.push(AgentInfo {
                     session: self.session_name.clone(),
                     pane: pane_id,
@@ -1594,7 +1596,7 @@ impl SessionServer {
             Ok(reference) => reference,
             Err(response) => return response,
         };
-        self.session_agent_report()
+        self.session_agent_report(AgentListing::AllSlots)
             .into_iter()
             .find(|agent| agent.reference == reference)
             .map(ControlResponse::ok)
@@ -4417,25 +4419,47 @@ mod tests {
     }
 
     #[test]
-    fn published_duplicates_prefer_the_active_row_for_one_native_conversation() {
+    fn published_aliases_stay_waitable_and_keep_responses_when_hidden_from_discovery() {
+        use crate::control::{
+            AgentResponseFidelity, AgentResponsePayload, AgentResponseSource,
+            PublishedAgentResponse,
+        };
+
         let mut server = SessionServer::new_named("dev");
-        let mut pane = super::super::tests::test_pane(1);
+        server.panes.insert(7, super::super::tests::test_pane(1));
         let kind = protocol::PublisherKind::Agent;
+        let publisher = "0/publish:test";
         let old = protocol::PublishedRow {
             native_session: Some("native-current".into()),
             active: false,
             status: "idle".into(),
-            ..published("agent", kind, "old")
+            ..published(publisher, kind, "old")
         };
-        let current = published("agent", kind, "current");
+        let current = published(publisher, kind, "current");
         let separate = protocol::PublishedRow {
             title: current.title.clone(),
             active: false,
-            ..published("agent", kind, "separate")
+            ..published(publisher, kind, "separate")
         };
-        pane.runtime.rows = vec![old, current, separate];
-        pane.agent.sync_references(&pane.runtime);
-        server.panes.insert(7, pane);
+        let mut rows = vec![old, current, separate];
+        let publish = |server: &mut SessionServer, rows, responses| {
+            server
+                .apply_pane_rows(
+                    0,
+                    None,
+                    7,
+                    1,
+                    super::runtime::PanePublisher {
+                        id: publisher.into(),
+                        epoch: 1,
+                        kind,
+                        responses,
+                    },
+                    rows,
+                )
+                .unwrap();
+        };
+        publish(&mut server, rows.clone(), Vec::new());
 
         let agents = listed_agents(&mut server);
         let slots: Vec<_> = agents
@@ -4443,13 +4467,45 @@ mod tests {
             .map(|agent| agent.reference.slot.as_ref().unwrap().id.as_str())
             .collect();
         assert_eq!(slots, ["current", "separate"]);
-        let (target, _) = control(
+        let saved = AgentTarget::Ref(agents[0].reference.clone());
+
+        rows[0].active = true;
+        rows[1].active = false;
+        rows[1].status = "done".into();
+        publish(
             &mut server,
-            ControlCommand::AgentGet {
-                target: AgentTarget::Pane(7),
+            rows,
+            vec![PublishedAgentResponse {
+                id: "current".into(),
+                seq: 1,
+                response: AgentResponsePayload {
+                    text: "Result from the saved slot".into(),
+                    turn_id: None,
+                    source: AgentResponseSource::NativeApi,
+                    fidelity: AgentResponseFidelity::Semantic,
+                    complete: true,
+                    truncated: false,
+                },
+            }],
+        );
+
+        let agents = listed_agents(&mut server);
+        let slots: Vec<_> = agents
+            .iter()
+            .map(|agent| agent.reference.slot.as_ref().unwrap().id.as_str())
+            .collect();
+        assert_eq!(slots, ["old", "separate"]);
+        let (waited, _) = control(
+            &mut server,
+            ControlCommand::AgentWait {
+                target: saved.clone(),
+                until: crate::control::AgentWaitCondition::Done,
+                timeout_ms: Some(100),
             },
         );
-        assert_eq!(target.data.unwrap()["ref"]["slot"]["id"], "current");
+        assert!(waited.ok, "{waited:?}");
+        let (response, _) = control(&mut server, ControlCommand::AgentResponse { target: saved });
+        assert_eq!(response.data.unwrap()["text"], "Result from the saved slot");
     }
 
     /// A generic `rozi publish` and a plain `rozi status` in a pane nothing detected are
@@ -4534,7 +4590,7 @@ mod tests {
             },
         ];
         pane.agent.sync_references(&pane.runtime);
-        let agents = server.session_agent_report();
+        let agents = server.session_agent_report(AgentListing::Conversations);
         let visible = &agents
             .iter()
             .find(|agent| {
@@ -4901,7 +4957,7 @@ mod tests {
         };
         let state_of = |server: &SessionServer, id: &str| {
             server
-                .session_agent_report()
+                .session_agent_report(AgentListing::Conversations)
                 .into_iter()
                 .find(|agent| {
                     agent.reference.slot.as_ref().map(|slot| slot.id.as_str()) == Some(id)
@@ -5056,7 +5112,7 @@ mod tests {
         };
         let listed = |server: &SessionServer| {
             server
-                .session_agent_report()
+                .session_agent_report(AgentListing::Conversations)
                 .into_iter()
                 .map(|agent| {
                     (
@@ -5106,7 +5162,7 @@ mod tests {
         // Each occupant reports where it works: its row's own directory, or the pane's.
         assert_eq!(
             server
-                .session_agent_report()
+                .session_agent_report(AgentListing::Conversations)
                 .into_iter()
                 .map(|agent| agent.cwd)
                 .collect::<Vec<_>>(),

@@ -327,31 +327,29 @@ pub fn pane_occupants(runtime: &PaneRuntimeState) -> Vec<PaneOccupant> {
     occupants
 }
 
-/// One row per named conversation within a publisher. If it leaves an old row behind, prefer
-/// the first active row, or the first row when the conversation is in the background. Distinct
-/// publishers keep their own rows and activations.
-fn distinct_agent_rows(rows: &[PublishedRow]) -> Vec<&PublishedRow> {
-    let agents: Vec<_> = rows.iter().filter(|row| row.is_agent()).collect();
-    let mut conversations = std::collections::HashMap::new();
-    for &row in &agents {
+/// Alias slots to omit in discovery lists. Exact references still address every published row.
+pub(crate) fn hidden_agent_slots(rows: &[PublishedRow]) -> std::collections::HashSet<RowKey> {
+    use std::collections::{HashSet, hash_map::Entry};
+
+    let mut preferred = std::collections::HashMap::<_, &PublishedRow>::new();
+    let mut hidden = HashSet::new();
+    for row in rows.iter().filter(|row| row.is_agent()) {
         let Some(session) = row.native_session.as_deref() else {
             continue;
         };
-        let preferred = conversations
-            .entry((row.publisher.as_str(), session))
-            .or_insert(row);
-        if row.active && !preferred.active {
-            *preferred = row;
+        match preferred.entry((row.publisher.as_str(), session)) {
+            Entry::Vacant(slot) => {
+                slot.insert(row);
+            }
+            Entry::Occupied(mut slot) if row.active && !slot.get().active => {
+                hidden.insert(slot.insert(row).key());
+            }
+            Entry::Occupied(_) => {
+                hidden.insert(row.key());
+            }
         }
     }
-    agents
-        .into_iter()
-        .filter(|row| {
-            row.native_session.as_deref().is_none_or(|session| {
-                std::ptr::eq(*row, conversations[&(row.publisher.as_str(), session)])
-            })
-        })
-        .collect()
+    hidden
 }
 
 /// The pane's agents, before references are attached.
@@ -365,7 +363,7 @@ fn distinct_agent_rows(rows: &[PublishedRow]) -> Vec<&PublishedRow> {
 /// Activity rows never enter here, so a generic publisher can neither hide the pane's detected or
 /// reported agent nor borrow its identity.
 fn agent_occupants(runtime: &PaneRuntimeState) -> Vec<PaneOccupant> {
-    let agent_rows = distinct_agent_rows(&runtime.rows);
+    let agent_rows: Vec<_> = runtime.rows.iter().filter(|row| row.is_agent()).collect();
     if !agent_rows.is_empty() {
         return agent_rows
             .into_iter()

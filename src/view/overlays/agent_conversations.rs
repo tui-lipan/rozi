@@ -14,6 +14,8 @@ use crate::view::vocabulary::{ASKING, SEPARATOR, fields};
 use crate::view::widget_keys::{agent_conversations_key, agent_conversations_transcript_key};
 
 const WIDTH: u16 = 110;
+/// The most agents a transcript's title names; past it, the title counts them.
+const TITLE_NAMES: usize = 3;
 /// The widest a transcript grows on a wide screen; past it, prose lines get too long to follow.
 const TRANSCRIPT_MAX_WIDTH: u16 = 140;
 
@@ -527,7 +529,11 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
     ]);
     wrap_palette_spotlit(
         ctx,
-        std::borrow::Cow::Owned(names.join(" · ")),
+        std::borrow::Cow::Owned(if names.len() > TITLE_NAMES {
+            crate::view::vocabulary::count(names.len(), "agent")
+        } else {
+            names.join(SEPARATOR)
+        }),
         Some(std::borrow::Cow::Owned(count)),
         "rozi-agent-conversation-transcript",
         Msg::AgentConversationsBack,

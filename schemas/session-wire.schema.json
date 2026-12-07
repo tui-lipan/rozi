@@ -488,6 +488,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "handle": {
+          "description": "The agent's handle, such as `codex-2`. See [`super::AgentRuntime::handle`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "label": {
           "description": "The agent's display name (`Claude Code`). Several agents of one pane share it; [`Self::task`]\nis what tells them apart.",
           "type": "string"

@@ -52,6 +52,8 @@ pub(crate) struct AgentRow {
     /// What a pane's own agent shows as its terminal title, when that says more than its name or
     /// its directory. `None` for a published row, whose title is its task.
     pub screen_title: Option<String>,
+    /// The agent's handle, such as `codex-2`, for an agent the session has named.
+    pub handle: Option<String>,
 }
 
 /// A row's identity within a pane that publishes several agents or activities.
@@ -182,6 +184,8 @@ pub(crate) fn attachment_agent_rows(
     state: &State,
     attachment: &crate::state::Attachment,
 ) -> Vec<AgentRow> {
+    let names = crate::view::agent_names::SessionHandles::of(attachment);
+    let names = &names;
     let mut rows = attachment
         .workspaces
         .iter()
@@ -343,6 +347,23 @@ pub(crate) fn attachment_agent_rows(
                             let screen_title = (occupant.is_agent() && slot.is_none())
                                 .then(|| screen_title(&pane.terminal, kind_label))
                                 .flatten();
+                            let handle = occupant.agent.as_ref().and_then(|_| {
+                                pane.agents
+                                    .iter()
+                                    .find(|record| record.reference.slot == occupant.slot)
+                                    .and_then(|record| record.handle.clone())
+                            });
+                            // A row named for its agent reads the agent's name; a row titled by
+                            // its own work keeps that title.
+                            let title = match &occupant.agent {
+                                Some(identity)
+                                    if handle.is_some()
+                                        && (title == identity.label || title == occupant.label) =>
+                                {
+                                    names.name(&identity.label, handle.as_deref()).text()
+                                }
+                                _ => title,
+                            };
                             AgentRow {
                                 pane_id: pane.id,
                                 workspace_index,
@@ -383,6 +404,7 @@ pub(crate) fn attachment_agent_rows(
                                 identity: occupant.agent.clone(),
                                 order,
                                 screen_title,
+                                handle,
                             }
                         })
                 })
@@ -2895,6 +2917,7 @@ mod tests {
             blocker: None,
             order: 0,
             screen_title: None,
+            handle: None,
         };
         // A live state reports how long it has held, and keeps advancing.
         assert_eq!(
@@ -2966,6 +2989,7 @@ mod tests {
             blocker: None,
             order: 0,
             screen_title: None,
+            handle: None,
         };
         assert_eq!(row_duration(&row), None);
     }
@@ -3129,6 +3153,7 @@ mod tests {
             blocker: None,
             order: 0,
             screen_title: None,
+            handle: None,
         };
         let child = ClusterChild {
             label: "a task title long enough to fill the sidebar".into(),
@@ -3193,6 +3218,7 @@ mod tests {
             blocker: None,
             order: 0,
             screen_title: None,
+            handle: None,
         };
         let later = member(2, None);
         let titled = member(0, Some("✳ fix login"));

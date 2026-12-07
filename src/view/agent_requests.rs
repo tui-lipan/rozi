@@ -65,15 +65,19 @@ pub(crate) fn pane_links(state: &State, pane: &Pane) -> PaneLinks {
     links(requests(state), &server_panes(pane))
 }
 
-/// The handle `pane`'s title shows: its on-screen agent's, while the session runs more than one
-/// agent.
-pub(crate) fn title_handle(state: &State, pane: &Pane) -> Option<String> {
-    let handle = pane
+/// The name `pane`'s title shows for its on-screen agent, while the session runs more than one
+/// agent. See [`super::agent_names`].
+pub(crate) fn title_name(state: &State, pane: &Pane) -> Option<String> {
+    let agent = pane
         .agents_on_screen()
         .into_iter()
-        .find_map(|runtime| runtime.handle)?;
+        .find(|runtime| runtime.handle.is_some())?;
     let mut agents = panes(state).flat_map(|pane| pane.agent_runtimes());
-    (agents.next().is_some() && agents.next().is_some()).then_some(handle)
+    (agents.next().is_some() && agents.next().is_some()).then(|| {
+        super::agent_names::SessionHandles::of(state.current())
+            .name(&agent.identity.label, agent.handle.as_deref())
+            .text()
+    })
 }
 
 /// The unanswered requests among `requests` that the agents in `panes` asked or were asked.
@@ -157,9 +161,9 @@ pub(crate) fn pty_generation(state: &State, pane: PaneId) -> Option<u64> {
         .map(|pane| pane.pty_generation)
 }
 
-/// What a request calls one side of it: the agent's handle, such as `codex-2`, as the server
-/// recorded it when the request was asked; for a server without handles, the agent's name with its
-/// pane. [`OUTSIDE`] for a request asked from outside any agent. Never the name of whatever runs in
+/// What a request calls one side of it: the agent's name as the server recorded it when the
+/// request was asked, numbered by its handle as [`super::agent_names`] says (`Codex 2`); for a
+/// server without handles, the agent's name with its pane. [`OUTSIDE`] for a request asked from outside any agent. Never the name of whatever runs in
 /// that pane now: a request from a replaced agent must not read as one from its successor.
 pub(crate) fn agent_name(
     state: &State,
@@ -174,9 +178,6 @@ pub(crate) fn agent_name(
             |label| format!("{label}{OUTSIDE_MARK}"),
         );
     };
-    if let Some(handle) = handle {
-        return handle.to_string();
-    }
     let label = recorded.map(str::to_string).or_else(|| {
         panes(state).find_map(|pane| {
             pane.agent_runtimes()
@@ -185,9 +186,13 @@ pub(crate) fn agent_name(
                 .map(|runtime| runtime.label)
         })
     });
-    match label {
-        Some(label) => format!("{label} ({})", agent.pane.pane_id),
-        None => format!("Pane {}", agent.pane.pane_id),
+    match (label, handle) {
+        (Some(label), Some(handle)) => super::agent_names::SessionHandles::of(state.current())
+            .name(&label, Some(handle))
+            .text(),
+        (None, Some(handle)) => handle.to_string(),
+        (Some(label), None) => format!("{label} ({})", agent.pane.pane_id),
+        (None, None) => format!("Pane {}", agent.pane.pane_id),
     }
 }
 

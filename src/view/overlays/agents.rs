@@ -301,9 +301,13 @@ fn label_spans(row: &GlobalAgentRow, theme: &Theme) -> Vec<Span> {
     } else {
         name_style
     };
+    let muted = fg_only(&theme.muted);
+    if row.work().is_none() && row.ordinal.is_none() {
+        return row.name.spans(name_style, muted);
+    }
     let mut label = vec![Span::new(row.title()).style(name_style)];
     if row.work().is_some() {
-        label.push(Span::new(format!(" · {}", row.agent)).style(fg_only(&theme.muted)));
+        label.push(Span::new(format!(" · {}", row.name.text())).style(muted));
     }
     label
 }
@@ -426,6 +430,8 @@ mod tests {
             agent_id: "codex".into(),
             checkout: None,
             agent: "Codex".into(),
+            name: crate::view::agent_names::AgentName::plain("Codex"),
+            handle: None,
             task: Some(task.into()),
             screen_title: None,
             host: Some("workbox".into()),

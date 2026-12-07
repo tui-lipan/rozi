@@ -302,8 +302,10 @@ as a `rozi status` in a pane with no detected agent, appear only in the sidebar'
 
 Every agent has a handle, such as `codex-2`: its kind and a number the session never gives another
 agent of that kind, so a handle never names the agent that replaced it. Agents write it as
-`rozi:codex-2` when they mention each other, and pane titles show it once the session runs more
-than one agent. In a pane, `rozi:<handle>` mentions and request IDs (`rq_…`) are links: holding
+`rozi:codex-2` when they mention each other. On screen the agent is **Codex 2**: its name, with
+the handle's number only while the session has another agent of its kind. Pane titles show this
+name once the session runs more than one agent, and the agents picker finds an agent by its
+handle too. In a pane, `rozi:<handle>` mentions and request IDs (`rq_…`) are links: holding
 `Ctrl` over one highlights the agent's pane, `Ctrl+click` on a handle focuses that pane, and
 `Ctrl+click` on a request ID (or a click on a pane's title marks) opens that request's
 conversation in **Agent conversations**.
@@ -570,7 +572,7 @@ budget, including their prompts. A reply that exceeds the remaining budget is re
 
 ### Watch agents talk
 
-A pane's title shows its agent's open requests after its handle: `codex-2 →2` for two it asked and
+A pane's title shows its agent's open requests after its name: `Codex 2 →2` for two it asked and
 waits on, `←1` for one it was asked. When a request is delivered or answered, light runs along the borders of both panes at
 once: outward from the marks of the pane that sent it, and inward into the marks of the pane that
 received it. Turn this off with `animations.agent_handoff`. A run that answered a request leaves no

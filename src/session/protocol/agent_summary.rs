@@ -56,6 +56,9 @@ pub struct AgentSummary {
     pub answered: u64,
     /// Unix milliseconds when this pane's semantic agent state last changed.
     pub changed_at: u64,
+    /// The agent's handle, such as `codex-2`. See [`super::AgentRuntime::handle`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -116,6 +119,7 @@ mod tests {
             completions: 0,
             answered: 0,
             changed_at: 0,
+            handle: None,
         };
         use super::super::AgentState::{Idle, Working};
         assert!(summary(1, Working).same_agent(&summary(1, Idle)));

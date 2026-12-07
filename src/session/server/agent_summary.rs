@@ -59,6 +59,7 @@ impl SessionServer {
                     completions: runtime.completions,
                     answered: runtime.answered,
                     changed_at: pane.agent.summary_changed_at,
+                    handle: runtime.handle,
                 });
             }
         }

@@ -1502,7 +1502,7 @@ mod tests {
             state.current_mut().session_name = Some("dev".into());
             state.current_mut().session_client = Some(client);
             let source = state.focused_pane().expect("initial pane");
-            // Give the source pane an agent too so pane titles render handles (>1 agent).
+            // Give the source pane an agent too so pane titles name their agents (>1 agent).
             if let Some(source_pane) = crate::pane::lifecycle::find_pane_mut(state, source) {
                 source_pane.opening = false;
                 source_pane.terminal_active = true;
@@ -1525,7 +1525,7 @@ mod tests {
                 DetectedAgentState::Working,
             ));
             let mut record = AgentRecord::from(AgentRef::for_test(target, 1, None));
-            record.handle = Some("codex-1".into());
+            record.handle = Some("codex-2".into());
             pane.agents.push(record);
             state.current_mut().workspaces[0].panes.push(pane);
             crate::layout::tiling::append_tiled_window(
@@ -1543,7 +1543,7 @@ mod tests {
                 from_handle: Some("claude-1".into()),
                 to: AgentRef::for_test(target, 1, None),
                 to_label: Some("Codex".into()),
-                to_handle: Some("codex-1".into()),
+                to_handle: Some("codex-2".into()),
                 no_reply: false,
                 state: AgentRequestState::Active,
                 reason: None,
@@ -1566,10 +1566,31 @@ mod tests {
                 ..broadcast_req.clone()
             };
             state.attachment.agent_requests.push(broadcast_req.clone());
+            // An earlier Codex, gone now, that the session numbered first.
+            let mut earlier = broadcast_req.clone();
+            earlier.id = "rq_0000aa".into();
+            earlier.root = earlier.id.clone();
+            earlier.to = AgentRef::for_test(target + 1, 1, None);
+            earlier.to_handle = Some("codex-1".into());
+            earlier.state = AgentRequestState::Answered;
+            state.attachment.agent_requests.insert(0, earlier);
+            state.attachment.session_name = Some("work".into());
             (source, target, broadcast_req, retained_only_req)
         };
         let epoch = backend.state().runtime_epoch;
         let _ = take_commands(&outbound);
+
+        // The picker names the second Codex by its handle's number, and finds it by the handle.
+        let codex = crate::view::agents::global_agent_rows(backend.state())
+            .into_iter()
+            .find(|row| row.location.pane() == target_id)
+            .expect("the Codex row");
+        assert_eq!(codex.title(), "Codex 2");
+        assert!(
+            codex
+                .search_aliases(backend.state())
+                .contains(&"codex-2".to_string())
+        );
 
         // Hovering the request id breathes the recipient pane.
         backend
@@ -1702,7 +1723,7 @@ mod tests {
         assert_eq!(view.selected.as_deref(), Some("rq_fedcba"));
         assert_eq!(view.pending_request, None);
 
-        // Close the dialog, render, and click the actual `codex-1` handle/marks group in the
+        // Close the dialog, render, and click the actual `Codex 2` name/marks group in the
         // target pane's titlebar to verify the click target opens Agent conversations on that
         // request.
         backend.dispatch(Msg::CloseAgentConversations).unwrap();
@@ -1714,11 +1735,11 @@ mod tests {
             .lines()
             .enumerate()
             .find_map(|(row, line)| {
-                let byte = line.find("codex-1")?;
+                let byte = line.find("Codex 2")?;
                 let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
                 Some((col as u16 + 1, row as u16))
             })
-            .unwrap_or_else(|| panic!("expected `codex-1` title mark in frame:\n{text}"));
+            .unwrap_or_else(|| panic!("expected `Codex 2` title mark in frame:\n{text}"));
         for kind in [
             MouseKind::Down(MouseButton::Left),
             MouseKind::Up(MouseButton::Left),

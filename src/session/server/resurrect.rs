@@ -4214,9 +4214,11 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
+        // Builtins only: Bash 3.2 (macOS) gives an external command in the prompt the terminal, so
+        // a `sleep` here would read as a running command instead of the prompt being drawn.
         fs::write(
             root.path().join(".bashrc"),
-            "PS1='$(while [ ! -f \"$HOME/prompt-ready\" ]; do sleep 0.01; done)$ '\n",
+            "PS1='$(while [ ! -f \"$HOME/prompt-ready\" ]; do :; done)$ '\n",
         )
         .unwrap();
         // Keep the real Bash parser and PTY, but isolate its startup files in a minimal HOME.

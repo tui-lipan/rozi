@@ -1562,6 +1562,7 @@ impl SessionServer {
                     workspace: workspaces.get(&pane_id).copied().unwrap_or(0),
                     agent: runtime.identity.id,
                     label: runtime.label,
+                    handle: runtime.handle,
                     state: runtime.state,
                     reason: runtime.reason,
                     blocker: runtime.blocker,
@@ -4153,6 +4154,40 @@ mod tests {
             protocol::AgentState::Working
         );
         assert_ne!(incarnation(&server), before);
+    }
+
+    /// A handle names one agent for the life of the session: numbered per kind, and never given
+    /// again, so a mention written before an agent exited cannot name the one that replaced it.
+    #[test]
+    fn agents_get_handles_that_a_replacement_never_reuses() {
+        let mut server = SessionServer::new_named("dev");
+        pane_with_agent(&mut server, 7);
+        pane_with_agent(&mut server, 8);
+        server.sync_pane_runtime(None, 7, 1);
+        server.sync_pane_runtime(None, 8, 1);
+        let handles = |server: &SessionServer| {
+            server
+                .session_agent_report(AgentListing::Conversations)
+                .into_iter()
+                .map(|agent| (agent.pane, agent.handle))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            handles(&server),
+            [(7, Some("claude-1".into())), (8, Some("claude-2".into()))]
+        );
+
+        let pane = server.panes.get_mut(&7).unwrap();
+        pane.agent.launches += 1;
+        pane.screen_mut().set_program_status_enabled(true);
+        pane.screen_mut()
+            .process_bytes(b"\x1b]7501;state=working:app=claude-code\x07");
+        server.sync_pane_runtime(None, 7, 1);
+
+        assert_eq!(
+            handles(&server),
+            [(7, Some("claude-3".into())), (8, Some("claude-2".into()))]
+        );
     }
 
     /// A pane with no UI finds its server by instance, then asks by name. A request naming another

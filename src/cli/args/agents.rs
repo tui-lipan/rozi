@@ -914,11 +914,18 @@ fn set_target(
     }
     let value = super::require_value(iter, &format!("{flag} requires a value"))?;
     *target = Some(if flag == "--target" {
-        AgentTarget::Pane(
-            value
-                .parse()
-                .map_err(|_| "--target requires a numeric pane id".to_string())?,
-        )
+        match value.parse() {
+            Ok(pane) => AgentTarget::Pane(pane),
+            Err(_) => AgentTarget::Handle(
+                crate::session::protocol::parse_agent_handle(&value)
+                    .ok_or_else(|| {
+                        format!(
+                            "--target requires a pane id or an agent handle such as codex-2, not `{value}`"
+                        )
+                    })?
+                    .to_string(),
+            ),
+        }
     } else {
         AgentTarget::Ref(
             serde_json::from_str(&value)
@@ -947,7 +954,7 @@ fn require_target(
     target: Option<AgentTarget>,
     command: &str,
 ) -> std::result::Result<AgentTarget, String> {
-    target.ok_or_else(|| format!("{command} requires --target PANE or --ref JSON"))
+    target.ok_or_else(|| format!("{command} requires --target PANE|HANDLE or --ref JSON"))
 }
 
 fn parse_condition(value: &str) -> std::result::Result<AgentWaitCondition, String> {
@@ -1028,6 +1035,22 @@ mod tests {
                 target: AgentTarget::Pane(3)
             }
         ));
+        // A handle is looked up before sending, written bare or as agents write it in text.
+        for handle in ["codex-2", "rozi:codex-2"] {
+            let (command, _) = parse(&["get", "--target", handle]).unwrap();
+            assert!(matches!(
+                command,
+                ControlCommand::AgentGet {
+                    target: AgentTarget::Handle(handle)
+                } if handle == "codex-2"
+            ));
+        }
+        for not_a_handle in ["codex", "codex-02", "rozi:dev/codex-2", "Codex-2"] {
+            assert!(
+                parse(&["get", "--target", not_a_handle]).is_err(),
+                "{not_a_handle}"
+            );
+        }
         assert!(parse(&["prompt", "--target", "3", "review", "--result"]).is_err());
         let (command, _) = parse(&["prompt", "--target", "3", "--", "--help me"]).unwrap();
         assert!(matches!(

@@ -643,6 +643,19 @@ impl SessionServer {
             AgentTarget::Ref(reference) => self
                 .current_agent_runtime(&reference)
                 .map(|runtime| runtime.reference),
+            AgentTarget::Handle(handle) => self
+                .panes
+                .iter()
+                .filter(|(_, pane)| pane.exited.is_none())
+                .flat_map(|(&pane_id, pane)| self.agent_runtimes_for(pane_id, pane))
+                .find(|runtime| runtime.handle.as_deref() == Some(handle.as_str()))
+                .map(|runtime| runtime.reference)
+                .ok_or_else(|| {
+                    ControlResponse::error_with(
+                        ControlErrorCode::AgentGone,
+                        format!("no agent called {handle} in this session"),
+                    )
+                }),
         }
     }
 

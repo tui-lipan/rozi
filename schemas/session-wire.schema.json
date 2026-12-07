@@ -146,6 +146,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "handle": {
+          "description": "What agents, people and the CLI call this agent, such as `codex-2`: its kind and a number\nthe session never gives another agent of that kind. See [`AgentRuntime::handle`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reference": {
           "$ref": "#/$defs/AgentRef"
         },
@@ -280,6 +287,12 @@
             }
           ]
         },
+        "from_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "from_label": {
           "type": [
             "string",
@@ -335,6 +348,12 @@
         },
         "to": {
           "$ref": "#/$defs/AgentRef"
+        },
+        "to_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "to_label": {
           "type": [

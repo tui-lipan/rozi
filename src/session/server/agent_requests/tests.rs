@@ -38,6 +38,8 @@ impl Rig {
                 state: DetectedAgentState::Idle,
             });
             pane.agent.sync_references(&pane.runtime);
+            // As the server names an agent the first time its pane's runtime is published.
+            pane.agent.assign_handles(&mut server.agent_handles);
             server.panes.insert(id, pane);
             assert!(read_until(&received, "ready"));
             typed.insert(id, received);
@@ -746,7 +748,10 @@ fn a_queued_message_names_its_sender_after_that_agent_leaves() {
     rig.set_state(3, DetectedAgentState::Idle);
     assert_eq!(rig.request(&queued.id).state, AgentRequestState::Delivered);
     assert!(
-        rig.typed_into(3, "Message from Claude Code in pane 2 (no reply needed)"),
+        rig.typed_into(
+            3,
+            "Message for rozi:claude-2 from rozi:claude-1 (Claude Code in pane 2) (no reply needed)"
+        ),
         "a departed sender is still named from the request"
     );
 }
@@ -783,13 +788,13 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
     let typed = typed_until(&rig.typed[&3], "Tests pass.");
     let digest = typed.replace('\r', "\n");
     assert!(
-        digest.contains("3 messages (no reply needed)\n\nFrom Claude Code in pane 2:\nThe base branch moved.\n\n"),
+        digest.contains("3 messages (no reply needed)\n\nFrom rozi:claude-1 (Claude Code in pane 2):\nThe base branch moved.\n\n"),
         "{digest}"
     );
     // Too long to type, so the agent is told how to read it; what follows still fits.
     assert!(
         digest.contains(&format!(
-            "From Claude Code in pane 2:\nContract notes …\n(5 KiB in all: run `rozi agents request {}` to read it)\n\nFrom Claude Code in pane 2:\nTests pass.",
+            "From rozi:claude-1 (Claude Code in pane 2):\nContract notes …\n(5 KiB in all: run `rozi agents request {}` to read it)\n\nFrom rozi:claude-1 (Claude Code in pane 2):\nTests pass.",
             notes.id
         )),
         "{digest}"
@@ -1148,6 +1153,8 @@ fn reply_later_keeps_pointer_digests_protected_from_pruning_until_the_agent_stop
                 to_native_session: None,
                 from_label: None,
                 to_label: None,
+                from_handle: None,
+                to_handle: None,
                 prompt: String::new(),
                 state: AgentRequestState::Delivered,
                 reason: None,
@@ -2257,10 +2264,13 @@ fn exchanges_between_the_same_two_agents_make_one_conversation() {
         "{}",
         header(&again)
     );
-    assert!(
-        header(&first).ends_with(" in pane 2:"),
-        "{}",
-        header(&first)
+    // Both agents by handle, so the one answering can name itself and its asker to others.
+    assert_eq!(
+        header(&first),
+        format!(
+            "Request {} for rozi:claude-2 from rozi:claude-1 (Claude Code in pane 2):",
+            first.id
+        )
     );
     // What 3 asks while answering belongs to the request it answers, and cannot follow another.
     rig.set_state(4, DetectedAgentState::Working);
@@ -2869,6 +2879,8 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
                 to_native_session: None,
                 from_label: None,
                 to_label: None,
+                from_handle: None,
+                to_handle: None,
                 prompt: String::new(),
                 state: AgentRequestState::Answered,
                 reason: None,

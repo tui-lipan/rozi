@@ -18,12 +18,6 @@ pub(crate) struct PaneLinks {
     pub(crate) answering: usize,
 }
 
-impl PaneLinks {
-    pub(crate) fn is_empty(self) -> bool {
-        self.asking == 0 && self.answering == 0
-    }
-}
-
 /// Now on the session server's clock, the clock the requests' timestamps are on: its time when it
 /// last sent them, advanced by how long ago that was here. `None` before the first list arrives.
 pub(crate) fn server_now_ms(state: &State) -> Option<u64> {
@@ -60,6 +54,17 @@ pub(crate) fn pane_links(state: &State, pane: &Pane) -> PaneLinks {
         return PaneLinks::default();
     }
     links(requests(state), &server_panes(pane))
+}
+
+/// The handle `pane`'s title shows: its on-screen agent's, while the session runs more than one
+/// agent.
+pub(crate) fn title_handle(state: &State, pane: &Pane) -> Option<String> {
+    let handle = pane
+        .agents_on_screen()
+        .into_iter()
+        .find_map(|runtime| runtime.handle)?;
+    let mut agents = panes(state).flat_map(|pane| pane.agent_runtimes());
+    (agents.next().is_some() && agents.next().is_some()).then_some(handle)
 }
 
 /// The unanswered requests among `requests` that the agents in `panes` asked or were asked.
@@ -143,14 +148,15 @@ pub(crate) fn pty_generation(state: &State, pane: PaneId) -> Option<u64> {
         .map(|pane| pane.pty_generation)
 }
 
-/// What a request calls one side of it: the name the server recorded when it was asked, else the
-/// agent's name while that exact agent still runs, with its pane either way; [`OUTSIDE`] for a
-/// request asked from outside any agent. Never the name of whatever runs in that pane now: a
-/// request from a replaced agent must not read as one from its successor.
+/// What a request calls one side of it: the agent's handle, such as `codex-2`, as the server
+/// recorded it when the request was asked; for a server without handles, the agent's name with its
+/// pane. [`OUTSIDE`] for a request asked from outside any agent. Never the name of whatever runs in
+/// that pane now: a request from a replaced agent must not read as one from its successor.
 pub(crate) fn agent_name(
     state: &State,
     agent: Option<&AgentRef>,
     recorded: Option<&str>,
+    handle: Option<&str>,
 ) -> String {
     let Some(agent) = agent else {
         // An outside asker's own description, marked so it never passes for an agent here.
@@ -159,6 +165,9 @@ pub(crate) fn agent_name(
             |label| format!("{label}{OUTSIDE_MARK}"),
         );
     };
+    if let Some(handle) = handle {
+        return handle.to_string();
+    }
     let label = recorded.map(str::to_string).or_else(|| {
         panes(state).find_map(|pane| {
             pane.agent_runtimes()
@@ -359,6 +368,8 @@ mod tests {
             to: AgentRef::for_test(to, 1, None),
             from_label: None,
             to_label: None,
+            from_handle: None,
+            to_handle: None,
             state,
             reason: None,
             created_at_unix_ms: 0,

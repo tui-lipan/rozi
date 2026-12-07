@@ -274,6 +274,10 @@ struct SnapshotMeta {
     /// Read older snapshots written before origins were structured. New writes omit this field.
     #[serde(default, skip_serializing)]
     created_from_profile: Option<String>,
+    /// The last number given to an agent of each kind, so a restored session never hands out a
+    /// handle an agent had before the restart.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    agent_handles: std::collections::BTreeMap<String, u64>,
     panes: Vec<SnapshotPane>,
 }
 
@@ -725,6 +729,7 @@ impl SessionServer {
                 layout_rev: self.layout_rev,
                 origin: self.origin.clone(),
                 created_from_profile: None,
+                agent_handles: self.agent_handles.numbers().clone(),
                 panes,
             },
             layout,
@@ -832,6 +837,7 @@ impl SessionServer {
         let path = self.snapshot_path()?;
         let meta = read_restorable_meta(&path, &self.session_name)?;
         self.origin = meta.effective_origin();
+        self.agent_handles.restore(meta.agent_handles);
         let (mut layout, mut damaged) = self.restore_layout(&path, meta.layout_rev);
         let mut restored = 0;
         let mut resumed = std::collections::HashSet::new();
@@ -1733,6 +1739,7 @@ pub(crate) fn write_empty_snapshot_for_test(name: &str) {
         layout_rev: 0,
         origin: Default::default(),
         created_from_profile: None,
+        agent_handles: Default::default(),
         panes: Vec::new(),
     };
     fs::write(
@@ -1782,6 +1789,43 @@ mod tests {
         let mut job = server.capture_snapshot(Instant::now()).unwrap();
         job.meta.saved_at = 1_700_000_000;
         write_snapshot_job(job).unwrap();
+    }
+
+    /// A restarted session goes on numbering agents where it left off, so a handle a script or an
+    /// agent kept from before the restart never reaches an unrelated agent afterwards.
+    #[test]
+    fn a_restored_session_never_gives_out_a_handle_from_before_the_restart() {
+        let settings = || ServerSettings {
+            resurrect: true,
+            ..ServerSettings::default()
+        };
+        let claude = |server: &mut SessionServer, id: PaneId| {
+            let mut pane = test_pane();
+            pane.runtime.detected_agent = Some(protocol::DetectedAgent {
+                blocker: None,
+                agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),
+                state: protocol::DetectedAgentState::Idle,
+            });
+            pane.agent.sync_references(&pane.runtime);
+            server.panes.insert(id, pane);
+            server.sync_pane_runtime(None, id, 1);
+            server.agent_records(None, id)[0].handle.clone()
+        };
+        let mut before = SessionServer::new_named_with_settings("handles-restart", settings());
+        assert_eq!(claude(&mut before, 1).as_deref(), Some("claude-1"));
+        before.snapshot_generation = before.dirty_generation;
+        assert_eq!(claude(&mut before, 2).as_deref(), Some("claude-2"));
+        assert!(
+            before.snapshot_dirty(),
+            "a new handle must reach the next snapshot"
+        );
+        let mut job = before.capture_snapshot(Instant::now()).unwrap();
+        job.meta.panes.clear();
+        write_snapshot_job(job).unwrap();
+
+        let mut after = SessionServer::new_named_with_settings("handles-restart", settings());
+        assert_eq!(after.restore().unwrap(), 0);
+        assert_eq!(claude(&mut after, 1).as_deref(), Some("claude-3"));
     }
 
     /// Run explicitly to refresh the scrubbed corpus through the production capture and writer.
@@ -1962,6 +2006,7 @@ mod tests {
                         ..Default::default()
                     },
                     created_from_profile: None,
+                    agent_handles: Default::default(),
                     panes: Vec::new(),
                 })
                 .unwrap(),
@@ -2005,6 +2050,7 @@ mod tests {
                 layout_rev: 0,
                 origin: Default::default(),
                 created_from_profile: None,
+                agent_handles: Default::default(),
                 panes: Vec::new(),
             })
             .unwrap(),

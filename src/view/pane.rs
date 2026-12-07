@@ -137,8 +137,10 @@ fn push_title_status(
     }
 }
 
-/// The requests between this pane's agents and others: `→2` asked and waiting, `←1` asked of it.
-/// They wear the title's own colour, as everything else in it does.
+/// The agent's handle and the requests between this pane's agents and others: `codex-2 →2 ←1`,
+/// `→2` asked and waiting, `←1` asked of it. The handle shows once the session runs more than one
+/// agent, the only time a name has to tell them apart. They wear the title's own colour, as
+/// everything else in it does.
 fn push_agent_links(
     ctx: &Context<AppRoot>,
     pane: &Pane,
@@ -146,21 +148,25 @@ fn push_agent_links(
     lead: &'static str,
 ) {
     use super::vocabulary::{ANSWERING, ASKING};
+    let handle = super::agent_requests::title_handle(&ctx.state, pane);
     let links = super::agent_requests::pane_links(&ctx.state, pane);
-    if links.is_empty() {
+    let marks = handle
+        .into_iter()
+        .chain(
+            [(ASKING, links.asking), (ANSWERING, links.answering)]
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(mark, count)| format!("{mark}{count}")),
+        )
+        .collect::<Vec<_>>();
+    if marks.is_empty() {
         return;
     }
-    let marks = [(ASKING, links.asking), (ANSWERING, links.answering)]
-        .into_iter()
-        .filter(|(_, count)| *count > 0)
-        .map(|(mark, count)| format!("{mark}{count}"))
-        .collect::<Vec<_>>()
-        .join(" ");
     let gap = if spans.is_empty() { lead } else { " " };
     if !gap.is_empty() {
         spans.push(Span::new(gap));
     }
-    spans.push(Span::new(marks));
+    spans.push(Span::new(marks.join(" ")));
 }
 
 /// What ends a title row: the pane's badge, preformatted by the layout, then the recording marker.

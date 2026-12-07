@@ -1383,6 +1383,7 @@ fn a_closed_vocabulary_on_the_wire_reads_a_newer_value_neutrally() {
         completions: 0,
         answered: 0,
         source: AgentAuthority::Reported,
+        handle: None,
     };
     let newer = decode_with(&runtime, "state", serde_json::json!("compacting"));
     // A state Rozi has no word for is a run still going, as a custom status is.

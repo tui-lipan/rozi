@@ -169,6 +169,50 @@ pub struct AgentRecord {
     /// When a published row last reported a new task title, when no delivered request is newer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_updated_at_unix_ms: Option<u64>,
+    /// What agents, people and the CLI call this agent, such as `codex-2`: its kind and a number
+    /// the session never gives another agent of that kind. See [`AgentRuntime::handle`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+}
+
+/// How an agent handle is written in free text: `rozi:codex-2`. The prefix keeps a handle apart
+/// from ordinary words and version strings, and from `@` mentions that notify people on forges.
+pub const AGENT_HANDLE_PREFIX: &str = "rozi:";
+
+/// The kind part of a handle for an agent definition id: lowercase ASCII letters and digits, any
+/// other run of characters folded into one `-`.
+pub fn agent_handle_kind(identity: &str) -> String {
+    let mut kind = String::with_capacity(identity.len());
+    for ch in identity.chars() {
+        if ch.is_ascii_alphanumeric() {
+            kind.push(ch.to_ascii_lowercase());
+        } else if !kind.is_empty() && !kind.ends_with('-') {
+            kind.push('-');
+        }
+    }
+    while kind.ends_with('-') {
+        kind.pop();
+    }
+    if kind.is_empty() {
+        kind.push_str("agent");
+    }
+    kind
+}
+
+/// The bare handle `text` names, such as `codex-2` for `rozi:codex-2` or `codex-2`: a kind, `-`,
+/// and a number. `None` for anything else, including a handle qualified with a session.
+pub fn parse_agent_handle(text: &str) -> Option<&str> {
+    let handle = text.strip_prefix(AGENT_HANDLE_PREFIX).unwrap_or(text);
+    let (kind, number) = handle.rsplit_once('-')?;
+    let kind_ok = !kind.is_empty()
+        && !kind.starts_with('-')
+        && kind
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-');
+    let number_ok = !number.is_empty()
+        && !number.starts_with('0')
+        && number.chars().all(|ch| ch.is_ascii_digit());
+    (kind_ok && number_ok).then_some(handle)
 }
 
 /// A task label and the time rozi delivered the request it came from.
@@ -195,6 +239,7 @@ impl From<AgentRef> for AgentRecord {
             answered: 0,
             request_task: None,
             task_updated_at_unix_ms: None,
+            handle: None,
         }
     }
 }
@@ -234,6 +279,10 @@ pub struct AgentRuntime {
     #[serde(deserialize_with = "super::tolerant::deserialize")]
     #[cfg_attr(feature = "schema-gen", schemars(with = "AgentAuthority"))]
     pub source: AgentAuthority,
+    /// The agent's handle, such as `codex-2`, written `rozi:codex-2` in free text. Absent from
+    /// servers that predate handles, and for a moment after an agent is first seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
 }
 
 impl AgentRuntime {
@@ -536,6 +585,7 @@ pub fn effective_agent_runtimes(
                 completions,
                 answered,
                 source: occupant.source,
+                handle: record.and_then(|record| record.handle.clone()),
             })
         })
         .collect()
@@ -876,6 +926,7 @@ mod tests {
             completions: 0,
             answered: 0,
             source: AgentAuthority::Published,
+            handle: None,
         }
     }
 

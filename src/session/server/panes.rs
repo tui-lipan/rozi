@@ -301,16 +301,20 @@ impl SessionServer {
                 .or(request.launch.as_ref()),
         ));
         if let (Err(error), Some(program)) = (&spawned, program.as_ref()) {
-            // The command is gone or moved since it was reported. The pane still comes back, with
-            // the failure above it and whatever it was created to run, and the record is not tried
-            // again.
+            // The command is gone or moved since it was reported. The pane comes back as a shell
+            // with the failure above it, as a failed agent resume does, and for the same reason:
+            // starting what the pane was created to run could open a fresh conversation in place of
+            // the one the command would have resumed. The record is not tried again.
             let banner = format!(
                 "\r\n\x1b[2m[rozi] {} resume failed · {error}\x1b[0m\r\n",
                 program.label
             );
             screen.process_bytes(banner.as_bytes());
             resumed_program = None;
-            spawned = start(build_config(request.launch.as_ref()));
+            spawned = start(build_config(None));
+            if spawned.is_ok() {
+                request.launch = None;
+            }
         }
         if let (Err(error), Some(resume)) = (&spawned, resume.as_ref()) {
             // A resume command that cannot start at all is the ordinary shape of an outdated
@@ -933,6 +937,10 @@ impl SessionServer {
         let resume = self
             .pane_mut(owner, id)
             .and_then(|pane| pane.agent_resume.take());
+        // The same for a command a program reported, which a restore ran in place of the launch.
+        let resumed_program = self
+            .pane_mut(owner, id)
+            .and_then(|pane| pane.resumed_program.take());
         // A resume the agent refused within moments is the ordinary shape of a conversation that
         // is still running elsewhere, and the agent names the command that reaches it.
         let attach = resume
@@ -952,6 +960,10 @@ impl SessionServer {
                 "\r\n\x1b[2m[rozi] {} resume failed · exited {code}\x1b[0m\r\n",
                 resume.label
             ),
+            None if code != 0 && resumed_program.is_some() => format!(
+                "\r\n\x1b[2m[rozi] {} resume failed · exited {code}\x1b[0m\r\n",
+                resumed_program.as_deref().unwrap_or_default()
+            ),
             _ => format!("\r\n\x1b[2m[rozi] command exited with status {code}\x1b[0m\r\n"),
         };
         let pane = self.pane_mut(owner, id)?;
@@ -969,8 +981,6 @@ impl SessionServer {
         let (cols, rows) = (pane.cols, pane.rows);
         let cwd = cwd.filter(|cwd| Path::new(cwd).is_dir());
         let (shell, env, cell) = (pane.shell.clone(), pane.env.clone(), pane.cell);
-        // The command that exited took its resume with it: this is a shell.
-        pane.resumed_program = None;
         let login_shell = self.settings.login_shell;
         let events = Arc::clone(&self.events);
         let runtime_marker = crate::platform::process::new_pane_marker();
@@ -1079,6 +1089,7 @@ impl SessionServer {
                 if resume
                     .as_ref()
                     .is_some_and(|resume| resume.attached || code != 0)
+                    || (resumed_program.is_some() && code != 0)
                 {
                     pane.launch = None;
                 }

@@ -242,11 +242,12 @@ fn shell_neutral(word: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_./:+-".contains(&b))
 }
 
-/// Whether a shell given `program` as a line's first word runs that program: an executable, not a
-/// builtin or keyword such as `.`, `exec` or `eval` that happens to share the spelling.
+/// Whether a shell given `program` as a line's first word runs that file: an absolute path to an
+/// executable. A bare name is the shell's to resolve, through builtins, keywords, aliases and
+/// functions (`vim` may be `nvim`, `claude` a wrapper), so it never stands for itself.
 fn runs_as_program(program: &str) -> bool {
     shell_neutral(program)
-        && program.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '/')
+        && program.starts_with('/')
         && crate::platform::command::program_exists(program)
 }
 
@@ -254,8 +255,8 @@ fn runs_as_program(program: &str) -> bool {
 pub const RESUME_PROGRAM_FLAG: &str = "--resume-program";
 
 /// The line a restored pane types, unsubmitted, for a reported command it holds: the command
-/// itself when its program is an executable and every word reads the same in every shell, and
-/// otherwise `rozi` running it from an encoded copy.
+/// itself when its program is an absolute path to an executable and every word reads the same in
+/// every shell, and otherwise `rozi` running it from an encoded copy.
 ///
 /// The command came from a program, not from the user, so it is never turned into quoted shell
 /// source: a quoting rule a shell disagrees with would run something other than what was reported.
@@ -366,7 +367,7 @@ mod tests {
             vec!["vim".to_string(), "a b".to_string()],
             vec!["vim".to_string(), "%PATH%".to_string()],
             vec!["/bin/sh".to_string(), "=sh".to_string()],
-            // An assignment, a builtin, and a name nothing on `PATH` answers to.
+            // An assignment, a builtin, and a bare name.
             vec!["FOO=bar".to_string(), "x".to_string()],
             vec![".".to_string(), "script".to_string()],
             vec!["exec".to_string(), "sh".to_string()],
@@ -385,6 +386,9 @@ mod tests {
             Some(std::path::Path::new("/home/me/my tools/rozi")),
         );
         assert!(line.starts_with("rozi "));
+        // A bare name is the shell's to resolve: an alias or function may stand in for it.
+        #[cfg(unix)]
+        assert!(held_program_line(&["sh".to_string()], None).starts_with("rozi "));
     }
 
     use super::*;

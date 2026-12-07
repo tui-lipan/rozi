@@ -469,6 +469,12 @@ enum RestoreAction {
     /// Type a line at the restored shell's prompt and leave it there: a foreground command or a
     /// resume command that `hold` declined to run unasked.
     Type(String),
+    /// Type a held reported command at the prompt, with a notice above it naming the command when
+    /// the line itself does not show it.
+    HoldProgram {
+        line: String,
+        notice: Option<String>,
+    },
     /// Type a foreground command the pane was observed running at the restored shell's prompt,
     /// and submit it.
     Run(String),
@@ -920,11 +926,19 @@ impl SessionServer {
             let program_cwd = self
                 .resolve_program_resume(saved.program_resume.as_ref())
                 .and_then(|(_, cwd)| cwd);
+            let mut notice = None;
             let (agent_resume, program_resume, typed) =
                 match self.restore_action(&saved, &mut resumed) {
                     RestoreAction::ResumeProgram(program) => (None, Some(program), None),
                     RestoreAction::ResumeAgent(resume) => (Some(resume), None, None),
                     RestoreAction::Type(line) => (None, None, Some((line, false))),
+                    RestoreAction::HoldProgram {
+                        line,
+                        notice: shown,
+                    } => {
+                        notice = shown;
+                        (None, None, Some((line, false)))
+                    }
                     RestoreAction::Run(line) => (None, None, Some((line, true))),
                     RestoreAction::Nothing => (None, None, None),
                 };
@@ -965,6 +979,11 @@ impl SessionServer {
             );
             if matches!(result, ServerMessage::SpawnResult { ok: true, .. }) {
                 restored += 1;
+                if let Some(notice) = notice
+                    && let Some(pane) = self.pane_mut(None, saved.pane_id)
+                {
+                    pane.screen_mut().process_bytes(notice.as_bytes());
+                }
                 if let Some((line, submit)) = typed {
                     self.replay_foreground_command(saved.pane_id, generation, line, submit);
                 }
@@ -1001,10 +1020,15 @@ impl SessionServer {
             let program = saved.program_resume.as_ref().expect("resolved from it");
             if mode == crate::config::RestoreMode::Hold {
                 let binary = crate::platform::paths::current_binary();
-                return RestoreAction::Type(crate::pane::launch::held_program_line(
+                let line = crate::pane::launch::held_program_line(&program.argv, binary.as_deref());
+                // For reading only: Enter runs the encoded argv, never this text.
+                let shown = crate::pane::launch::prompt_line(
                     &program.argv,
-                    binary.as_deref(),
-                ));
+                    crate::pane::launch::PromptQuoting::Posix,
+                );
+                let notice = (line != shown)
+                    .then(|| format!("\r\n\x1b[2m[rozi] Enter resumes: {shown}\x1b[0m\r\n"));
+                return RestoreAction::HoldProgram { line, notice };
             }
             if let Ok(launch) = crate::pane::launch::PaneLaunch::direct(program.argv.clone()) {
                 let label = Path::new(&program.argv[0]).file_name().map_or_else(
@@ -4080,12 +4104,16 @@ mod tests {
         // Held: typed, never run, and never as shell source built from the arguments.
         server.settings.resurrect_programs = crate::config::RestoreMode::Hold;
         match action(&server, &editor, &mut Default::default()) {
-            RestoreAction::Type(line) => {
+            RestoreAction::HoldProgram { line, notice } => {
                 assert!(!line.contains("rm -rf"), "{line}");
                 let payload = line.rsplit(' ').next().unwrap();
                 assert_eq!(
                     crate::pane::launch::decode_held_program(payload).unwrap(),
                     ["/usr/bin/vim", "notes; rm -rf ~"]
+                );
+                assert!(
+                    notice.is_some_and(|notice| notice.contains("/usr/bin/vim 'notes; rm -rf ~'")),
+                    "the encoded line is named for the person about to press Enter"
                 );
             }
             _ => panic!("expected a held line"),

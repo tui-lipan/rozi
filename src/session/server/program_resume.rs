@@ -64,8 +64,6 @@ pub(super) struct ResumeRecord {
     pub reported_at: u64,
     order: u64,
     exited_at: Option<Instant>,
-    /// Set on a record a restore handed to the process it started, until that has run for a while.
-    probation_until: Option<Instant>,
 }
 
 impl ResumeRecord {
@@ -87,7 +85,6 @@ impl ResumeRecord {
             reported_at,
             order: 0,
             exited_at: None,
-            probation_until: None,
         }
     }
 
@@ -95,7 +92,6 @@ impl ResumeRecord {
     fn persistable(&self, now: Instant) -> bool {
         self.exited_at
             .is_none_or(|exited| now.duration_since(exited) <= EXIT_GRACE)
-            && self.probation_until.is_none_or(|until| now >= until)
     }
 }
 
@@ -107,12 +103,19 @@ pub struct PaneProgramResume {
     accepted: Vec<(u32, Option<u64>, u64)>,
     order: u64,
     last_reaped: Option<Instant>,
+    /// Set when a restore started a reported command, until it has run for [`RESUME_PROBATION`].
+    /// It holds for the whole process tree, not for one record: a resumed program reports again as
+    /// it starts, and a program that crashes right after must not be saved to be retried.
+    probation_until: Option<Instant>,
 }
 
 impl PaneProgramResume {
     /// The record that speaks for the pane: an ancestor's over its descendants', since a wrapper
     /// that reports for its child knows how to start both, then the newest.
     pub(super) fn candidate(&self, now: Instant) -> Option<&ResumeRecord> {
+        if self.probation_until.is_some_and(|until| now < until) {
+            return None;
+        }
         let live: Vec<_> = self
             .records
             .iter()
@@ -137,7 +140,7 @@ impl PaneProgramResume {
         record.lineage = member.lineage;
         record.order = self.order;
         record.exited_at = None;
-        record.probation_until = Some(Instant::now() + RESUME_PROBATION);
+        self.probation_until = Some(Instant::now() + RESUME_PROBATION);
         self.records = vec![record];
     }
 
@@ -188,15 +191,15 @@ impl PaneProgramResume {
         }
         self.last_reaped = Some(now);
         let mut changed = false;
+        if self.probation_until.is_some_and(|until| now >= until) {
+            self.probation_until = None;
+            changed = true;
+        }
         for record in &mut self.records {
             if record.exited_at.is_none()
                 && crate::platform::process::process_gone(record.pid, record.started)
             {
                 record.exited_at = Some(now);
-            }
-            if record.probation_until.is_some_and(|until| now >= until) {
-                record.probation_until = None;
-                changed = true;
             }
         }
         let before = self.records.len();
@@ -257,7 +260,6 @@ impl PaneProgramResume {
                     reported_at: time,
                     order: self.order,
                     exited_at: None,
-                    probation_until: None,
                 });
                 true
             }
@@ -269,13 +271,15 @@ impl SessionServer {
     /// Whether a pane spawned now gets a program resume token.
     ///
     /// Only panes a snapshot can restore: the server's own, in a named session, while resurrection
-    /// is on and programs may be resumed. A server running with administrative rights never offers it, since a
+    /// is on and a reported command may come back under either setting. Which one applies depends
+    /// on the program, so it is decided per report when the snapshot is taken. A server running with administrative rights never offers it, since a
     /// command it resumes would run with them.
     pub(super) fn offers_program_resume(&self, owner: Option<ClientId>) -> bool {
         owner.is_none()
             && self.settings.resurrect
             && !crate::session::naming::is_ephemeral_session_name(&self.session_name)
-            && self.settings.resurrect_programs != crate::config::RestoreMode::Never
+            && (self.settings.resurrect_programs != crate::config::RestoreMode::Never
+                || self.settings.resurrect_agents != crate::config::RestoreMode::Never)
             && !crate::platform::process::running_elevated()
     }
 
@@ -462,18 +466,48 @@ mod tests {
         assert!(state.is_empty());
     }
 
+    /// Which setting applies to a report depends on what it runs, so a pane gets a token while
+    /// either lets a reported command come back.
+    #[test]
+    fn a_pane_gets_a_token_while_either_setting_resumes_reported_commands() {
+        use crate::config::RestoreMode::{Hold, Never};
+        let offers = |programs, agents| {
+            SessionServer::new_named_with_settings(
+                "dev",
+                super::super::ServerSettings {
+                    resurrect: true,
+                    resurrect_programs: programs,
+                    resurrect_agents: agents,
+                    ..Default::default()
+                },
+            )
+            .offers_program_resume(None)
+        };
+        assert!(
+            offers(Never, Hold),
+            "an agent may still report how to resume"
+        );
+        assert!(offers(Hold, Never));
+        assert!(!offers(Never, Never));
+    }
+
     #[test]
     fn a_resumed_command_is_kept_only_once_it_has_run_for_a_while() {
         let mut state = PaneProgramResume::default();
         apply(&mut state, set(300, 10, &["lazygit"]));
         let record = state.candidate(Instant::now()).unwrap().clone();
         state.adopt(record, member(100, ROOT).unwrap());
+        // A resumed program reports again as it starts; that does not end the probation.
+        apply(&mut state, set(100, 20, &["lazygit", "--resumed"]));
         let now = Instant::now();
         assert!(state.candidate(now).is_none());
         let kept = state.candidate(now + RESUME_PROBATION).unwrap();
         assert_eq!(
             (kept.pid, kept.argv.as_slice()),
-            (100, ["lazygit".to_string()].as_slice())
+            (
+                100,
+                ["lazygit".to_string(), "--resumed".to_string()].as_slice()
+            )
         );
     }
 }

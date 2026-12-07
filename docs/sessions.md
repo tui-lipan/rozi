@@ -402,11 +402,12 @@ program in that pane reported. That command outranks everything else a pane coul
 | Value | Restoring a pane with a reported command |
 | --- | --- |
 | `auto` | Runs the command as the pane's first process, in the directory the program named. No shell reads it. When it exits, the pane keeps a shell. |
-| `hold` (default) | Types the command at the shell's prompt and leaves it there. When an argument would need quoting, the line is `rozi --resume-program` with the command encoded, which runs it exactly as reported. |
+| `hold` (default) | Leaves the command at the shell's prompt. Unless the program is an absolute path and no argument needs quoting, the line is `rozi --resume-program` with the command encoded, which runs it exactly as reported, and a note above it names the command. |
 | `never` | Writes no reported command to the snapshot. |
 
 A command is not restored when the directory the program named is gone, or when the program
-crashed within seconds of being resumed. Sessions running as root offer no token.
+crashed within seconds of being resumed. If a resumed command fails, the pane names the failure,
+leaves a shell, and is saved as a shell from then on. Sessions running as root offer no token.
 
 ## Scratch panes
 

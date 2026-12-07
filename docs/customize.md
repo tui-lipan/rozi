@@ -44,17 +44,19 @@ To change a setting:
 1. Type to search every category, or switch categories with `Tab`, `Shift+Tab`, `Left`, and
    `Right`; each category remembers its last row. Search lists the best match first, with its
    group, and highlights it. Select a setting with `Up` and `Down`.
-2. Press `Enter`. A setting with two values toggles. A setting with more values shows `…` after its
-   label and opens a list of them.
+2. Press `Enter`. Toggles change immediately. Rows marked `…` open a choice list.
 3. Move through the list. Static appearance choices, such as borders and tab shapes, preview live
    behind the picker. Animation, alert, clipboard, input, and session behavior choices apply only
    when confirmed.
 4. Press `Enter` to apply and save the highlighted value, or `Esc` to cancel and undo any preview.
 
 `Shift+Enter` cycles through values without opening the list. `Esc` clears the search, and `Esc`
-with an empty search closes Settings. **Theme** opens its own picker. **Terminal padding**,
-**Unfocused dim**, and **Scroll multiplier** open a small number editor: type a value, press `Enter` to move to the next
-field or apply the last one, and `Esc` to cancel. A setting that depends on a feature you turned off stays visible but dimmed,
+with an empty search closes Settings. **Theme** opens its own picker. In numeric editors,
+`Left` and `Right` (or `h` and `l`) adjust the value. `Up` and `Down` (or `k` and `j`) switch
+padding axes. Drag a percentage slider to adjust in five-point increments, or type an exact
+value. `Tab`, `Left`, or `Right` returns focus to the slider. **Unfocused dim** previews on the
+other panes as you adjust it.
+A setting that depends on a feature you turned off stays visible but dimmed,
 and becomes editable when you turn that feature back on.
 
 <CaptureGallery mode="steps" title="Settings">

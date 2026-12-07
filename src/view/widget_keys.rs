@@ -171,7 +171,11 @@ pub fn extension_install_error_key() -> &'static str {
     "rozi-extension-install-error"
 }
 
-/// Key of the Settings number editor's field at `index`. The editor has at most four fields.
+pub fn settings_number_slider_key() -> &'static str {
+    "rozi-settings-number-slider"
+}
+
+/// Key of the Settings number editor's field at `index`.
 pub fn settings_number_field_key(index: usize) -> &'static str {
     const KEYS: [&str; 4] = [
         "rozi-settings-number-0",

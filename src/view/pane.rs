@@ -619,7 +619,11 @@ fn pane_unfocused_dim(
     kind: PaneKind,
 ) -> Option<EffectAmount> {
     let config = &ctx.state.config.pane;
-    if config.unfocused_dim <= 0.0 {
+    let dim = ctx
+        .state
+        .unfocused_dim_preview()
+        .unwrap_or(config.unfocused_dim);
+    if dim <= 0.0 {
         return None;
     }
     let (workspace_dimmed, dialog_open) = ctx.state.dim_targets.get();
@@ -632,11 +636,7 @@ fn pane_unfocused_dim(
         && pane_alert(pane, focused, config, &ctx.state.agent_attention).is_none();
     Some(ctx.animated_amount(
         pane.keys.content_dim.clone(),
-        if dimmed {
-            1.0 - config.unfocused_dim
-        } else {
-            1.0
-        },
+        if dimmed { 1.0 - dim } else { 1.0 },
         animation::focus_chrome_transition_config(ctx),
     ))
 }
@@ -3345,6 +3345,35 @@ mod tests {
                     "the unfocused pane on {backdrop:?}"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn settings_previews_unfocused_dim_until_cancelled() {
+        crate::test_support::on_large_stack(|| {
+            use crate::state::SettingsAction;
+
+            let backdrop = Color::Rgb(6, 7, 15);
+            let mut backend = dim_backend(0.25, backdrop);
+            let (focused, _) = probe_colors(&backend, 1);
+            let (saved_dim, _) = probe_colors(&backend, 2);
+            backend.state_mut().show_settings = true;
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::EditUnfocusedDim))
+                .unwrap();
+            backend.dispatch(Msg::SettingsPercentChanged(65)).unwrap();
+            backend.advance(Duration::from_secs(1));
+            assert_eq!(probe_colors(&backend, 1).0, focused);
+            assert_eq!(
+                probe_colors(&backend, 2).0,
+                focused.blend_toward(backdrop, 0.65)
+            );
+            assert_eq!(backend.state().config.pane.unfocused_dim, 0.25);
+
+            backend.dispatch(Msg::CloseSettingsNumberEditor).unwrap();
+            backend.dispatch(Msg::CloseSettings).unwrap();
+            backend.advance(Duration::from_secs(1));
+            assert_eq!(probe_colors(&backend, 2).0, saved_dim);
         });
     }
 

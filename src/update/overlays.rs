@@ -424,11 +424,7 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
         SettingControl::Desktop(
             crate::state::DesktopSetting::Size | crate::state::DesktopSetting::BackgroundOpacity,
         ) => {
-            ctx.state.settings_number_editor =
-                crate::state::SettingsNumberEditor::for_action(action, &ctx.state.config);
-            crate::state::assign_settings_selection(&mut ctx.state, Some(action));
-            ctx.request_focus(crate::view::settings_number_field_key(0));
-            return Update::full();
+            return open_settings_number(ctx, action);
         }
         SettingControl::Desktop(setting) if setting.is_binary() => {
             return cycle_settings_choice(ctx, action);
@@ -439,9 +435,7 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
                 execute_action(ctx, Action::OpenThemePicker);
             }
             EditPadding | EditScrollMultiplier | EditUnfocusedDim => {
-                ctx.state.settings_number_editor =
-                    crate::state::SettingsNumberEditor::for_action(action, &ctx.state.config);
-                ctx.request_focus(crate::view::settings_number_field_key(0));
+                return open_settings_number(ctx, action);
             }
             SidebarTabs => return crate::update::sidebar::open_manager(ctx),
             ToggleSidebarStartup => {
@@ -451,10 +445,7 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
             _ => return open_settings_choice(ctx, action),
         },
     }
-    if !matches!(
-        action,
-        Theme | EditPadding | EditScrollMultiplier | EditUnfocusedDim
-    ) {
+    if action != Theme {
         ctx.state.show_settings = true;
         crate::state::assign_settings_selection(&mut ctx.state, Some(action));
         ctx.request_focus(crate::view::settings_palette_key());
@@ -640,6 +631,25 @@ fn persist_desktop_setting(
     Ok(())
 }
 
+fn open_settings_number(
+    ctx: &mut Context<AppRoot>,
+    action: crate::state::SettingsAction,
+) -> Update {
+    let Some(editor) = crate::state::SettingsNumberEditor::for_action(action, &ctx.state.config)
+    else {
+        return Update::none();
+    };
+    let focus = if editor.uses_slider() {
+        crate::view::settings_number_slider_key()
+    } else {
+        crate::view::settings_number_field_key(0)
+    };
+    ctx.state.settings_number_editor = Some(editor);
+    crate::state::assign_settings_selection(&mut ctx.state, Some(action));
+    ctx.request_focus(focus);
+    Update::full()
+}
+
 pub(super) fn close_settings_number_editor(ctx: &mut Context<AppRoot>) -> Update {
     if ctx.state.settings_number_editor.is_none() {
         return Update::none();
@@ -665,65 +675,105 @@ pub(super) fn settings_number_changed(
     if slot.accepts(&event.value) {
         event.apply_to(&mut slot.input);
     }
-    editor.focus = field;
-    ctx.request_focus(crate::view::settings_number_field_key(field));
+    editor.clear_field_error(field);
     Update::full()
 }
 
-/// Record where focus landed, so the dialog can mark the active field. Reported by the field
-/// itself, which covers a click and `Tab` traversal alike.
-pub(super) fn settings_number_focus(ctx: &mut Context<AppRoot>, field: usize) -> Update {
+pub(super) fn settings_number_step(
+    ctx: &mut Context<AppRoot>,
+    field: usize,
+    direction: i8,
+    select_value: bool,
+) -> Update {
     let Some(editor) = ctx.state.settings_number_editor.as_mut() else {
         return Update::none();
     };
-    if field < editor.fields.len() {
-        editor.focus = field;
+    let focus_slider = select_value && editor.uses_slider();
+    let Some(slot) = editor.fields.get_mut(field) else {
+        return Update::none();
+    };
+    slot.step(direction);
+    if !select_value {
+        slot.input.set_anchor(None);
+    }
+    editor.clear_field_error(field);
+    let slider_key = crate::view::settings_number_slider_key();
+    if focus_slider && !ctx.has_focus_within_key(slider_key) {
+        ctx.request_focus(slider_key);
     }
     Update::full()
 }
 
-/// Enter on a field: refuse an empty or out-of-range value, otherwise move to the next field, or
-/// apply every field from the last one.
-pub(super) fn settings_number_enter(ctx: &mut Context<AppRoot>, field: usize) -> Update {
+pub(super) fn settings_number_focus(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    let key = crate::view::settings_number_field_key(index);
+    if ctx.has_focus_within_key(key) {
+        return Update::none();
+    }
+    let Some(field) = ctx
+        .state
+        .settings_number_editor
+        .as_mut()
+        .and_then(|editor| editor.fields.get_mut(index))
+    else {
+        return Update::none();
+    };
+    field.input.select_all();
+    ctx.request_focus(key);
+    Update::full()
+}
+
+pub(super) fn settings_percent_changed(ctx: &mut Context<AppRoot>, value: u16) -> Update {
+    let Some(editor) = ctx
+        .state
+        .settings_number_editor
+        .as_mut()
+        .filter(|e| e.uses_slider())
+    else {
+        return Update::none();
+    };
+    let field = &mut editor.fields[0];
+    let (min, max) = field.bounds();
+    field.set_value(value.clamp(min, max));
+    editor.clear_field_error(0);
+    Update::full()
+}
+
+pub(super) fn settings_percent_type(ctx: &mut Context<AppRoot>, digit: char) -> Update {
+    let Some(editor) = ctx
+        .state
+        .settings_number_editor
+        .as_mut()
+        .filter(|editor| editor.uses_slider())
+    else {
+        return Update::none();
+    };
+    let field = &mut editor.fields[0];
+    let value = digit.to_string();
+    if !field.accepts(&value) {
+        return Update::none();
+    }
+    field.input = TextInput::new(value);
+    editor.clear_field_error(0);
+    ctx.request_focus(crate::view::settings_number_field_key(0));
+    Update::full()
+}
+
+pub(super) fn settings_number_apply(ctx: &mut Context<AppRoot>) -> Update {
     let Some(editor) = ctx.state.settings_number_editor.as_mut() else {
         return Update::none();
     };
-    let Some(slot) = editor.fields.get(field) else {
-        return Update::none();
-    };
-    if slot.value().is_none() {
-        let (title, hint) = (editor.invalid_title, slot.range_hint());
-        editor.focus = field;
-        crate::pane::pty_events::notify_error(ctx, title, hint);
-        ctx.request_focus(crate::view::settings_number_field_key(field));
-        return Update::full();
-    }
-    if !editor.is_last(field) {
-        editor.focus = field + 1;
-        ctx.request_focus(crate::view::settings_number_field_key(field + 1));
-        return Update::full();
-    }
-    // Every field before this one passed its own Enter, but a click can land on the last field
-    // first, so check them all again.
-    if let Some(invalid) = editor.fields.iter().position(|slot| slot.value().is_none()) {
-        let (title, hint) = (editor.invalid_title, editor.fields[invalid].range_hint());
-        editor.focus = invalid;
-        crate::pane::pty_events::notify_error(ctx, title, hint);
-        ctx.request_focus(crate::view::settings_number_field_key(invalid));
-        return Update::full();
+    let mut values = Vec::with_capacity(editor.fields.len());
+    for (index, field) in editor.fields.iter().enumerate() {
+        let Some(value) = field.value() else {
+            editor.invalid_field = Some(index);
+            ctx.request_focus(crate::view::settings_number_field_key(index));
+            return Update::full();
+        };
+        values.push(value);
     }
     let action = editor.action;
-    let values: Vec<_> = editor
-        .fields
-        .iter()
-        .filter_map(|slot| slot.value())
-        .collect();
     apply_settings_number(ctx, action, &values);
-    ctx.state.settings_number_editor = None;
-    if ctx.state.show_settings {
-        ctx.request_focus(crate::view::settings_palette_key());
-    }
-    Update::full()
+    close_settings_number_editor(ctx)
 }
 
 fn apply_settings_number(
@@ -1820,6 +1870,7 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             let _config = crate::test_support::lock_config_file();
             let mut backend = TestBackend::new(AppRoot::default());
+            sized(&mut backend);
             backend.state_mut().show_settings = true;
             backend.state_mut().config.session.picker_open_on =
                 crate::config::SessionPickerOpenOn::CurrentHost;
@@ -1827,7 +1878,9 @@ mod tests {
             backend.update_level(Msg::SettingsActivate(action)).unwrap();
             let editor = backend.state().settings_choice.as_ref().unwrap();
             assert_eq!(editor.options, ["Current host", "All sessions"]);
-            backend.update_level(Msg::SettingsChoicePick(1)).unwrap();
+            backend.render();
+            press(&mut backend, KeyCode::Down);
+            press(&mut backend, KeyCode::Enter);
             assert_eq!(
                 backend.state().config.session.picker_open_on,
                 crate::config::SessionPickerOpenOn::All
@@ -1951,7 +2004,7 @@ mod tests {
                 .unwrap()
                 .fields[0]
                 .input = TextInput::new("0");
-            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            backend.dispatch(Msg::SettingsNumberApply).unwrap();
             assert!(backend.state().settings_number_editor.is_some());
 
             backend
@@ -1961,7 +2014,7 @@ mod tests {
                 .unwrap()
                 .fields[0]
                 .input = TextInput::new("13.5");
-            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            backend.dispatch(Msg::SettingsNumberApply).unwrap();
             backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
             assert!(backend.state().settings_number_editor.is_none());
             assert_eq!(
@@ -1986,7 +2039,7 @@ mod tests {
                 .unwrap()
                 .fields[0]
                 .input = TextInput::new("5");
-            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            backend.dispatch(Msg::SettingsNumberApply).unwrap();
             assert!(backend.state().settings_number_editor.is_some());
 
             backend
@@ -1996,7 +2049,7 @@ mod tests {
                 .unwrap()
                 .fields[0]
                 .input = TextInput::new("85");
-            backend.dispatch(Msg::SettingsNumberEnter(0)).unwrap();
+            backend.dispatch(Msg::SettingsNumberApply).unwrap();
             backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
             assert!(backend.state().settings_number_editor.is_none());
             assert_eq!(
@@ -2206,7 +2259,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_unfocused_dim_applies_and_saves_a_typed_percentage() {
+    fn settings_unfocused_dim_steps_and_saves_an_exact_percentage() {
+        use tui_lipan::UiWidgetKind;
+        use tui_lipan::core::event::{MouseButton, MouseKind};
+
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
             let _config = crate::test_support::lock_config_file();
@@ -2221,6 +2277,7 @@ mod tests {
                 let state = backend.state_mut();
                 state.config.animations.picker = crate::layout::anim::PickerAnimationStyle::Off;
                 state.show_settings = true;
+                state.config.pane.unfocused_dim = 0.30;
                 state.settings_navigation.tab = crate::state::SettingsTab::Appearance;
             }
             backend.render();
@@ -2230,13 +2287,104 @@ mod tests {
                 ))
                 .unwrap();
             backend.render();
-            backend.send_paste("25").unwrap();
+            let slider = frame(&mut backend);
+            assert!(
+                slider.contains("adjust ←/→") && slider.contains("type 0–9"),
+                "{slider}"
+            );
+            press(&mut backend, KeyCode::Up);
+            press(&mut backend, KeyCode::Char('j'));
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(crate::view::settings_number_slider_key())
+            );
+            press(&mut backend, KeyCode::Right);
+            assert_eq!(
+                backend
+                    .state()
+                    .settings_number_editor
+                    .as_ref()
+                    .unwrap()
+                    .fields[0]
+                    .input
+                    .text(),
+                "31"
+            );
+            assert_eq!(backend.state().config.pane.unfocused_dim, 0.30);
+            let track = backend
+                .capture_ui_snapshot()
+                .widgets
+                .into_iter()
+                .find(|widget| widget.kind == UiWidgetKind::Slider)
+                .expect("percentage slider")
+                .rect;
+            let y = track.y as u16;
+            let start = track.x as u16 + (track.w - 1) * 31 / 100;
+            let end = track.x as u16 + (track.w - 1) * 67 / 100;
+            for (x, kind) in [
+                (start, MouseKind::Down(MouseButton::Left)),
+                (end, MouseKind::Drag(MouseButton::Left)),
+                (end, MouseKind::Up(MouseButton::Left)),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(
+                backend
+                    .state()
+                    .settings_number_editor
+                    .as_ref()
+                    .unwrap()
+                    .fields[0]
+                    .input
+                    .text(),
+                "65",
+                "dragging snaps to five percentage points"
+            );
+            let dragged = frame(&mut backend);
+            assert!(
+                dragged.contains("Strongly dimmed"),
+                "the description follows the draft, not the saved 30%:\n{dragged}"
+            );
+            press(&mut backend, KeyCode::Char('2'));
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(crate::view::settings_number_field_key(0))
+            );
+            let input = frame(&mut backend);
+            assert!(
+                input.contains("adjust ←/→") && input.contains("type 0–9"),
+                "{input}"
+            );
+            press(&mut backend, KeyCode::Down);
+            press(&mut backend, KeyCode::Char('k'));
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(crate::view::settings_number_field_key(0))
+            );
+            press(&mut backend, KeyCode::Char('5'));
+            press(&mut backend, KeyCode::Left);
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(crate::view::settings_number_slider_key())
+            );
+            let slider = frame(&mut backend);
+            assert!(
+                slider.contains("adjust ←/→") && slider.contains("type 0–9"),
+                "{slider}"
+            );
             press(&mut backend, KeyCode::Enter);
 
             assert!(backend.state().settings_number_editor.is_none());
-            assert_eq!(backend.state().config.pane.unfocused_dim, 0.25);
+            assert_eq!(backend.state().config.pane.unfocused_dim, 0.24);
             let saved = std::fs::read_to_string(crate::config::config_path()).unwrap();
-            assert!(saved.contains("unfocused_dim = 0.25"), "{saved}");
+            assert!(saved.contains("unfocused_dim = 0.24"), "{saved}");
 
             backend.render();
             backend.advance(std::time::Duration::from_millis(500));
@@ -2245,7 +2393,7 @@ mod tests {
                 .lines()
                 .find(|line| line.contains("Unfocused dim"))
                 .unwrap_or_else(|| panic!("no Unfocused dim row:\n{frame}"));
-            assert!(row.contains("25%"), "{row}");
+            assert!(row.contains("24%"), "{row}");
         });
     }
 
@@ -2266,6 +2414,7 @@ mod tests {
                 let state = backend.state_mut();
                 state.sidebar.shown = [true, false];
                 state.config.animations.sidebar = false;
+                state.config.animations.picker = crate::layout::anim::PickerAnimationStyle::Off;
                 state.config.sidebar.tabs = vec![crate::config::SidebarTab::Launcher {
                     name: tab_id.clone(),
                     label: "Launch".to_string(),
@@ -2327,8 +2476,20 @@ mod tests {
             );
             assert_eq!(field(&backend), "3");
 
+            press(&mut backend, KeyCode::Up);
+            assert_eq!(
+                field(&backend),
+                "3",
+                "Up leaves a single field's value intact"
+            );
+            press(&mut backend, KeyCode::Right);
+            assert_eq!(field(&backend), "4", "Right steps the draft");
+            press(&mut backend, KeyCode::Char('h'));
+            assert_eq!(field(&backend), "3", "h steps down");
+            press(&mut backend, KeyCode::Char('l'));
+            assert_eq!(field(&backend), "4", "l steps up");
             backend.send_paste("51").unwrap();
-            assert_eq!(field(&backend), "3", "above the maximum is refused");
+            assert_eq!(field(&backend), "4", "above the maximum is refused");
 
             backend.send_paste("0").unwrap();
             assert_eq!(field(&backend), "0", "typing replaces the selected value");
@@ -2338,6 +2499,12 @@ mod tests {
                 "below the minimum keeps the editor open"
             );
             assert_eq!(backend.state().config.input.scroll_multiplier, 3);
+            let validation = frame(&mut backend);
+            assert!(
+                validation.contains("Enter 1 to 50"),
+                "the editor shows validation beside the controls:
+{validation}"
+            );
 
             press(&mut backend, KeyCode::Backspace);
             backend.send_paste("7").unwrap();

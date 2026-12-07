@@ -1876,6 +1876,8 @@ mod tests {
 
     #[test]
     fn terminal_padding_editor_test_backend_flow_and_bounds() {
+        use tui_lipan::core::event::{MouseButton, MouseKind};
+
         crate::test_support::on_large_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());
             backend.set_viewport(Rect {
@@ -1884,6 +1886,8 @@ mod tests {
                 w: 96,
                 h: 40,
             });
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
             backend.state_mut().show_settings = true;
             backend
                 .dispatch(Msg::SettingsActivate(
@@ -1902,26 +1906,54 @@ mod tests {
                 .expect("editor state");
             assert_eq!(editor.fields[0].input.selection(), Some((0, 1)));
 
-            backend
-                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
-                .expect("advance to horizontal");
-            assert_eq!(
-                backend.focused_key().map(|key| key.as_ref()),
-                Some(crate::view::settings_number_field_key(1))
-            );
-            assert_eq!(
-                backend
-                    .state()
-                    .settings_number_editor
-                    .as_ref()
-                    .unwrap()
-                    .fields[1]
-                    .input
-                    .selection(),
-                Some((0, 1))
-            );
+            for (key, field) in [
+                (KeyCode::Down, 1),
+                (KeyCode::Char('k'), 0),
+                (KeyCode::Char('j'), 1),
+                (KeyCode::Up, 0),
+                (KeyCode::Down, 1),
+            ] {
+                backend.send_key(KeyEvent::new(key, KeyMods::NONE)).unwrap();
+                assert_eq!(
+                    backend.focused_key().map(|key| key.as_ref()),
+                    Some(crate::view::settings_number_field_key(field))
+                );
+            }
+            let frame = backend.capture_frame().to_fixed_grid_lines();
+            for (index, label) in ["Vertical", "Horizontal"].into_iter().enumerate() {
+                let (y, row) = frame
+                    .iter()
+                    .enumerate()
+                    .find(|(_, row)| row.contains(label))
+                    .expect("padding field row");
+                let x = row
+                    .chars()
+                    .position(|ch| ch == '+')
+                    .expect("increment button");
+                for kind in [
+                    MouseKind::Down(MouseButton::Left),
+                    MouseKind::Up(MouseButton::Left),
+                ] {
+                    backend
+                        .send_mouse(MouseEvent {
+                            x: x as u16,
+                            y: y as u16,
+                            kind,
+                            mods: KeyMods::NONE,
+                        })
+                        .unwrap();
+                }
+                let editor = backend.state().settings_number_editor.as_ref().unwrap();
+                assert_eq!(editor.fields[index].input.text(), "1");
+                assert_eq!(editor.fields[index].input.selection(), None);
+                assert_eq!(
+                    backend.focused_key().map(|key| key.as_ref()),
+                    Some(crate::view::settings_number_field_key(1)),
+                    "clicking a step button must keep the active input"
+                );
+            }
 
-            // A pasted multi-character value is rejected without replacing the selected value.
+            // A pasted multi-character value is rejected without changing the draft.
             backend.send_paste("12").expect("paste reaches input");
             assert_eq!(
                 backend
@@ -1932,7 +1964,7 @@ mod tests {
                     .fields[1]
                     .input
                     .text(),
-                "0"
+                "1"
             );
 
             let snapshot = backend.capture_ui_snapshot_with_options(&UiSnapshotOptions::default());
@@ -2007,7 +2039,17 @@ mod tests {
                 editor.fields[0].input.text().is_empty()
                     && editor.fields[1].input.text().is_empty()
             );
-            assert_eq!(editor.note, Some(("Apply", "Symmetric")));
+            assert_eq!(editor.asymmetric_padding, Some((1, 2, 3, 4)));
+
+            backend.send_paste("2").expect("set the vertical padding");
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .expect("try to apply with a missing horizontal value");
+            assert_eq!(backend.state().config.pane.padding, (1, 2, 3, 4));
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(crate::view::settings_number_field_key(1))
+            );
         });
     }
 

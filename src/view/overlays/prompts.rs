@@ -1,3 +1,4 @@
+use super::common::HINT_PAD_X;
 use super::*;
 
 /// How far a dialog behind another one recedes: the same half-strength Settings fades by behind
@@ -21,7 +22,7 @@ pub(super) fn receding_backdrop(theme: &Theme) -> Style {
 /// key stays a plain hint because the field alone knows what it sends.
 fn prompt_hints(ctx: &Context<AppRoot>, submit: &[(&str, &str)], submit_msg: &Msg) -> Element {
     let theme = &ctx.state.theme;
-    let mut row = hint_row();
+    let mut row = hint_row().padding((0, HINT_PAD_X));
     for (label, key) in submit {
         row = row.child(if *key == "enter" {
             hint_button(ctx, label, key, submit_msg.clone())
@@ -272,7 +273,21 @@ pub(super) fn prompt_overlay(
     if let Some(highlight) = highlight {
         body = body.child(prompt_highlight_row(theme, highlight));
     }
-    body = body.child(input.key(input_key));
+    // Underlines the field itself, so it stays with the input when a caption follows, and takes the
+    // caption's colour so the message reads as being about this field.
+    let underline = Element::from(Divider::horizontal().ch('⎺').join_frame(false).style(
+        match caption {
+            Some(caption) => Style::new().fg(prompt_caption_accent(theme, caption)),
+            None => fg_only(&theme.border),
+        },
+    ))
+    .semantic_hidden();
+    body = body.child(input.key(input_key)).child(
+        HStack::new()
+            .height(Length::Auto)
+            .padding((0, HINT_PAD_X))
+            .child(underline),
+    );
     if let Some(caption) = caption {
         let accent = prompt_caption_accent(theme, caption);
         let caption_content: Element = match caption_document {
@@ -302,7 +317,7 @@ pub(super) fn prompt_overlay(
         body = body.child(
             HStack::new()
                 .height(Length::Auto)
-                .padding((1, 1, 0, 1))
+                .padding((0, 1, 1, 1))
                 .child(
                     caption_content
                         .semantic_name(caption.text().to_owned())

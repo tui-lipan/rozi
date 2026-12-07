@@ -1813,13 +1813,19 @@ mod tests {
         };
         let mut before = SessionServer::new_named_with_settings("handles-restart", settings());
         assert_eq!(claude(&mut before, 1).as_deref(), Some("claude-1"));
+        before.snapshot_generation = before.dirty_generation;
+        assert_eq!(claude(&mut before, 2).as_deref(), Some("claude-2"));
+        assert!(
+            before.snapshot_dirty(),
+            "a new handle must reach the next snapshot"
+        );
         let mut job = before.capture_snapshot(Instant::now()).unwrap();
         job.meta.panes.clear();
         write_snapshot_job(job).unwrap();
 
         let mut after = SessionServer::new_named_with_settings("handles-restart", settings());
         assert_eq!(after.restore().unwrap(), 0);
-        assert_eq!(claude(&mut after, 1).as_deref(), Some("claude-2"));
+        assert_eq!(claude(&mut after, 1).as_deref(), Some("claude-3"));
     }
 
     /// Run explicitly to refresh the scrubbed corpus through the production capture and writer.

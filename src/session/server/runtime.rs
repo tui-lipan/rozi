@@ -630,17 +630,19 @@ impl AgentScratch {
     }
 
     /// Give each agent this pane tracks without a handle the next one for its kind, the oldest
-    /// incarnation first.
-    pub(super) fn assign_handles(&mut self, handles: &mut super::AgentHandles) {
+    /// incarnation first. Returns whether it gave out any handle.
+    pub(super) fn assign_handles(&mut self, handles: &mut super::AgentHandles) -> bool {
         let mut unnamed: Vec<_> = self
             .references
             .values_mut()
             .filter(|tracked| tracked.handle.is_none())
             .collect();
         unnamed.sort_by_key(|tracked| tracked.incarnation);
+        let assigned = !unnamed.is_empty();
         for tracked in unnamed {
             tracked.handle = Some(handles.next(&tracked.identity));
         }
+        assigned
     }
 
     /// Every agent reference this pane tracks, with the runs each has finished.
@@ -1249,8 +1251,9 @@ impl SessionServer {
             Some(owner) => self.local_panes.get_mut(&(owner, pane_id)),
             None => self.panes.get_mut(&pane_id),
         };
-        if let Some(pane) = pane {
-            pane.agent.assign_handles(&mut self.agent_handles);
+        // The snapshot keeps the handle counters, so a handle given out must reach it.
+        if pane.is_some_and(|pane| pane.agent.assign_handles(&mut self.agent_handles)) {
+            self.mark_dirty();
         }
         let agents = self.agent_records(owner, pane_id);
         // A pane being spawned has not been announced, and `pane-spawned` already carries what its
@@ -7417,11 +7420,12 @@ mod tests {
         );
 
         // When a runtime sweep learns the agent identity under already-published rows, or
-        // invalidates a lingering row on agent replacement, the server marks the snapshot dirty
-        // if agent resurrection is enabled and leaves it clean otherwise.
-        for (resurrect_agents, expects_dirty) in [
-            (crate::config::RestoreMode::Auto, true),
-            (crate::config::RestoreMode::Never, false),
+        // invalidates a lingering row on agent replacement, the server marks the snapshot dirty.
+        // Each sweep here also gives a new agent its handle, whose counter the snapshot keeps, so
+        // the snapshot is dirty even when agent resurrection is off.
+        for resurrect_agents in [
+            crate::config::RestoreMode::Auto,
+            crate::config::RestoreMode::Never,
         ] {
             let mut server = SessionServer::new_named_with_settings(
                 "dev",
@@ -7446,9 +7450,8 @@ mod tests {
                 super::super::resurrect::resume_target(&server.panes[&1]),
                 Some(("claude".into(), "thread-1".into(), false))
             );
-            assert_eq!(
+            assert!(
                 server.snapshot_dirty(),
-                expects_dirty,
                 "resurrect_agents={resurrect_agents:?}"
             );
 
@@ -7463,9 +7466,8 @@ mod tests {
                 super::super::resurrect::resume_target(&server.panes[&1]),
                 None
             );
-            assert_eq!(
+            assert!(
                 server.snapshot_dirty(),
-                expects_dirty,
                 "agent replacement under lingering rows: resurrect_agents={resurrect_agents:?}"
             );
 

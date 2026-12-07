@@ -78,8 +78,6 @@ pub struct AppRoot {
     finds_binaries: bool,
     #[cfg(test)]
     test_session_client: Option<crate::session::client::SessionClient>,
-    #[cfg(test)]
-    test_init_bell: bool,
 }
 
 impl Default for AppRoot {
@@ -113,8 +111,6 @@ impl Default for AppRoot {
             finds_binaries: false,
             #[cfg(test)]
             test_session_client: None,
-            #[cfg(test)]
-            test_init_bell: false,
         }
     }
 }
@@ -163,8 +159,6 @@ impl AppRoot {
             finds_binaries: true,
             #[cfg(test)]
             test_session_client: None,
-            #[cfg(test)]
-            test_init_bell: false,
         }
     }
 
@@ -420,10 +414,6 @@ impl Component for AppRoot {
         ops::theme::sync_app_theme(ctx);
         // Register for drops before the first drag can arrive, rather than on the first update.
         ops::drag_and_drop::sync(ctx);
-        #[cfg(test)]
-        if self.test_init_bell {
-            crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Bell);
-        }
         let tasks = StartupTasks {
             enabled: self.startup_tasks,
             update_check_interval: self
@@ -3005,65 +2995,107 @@ mod tests {
     }
 
     #[test]
-    fn hosted_bell_prefers_configured_sound_overrides() {
-        use std::cell::Cell;
-        use std::rc::Rc;
-        use tui_lipan::host::{HostServices, ServiceResult};
-
-        #[derive(Clone, Default)]
-        struct BellCountingHost {
-            bells: Rc<Cell<usize>>,
-        }
-
-        impl HostServices for BellCountingHost {
-            fn ring_bell(&mut self) -> ServiceResult {
-                self.bells.set(self.bells.get() + 1);
-                Ok(())
-            }
-        }
+    fn unattended_bell_plays_sound_and_requests_host_attention() {
+        use crate::platform::sound::{Cue, RecordedCue};
+        use tui_lipan::host::HostCall;
 
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            let run_case = |bell_file: Option<&str>, player: Option<&str>| -> usize {
-                let host = BellCountingHost::default();
+            let recorder = crate::platform::sound::record_for_test();
+
+            let run_case = |sounds_enabled: bool,
+                            dnd: bool,
+                            bell_file: Option<&str>,
+                            player: Option<&str>|
+             -> (usize, Vec<RecordedCue>) {
                 let mut root = AppRoot::default();
                 root.config.animations.enabled = false;
-                root.config.sounds.enabled = true;
+                root.config.notifications.bell = true;
+                root.config.sounds.enabled = sounds_enabled;
                 root.config.sounds.bell = true;
                 root.config.sounds.bell_file = bell_file.map(std::path::PathBuf::from);
                 root.config.sounds.player = player.map(str::to_string);
-                root.test_init_bell = true;
-                let config = super::entry::client_app(&root.config);
-                let profile = HostProfile::new(
-                    80,
-                    24,
-                    PixelSize {
-                        width: 10,
-                        height: 20,
-                    },
-                );
-                let mut hosted = HostedApp::new(config, root, (), profile, host.clone()).unwrap();
-                hosted.advance().unwrap();
-                host.bells.get()
+                let app = super::entry::client_app(&root.config);
+                let mut backend = TestBackend::new_with_app(app, root, ());
+                backend.state_mut().do_not_disturb = dnd;
+
+                let epoch = backend.state().runtime_epoch;
+                let pane_id = backend
+                    .state()
+                    .current()
+                    .focused_pane
+                    .expect("fresh pane focus");
+                let generation = 7;
+                {
+                    let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), pane_id)
+                        .unwrap();
+                    pane.pty_generation = generation;
+                    pane.terminal.bind_session(pane_id, generation);
+                }
+                backend
+                    .set_window_focused(false)
+                    .expect("lose host-window focus");
+                let _ = backend.take_host_calls();
+                let _ = recorder.take();
+
+                backend
+                    .dispatch(Msg::SessionOutput {
+                        media: None,
+                        metadata: crate::session::protocol::OutputMetadata::default(),
+                        epoch,
+                        pane_id,
+                        local: false,
+                        generation,
+                        bytes: vec![7],
+                    })
+                    .expect("deliver BEL while unfocused");
+
+                let host_bells = backend
+                    .take_host_calls()
+                    .into_iter()
+                    .filter(|call| matches!(call, HostCall::RingBell))
+                    .count();
+                (host_bells, recorder.take())
             };
 
             assert_eq!(
-                run_case(None, None),
-                1,
-                "default bell should use the native host bell service"
-            );
-            assert_eq!(
-                run_case(None, Some("/nonexistent-rozi-test-sound-player")),
-                0,
-                "explicit sounds.player must bypass the native host bell"
+                run_case(true, false, None, None),
+                (
+                    1,
+                    vec![RecordedCue {
+                        cue: Cue::Bell,
+                        override_file: None,
+                        player: None,
+                    }]
+                ),
+                "default bell on a host with ring_bell must still play bell.wav alongside visual attention"
             );
             assert_eq!(
                 run_case(
-                    Some("/nonexistent-rozi-test-bell.wav"),
-                    Some("/nonexistent-rozi-test-sound-player")
+                    true,
+                    false,
+                    Some("/custom/bell.wav"),
+                    Some("/custom/player")
                 ),
-                0,
-                "explicit sounds.bell_file must bypass the native host bell"
+                (
+                    1,
+                    vec![RecordedCue {
+                        cue: Cue::Bell,
+                        override_file: Some(std::path::PathBuf::from("/custom/bell.wav")),
+                        player: Some("/custom/player".to_string()),
+                    }]
+                ),
+                "configured bell_file and player must reach sound playback while keeping host attention"
+            );
+            assert_eq!(
+                run_case(false, false, None, None),
+                (1, Vec::new()),
+                "host attention must work even when sounds are disabled"
+            );
+            assert_eq!(
+                run_case(true, true, None, None),
+                (0, Vec::new()),
+                "do-not-disturb must suppress both host attention and bell sound"
             );
         });
     }

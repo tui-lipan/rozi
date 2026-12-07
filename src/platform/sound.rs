@@ -35,8 +35,65 @@ impl Cue {
     }
 }
 
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecordedCue {
+    pub(crate) cue: Cue,
+    pub(crate) override_file: Option<PathBuf>,
+    pub(crate) player: Option<String>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RECORDER: std::cell::RefCell<Option<Vec<RecordedCue>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct SoundRecorderGuard;
+
+#[cfg(test)]
+impl SoundRecorderGuard {
+    pub(crate) fn take(&self) -> Vec<RecordedCue> {
+        TEST_RECORDER.with(|slot| {
+            slot.borrow_mut()
+                .as_mut()
+                .map(std::mem::take)
+                .unwrap_or_default()
+        })
+    }
+}
+
+#[cfg(test)]
+impl Drop for SoundRecorderGuard {
+    fn drop(&mut self) {
+        TEST_RECORDER.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+/// Capture sound dispatches on the current thread instead of spawning an OS audio player.
+#[cfg(test)]
+pub(crate) fn record_for_test() -> SoundRecorderGuard {
+    TEST_RECORDER.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
+    SoundRecorderGuard
+}
+
 /// Play a cue off-thread. Failures and hosts without a player are deliberately silent.
 pub fn play(cue: Cue, override_file: Option<&Path>, player: Option<&str>) {
+    #[cfg(test)]
+    if TEST_RECORDER.with(|slot| {
+        if let Some(log) = slot.borrow_mut().as_mut() {
+            log.push(RecordedCue {
+                cue,
+                override_file: override_file.map(Path::to_path_buf),
+                player: player.map(str::to_string),
+            });
+            return true;
+        }
+        false
+    }) {
+        return;
+    }
     let override_file = override_file.map(Path::to_path_buf);
     let player = player.map(str::to_string);
     std::thread::spawn(move || {

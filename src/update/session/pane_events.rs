@@ -142,6 +142,9 @@ fn emit_output_bell(
         );
     }
     if alert_raised && !ctx.state.do_not_disturb {
+        // Native desktop hosts map `ring_bell` to visual window attention (taskbar flash, dock
+        // bounce, or urgency) rather than audio, so keep it separate from `[sounds]` playback.
+        let _ = ctx.host().for_pane().ring_bell();
         crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Bell);
     }
 }

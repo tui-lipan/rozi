@@ -1394,8 +1394,7 @@ fn await_asked(
     std::process::exit(2);
 }
 
-/// The request exists once the ask succeeded, so a failed await must not invite asking again: it
-/// keeps the request as `data` and names the command that collects its answer.
+/// Keep the accepted request as `data` and explain how to recover from a failed await.
 fn keep_asked_request(
     request: serde_json::Value,
     awaited: std::result::Result<serde_json::Value, String>,
@@ -1412,9 +1411,14 @@ fn keep_asked_request(
         return value;
     }
     let id = request["id"].as_str().unwrap_or_default();
-    let hint = format!(
-        "request `{id}` stays asked; collect its answer with `rozi agents await {id} --timeout <DUR>` rather than asking again"
-    );
+    let await_command = format!("`rozi agents await {id} --timeout <DUR>`");
+    let hint = match value["code"].as_str() {
+        Some("stale-reference") => format!("request `{id}` is gone. Ask again for a new answer."),
+        Some("unavailable") => format!(
+            "Use {await_command} if the same session server is still running. If the session restarted, ask again."
+        ),
+        _ => format!("Collect the answer to request `{id}` with {await_command}."),
+    };
     let error = match value.get("error").and_then(serde_json::Value::as_str) {
         Some(error) => format!("{error}\n{hint}"),
         None => hint,
@@ -1627,6 +1631,29 @@ mod tests {
                 .contains("rozi agents await r7"),
             "{timed_out}"
         );
+        let interrupted = keep_asked_request(request.clone(), Err("connection closed".into()));
+        let hint = interrupted["error"].as_str().unwrap();
+        assert_eq!(interrupted["data"]["id"], "r7");
+        assert!(
+            hint.contains("If the session restarted, ask again"),
+            "{hint}"
+        );
+        assert!(!hint.contains("stays asked"), "{hint}");
+
+        let lost = keep_asked_request(
+            request.clone(),
+            Ok(serde_json::json!({
+                "ok": false,
+                "code": "stale-reference",
+                "error": "no request `r7` in this session",
+            })),
+        );
+        let hint = lost["error"].as_str().unwrap();
+        assert!(
+            hint.contains("Ask again") && !hint.contains("agents await"),
+            "{hint}"
+        );
+
         let answered =
             serde_json::json!({ "ok": true, "data": { "id": "r7", "state": "answered" } });
         assert_eq!(keep_asked_request(request, Ok(answered.clone())), answered);

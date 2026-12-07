@@ -471,6 +471,8 @@ pub(crate) fn handle_control_request(
             ControlResponse::ok(crate::control::UiContextMetadata {
                 displayed_session: displayed,
                 held_sessions: held,
+                controls_layout: ctx.state.current().session_attached
+                    && ctx.state.current().is_controller(),
                 terminal_engine: Some(crate::pane::engine::active().name().to_string()),
             })
         }
@@ -2075,9 +2077,9 @@ fn capture_pane(
         );
     };
     let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
-        return ControlResponse::error_with(
-            ControlErrorCode::PaneNotFound,
-            format!("pane {id} not found"),
+        return ControlResponse::missing_pane(
+            id,
+            ctx.state.current().recent_pane_exits.code(id, None),
         );
     };
     let content = match pane.terminal.with_screen_mut(|screen| {

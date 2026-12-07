@@ -294,7 +294,8 @@ rozi --here agents prompt --target 3 --wait turn --timeout 10m --capture text "F
 of running the command.
 
 Each row from a publisher that declared itself an agent (`rozi publish --kind agent`) is its own
-agent in `list`, with that row's own `cwd` and `native_session` when it names them. Activities, such
+agent in `list`, with that row's own `cwd` and `native_session` when it names them. If one
+publisher lists a native conversation more than once, its active row takes precedence. Activities, such
 as a `rozi status` in a pane with no detected agent, appear only in the sidebar's Activity tab. See
 [Activities and agents](control-protocol.md#activities-and-agents).
 

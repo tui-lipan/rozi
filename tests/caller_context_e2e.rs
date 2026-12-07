@@ -1048,6 +1048,15 @@ struct DiscoveryUi {
 
 impl DiscoveryUi {
     fn new(caller: &rozi::session::protocol::PaneRef, displayed: bool, id: u32) -> Self {
+        Self::with_control(caller, displayed, false, id)
+    }
+
+    fn with_control(
+        caller: &rozi::session::protocol::PaneRef,
+        displayed: bool,
+        controls_layout: bool,
+        id: u32,
+    ) -> Self {
         use std::io::{BufRead, BufReader, Write};
         use std::sync::{
             Arc,
@@ -1085,7 +1094,8 @@ impl DiscoveryUi {
                 let response = if request.command == ControlCommand::Context {
                     serde_json::json!({"ok":true,"data":{
                         "displayed_session": if displayed {caller.session_instance.as_str()} else {"another-session"},
-                        "held_sessions":[caller.session_instance]
+                        "held_sessions":[caller.session_instance],
+                        "controls_layout": controls_layout
                     }})
                 } else {
                     assert!(displayed, "an unrelated UI must never receive a mutation");
@@ -1228,6 +1238,18 @@ fn here_discovers_a_unique_displayed_session_among_multiple_uis() {
         999
     );
     assert_eq!(matching.mutations(), 6);
+    assert_eq!(duplicate.mutations(), 0);
+
+    let controller = DiscoveryUi::with_control(&caller, true, true, 1000000004);
+    for socket in [None, Some(matching.endpoint.path())] {
+        let mut command = ask();
+        if let Some(path) = socket {
+            command.env("ROZI_SOCKET", path);
+        }
+        assert_eq!(data(command.output().unwrap())["id"], 999);
+    }
+    assert_eq!(controller.mutations(), 2);
+    assert_eq!(matching.mutations(), 6, "a split must reach the controller");
     assert_eq!(duplicate.mutations(), 0);
 }
 

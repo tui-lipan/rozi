@@ -1850,9 +1850,9 @@ impl SessionServer {
             return if self.panes.contains_key(&id) {
                 Ok(id)
             } else {
-                Err(ControlResponse::error_with(
-                    ControlErrorCode::PaneNotFound,
-                    format!("pane {id} not found"),
+                Err(ControlResponse::missing_pane(
+                    id,
+                    self.recent_pane_exits.code(id, None),
                 ))
             };
         }
@@ -2339,7 +2339,7 @@ impl SessionServer {
             return ControlResponse::error_with(
                 ControlErrorCode::NotController,
                 format!(
-                    "client {controller} holds layout control of session `{}`; ask it to open the pane, or detach it first",
+                    "client {controller} holds layout control of session `{}`; run `rozi --here split ...` from a local pane in that session or `rozi --socket PATH split ...` through the controlling window on its host",
                     self.session_name
                 ),
             );
@@ -4416,6 +4416,42 @@ mod tests {
         assert!(server.any_agent_working());
     }
 
+    #[test]
+    fn published_duplicates_prefer_the_active_row_for_one_native_conversation() {
+        let mut server = SessionServer::new_named("dev");
+        let mut pane = super::super::tests::test_pane(1);
+        let kind = protocol::PublisherKind::Agent;
+        let old = protocol::PublishedRow {
+            native_session: Some("native-current".into()),
+            active: false,
+            status: "idle".into(),
+            ..published("agent", kind, "old")
+        };
+        let current = published("agent", kind, "current");
+        let separate = protocol::PublishedRow {
+            title: current.title.clone(),
+            active: false,
+            ..published("agent", kind, "separate")
+        };
+        pane.runtime.rows = vec![old, current, separate];
+        pane.agent.sync_references(&pane.runtime);
+        server.panes.insert(7, pane);
+
+        let agents = listed_agents(&mut server);
+        let slots: Vec<_> = agents
+            .iter()
+            .map(|agent| agent.reference.slot.as_ref().unwrap().id.as_str())
+            .collect();
+        assert_eq!(slots, ["current", "separate"]);
+        let (target, _) = control(
+            &mut server,
+            ControlCommand::AgentGet {
+                target: AgentTarget::Pane(7),
+            },
+        );
+        assert_eq!(target.data.unwrap()["ref"]["slot"]["id"], "current");
+    }
+
     /// A generic `rozi publish` and a plain `rozi status` in a pane nothing detected are
     /// activities: not listed, not targetable by a prompt, and never keeping the host awake.
     #[test]
@@ -5568,6 +5604,38 @@ mod tests {
                 .contains("PTY is not running"),
             "an explicit target resolves"
         );
+    }
+
+    #[test]
+    fn captures_and_agent_waits_explain_a_recent_exit_after_the_pane_is_removed() {
+        let mut server = SessionServer::new_named("dev");
+        server.panes.insert(1, super::super::tests::test_pane(1));
+        server.handle_event(ServerEvent::Pty(None, 1, 1, TerminalPtyEvent::Exited(42)));
+        let closed = server.session_pane_close(1, None, &mut Vec::new());
+        assert!(closed.ok, "{closed:?}");
+
+        for command in [
+            ControlCommand::CapturePane {
+                target: Some(1),
+                scrollback: None,
+                render: CaptureRender::Text,
+                scale: None,
+                wait: None,
+                image_pixels: false,
+            },
+            ControlCommand::AgentWait {
+                target: AgentTarget::Pane(1),
+                until: crate::control::AgentWaitCondition::Idle,
+                timeout_ms: Some(100),
+            },
+        ] {
+            let (response, _) = control(&mut server, command);
+            assert_eq!(response.code, Some(ControlErrorCode::PaneNotFound));
+            assert_eq!(
+                response.error.as_deref(),
+                Some("pane 1 exited with code 42")
+            );
+        }
     }
 
     /// Reading and typing are not layout changes, so the lease does not gate them - a follower

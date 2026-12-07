@@ -89,7 +89,8 @@ If `data.ui.displays_session` is not `true`, the UI a plain command reaches show
 Put `--here` before each command to target your own verified session:
 
 - `--here` uses the one live UI displaying your session for splits, layout changes, pane close,
-  input, `pane reveal`, and `focus`. With no such UI, or several, `pane reveal` and `focus` return
+  input, `pane reveal`, and `focus`. When several local windows show the session, `split` prefers its
+  layout controller. With no suitable UI, `pane reveal` and `focus` return
   `unsupported` (they have no session-only fallback); other UI-authority commands control the
   session directly, where layout control must be free and input locks apply.
 - If the UI switches session before the command runs, the command is refused.
@@ -242,7 +243,8 @@ rozi sessions kill agent-<TASK>
 
 A pane created this way receives `ROZI`, `ROZI_PANE`, and `ROZI_BIN`, but no `ROZI_SOCKET`,
 because no UI exists. A split through a session endpoint applies the current `[[rules]]`, and is
-refused while an attached client holds layout control.
+refused while an attached client holds layout control. Run `rozi --here split …` from a local
+pane in that session or `rozi --socket PATH split …` on the controlling window's host.
 
 ## Coding agents in panes
 

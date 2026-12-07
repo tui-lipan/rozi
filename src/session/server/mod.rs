@@ -232,6 +232,7 @@ pub struct SessionServer {
     /// Fencing token for this running server. Never persisted or restored.
     instance_id: protocol::SessionInstanceId,
     panes: HashMap<PaneId, ServerPane>,
+    recent_pane_exits: crate::pane::id::RecentPaneExits,
     /// Owner-scoped transient panes (scratch workspaces and popups). Kept out of attach seeds,
     /// layout/resurrection state, and every other client's address space.
     local_panes: HashMap<(ClientId, PaneId), ServerPane>,
@@ -2099,6 +2100,7 @@ impl SessionServer {
             acquisition_reaper_cursor: 0,
             instance_id,
             panes: HashMap::new(),
+            recent_pane_exits: Default::default(),
             local_panes: HashMap::new(),
             next_generation: 1,
             layout: None,

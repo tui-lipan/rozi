@@ -3225,6 +3225,9 @@ pub struct CallerUi {
 pub struct UiContextMetadata {
     pub displayed_session: Option<crate::session::protocol::SessionInstanceId>,
     pub held_sessions: Vec<crate::session::protocol::SessionInstanceId>,
+    /// Whether this window controls the layout of its displayed session.
+    #[serde(default)]
+    pub controls_layout: bool,
     /// The emulator engine this UI draws panes with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_engine: Option<String>,
@@ -3423,6 +3426,16 @@ impl ControlResponse {
     }
     pub fn error(message: impl Into<String>) -> Self {
         Self::error_with(ControlErrorCode::RequestFailed, message)
+    }
+
+    pub(crate) fn missing_pane(pane: PaneId, exit_code: Option<i32>) -> Self {
+        Self::error_with(
+            ControlErrorCode::PaneNotFound,
+            exit_code.map_or_else(
+                || format!("pane {pane} not found"),
+                |code| format!("pane {pane} exited with code {code}"),
+            ),
+        )
     }
 
     pub fn error_with(code: ControlErrorCode, message: impl Into<String>) -> Self {

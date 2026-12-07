@@ -144,19 +144,55 @@ pub(super) fn authority_ui(
     let inherited = std::env::var_os("ROZI_SOCKET")
         .filter(|path| !path.is_empty())
         .map(std::path::PathBuf::from);
-    if let Some(path) = &inherited
-        && ui_displays(path, &caller.session_instance)
-    {
-        return Some(path.clone());
+    let session = &caller.session_instance;
+    let prefer_controller = matches!(request.command, control::ControlCommand::NewPane { .. });
+    let inherited_ui = inherited.as_deref().and_then(probe_ui_at);
+    let inherited_match = inherited_ui
+        .as_ref()
+        .filter(|ui| ui.displayed_session.as_ref() == Some(session));
+    if inherited_match.is_some_and(|ui| !prefer_controller || ui.controls_layout) {
+        return inherited;
     }
-    let directory = control::runtime_dir().ok()?;
-    let endpoints: Vec<_> = EndpointRegistry::list_live_control_endpoints(&directory)
-        .ok()?
+    let endpoints = other_ui_endpoints(inherited.as_deref());
+    if !prefer_controller {
+        return sole_ui_displaying(&endpoints, session);
+    }
+    split_authority_ui(
+        &endpoints,
+        session,
+        inherited.filter(|_| inherited_match.is_some()),
+    )
+}
+
+fn other_ui_endpoints(inherited: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    control::runtime_dir()
+        .and_then(|directory| EndpointRegistry::list_live_control_endpoints(&directory))
+        .unwrap_or_default()
         .into_iter()
         .map(|endpoint| endpoint.path().to_path_buf())
-        .filter(|path| inherited.as_ref() != Some(path))
-        .collect();
-    sole_ui_displaying(&endpoints, &caller.session_instance)
+        .filter(|path| Some(path.as_path()) != inherited)
+        .collect()
+}
+
+/// A split needs the controller even if the caller inherited a follower's socket. For windows
+/// that give no controller information, keep the same inherited or unique-window routing.
+fn split_authority_ui(
+    endpoints: &[std::path::PathBuf],
+    session: &crate::session::protocol::SessionInstanceId,
+    inherited: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let matching = endpoints.iter().filter_map(|path| {
+        let ui = probe_ui_at(path)?;
+        (ui.displayed_session.as_ref() == Some(session)).then_some((path, ui.controls_layout))
+    });
+    let mut only_match = None;
+    for (index, (path, controls_layout)) in matching.enumerate() {
+        if controls_layout {
+            return Some(path.clone());
+        }
+        only_match = (index == 0).then(|| path.clone());
+    }
+    inherited.or(only_match)
 }
 
 /// The one UI among `endpoints` that displays `session`. `None` when none does, or when several
@@ -306,6 +342,7 @@ mod tests {
         let showing = |session: &str| control::UiContextMetadata {
             displayed_session: Some(SessionInstanceId::for_test(session)),
             held_sessions: Vec::new(),
+            controls_layout: false,
             terminal_engine: None,
         };
         assert!(shows_another_session(Some(&showing("other")), &caller));
@@ -320,6 +357,7 @@ mod tests {
             control::UiContextMetadata {
                 displayed_session: Some(SessionInstanceId::for_test("on-screen")),
                 held_sessions: vec![caller.clone()],
+                controls_layout: false,
                 terminal_engine: None,
             },
             Some(&control::CallerSession {

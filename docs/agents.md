@@ -300,8 +300,14 @@ references to the other rows still work. Activities, such
 as a `rozi status` in a pane with no detected agent, appear only in the sidebar's Activity tab. See
 [Activities and agents](control-protocol.md#activities-and-agents).
 
-Target an agent by pane id with `--target`, or by the exact agent with `--ref '<json>'`. A bare pane
-id, as in `agents get 3`, is refused. When a pane publishes agent rows, `--target` names the row on
+Every agent has a handle, such as `codex-2`: its kind and a number the session never gives another
+agent of that kind, so a handle never names the agent that replaced it. Agents write it as
+`rozi:codex-2` when they mention each other, and pane titles show it once the session runs more
+than one agent.
+
+Target an agent by pane id or handle with `--target`, or by the exact agent with `--ref '<json>'`.
+A handle reaches that one agent wherever it runs, like `--ref`. A bare pane id, as in
+`agents get 3`, is refused. When a pane publishes agent rows, `--target` names the row on
 screen (the first active one when several clients mark one), and a row that is not on screen is reached with `--ref`. When none of the rows is marked on
 screen, `--target` is refused, and `read` and `prompt` refuse every row's `--ref` too. `list` and
 `get` include an opaque `ref` in JSON output. Passing it back limits the command to that one run of
@@ -561,8 +567,8 @@ budget, including their prompts. A reply that exceeds the remaining budget is re
 
 ### Watch agents talk
 
-A pane's title shows its agent's open requests: `→2` for two it asked and waits on, `←1` for one it
-was asked. When a request is delivered or answered, light runs along the borders of both panes at
+A pane's title shows its agent's open requests after its handle: `codex-2 →2` for two it asked and
+waits on, `←1` for one it was asked. When a request is delivered or answered, light runs along the borders of both panes at
 once: outward from the marks of the pane that sent it, and inward into the marks of the pane that
 received it. Turn this off with `animations.agent_handoff`. A run that answered a request leaves no
 Done mark, sound, or notification, since its answer went to the agent that asked.

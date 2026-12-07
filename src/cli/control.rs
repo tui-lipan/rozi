@@ -1138,6 +1138,37 @@ pub(crate) fn run_control_cli(command: ControlCli) -> Result<()> {
     report_control(&command, raw_capture, value)
 }
 
+/// The agent `handle` names, looked up in `agents list` on the endpoint `command` goes to, so
+/// the command reaches that exact agent by its reference. A handle no agent there has is refused
+/// as `agent-gone`, with that response in place of the command's.
+fn resolve_agent_handle(
+    command: &ControlCli,
+    handle: &str,
+) -> std::result::Result<
+    std::result::Result<crate::session::protocol::AgentRef, serde_json::Value>,
+    SendFailure,
+> {
+    let mut list = command.clone();
+    list.request.command = control::ControlCommand::AgentsList;
+    let listed = send_control(&list)?;
+    if listed["ok"].as_bool() != Some(true) {
+        return Ok(Err(listed));
+    }
+    let agents: Vec<control::AgentInfo> =
+        serde_json::from_value(listed["data"].clone()).unwrap_or_default();
+    Ok(agents
+        .into_iter()
+        .find(|agent| agent.handle.as_deref() == Some(handle))
+        .map(|agent| agent.reference)
+        .ok_or_else(|| {
+            serde_json::to_value(control::ControlResponse::error_with(
+                control::ControlErrorCode::AgentGone,
+                format!("no agent called {handle} in this session"),
+            ))
+            .expect("refusal serializes")
+        }))
+}
+
 /// How `agents ask` sends its files, and how `ask --wait` and `await --require-reply` treat the
 /// answer they collect.
 #[derive(Clone, Debug, PartialEq)]
@@ -1437,6 +1468,14 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
     // Decided here rather than while parsing, like the discovery of a UI with no socket named: it
     // reads the pane's environment, and a parse must mean the same thing wherever it runs.
     let mut request = command.request.clone();
+    if let Some(target) = request.command.agent_target_mut()
+        && let control::AgentTarget::Handle(handle) = target
+    {
+        match resolve_agent_handle(command, handle)? {
+            Ok(reference) => *target = control::AgentTarget::Ref(reference),
+            Err(refusal) => return Ok(refusal),
+        }
+    }
     let endpoint = super::args::own_session_endpoint(
         command.endpoint.clone(),
         &mut request,

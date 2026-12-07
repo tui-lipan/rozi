@@ -156,6 +156,7 @@ impl AgentScratch {
                     request_task: None,
                     task_updated_at_unix_ms: None,
                     from_detected: false,
+                    handle: None,
                 },
             );
         }
@@ -359,22 +360,29 @@ impl AgentScratch {
         let incarnation = integration.reference.incarnation;
         let identity = integration.identity.id.clone();
         self.next_incarnation = self.next_incarnation.max(incarnation);
-        let (completions, run_open, answered, request_run, request_task, task_updated_at_unix_ms) =
-            self.references
-                .get(&None)
-                .filter(|tracked| {
-                    tracked.incarnation == incarnation && tracked.identity == identity
-                })
-                .map_or((0, false, 0, false, None, None), |tracked| {
-                    (
-                        tracked.completions,
-                        tracked.run_open,
-                        tracked.answered,
-                        tracked.request_run,
-                        tracked.request_task.clone(),
-                        tracked.task_updated_at_unix_ms,
-                    )
-                });
+        let (
+            completions,
+            run_open,
+            answered,
+            request_run,
+            request_task,
+            task_updated_at_unix_ms,
+            handle,
+        ) = self
+            .references
+            .get(&None)
+            .filter(|tracked| tracked.incarnation == incarnation && tracked.identity == identity)
+            .map_or((0, false, 0, false, None, None, None), |tracked| {
+                (
+                    tracked.completions,
+                    tracked.run_open,
+                    tracked.answered,
+                    tracked.request_run,
+                    tracked.request_task.clone(),
+                    tracked.task_updated_at_unix_ms,
+                    tracked.handle.clone(),
+                )
+            });
         self.references.insert(
             None,
             TrackedAgentReference {
@@ -387,6 +395,7 @@ impl AgentScratch {
                 request_task,
                 task_updated_at_unix_ms,
                 from_detected: false,
+                handle,
             },
         );
     }
@@ -560,6 +569,7 @@ impl AgentScratch {
                     request_task: None,
                     task_updated_at_unix_ms: None,
                     from_detected: false,
+                    handle: None,
                 },
             );
         }
@@ -619,6 +629,20 @@ impl AgentScratch {
             .collect()
     }
 
+    /// Give each agent this pane tracks without a handle the next one for its kind, the oldest
+    /// incarnation first.
+    pub(super) fn assign_handles(&mut self, handles: &mut super::AgentHandles) {
+        let mut unnamed: Vec<_> = self
+            .references
+            .values_mut()
+            .filter(|tracked| tracked.handle.is_none())
+            .collect();
+        unnamed.sort_by_key(|tracked| tracked.incarnation);
+        for tracked in unnamed {
+            tracked.handle = Some(handles.next(&tracked.identity));
+        }
+    }
+
     /// Every agent reference this pane tracks, with the runs each has finished.
     pub(super) fn records(&self, pane: protocol::PaneRef) -> Vec<protocol::AgentRecord> {
         let mut records = self
@@ -634,6 +658,7 @@ impl AgentScratch {
                 answered: tracked.answered,
                 request_task: tracked.request_task.clone(),
                 task_updated_at_unix_ms: tracked.task_updated_at_unix_ms,
+                handle: tracked.handle.clone(),
             })
             .collect::<Vec<_>>();
         records.sort_by(|left, right| left.reference.slot.cmp(&right.reference.slot));
@@ -1220,6 +1245,13 @@ impl SessionServer {
         state: PaneRuntimeState,
         baseline: Option<events::PaneRuntimeBaseline>,
     ) -> ServerMessage {
+        let pane = match owner {
+            Some(owner) => self.local_panes.get_mut(&(owner, pane_id)),
+            None => self.panes.get_mut(&pane_id),
+        };
+        if let Some(pane) = pane {
+            pane.agent.assign_handles(&mut self.agent_handles);
+        }
         let agents = self.agent_records(owner, pane_id);
         // A pane being spawned has not been announced, and `pane-spawned` already carries what its
         // first runtime state would report. Nothing about a pane may reach a subscriber before it,

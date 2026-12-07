@@ -1302,6 +1302,7 @@ fn list_agents(
                     workspace: workspace_index + 1,
                     agent: runtime.identity.id,
                     label: runtime.label,
+                    handle: runtime.handle,
                     state: runtime.state,
                     reason: runtime.reason,
                     blocker: runtime.blocker,
@@ -1375,6 +1376,15 @@ fn resolve_agent(
                     )
                 })
         }
+        crate::control::AgentTarget::Handle(handle) => agents
+            .into_iter()
+            .find(|agent| agent.handle.as_deref() == Some(handle.as_str()))
+            .ok_or_else(|| {
+                ControlResponse::error_with(
+                    ControlErrorCode::AgentGone,
+                    format!("no agent called {handle} in this session"),
+                )
+            }),
         crate::control::AgentTarget::Ref(reference) => {
             let current_instance = ctx.state.current().session_instance.as_ref();
             if current_instance != Some(&reference.pane.session_instance) {

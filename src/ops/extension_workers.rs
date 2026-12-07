@@ -358,7 +358,7 @@ pub(crate) fn admit(
 fn pane_targets(command: &ControlCommand) -> Result<Vec<Option<PaneId>>, ControlResponse> {
     let agent = |target: &AgentTarget| match target {
         AgentTarget::Pane(id) => Ok(Some(*id)),
-        AgentTarget::Ref(_) => Err(not_permitted(
+        AgentTarget::Ref(_) | AgentTarget::Handle(_) => Err(not_permitted(
             "a placed process names an agent by its pane; a reference can reach a session other \
              than the one on screen",
         )),

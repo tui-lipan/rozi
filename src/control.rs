@@ -314,6 +314,19 @@ impl ControlCommand {
         )
     }
 
+    /// The agent this command names, for the CLI to resolve a handle in it.
+    pub(crate) fn agent_target_mut(&mut self) -> Option<&mut AgentTarget> {
+        match self {
+            Self::AgentGet { target }
+            | Self::AgentRead { target, .. }
+            | Self::AgentWait { target, .. }
+            | Self::AgentPrompt { target, .. }
+            | Self::AgentResponse { target }
+            | Self::AgentAsk { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
     /// The agent a UI routes this to by its reference: an `AgentTarget::Ref` goes to the session it
     /// names, on screen or held in the background.
     pub(crate) fn routed_agent_target(&self) -> Option<&AgentTarget> {
@@ -1312,6 +1325,10 @@ impl ControlCommand {
 pub enum AgentTarget {
     Pane(PaneId),
     Ref(crate::session::protocol::AgentRef),
+    /// An agent's handle, such as `codex-2`, as `--target` takes it. Never sent: the CLI looks the
+    /// handle up and sends the agent's reference instead.
+    #[serde(skip)]
+    Handle(String),
 }
 
 /// Which of the session's requests `agent-requests` lists, relative to the calling agent.
@@ -1348,6 +1365,10 @@ pub struct AgentInfo {
     pub workspace: usize,
     pub agent: String,
     pub label: String,
+    /// What other agents and `--target` call this agent, such as `codex-2`; written
+    /// `rozi:codex-2` in free text. Absent from a session that predates handles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
     pub state: crate::session::protocol::AgentState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -3086,6 +3107,12 @@ pub struct AgentRequestInfo {
     pub from_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_label: Option<String>,
+    /// The asking and asked agents' handles when the request was asked, such as `claude-1`. Absent
+    /// for an asker outside the session, and from servers that predate handles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_handle: Option<String>,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reply: bool,
@@ -3120,6 +3147,10 @@ pub struct AgentRequestSummary {
     pub from_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_handle: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reply: bool,
     pub state: AgentRequestState,
@@ -3177,6 +3208,8 @@ impl From<&AgentRequestInfo> for AgentRequestSummary {
             to: request.to.clone(),
             from_label: request.from_label.clone(),
             to_label: request.to_label.clone(),
+            from_handle: request.from_handle.clone(),
+            to_handle: request.to_handle.clone(),
             state: request.state,
             no_reply: request.no_reply,
             reason: request.reason.clone(),

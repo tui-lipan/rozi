@@ -253,6 +253,8 @@ pub struct SessionServer {
     agent_responses: responses::AgentResponseStore,
     agent_history: HashMap<PaneId, agent_history::PendingHistoryRead>,
     agent_requests: agent_requests::AgentRequestStore,
+    /// The numbers behind the session's agent handles, such as `codex-2`.
+    agent_handles: AgentHandles,
     /// The Enter of each prompt typed into a pane, until the program has taken the paste.
     held_submits: HashMap<PaneId, prompt_input::HeldSubmit>,
     /// How long a held Enter waits for its paste to be drawn before it is sent anyway.
@@ -782,6 +784,25 @@ struct TrackedAgentReference {
     /// The agent behind this reference was the pane's screen-detected agent, so its incarnation
     /// follows it while it runs; see `AgentScratch::carry_detected`.
     from_detected: bool,
+    /// Its handle, once [`AgentHandles`] has given it one. A replacement gets a new one.
+    handle: Option<String>,
+}
+
+/// Hands out agent handles: an agent's kind and the next number for that kind in this session.
+/// A number is never given out twice, so a handle written before an agent exited never names its
+/// successor.
+#[derive(Debug, Default)]
+struct AgentHandles {
+    next: HashMap<String, u64>,
+}
+
+impl AgentHandles {
+    fn next(&mut self, identity: &str) -> String {
+        let kind = protocol::agent_handle_kind(identity);
+        let number = self.next.entry(kind.clone()).or_insert(0);
+        *number += 1;
+        format!("{kind}-{number}")
+    }
 }
 
 /// The process a detection sweep named as a pane's agent.
@@ -2116,6 +2137,7 @@ impl SessionServer {
             agent_responses: Default::default(),
             agent_history: HashMap::new(),
             agent_requests: Default::default(),
+            agent_handles: AgentHandles::default(),
             held_submits: HashMap::new(),
             submit_max_delay: prompt_input::SUBMIT_MAX_DELAY,
             capture_waits: HashMap::new(),

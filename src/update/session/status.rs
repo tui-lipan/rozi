@@ -676,6 +676,7 @@ mod tests {
             answered,
             request_task: None,
             task_updated_at_unix_ms: None,
+            handle: None,
         };
         assert!(finished_records(&[record(3, 0)], &[record(4, 1)]).is_empty());
         assert_eq!(finished_records(&[record(4, 1)], &[record(5, 1)]), [None]);
@@ -692,6 +693,7 @@ mod tests {
             answered: 0,
             request_task: None,
             task_updated_at_unix_ms: None,
+            handle: None,
         };
         let moved = Some(RowKey::new("1/s", "b"));
         assert_eq!(

@@ -177,8 +177,18 @@ impl RenderedRow {
         theme: &Theme,
     ) -> Self {
         use crate::view::vocabulary::{ASKING, REQUEST_FOLLOW_UP, fields};
-        let from = agent_name(state, request.from.as_ref(), request.from_label.as_deref());
-        let to = agent_name(state, Some(&request.to), request.to_label.as_deref());
+        let from = agent_name(
+            state,
+            request.from.as_ref(),
+            request.from_label.as_deref(),
+            request.from_handle.as_deref(),
+        );
+        let to = agent_name(
+            state,
+            Some(&request.to),
+            request.to_label.as_deref(),
+            request.to_handle.as_deref(),
+        );
         // One cell between a guide and its row, as the sidebar's trees leave.
         let gap = (!guides.is_empty()).then(|| Span::new(" "));
         let mut label = guides;
@@ -270,8 +280,14 @@ fn chain_overlay(ctx: &Context<AppRoot>, root: &str) -> Element {
                     &ctx.state,
                     request.from.as_ref(),
                     request.from_label.as_deref(),
+                    request.from_handle.as_deref(),
                 ),
-                agent_name(&ctx.state, Some(&request.to), request.to_label.as_deref()),
+                agent_name(
+                    &ctx.state,
+                    Some(&request.to),
+                    request.to_label.as_deref(),
+                    request.to_handle.as_deref(),
+                ),
             )
         })
         .collect();

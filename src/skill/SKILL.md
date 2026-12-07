@@ -264,9 +264,12 @@ rozi agents response --target <PANE_ID> --format json
 rozi --session dev agents wait --target <PANE_ID> --until quiescent --timeout 2m
 ```
 
-**Addressing.** The pane id always goes after `--target`; `agents get 3` is refused. From a UI
-pane, a pane-number target addresses the session on screen; use `--here` or `--session <NAME>` for
-another. `list` and `get` return an opaque `ref`, and a prompt wait reply carries it too. Save it
+**Addressing.** The pane id or the agent's handle always goes after `--target`; `agents get 3` is
+refused. A handle, such as `codex-2` (`handle` in `list` JSON), names one agent for the life of the
+session, so a replacement in the same pane never receives what you send it. **When you mention
+another agent in text, to the user or in a hand-off, write its handle as `rozi:codex-2`**: rozi
+links it to that agent's pane. From a UI pane, a pane-number target addresses the session on
+screen; use `--here` or `--session <NAME>` for another. `list` and `get` return an opaque `ref`, and a prompt wait reply carries it too. Save it
 and pass `--ref '<json>'` instead of `--target` on later commands: a replacement agent in the same
 pane then fails the command instead of receiving it. A pane can list several agents, such as a
 client's background conversations. `--target` names the one on screen; the others need their `ref`.
@@ -377,8 +380,9 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
 - `agents prompt` types exact text, such as a slash command, and its `--result` falls back to the
   terminal. Use it when the input itself matters, not to collect an answer.
 
-**Answering.** A request that arrives in your own prompt starts with `Request <id> from <asker>`,
-and `following <id>` when it continues a conversation, and ends by naming the reply command. Pipe
+**Answering.** A request that arrives in your own prompt starts with
+`Request <id> for <your handle> from <asker>`, the asker named by handle when it is an agent, and
+`following <id>` when it continues a conversation, and ends by naming the reply command. Pipe
 the whole answer to it; the reply text is all the asker receives. With `--format text`,
 `reply` prints one line instead of the request as JSON:
 

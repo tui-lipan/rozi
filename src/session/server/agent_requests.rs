@@ -1009,19 +1009,19 @@ impl SessionServer {
             Some((parent, root, depth)) => (Some(parent), root, depth),
             None => (None, id.clone(), 1),
         };
-        let label = |agent: &protocol::AgentRef| {
-            self.current_agent_runtime(agent)
-                .ok()
-                .map(|runtime| runtime.label)
-        };
+        let asker = from
+            .as_ref()
+            .and_then(|from| self.current_agent_runtime(from).ok());
+        let from_handle = asker.as_ref().and_then(|runtime| runtime.handle.clone());
         let from_label = match &from {
-            Some(from) => label(from),
+            Some(_) => asker.map(|runtime| runtime.label),
             None => outside_asker_label(asker_label),
         };
         let target_agent = match self.current_agent_runtime(&to) {
             Ok(runtime) => runtime,
             Err(response) => return response,
         };
+        let to_handle = target_agent.handle;
         let to_label = Some(target_agent.label);
         let info = AgentRequestInfo {
             conversation: Some(conversation.unwrap_or_else(|| id.clone())),
@@ -1030,6 +1030,8 @@ impl SessionServer {
             parent,
             from_label,
             to_label,
+            from_handle,
+            to_handle,
             from_native_session,
             from,
             to_native_session: to_native_session.clone(),
@@ -2763,20 +2765,25 @@ impl SessionServer {
             Some(from) => {
                 // A one-way message stays queued after its sender exits. The label was recorded
                 // when it was asked, and the reference still names that pane.
-                let (label, pane) = self
-                    .current_agent_runtime(from)
-                    .ok()
-                    .map(|runtime| (runtime.label, runtime.reference.pane.pane_id))
-                    .unwrap_or_else(|| {
-                        (
-                            request.from_label.clone().unwrap_or_default(),
-                            from.pane.pane_id,
-                        )
-                    });
-                Some(if label.is_empty() {
+                let runtime = self.current_agent_runtime(from).ok();
+                let label = runtime
+                    .as_ref()
+                    .map(|runtime| runtime.label.clone())
+                    .or_else(|| request.from_label.clone())
+                    .unwrap_or_default();
+                let handle = request
+                    .from_handle
+                    .clone()
+                    .or_else(|| runtime.and_then(|runtime| runtime.handle));
+                let pane = from.pane.pane_id;
+                let place = if label.is_empty() {
                     format!("pane {pane}")
                 } else {
                     format!("{label} in pane {pane}")
+                };
+                Some(match handle {
+                    Some(handle) => format!("{}{handle} ({place})", protocol::AGENT_HANDLE_PREFIX),
+                    None => place,
                 })
             }
             None => request
@@ -2815,10 +2822,16 @@ impl SessionServer {
     }
 
     fn request_frame(&self, request: &AgentRequestInfo) -> String {
+        // Naming the agent to itself lets it tell others who it is, as the asker is named.
+        let target = request
+            .to_handle
+            .as_ref()
+            .map(|handle| format!(" for {}{handle}", protocol::AGENT_HANDLE_PREFIX))
+            .unwrap_or_default();
         let asker = self
             .asker(request)
-            .map(|asker| format!(" from {asker}"))
-            .unwrap_or_default();
+            .map(|asker| format!("{target} from {asker}"))
+            .unwrap_or(target);
         let prompt = if request.prompt.len() > INLINE_PROMPT_BYTES {
             pointer(request)
         } else {

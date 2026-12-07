@@ -139,6 +139,13 @@
             "null"
           ]
         },
+        "handle": {
+          "description": "What other agents and `--target` call this agent, such as `codex-2`; written\n`rozi:codex-2` in free text. Absent from a session that predates handles.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "label": {
           "type": "string"
         },
@@ -363,6 +370,13 @@
           ],
           "description": "The asking agent, absent when the caller was not an agent."
         },
+        "from_handle": {
+          "description": "The asking and asked agents' handles when the request was asked, such as `claude-1`. Absent\nfor an asker outside the session, and from servers that predate handles.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "from_label": {
           "description": "What the asking and asked agents were called when the request was asked, such as\n`Claude Code`, so the request keeps naming them after they exit or are replaced.",
           "type": [
@@ -418,6 +432,12 @@
         },
         "to": {
           "$ref": "#/$defs/AgentRef"
+        },
+        "to_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "to_label": {
           "type": [
@@ -516,6 +536,12 @@
             }
           ]
         },
+        "from_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "from_label": {
           "type": [
             "string",
@@ -571,6 +597,12 @@
         },
         "to": {
           "$ref": "#/$defs/AgentRef"
+        },
+        "to_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "to_label": {
           "type": [
@@ -722,6 +754,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "handle": {
+          "description": "The agent's handle, such as `codex-2`, written `rozi:codex-2` in free text. Absent from\nservers that predate handles, and for a moment after an agent is first seen.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "identity": {
           "$ref": "#/$defs/AgentIdentity"

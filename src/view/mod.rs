@@ -401,16 +401,6 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         .style(theme.primary.patch(Style::new().bg(theme.surface.backdrop)))
         .child(workspace_layer);
 
-    // A one-cell spacer supplies a live region without painting or taking pointer focus.
-    let mut copy_status = Element::from(Spacer::new().width(Length::Px(1)).height(Length::Px(1)))
-        .key("copy-mode-status")
-        .semantic_role(tui_lipan::automation::SemanticRole::Status)
-        .semantic_live(tui_lipan::automation::SemanticLive::Polite);
-    if let Some(message) = &ctx.state.copy_announcement {
-        copy_status = copy_status.semantic_name(message.as_str());
-    }
-    root = root.child(copy_status);
-
     // The scratchpad renders above the dimmed workspace: a transparent catcher swallows clicks
     // meant for the dimmed panes and dismisses the scratchpad when clicked; the dropdown slides
     // up from the bottom. Modal dialogs stack above the scratchpad, so it dims by the dialog

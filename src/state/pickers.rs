@@ -532,14 +532,18 @@ pub struct AgentPickerState {
     pub tab_selected: Vec<(AgentPickerTab, AgentLocation)>,
 }
 
-/// The requests between the session's agents: a list of them, or one chain of them drawn as a
-/// sequence diagram.
+/// The conversations between the session's agents: a list of them, or one read as a transcript.
 pub struct AgentConversationsState {
     pub input: TextInput,
-    /// The highlighted request, by id: rows are rebuilt whenever the server reports a change.
+    /// The highlighted conversation, by id: rows are rebuilt whenever the server reports a change.
     pub selected: Option<String>,
-    /// The chain shown as a diagram, by its root request's id; `None` shows the list.
-    pub chain: Option<String>,
+    /// The conversation read as a transcript, by id; `None` shows the list.
+    pub open: Option<String>,
+    /// The highlighted message in the transcript.
+    pub message: Option<TranscriptMessage>,
+    /// What each request said, fetched from the session server while the view is open. Requests
+    /// arrive without their text, which only a client allowed to read agent content may fetch.
+    pub texts: HashMap<String, RequestText>,
 }
 
 impl AgentConversationsState {
@@ -547,7 +551,40 @@ impl AgentConversationsState {
         Self {
             input: TextInput::new(""),
             selected,
-            chain: None,
+            open: None,
+            message: None,
+            texts: HashMap::new(),
+        }
+    }
+}
+
+/// One message in a transcript: a request as asked, or what came back for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptMessage {
+    pub request: String,
+    /// The answer, or how the request ended, rather than the request itself.
+    pub reply: bool,
+}
+
+/// A request's text as this client has it.
+#[derive(Clone, Debug)]
+pub enum RequestText {
+    /// Asked for the version last changed at this time, on the server's clock.
+    Loading(u64),
+    Loaded(Box<crate::control::AgentRequestInfo>),
+    /// The server would not give it, saying why.
+    Unavailable(String),
+}
+
+impl RequestText {
+    /// Whether this is the text of a request last changed at `updated_at` or later, or on its
+    /// way. Later, because the text can be fresher than the list it was fetched for.
+    pub fn is_current(&self, updated_at: u64) -> bool {
+        match self {
+            Self::Loading(at) => *at >= updated_at,
+            Self::Loaded(info) => info.updated_at_unix_ms >= updated_at,
+            // Asking again would only be refused again.
+            Self::Unavailable(_) => true,
         }
     }
 }

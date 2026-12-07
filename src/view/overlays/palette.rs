@@ -329,6 +329,7 @@ pub(crate) struct OverlayPalette<'a, T> {
     description_wins: Option<Length>,
     detail: Option<Element>,
     depth: u16,
+    spotlight: Option<Vec<Key>>,
 }
 
 impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
@@ -366,7 +367,15 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             description_wins: None,
             detail: None,
             depth: 0,
+            spotlight: None,
         }
+    }
+
+    /// Dim what is beneath with the picker's own backdrop, keeping the widgets `keys` names lit.
+    /// See [`wrap_palette_spotlit`].
+    pub(crate) fn spotlight(mut self, keys: Vec<Key>) -> Self {
+        self.spotlight = Some(keys);
+        self
     }
 
     /// Let row descriptions win the row over labels, down to `min_label` of it.
@@ -538,6 +547,7 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             description_wins,
             detail,
             depth,
+            spotlight,
         } = self;
 
         let confirm = armed_row.as_ref().and_then(|_| {
@@ -626,7 +636,7 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             body = body.child(overlay_hints(ctx, &actions));
         }
 
-        wrap_palette(
+        wrap_palette_spotlit(
             ctx,
             title,
             header_right,
@@ -635,6 +645,7 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             body,
             Length::Px(width),
             depth,
+            spotlight,
         )
     }
 }
@@ -724,6 +735,34 @@ pub(super) fn wrap_palette(
     width: Length,
     depth: u16,
 ) -> Element {
+    wrap_palette_spotlit(
+        ctx,
+        title,
+        header_right,
+        key,
+        close,
+        body,
+        width,
+        depth,
+        None,
+    )
+}
+
+/// [`wrap_palette`], optionally pointing at something behind the dialog. With `spotlight`, the
+/// dialog dims the screen with its own backdrop rather than leaving that to the session layer
+/// (see [`crate::state::State::dialog_owns_backdrop`]), so the widgets it names stay lit.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn wrap_palette_spotlit(
+    ctx: &Context<AppRoot>,
+    title: Cow<'_, str>,
+    header_right: Option<Cow<'_, str>>,
+    key: &'static str,
+    close: Msg,
+    body: VStack,
+    width: Length,
+    depth: u16,
+    spotlight: Option<Vec<Key>>,
+) -> Element {
     let name = title.to_string();
     let modal = match header_right {
         None => action_palette_modal_with_width(ctx, &title, 0)
@@ -754,10 +793,26 @@ pub(super) fn wrap_palette(
                 .child(panel)
         }
     };
+    let modal = match spotlight {
+        Some(keys) => modal
+            .backdrop_style(owned_backdrop(&ctx.state.theme))
+            .spotlight(keys),
+        None => modal,
+    };
     nest_modal(ctx, modal, depth)
         .on_close(ctx.link().callback(move |_| close.clone()))
         .key(key)
         .semantic_name(name)
+}
+
+/// The backdrop of a dialog that dims the screen itself: as far as the session layer's dim goes,
+/// toward the theme's backdrop. A backdrop the host terminal never reported has no color to tint
+/// toward, so the screen dims instead.
+fn owned_backdrop(theme: &Theme) -> Style {
+    match theme.surface.backdrop {
+        Color::Reset | Color::Backdrop | Color::Transparent => Style::new().dim_by(0.5),
+        _ => receding_backdrop(theme),
+    }
 }
 
 /// Stack a picker `depth` layers above the picker it was opened from, like a Settings choice:

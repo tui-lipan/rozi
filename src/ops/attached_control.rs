@@ -393,6 +393,9 @@ fn answer(
             Update::full()
         }
         AttachedReply::Sharing(kind) => crate::ops::sharing::answered(ctx, epoch, kind, response),
+        AttachedReply::AgentRequestText(id) => {
+            crate::ops::agent_conversations::text_arrived(ctx, epoch, id, response)
+        }
     }
 }
 

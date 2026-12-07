@@ -227,9 +227,12 @@ pub fn attached_control_refusal(
                 ControlErrorCode::ReadOnly,
                 "read-only clients cannot invoke or cancel actions",
             )),
+        // Reading a request by its id asks nothing of the caller, and `serve_control` still checks
+        // the client may read agent content.
         ControlCommand::RecordList
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentRequest { .. }
         | ControlCommand::ExtensionsStatus => None,
         ControlCommand::ExtensionsDeploy { .. } | ControlCommand::ExtensionsUndeploy { .. }
             if read_only =>
@@ -273,7 +276,6 @@ pub fn attached_control_refusal(
         | ControlCommand::AgentReply { .. }
         | ControlCommand::AgentReplyLater { .. }
         | ControlCommand::AgentAwait { .. }
-        | ControlCommand::AgentRequest { .. }
         | ControlCommand::AgentRequests { .. }
         | ControlCommand::AgentCancel { .. }
         | ControlCommand::AgentAttach { .. }
@@ -283,7 +285,7 @@ pub fn attached_control_refusal(
         )),
         _ => Some((
             ControlErrorCode::Unsupported,
-            "only recording commands and agent waits, prompts, and responses are run by the session server for an attached client",
+            "only recording commands and agent waits, prompts, responses, and request reads are run by the session server for an attached client",
         )),
     }
 }

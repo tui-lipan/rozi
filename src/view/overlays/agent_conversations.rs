@@ -1,113 +1,199 @@
 use super::*;
-use tui_lipan::{SearchEntry, TreeGuides};
+use tui_lipan::{MarkdownSpacing, SearchEntry, SourceSpacing};
 
 use crate::control::{AgentRequestState, AgentRequestSummary};
+use crate::session::protocol::AgentRef;
+use crate::state::{RequestText, TranscriptMessage};
 use crate::view::agent_requests::{
-    ChainEvent, agent_name, chain_events, is_follow_up, not_a_reply, requests, short_duration,
-    state_word, threaded,
+    Conversation, agent_name, conversations, is_follow_up, not_a_reply, pane_of, requests,
+    short_duration, state_word, transcript,
 };
-use crate::view::vocabulary::SEPARATOR;
-use crate::view::widget_keys::{agent_conversations_chain_key, agent_conversations_key};
+use crate::view::vocabulary::{ASKING, SEPARATOR, fields};
+use crate::view::widget_keys::{agent_conversations_key, agent_conversations_transcript_key};
 
 const WIDTH: u16 = 110;
-/// Modal border and the hint footer around the diagram.
-const CHAIN_CHROME_ROWS: u16 = 4;
+/// Modal border and the hint footer around a transcript.
+const TRANSCRIPT_CHROME_ROWS: u16 = 4;
+/// Lets a selection run from one message into the next.
+const TRANSCRIPT_SELECTION: &str = "rozi-agent-transcript";
 
-/// The requests between the session's agents: a list grouped by whether they still wait, and one
-/// chain of them drawn as a sequence diagram.
-///
-/// Requests arrive from the session server without their prompts or answers, so this shows who
-/// asks whom and how far each got, never what was said.
+/// The conversations between the session's agents, and one of them read as a transcript. The
+/// agents it shows stay lit behind it.
 pub(crate) fn agent_conversations_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(view) = ctx.state.agent_conversations.as_ref() else {
         return Text::new("").into();
     };
-    match view.chain.as_deref() {
-        Some(root) => chain_overlay(ctx, root),
+    match view.open.as_deref() {
+        Some(conversation) => transcript_overlay(ctx, conversation),
         None => list_overlay(ctx, view.selected.as_deref(), view.input.text()),
     }
 }
 
+/// Who a conversation's agents are, in the order they first spoke, with what each is called.
+struct Speakers {
+    agents: Vec<(Option<AgentRef>, String)>,
+}
+
+impl Speakers {
+    fn new(state: &crate::state::State, conversation: &Conversation<'_>) -> Self {
+        let mut speakers = Self { agents: Vec::new() };
+        for request in &conversation.requests {
+            speakers.add(request.from.as_ref(), from_name(state, request));
+            speakers.add(Some(&request.to), to_name(state, request));
+        }
+        speakers
+    }
+
+    fn add(&mut self, agent: Option<&AgentRef>, name: String) {
+        if !self.agents.iter().any(|(_, known)| *known == name) {
+            self.agents.push((agent.cloned(), name));
+        }
+    }
+
+    /// The color `name` speaks in: the first agent the accent, the second info, and so on.
+    fn style(&self, theme: &Theme, name: &str) -> Style {
+        let index = self
+            .agents
+            .iter()
+            .position(|(_, known)| known == name)
+            .unwrap_or(0);
+        match index % 4 {
+            0 => fg_only(&theme.accent),
+            1 => Style::new().fg(theme.status.info),
+            2 => Style::new().fg(theme.status.success),
+            _ => Style::new().fg(theme.status.warning),
+        }
+    }
+
+    /// The panes on screen running the agents named, to keep lit behind the dialog.
+    fn panes(&self, state: &crate::state::State, names: &[&str]) -> Vec<Key> {
+        self.agents
+            .iter()
+            .filter(|(_, name)| names.contains(&name.as_str()))
+            .filter_map(|(agent, _)| pane_of(state, agent.as_ref()?))
+            .filter_map(|pane| pane_key(state, pane))
+            .collect()
+    }
+
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.agents.iter().map(|(_, name)| name.as_str())
+    }
+}
+
+fn from_name(state: &crate::state::State, request: &AgentRequestSummary) -> String {
+    agent_name(
+        state,
+        request.from.as_ref(),
+        request.from_label.as_deref(),
+        request.from_handle.as_deref(),
+    )
+}
+
+fn to_name(state: &crate::state::State, request: &AgentRequestSummary) -> String {
+    agent_name(
+        state,
+        Some(&request.to),
+        request.to_label.as_deref(),
+        request.to_handle.as_deref(),
+    )
+}
+
+/// The key of `pane`'s body, which a spotlight keeps lit.
+fn pane_key(state: &crate::state::State, pane: crate::pane::id::PaneId) -> Option<Key> {
+    state
+        .attachment
+        .workspaces
+        .iter()
+        .flat_map(|workspace| workspace.panes.iter())
+        .find(|candidate| candidate.id == pane)
+        .map(|pane| pane.keys.body.clone())
+}
+
+/// The first line of what a request said, for a list row.
+fn excerpt(texts: &std::collections::HashMap<String, RequestText>, id: &str) -> Option<String> {
+    let Some(RequestText::Loaded(info)) = texts.get(id) else {
+        return None;
+    };
+    let line = info
+        .prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    let line = line
+        .trim_start_matches(['#', '>', '-', '*', ' '])
+        .replace("**", "")
+        .replace('`', "");
+    Some(line.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> Element {
     let theme = &ctx.state.theme;
-    let all = requests(&ctx.state);
-    let rows = threaded(all);
+    let texts = ctx
+        .state
+        .agent_conversations
+        .as_ref()
+        .map(|view| &view.texts);
     let now = crate::view::agent_requests::server_now_ms(&ctx.state).unwrap_or(0);
-    // A conversation lists under Waiting while any request in it waits, so it is never split.
-    let waiting_conversations: std::collections::HashSet<&str> = all
-        .iter()
-        .filter(|request| !request.state.is_resolved())
-        .map(AgentRequestSummary::conversation)
-        .collect();
-    // The same branch guides as the sidebar's trees, so a chain reads like any other tree.
-    let guides = TreeGuides::new(IndentStyle::Branch).guide_style(fg_only(&theme.muted));
-    let max_depth = rows
-        .iter()
-        .map(|(_, branch)| branch.depth())
-        .max()
-        .unwrap_or(0);
-    let rendered: Arc<Vec<RenderedRow>> = Arc::new(
-        rows.iter()
-            .map(|(request, branch)| {
-                let waiting = waiting_conversations.contains(request.conversation());
-                let guides = guides.spans(branch, max_depth);
-                RenderedRow::new(&ctx.state, request, guides, waiting, now, theme)
+    let listed = conversations(requests(&ctx.state));
+    let rows: Arc<Vec<Row>> = Arc::new(
+        listed
+            .iter()
+            .map(|conversation| {
+                let excerpt = texts.and_then(|texts| excerpt(texts, &conversation.first().id));
+                Row::new(&ctx.state, conversation, excerpt, now, theme)
             })
             .collect(),
     );
     let mut groups: Vec<(&'static str, Vec<SearchEntry<String>>)> = Vec::new();
-    for row in rendered.iter() {
+    for row in rows.iter() {
         let title = if row.waiting { "Waiting" } else { "Settled" };
-        let entry = SearchEntry::Item(
-            SearchItem::new(row.search.clone(), row.id.clone())
-                .aliases(vec![row.conversation.clone()]),
-        );
+        let entry = SearchEntry::Item(SearchItem::new(row.search.clone(), row.id.clone()));
         match groups.iter_mut().find(|(group, _)| *group == title) {
             Some((_, items)) => items.push(entry),
             None => groups.push((title, vec![entry])),
         }
     }
-    // Waiting first, whatever order the chains came in.
+    // Waiting first, whatever order the conversations came in.
     groups.sort_by_key(|(title, _)| *title != "Waiting");
     let entries = crate::view::search_entries_with_groups(groups);
-    let ordered: Vec<&RenderedRow> = {
-        let mut ordered: Vec<&RenderedRow> = rendered.iter().filter(|row| row.waiting).collect();
-        ordered.extend(rendered.iter().filter(|row| !row.waiting));
+    let ordered: Vec<&Row> = {
+        let mut ordered: Vec<&Row> = rows.iter().filter(|row| row.waiting).collect();
+        ordered.extend(rows.iter().filter(|row| !row.waiting));
         ordered
     };
     let selected_row = selected.and_then(|id| ordered.iter().position(|row| row.id == id));
-    let selected_id = selected_row.map(|index| ordered[index].id.clone());
+    let current = selected_row.map(|index| ordered[index]);
+    let spotlight = current.map_or_else(Vec::new, |row| row.panes.clone());
+    let go_to = current.and_then(|row| row.go_to);
     let actions = vec![
         OverlayAction::new(
             "enter",
-            "show conversation",
-            selected_id
-                .clone()
-                .map(Msg::AgentConversationsOpenChain)
+            "read",
+            current
+                .map(|row| Msg::AgentConversationsOpen(row.id.clone()))
                 .unwrap_or(Msg::CloseAgentConversations),
-            selected_id.is_some(),
+            current.is_some(),
         )
         .hint_only(),
         OverlayAction::new(
             "ctrl-g",
             "go to",
-            selected_id
-                .clone()
+            go_to
                 .map(Msg::AgentConversationsGoTo)
                 .unwrap_or(Msg::CloseAgentConversations),
-            selected_id.is_some(),
+            go_to.is_some(),
         ),
     ];
     let empty_text = if query.trim().is_empty() {
-        "No requests between agents in this session".to_string()
+        "No conversations between agents in this session".to_string()
     } else {
-        format!("No requests match `{}`", query.trim())
+        format!("No conversations match `{}`", query.trim())
     };
     let fallback = ctx
         .link()
         .key_handler(|key| key.is(KeyCode::Esc).then_some(Msg::CloseAgentConversations));
-    let items = Arc::clone(&rendered);
-    let gutters = Arc::clone(&rendered);
+    let items = Arc::clone(&rows);
+    let gutters = Arc::clone(&rows);
     OverlayPalette::new(
         "Agent conversations",
         agent_conversations_key(),
@@ -116,13 +202,13 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
     )
     .entries(entries)
     .preserve_groups(true)
+    .preserve_item_order(true)
     .item_key(|item| Arc::from(item.value.as_str()))
     .render_item(Arc::new(move |item, _highlight| {
         let row = items.iter().find(|row| row.id == item.value)?;
         Some(
             ListItem::from_spans(row.label.clone())
                 .description_spans(row.description.clone())
-                .primary_truncate_description_first(false)
                 .primary_description_gap(2),
         )
     }))
@@ -141,6 +227,7 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
     .selected(selected_row)
     .empty_text(empty_text)
     .fallback_interceptor(fallback)
+    .spotlight(spotlight)
     .on_query_change(
         ctx.link()
             .callback(|query: Arc<str>| Msg::AgentConversationsQueryChanged(query.to_string())),
@@ -149,15 +236,14 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
         Msg::AgentConversationsSelect(event.item.value.clone())
     }))
     .on_activate(ctx.link().callback(|event: SearchEvent<String>| {
-        Msg::AgentConversationsOpenChain(event.item.value.clone())
+        Msg::AgentConversationsOpen(event.item.value.clone())
     }))
     .render(ctx)
 }
 
-/// What one list row draws.
-struct RenderedRow {
+/// What one conversation's row draws.
+struct Row {
     id: String,
-    conversation: String,
     search: String,
     label: Vec<Span>,
     description: Vec<Span>,
@@ -165,268 +251,464 @@ struct RenderedRow {
     style: Style,
     waiting: bool,
     delivered: bool,
+    /// The panes of its agents, kept lit while it is highlighted.
+    panes: Vec<Key>,
+    /// Where `ctrl-g` goes: the pane of the agent its first request was sent to.
+    go_to: Option<crate::pane::id::PaneId>,
 }
 
-impl RenderedRow {
+impl Row {
     fn new(
         state: &crate::state::State,
-        request: &AgentRequestSummary,
-        guides: Vec<Span>,
-        waiting: bool,
+        conversation: &Conversation<'_>,
+        excerpt: Option<String>,
         now: u64,
         theme: &Theme,
     ) -> Self {
-        use crate::view::vocabulary::{ASKING, REQUEST_FOLLOW_UP, fields};
-        let from = agent_name(
-            state,
-            request.from.as_ref(),
-            request.from_label.as_deref(),
-            request.from_handle.as_deref(),
-        );
-        let to = agent_name(
-            state,
-            Some(&request.to),
-            request.to_label.as_deref(),
-            request.to_handle.as_deref(),
-        );
-        // One cell between a guide and its row, as the sidebar's trees leave.
-        let gap = (!guides.is_empty()).then(|| Span::new(" "));
-        let mut label = guides;
-        label.extend(gap);
-        label.extend([
-            Span::new(from.clone()),
+        let first = conversation.first();
+        let latest = conversation.latest();
+        let speakers = Speakers::new(state, conversation);
+        let from = from_name(state, first);
+        let to = to_name(state, first);
+        let others = speakers.agents.len().saturating_sub(2);
+        let mut label = vec![
+            Span::new(from.clone()).style(speakers.style(theme, &from)),
             Span::new(format!(" {ASKING} ")).style(fg_only(&theme.muted)),
-            Span::new(to.clone()),
-        ]);
-        let age = if !request.state.is_resolved() {
-            short_duration(now.saturating_sub(request.created_at_unix_ms))
+            Span::new(to.clone()).style(speakers.style(theme, &to)),
+        ];
+        if others > 0 {
+            label.push(Span::new(format!(" +{others}")).style(fg_only(&theme.muted)));
+        }
+        if let Some(excerpt) = excerpt.as_ref() {
+            label.push(Span::new(format!("  {excerpt}")).style(fg_only(&theme.primary)));
+        }
+        let waiting = conversation.waiting();
+        let age = if waiting {
+            short_duration(now.saturating_sub(latest.created_at_unix_ms))
         } else {
-            short_duration(
-                request
-                    .updated_at_unix_ms
-                    .saturating_sub(request.created_at_unix_ms),
-            )
+            short_duration(now.saturating_sub(latest.updated_at_unix_ms))
         };
-        let (glyph, style) = match request.state {
-            AgentRequestState::Queued => ("◌", fg_only(&theme.muted)),
-            AgentRequestState::Active => ("●", fg_only(&theme.accent)),
-            AgentRequestState::Answered | AgentRequestState::Delivered => {
-                ("✓", Style::new().fg(theme.status.success))
-            }
-            AgentRequestState::Failed => ("✗", Style::new().fg(theme.status.error)),
-            AgentRequestState::Cancelled | AgentRequestState::Unknown => {
-                ("○", fg_only(&theme.muted))
-            }
-        };
-        let reason = request
-            .reason
-            .clone()
-            .filter(|_| {
-                matches!(
-                    request.state,
-                    AgentRequestState::Queued | AgentRequestState::Failed
-                )
-            })
-            .unwrap_or_default();
-        let provenance = not_a_reply(request).unwrap_or_default();
-        let follow_up = if is_follow_up(request) {
-            REQUEST_FOLLOW_UP
-        } else {
-            ""
-        };
+        let (glyph, style) = state_mark(theme, latest.state);
+        let asks = conversation.requests.len();
         let text = fields([
-            state_word(request).to_string(),
-            provenance.to_string(),
+            state_word(latest).to_string(),
+            if asks > 1 {
+                crate::view::vocabulary::count(asks, "request")
+            } else {
+                String::new()
+            },
             age,
-            reason,
-            follow_up.to_string(),
         ]);
-        let description = vec![Span::new(text).style(style)];
+        let names: Vec<&str> = speakers.names().collect();
+        let mut search = names.join(" ");
+        if let Some(excerpt) = excerpt {
+            search.push(' ');
+            search.push_str(&excerpt);
+        }
+        for request in &conversation.requests {
+            search.push(' ');
+            search.push_str(&request.id);
+        }
         Self {
-            id: request.id.clone(),
-            conversation: request.conversation().to_string(),
-            search: format!("{from} {to} {}", request.id),
+            id: conversation.id.to_string(),
+            search,
             label,
-            description,
+            description: vec![Span::new(text).style(style)],
             glyph,
             style,
             waiting,
-            delivered: request.state == AgentRequestState::Active,
+            delivered: latest.state == AgentRequestState::Active,
+            panes: speakers.panes(state, &names),
+            go_to: pane_of(state, &first.to),
         }
     }
 }
 
-/// One chain as a sequence diagram: a lifeline per agent, an arrow for each request asked, an
-/// activation bar while its agent answers, and a dashed arrow back when it settles.
-fn chain_overlay(ctx: &Context<AppRoot>, root: &str) -> Element {
+fn state_mark(theme: &Theme, state: AgentRequestState) -> (&'static str, Style) {
+    match state {
+        AgentRequestState::Queued => ("◌", fg_only(&theme.muted)),
+        AgentRequestState::Active => ("●", fg_only(&theme.accent)),
+        AgentRequestState::Answered | AgentRequestState::Delivered => {
+            ("✓", Style::new().fg(theme.status.success))
+        }
+        AgentRequestState::Failed => ("✗", Style::new().fg(theme.status.error)),
+        AgentRequestState::Cancelled | AgentRequestState::Unknown => ("○", fg_only(&theme.muted)),
+    }
+}
+
+/// One conversation as a chat: each request as its agent asked it and each answer as it came back,
+/// in the order they were sent. The agent who sent the highlighted message stays lit behind the
+/// dialog; `↑` and `↓` move between messages.
+fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
     let theme = &ctx.state.theme;
     let all = requests(&ctx.state);
-    let events = chain_events(all, root);
-    let now = crate::view::agent_requests::server_now_ms(&ctx.state).unwrap_or(0);
-    let mut participants: Vec<String> = Vec::new();
-    let mut add = |name: String| {
-        if !participants.contains(&name) {
-            participants.push(name);
-        }
+    let listed = conversations(all);
+    let Some(conversation) = listed.iter().find(|conversation| conversation.id == id) else {
+        return gone_overlay(ctx);
     };
-    let names: Vec<(String, String)> = events
-        .iter()
-        .map(|event| {
-            let request = match event {
-                ChainEvent::Ask(request) | ChainEvent::Settle(request) => request,
-            };
-            (
-                agent_name(
-                    &ctx.state,
-                    request.from.as_ref(),
-                    request.from_label.as_deref(),
-                    request.from_handle.as_deref(),
-                ),
-                agent_name(
-                    &ctx.state,
-                    Some(&request.to),
-                    request.to_label.as_deref(),
-                    request.to_handle.as_deref(),
-                ),
-            )
-        })
-        .collect();
-    for (from, to) in &names {
-        add(from.clone());
-        add(to.clone());
-    }
-    let mut diagram = SequenceDiagram::new()
-        .minimal()
-        .max_label_cells(Some(28))
-        .lifeline_style(fg_only(&theme.muted))
-        .participant_style(rozi_chrome(theme).bold())
-        .message_label_style(fg_only(&theme.primary))
-        .activation_style(fg_only(&theme.accent))
-        .padding((1, 2, 1, 2));
-    for name in &participants {
-        diagram = diagram.participant(name.clone());
-    }
-    let muted = fg_only(&theme.muted);
-    for (event, (from, to)) in events.iter().zip(names) {
-        diagram = diagram.message(match event {
-            ChainEvent::Ask(request) => {
-                let label = match request.state {
-                    AgentRequestState::Queued => format!(
-                        "{} {}",
-                        state_word(request),
-                        short_duration(now.saturating_sub(request.created_at_unix_ms))
-                    ),
-                    // Promised a later answer: the open bar is the agent still owing it.
-                    AgentRequestState::Active if request.answering_later() => {
-                        "ask · later".to_string()
-                    }
-                    _ => "ask".to_string(),
-                };
-                let delivered = request.state != AgentRequestState::Queued
-                    && !(request.state == AgentRequestState::Cancelled
-                        && request.updated_at_unix_ms == request.created_at_unix_ms);
-                let message = if request.state == AgentRequestState::Queued {
-                    SequenceMessage::async_(from.as_str(), to.as_str(), label).label_style(muted)
-                } else {
-                    SequenceMessage::sync(from.as_str(), to.as_str(), label)
-                };
-                message.activate_target(delivered)
-            }
-            ChainEvent::Settle(request) => {
-                let took = short_duration(
-                    request
-                        .updated_at_unix_ms
-                        .saturating_sub(request.created_at_unix_ms),
-                );
-                let (word, style) = match request.state {
-                    AgentRequestState::Answered if not_a_reply(request).is_some() => (
-                        not_a_reply(request).unwrap_or_default(),
-                        Style::new().fg(theme.status.warning),
-                    ),
-                    AgentRequestState::Answered => {
-                        ("answer", Style::new().fg(theme.status.success))
-                    }
-                    AgentRequestState::Delivered => {
-                        ("delivered", Style::new().fg(theme.status.success))
-                    }
-                    AgentRequestState::Failed => ("failed", Style::new().fg(theme.status.error)),
-                    _ => ("cancelled", fg_only(&theme.muted)),
-                };
-                let delivered = request.state != AgentRequestState::Cancelled
-                    || request.updated_at_unix_ms != request.created_at_unix_ms;
-                SequenceMessage::reply(to.as_str(), from.as_str(), format!("{word} · {took}"))
-                    .label_style(style)
-                    .line_style(style)
-                    .deactivate_source(delivered)
-            }
-        });
-    }
-    let waiting = all
-        .iter()
-        .filter(|request| request.conversation() == root && !request.state.is_resolved())
-        .count();
-    let selected = ctx
+    let view = ctx
         .state
         .agent_conversations
         .as_ref()
-        .and_then(|view| view.selected.clone());
-    let actions = vec![
-        OverlayAction::new("enter", "back", Msg::AgentConversationsBack, true),
-        OverlayAction::new(
-            "ctrl-g",
-            "go to",
-            selected
-                .clone()
-                .map(Msg::AgentConversationsGoTo)
-                .unwrap_or(Msg::AgentConversationsBack),
-            selected.is_some(),
-        ),
-    ];
-    let mut interceptor = overlay_interceptor(ctx, &actions);
-    let back = ctx
-        .link()
-        .key_handler(|key| key.is(KeyCode::Esc).then_some(Msg::AgentConversationsBack));
-    let keys = KeyHandler::new(move |key| interceptor.handle(key) || back.handle(key));
-    interceptor = keys;
-    let max_height = (ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100)
-        .saturating_sub(CHAIN_CHROME_ROWS)
-        .max(5);
-    // The modal hugs the diagram, so a chain of two agents is not lost in empty space.
-    let body = ScrollView::new()
-        .width(Length::Auto)
-        .align(Align::Center)
-        .child(diagram)
+        .expect("drawn while open");
+    let speakers = Speakers::new(&ctx.state, conversation);
+    let messages = transcript(all, id);
+    let selected = view
+        .message
+        .clone()
+        .filter(|message| messages.contains(message))
+        .or_else(|| messages.last().cloned());
+    let now = crate::view::agent_requests::server_now_ms(&ctx.state).unwrap_or(0);
+
+    let mut body = ScrollView::new()
+        .gap(1)
+        .padding((1, 1, 0, 1))
+        .ambient_page_scroll(true)
         .scrollbar(true)
         .scrollbar_config(modal_scrollbar_config(theme))
-        .height(Length::Auto)
-        .max_height(Length::Px(max_height));
+        .height(Length::Auto);
+    let mut speaker_of_selected = None;
+    for message in &messages {
+        let Some(request) = conversation
+            .requests
+            .iter()
+            .find(|request| request.id == message.request)
+        else {
+            continue;
+        };
+        let (speaker, addressee) = if message.reply {
+            (to_name(&ctx.state, request), from_name(&ctx.state, request))
+        } else {
+            (from_name(&ctx.state, request), to_name(&ctx.state, request))
+        };
+        let is_selected = selected.as_ref() == Some(message);
+        if is_selected {
+            speaker_of_selected = Some(speaker.clone());
+        }
+        body = body.child(message_element(
+            ctx,
+            MessageParts {
+                message,
+                request,
+                speaker: &speaker,
+                addressee: &addressee,
+                selected: is_selected,
+                text: view.texts.get(&request.id),
+                now,
+            },
+            &speakers,
+        ));
+    }
+    if let Some(message) = selected.as_ref() {
+        body = body.reveal_key(message_key(message));
+    }
+
+    let spotlight = speaker_of_selected
+        .as_deref()
+        .map_or_else(Vec::new, |name| speakers.panes(&ctx.state, &[name]));
+    let go_to = speaker_of_selected.as_deref().and_then(|name| {
+        speakers
+            .agents
+            .iter()
+            .find(|(_, known)| known == name)
+            .and_then(|(agent, _)| pane_of(&ctx.state, agent.as_ref()?))
+    });
+    let actions = vec![
+        OverlayAction::new(
+            "ctrl-g",
+            match speaker_of_selected.as_deref() {
+                Some(name) if go_to.is_some() => format!("go to {name}"),
+                _ => "go to".to_string(),
+            },
+            go_to
+                .map(Msg::AgentConversationsGoTo)
+                .unwrap_or(Msg::AgentConversationsBack),
+            go_to.is_some(),
+        ),
+        OverlayAction::new("esc", "back", Msg::AgentConversationsBack, true),
+    ];
+    let index = selected
+        .as_ref()
+        .and_then(|message| messages.iter().position(|candidate| candidate == message));
+    let step = {
+        let messages = messages.clone();
+        move |delta: isize| -> Option<Msg> {
+            let last = messages.len().checked_sub(1)?;
+            let next = match (index, delta) {
+                (_, isize::MIN) => 0,
+                (_, isize::MAX) => last,
+                (Some(index), delta) => index.saturating_add_signed(delta).min(last),
+                (None, _) => last,
+            };
+            Some(Msg::AgentConversationsMessage(messages[next].clone()))
+        }
+    };
+    let actions_keys = overlay_interceptor(ctx, &actions);
+    let moves = ctx.link().key_handler(move |key| match key.code {
+        KeyCode::Up | KeyCode::Char('k') => step(-1),
+        KeyCode::Down | KeyCode::Char('j') => step(1),
+        KeyCode::Home => step(isize::MIN),
+        KeyCode::End => step(isize::MAX),
+        KeyCode::Esc => Some(Msg::AgentConversationsBack),
+        _ => None,
+    });
+    let keys = KeyHandler::new(move |key| actions_keys.handle(key) || moves.handle(key));
+    let max_height = (ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100)
+        .saturating_sub(TRANSCRIPT_CHROME_ROWS)
+        .max(5);
     let content = VStack::new()
         .height(Length::Auto)
         .child(
             KeyCapture::new()
                 .tab_stop(false)
-                .on_key(interceptor)
-                .key(agent_conversations_chain_key()),
+                .on_key(keys)
+                .key(agent_conversations_transcript_key()),
         )
-        .child(body)
+        .child(body.max_height(Length::Px(max_height)))
         .child(overlay_hints(ctx, &actions));
-    let count = participants_count_label(participants.len(), waiting);
-    wrap_palette(
+    let names: Vec<&str> = speakers.names().collect();
+    let waiting = conversation
+        .requests
+        .iter()
+        .filter(|request| !request.state.is_resolved())
+        .count();
+    let count = match waiting {
+        0 => crate::view::vocabulary::count(messages.len(), "message"),
+        waiting => format!(
+            "{}{SEPARATOR}{waiting} waiting",
+            crate::view::vocabulary::count(messages.len(), "message")
+        ),
+    };
+    wrap_palette_spotlit(
         ctx,
-        std::borrow::Cow::Borrowed("Conversation"),
+        std::borrow::Cow::Owned(names.join(" · ")),
         Some(std::borrow::Cow::Owned(count)),
-        "rozi-agent-conversation-chain",
+        "rozi-agent-conversation-transcript",
         Msg::AgentConversationsBack,
         content,
-        Length::Auto,
+        Length::Px(WIDTH),
         0,
+        Some(spotlight),
     )
 }
 
-fn participants_count_label(agents: usize, waiting: usize) -> String {
-    let agents = crate::view::vocabulary::count(agents, "agent");
-    match waiting {
-        0 => agents,
-        waiting => format!("{agents}{SEPARATOR}{waiting} waiting"),
+/// The transcript of a conversation that is no longer in the session's list.
+fn gone_overlay(ctx: &Context<AppRoot>) -> Element {
+    let actions = vec![OverlayAction::new(
+        "esc",
+        "back",
+        Msg::AgentConversationsBack,
+        true,
+    )];
+    let content = VStack::new()
+        .height(Length::Auto)
+        .child(
+            KeyCapture::new()
+                .tab_stop(false)
+                .on_key(overlay_interceptor(ctx, &actions))
+                .key(agent_conversations_transcript_key()),
+        )
+        .child(indented(
+            "This conversation is no longer in the session".into(),
+            fg_only(&ctx.state.theme.muted),
+        ))
+        .child(overlay_hints(ctx, &actions));
+    wrap_palette_spotlit(
+        ctx,
+        std::borrow::Cow::Borrowed("Conversation"),
+        None,
+        "rozi-agent-conversation-transcript",
+        Msg::AgentConversationsBack,
+        content,
+        Length::Px(WIDTH),
+        0,
+        Some(Vec::new()),
+    )
+}
+
+fn message_key(message: &TranscriptMessage) -> String {
+    format!(
+        "rozi-agent-message-{}-{}",
+        message.request,
+        if message.reply { "reply" } else { "ask" }
+    )
+}
+
+struct MessageParts<'a> {
+    message: &'a TranscriptMessage,
+    request: &'a AgentRequestSummary,
+    speaker: &'a str,
+    addressee: &'a str,
+    selected: bool,
+    text: Option<&'a RequestText>,
+    now: u64,
+}
+
+/// One message: who sent it to whom and when, then what it said, rendered as Markdown.
+fn message_element(
+    ctx: &Context<AppRoot>,
+    parts: MessageParts<'_>,
+    speakers: &Speakers,
+) -> Element {
+    let theme = &ctx.state.theme;
+    let MessageParts {
+        message,
+        request,
+        speaker,
+        addressee,
+        selected,
+        text,
+        now,
+    } = parts;
+    let muted = fg_only(&theme.muted);
+    let voice = speakers.style(theme, speaker);
+    let when = if message.reply {
+        format!(
+            "after {}",
+            short_duration(
+                request
+                    .updated_at_unix_ms
+                    .saturating_sub(request.created_at_unix_ms)
+            )
+        )
+    } else {
+        format!(
+            "{} ago",
+            short_duration(now.saturating_sub(request.created_at_unix_ms))
+        )
+    };
+    let tag = if message.reply {
+        not_a_reply(request).unwrap_or_default()
+    } else if request.no_reply {
+        crate::view::vocabulary::REQUEST_MESSAGE
+    } else if is_follow_up(request) {
+        crate::view::vocabulary::REQUEST_FOLLOW_UP
+    } else {
+        ""
+    };
+    let marker = if selected { "▌ " } else { "  " };
+    let mut header = vec![
+        Span::new(marker).style(voice),
+        Span::new(speaker.to_string()).style(voice.bold()),
+        Span::new(format!(" {ASKING} {addressee}")).style(muted),
+        Span::new(format!("{SEPARATOR}{when}")).style(muted),
+    ];
+    if !tag.is_empty() {
+        header.push(Span::new(format!("{SEPARATOR}{tag}")).style(muted));
+    }
+    let key = message_key(message);
+    let highlight = message.clone();
+    let mut element = VStack::new()
+        .height(Length::Auto)
+        .child(Text::from_spans(header));
+    element = match message_body(theme, message, request, text) {
+        Body::Markdown(markdown) => element.child(
+            DocumentView::new(markdown)
+                .markdown_spacing(MarkdownSpacing {
+                    heading_after: SourceSpacing::Never,
+                    ..MarkdownSpacing::BALANCED
+                })
+                .wrap(true)
+                .line_numbers(false)
+                .border(false)
+                .scrollbar(false)
+                .focusable(false)
+                .padding((0, 0, 0, 2))
+                .style(fg_only(&theme.primary))
+                .shared_selection_id(TRANSCRIPT_SELECTION)
+                .on_click(
+                    ctx.link()
+                        .callback(move |_| Msg::AgentConversationsMessage(highlight.clone())),
+                ),
+        ),
+        Body::Note(note, style) => element.child(indented(note, style)),
+    };
+    if !message.reply
+        && let Some(status) = pending_status(request, addressee, now)
+    {
+        element = element.child(indented(status, muted.italic()));
+    }
+    element.key(key)
+}
+
+/// A line set in under its message's header, as the message's text is.
+fn indented(text: String, style: Style) -> VStack {
+    VStack::new()
+        .height(Length::Auto)
+        .padding((0, 0, 0, 2))
+        .child(Text::new(text).style(style))
+}
+
+enum Body {
+    Markdown(String),
+    /// A line about the message rather than its text.
+    Note(String, Style),
+}
+
+fn message_body(
+    theme: &Theme,
+    message: &TranscriptMessage,
+    request: &AgentRequestSummary,
+    text: Option<&RequestText>,
+) -> Body {
+    let muted = fg_only(&theme.muted).italic();
+    if message.reply {
+        match request.state {
+            AgentRequestState::Failed => {
+                return Body::Note(
+                    format!(
+                        "Failed{}",
+                        request
+                            .reason
+                            .as_deref()
+                            .map(|reason| format!(": {reason}"))
+                            .unwrap_or_default()
+                    ),
+                    Style::new().fg(theme.status.error),
+                );
+            }
+            AgentRequestState::Cancelled => {
+                return Body::Note(
+                    format!(
+                        "Cancelled{}",
+                        request
+                            .reason
+                            .as_deref()
+                            .map(|reason| format!(": {reason}"))
+                            .unwrap_or_default()
+                    ),
+                    muted,
+                );
+            }
+            _ => {}
+        }
+    }
+    match text {
+        Some(RequestText::Loaded(info)) if message.reply => match info.response.as_ref() {
+            Some(response) if response.content.truncated => {
+                Body::Markdown(format!("{}\n\n*(cut short)*", response.content.text))
+            }
+            Some(response) => Body::Markdown(response.content.text.clone()),
+            None => Body::Note("Answered with nothing to show".into(), muted),
+        },
+        Some(RequestText::Loaded(info)) => Body::Markdown(info.prompt.clone()),
+        Some(RequestText::Unavailable(reason)) => Body::Note(reason.clone(), muted),
+        Some(RequestText::Loading(_)) | None => Body::Note("…".into(), muted),
+    }
+}
+
+/// What an unanswered request is waiting on, under the message that asked it.
+fn pending_status(request: &AgentRequestSummary, addressee: &str, now: u64) -> Option<String> {
+    let waited = short_duration(now.saturating_sub(request.created_at_unix_ms));
+    match request.state {
+        AgentRequestState::Queued => Some(match request.reason.as_deref() {
+            Some(reason) => format!("Waiting for {addressee}: {reason}"),
+            None => format!("Waiting for {addressee}"),
+        }),
+        AgentRequestState::Active if request.answering_later() => {
+            Some(format!("{addressee} will answer later{SEPARATOR}{waited}"))
+        }
+        AgentRequestState::Active => Some(format!("{addressee} is answering{SEPARATOR}{waited}")),
+        _ => None,
     }
 }

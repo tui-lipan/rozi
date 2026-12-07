@@ -3240,3 +3240,46 @@ fn a_row_without_a_conversation_is_answered_by_its_turn() {
     assert_eq!(answered.state, AgentRequestState::Answered, "{answered:?}");
     assert_eq!(answered.response.unwrap().content.text, "Checked.");
 }
+
+/// The Agent conversations view reads each request's text through its UI's attachment. That must
+/// work for the session's own UI and never hand the text to a guest only allowed to watch.
+#[test]
+fn an_attached_ui_reads_what_a_request_said_and_a_watching_guest_cannot() {
+    let mut rig = Rig::new(&[2]);
+    let asked = rig.ask(None, 2, "what is the plan");
+    let (owner, _owner_stream) = attach_client(&mut rig.server);
+    let (guest, _guest_stream) = attach_client(&mut rig.server);
+    let guest_conn = rig.server.client_mut(guest).unwrap();
+    guest_conn.guest = Some(crate::platform::user::UserAccount {
+        id: crate::platform::user::UserId::from_raw(4242),
+        name: "guest".into(),
+    });
+    guest_conn.access = protocol::ClientAccess::guest(protocol::SessionRole::Viewer, false);
+    let mut read = |client| {
+        let messages = rig.server.handle_attached_control(
+            client,
+            1,
+            ControlRequest {
+                command: ControlCommand::AgentRequest {
+                    id: asked.id.clone(),
+                },
+                source_pane: None,
+                source_session: None,
+                extension: None,
+                caller_context: None,
+                credential: None,
+            },
+        );
+        match messages.into_iter().next() {
+            Some((_, ServerMessage::AttachedControlResult { response, .. })) => response,
+            other => panic!("expected an attached result, got {other:?}"),
+        }
+    };
+    let response = read(owner);
+    assert!(response.ok, "{response:?}");
+    let info: AgentRequestInfo = serde_json::from_value(response.data.unwrap()).unwrap();
+    assert_eq!(info.prompt, "what is the plan");
+    let refused = read(guest);
+    assert!(!refused.ok);
+    assert!(refused.data.is_none());
+}

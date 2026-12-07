@@ -1,13 +1,12 @@
 //! How the session's agents are talking to each other, as the views draw it.
 //!
-//! The session server sends the requests between its agents without their prompts or answers, so
-//! everything here is who asks whom and how far it got, never what was said.
+//! The session server sends the requests between its agents without their prompts or answers:
+//! everything here is who asks whom and how far it got. What was said is fetched on demand.
 
 use crate::control::{AgentRequestState, AgentRequestSummary};
 use crate::pane::id::PaneId;
 use crate::session::protocol::{AgentRef, PaneRef};
 use crate::state::{Pane, State};
-use tui_lipan::TreeBranch;
 
 /// The requests that touch one pane's agents, for the marks in its title.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,86 +187,90 @@ pub(crate) const OUTSIDE: &str = "rozi CLI";
 /// After the name an asker outside this session gave itself.
 const OUTSIDE_MARK: &str = ", outside";
 
-/// `requests` in list order: each conversation together, the one with the latest exchange first.
-/// A conversation reads as one tree: its first exchange on top, then everything after it in the
-/// order it was asked, each follow-up with the requests asked while answering it beneath it.
-/// Pairs each with where it sits in that tree, for the guides drawn in front of it.
-pub(crate) fn threaded(
-    requests: &[AgentRequestSummary],
-) -> Vec<(&AgentRequestSummary, TreeBranch)> {
-    use std::collections::{HashMap, HashSet};
-
-    let ids: HashSet<&str> = requests.iter().map(|request| request.id.as_str()).collect();
-    // What each request asked while answering it, and each conversation's exchanges: requests
-    // that answer none still listed, in the order they were asked.
-    let mut children: HashMap<&str, Vec<&AgentRequestSummary>> = HashMap::new();
-    let mut exchanges: HashMap<&str, Vec<&AgentRequestSummary>> = HashMap::new();
-    for request in requests {
-        match request
-            .parent
-            .as_deref()
-            .filter(|parent| ids.contains(parent))
-        {
-            Some(parent) => children.entry(parent).or_default().push(request),
-            None => exchanges
-                .entry(request.conversation())
-                .or_default()
-                .push(request),
-        }
-    }
-    let mut latest: HashMap<&str, u64> = HashMap::new();
-    for request in requests {
-        let at = latest.entry(request.conversation()).or_default();
-        *at = (*at).max(request.created_at_unix_ms);
-    }
-    let mut conversations: Vec<Vec<&AgentRequestSummary>> = exchanges.into_values().collect();
-    for exchanges in &mut conversations {
-        exchanges.sort_by_key(|request| request.created_at_unix_ms);
-    }
-    // Newest activity first; a tie keeps the order the conversations started in.
-    conversations.sort_by(|a, b| {
-        let latest =
-            |exchanges: &[&AgentRequestSummary]| latest.get(exchanges[0].conversation()).copied();
-        latest(b)
-            .cmp(&latest(a))
-            .then_with(|| a[0].created_at_unix_ms.cmp(&b[0].created_at_unix_ms))
-            .then_with(|| a[0].id.cmp(&b[0].id))
-    });
-    let mut ordered = Vec::with_capacity(requests.len());
-    for exchanges in conversations {
-        // The first exchange's followers sit beside what it delegated, in the order asked.
-        let (first, followers) = exchanges
-            .split_first()
-            .expect("a conversation has an exchange");
-        push_thread(
-            first,
-            TreeBranch::root(),
-            followers,
-            &children,
-            &mut ordered,
-        );
-    }
-    ordered
+/// One conversation: every request in it, in the order they were asked.
+pub(crate) struct Conversation<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) requests: Vec<&'a AgentRequestSummary>,
 }
 
-fn push_thread<'a>(
-    request: &'a AgentRequestSummary,
-    branch: TreeBranch,
-    followers: &[&'a AgentRequestSummary],
-    children: &std::collections::HashMap<&str, Vec<&'a AgentRequestSummary>>,
-    ordered: &mut Vec<(&'a AgentRequestSummary, TreeBranch)>,
-) {
-    ordered.push((request, branch.clone()));
-    let mut below: Vec<&AgentRequestSummary> = children
-        .get(request.id.as_str())
-        .map(|asked| asked.to_vec())
-        .unwrap_or_default();
-    below.extend_from_slice(followers);
-    below.sort_by_key(|child| child.created_at_unix_ms);
-    let last = below.len().saturating_sub(1);
-    for (index, child) in below.into_iter().enumerate() {
-        push_thread(child, branch.child(index == last), &[], children, ordered);
+impl<'a> Conversation<'a> {
+    /// The request that started it.
+    pub(crate) fn first(&self) -> &'a AgentRequestSummary {
+        self.requests[0]
     }
+
+    /// The request that changed last: the one whose state the conversation is in.
+    pub(crate) fn latest(&self) -> &'a AgentRequestSummary {
+        self.requests
+            .iter()
+            .copied()
+            .max_by_key(|request| (request.updated_at_unix_ms, request.created_at_unix_ms))
+            .expect("a conversation has a request")
+    }
+
+    /// Whether any request in it still waits.
+    pub(crate) fn waiting(&self) -> bool {
+        self.requests
+            .iter()
+            .any(|request| !request.state.is_resolved())
+    }
+}
+
+/// `requests` by conversation, the one that changed last first, as a messenger lists its chats.
+pub(crate) fn conversations(requests: &[AgentRequestSummary]) -> Vec<Conversation<'_>> {
+    let mut conversations: Vec<Conversation<'_>> = Vec::new();
+    for request in requests {
+        match conversations
+            .iter_mut()
+            .find(|conversation| conversation.id == request.conversation())
+        {
+            Some(conversation) => conversation.requests.push(request),
+            None => conversations.push(Conversation {
+                id: request.conversation(),
+                requests: vec![request],
+            }),
+        }
+    }
+    for conversation in &mut conversations {
+        conversation
+            .requests
+            .sort_by_key(|request| (request.created_at_unix_ms, request.id.as_str()));
+    }
+    // A tie keeps the order the conversations started in.
+    conversations.sort_by(|a, b| {
+        let at = |conversation: &Conversation<'_>| conversation.latest().updated_at_unix_ms;
+        at(b)
+            .cmp(&at(a))
+            .then_with(|| {
+                a.first()
+                    .created_at_unix_ms
+                    .cmp(&b.first().created_at_unix_ms)
+            })
+            .then_with(|| a.id.cmp(b.id))
+    });
+    conversations
+}
+
+/// A conversation's messages in the order they were sent: each request as asked, and what came
+/// back for it once it settled. A message that needed no reply sends nothing back.
+pub(crate) fn transcript(
+    requests: &[AgentRequestSummary],
+    conversation: &str,
+) -> Vec<crate::state::TranscriptMessage> {
+    chain_events(requests, conversation)
+        .into_iter()
+        .filter_map(|event| match event {
+            ChainEvent::Ask(request) => Some(crate::state::TranscriptMessage {
+                request: request.id.clone(),
+                reply: false,
+            }),
+            ChainEvent::Settle(request) if request.state == AgentRequestState::Delivered => None,
+            ChainEvent::Settle(request) => Some(crate::state::TranscriptMessage {
+                request: request.id.clone(),
+                reply: true,
+            }),
+        })
+        .collect()
 }
 
 /// Whether `request` continues a conversation an earlier exchange started, rather than starting
@@ -289,18 +292,18 @@ pub(crate) fn not_a_reply(request: &AgentRequestSummary) -> Option<&'static str>
     }
 }
 
-/// One arrow in a chain's diagram.
+/// One step of a conversation.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ChainEvent<'a> {
+enum ChainEvent<'a> {
     /// The request was asked.
     Ask(&'a AgentRequestSummary),
     /// The request settled: answered, failed, or cancelled.
     Settle(&'a AgentRequestSummary),
 }
 
-/// The arrows of a conversation, in the order they happened: each request asked, and each
-/// settled one answered back. An ask comes before a settle at the same moment.
-pub(crate) fn chain_events<'a>(
+/// The steps of a conversation, in the order they happened: each request asked, and each settled
+/// one answered back. An ask comes before a settle at the same moment.
+fn chain_events<'a>(
     requests: &'a [AgentRequestSummary],
     conversation: &str,
 ) -> Vec<ChainEvent<'a>> {
@@ -380,47 +383,74 @@ mod tests {
     }
 
     #[test]
-    fn conversations_list_newest_first_with_each_request_before_what_it_asked() {
-        let at = |mut request: AgentRequestSummary, created: u64, parent: Option<&str>| {
+    fn conversations_list_by_latest_change_and_read_in_the_order_things_were_said() {
+        let at = |mut request: AgentRequestSummary, created: u64, updated: u64, of: &str| {
             request.created_at_unix_ms = created;
-            request.updated_at_unix_ms = created + 5;
-            request.parent = parent.map(Into::into);
-            request.root = parent.map_or(request.id.clone(), |_| "a".into());
+            request.updated_at_unix_ms = updated;
+            request.conversation = Some(of.into());
             request
         };
-        // `f` follows `a` in its conversation, later than everything else, so `a`'s conversation
-        // lists first and `f` sits beside what `a` delegated.
-        let mut follow_up = at(request("f", None, 1, AgentRequestState::Queued), 25, None);
-        follow_up.conversation = Some("a".into());
+        // `a` asked `b` while answering; `b` was answered at 16, after `c` was asked at 12. `f`
+        // follows `a` later; `z` is its own conversation, started after `a` but last changed
+        // before `f` was asked.
         let requests = [
-            follow_up,
-            at(request("a", None, 1, AgentRequestState::Active), 10, None),
+            at(
+                request("f", None, 1, AgentRequestState::Queued),
+                25,
+                25,
+                "a",
+            ),
+            at(
+                request("a", None, 1, AgentRequestState::Active),
+                10,
+                10,
+                "a",
+            ),
             at(
                 request("b", Some(1), 2, AgentRequestState::Answered),
                 11,
-                Some("a"),
+                16,
+                "a",
             ),
-            at(request("z", None, 3, AgentRequestState::Queued), 20, None),
             at(
-                request("c", Some(2), 3, AgentRequestState::Active),
+                request("z", None, 3, AgentRequestState::Answered),
+                20,
+                22,
+                "z",
+            ),
+            at(
+                request("c", Some(2), 3, AgentRequestState::Delivered),
                 12,
-                Some("b"),
+                13,
+                "a",
             ),
         ];
-        let order: Vec<(&str, usize)> = threaded(&requests)
-            .into_iter()
-            .map(|(request, branch)| (request.id.as_str(), branch.depth()))
-            .collect();
-        assert_eq!(order, [("a", 0), ("b", 1), ("c", 2), ("f", 1), ("z", 0)]);
-        // `b` answers at 16, after `c` was asked at 12: the diagram keeps that order.
-        let events: Vec<String> = chain_events(&requests, "a")
-            .into_iter()
-            .map(|event| match event {
-                ChainEvent::Ask(request) => format!("ask {}", request.id),
-                ChainEvent::Settle(request) => format!("settle {}", request.id),
+        let listed: Vec<(&str, Vec<&str>)> = conversations(&requests)
+            .iter()
+            .map(|conversation| {
+                (
+                    conversation.id,
+                    conversation
+                        .requests
+                        .iter()
+                        .map(|r| r.id.as_str())
+                        .collect(),
+                )
             })
             .collect();
-        assert_eq!(events, ["ask a", "ask b", "ask c", "settle b", "ask f"]);
+        assert_eq!(listed, [("a", vec!["a", "b", "c", "f"]), ("z", vec!["z"])]);
+        // A delivered message sends nothing back; an answer comes back when it was given.
+        let said: Vec<String> = transcript(&requests, "a")
+            .into_iter()
+            .map(|message| {
+                format!(
+                    "{}{}",
+                    message.request,
+                    if message.reply { "<" } else { ">" }
+                )
+            })
+            .collect();
+        assert_eq!(said, ["a>", "b>", "c>", "b<", "f>"]);
     }
 
     #[test]

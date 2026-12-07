@@ -793,10 +793,20 @@ struct TrackedAgentReference {
 /// successor.
 #[derive(Debug, Default)]
 struct AgentHandles {
-    next: HashMap<String, u64>,
+    next: std::collections::BTreeMap<String, u64>,
 }
 
 impl AgentHandles {
+    /// The last number given out for each kind, as a snapshot keeps it.
+    fn numbers(&self) -> &std::collections::BTreeMap<String, u64> {
+        &self.next
+    }
+
+    /// Continue from a restored session's numbers.
+    fn restore(&mut self, numbers: std::collections::BTreeMap<String, u64>) {
+        self.next = numbers;
+    }
+
     fn next(&mut self, identity: &str) -> String {
         let kind = protocol::agent_handle_kind(identity);
         let number = self.next.entry(kind.clone()).or_insert(0);

@@ -1138,19 +1138,42 @@ pub(crate) fn run_control_cli(command: ControlCli) -> Result<()> {
     report_control(&command, raw_capture, value)
 }
 
-/// The agent `handle` names, looked up in `agents list` on the endpoint `command` goes to, so
-/// the command reaches that exact agent by its reference. A handle no agent there has is refused
-/// as `agent-gone`, with that response in place of the command's.
-fn resolve_agent_handle(
+/// The `agents list` that resolves a handle in `command`'s agent target, sent to `endpoint`, the
+/// one `command` itself is routed to: an ask goes to the caller's own session server even while
+/// the UI shows another session, or with no UI at all, and its handle must be read there.
+fn handle_lookup(
     command: &ControlCli,
+    endpoint: &ControlEndpoint,
+    request: &control::ControlRequest,
+) -> Option<ControlCli> {
+    let mut routed = request.clone();
+    matches!(
+        routed.command.agent_target_mut(),
+        Some(control::AgentTarget::Handle(_))
+    )
+    .then(|| {
+        routed.command = control::ControlCommand::AgentsList;
+        ControlCli {
+            config_path: command.config_path.clone(),
+            endpoint: endpoint.clone(),
+            request: routed,
+            output_format: None,
+            output: None,
+        }
+    })
+}
+
+/// The agent `handle` names, looked up by `lookup`, so the command reaches that exact agent by its
+/// reference. A handle no agent there has is refused as `agent-gone`, with that response in place
+/// of the command's.
+fn resolve_agent_handle(
+    lookup: &ControlCli,
     handle: &str,
 ) -> std::result::Result<
     std::result::Result<crate::session::protocol::AgentRef, serde_json::Value>,
     SendFailure,
 > {
-    let mut list = command.clone();
-    list.request.command = control::ControlCommand::AgentsList;
-    let listed = send_control(&list)?;
+    let listed = send_control(lookup)?;
     if listed["ok"].as_bool() != Some(true) {
         return Ok(Err(listed));
     }
@@ -1468,19 +1491,21 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
     // Decided here rather than while parsing, like the discovery of a UI with no socket named: it
     // reads the pane's environment, and a parse must mean the same thing wherever it runs.
     let mut request = command.request.clone();
-    if let Some(target) = request.command.agent_target_mut()
-        && let control::AgentTarget::Handle(handle) = target
-    {
-        match resolve_agent_handle(command, handle)? {
-            Ok(reference) => *target = control::AgentTarget::Ref(reference),
-            Err(refusal) => return Ok(refusal),
-        }
-    }
     let endpoint = super::args::own_session_endpoint(
         command.endpoint.clone(),
         &mut request,
         std::env::var_os("ROZI_SOCKET").is_some_and(|value| !value.is_empty()),
     );
+    let lookup = handle_lookup(command, &endpoint, &request);
+    if let Some(target) = request.command.agent_target_mut()
+        && let control::AgentTarget::Handle(handle) = target
+    {
+        let lookup = lookup.expect("a handle target has a lookup");
+        match resolve_agent_handle(&lookup, handle)? {
+            Ok(reference) => *target = control::AgentTarget::Ref(reference),
+            Err(refusal) => return Ok(refusal),
+        }
+    }
     if !matches!(endpoint, ControlEndpoint::Remote { .. }) {
         resolve_split_cwd(&mut request.command)?;
     }
@@ -1648,6 +1673,54 @@ mod tests {
             Some("rozi CLI (workbox)")
         );
         assert_eq!(label(None, None, None, None), None);
+    }
+
+    /// An ask goes to the asking pane's own session server, even with no UI or one showing another
+    /// session, so the handle it names is looked up there too, and the lookup stays there.
+    #[test]
+    fn a_handle_is_looked_up_on_the_session_the_ask_goes_to() {
+        let instance = crate::session::protocol::SessionInstanceId::for_test("own-instance");
+        let command = ControlCli {
+            config_path: None,
+            endpoint: ControlEndpoint::Ui(None),
+            request: control::ControlRequest {
+                command: control::ControlCommand::AgentAsk {
+                    target: control::AgentTarget::Handle("codex-2".into()),
+                    prompt: "Review it".into(),
+                    parent: None,
+                    follows: None,
+                    asker_label: None,
+                    attachments: Vec::new(),
+                    now: false,
+                    no_reply: false,
+                },
+                source_pane: Some(7),
+                source_session: Some(instance.clone()),
+                extension: None,
+                caller_context: None,
+                credential: None,
+            },
+            output_format: None,
+            output: None,
+        };
+        let own = ControlEndpoint::OwnSession(instance);
+        for ui_socket_in_env in [false, true] {
+            let mut request = command.request.clone();
+            let endpoint = crate::cli::args::own_session_endpoint(
+                command.endpoint.clone(),
+                &mut request,
+                ui_socket_in_env,
+            );
+            let mut lookup = handle_lookup(&command, &endpoint, &request).unwrap();
+            assert_eq!(lookup.endpoint, own);
+            assert_eq!(lookup.request.command, control::ControlCommand::AgentsList);
+            let routed = crate::cli::args::own_session_endpoint(
+                lookup.endpoint.clone(),
+                &mut lookup.request,
+                ui_socket_in_env,
+            );
+            assert_eq!(routed, own);
+        }
     }
 
     #[test]

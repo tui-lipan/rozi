@@ -1609,6 +1609,7 @@ fn format_agents_text(data: Option<&serde_json::Value>, styles: OutputStyles) ->
                     .to_string()
             };
             vec![
+                TableCell::plain(text("handle")),
                 TableCell::plain(text("label")),
                 TableCell::plain(agent_slot_text(
                     agent.get("ref").and_then(|reference| reference.get("slot")),
@@ -1634,6 +1635,7 @@ fn format_agents_text(data: Option<&serde_json::Value>, styles: OutputStyles) ->
         .collect::<Vec<_>>();
     format_table(
         &[
+            "HANDLE",
             "AGENT",
             "ACTIVITY",
             "TASK",

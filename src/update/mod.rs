@@ -1323,6 +1323,8 @@ fn post_update_sync(
     is_layout_flush: bool,
     post_update: PostUpdateKind,
 ) -> Update {
+    #[cfg(feature = "ghostty-engine")]
+    idle_compression::arm_if_output_noted(ctx);
     // PTY bytes cannot change pane topology, focus, sidebar visibility/configuration, the session
     // refresh epoch, terminal-palette inputs, help focus, or shared layout. Keep their hot-path
     // epilogue to the cheap command-dirty guard, preserving that chokepoint if output-side behavior

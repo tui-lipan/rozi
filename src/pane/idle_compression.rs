@@ -51,6 +51,17 @@ fn poll_for<T>(
     }
 }
 
+thread_local! {
+    /// Set when a client pane takes output, so the UI loop can start its compression timer. The
+    /// timer stops while nothing waits to be compressed, and an idle client wakes for nothing.
+    static CLIENT_OUTPUT_NOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a client pane has taken output since the last call.
+pub(crate) fn take_client_output_noted() -> bool {
+    CLIENT_OUTPUT_NOTED.replace(false)
+}
+
 /// A client pane's compression state.
 #[derive(Default)]
 pub(crate) struct ClientIdleCompression {
@@ -61,7 +72,13 @@ impl ClientIdleCompression {
     pub(crate) fn note_output(&mut self) {
         if enabled() {
             self.last_output = Some(Instant::now());
+            CLIENT_OUTPUT_NOTED.set(true);
         }
+    }
+
+    /// Whether this pane still has history to compress, now or once it has been quiet long enough.
+    pub(crate) fn pending(&self) -> bool {
+        self.last_output.is_some()
     }
 
     pub(crate) fn poll(&mut self, screen: &mut TerminalScreen, now: Instant) {

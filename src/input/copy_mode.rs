@@ -33,7 +33,7 @@ pub(crate) fn enter(ctx: &mut Context<AppRoot>) -> Update {
     let history = pane.terminal.total_scrollback_rows();
     let line = history.saturating_sub(offset) + cursor_row + 1;
     let lines = history + usize::from(pane.terminal.rows);
-    ctx.state.copy_announcement = Some(format!("Copy mode, line {line} of {lines}"));
+    announce(ctx, format!("Copy mode, line {line} of {lines}"));
     clear_copy_feedback(ctx);
     ctx.state.copy_mode = Some(CopyModeState {
         target,
@@ -52,7 +52,7 @@ pub(crate) fn enter(ctx: &mut Context<AppRoot>) -> Update {
 /// Leave copy mode. When `copy` is set the current selection (if any) is sent to the system
 /// clipboard and flashed by the framework after the controlled selection is cleared.
 pub(crate) fn exit(ctx: &mut Context<AppRoot>, copy: bool) -> Update {
-    ctx.state.copy_announcement = Some("Exited copy mode".into());
+    announce(ctx, "Exited copy mode");
     let Some(state) = ctx.state.copy_mode.take() else {
         ctx.state.mode = Mode::Normal;
         ctx.state.commands_dirty = true;
@@ -76,7 +76,7 @@ pub(crate) fn exit(ctx: &mut Context<AppRoot>, copy: bool) -> Update {
                 Ok(()) => {
                     let lines = text.lines().count();
                     let unit = if lines == 1 { "line" } else { "lines" };
-                    ctx.state.copy_announcement = Some(format!("Copied {lines} {unit}"));
+                    announce(ctx, format!("Copied {lines} {unit}"));
                     copied_selection = projected;
                 }
                 Err(err) => {
@@ -227,7 +227,7 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Opti
     let selecting_before = copy.navigation.anchor().is_some();
     let action = copy.navigation.handle_key(key, grid);
     let selecting = copy.navigation.anchor().is_some();
-    announce_selection(&mut ctx.state, selecting_before, selecting);
+    announce_selection(ctx, selecting_before, selecting);
     match action {
         CopyModeAction::RequestCopy => Some(exit(ctx, true)),
         CopyModeAction::Cancel => Some(exit(ctx, false)),
@@ -275,7 +275,7 @@ pub(crate) fn handle_selection(
     }
     let offset = copy.navigation.scrollback_offset();
     let selecting = copy.navigation.anchor().is_some();
-    announce_selection(&mut ctx.state, selecting_before, selecting);
+    announce_selection(ctx, selecting_before, selecting);
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
     if let Some(pane) = find_pane_mut(&mut ctx.state, id) {
         pane.terminal.set_scrollback(offset);
@@ -283,14 +283,23 @@ pub(crate) fn handle_selection(
     Update::full()
 }
 
-fn announce_selection(state: &mut crate::state::State, before: bool, selecting: bool) {
+fn announce_selection(ctx: &mut Context<AppRoot>, before: bool, selecting: bool) {
     if before != selecting {
-        state.copy_announcement = Some(if selecting {
-            "Selection started".into()
-        } else {
-            "Selection cleared".into()
-        });
+        announce(
+            ctx,
+            if selecting {
+                "Selection started"
+            } else {
+                "Selection cleared"
+            },
+        );
     }
+}
+
+/// Tell assistive technology what copy mode did: its cursor and selection have no visible
+/// status of their own.
+fn announce(ctx: &mut Context<AppRoot>, message: impl Into<String>) {
+    ctx.announce(message, tui_lipan::automation::SemanticLive::Polite);
 }
 
 /// Keep the copy cursor on the same screen row when the wheel or a drag past an edge scrolls the
@@ -342,7 +351,7 @@ pub(crate) fn apply_copy_search_match(
     let index = copy.search_current + 1;
     let matches = copy.search_matches.len();
     if matches > 0 {
-        ctx.state.copy_announcement = Some(format!("Match {index} of {matches}"));
+        announce(ctx, format!("Match {index} of {matches}"));
     }
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, target);
     if let Some(pane) = find_pane_mut(&mut ctx.state, target) {

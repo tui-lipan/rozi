@@ -444,7 +444,6 @@ pub struct State {
     pub session_picker_epoch: u64,
     pub profile_picker_epoch: u64,
     pub copy_mode: Option<CopyModeState>,
-    pub(crate) copy_announcement: Option<String>,
     /// Pane whose historical viewport is retained until range-based copy feedback finishes.
     pub copy_feedback_target: Option<(AttachmentId, PaneId)>,
     pub copy_feedback_epoch: u64,
@@ -867,7 +866,6 @@ impl State {
             session_picker_epoch: 0,
             profile_picker_epoch: 0,
             copy_mode: None,
-            copy_announcement: None,
             copy_feedback_target: None,
             copy_feedback_epoch: 0,
             hint_mode: None,

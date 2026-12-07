@@ -315,14 +315,23 @@ impl ScreenWait {
         }
     }
 
+    /// The next moment [`Self::status`] can change while the screen stays as it is.
+    pub(crate) fn next_check(&self) -> Instant {
+        self.ready_at()
+            .map_or(self.deadline, |ready_at| ready_at.min(self.deadline))
+    }
+
+    fn ready_at(&self) -> Option<Instant> {
+        self.matched_at.map(|matched_at| match self.settle {
+            None => matched_at,
+            Some(settle) => self.changed_at.max(matched_at) + settle,
+        })
+    }
+
     /// Where the wait stands at `now`. A wait that resolves on its deadline counts as resolved;
     /// one that resolves any later has timed out, however soon it is looked at.
     pub(crate) fn status(&self, now: Instant) -> WaitStatus {
-        let ready_at = self.matched_at.map(|matched_at| match self.settle {
-            None => matched_at,
-            Some(settle) => self.changed_at.max(matched_at) + settle,
-        });
-        match ready_at {
+        match self.ready_at() {
             Some(ready_at) if ready_at <= self.deadline && now >= ready_at => WaitStatus::Ready,
             _ if now >= self.deadline => WaitStatus::TimedOut,
             _ => WaitStatus::Pending,

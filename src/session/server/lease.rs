@@ -764,6 +764,19 @@ impl SessionServer {
         }
     }
 
+    /// When the earliest attached client is due a ping or runs out of time to answer one. Clients
+    /// still taking a replay have their clocks restarted each iteration and are polled anyway.
+    pub(super) fn heartbeat_deadline(&self) -> Option<Instant> {
+        self.clients
+            .iter()
+            .filter(|client| client.attached && !client.transport_closed && client.seed.is_none())
+            .map(|client| {
+                (client.last_ping + HEARTBEAT_INTERVAL)
+                    .min(client.last_pong + self.settings.heartbeat_timeout)
+            })
+            .min()
+    }
+
     pub(super) fn heartbeat(&mut self) {
         let now = Instant::now();
         let mut timed_out: Vec<ClientId> = Vec::new();

@@ -92,6 +92,14 @@ impl SessionServer {
         None
     }
 
+    /// When the earliest pane wait resolves or times out with no further change on screen.
+    pub(super) fn capture_wait_deadline(&self) -> Option<Instant> {
+        self.capture_waits
+            .values()
+            .map(|wait| wait.screen.next_check())
+            .min()
+    }
+
     /// Look again at every pane wait: at the screens that changed, and at every clock.
     ///
     /// A pane whose program has exited is still looked at first, since its last output can be the

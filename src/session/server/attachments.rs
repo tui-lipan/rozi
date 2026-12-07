@@ -73,7 +73,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new() -> io::Result<Self> {
+    fn new(wake: LoopWake) -> io::Result<Self> {
         let (jobs, incoming) = mpsc::sync_channel::<Job>(MAX_PENDING * 2);
         let (completed, done) = mpsc::sync_channel(MAX_PENDING * 2);
         std::thread::Builder::new()
@@ -99,15 +99,17 @@ impl Worker {
                     if result.is_err() {
                         writing.remove(&job.key);
                     }
-                    if !cancel
-                        && completed
+                    if !cancel {
+                        if completed
                             .send(Done {
                                 key: job.key,
                                 result,
                             })
                             .is_err()
-                    {
-                        break;
+                        {
+                            break;
+                        }
+                        wake.wake();
                     }
                 }
             })?;
@@ -268,7 +270,8 @@ impl SessionServer {
             return Err("session attachment storage or upload limit reached".into());
         }
         if self.attachments.worker.is_none() {
-            self.attachments.worker = Some(Worker::new().map_err(|err| err.to_string())?);
+            self.attachments.worker =
+                Some(Worker::new(self.loop_wake()).map_err(|err| err.to_string())?);
         }
         self.attachments.pending.insert(
             key,
@@ -397,7 +400,7 @@ impl SessionServer {
                 ));
             }
             if self.attachments.worker.is_none() {
-                let worker = Worker::new()
+                let worker = Worker::new(self.loop_wake())
                     .map_err(|err| (ControlErrorCode::Unavailable, err.to_string()))?;
                 self.attachments.worker = Some(worker);
             }

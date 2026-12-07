@@ -59,10 +59,11 @@ pub(super) struct WorktreeWorker {
 
 impl WorktreeWorker {
     /// `directory` is `[worktrees] directory` as this server started with it.
-    pub fn new(directory: Option<std::path::PathBuf>) -> Self {
+    pub fn new(directory: Option<std::path::PathBuf>, wake: super::LoopWake) -> Self {
         let (jobs, incoming) = mpsc::sync_channel::<WorktreeJob>(QUEUE_CAPACITY);
         let (completed, done) = mpsc::sync_channel::<WorktreeDone>(QUEUE_CAPACITY);
         let status_completed = completed.clone();
+        let status_wake = wake.clone();
         let (status_jobs, status_incoming) = mpsc::sync_channel::<WorktreeJob>(QUEUE_CAPACITY);
         let status_handle = std::thread::Builder::new()
             .name("rozi-worktree-status".into())
@@ -82,6 +83,7 @@ impl WorktreeWorker {
                     if status_completed.send(reply).is_err() {
                         break;
                     }
+                    status_wake.wake();
                 }
             })
             .ok();
@@ -92,6 +94,7 @@ impl WorktreeWorker {
                     if completed.send(job.run(directory.as_deref())).is_err() {
                         break;
                     }
+                    wake.wake();
                 }
             })
             .ok();

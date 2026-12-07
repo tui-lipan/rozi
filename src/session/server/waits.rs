@@ -375,6 +375,14 @@ impl SessionServer {
             .is_some()
     }
 
+    /// When the earliest agent wait times out.
+    pub(super) fn agent_wait_deadline(&self) -> Option<Instant> {
+        self.agent_waits
+            .values()
+            .filter_map(|wait| wait.deadline)
+            .min()
+    }
+
     pub(super) fn expire_agent_waits(&mut self) {
         let now = Instant::now();
         let completed = self

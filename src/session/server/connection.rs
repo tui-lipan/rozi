@@ -1486,6 +1486,7 @@ impl SessionServer {
         if self.worktree_worker.is_none() {
             self.worktree_worker = Some(WorktreeWorker::new(
                 self.settings.worktree_directory.clone(),
+                self.loop_wake(),
             ));
         }
         match self.worktree_worker.as_ref()?.try_submit(job) {

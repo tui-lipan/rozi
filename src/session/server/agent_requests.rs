@@ -465,6 +465,14 @@ impl AgentRequestStore {
             || now.saturating_duration_since(stopped_since) >= SCREEN_SETTLE_LIMIT
     }
 
+    /// When the earliest `await` times out.
+    pub(super) fn await_deadline(&self) -> Option<Instant> {
+        self.awaits
+            .values()
+            .filter_map(|pending| pending.deadline)
+            .min()
+    }
+
     pub(super) fn remove_awaits(&mut self, client: ClientId) {
         self.awaits.retain(|&(holder, _), _| holder != client);
     }

@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::headless::ReplyTo;
-use super::{ClientId, SessionServer};
+use super::{ClientId, LoopWake, SessionServer};
 use crate::control::{
     ACTION_PAYLOAD_BYTES, ActionConcurrency, ActionInfo, ControlCommand, ControlErrorCode,
     ControlResponse, InvocationInfo, InvocationResult,
@@ -89,6 +89,8 @@ pub(super) struct Invocations {
     running: HashMap<String, Running>,
     sender: mpsc::Sender<Finished>,
     finished: mpsc::Receiver<Finished>,
+    /// Ends the session loop's idle wait once a call has finished.
+    wake: LoopWake,
 }
 
 fn random_hex(bytes: usize) -> std::io::Result<String> {
@@ -161,12 +163,13 @@ fn issue_identity(instance: &str) -> Result<(String, String), ControlResponse> {
 }
 
 impl Invocations {
-    pub fn new() -> Self {
+    pub fn new(wake: LoopWake) -> Self {
         let (sender, finished) = mpsc::channel();
         Self {
             running: HashMap::new(),
             sender,
             finished,
+            wake,
         }
     }
 
@@ -223,6 +226,7 @@ impl Invocations {
             deadline_unix_ms: unix_ms_after(allowed),
         };
         let sender = self.sender.clone();
+        let wake = self.wake.clone();
         let thread_cancel = cancel.clone();
         let thread_id = id.clone();
         std::thread::Builder::new()
@@ -233,6 +237,7 @@ impl Invocations {
                     id: thread_id,
                     result,
                 });
+                wake.wake();
             })
             .map_err(|error| ControlResponse::error(format!("cannot start the action: {error}")))?;
         self.running.insert(

@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use super::deployments::UploadChunk;
 use super::deployments::{DEPLOY_CHUNK_BYTES, DeployError, PreparedDeployment, SessionDeployments};
 use super::headless::ReplyTo;
-use super::{ClientId, SessionServer};
+use super::{ClientId, LoopWake, SessionServer};
 use crate::control::{
     ControlCommand, ControlErrorCode, ControlResponse, ExtensionDeploymentReport,
 };
@@ -124,7 +124,12 @@ pub(super) struct DeploymentWorker {
 }
 
 impl DeploymentWorker {
-    fn start(store: SessionDeployments, session: String, restart: bool) -> std::io::Result<Self> {
+    fn start(
+        store: SessionDeployments,
+        session: String,
+        restart: bool,
+        wake: LoopWake,
+    ) -> std::io::Result<Self> {
         let (sender, requests) = mpsc::sync_channel::<DeploymentJob>(MAX_PENDING);
         let (results, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
@@ -146,6 +151,7 @@ impl DeploymentWorker {
                 {
                     return;
                 }
+                wake.wake();
                 while let Ok(job) = requests.recv() {
                     let refresh = job_can_change_automation(&job.command);
                     let answer = run_deployment_job(
@@ -165,6 +171,7 @@ impl DeploymentWorker {
                     {
                         break;
                     }
+                    wake.wake();
                 }
             })?;
         Ok(Self {
@@ -193,6 +200,7 @@ impl SessionServer {
                 self.deployments.clone(),
                 self.session_name.clone(),
                 restart,
+                self.loop_wake(),
             )?);
         }
         Ok(())

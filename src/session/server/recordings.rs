@@ -573,6 +573,35 @@ impl SessionServer {
         self.finish_recordings();
     }
 
+    /// When a recording next needs a frame taken or its duration ended. Output wakes the loop,
+    /// but a screen that changed before the frame interval passed waits for it.
+    pub(super) fn recording_deadline(&self) -> Option<Instant> {
+        self.recordings
+            .values()
+            .filter(|recording| !recording.recorder.closed())
+            .map(|recording| {
+                let end = recording.started + Duration::from_millis(recording.duration_ms);
+                let changed = self
+                    .panes
+                    .get(&recording.pane_id)
+                    .filter(|pane| pane.generation == recording.generation)
+                    .is_some_and(|pane| pane.content_generation != recording.seen);
+                if changed {
+                    end.min(recording.last_capture + recording.min_interval)
+                } else {
+                    end
+                }
+            })
+            .min()
+    }
+
+    /// Whether a stopped recording is still waiting for its writer to finish the file.
+    pub(super) fn recordings_finishing(&self) -> bool {
+        self.recordings
+            .values()
+            .any(|recording| recording.recorder.closed())
+    }
+
     /// Answer for, and forget, every recording whose file is complete.
     fn finish_recordings(&mut self) {
         let finished: Vec<u64> = self

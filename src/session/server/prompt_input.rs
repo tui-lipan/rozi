@@ -139,6 +139,25 @@ impl SessionServer {
         }
     }
 
+    /// When the earliest held Enter becomes due if its pane draws nothing more.
+    pub(super) fn held_submit_deadline(&self) -> Option<Instant> {
+        self.held_submits
+            .iter()
+            .map(|(id, held)| {
+                let drawn = self
+                    .panes
+                    .get(id)
+                    .is_none_or(|pane| pane.output_sequence != held.output);
+                held.pasted
+                    + if drawn {
+                        SUBMIT_MIN_DELAY
+                    } else {
+                        self.submit_max_delay
+                    }
+            })
+            .min()
+    }
+
     /// Send pane `id`'s held Enter and the input queued behind it, up to the next prompt's paste,
     /// whose Enter is then held in turn.
     fn send_held_submit(&mut self, id: PaneId) {

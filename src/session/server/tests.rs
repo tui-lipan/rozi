@@ -94,41 +94,157 @@ fn cooperative_server(session_name: &str) -> SessionServer {
 fn attached_idle_wait_backs_off_but_stays_bounded() {
     let mut wait = ServerIdleWait::default();
 
-    assert_eq!(wait.next_timeout(true, false), Duration::from_millis(1));
+    assert_eq!(
+        wait.next_timeout(true, false, IdleWake::Polled),
+        Duration::from_millis(1)
+    );
     for _ in 0..2 {
-        wait.next_timeout(true, false);
-    }
-    assert_eq!(wait.next_timeout(true, false), Duration::from_millis(2));
-    for _ in 0..4 {
-        wait.next_timeout(true, false);
-    }
-    assert_eq!(wait.next_timeout(true, false), Duration::from_millis(4));
-    for _ in 0..4 {
-        wait.next_timeout(true, false);
+        wait.next_timeout(true, false, IdleWake::Polled);
     }
     assert_eq!(
-        wait.next_timeout(true, false),
+        wait.next_timeout(true, false, IdleWake::Polled),
+        Duration::from_millis(2)
+    );
+    for _ in 0..4 {
+        wait.next_timeout(true, false, IdleWake::Polled);
+    }
+    assert_eq!(
+        wait.next_timeout(true, false, IdleWake::Polled),
+        Duration::from_millis(4)
+    );
+    for _ in 0..4 {
+        wait.next_timeout(true, false, IdleWake::Polled);
+    }
+    assert_eq!(
+        wait.next_timeout(true, false, IdleWake::Polled),
         SERVER_ATTACHED_IDLE_WAIT_MAX
     );
     for _ in 0..100 {
-        assert!(wait.next_timeout(true, false) <= SERVER_ATTACHED_IDLE_WAIT_MAX);
+        assert!(wait.next_timeout(true, false, IdleWake::Polled) <= SERVER_ATTACHED_IDLE_WAIT_MAX);
     }
 
     // Server activity resets the backoff immediately.
     let mut wait = ServerIdleWait::default();
     for _ in 0..32 {
-        wait.next_timeout(true, false);
+        wait.next_timeout(true, false, IdleWake::Polled);
     }
-    assert_eq!(wait.next_timeout(true, true), SERVER_ACTIVE_WAIT);
-    assert_eq!(wait.next_timeout(true, false), SERVER_ACTIVE_WAIT);
+    assert_eq!(
+        wait.next_timeout(true, true, IdleWake::Polled),
+        SERVER_ACTIVE_WAIT
+    );
+    assert_eq!(
+        wait.next_timeout(true, false, IdleWake::Polled),
+        SERVER_ACTIVE_WAIT
+    );
 
     // With no client the existing wait is kept, and the backoff restarts for the next attach.
     let mut wait = ServerIdleWait::default();
     for _ in 0..32 {
-        wait.next_timeout(true, false);
+        wait.next_timeout(true, false, IdleWake::Polled);
     }
-    assert_eq!(wait.next_timeout(false, false), SERVER_UNATTACHED_WAIT);
-    assert_eq!(wait.next_timeout(true, false), SERVER_ACTIVE_WAIT);
+    assert_eq!(
+        wait.next_timeout(false, false, IdleWake::Polled),
+        SERVER_UNATTACHED_WAIT
+    );
+    assert_eq!(
+        wait.next_timeout(true, false, IdleWake::Polled),
+        SERVER_ACTIVE_WAIT
+    );
+
+    // When everything can wake the loop, a quiet round sleeps until the next deadline at once,
+    // bounded by the ceiling, and activity still gets a prompt second look.
+    let mut wait = ServerIdleWait::default();
+    let far = IdleWake::Woken {
+        until: Duration::from_secs(60),
+    };
+    assert_eq!(wait.next_timeout(true, true, far), SERVER_ACTIVE_WAIT);
+    assert_eq!(
+        wait.next_timeout(true, false, far),
+        SERVER_WOKEN_IDLE_WAIT_MAX
+    );
+    let soon = Duration::from_millis(7);
+    assert_eq!(
+        wait.next_timeout(true, false, IdleWake::Woken { until: soon }),
+        soon
+    );
+}
+
+/// A client frame that arrives while the loop is asleep ends the sleep, whether it landed just
+/// before the loop armed its readiness watch or while the loop was waiting.
+#[test]
+fn client_input_wakes_a_loop_waiting_on_a_long_idle_timeout() {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let name = format!(
+        "wk-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let (listener, endpoint) = bind_session_socket(&name).expect("bind session endpoint");
+    let mut server = SessionServer::new_named(&name);
+    let (client_id, mut client) = attach_client(&mut server);
+    for _ in 0..100 {
+        if server.client_mut(client_id).unwrap().seed.is_none() {
+            break;
+        }
+        server.pump_attach_seeds();
+        server.flush_clients();
+    }
+    let watcher = ReadinessWatcher::start({
+        let wake = server.loop_wake();
+        move || wake.wake()
+    })
+    .expect("readiness watcher");
+    let mut set = ReadinessSet::default();
+    let mut pong = Vec::new();
+    protocol::write_frame(&mut pong, &ClientMessage::Pong { seq: 1 }).unwrap();
+
+    for before_arming in [true, false] {
+        server.flush_clients();
+        let conn = server
+            .client_mut(client_id)
+            .expect("client still connected");
+        assert!(
+            conn.seed.is_none() && conn.outbox.is_empty(),
+            "only input may wake"
+        );
+        conn.last_pong = Instant::now() - Duration::from_secs(1);
+        let stale_pong = conn.last_pong;
+
+        let seen = server.events.wakes();
+        if before_arming {
+            client.write_all(&pong).unwrap();
+        }
+        let wake = server.idle_wake(Some(&watcher), &mut set, &listener);
+        assert!(matches!(wake, IdleWake::Woken { .. }), "{wake:?}");
+        let writer = (!before_arming).then(|| {
+            let mut client = client.try_clone().unwrap();
+            let pong = pong.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                client.write_all(&pong).unwrap();
+            })
+        });
+        let started = Instant::now();
+        server
+            .events
+            .wait_for_item_or_wake(seen, Duration::from_secs(30));
+        let waited = started.elapsed();
+        if let Some(writer) = writer {
+            writer.join().unwrap();
+        }
+        assert!(
+            waited < Duration::from_secs(10),
+            "input written {} arming did not wake the loop (waited {waited:?})",
+            if before_arming { "before" } else { "after" }
+        );
+        server.pump_clients();
+        assert!(
+            server.client_mut(client_id).unwrap().last_pong > stale_pong,
+            "the woken loop did not read the frame"
+        );
+    }
+    drop(listener);
+    endpoint.remove_stale();
 }
 
 /// Register a client backed by a socketpair and return its id plus the client-side stream.

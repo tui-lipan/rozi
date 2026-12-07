@@ -10,7 +10,9 @@ use tui_lipan::prelude::*;
 use crate::control;
 use crate::layout::shared::{ClientId, SharedLayout};
 use crate::pane::id::PaneId;
-use crate::platform::ipc::{EndpointRegistry, IpcConnection, IpcEndpoint, IpcListener};
+use crate::platform::ipc::{
+    EndpointRegistry, IpcConnection, IpcEndpoint, IpcListener, ReadinessSet, ReadinessWatcher,
+};
 use crate::runtime_metrics::{
     ByteBufferMetrics, QueueMetrics, ResurrectionMetrics, ServerOutboxMetrics,
     ServerRuntimeMetrics, unix_time_millis,
@@ -70,6 +72,7 @@ mod sharing;
 mod shutdown;
 mod subscriptions;
 mod waits;
+mod wake;
 mod worktree;
 pub(crate) use create::{
     create_detached_session, report_startup_error, restart_named_session, upgrade_named_session,
@@ -111,13 +114,16 @@ const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const HEARTBEAT_STALL_THRESHOLD: Duration = Duration::from_millis(100);
 /// Preserve the old active-loop cadence while work is flowing.
 const SERVER_ACTIVE_WAIT: Duration = Duration::from_millis(1);
-/// Bound the extra client-input latency of the transport-neutral adaptive fallback. PTY and browse
-/// worker events wake the wait immediately through [`ByteQueue`], so this ceiling applies only to
-/// local IPC readiness, which the Unix socket and Windows named-pipe backends cannot currently wait
-/// on through one shared primitive.
+/// The longest idle wait while something the loop serves cannot wake it: client connections no
+/// [`ReadinessWatcher`] covers (Windows named pipes), or work that finishes without a wake. This
+/// bounds the extra latency of noticing it.
 const SERVER_ATTACHED_IDLE_WAIT_MAX: Duration = Duration::from_millis(4);
 /// A server with no connected clients already used this cadence before adaptive waiting.
 const SERVER_UNATTACHED_WAIT: Duration = Duration::from_millis(20);
+/// The longest idle wait when everything the loop serves can wake it. Every timer that needs finer
+/// timing contributes its own deadline (see `wake.rs`); this matches the pane runtime poll, so a
+/// timer of a second or more keeps the precision it already had.
+const SERVER_WOKEN_IDLE_WAIT_MAX: Duration = Duration::from_millis(250);
 /// Stay at the active cadence briefly so bursts do not repeatedly ramp the loop up and down.
 const SERVER_QUIET_ROUNDS_PER_STEP: u8 = 4;
 const MAX_PTY_EVENTS_PER_TICK: usize = 256;
@@ -160,27 +166,63 @@ const SEED_CHUNK: usize = 256 * 1024;
 /// replay allocation.
 const SEED_MEMORY_SPOOL_LIMIT: usize = SEED_CHUNK;
 
+/// What can end the loop's idle wait besides its own timeout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdleWake {
+    /// Some client input or finished work only shows up when the loop looks: poll for it.
+    Polled,
+    /// Everything wakes the loop, so it may sleep until `until`, the earliest timer deadline.
+    Woken { until: Duration },
+}
+
 #[derive(Default)]
 struct ServerIdleWait {
     quiet_rounds: u8,
 }
 
 impl ServerIdleWait {
-    fn next_timeout(&mut self, has_clients: bool, activity: bool) -> Duration {
-        if !has_clients {
-            self.quiet_rounds = 0;
-            return SERVER_UNATTACHED_WAIT;
-        }
+    fn next_timeout(&mut self, has_clients: bool, activity: bool, wake: IdleWake) -> Duration {
+        let ceiling = match wake {
+            IdleWake::Polled if !has_clients => {
+                self.quiet_rounds = 0;
+                return SERVER_UNATTACHED_WAIT;
+            }
+            IdleWake::Polled => SERVER_ATTACHED_IDLE_WAIT_MAX,
+            // Nothing needs a gradual backoff when everything wakes the loop: a burst that is
+            // still arriving ends the wait itself. The floor keeps a deadline that stays in the
+            // past from spinning the loop.
+            IdleWake::Woken { until } if !activity => {
+                self.quiet_rounds = 0;
+                return until.clamp(SERVER_ACTIVE_WAIT, SERVER_WOKEN_IDLE_WAIT_MAX);
+            }
+            IdleWake::Woken { .. } => SERVER_ACTIVE_WAIT,
+        };
         if activity {
             self.quiet_rounds = 0;
-            return SERVER_ACTIVE_WAIT;
+            return SERVER_ACTIVE_WAIT.min(ceiling);
         }
 
         self.quiet_rounds = self.quiet_rounds.saturating_add(1);
         let steps = self.quiet_rounds / SERVER_QUIET_ROUNDS_PER_STEP;
         SERVER_ACTIVE_WAIT
             .saturating_mul(1_u32.checked_shl(u32::from(steps)).unwrap_or(u32::MAX))
-            .min(SERVER_ATTACHED_IDLE_WAIT_MAX)
+            .min(ceiling)
+    }
+}
+
+/// Lets a worker thread end the session loop's idle wait once it has posted a result.
+#[derive(Clone)]
+pub(super) struct LoopWake(Arc<ByteQueue<ServerEvent>>);
+
+impl LoopWake {
+    pub(super) fn wake(&self) {
+        self.0.wake();
+    }
+
+    /// A wake no loop waits on, for a worker built outside a server.
+    #[cfg(all(test, unix))]
+    pub(super) fn unobserved() -> Self {
+        Self(Arc::new(ByteQueue::new(1)))
     }
 }
 
@@ -2147,6 +2189,11 @@ impl SessionServer {
         // ignores this timer and is durable until explicitly shut down.
         let mut no_client_since: Option<Instant> = None;
         let mut idle_wait = ServerIdleWait::default();
+        let readiness = {
+            let wake = self.loop_wake();
+            ReadinessWatcher::start(move || wake.wake())
+        };
+        let mut readiness_set = ReadinessSet::default();
         while !self.shutdown {
             // A rename binds the new endpoint before the old listener is retired, so no window
             // exists where the session is discoverable under neither name. Dropping the old
@@ -2160,13 +2207,17 @@ impl SessionServer {
                 self.shutdown = true;
                 break;
             }
+            // Read before any work, so a wake that arrives while this iteration runs ends the
+            // following wait instead of being lost behind it.
+            let seen = self.events.wakes();
             let activity = self.pump_iteration(&mut listener, &mut no_client_since)?;
-            let timeout = idle_wait.next_timeout(!self.clients.is_empty(), activity);
+            let wake = self.idle_wake(readiness.as_ref(), &mut readiness_set, &listener);
+            let timeout = idle_wait.next_timeout(!self.clients.is_empty(), activity, wake);
             let timeout = self.graphics_pacing_timeout(timeout);
             if self.media.pending() {
                 self.events.wait_for_change(self.media.seen_wakes, timeout);
             } else {
-                self.events.wait_for_item(timeout);
+                self.events.wait_for_item_or_wake(seen, timeout);
             }
         }
         self.shutdown_listener()

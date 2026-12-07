@@ -2130,6 +2130,12 @@ impl SessionServer {
         }
     }
 
+    /// When [`Self::poll_pane_runtime`] next has panes to look at.
+    pub(super) fn runtime_poll_deadline(&self) -> Option<Instant> {
+        (!self.panes.is_empty() || !self.local_panes.is_empty())
+            .then(|| self.last_runtime_poll + RUNTIME_POLL_INTERVAL)
+    }
+
     pub(super) fn poll_pane_runtime(&mut self) {
         self.flush_program_status();
         if self.last_runtime_poll.elapsed() < RUNTIME_POLL_INTERVAL {

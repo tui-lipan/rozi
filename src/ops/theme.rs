@@ -1048,6 +1048,8 @@ mod tests {
             config.input.frontend = crate::config::InputFrontend::Desktop;
             config.theme.name = "nord".to_owned();
             config.pane.background_follows_terminal = true;
+            // The toggles below persist to the shared test config; leave it as it was found.
+            let _restore = RestoreFile::new(crate::config::config_path());
 
             let mut backend =
                 tui_lipan::TestBackend::new(AppRoot::configured_for_test_without_control(config));
@@ -1229,6 +1231,25 @@ backdrop = \"#10181A\"
     }
 
     struct RemoveFile(std::path::PathBuf);
+
+    /// Put a file back as it was, or remove it if it did not exist.
+    struct RestoreFile(std::path::PathBuf, Option<Vec<u8>>);
+
+    impl RestoreFile {
+        fn new(path: std::path::PathBuf) -> Self {
+            let contents = std::fs::read(&path).ok();
+            Self(path, contents)
+        }
+    }
+
+    impl Drop for RestoreFile {
+        fn drop(&mut self) {
+            let _ = match &self.1 {
+                Some(contents) => std::fs::write(&self.0, contents),
+                None => std::fs::remove_file(&self.0),
+            };
+        }
+    }
 
     impl Drop for RemoveFile {
         fn drop(&mut self) {

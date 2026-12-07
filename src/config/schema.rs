@@ -575,6 +575,10 @@ pub struct SessionConfig {
     /// What resurrection does with an agent conversation a pane reported. `Never` also keeps the
     /// native session reference out of the snapshot.
     pub resurrect_agents: RestoreMode,
+    /// What resurrection does with a command a program reported through the Program Resume
+    /// Protocol (OSC 7577). `Never` also keeps panes from announcing support for it, so programs
+    /// report nothing. A program Rozi recognizes as an agent follows `resurrect_agents` instead.
+    pub resurrect_programs: RestoreMode,
     /// Let a writable follower take layout control immediately instead of waiting for the current
     /// controller to grant its request.
     ///
@@ -602,6 +606,7 @@ impl Default for SessionConfig {
             resurrect: true,
             resurrect_foreground: RestoreMode::Hold,
             resurrect_agents: RestoreMode::Auto,
+            resurrect_programs: RestoreMode::Hold,
             allow_takeover: true,
             on_attach: SessionOnAttach::default(),
             terminal_engine: crate::pane::engine::TerminalEngine::default(),

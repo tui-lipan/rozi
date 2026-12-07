@@ -1093,6 +1093,7 @@ impl SessionServer {
                     generation,
                     launch,
                     agent_resume,
+                    program_resume: None,
                     cwd,
                     title,
                     cols,

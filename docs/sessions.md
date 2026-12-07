@@ -372,7 +372,8 @@ An agent that reports a native session reference (`rozi agents report --native-s
 definition declares `[agents.resume]`, restores into its previous conversation instead of starting a
 new one.
 
-A pane restores the first of these that applies: a conversation to reopen, a command it was
+A pane restores the first of these that applies: a command a program
+[reported](#programs-that-report-how-to-resume), a conversation to reopen, a command it was
 running, the command it was created with, or a plain shell. Only one pane reopens a given
 conversation.
 
@@ -387,6 +388,26 @@ conversation.
 If the resume command fails, the pane keeps the agent's error on screen, names the failure, and
 leaves a usable shell below it. rozi never starts a new conversation in place of one it could not
 reopen, and from then on that pane is saved and restored as a plain shell.
+
+### Programs that report how to resume
+
+A program can tell rozi the exact command that brings it back, through the
+[OSC 7577 program resume protocol](https://github.com/tui-lipan/tui-lipan/blob/master/docs/widgets/terminal.md#program-resume-through-osc-7577).
+rozi gives every pane of a named session its own `OSC7577_TOKEN` and saves the last command a
+program in that pane reported. That command outranks everything else a pane could restore.
+
+`[session] resurrect_programs` decides what happens to it. An agent's reported command follows
+`resurrect_agents` instead.
+
+| Value | Restoring a pane with a reported command |
+| --- | --- |
+| `auto` | Runs the command as the pane's first process, in the directory the program named. No shell reads it. When it exits, the pane keeps a shell. |
+| `hold` (default) | Leaves the command at the shell's prompt. Unless the program is an absolute path and no argument needs quoting, the line is `rozi --resume-program` with the command encoded, which runs it exactly as reported, and a note above it names the command. |
+| `never` | Writes no reported command to the snapshot. |
+
+A command is not restored when the directory the program named is gone, or when the program
+crashed within seconds of being resumed. If a resumed command fails, the pane names the failure,
+leaves a shell, and is saved as a shell from then on. Sessions running as root offer no token.
 
 ## Scratch panes
 

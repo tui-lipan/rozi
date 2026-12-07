@@ -268,6 +268,9 @@ pub(crate) enum ParsedCli {
     /// `--resume-handoff <ID>`: come back as the client that relaunched into this build. Only a
     /// relaunch passes it, and always alone.
     ResumeHandoff(String),
+    /// `--resume-program <PAYLOAD>`: run a reported command a restored pane held at its prompt.
+    /// Only ever typed by Rozi itself; see [`crate::pane::launch::held_program_line`].
+    ResumeProgram(String),
     Control(ControlCli),
     /// `agents ask --wait`, or `agents await --require-reply`: collect a request's answer.
     AgentAnswer(ControlCli, crate::cli::control::AnswerOptions),
@@ -468,6 +471,18 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
         return match &args[1..] {
             [id] => Ok(ParsedCli::ResumeHandoff(id.clone())),
             _ => Err("--resume-handoff takes one handoff id and nothing else".to_string()),
+        };
+    }
+    if args
+        .first()
+        .is_some_and(|arg| arg == crate::pane::launch::RESUME_PROGRAM_FLAG)
+    {
+        return match &args[1..] {
+            [payload] => Ok(ParsedCli::ResumeProgram(payload.clone())),
+            _ => Err(format!(
+                "{} takes one encoded command and nothing else",
+                crate::pane::launch::RESUME_PROGRAM_FLAG
+            )),
         };
     }
     if args.first().is_some_and(|arg| arg == "--skill") {

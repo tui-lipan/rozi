@@ -249,11 +249,20 @@ impl SessionServer {
         // a second one - the interactive shell - from the same directory and environment.
         let login_shell = self.settings.login_shell;
         let runtime_marker = crate::platform::process::new_pane_marker();
+        // One token per process tree. An attempt that failed to start ran nothing, so the fallback
+        // below may reuse it.
+        let resume_token = self
+            .offers_program_resume(owner)
+            .then(|| tui_lipan::program_resume::ProgramResumeToken::generate().ok())
+            .flatten();
         let build_config = |launch: Option<&crate::pane::launch::PaneLaunch>| {
             let mut config =
                 pty_config(launch, &request.shell, &request.command_shell, login_shell)
                     .size(cols.max(1), rows.max(1))
                     .cell_size(cell);
+            if let Some(token) = &resume_token {
+                config = config.program_resume_token(token);
+            }
             if let Some(cwd) = effective_cwd.as_ref() {
                 config = config.cwd(cwd.clone());
             }
@@ -282,12 +291,31 @@ impl SessionServer {
             attached: false,
             started: Instant::now(),
         });
+        let program = request.program_resume.take();
+        let mut resumed_program = program.as_ref().map(|program| program.label.clone());
         let mut spawned = start(build_config(
             resume
                 .as_ref()
                 .map(|resume| &resume.launch)
+                .or(program.as_ref().map(|program| &program.launch))
                 .or(request.launch.as_ref()),
         ));
+        if let (Err(error), Some(program)) = (&spawned, program.as_ref()) {
+            // The command is gone or moved since it was reported. The pane comes back as a shell
+            // with the failure above it, as a failed agent resume does, and for the same reason:
+            // starting what the pane was created to run could open a fresh conversation in place of
+            // the one the command would have resumed. The record is not tried again.
+            let banner = format!(
+                "\r\n\x1b[2m[rozi] {} resume failed · {error}\x1b[0m\r\n",
+                program.label
+            );
+            screen.process_bytes(banner.as_bytes());
+            resumed_program = None;
+            spawned = start(build_config(None));
+            if spawned.is_ok() {
+                request.launch = None;
+            }
+        }
         if let (Err(error), Some(resume)) = (&spawned, resume.as_ref()) {
             // A resume command that cannot start at all is the ordinary shape of an outdated
             // snapshot: the agent was renamed, uninstalled, or moved since it was written. The
@@ -321,6 +349,14 @@ impl SessionServer {
             Ok(pty) => {
                 let pid = pty.pid();
                 screen.resize(rows.max(1), cols.max(1));
+                // After any replayed history: what a restore fed this screen can never report.
+                screen.set_program_resume_token(resume_token);
+                let mut program_resume = program_resume::PaneProgramResume::default();
+                if let (Some(_), Some(program), Some(pid)) = (&resumed_program, program, pid)
+                    && let Some(member) = crate::platform::process::pane_member(pid, pid)
+                {
+                    program_resume.adopt(program.record, member);
+                }
                 self.insert_owned_pane(
                     owner,
                     id,
@@ -363,6 +399,8 @@ impl SessionServer {
                         last_git_read: None,
                         initial_cursor_report_primed: cfg!(windows),
                         runtime_marker,
+                        program_resume,
+                        resumed_program,
                     },
                 );
                 if owner.is_none() {
@@ -424,6 +462,8 @@ impl SessionServer {
                             last_git_read: None,
                             initial_cursor_report_primed: false,
                             runtime_marker: None,
+                            program_resume: Default::default(),
+                            resumed_program: None,
                         },
                     );
                 }
@@ -711,6 +751,7 @@ impl SessionServer {
                             );
                         }
                         self.sync_program_status(owner, id, generation, false);
+                        self.apply_program_resume_reports(owner, id, generation);
                         self.route_drag_and_drop(owner, id, generation);
                         let registration_changed = self.pane(owner, id).is_some_and(|pane| {
                             protocol::PaneDragAndDrop::from(
@@ -742,6 +783,7 @@ impl SessionServer {
                         // nothing to do.
                         let keep_open = !pane.command_completed
                             && (pane.agent_resume.is_some()
+                                || pane.resumed_program.is_some()
                                 || (pane.keep_open && pane.launch.is_some()));
                         if !keep_open {
                             if owner.is_none() {
@@ -895,6 +937,10 @@ impl SessionServer {
         let resume = self
             .pane_mut(owner, id)
             .and_then(|pane| pane.agent_resume.take());
+        // The same for a command a program reported, which a restore ran in place of the launch.
+        let resumed_program = self
+            .pane_mut(owner, id)
+            .and_then(|pane| pane.resumed_program.take());
         // A resume the agent refused within moments is the ordinary shape of a conversation that
         // is still running elsewhere, and the agent names the command that reaches it.
         let attach = resume
@@ -913,6 +959,10 @@ impl SessionServer {
             Some(resume) if code != 0 => format!(
                 "\r\n\x1b[2m[rozi] {} resume failed · exited {code}\x1b[0m\r\n",
                 resume.label
+            ),
+            None if code != 0 && resumed_program.is_some() => format!(
+                "\r\n\x1b[2m[rozi] {} resume failed · exited {code}\x1b[0m\r\n",
+                resumed_program.as_deref().unwrap_or_default()
             ),
             _ => format!("\r\n\x1b[2m[rozi] command exited with status {code}\x1b[0m\r\n"),
         };
@@ -934,10 +984,17 @@ impl SessionServer {
         let login_shell = self.settings.login_shell;
         let events = Arc::clone(&self.events);
         let runtime_marker = crate::platform::process::new_pane_marker();
+        let resume_token = self
+            .offers_program_resume(owner)
+            .then(|| tui_lipan::program_resume::ProgramResumeToken::generate().ok())
+            .flatten();
         let start = |launch: Option<&crate::pane::launch::PaneLaunch>| {
             let mut config = pty_config(launch, &shell, &[], login_shell)
                 .size(cols.max(1), rows.max(1))
                 .cell_size(cell);
+            if let Some(token) = &resume_token {
+                config = config.program_resume_token(token);
+            }
             if let Some(cwd) = cwd.clone() {
                 config = config.cwd(cwd);
             }
@@ -978,6 +1035,14 @@ impl SessionServer {
         };
 
         let pane = self.pane_mut(owner, id)?;
+        if spawned.is_ok() {
+            pane.screen_without_change()
+                .set_program_resume_token(resume_token);
+            // What the old process tree reported, and its probation, went with it. A record kept
+            // through its exit grace would otherwise let a snapshot taken now retry a command that
+            // just failed.
+            pane.program_resume = Default::default();
+        }
         match spawned {
             Ok(pty) if attaching => {
                 // The conversation, not a shell: it keeps the identity and the retained session,
@@ -1028,6 +1093,7 @@ impl SessionServer {
                 if resume
                     .as_ref()
                     .is_some_and(|resume| resume.attached || code != 0)
+                    || (resumed_program.is_some() && code != 0)
                 {
                     pane.launch = None;
                 }

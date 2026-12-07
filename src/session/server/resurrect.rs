@@ -316,6 +316,10 @@ struct SnapshotPane {
     foreground: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_resume: Option<SnapshotAgentResume>,
+    /// The command a program in the pane reported to bring itself back (OSC 7577). Absent when
+    /// nothing reported one, or when the setting that applies to it is `never`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program_resume: Option<SnapshotProgramResume>,
     cwd: Option<String>,
     keep_open: bool,
     title: Option<String>,
@@ -333,6 +337,39 @@ struct SnapshotAgentResume {
     /// reported, which reopens the conversation the way it always did.
     #[serde(default)]
     reported: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct SnapshotProgramResume {
+    /// Each element one argument, exactly as reported. No shell ever reads it.
+    argv: Vec<String>,
+    cwd: Option<String>,
+    /// Whether `cwd` is the program's own: a missing directory then means the command would do
+    /// something other than what was reported, and it is not resumed.
+    #[serde(default)]
+    cwd_reported: bool,
+    reported_at: u64,
+    /// The account that accepted the report. A command is only ever resumed as that account.
+    user: String,
+}
+
+/// Which setting decides what a restore does with a reported command: an agent's conversation
+/// follows `resurrect_agents`, wherever its command came from, and anything else
+/// `resurrect_programs`.
+fn program_policy(
+    agents: &crate::agent_detection::AgentCatalog,
+    agents_mode: crate::config::RestoreMode,
+    programs_mode: crate::config::RestoreMode,
+    argv: &[String],
+) -> crate::config::RestoreMode {
+    if argv
+        .first()
+        .is_some_and(|program| agents.by_name(program).is_some())
+    {
+        agents_mode
+    } else {
+        programs_mode
+    }
 }
 
 /// The conversation a restored pane resumes.
@@ -419,14 +456,25 @@ pub(super) fn live_agent_resume(pane: &ServerPane) -> Option<RetainedResume> {
 }
 
 /// What a restored pane does beyond coming back with its scrollback, in the one precedence order:
-/// a native agent conversation outranks a replayed foreground command, which outranks leaving the
-/// pane to whatever its own launch intent starts.
+/// a command the program reported outranks a native agent conversation, which outranks a replayed
+/// foreground command, which outranks leaving the pane to whatever its own launch intent starts.
+///
+/// A reported command comes first because the program wrote it: it carries the program's own
+/// options, including the ones that limit what it may do, which a recipe Rozi builds can drop.
 enum RestoreAction {
+    /// Exec a command a program reported as this pane's first process.
+    ResumeProgram(super::program_resume::ProgramResumeLaunch),
     /// Exec the agent's resume command as this pane's first process.
     ResumeAgent(AgentResumeLaunch),
     /// Type a line at the restored shell's prompt and leave it there: a foreground command or a
     /// resume command that `hold` declined to run unasked.
     Type(String),
+    /// Type a held reported command at the prompt, with a notice above it naming the command when
+    /// the line itself does not show it.
+    HoldProgram {
+        line: String,
+        notice: Option<String>,
+    },
     /// Type a foreground command the pane was observed running at the restored shell's prompt,
     /// and submit it.
     Run(String),
@@ -640,6 +688,18 @@ impl SessionServer {
 
     /// Capture everything the durable write needs, so the write itself needs no access back to
     /// live server state. This is the only part the server loop is blocked for.
+    /// The reported commands a snapshot taken at `at` would keep, by pane.
+    #[cfg(all(test, unix))]
+    pub(super) fn snapshot_program_resumes(&mut self, at: Instant) -> Vec<Vec<String>> {
+        self.capture_snapshot(at)
+            .expect("capture")
+            .meta
+            .panes
+            .into_iter()
+            .filter_map(|pane| pane.program_resume.map(|resume| resume.argv))
+            .collect()
+    }
+
     fn capture_snapshot(&mut self, started: Instant) -> io::Result<SnapshotJob> {
         let final_path = self.snapshot_path()?;
         let mut panes = Vec::new();
@@ -651,6 +711,12 @@ impl SessionServer {
         // `never` is an instruction not to keep what a pane was doing, so it also keeps opaque
         // agent session ids out of the state directory, which is the privacy half of the setting.
         let record_agents = self.settings.resurrect_agents != crate::config::RestoreMode::Never;
+        let (agents, agents_mode, programs_mode) = (
+            self.settings.agents.clone(),
+            self.settings.resurrect_agents,
+            self.settings.resurrect_programs,
+        );
+        let user = crate::platform::user::current_user_tag();
         for (&pane_id, pane) in &mut self.panes {
             // The popup slot is a transient client-local overlay; resurrecting it would
             // revive an invisible orphan pane no client adopts.
@@ -661,10 +727,29 @@ impl SessionServer {
             // starts it. Only a shell that someone typed into is telling the snapshot something it
             // does not otherwise know - and a pane still running the resume command a restore
             // started for it is in the same position, with no shell in it at all.
-            let foreground =
-                (record_foreground && pane.launch.is_none() && pane.agent_resume.is_none())
-                    .then(|| observed_foreground_command(pane))
-                    .flatten();
+            let program_resume = pane
+                .program_resume
+                .candidate(started)
+                .filter(|record| {
+                    program_policy(&agents, agents_mode, programs_mode, &record.argv)
+                        != crate::config::RestoreMode::Never
+                })
+                .map(|record| SnapshotProgramResume {
+                    argv: record.argv.clone(),
+                    cwd: record.cwd.clone(),
+                    cwd_reported: record.cwd_reported,
+                    reported_at: record.reported_at,
+                    user: user.clone(),
+                });
+            // A program that said how to bring itself back describes what runs better than its
+            // observed command line does.
+            let foreground = (record_foreground
+                && pane.launch.is_none()
+                && pane.agent_resume.is_none()
+                && pane.resumed_program.is_none()
+                && program_resume.is_none())
+            .then(|| observed_foreground_command(pane))
+            .flatten();
             panes.push(SnapshotPane {
                 scrollback: Some(pane.scrollback),
                 pane_id,
@@ -672,6 +757,7 @@ impl SessionServer {
                 launch: pane.launch.clone(),
                 foreground,
                 agent_resume: record_agents.then(|| agent_resume(pane)).flatten(),
+                program_resume,
                 cwd: pane.spawnable_cwd(),
                 keep_open: pane.keep_open,
                 title: pane.effective_title(),
@@ -847,12 +933,26 @@ impl SessionServer {
             self.next_generation += 1;
             let (replay, missing) = self.restore_replay(&path, &saved);
             damaged |= missing;
-            let (agent_resume, typed) = match self.restore_action(&saved, &mut resumed) {
-                RestoreAction::ResumeAgent(resume) => (Some(resume), None),
-                RestoreAction::Type(line) => (None, Some((line, false))),
-                RestoreAction::Run(line) => (None, Some((line, true))),
-                RestoreAction::Nothing => (None, None),
-            };
+            // A reported command runs where it was reported, held or not.
+            let program_cwd = self
+                .resolve_program_resume(saved.program_resume.as_ref())
+                .and_then(|(_, cwd)| cwd);
+            let mut notice = None;
+            let (agent_resume, program_resume, typed) =
+                match self.restore_action(&saved, &mut resumed) {
+                    RestoreAction::ResumeProgram(program) => (None, Some(program), None),
+                    RestoreAction::ResumeAgent(resume) => (Some(resume), None, None),
+                    RestoreAction::Type(line) => (None, None, Some((line, false))),
+                    RestoreAction::HoldProgram {
+                        line,
+                        notice: shown,
+                    } => {
+                        notice = shown;
+                        (None, None, Some((line, false)))
+                    }
+                    RestoreAction::Run(line) => (None, None, Some((line, true))),
+                    RestoreAction::Nothing => (None, None, None),
+                };
             // A typed line needs a shell to read it. A pane launched as the agent itself is the one
             // that could have both: starting that launch would run a new conversation unasked and
             // put the line in its prompt.
@@ -864,7 +964,8 @@ impl SessionServer {
                     generation,
                     launch,
                     agent_resume,
-                    cwd: saved.cwd,
+                    program_resume,
+                    cwd: program_cwd.or(saved.cwd),
                     title: saved.title,
                     cols: saved.cols,
                     rows: saved.rows,
@@ -889,6 +990,11 @@ impl SessionServer {
             );
             if matches!(result, ServerMessage::SpawnResult { ok: true, .. }) {
                 restored += 1;
+                if let Some(notice) = notice
+                    && let Some(pane) = self.pane_mut(None, saved.pane_id)
+                {
+                    pane.screen_mut().process_bytes(notice.as_bytes());
+                }
                 if let Some((line, submit)) = typed {
                     self.replay_foreground_command(saved.pane_id, generation, line, submit);
                 }
@@ -921,6 +1027,37 @@ impl SessionServer {
         saved: &SnapshotPane,
         resumed: &mut std::collections::HashSet<(String, String)>,
     ) -> RestoreAction {
+        if let Some((mode, _)) = self.resolve_program_resume(saved.program_resume.as_ref()) {
+            let program = saved.program_resume.as_ref().expect("resolved from it");
+            if mode == crate::config::RestoreMode::Hold {
+                let binary = crate::platform::paths::current_binary();
+                let line = crate::pane::launch::held_program_line(&program.argv, binary.as_deref());
+                // For reading only: Enter runs the encoded argv, never this text.
+                let shown = crate::pane::launch::prompt_line(
+                    &program.argv,
+                    crate::pane::launch::PromptQuoting::Posix,
+                );
+                let notice = (line != shown)
+                    .then(|| format!("\r\n\x1b[2m[rozi] Enter resumes: {shown}\x1b[0m\r\n"));
+                return RestoreAction::HoldProgram { line, notice };
+            }
+            if let Ok(launch) = crate::pane::launch::PaneLaunch::direct(program.argv.clone()) {
+                let label = Path::new(&program.argv[0]).file_name().map_or_else(
+                    || program.argv[0].clone(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                return RestoreAction::ResumeProgram(super::program_resume::ProgramResumeLaunch {
+                    label,
+                    launch,
+                    record: super::program_resume::ResumeRecord::restored(
+                        program.argv.clone(),
+                        program.cwd.clone(),
+                        program.cwd_reported,
+                        program.reported_at,
+                    ),
+                });
+            }
+        }
         if let Some(resume) = self.resolve_agent_resume(saved.agent_resume.as_ref(), resumed) {
             // `hold` means nothing runs that the user did not ask for, and reopening a conversation
             // is no exception: the command is left at the prompt for them to run or delete.
@@ -960,6 +1097,40 @@ impl SessionServer {
             (Some(command), crate::config::RestoreMode::Hold) => RestoreAction::Type(command),
             (Some(command), crate::config::RestoreMode::Auto) => RestoreAction::Run(command),
         }
+    }
+
+    /// Whether a snapshot's reported command may come back, and how: the setting that applies to
+    /// it as it stands *now*, and the directory to start it in. `None` when it may not: under
+    /// `never`, for another account, when it no longer passes the protocol's own checks, or when
+    /// the directory the program named is gone.
+    fn resolve_program_resume(
+        &self,
+        saved: Option<&SnapshotProgramResume>,
+    ) -> Option<(crate::config::RestoreMode, Option<String>)> {
+        let saved = saved?;
+        let mode = program_policy(
+            &self.settings.agents,
+            self.settings.resurrect_agents,
+            self.settings.resurrect_programs,
+            &saved.argv,
+        );
+        if mode == crate::config::RestoreMode::Never
+            || saved.user != crate::platform::user::current_user_tag()
+        {
+            return None;
+        }
+        let mut resume = tui_lipan::program_resume::ProgramResume::new(saved.argv.iter().cloned());
+        if let Some(cwd) = &saved.cwd {
+            resume = resume.cwd(cwd.clone());
+        }
+        resume
+            .validate(tui_lipan::program_resume::PathStyle::HOST)
+            .ok()?;
+        let cwd = saved.cwd.clone().filter(|cwd| Path::new(cwd).is_dir());
+        if saved.cwd_reported && cwd.is_none() {
+            return None;
+        }
+        Some((mode, cwd))
     }
 
     /// Turn a snapshot's native agent session fact into a way to reopen that conversation, or
@@ -2377,6 +2548,7 @@ mod tests {
             launch: None,
             foreground: None,
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             keep_open: false,
             title: None,
@@ -3856,6 +4028,7 @@ mod tests {
                 reported_at: 42,
                 reported: false,
             }),
+            program_resume: None,
             cwd: None,
             keep_open: false,
             title: None,
@@ -3890,6 +4063,106 @@ mod tests {
         resumed: &mut std::collections::HashSet<(String, String)>,
     ) -> RestoreAction {
         server.restore_action(saved, resumed)
+    }
+
+    fn reported(argv: &[&str], cwd: &Path) -> SnapshotPane {
+        let mut saved = saved_pane("claude", "opaque-session-123", Some("tail -f log"));
+        saved.agent_resume = None;
+        saved.program_resume = Some(SnapshotProgramResume {
+            argv: argv.iter().map(|word| word.to_string()).collect(),
+            cwd: Some(cwd.to_string_lossy().into_owned()),
+            cwd_reported: true,
+            reported_at: 42,
+            user: crate::platform::user::current_user_tag(),
+        });
+        saved
+    }
+
+    /// What a restore does with a reported command follows the setting for what the command
+    /// runs, as it stands now: an agent's under `resurrect_agents`, anything else under
+    /// `resurrect_programs`. The command outranks the observed foreground command beside it.
+    #[test]
+    fn a_reported_command_follows_the_setting_for_what_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut server = restore_server(
+            crate::config::RestoreMode::Auto,
+            crate::config::RestoreMode::Never,
+        );
+        // An absolute path by this platform's rules.
+        let vim = dir.path().join("vim").to_string_lossy().into_owned();
+        let editor = reported(&[&vim, "notes; rm -rf ~"], dir.path());
+        let agent = reported(&["claude", "--resume", "abc"], dir.path());
+
+        server.settings.resurrect_programs = crate::config::RestoreMode::Auto;
+        match action(&server, &editor, &mut Default::default()) {
+            RestoreAction::ResumeProgram(program) => {
+                assert_eq!(program.label, "vim");
+                assert_eq!(
+                    program.launch,
+                    crate::pane::launch::PaneLaunch::direct(vec![
+                        vim.clone(),
+                        "notes; rm -rf ~".into()
+                    ])
+                    .unwrap()
+                );
+            }
+            _ => panic!("expected the reported command"),
+        }
+        // `resurrect_agents = never` keeps an agent's own report from bringing it back.
+        assert!(!matches!(
+            action(&server, &agent, &mut Default::default()),
+            RestoreAction::ResumeProgram(_)
+        ));
+
+        // Held: typed, never run, and never as shell source built from the arguments.
+        server.settings.resurrect_programs = crate::config::RestoreMode::Hold;
+        match action(&server, &editor, &mut Default::default()) {
+            RestoreAction::HoldProgram { line, notice } => {
+                assert!(!line.contains("rm -rf"), "{line}");
+                let payload = line.rsplit(' ').next().unwrap();
+                assert_eq!(
+                    crate::pane::launch::decode_held_program(payload).unwrap(),
+                    [vim.as_str(), "notes; rm -rf ~"]
+                );
+                assert!(
+                    notice.is_some_and(|notice| notice.contains(" 'notes; rm -rf ~'")),
+                    "the encoded line is named for the person about to press Enter"
+                );
+            }
+            _ => panic!("expected a held line"),
+        }
+
+        // Forgotten: the observed command is all that is left.
+        server.settings.resurrect_programs = crate::config::RestoreMode::Never;
+        assert!(matches!(
+            action(&server, &editor, &mut Default::default()),
+            RestoreAction::Run(line) if line == "tail -f log"
+        ));
+    }
+
+    /// A program that named its directory meant that directory: without it, the same command does
+    /// something else. A report from another account is not this user's to run.
+    #[test]
+    fn a_reported_command_is_not_resumed_somewhere_else_or_as_someone_else() {
+        let server = restore_server(
+            crate::config::RestoreMode::Never,
+            crate::config::RestoreMode::Never,
+        );
+        let mut server = server;
+        server.settings.resurrect_programs = crate::config::RestoreMode::Auto;
+        let dir = tempfile::tempdir().unwrap();
+        let vim = dir.path().join("vim").to_string_lossy().into_owned();
+        let gone = reported(&[&vim], &dir.path().join("gone"));
+        assert!(matches!(
+            action(&server, &gone, &mut Default::default()),
+            RestoreAction::Nothing
+        ));
+        let mut foreign = reported(&[&vim], dir.path());
+        foreign.program_resume.as_mut().unwrap().user = "someone-else".into();
+        assert!(matches!(
+            action(&server, &foreign, &mut Default::default()),
+            RestoreAction::Nothing
+        ));
     }
 
     /// The whole point of item 13: the stored fact plus the *current* definition's recipe, run as
@@ -4550,6 +4823,8 @@ mod tests {
             last_git_read: None,
             initial_cursor_report_primed: false,
             runtime_marker: None,
+            program_resume: Default::default(),
+            resumed_program: None,
         }
     }
 

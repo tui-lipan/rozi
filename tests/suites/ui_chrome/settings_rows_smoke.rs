@@ -1163,7 +1163,7 @@ fn settings_categories_cover_all_controls_and_keep_motion_together() {
             (SettingsTab::Motion, 10, "Pane close"),
             (SettingsTab::Input, 13, "OSC 52"),
             (SettingsTab::Alerts, 22, "Bell urgency"),
-            (SettingsTab::Sessions, 18, "On shared attach"),
+            (SettingsTab::Sessions, 19, "On shared attach"),
         ] {
             backend
                 .dispatch(rozi::Msg::SettingsTabSelected(tab))

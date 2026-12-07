@@ -119,7 +119,7 @@ session's panes.
 | `sidebar.startup` | Next client launch. Reload never opens or closes the sidebar. |
 | `session.startup` | Next bare launch. |
 | `session.on_attach` | Next writable attach by this client after reload. |
-| `session.resurrect`, `session.resurrect_foreground`, `session.resurrect_agents`, `session.allow_takeover` | Session servers started after the change. |
+| `session.resurrect`, `session.resurrect_foreground`, `session.resurrect_agents`, `session.resurrect_programs`, `session.allow_takeover` | Session servers started after the change. |
 | `logging.*` | Session servers started after the change. |
 | `remote.reconnect_on_launch` | Next client launch. |
 | Other `remote.*` settings | New SSH connections. |
@@ -750,6 +750,7 @@ Each switch controls whether rozi asks before a destructive action. They apply t
 | `resurrect` | bool | `true` | Saves each named session's layout, commands, scrollback, and what to restart. |
 | `resurrect_foreground` | string | `"hold"` | What a restore does with a command a pane was running: `"auto"` runs it, `"hold"` types it at the prompt, `"never"` restores only the shell. |
 | `resurrect_agents` | string | `"auto"` | What a restore does with an agent conversation a pane reported: `"auto"` reopens it, `"hold"` types the resume command at the prompt, `"never"` keeps it out of the snapshot. |
+| `resurrect_programs` | string | `"hold"` | What a restore does with a command a program reported to bring itself back: `"auto"` runs it, `"hold"` types it at the prompt, `"never"` keeps it out of the snapshot. An agent's command follows `resurrect_agents`. See [programs that report how to resume](sessions.md#programs-that-report-how-to-resume). |
 | `picker_open_on` | string | `"current-host"` | Initial Sessions tab: `"current-host"` opens the current session’s host, the launcher's host, or Local; `"all"` opens All sessions. |
 | `startup` | string | `"picker"` | What a bare `rozi` launch opens: `"picker"`, `"ephemeral"` (a temporary session), `"last"`, or `"profile"`. |
 | `path` | path string | `session.toml` in the state directory | Autosave file. `~` expands. The default file is private (mode `0600`); a path you choose gets ordinary permissions. |

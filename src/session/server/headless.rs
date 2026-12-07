@@ -2497,6 +2497,7 @@ impl SessionServer {
                 generation,
                 launch,
                 agent_resume: None,
+                program_resume: None,
                 cwd: spawn.cwd,
                 title: spawn.title,
                 cols,

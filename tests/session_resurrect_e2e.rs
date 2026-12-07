@@ -519,6 +519,151 @@ fn a_restored_shell_reruns_the_command_it_was_holding() {
     server.wait_for_exit();
 }
 
+/// A program that reports how to bring itself back (OSC 7577) is started again from exactly the
+/// command it reported, as the restored pane's own process: no shell reads any of it, so an
+/// argument that would be a command substitution in a shell arrives as text.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restored_pane_runs_the_command_its_program_reported() {
+    const PROBE_PANE: u32 = 83;
+
+    let session = unique_session_name();
+    let test_root = private_temp_dir();
+    let runtime_base = test_root.join("runtime");
+    let state_base = test_root.join("state");
+    let config_base = test_root.join("config");
+    for base in [&runtime_base, &state_base, &config_base] {
+        fs::create_dir_all(base).expect("create test base");
+    }
+    let config_path = config_base.join("config.toml");
+    fs::write(
+        &config_path,
+        "scrollback = 100\n\n[session]\nresurrect = true\nresurrect_programs = \"auto\"\n",
+    )
+    .expect("write test config");
+    let workdir = fs::canonicalize({
+        let dir = test_root.join("work");
+        fs::create_dir_all(&dir).expect("create work directory");
+        dir
+    })
+    .expect("resolve work directory");
+
+    // The command the program reports: write its last argument where the test can read it, then
+    // stay running. The argument is a command substitution to any shell that would read it.
+    let resumed = "printf '%s\\n' \"$1\" > resumed.txt; exec sleep 600".to_string();
+    // The reporter signs its report with the token the pane was given, the way a real program does.
+    let reporter = workdir.join("report.sh");
+    fs::write(
+        &reporter,
+        r#"b() { printf %s "$1" | base64 -w0; }
+body="argv=$(b /bin/sh),$(b -c),$(b "$RESUMED"),$(b sh),$(b '$(touch pwned)'):cwd=$(b "$PWD"):pid=$$:time=$(date +%s)"
+mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256sum | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+exec sleep 600
+"#,
+    )
+    .expect("write reporter");
+
+    let endpoint = subprocess_endpoint(&runtime_base, &session);
+    let child = spawn_server(
+        &session,
+        &runtime_base,
+        &state_base,
+        &config_base,
+        &config_path,
+    );
+    let mut server = ServerGuard::new(child, test_root.clone());
+    let mut client = connect_when_ready(&endpoint, server.child_mut());
+    client.write_control(&attach_message(&session, "resume-writer"));
+    read_until(&mut client, |frame| {
+        matches!(frame, Frame::Control(ServerMessage::Attached { .. }))
+    });
+    let (shell, command_shell) = resolve_launch_argv(
+        None,
+        None,
+        &ShellEnv::from_process(),
+        rozi::platform::command::LoginShell::Never,
+    );
+    client.write_control(&ClientMessage::SpawnPane {
+        placement: Some(crate::common::spawn_placement(
+            0,
+            &[(PROBE_PANE, PANE_GENERATION)],
+        )),
+        local: false,
+        pane_id: PROBE_PANE,
+        generation: PANE_GENERATION,
+        launch: Some(
+            rozi::pane::launch::PaneLaunch::direct(vec![
+                "/usr/bin/env".into(),
+                format!("RESUMED={resumed}"),
+                "/bin/sh".into(),
+                reporter.to_string_lossy().into_owned(),
+            ])
+            .expect("reporter argv"),
+        ),
+        cwd: Some(workdir.to_string_lossy().into_owned()),
+        cols: 80,
+        rows: 24,
+        keep_open: false,
+        env: Vec::new(),
+        title: None,
+        palette: WirePalette::from(TerminalColorPalette::default()),
+        shell,
+        command_shell,
+        cell_width: 0,
+        cell_height: 0,
+        spawn_env: None,
+        agent_resume: None,
+    });
+    read_until(&mut client, |frame| {
+        matches!(
+            frame,
+            Frame::Control(ServerMessage::SpawnResult {
+                pane_id: PROBE_PANE,
+                ok: true,
+                ..
+            })
+        )
+    });
+
+    // The report arrives with the pane's first output; give the server a moment to read it.
+    std::thread::sleep(Duration::from_millis(500));
+    let snapshot = state_base.join("rozi").join("sessions").join(&session);
+    client.write_control(&ClientMessage::Detach);
+    drop(client);
+    wait_for_meta(&snapshot, "program_resume");
+
+    server.kill_for_restart();
+    let restarted = spawn_server(
+        &session,
+        &runtime_base,
+        &state_base,
+        &config_base,
+        &config_path,
+    );
+    server.replace_child(restarted);
+    let mut restored = connect_when_ready(&endpoint, server.child_mut());
+    restored.write_control(&attach_message(&session, "resume-reader"));
+    read_until(&mut restored, |frame| {
+        matches!(frame, Frame::Control(ServerMessage::Attached { .. }))
+    });
+
+    let written = workdir.join("resumed.txt");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !written.is_file() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        fs::read_to_string(&written).expect("the reported command ran in its directory"),
+        "$(touch pwned)\n"
+    );
+    assert!(!workdir.join("pwned").exists(), "no shell read the command");
+
+    restored.write_control(&ClientMessage::Shutdown);
+    drop(restored);
+    server.wait_for_exit();
+}
+
 #[cfg(target_os = "linux")]
 fn wait_for_meta(snapshot: &std::path::Path, expected: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);

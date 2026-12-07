@@ -319,6 +319,22 @@ pub fn run() -> Result<()> {
             cli::print_version();
             return Ok(());
         }
+        cli::ParsedCli::ResumeProgram(payload) => {
+            let Some(argv) = crate::pane::launch::decode_held_program(&payload) else {
+                eprintln!("rozi: not a command Rozi held for this pane");
+                std::process::exit(2);
+            };
+            // As the shell's foreground job, in its environment, with every argument as reported.
+            let (program, args) = argv.split_first().expect("decoded commands are not empty");
+            let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
+            match crate::platform::relaunch::replace_process(std::path::Path::new(program), &args) {
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    eprintln!("rozi: {program}: {error}");
+                    std::process::exit(127);
+                }
+            }
+        }
         cli::ParsedCli::ReleaseNotes(version) => {
             ops::release_notes::print_embedded(version.as_ref());
             return Ok(());
@@ -507,6 +523,7 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::RecordHelp
         | cli::ParsedCli::Help { .. }
         | cli::ParsedCli::Version
+        | cli::ParsedCli::ResumeProgram(_)
         | cli::ParsedCli::Doctor { .. }
         | cli::ParsedCli::ReleaseNotes(_)
         | cli::ParsedCli::ApiDescribe

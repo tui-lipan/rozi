@@ -95,6 +95,7 @@ const SESSION_KEYS: &[&str] = &[
     "picker_open_on",
     "resurrect",
     "resurrect_foreground",
+    "resurrect_programs",
     "resurrect_agents",
     "allow_takeover",
     "on_attach",

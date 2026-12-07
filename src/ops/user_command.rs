@@ -242,6 +242,7 @@ fn detached_command(
     process
         .args(args)
         .env_remove(crate::pane::TERMINAL_MARKER_ENV)
+        .env_remove(tui_lipan::program_resume::TOKEN_ENV)
         .envs(environment)
         .stdin(std::process::Stdio::null());
     process

@@ -454,6 +454,7 @@ struct SessionFileConfig {
     resurrect: Option<bool>,
     resurrect_foreground: Option<String>,
     resurrect_agents: Option<String>,
+    resurrect_programs: Option<String>,
     allow_takeover: Option<bool>,
     on_attach: Option<String>,
     terminal_engine: Option<String>,
@@ -1204,6 +1205,11 @@ fn load_config_for_client(
             "resurrect_agents",
             parsed.session.resurrect_agents,
             &mut config.session.resurrect_agents,
+        ),
+        (
+            "resurrect_programs",
+            parsed.session.resurrect_programs,
+            &mut config.session.resurrect_programs,
         ),
     ] {
         let Some(value) = non_empty(value) else {
@@ -2442,17 +2448,23 @@ mod file_tests {
     #[test]
     fn session_section_parses_every_resurrect_mode_into_its_own_key() {
         use crate::config::RestoreMode::{Auto, Hold, Never};
-        for (foreground, agents) in [(Auto, Never), (Hold, Auto), (Never, Hold)] {
+        for (foreground, agents, programs) in [
+            (Auto, Never, Hold),
+            (Hold, Auto, Never),
+            (Never, Hold, Auto),
+        ] {
             let loaded = load_config_from_text(
                 &format!(
-                    "[session]\nresurrect_foreground = \"{}\"\nresurrect_agents = \"{}\"",
+                    "[session]\nresurrect_foreground = \"{}\"\nresurrect_agents = \"{}\"\nresurrect_programs = \"{}\"",
                     foreground.as_str(),
-                    agents.as_str()
+                    agents.as_str(),
+                    programs.as_str()
                 ),
                 Path::new("config.toml"),
             );
             assert_eq!(loaded.config.session.resurrect_foreground, foreground);
             assert_eq!(loaded.config.session.resurrect_agents, agents);
+            assert_eq!(loaded.config.session.resurrect_programs, programs);
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         }
 
@@ -2481,6 +2493,7 @@ mod file_tests {
         let server = crate::session::server::ServerSettings::default();
         assert_eq!(config.resurrect_foreground, server.resurrect_foreground);
         assert_eq!(config.resurrect_agents, server.resurrect_agents);
+        assert_eq!(config.resurrect_programs, server.resurrect_programs);
 
         // Takeover is on unless a config turns it off, and the server's own settings default
         // agrees - a server started without a config must not behave differently from one

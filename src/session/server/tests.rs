@@ -56,6 +56,8 @@ pub(super) fn test_pane(generation: u64) -> ServerPane {
         last_git_read: None,
         initial_cursor_report_primed: false,
         runtime_marker: None,
+        program_resume: Default::default(),
+        resumed_program: None,
     }
 }
 
@@ -5030,6 +5032,8 @@ fn exited_pane_can_be_respawned() {
             last_git_read: None,
             initial_cursor_report_primed: false,
             runtime_marker: None,
+            program_resume: Default::default(),
+            resumed_program: None,
         },
     );
     // A pane that is still running is never overwritten by a spawn with the same id.
@@ -5039,6 +5043,7 @@ fn exited_pane_can_be_respawned() {
         generation: 3,
         launch: None,
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 20,
@@ -5065,6 +5070,7 @@ fn exited_pane_can_be_respawned() {
         generation: 3,
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 20,
@@ -5253,6 +5259,8 @@ fn attach_reports_layout_and_panes() {
         last_git_read: None,
         initial_cursor_report_primed: false,
         runtime_marker: None,
+        program_resume: Default::default(),
+        resumed_program: None,
     };
     pane.screen_mut().process_bytes(b"ready");
     server.panes.insert(4, pane);
@@ -5436,6 +5444,8 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
             last_git_read: None,
             initial_cursor_report_primed: false,
             runtime_marker: None,
+            program_resume: Default::default(),
+            resumed_program: None,
         },
     );
 
@@ -5535,6 +5545,8 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
                 last_git_read: None,
                 initial_cursor_report_primed: false,
                 runtime_marker: None,
+                program_resume: Default::default(),
+                resumed_program: None,
             },
         );
     }
@@ -5637,6 +5649,7 @@ fn structured_argv_reaches_the_child_without_shell_interpretation() {
             argv: vec!["printf".into(), "%s".into(), literal.into()],
         }),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 80,
@@ -5699,6 +5712,7 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         generation: 1,
         launch: Some(launch.clone()),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 40,
@@ -5785,60 +5799,85 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
 /// must still come back as a usable terminal rather than as an exited husk.
 #[test]
 fn a_resume_command_that_cannot_start_still_leaves_a_working_shell() {
-    let mut server = SessionServer::new_named("dev");
-    let (_client, _stream) = attach_client(&mut server);
+    let missing = || {
+        crate::pane::launch::PaneLaunch::direct(vec![
+            "/nonexistent/rozi-test/claude".to_string(),
+            "--resume".to_string(),
+            "opaque-session-123".to_string(),
+        ])
+        .expect("resume argv")
+    };
+    // A conversation the agent definition resumes, and the same command reported by the agent
+    // itself (OSC 7577): neither may fall back to what the pane was created to run.
+    let agent = AgentResumeLaunch {
+        label: "Claude Code".to_string(),
+        conversation: test_conversation(),
+        launch: missing(),
+        attach: None,
+    };
+    let reported = super::program_resume::ProgramResumeLaunch {
+        label: "claude".to_string(),
+        launch: missing(),
+        record: super::program_resume::ResumeRecord::restored(
+            vec!["/nonexistent/rozi-test/claude".to_string()],
+            None,
+            false,
+            42,
+        ),
+    };
+    for (agent_resume, program_resume, label) in [
+        (Some(agent), None, "Claude Code"),
+        (None, Some(reported), "claude"),
+    ] {
+        let mut server = SessionServer::new_named("dev");
+        let (_client, _stream) = attach_client(&mut server);
 
-    let result = server.spawn_pane(SpawnRequest {
-        owner: None,
-        pane_id: 1,
-        generation: 1,
-        // The pane was created to run the agent. Falling back to *this* would open a fresh
-        // conversation, which is the one thing a failed resume must not do.
-        launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
-        agent_resume: Some(AgentResumeLaunch {
-            label: "Claude Code".to_string(),
-            conversation: test_conversation(),
-            launch: crate::pane::launch::PaneLaunch::direct(vec![
-                "/nonexistent/rozi-test/claude".to_string(),
-                "--resume".to_string(),
-                "opaque-session-123".to_string(),
-            ])
-            .expect("resume argv"),
-            attach: None,
-        }),
-        cwd: None,
-        title: None,
-        cols: 80,
-        rows: 10,
-        keep_open: false,
-        env: Vec::new(),
-        palette: test_palette(),
-        shell: test_shell(),
-        command_shell: test_command_shell(),
-        cell: None,
-    });
+        let result = server.spawn_pane(SpawnRequest {
+            owner: None,
+            pane_id: 1,
+            generation: 1,
+            program_resume,
+            // The pane was created to run the agent. Falling back to *this* would open a fresh
+            // conversation, which is the one thing a failed resume must not do.
+            launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
+            agent_resume,
+            cwd: None,
+            title: None,
+            cols: 80,
+            rows: 10,
+            keep_open: false,
+            env: Vec::new(),
+            palette: test_palette(),
+            shell: test_shell(),
+            command_shell: test_command_shell(),
+            cell: None,
+        });
 
-    assert!(
-        matches!(result, ServerMessage::SpawnResult { ok: true, .. }),
-        "the pane exists: the shell started even though the resume command did not"
-    );
-    let pane = server.panes.get_mut(&1).expect("pane retained");
-    assert!(pane.pty.is_some(), "no shell was left to use");
-    assert_eq!(pane.exited, None, "the pane must not come back exited");
-    assert!(
-        pane.agent_resume.is_none(),
-        "nothing was resumed, so nothing is waiting to report a resume failure later"
-    );
-    assert_eq!(
-        pane.launch, None,
-        "the pane is a shell now, and its next snapshot must not carry a launch intent that \
-         would open a fresh conversation on the restore after this one"
-    );
-    let text = pane.screen_without_change().snapshot();
-    assert!(
-        text.contains("Claude Code resume failed"),
-        "the failure was not named; screen was:\n{text}"
-    );
+        assert!(
+            matches!(result, ServerMessage::SpawnResult { ok: true, .. }),
+            "{label}: the shell started even though the resume command did not"
+        );
+        let pane = server.panes.get_mut(&1).expect("pane retained");
+        assert!(pane.pty.is_some(), "{label}: no shell was left to use");
+        assert_eq!(
+            pane.exited, None,
+            "{label}: the pane must not come back exited"
+        );
+        assert!(
+            pane.agent_resume.is_none() && pane.resumed_program.is_none(),
+            "{label}: nothing was resumed, so nothing is waiting to report a failure later"
+        );
+        assert_eq!(
+            pane.launch, None,
+            "{label}: the pane is a shell now, and its next snapshot must not carry a launch \
+             intent that would open a fresh conversation on the restore after this one"
+        );
+        let text = pane.screen_without_change().snapshot();
+        assert!(
+            text.contains(&format!("{label} resume failed")),
+            "{label}: the failure was not named; screen was:\n{text}"
+        );
+    }
 }
 
 /// A native agent resume that fails must not look like a restore that quietly did nothing: the
@@ -5846,84 +5885,117 @@ fn a_resume_command_that_cannot_start_still_leaves_a_working_shell() {
 /// underneath is usable. The pane's own `keep_open` is false here - the hold comes from the resume.
 #[test]
 fn a_failed_agent_resume_names_the_failure_and_leaves_a_usable_shell() {
-    let mut server = SessionServer::new_named("dev");
-    let (_client, _stream) = attach_client(&mut server);
+    let failing = || {
+        crate::pane::launch::PaneLaunch::direct(vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            // Alive long enough for the restore to hand it its record, as a program that ran a
+            // while before failing would be.
+            "sleep 0.3; printf 'no conversation with that id\\n' >&2; exit 1".to_string(),
+        ])
+        .expect("resume argv")
+    };
+    let agent = AgentResumeLaunch {
+        label: "Claude Code".to_string(),
+        conversation: test_conversation(),
+        launch: failing(),
+        attach: None,
+    };
+    // The same failure from a command the agent reported itself (OSC 7577).
+    let reported = super::program_resume::ProgramResumeLaunch {
+        label: "claude".to_string(),
+        launch: failing(),
+        record: super::program_resume::ResumeRecord::restored(
+            vec!["claude".to_string(), "--resume".to_string()],
+            None,
+            false,
+            42,
+        ),
+    };
+    for (agent_resume, program_resume, label) in [
+        (Some(agent), None, "Claude Code"),
+        (None, Some(reported), "claude"),
+    ] {
+        let mut server = SessionServer::new_named("dev");
+        let (_client, _stream) = attach_client(&mut server);
 
-    let result = server.spawn_pane(SpawnRequest {
-        owner: None,
-        pane_id: 1,
-        generation: 1,
-        // The pane was created to run the agent, so its launch intent is the thing that must not
-        // outlive a failed resume into the next snapshot.
-        launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
-        agent_resume: Some(AgentResumeLaunch {
-            label: "Claude Code".to_string(),
-            conversation: test_conversation(),
-            launch: crate::pane::launch::PaneLaunch::direct(vec![
-                "/bin/sh".to_string(),
-                "-c".to_string(),
-                "printf 'no conversation with that id\\n' >&2; exit 1".to_string(),
-            ])
-            .expect("resume argv"),
-            attach: None,
-        }),
-        cwd: None,
-        title: None,
-        // Wide enough that the notice is not wrapped away from the phrase asserted below.
-        cols: 80,
-        rows: 10,
-        keep_open: false,
-        env: Vec::new(),
-        palette: test_palette(),
-        shell: test_shell(),
-        command_shell: test_command_shell(),
-        cell: None,
-    });
-    assert!(matches!(
-        result,
-        ServerMessage::SpawnResult { ok: true, .. }
-    ));
+        let result = server.spawn_pane(SpawnRequest {
+            owner: None,
+            pane_id: 1,
+            generation: 1,
+            program_resume,
+            // The pane was created to run the agent, so its launch intent is the thing that must
+            // not outlive a failed resume into the next snapshot.
+            launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
+            agent_resume,
+            cwd: None,
+            title: None,
+            // Wide enough that the notice is not wrapped away from the phrase asserted below.
+            cols: 80,
+            rows: 10,
+            keep_open: false,
+            env: Vec::new(),
+            palette: test_palette(),
+            shell: test_shell(),
+            command_shell: test_command_shell(),
+            cell: None,
+        });
+        assert!(matches!(
+            result,
+            ServerMessage::SpawnResult { ok: true, .. }
+        ));
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        while let Some(event) = server.events.try_pop() {
-            if let Some(outbound) = server.handle_event(event) {
-                server.broadcast_outbound(&outbound);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            while let Some(event) = server.events.try_pop() {
+                if let Some(outbound) = server.handle_event(event) {
+                    server.broadcast_outbound(&outbound);
+                }
             }
+            let pane = server.panes.get_mut(&1).expect("pane still exists");
+            if pane.command_completed
+                && pane
+                    .screen_without_change()
+                    .snapshot()
+                    .contains("resume failed")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        let pane = server.panes.get_mut(&1).expect("pane still exists");
-        if pane.command_completed
-            && pane
-                .screen_without_change()
-                .snapshot()
-                .contains("resume failed")
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
 
-    let pane = server.panes.get_mut(&1).expect("pane still exists");
-    assert_eq!(pane.exited, None, "the pane must survive a failed resume");
-    assert!(pane.pty.is_some(), "no shell was left to use");
-    assert!(
-        pane.agent_resume.is_none(),
-        "the resume attempt is over; the pane is an ordinary shell now"
-    );
-    let text = pane.screen_without_change().snapshot();
-    assert!(
-        text.contains("no conversation with that id"),
-        "the agent's own error was lost; screen was:\n{text}"
-    );
-    assert!(
-        text.contains("Claude Code resume failed · exited 1"),
-        "the failure was not named; screen was:\n{text}"
-    );
-    assert_eq!(
-        pane.launch, None,
-        "a resume that started and then failed leaves the same shell one that never started \
-         does, so its launch intent must not survive into the next snapshot either"
-    );
+        let pane = server.panes.get_mut(&1).expect("pane still exists");
+        assert_eq!(
+            pane.exited, None,
+            "{label}: the pane must survive a failed resume"
+        );
+        assert!(pane.pty.is_some(), "{label}: no shell was left to use");
+        assert!(
+            pane.agent_resume.is_none() && pane.resumed_program.is_none(),
+            "{label}: the resume attempt is over; the pane is an ordinary shell now"
+        );
+        let text = pane.screen_without_change().snapshot();
+        assert!(
+            text.contains("no conversation with that id"),
+            "{label}: the agent's own error was lost; screen was:\n{text}"
+        );
+        assert!(
+            text.contains(&format!("{label} resume failed · exited 1")),
+            "{label}: the failure was not named; screen was:\n{text}"
+        );
+        assert_eq!(
+            pane.launch, None,
+            "{label}: a resume that started and then failed leaves the same shell one that never \
+             started does, so its launch intent must not survive into the next snapshot either"
+        );
+        // Past the probation and inside the failed command's exit grace: still nothing to retry.
+        let soon_after = Instant::now() + Duration::from_secs(11);
+        assert_eq!(
+            server.snapshot_program_resumes(soon_after),
+            Vec::<Vec<String>>::new(),
+            "{label}: the failed command must not be saved to be retried"
+        );
+    }
 }
 
 /// A resume the agent refuses straight away, because the conversation still runs elsewhere, is
@@ -5939,6 +6011,7 @@ fn a_refused_agent_resume_falls_back_to_attaching() {
         owner: None,
         pane_id: 1,
         generation: 1,
+        program_resume: None,
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
         agent_resume: Some(AgentResumeLaunch {
             label: "Claude Code".to_string(),
@@ -6012,6 +6085,7 @@ fn pane_after_refused_resume(attach: Vec<String>) -> SessionServer {
         owner: None,
         pane_id: 1,
         generation: 1,
+        program_resume: None,
         // The pane was created to run the agent: restoring this would open a fresh conversation.
         launch: Some(crate::pane::launch::PaneLaunch::shell("true")),
         agent_resume: Some(AgentResumeLaunch {
@@ -6101,6 +6175,7 @@ fn keep_open_recovers_terminal_modes_before_starting_the_shell() {
             "printf 'primary marker\\n\\033[?1049h\\033[?1003h\\033[?1006h\\033[?1004h\\033[?2004h\\033[?1h\\033=stale app'; exit 3",
         )),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 40,
@@ -6177,6 +6252,7 @@ fn keep_open_popup_retains_output_without_starting_a_shell() {
             "printf 'popup result\\n'; exit 3",
         )),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 40,
@@ -9809,6 +9885,7 @@ fn spawn_drag_and_drop_pane(server: &mut SessionServer, script: &str) {
         generation: 1,
         launch: Some(crate::pane::launch::PaneLaunch::shell(script)),
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 200,
@@ -10178,6 +10255,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
         generation: 1,
         launch: None,
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 240,
@@ -10219,6 +10297,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
         generation: 1,
         launch: None,
         agent_resume: None,
+        program_resume: None,
         cwd: None,
         title: None,
         cols: 120,
@@ -10247,6 +10326,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
                 "echo BASH_NONINT_OK",
             )),
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             title: None,
             cols: 120,
@@ -10288,6 +10368,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
             generation: 1,
             launch: None,
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             title: None,
             cols: 120,
@@ -10313,6 +10394,7 @@ fn isolated_test_panes_block_contaminated_shell_startup_and_history_child() {
             generation: 1,
             launch: None,
             agent_resume: None,
+            program_resume: None,
             cwd: None,
             title: None,
             cols: 120,

@@ -271,6 +271,7 @@ fn base_server_command(
     // pane it spawns; nothing else it starts should inherit it.
     command
         .env_remove(crate::pane::TERMINAL_MARKER_ENV)
+        .env_remove(tui_lipan::program_resume::TOKEN_ENV)
         .envs(
             std::env::var_os(super::paths::ROZI_RUNTIME_DIR_ENV)
                 .map(|root| (super::paths::ROZI_RUNTIME_DIR_ENV, root)),

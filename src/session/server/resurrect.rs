@@ -688,6 +688,18 @@ impl SessionServer {
 
     /// Capture everything the durable write needs, so the write itself needs no access back to
     /// live server state. This is the only part the server loop is blocked for.
+    /// The reported commands a snapshot taken at `at` would keep, by pane.
+    #[cfg(all(test, unix))]
+    pub(super) fn snapshot_program_resumes(&mut self, at: Instant) -> Vec<Vec<String>> {
+        self.capture_snapshot(at)
+            .expect("capture")
+            .meta
+            .panes
+            .into_iter()
+            .filter_map(|pane| pane.program_resume.map(|resume| resume.argv))
+            .collect()
+    }
+
     fn capture_snapshot(&mut self, started: Instant) -> io::Result<SnapshotJob> {
         let final_path = self.snapshot_path()?;
         let mut panes = Vec::new();
@@ -704,7 +716,6 @@ impl SessionServer {
             self.settings.resurrect_agents,
             self.settings.resurrect_programs,
         );
-        let now = Instant::now();
         let user = crate::platform::user::current_user_tag();
         for (&pane_id, pane) in &mut self.panes {
             // The popup slot is a transient client-local overlay; resurrecting it would
@@ -718,7 +729,7 @@ impl SessionServer {
             // started for it is in the same position, with no shell in it at all.
             let program_resume = pane
                 .program_resume
-                .candidate(now)
+                .candidate(started)
                 .filter(|record| {
                     program_policy(&agents, agents_mode, programs_mode, &record.argv)
                         != crate::config::RestoreMode::Never

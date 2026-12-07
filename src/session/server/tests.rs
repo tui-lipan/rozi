@@ -5889,7 +5889,9 @@ fn a_failed_agent_resume_names_the_failure_and_leaves_a_usable_shell() {
         crate::pane::launch::PaneLaunch::direct(vec![
             "/bin/sh".to_string(),
             "-c".to_string(),
-            "printf 'no conversation with that id\\n' >&2; exit 1".to_string(),
+            // Alive long enough for the restore to hand it its record, as a program that ran a
+            // while before failing would be.
+            "sleep 0.3; printf 'no conversation with that id\\n' >&2; exit 1".to_string(),
         ])
         .expect("resume argv")
     };
@@ -5985,6 +5987,13 @@ fn a_failed_agent_resume_names_the_failure_and_leaves_a_usable_shell() {
             pane.launch, None,
             "{label}: a resume that started and then failed leaves the same shell one that never \
              started does, so its launch intent must not survive into the next snapshot either"
+        );
+        // Past the probation and inside the failed command's exit grace: still nothing to retry.
+        let soon_after = Instant::now() + Duration::from_secs(11);
+        assert_eq!(
+            server.snapshot_program_resumes(soon_after),
+            Vec::<Vec<String>>::new(),
+            "{label}: the failed command must not be saved to be retried"
         );
     }
 }

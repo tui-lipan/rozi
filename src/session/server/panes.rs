@@ -1038,6 +1038,10 @@ impl SessionServer {
         if spawned.is_ok() {
             pane.screen_without_change()
                 .set_program_resume_token(resume_token);
+            // What the old process tree reported, and its probation, went with it. A record kept
+            // through its exit grace would otherwise let a snapshot taken now retry a command that
+            // just failed.
+            pane.program_resume = Default::default();
         }
         match spawned {
             Ok(pty) if attaching => {

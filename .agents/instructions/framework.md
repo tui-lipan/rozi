@@ -3,6 +3,12 @@
 Rozi normally uses the released `tui-lipan` crate. `Cargo.lock` must record the registry source and
 checksum expected by the manifest.
 
+`desktop/` is a separate crate with its own `desktop/Cargo.lock`, and it depends on Rozi by path.
+Any change to Rozi's dependencies, a `tui-lipan` bump included, must update both lockfiles, or
+the `desktop` CI jobs fail with `cannot update the lock file ... because --locked was passed`.
+After updating the root lockfile, run the same `cargo update -p <crate> --precise <version>` in
+`desktop/`, and check with `cargo check --locked` there.
+
 Use the sibling `../tui-lipan` repository when a missing capability is reusable framework behavior,
 not Rozi policy. Inspect its status separately and preserve work in both repositories.
 

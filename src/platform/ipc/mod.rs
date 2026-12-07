@@ -35,6 +35,8 @@ use std::process::Child;
 
 pub(crate) mod piped;
 pub use piped::{PipedBufferStats, PipedBufferStatsHandle, PipedConnection};
+mod readiness;
+pub use readiness::{ReadinessSet, ReadinessWatcher};
 
 impl IpcConnection {
     /// Return a non-owning observer only for the SSH pipe-backed transport.

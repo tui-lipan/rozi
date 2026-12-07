@@ -187,6 +187,20 @@ impl SessionServer {
         );
     }
 
+    /// When the earliest change held back by coalescing may be sent.
+    pub(super) fn program_status_deadline(&self) -> Option<Instant> {
+        self.panes
+            .values()
+            .chain(self.local_panes.values())
+            .filter(|pane| pane.program_status_sync.pending)
+            .map(|pane| {
+                pane.program_status_sync
+                    .last_sent
+                    .map_or_else(Instant::now, |sent| sent + COALESCE)
+            })
+            .min()
+    }
+
     pub(super) fn flush_program_status(&mut self) {
         let mut pending: Vec<_> = self
             .panes

@@ -153,6 +153,11 @@ impl IpcListener {
         let (stream, _addr) = self.0.accept()?;
         Ok(IpcConnection::Local(stream))
     }
+
+    pub(super) fn raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.0.as_raw_fd()
+    }
 }
 
 pub enum IpcConnection {

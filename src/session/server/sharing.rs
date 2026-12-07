@@ -27,6 +27,10 @@ pub(super) struct Shares {
 }
 
 impl Shares {
+    pub(super) fn listener(&self) -> Option<&IpcListener> {
+        self.listener.as_ref()
+    }
+
     pub(super) fn grant_for(&self, uid: UserId) -> Option<&Grant> {
         self.grants.get(&uid)
     }

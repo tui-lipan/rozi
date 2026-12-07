@@ -551,18 +551,24 @@ impl<T> ByteQueue<T> {
         }
     }
 
-    /// Wait until an item is available, the queue closes, or `timeout` elapses.
+    /// Wait until an item is available, the queue closes, a [`Self::wake`] arrives, or `timeout`
+    /// elapses. Returns at once if a wake arrived after `seen` was read from [`Self::wakes`].
     ///
     /// The item stays queued for the normal consumer. This is useful when a loop has other work to
-    /// perform between wakeup and dequeueing, while still letting producers interrupt an idle
-    /// wait without introducing another notification channel.
-    pub(crate) fn wait_for_item(&self, timeout: Duration) -> bool {
-        self.wait_for_item_after(timeout, || {})
+    /// perform between wakeup and dequeueing, while still letting producers and outside work
+    /// interrupt an idle wait without introducing another notification channel.
+    pub(crate) fn wait_for_item_or_wake(&self, seen: u64, timeout: Duration) -> bool {
+        self.wait_for_item_after(seen, timeout, || {})
     }
 
-    fn wait_for_item_after(&self, timeout: Duration, before_wait: impl FnOnce()) -> bool {
+    fn wait_for_item_after(
+        &self,
+        seen: u64,
+        timeout: Duration,
+        before_wait: impl FnOnce(),
+    ) -> bool {
         let state = self.state.lock().expect("byte queue poisoned");
-        if !state.entries.is_empty() || state.closed {
+        if !state.entries.is_empty() || state.closed || state.wakes != seen {
             return !state.entries.is_empty();
         }
         // Tests use this hook to prove that producer notification interrupts the condvar wait. It
@@ -572,7 +578,7 @@ impl<T> ByteQueue<T> {
         let (state, _) = self
             .changed
             .wait_timeout_while(state, timeout, |state| {
-                state.entries.is_empty() && !state.closed
+                state.entries.is_empty() && !state.closed && state.wakes == seen
             })
             .expect("byte queue poisoned");
         !state.entries.is_empty()
@@ -798,7 +804,7 @@ mod tests {
         let (waiting_tx, waiting_rx) = mpsc::sync_channel(0);
         let (result_tx, result_rx) = mpsc::sync_channel(0);
         let waiter = std::thread::spawn(move || {
-            let result = waiting_queue.wait_for_item_after(WAKE_FALLBACK, || {
+            let result = waiting_queue.wait_for_item_after(0, WAKE_FALLBACK, || {
                 waiting_tx.send(()).unwrap();
             });
             result_tx.send(result).unwrap();
@@ -819,7 +825,7 @@ mod tests {
         let (waiting_tx, waiting_rx) = mpsc::sync_channel(0);
         let (result_tx, result_rx) = mpsc::sync_channel(0);
         let waiter = std::thread::spawn(move || {
-            let result = waiting_queue.wait_for_item_after(WAKE_FALLBACK, || {
+            let result = waiting_queue.wait_for_item_after(0, WAKE_FALLBACK, || {
                 waiting_tx.send(()).unwrap();
             });
             result_tx.send(result).unwrap();

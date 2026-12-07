@@ -4,7 +4,7 @@ use std::sync::mpsc;
 
 use super::deployments::PreparedDeployment;
 use super::invocations::{CallCaller, CallRequest, CallTarget, Invocations, call_spec};
-use super::{ClientId, SessionServer};
+use super::{ClientId, LoopWake, SessionServer};
 use crate::config::ExtensionAction;
 use crate::control::{
     ActionInfo, ControlCommand, ControlErrorCode, ControlRequest, ControlResponse,
@@ -33,7 +33,7 @@ pub(super) struct Automation {
 }
 
 impl Automation {
-    pub fn new() -> Self {
+    pub fn new(wake: LoopWake) -> Self {
         let (sender, events) = mpsc::channel();
         let supervisor = Supervisor::start(move |event| {
             let _ = sender.send(event);
@@ -43,7 +43,7 @@ impl Automation {
             events,
             extensions: HashMap::new(),
             callers: HashMap::new(),
-            invocations: Invocations::new(),
+            invocations: Invocations::new(wake),
         }
     }
 
@@ -504,7 +504,8 @@ impl SessionServer {
         if prepared.is_empty() && self.automation.is_none() {
             return;
         }
-        let automation = self.automation.get_or_insert_with(Automation::new);
+        let wake = self.loop_wake();
+        let automation = self.automation.get_or_insert_with(|| Automation::new(wake));
         let before = automation.palette_actions();
         let retired =
             automation.reconcile(prepared, &self.instance_id.to_string(), &self.session_name);
@@ -606,7 +607,7 @@ mod tests {
             )
             .unwrap();
 
-        let mut automation = Automation::new();
+        let mut automation = Automation::new(LoopWake::unobserved());
         automation.reconcile(store.prepare().unwrap(), "instance", "settle-test");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {

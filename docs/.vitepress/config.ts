@@ -100,7 +100,7 @@ const ROZI_FACTS = (() => {
 
 /**
  * Where the extension gallery fetches the index, and which repositories it
- * marks trusted, read from the Rust that Discover runs. Same reason as the
+ * marks trusted, read from the Extensions picker’s catalog. Same reason as the
  * facts above: the gallery must agree with what `rozi` shows.
  */
 const EXTENSION_INDEX = (() => {
@@ -109,7 +109,7 @@ const EXTENSION_INDEX = (() => {
     "utf8",
   );
   const url = /const INDEX_URL: &str = "([^"]+)";/.exec(source)?.[1];
-  const trusted = /fn is_trusted\(&self\) -> bool \{[\s\S]*?\)\s*\}/.exec(source)?.[0];
+  const trusted = /\bfn is_trusted_repository\([^)]*\)[^{]*\{([\s\S]*?)^\}/m.exec(source)?.[1];
   const repositories = [...(trusted ?? "").matchAll(/"([^"/]+\/[^"/]+)"/g)].map((hit) => hit[1]);
   if (!url || repositories.length === 0) {
     throw new Error("could not read the extension index URL or trusted list - the pattern moved");

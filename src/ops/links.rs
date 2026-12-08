@@ -125,11 +125,11 @@ fn open_destination_with_file(
 
 /// Custom terminal link tag for `rozi:<handle>` agent handles.
 pub(crate) const AGENT_HANDLE_LINK_TAG: u16 = 1;
-/// Custom terminal link tag for `rq_<16 hex>` agent request ids.
+/// Custom terminal link tag for `rq_<hex>` agent request ids.
 pub(crate) const AGENT_REQUEST_LINK_TAG: u16 = 2;
 
 const REQUEST_ID_PREFIX: &str = "rq_";
-const REQUEST_ID_HEX_LEN: usize = 16;
+const REQUEST_ID_HEX_LEN: usize = crate::control::AGENT_REQUEST_ID_HEX_LEN;
 
 /// Custom terminal link patterns registered on every pane terminal.
 pub(crate) fn agent_link_patterns() -> Vec<TerminalLinkPattern> {
@@ -171,7 +171,7 @@ pub(crate) fn scan_agent_handle_links(line: &str, out: &mut Vec<std::ops::Range<
     }
 }
 
-/// Scan one rejoined logical terminal line for `rq_<16 lowercase hex>` request ids.
+/// Scan one rejoined logical terminal line for `rq_<lowercase hex>` request ids.
 pub(crate) fn scan_agent_request_links(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
     let bytes = line.as_bytes();
     let mut cursor = 0usize;
@@ -1291,9 +1291,9 @@ mod tests {
         }
         assert_eq!(
             scan_requests(
-                "see rq_0123456789abcdef and (rq_fedcba9876543210). skip rq_0123456789abcde rq_0123456789abcdef0 rq_0123456789ABCDEF foo_rq_0123456789abcdef rq_0123456789abcdef_x"
+                "see rq_0a1b2c and (rq_fedcba). skip rq_0a1b2 rq_0a1b2c3 rq_0A1B2C foo_rq_0a1b2c rq_0a1b2c_x"
             ),
-            vec!["rq_0123456789abcdef", "rq_fedcba9876543210"]
+            vec!["rq_0a1b2c", "rq_fedcba"]
         );
     }
 
@@ -1502,9 +1502,9 @@ mod tests {
                 target,
             );
             state.attachment.agent_requests.push(AgentRequestSummary {
-                id: "rq_0123456789abcdef".into(),
+                id: "rq_0a1b2c".into(),
                 // A follow-up, so its conversation is not its own id.
-                root: "rq_fedcba9876543210".into(),
+                root: "rq_fedcba".into(),
                 conversation: None,
                 parent: None,
                 from: Some(AgentRef::for_test(source, 1, None)),
@@ -1532,7 +1532,7 @@ mod tests {
                 source_id,
                 Some((
                     TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
-                    "rq_0123456789abcdef".into(),
+                    "rq_0a1b2c".into(),
                 )),
             ))
             .unwrap();
@@ -1543,7 +1543,7 @@ mod tests {
             .dispatch(Msg::PaneLinkActivate(
                 source_id,
                 TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
-                "rq_0123456789abcdef".into(),
+                "rq_0a1b2c".into(),
             ))
             .unwrap();
         let reading = |backend: &TestBackend<AppRoot>| {
@@ -1552,7 +1552,7 @@ mod tests {
         };
         assert_eq!(
             reading(&backend),
-            Some(("rq_fedcba9876543210".into(), "rq_0123456789abcdef".into()))
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
         );
 
         // Close the dialog, render, and click the actual `codex-1` handle/marks group in the
@@ -1587,7 +1587,7 @@ mod tests {
         }
         assert_eq!(
             reading(&backend),
-            Some(("rq_fedcba9876543210".into(), "rq_0123456789abcdef".into()))
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
         );
     }
 }

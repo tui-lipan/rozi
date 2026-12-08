@@ -3529,3 +3529,23 @@ fn attached_control_lists_retained_requests_but_refuses_caller_relative_directio
         assert_eq!(refused.code, Some(ControlErrorCode::Unsupported));
     }
 }
+
+/// Agents and people read request ids in panes as links, so every id the server hands out has to
+/// be one the pane link scanner finds whole.
+#[test]
+fn a_new_request_id_reads_as_a_link() {
+    let store = AgentRequestStore::default();
+    for _ in 0..64 {
+        let id = new_request_id(&store);
+        let line = format!("Answer with `rozi agents reply {id} --stdin`.");
+        let mut found = Vec::new();
+        crate::ops::links::scan_agent_request_links(&line, &mut found);
+        assert_eq!(
+            found
+                .iter()
+                .map(|range| &line[range.clone()])
+                .collect::<Vec<_>>(),
+            [id.as_str()]
+        );
+    }
+}

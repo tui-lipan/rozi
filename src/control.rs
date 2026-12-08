@@ -3078,6 +3078,11 @@ impl AgentRequestState {
     }
 }
 
+/// How many lowercase hex digits follow `rq_` in a request id. Ids live in one session's store,
+/// which never holds two alike, so this only has to keep an id an agent remembers from before a
+/// restart from naming a new request.
+pub(crate) const AGENT_REQUEST_ID_HEX_LEN: usize = 6;
+
 /// One request from an agent, or from a script, to another agent of the same session.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]

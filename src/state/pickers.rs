@@ -541,6 +541,8 @@ pub struct AgentConversationsState {
     pub open: Option<String>,
     /// The highlighted message in the transcript.
     pub message: Option<TranscriptMessage>,
+    /// Request id waiting for retained history before opening its conversation transcript.
+    pub pending_request: Option<String>,
     /// The session server's retained request summaries, fetched independently of the capped
     /// broadcast summaries while this view is open. `None` until the first fetch answers.
     pub history: Option<Vec<crate::control::AgentRequestSummary>>,
@@ -566,6 +568,7 @@ impl AgentConversationsState {
             selected,
             open: None,
             message: None,
+            pending_request: None,
             history: None,
             history_in_flight: false,
             history_stale: false,

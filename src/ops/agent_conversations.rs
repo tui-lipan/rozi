@@ -50,6 +50,9 @@ pub(crate) fn request_focus(ctx: &mut Context<AppRoot>) {
 
 pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update {
     if let Some(view) = ctx.state.agent_conversations.as_mut() {
+        if view.input.text() != query {
+            view.pending_request = None;
+        }
         view.input.set_text(query);
     }
     Update::full()
@@ -57,29 +60,39 @@ pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update
 
 pub(crate) fn select(ctx: &mut Context<AppRoot>, conversation: String) -> Update {
     if let Some(view) = ctx.state.agent_conversations.as_mut() {
+        if view.selected.is_some() && view.selected.as_deref() != Some(conversation.as_str()) {
+            view.pending_request = None;
+        }
         view.selected = Some(conversation);
     }
     Update::full()
 }
 
 /// Open the view on the transcript of the conversation request `id` is in, at that request.
+///
+/// Always fetches the server's full retained history so the transcript includes messages past the
+/// broadcast cap. When `id` is not in the broadcast summaries, the view waits for retained history
+/// to resolve it before falling back to the conversation list.
 pub(crate) fn open_request(ctx: &mut Context<AppRoot>, id: String) -> Update {
-    let Some(conversation) = requests(&ctx.state)
+    let mut view = AgentConversationsState::new(default_selected(&ctx.state));
+    if let Some(conversation) = conversation_requests(&ctx.state)
         .iter()
         .find(|request| request.id == id)
         .map(|request| request.conversation().to_string())
-    else {
-        return open(ctx);
-    };
-    let mut view = AgentConversationsState::new(Some(conversation.clone()));
-    view.open = Some(conversation);
-    view.message = Some(TranscriptMessage {
-        request: id,
-        reply: false,
-    });
+    {
+        view.selected = Some(conversation.clone());
+        view.open = Some(conversation);
+        view.message = Some(TranscriptMessage {
+            request: id,
+            reply: false,
+        });
+    } else {
+        view.pending_request = Some(id);
+    }
     ctx.state.agent_conversations = Some(view);
     ctx.state.commands_dirty = true;
     fetch_texts(ctx);
+    fetch_history(ctx);
     request_focus(ctx);
     Update::full()
 }
@@ -90,6 +103,7 @@ pub(crate) fn open_conversation(ctx: &mut Context<AppRoot>, conversation: String
     let Some(view) = ctx.state.agent_conversations.as_mut() else {
         return Update::none();
     };
+    view.pending_request = None;
     view.selected = Some(conversation.clone());
     view.open = Some(conversation);
     view.message = latest;
@@ -124,6 +138,7 @@ pub(crate) fn back(ctx: &mut Context<AppRoot>) -> Update {
     let Some(view) = ctx.state.agent_conversations.as_mut() else {
         return Update::none();
     };
+    view.pending_request = None;
     if view.open.take().is_none() {
         return close(ctx);
     }
@@ -199,6 +214,7 @@ pub(crate) fn history_arrived(
         return Update::none();
     };
     view.history_in_flight = false;
+    let pending_request = view.pending_request.take();
     if !response.ok {
         return Update::none();
     }
@@ -223,7 +239,24 @@ pub(crate) fn history_arrived(
     let needs_message = view.message.is_none();
     let needs_selected = view.open.is_none() && view.selected.is_none();
     view.history = Some(retained);
-    if let Some(conversation) = open
+    let mut opened_pending = false;
+    if let Some(id) = pending_request
+        && open.is_none()
+        && let Some(conversation) = conversation_requests(&ctx.state)
+            .iter()
+            .find(|request| request.id == id)
+            .map(|request| request.conversation().to_string())
+    {
+        if let Some(view) = ctx.state.agent_conversations.as_mut() {
+            view.selected = Some(conversation.clone());
+            view.open = Some(conversation);
+            view.message = Some(TranscriptMessage {
+                request: id,
+                reply: false,
+            });
+            opened_pending = true;
+        }
+    } else if let Some(conversation) = open
         && needs_message
     {
         let latest = transcript(conversation_requests(&ctx.state), &conversation).pop();
@@ -237,6 +270,9 @@ pub(crate) fn history_arrived(
         }
     }
     fetch_texts(ctx);
+    if opened_pending {
+        request_focus(ctx);
+    }
     Update::full()
 }
 

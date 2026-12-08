@@ -1472,15 +1472,35 @@ mod tests {
     }
 
     fn check_agent_request_links() {
-        use crate::control::{AgentRequestState, AgentRequestSummary};
-        use crate::session::protocol::{AgentRecord, AgentRef, DetectedAgentState};
+        use crate::control::{
+            AgentRequestList, AgentRequestState, AgentRequestSummary, ControlCommand,
+            ControlResponse,
+        };
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use crate::session::protocol::{AgentRecord, AgentRef, ClientMessage, DetectedAgentState};
         use crate::state::Pane;
         use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
 
         let mut backend = ready_app_backend();
+        let (client, outbound) = SessionClient::test_channel();
+        let take_commands = |outbound: &std::sync::mpsc::Receiver<ClientOutbound>| {
+            outbound
+                .try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::AttachedControl {
+                        request_id,
+                        request,
+                    }) => Some((request_id, request.command)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
 
-        let (source_id, target_id) = {
+        let (source_id, target_id, broadcast_req, retained_only_req) = {
             let state = backend.state_mut();
+            state.current_mut().session_attached = true;
+            state.current_mut().session_name = Some("dev".into());
+            state.current_mut().session_client = Some(client);
             let source = state.focused_pane().expect("initial pane");
             // Give the source pane an agent too so pane titles render handles (>1 agent).
             if let Some(source_pane) = crate::pane::lifecycle::find_pane_mut(state, source) {
@@ -1512,7 +1532,7 @@ mod tests {
                 &mut state.current_mut().workspaces[0],
                 target,
             );
-            state.attachment.agent_requests.push(AgentRequestSummary {
+            let broadcast_req = AgentRequestSummary {
                 id: "rq_0a1b2c".into(),
                 // A follow-up, so its conversation is not its own id.
                 root: "rq_fedcba".into(),
@@ -1534,9 +1554,22 @@ mod tests {
                 updated_at_unix_ms: 1000,
                 delivered_at_unix_ms: Some(1000),
                 earlier_evicted: false,
-            });
-            (source, target)
+            };
+            // An earlier settled request in the same conversation that fell past the broadcast cap
+            // and lives only in the server's retained history.
+            let retained_only_req = AgentRequestSummary {
+                id: "rq_112233".into(),
+                state: AgentRequestState::Answered,
+                created_at_unix_ms: 500,
+                updated_at_unix_ms: 600,
+                delivered_at_unix_ms: Some(500),
+                ..broadcast_req.clone()
+            };
+            state.attachment.agent_requests.push(broadcast_req.clone());
+            (source, target, broadcast_req, retained_only_req)
         };
+        let epoch = backend.state().runtime_epoch;
+        let _ = take_commands(&outbound);
 
         // Hovering the request id breathes the recipient pane.
         backend
@@ -1550,7 +1583,8 @@ mod tests {
             .unwrap();
         assert_eq!(backend.state().hovered_link_target(), Some(target_id));
 
-        // Ctrl+clicking the request id reads its conversation, at that request.
+        // Ctrl+clicking a broadcast request id opens its conversation at that request and also
+        // fetches full retained history so older messages join the transcript.
         backend
             .dispatch(Msg::PaneLinkActivate(
                 source_id,
@@ -1566,6 +1600,107 @@ mod tests {
             reading(&backend),
             Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
         );
+        let history_req = take_commands(&outbound)
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+            })
+            .expect("opening a request link fetches full retained history");
+        backend
+            .dispatch(Msg::SessionAttachedControlResult {
+                epoch,
+                request_id: history_req,
+                response: ControlResponse::ok(AgentRequestList(vec![
+                    retained_only_req.clone(),
+                    broadcast_req.clone(),
+                ])),
+            })
+            .unwrap();
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
+        );
+        assert!(
+            take_commands(&outbound).iter().any(|(_, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequest { id } if id == "rq_112233")
+            }),
+            "arriving retained history should fetch texts for older messages in the open transcript"
+        );
+
+        // Ctrl+clicking an older id that is only in retained history waits for the history reply,
+        // then opens its conversation at that request and fetches its text.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        let _ = take_commands(&outbound);
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                "rq_112233".into(),
+            ))
+            .unwrap();
+        assert_eq!(reading(&backend), None);
+        let history_req = take_commands(&outbound)
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+            })
+            .expect("opening a retained-only request link fetches full retained history");
+        backend
+            .dispatch(Msg::SessionAttachedControlResult {
+                epoch,
+                request_id: history_req,
+                response: ControlResponse::ok(AgentRequestList(vec![
+                    retained_only_req.clone(),
+                    broadcast_req.clone(),
+                ])),
+            })
+            .unwrap();
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_112233".into()))
+        );
+        assert!(
+            take_commands(&outbound).iter().any(|(_, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequest { id } if id == "rq_112233")
+            }),
+            "resolving a retained-only request should fetch its text"
+        );
+
+        // Ctrl+clicking an unknown/evicted id falls back to the conversation list once history
+        // confirms the server does not have it.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        let _ = take_commands(&outbound);
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                "rq_999999".into(),
+            ))
+            .unwrap();
+        let history_req = take_commands(&outbound)
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+            })
+            .expect("unknown request id still checks retained history before falling back");
+        backend
+            .dispatch(Msg::SessionAttachedControlResult {
+                epoch,
+                request_id: history_req,
+                response: ControlResponse::ok(AgentRequestList(vec![
+                    retained_only_req,
+                    broadcast_req,
+                ])),
+            })
+            .unwrap();
+        assert_eq!(reading(&backend), None);
+        let view = backend
+            .state()
+            .agent_conversations
+            .as_ref()
+            .expect("falls back to conversation list");
+        assert_eq!(view.selected.as_deref(), Some("rq_fedcba"));
+        assert_eq!(view.pending_request, None);
 
         // Close the dialog, render, and click the actual `codex-1` handle/marks group in the
         // target pane's titlebar to verify the click target opens Agent conversations on that

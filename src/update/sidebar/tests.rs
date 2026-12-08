@@ -3020,8 +3020,8 @@ fn several_runs_of_one_agent_in_a_checkout_cluster_under_it() {
 }
 
 /// Two runs of one agent with the same task inside an expanded cluster still tell apart by their
-/// numbered names (`Codex 2` vs `Codex 5`), while unnumbered runs from separate sessions omit the
-/// redundant agent label beneath their cluster.
+/// numbered names (`Codex 2` vs `Codex 5`), even in a narrow tab with a long reason, while
+/// unnumbered runs from separate sessions omit the redundant agent label beneath their cluster.
 #[test]
 fn clustered_task_rows_keep_numbered_agent_names_visible() {
     crate::test_support::on_large_stack(|| {
@@ -3032,15 +3032,17 @@ fn clustered_task_rows_keep_numbered_agent_names_visible() {
             w: 100,
             h: 30,
         });
-        backend.state_mut().config.sidebar.layout.left.width = 40;
+        backend.state_mut().config.sidebar.layout.left.width = 32;
         let mut first = monitored_agent("backend", 4, "working");
         first.handle = Some("codex-2".into());
         first.numbered = true;
         first.task = Some("Fix SSH reconnect".into());
+        first.reason = Some("Background work running".into());
         let mut second = monitored_agent("backend", 5, "working");
         second.handle = Some("codex-5".into());
         second.numbered = true;
         second.task = Some("Fix SSH reconnect".into());
+        second.reason = Some("Background work running".into());
         backend.state_mut().local_agent_snapshot =
             Some(crate::session::discovery::LocalAgentSnapshot {
                 sessions: Vec::new(),
@@ -3048,11 +3050,15 @@ fn clustered_task_rows_keep_numbered_agent_names_visible() {
                 projects: vec![project("backend", "/x/rozi", None, "master", &[4, 5])],
             });
         let lines = agents_tab_lines(&mut backend);
+        let sidebar: Vec<String> = lines
+            .iter()
+            .map(|line| line.chars().take(32).collect())
+            .collect();
         assert!(
-            lines.iter().any(|line| line.contains("Codex 2"))
-                && lines.iter().any(|line| line.contains("Codex 5")),
-            "clustered runs with the same task keep their numbered names:\n{}",
-            lines.join("\n")
+            sidebar.iter().any(|line| line.contains("Codex 2"))
+                && sidebar.iter().any(|line| line.contains("Codex 5")),
+            "numbered names outrank the reason in a narrow cluster:\n{}",
+            sidebar.join("\n")
         );
 
         let mut dev = monitored_agent("dev", 4, "working");

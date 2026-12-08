@@ -490,15 +490,20 @@ impl Layout<'_> {
     /// One agent run: what it works on and the session it is in, then its state and time and why it
     /// is in it.
     ///
-    /// On its own, a run that named its work ends its detail line with the agent's name, the first
-    /// thing to give way. Beneath a cluster, which already names the agent, it leaves out an
-    /// unnumbered name, and keeps a numbered one (`Codex 2`) so runs of the same agent with the
-    /// same task stay apart.
+    /// On its own, a run that named its work ends its detail line with an unnumbered agent name,
+    /// the first thing to give way; beneath a cluster, which already names the agent, that bare
+    /// name is left out. A numbered name (`Codex 2`) is what tells two runs of one agent apart, so
+    /// it stays visible beneath a cluster and leads the reason when room runs out.
     fn run_row(&self, row: &GlobalAgentRow, in_cluster: bool) -> SidebarRow {
         let theme = &self.state.theme;
         let title_style = super::super::fg_only(&theme.primary);
         let agent = (row.work().is_some() && (!in_cluster || row.name.is_numbered()))
             .then(|| row.name.text());
+        let notes = if row.name.is_numbered() {
+            agent.into_iter().chain(row.reason.clone()).collect()
+        } else {
+            row.reason.clone().into_iter().chain(agent).collect()
+        };
         let mut content = super::agents::RunLines {
             title: row.title(),
             title_style: if row.background {
@@ -510,7 +515,7 @@ impl Layout<'_> {
             status: status(row),
             finished_unseen: row.finished_unseen,
             duration: row.elapsed.map(super::agents::format_age),
-            notes: row.reason.clone().into_iter().chain(agent).collect(),
+            notes,
             active: is_active(self.state, row),
         }
         .row(theme, self.width);

@@ -1758,6 +1758,102 @@ mod tests {
             Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
         );
 
+        // Separate borders with `titlebar = "border"` place the title and marks in the Frame's
+        // border labels rather than a separate title row; hovering underlines only the marks,
+        // clicking the marks opens Agent conversations, and clicking the rest of the title focuses
+        // the pane without opening conversations.
+        {
+            let state = backend.state_mut();
+            state.config.pane.border_mode = crate::pane::chrome::PaneBorderMode::Separate;
+            state.config.pane.titlebar = crate::pane::chrome::PaneTitlebarMode::Border;
+        }
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        backend.dispatch(Msg::FocusPane(source_id)).unwrap();
+        backend.render();
+        let border_text = backend.capture_frame().plain_text();
+        let marks = "Codex 2 ←1";
+        let (marks_start, marks_end, marks_row) = border_text
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find(marks)?;
+                let start = unicode_width::UnicodeWidthStr::width(&line[..byte]) as u16;
+                let width = unicode_width::UnicodeWidthStr::width(marks) as u16;
+                Some((start, start + width, row as u16))
+            })
+            .unwrap_or_else(|| panic!("expected `{marks}` border label in frame:\n{border_text}"));
+        backend
+            .send_mouse(MouseEvent {
+                x: marks_start,
+                y: marks_row,
+                kind: MouseKind::Moved,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+        let hovered_border = backend.capture_frame();
+        for x in marks_start..marks_end {
+            assert!(
+                hovered_border
+                    .cell(x, marks_row)
+                    .modifiers
+                    .underline
+                    .is_some(),
+                "hovered border mark cell ({x}, {marks_row}) should be underlined:\n{border_text}"
+            );
+        }
+        assert!(
+            hovered_border
+                .cell(marks_end, marks_row)
+                .modifiers
+                .underline
+                .is_none(),
+            "padding cell after border mark must not be underlined"
+        );
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: marks_start,
+                    y: marks_row,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
+            "clicking `Codex 2` in Border titlebar mode should open Agent conversations"
+        );
+
+        // Clicking a non-mark cell on the same border focuses the pane without opening
+        // conversations.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        backend.dispatch(Msg::FocusPane(source_id)).unwrap();
+        backend.render();
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: marks_start - 1,
+                    y: marks_row,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(reading(&backend), None);
+        assert_eq!(backend.state().focused_pane(), Some(target_id));
+
+        {
+            let state = backend.state_mut();
+            state.config.pane.titlebar = crate::pane::chrome::PaneTitlebarMode::Bar;
+        }
+
         // Moving the same incarnation onto a published row keeps both the request link and the
         // title-mark association intact.
         {

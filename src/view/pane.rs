@@ -1,6 +1,6 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    CapStyle, DecorationGlyph, EdgeDecoration, EffectAmount, FloatRect, PointerShape,
+    CapStyle, DecorationGlyph, EdgeDecoration, EffectAmount, FloatRect, FrameLabel, PointerShape,
     TerminalDecoration, TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalSelection,
 };
 
@@ -226,6 +226,43 @@ fn title_trailer(
             .height(Length::Px(1))
             .into()
     })
+}
+
+/// Right-hand border label for `PaneTitlebarMode::Border`: badge, clickable agent handle/request
+/// marks, and recording status.
+fn border_title_right_label(
+    ctx: &Context<AppRoot>,
+    pane: &Pane,
+    badge: Option<&str>,
+    marker: Color,
+) -> Option<FrameLabel> {
+    let mut right = FrameLabel::empty();
+    if let Some(badge) = badge {
+        right = right.push(badge);
+    }
+    if let Some(marks) = agent_links_text(ctx, pane) {
+        if !right.is_empty() {
+            right = right.push(" ");
+        }
+        let mut marks_label = FrameLabel::new(marks);
+        if !pane.closing
+            && let Some(request_id) =
+                crate::ops::links::most_recent_request_for_pane(&ctx.state, pane)
+        {
+            marks_label = marks_label.hover_style(Style::new().underline()).on_click(
+                ctx.link()
+                    .callback(move |_| Msg::OpenAgentRequest(request_id.clone())),
+            );
+        }
+        right = right.push(marks_label);
+    }
+    if let Some(status) = title_recording_spans(ctx, pane, marker) {
+        if !right.is_empty() {
+            right = right.push(" · ");
+        }
+        right = right.push(status);
+    }
+    (!right.is_empty()).then_some(right)
 }
 
 /// A title that sizes to its text, followed by its trailer. Used where the title is drawn over a
@@ -1614,12 +1651,10 @@ pub(crate) fn pane_element(
                     .left(border_title)
                     .style(border_title_text_style)
                     .padding(1);
-                // The badge and the recording marker share the right label, which keeps its width
-                // while the title truncates.
-                let mut right: Vec<Span> = badge.map(Span::new).into_iter().collect();
-                push_title_status(ctx, pane, marker, &mut right, "");
-                if !right.is_empty() {
-                    labels = labels.right(rich_title(right));
+                // The badge, agent marks, and recording marker share the right label, which keeps
+                // its width while the title truncates.
+                if let Some(right) = border_title_right_label(ctx, pane, badge, marker) {
+                    labels = labels.right(right);
                 }
                 body = body.titles(labels);
             }

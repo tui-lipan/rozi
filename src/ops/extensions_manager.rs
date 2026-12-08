@@ -15,6 +15,7 @@ use crate::state::{
     ExtensionUpdateRun, ExtensionsState, ExtensionsTab,
 };
 
+pub(crate) const TRUSTED_MAINTAINER: &str = "Maintained by the rozi author";
 pub(crate) const EXTENSION_UPDATING_LABEL: &str = "updating…";
 /// Concurrent `git ls-remote` probes. Enough that one slow host does not stall the rest, few enough
 /// not to open a burst of connections to a single forge.
@@ -28,6 +29,7 @@ static NEXT_CATALOG_EPOCH: AtomicU64 = AtomicU64::new(1);
 struct ManagerScan {
     entries: Vec<ExtensionInfo>,
     merged: BTreeMap<String, ExtensionSettings>,
+    trusted_paths: BTreeSet<String>,
     manifest_entries: BTreeSet<String>,
     removable_entries: BTreeSet<String>,
     installation_kinds: BTreeMap<String, crate::extension_installation::InstallKind>,
@@ -49,11 +51,12 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
     crate::update::discard_settings_choice(ctx);
     ctx.state.settings_number_editor = None;
     ctx.state.extensions = Some(ExtensionsState {
-        tab: ExtensionsTab::Installed,
+        tab: ExtensionsTab::All,
         entries: scan.entries,
         merged: scan.merged,
         selected: 0,
         catalog_selected: None,
+        all_prefers_catalog: true,
         query: TextInput::new(""),
         pending_remove: None,
         detail: None,
@@ -67,13 +70,13 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
         update_checks: BTreeMap::new(),
         update_check_epoch: 0,
         updating,
+        trusted_paths: scan.trusted_paths,
         manifest_entries: scan.manifest_entries,
         removable_entries: scan.removable_entries,
     });
     ctx.state.commands_dirty = true;
     crate::ops::focus::request_extensions_focus(ctx);
     start_update_check(ctx);
-    // Loaded with the picker rather than the tab, so Discover is ready when it is first shown.
     load_catalog(ctx);
     normalize_selection(ctx);
     Update::full()
@@ -104,6 +107,7 @@ pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, event: InputEvent) -> Up
         return Update::none();
     };
     event.apply_to(&mut state.query);
+    state.pending_remove = None;
     normalize_selection(ctx);
     Update::full()
 }
@@ -112,22 +116,30 @@ pub(crate) fn select(ctx: &mut Context<AppRoot>, row: ExtensionPickerRow) -> Upd
     let Some(state) = ctx.state.extensions.as_mut() else {
         return Update::none();
     };
-    // A row is only ever chosen from the tab showing it.
     let changed = match row {
-        ExtensionPickerRow::Installed(index) => {
-            let changed = state.tab != ExtensionsTab::Installed || state.selected != index;
-            state.tab = ExtensionsTab::Installed;
-            state.selected = index.min(state.entries.len().saturating_sub(1));
+        ExtensionPickerRow::Installed(index)
+            if state.tab != ExtensionsTab::Available && index < state.entries.len() =>
+        {
+            let changed = state.selected != index
+                || (state.tab == ExtensionsTab::All && state.all_prefers_catalog);
+            if state.tab == ExtensionsTab::All {
+                state.all_prefers_catalog = false;
+            }
+            state.selected = index;
             changed
         }
-        ExtensionPickerRow::Catalog(index) => {
-            let index = index.min(state.catalog_entries.len().saturating_sub(1));
-            let changed =
-                state.tab != ExtensionsTab::Discover || state.catalog_selected != Some(index);
-            state.tab = ExtensionsTab::Discover;
+        ExtensionPickerRow::Catalog(index)
+            if state.tab != ExtensionsTab::Installed && index < state.catalog_entries.len() =>
+        {
+            let changed = state.catalog_selected != Some(index)
+                || (state.tab == ExtensionsTab::All && !state.all_prefers_catalog);
+            if state.tab == ExtensionsTab::All {
+                state.all_prefers_catalog = true;
+            }
             state.catalog_selected = Some(index);
             changed
         }
+        _ => return Update::none(),
     };
     if changed {
         state.pending_remove = None;
@@ -136,14 +148,6 @@ pub(crate) fn select(ctx: &mut Context<AppRoot>, row: ExtensionPickerRow) -> Upd
 }
 
 pub(crate) fn toggle_selected(ctx: &mut Context<AppRoot>) -> Update {
-    if ctx
-        .state
-        .extensions
-        .as_ref()
-        .is_some_and(|state| state.tab == ExtensionsTab::Discover)
-    {
-        return open_detail(ctx);
-    }
     let Some(entry) = selected_entry(&ctx.state).cloned() else {
         return Update::none();
     };
@@ -187,14 +191,15 @@ pub(crate) fn toggle_selected(ctx: &mut Context<AppRoot>) -> Update {
     update
 }
 
-/// Ctrl+R reloads what the active tab shows: the index on Discover, installed manifests on
-/// Installed. The spinner or the rescanned rows are the confirmation; problems still toast.
+/// Ctrl+R refreshes the sources shown in the active tab.
 pub(crate) fn reload(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(state) = ctx.state.extensions.as_mut() else {
+    let Some(tab) = ctx.state.extensions.as_ref().map(|state| state.tab) else {
         return Update::none();
     };
-    if state.tab == ExtensionsTab::Discover {
+    if tab != ExtensionsTab::Installed {
         start_catalog_load(ctx);
+    }
+    if tab == ExtensionsTab::Available {
         return Update::full();
     }
     let update = crate::ops::config::reload_extensions_quiet(ctx);
@@ -368,10 +373,9 @@ pub(crate) fn install_finished(
 /// Where an installation was started, which decides what a finished one shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
-    /// A discovery report: it stays open and turns into the installed report, so the Discover
-    /// list and the user's place in it are untouched.
+    /// A catalog report stays open while the picker behind it selects the new installation.
     Report,
-    /// The install prompt: a typed source has no Discover row, so the new Installed row is shown.
+    /// The install prompt: a typed source has no catalog row, so the new Installed row is shown.
     Prompt,
 }
 
@@ -389,14 +393,16 @@ fn finish_install(
     match result {
         Ok(outcome) => {
             let id = outcome.id;
-            let show_row = waiting && origin == Origin::Prompt;
-            if show_row && let Some(state) = ctx.state.extensions.as_mut() {
+            if waiting
+                && origin == Origin::Prompt
+                && let Some(state) = ctx.state.extensions.as_mut()
+            {
                 state.install_prompt = None;
                 crate::ops::focus::request_extensions_focus(ctx);
             }
             let update = crate::ops::config::reload_extensions_quiet(ctx);
             if ctx.state.extensions.is_some() {
-                if show_row {
+                if waiting {
                     show_installed(ctx, &id);
                 }
                 warn_about_key_conflicts(ctx, &id);
@@ -1019,15 +1025,7 @@ pub(crate) fn manage_catalog_entry(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(crate) fn open_detail(ctx: &mut Context<AppRoot>) -> Update {
-    if ctx
-        .state
-        .extensions
-        .as_ref()
-        .is_some_and(|state| state.tab == ExtensionsTab::Discover)
-    {
-        let Some(entry) = selected_catalog_entry(&ctx.state).cloned() else {
-            return Update::none();
-        };
+    if let Some(entry) = selected_catalog_entry(&ctx.state).cloned() {
         let Some(state) = ctx.state.extensions.as_mut() else {
             return Update::none();
         };
@@ -1064,7 +1062,12 @@ pub(crate) fn config_reloaded(ctx: &mut Context<AppRoot>) {
     if ctx.state.extensions.is_none() {
         return;
     }
-    let selected = selected_entry(&ctx.state).map(identity);
+    let selected = ctx
+        .state
+        .extensions
+        .as_ref()
+        .and_then(|state| state.entries.get(state.selected))
+        .map(identity);
     refresh(ctx, selected);
     // Toggling, configuring, installing, or removing an extension reloads config, and none of
     // those moves another installation's remote, so only rows without an answer are checked.
@@ -1090,6 +1093,7 @@ fn refresh(ctx: &mut Context<AppRoot>, selected: Option<String>) {
     };
     state.entries = scan.entries;
     state.merged = scan.merged;
+    state.trusted_paths = scan.trusted_paths;
     state.manifest_entries = scan.manifest_entries;
     state.removable_entries = scan.removable_entries;
     state.installation_kinds = scan.installation_kinds;
@@ -1168,13 +1172,25 @@ fn scan(ctx: &mut Context<AppRoot>) -> ManagerScan {
         .filter(|entry| installation_path(entry).is_ok())
         .map(identity)
         .collect();
-    let installation_kinds = entries
-        .iter()
-        .filter_map(|entry| {
-            let id = entry.id.as_ref()?;
-            crate::extension_installation::installation_kind(id).map(|kind| (id.clone(), kind))
-        })
-        .collect();
+    let mut installation_kinds = BTreeMap::new();
+    let mut trusted_paths = BTreeSet::new();
+    let root = crate::config::extensions_dir_path();
+    for entry in &entries {
+        let Some(id) = entry.id.as_deref() else {
+            continue;
+        };
+        let Some(source) = crate::extension_installation::installation_source(id) else {
+            continue;
+        };
+        if let crate::extension_installation::InstallationSource::Git { remote, .. } = &source
+            && trusted_remote(remote)
+            && installation_path(entry).is_ok_and(|path| path == root.join(id))
+            && std::fs::symlink_metadata(root.join(id)).is_ok_and(|metadata| metadata.is_dir())
+        {
+            trusted_paths.insert(identity(entry));
+        }
+        installation_kinds.insert(id.to_string(), source.kind());
+    }
     for entry in &mut entries {
         let Some(id) = entry.id.clone() else {
             continue;
@@ -1196,10 +1212,18 @@ fn scan(ctx: &mut Context<AppRoot>) -> ManagerScan {
     ManagerScan {
         entries,
         merged,
+        trusted_paths,
         manifest_entries,
         removable_entries,
         installation_kinds,
     }
+}
+
+fn trusted_remote(remote: &str) -> bool {
+    remote
+        .strip_prefix("https://github.com/")
+        .and_then(|repository| repository.strip_suffix(".git"))
+        .is_some_and(crate::extension_catalog::is_trusted_repository)
 }
 
 fn next_update_check_epoch() -> u64 {
@@ -1437,6 +1461,16 @@ fn installed_report_sections(
     merged: &ExtensionSettings,
 ) -> Vec<ReportSection> {
     let mut sections = crate::config::report_sections(entry, merged);
+    if state.trusted_paths.contains(entry.path.as_str())
+        && let Some(overview) = sections.first_mut()
+    {
+        overview.rows.push(ReportRow {
+            label: "Trust".to_string(),
+            value: TRUSTED_MAINTAINER.to_string(),
+            tone: ReportTone::Success,
+            kind: ReportKind::Info,
+        });
+    }
     let check = entry
         .id
         .as_deref()
@@ -1490,7 +1524,14 @@ fn arrange_installed_report(
     sections: Vec<ReportSection>,
 ) -> Vec<ReportSection> {
     // What a reader wants in the first lines; the rest of the overview is machinery.
-    const HEADLINE: [&str; 5] = ["Status", "Version", "Update", "Update check", "Homepage"];
+    const HEADLINE: [&str; 6] = [
+        "Status",
+        "Version",
+        "Update",
+        "Update check",
+        "Trust",
+        "Homepage",
+    ];
     const IDENTITY: [&str; 4] = ["ID", "API", "Directory", "Manifest"];
 
     let mut rest = sections;
@@ -1580,11 +1621,12 @@ pub(crate) fn installed_tab_label(state: &ExtensionsState) -> String {
         .count();
     if updates > 0 {
         format!(
-            "{label} · {updates} update{}",
+            "{label} {} · {updates} update{}",
+            state.entries.len(),
             if updates == 1 { "" } else { "s" }
         )
     } else {
-        label.to_string()
+        format!("{label} {}", state.entries.len())
     }
 }
 
@@ -1616,10 +1658,14 @@ fn show_installed(ctx: &mut Context<AppRoot>, id: &str) {
 pub(crate) fn installed_groups(state: &ExtensionsState) -> Vec<(&'static str, Vec<usize>)> {
     let visible = matching(
         state.query.text(),
-        state
-            .entries
-            .iter()
-            .map(|entry| (entry.display_name(), extension_description(entry, state))),
+        state.entries.iter().map(|entry| {
+            let mut description = extension_description(entry, state);
+            if state.trusted_paths.contains(entry.path.as_str()) {
+                description.push_str(" trusted ");
+                description.push_str(TRUSTED_MAINTAINER);
+            }
+            (entry.display_name(), description)
+        }),
     );
     [
         ("Active", ExtensionStatus::Loaded),
@@ -1648,24 +1694,61 @@ pub(crate) fn installed_groups(state: &ExtensionsState) -> Vec<(&'static str, Ve
     .collect()
 }
 
-/// Discovery rows visible under the query, in index order.
+pub(crate) fn available_catalog(
+    state: &ExtensionsState,
+) -> impl Iterator<Item = (usize, &crate::extension_catalog::CatalogEntry)> {
+    state
+        .catalog_entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| !catalog_entry_installed(state, entry))
+}
+
 pub(crate) fn visible_catalog(state: &ExtensionsState) -> Vec<usize> {
+    let available: Vec<_> = available_catalog(state).collect();
     let visible = matching(
         state.query.text(),
-        state.catalog_entries.iter().map(|entry| {
-            // The id and the extension's own description are searchable without being shown.
+        available.iter().map(|(_, entry)| {
+            let trust = if entry.is_trusted() {
+                "trusted maintained by the rozi author"
+            } else {
+                ""
+            };
             let description = format!(
-                "{} {} {}",
-                catalog_description(entry, catalog_entry_installed(state, entry)),
+                "{} {} {} {} {} {}",
                 entry.id,
-                entry.description
+                entry.description,
+                entry.repository,
+                entry.version,
+                entry.incompatibility().unwrap_or_default(),
+                trust,
             );
             (entry.title.as_str(), description)
         }),
     );
-    (0..state.catalog_entries.len())
-        .filter(|index| visible[*index])
+    available
+        .into_iter()
+        .zip(visible)
+        .filter_map(|((index, _), visible)| visible.then_some(index))
         .collect()
+}
+
+pub(crate) fn selected_row(
+    state: &ExtensionsState,
+    installed_visible: bool,
+    catalog_visible: bool,
+) -> Option<ExtensionPickerRow> {
+    let installed = installed_visible.then_some(ExtensionPickerRow::Installed(state.selected));
+    let catalog = state
+        .catalog_selected
+        .filter(|_| catalog_visible)
+        .map(ExtensionPickerRow::Catalog);
+    match state.tab {
+        ExtensionsTab::Installed => installed,
+        ExtensionsTab::Available => catalog,
+        ExtensionsTab::All if state.all_prefers_catalog => catalog.or(installed),
+        ExtensionsTab::All => installed.or(catalog),
+    }
 }
 
 /// Whether each row matches `query`, matched the way every Rozi picker matches.
@@ -1787,24 +1870,6 @@ fn version_label(installed: Option<&str>, check: Option<&ExtensionUpdateCheck>) 
     })
 }
 
-pub(crate) fn catalog_description(
-    entry: &crate::extension_catalog::CatalogEntry,
-    installed: bool,
-) -> String {
-    let mut parts = Vec::new();
-    if installed {
-        parts.push("installed".to_string());
-    }
-    if entry.is_trusted() {
-        parts.push("trusted".to_string());
-    }
-    parts.extend([entry.version.clone(), entry.repository.clone()]);
-    if let Some(reason) = entry.incompatibility() {
-        parts.push(reason);
-    }
-    parts.join(" · ")
-}
-
 pub(crate) fn catalog_report_sections(
     entry: &crate::extension_catalog::CatalogEntry,
     installed: bool,
@@ -1884,7 +1949,7 @@ pub(crate) fn catalog_report_sections(
                 row(
                     "Review",
                     if entry.is_trusted() {
-                        "Trusted · Maintained by the rozi author"
+                        TRUSTED_MAINTAINER
                     } else {
                         "Not audited; inspect source before installing"
                     }
@@ -1940,16 +2005,24 @@ fn suggested_keybindings(
         .count()
 }
 
-/// The selected installed extension, when the Installed tab shows it.
+fn active_row(state: &ExtensionsState) -> Option<ExtensionPickerRow> {
+    let installed = state.tab != ExtensionsTab::Available
+        && installed_groups(state)
+            .iter()
+            .any(|(_, rows)| rows.contains(&state.selected));
+    let catalog = state.tab != ExtensionsTab::Installed
+        && state
+            .catalog_selected
+            .is_some_and(|index| visible_catalog(state).contains(&index));
+    selected_row(state, installed, catalog)
+}
+
 fn selected_entry(state: &crate::state::State) -> Option<&ExtensionInfo> {
     let extensions = state.extensions.as_ref()?;
-    if extensions.tab != ExtensionsTab::Installed {
+    let ExtensionPickerRow::Installed(index) = active_row(extensions)? else {
         return None;
-    }
-    installed_groups(extensions)
-        .iter()
-        .any(|(_, rows)| rows.contains(&extensions.selected))
-        .then(|| extensions.entries.get(extensions.selected))?
+    };
+    extensions.entries.get(index)
 }
 
 /// The installation a remove acts on: the open report's, otherwise the selected row's.
@@ -1964,18 +2037,14 @@ fn removal_target(state: &crate::state::State) -> Option<&ExtensionInfo> {
     }
 }
 
-/// The selected discovery entry, when the Discover tab shows it.
 fn selected_catalog_entry(
     state: &crate::state::State,
 ) -> Option<&crate::extension_catalog::CatalogEntry> {
     let extensions = state.extensions.as_ref()?;
-    if extensions.tab != ExtensionsTab::Discover {
+    let ExtensionPickerRow::Catalog(index) = active_row(extensions)? else {
         return None;
-    }
-    let index = extensions.catalog_selected?;
-    visible_catalog(extensions)
-        .contains(&index)
-        .then(|| extensions.catalog_entries.get(index))?
+    };
+    extensions.catalog_entries.get(index)
 }
 
 fn merged_for(state: &crate::state::State, entry: &ExtensionInfo) -> ExtensionSettings {
@@ -2109,7 +2178,10 @@ fn notify_error(ctx: &mut Context<AppRoot>, title: &str, detail: impl Into<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{catalog_description, catalog_report_sections, catalog_source_url, version_label};
+    use super::{
+        TRUSTED_MAINTAINER, catalog_report_sections, catalog_source_url, trusted_remote,
+        version_label,
+    };
     use crate::config::ReportTone;
     use crate::state::ExtensionUpdateCheck;
 
@@ -2167,7 +2239,7 @@ mod tests {
                     .flat_map(|section| &section.rows)
                     .find(|row| row.label == "Review")
                     .unwrap();
-                assert_eq!(review.value, "Trusted · Maintained by the rozi author");
+                assert_eq!(review.value, TRUSTED_MAINTAINER);
                 assert_eq!(review.tone, ReportTone::Success);
                 let access = sections
                     .iter()
@@ -2175,7 +2247,6 @@ mod tests {
                     .find(|row| row.label == "Access")
                     .unwrap();
                 assert_eq!(access.value, "Unsandboxed · runs as you");
-                assert!(catalog_description(&entry, installed).contains("trusted"));
             }
         }
         // A copied ID/title, a similar owner, or another repository in the organization
@@ -2198,7 +2269,20 @@ mod tests {
                 "Not audited; inspect source before installing"
             );
             assert_eq!(review.tone, ReportTone::Warning);
-            assert!(!catalog_description(&entry, false).contains("trusted"));
+        }
+    }
+
+    #[test]
+    fn installed_trust_requires_a_listed_github_source() {
+        assert!(trusted_remote(
+            "https://github.com/tui-lipan/rozi-finder.git"
+        ));
+        for remote in [
+            "https://github.com/someone/rozi-finder.git",
+            "https://forge.example/tui-lipan/rozi-finder.git",
+            "https://github.com/elsewhere/git/../tui-lipan/rozi-finder.git",
+        ] {
+            assert!(!trusted_remote(remote), "{remote}");
         }
     }
 

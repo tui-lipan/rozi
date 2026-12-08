@@ -18,8 +18,9 @@ const REPORT_ITEM_INDENT: u16 = 2;
 const EXTENSION_PROGRESS_MIN_WIDTH: u16 = 36;
 const EXTENSION_PROGRESS_MAX_WIDTH: u16 = 64;
 
-/// The Extensions manager: installed extensions and the public index, one searchable tab each.
+/// The Extensions manager with one searchable list for each tab.
 pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
+    use crate::ops::extensions_manager as manager;
     use crate::state::{ExtensionPickerRow, ExtensionsTab};
 
     let Some(state) = ctx.state.extensions.as_ref() else {
@@ -27,73 +28,46 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
     };
     let theme = &ctx.state.theme;
     let searching = !state.query.text().trim().is_empty();
-    let installed_groups = crate::ops::extensions_manager::installed_groups(state);
+    let installed_groups = manager::installed_groups(state);
     let installed_matches: usize = installed_groups.iter().map(|(_, rows)| rows.len()).sum();
-    let catalog_rows = crate::ops::extensions_manager::visible_catalog(state);
+    let catalog_rows = manager::visible_catalog(state);
+    let installed_total = state.entries.len();
+    let available_total = manager::available_catalog(state).count();
+    let all_total = installed_total + available_total;
     let armed_accent = theme.status.error;
     let armed = state.pending_remove.as_deref();
-
-    let mut items = Vec::new();
-    let mut targets = Vec::new();
     let (matches, total) = match state.tab {
-        ExtensionsTab::Installed => {
-            for (group_index, (title, rows)) in installed_groups.iter().enumerate() {
-                if group_index > 0 {
-                    items.push(ListItem::spacer());
-                    targets.push(None);
-                }
-                items.push(section_item(title, theme));
-                targets.push(None);
-                for index in rows {
-                    let entry = &state.entries[*index];
-                    items.push(if armed == Some(entry.path.as_str()) {
-                        super::palette::render_pending_confirm_item(
-                            entry.display_name(),
-                            armed_accent,
-                            "again to remove",
-                            true,
-                        )
-                    } else {
-                        installed_row(ctx, state, entry)
-                    });
-                    targets.push(Some(ExtensionPickerRow::Installed(*index)));
-                }
-            }
-            (installed_matches, state.entries.len())
-        }
-        ExtensionsTab::Discover => {
-            for index in &catalog_rows {
-                items.push(catalog_row(ctx, state, &state.catalog_entries[*index]));
-                targets.push(Some(ExtensionPickerRow::Catalog(*index)));
-            }
-            (catalog_rows.len(), state.catalog_entries.len())
-        }
+        ExtensionsTab::All => (installed_matches + catalog_rows.len(), all_total),
+        ExtensionsTab::Installed => (installed_matches, installed_total),
+        ExtensionsTab::Available => (catalog_rows.len(), available_total),
     };
-    let current = match state.tab {
-        ExtensionsTab::Installed => ExtensionPickerRow::Installed(state.selected),
-        ExtensionsTab::Discover => {
-            ExtensionPickerRow::Catalog(state.catalog_selected.unwrap_or(usize::MAX))
-        }
-    };
-    let selected_index = targets.iter().position(|target| *target == Some(current));
-    let selected_installed = match selected_index.and_then(|index| targets[index]) {
+
+    let (items, targets) = extension_rows(ctx, state, installed_groups, &catalog_rows);
+
+    let current = manager::selected_row(
+        state,
+        targets.contains(&Some(ExtensionPickerRow::Installed(state.selected))),
+        state
+            .catalog_selected
+            .is_some_and(|index| targets.contains(&Some(ExtensionPickerRow::Catalog(index)))),
+    );
+    let selected_index =
+        current.and_then(|row| targets.iter().position(|target| *target == Some(row)));
+    let selected_installed = match current {
         Some(ExtensionPickerRow::Installed(index)) => state.entries.get(index),
         _ => None,
     };
-    let selected_catalog = match selected_index.and_then(|index| targets[index]) {
-        Some(ExtensionPickerRow::Catalog(index)) => state.catalog_entries.get(index),
-        _ => None,
-    };
     let row_armed = selected_installed.is_some_and(|entry| armed == Some(entry.path.as_str()));
-    let actions = match state.tab {
-        ExtensionsTab::Installed => installed_actions(ctx, state, selected_installed, row_armed),
-        ExtensionsTab::Discover => vec![
-            OverlayAction::new(
-                "enter",
-                "details",
-                Msg::ExtensionsToggleSelected,
-                selected_catalog.is_some(),
-            ),
+    let activate = if state.tab == ExtensionsTab::Installed {
+        Msg::ExtensionsToggleSelected
+    } else {
+        Msg::ExtensionsOpenDetail
+    };
+    let actions = if state.tab == ExtensionsTab::Installed || selected_installed.is_some() {
+        installed_actions(ctx, state, selected_installed, row_armed)
+    } else {
+        vec![
+            OverlayAction::new("enter", "details", activate.clone(), current.is_some()),
             OverlayAction::new(
                 "ctrl-i",
                 "install from source",
@@ -101,7 +75,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
                 true,
             ),
             OverlayAction::new("ctrl-r", "refresh", Msg::ExtensionsReload, true),
-        ],
+        ]
     };
 
     let targets: Arc<[Option<ExtensionPickerRow>]> = targets.into();
@@ -110,7 +84,11 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
     let page = isize::from(i16::try_from(list_rows.saturating_sub(1).max(1)).unwrap_or(i16::MAX));
     let keys = key_handler(ctx, state.tab, targets, selected_index, page, &actions);
     let search = Input::bound(&state.query)
-        .placeholder("Search extensions…")
+        .placeholder(match state.tab {
+            ExtensionsTab::All => "Search extensions…",
+            ExtensionsTab::Installed => "Search installed extensions…",
+            ExtensionsTab::Available => "Search available extensions…",
+        })
         .suffix(format!("{matches}/{total}"))
         .style(fg_only(&theme.muted))
         .focus_style(Style::new().fg(theme.border_active))
@@ -126,8 +104,9 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .key_interceptor(keys)
         .key(extensions_key());
     let tab_labels = ExtensionsTab::ORDER.map(|tab| match tab {
-        ExtensionsTab::Installed => crate::ops::extensions_manager::installed_tab_label(state),
-        _ => tab.label().to_string(),
+        ExtensionsTab::All => format!("All {all_total}"),
+        ExtensionsTab::Installed => manager::installed_tab_label(state),
+        ExtensionsTab::Available => format!("Available {available_total}"),
     });
     let tabs = super::palette::picker_tabs(
         ctx,
@@ -163,7 +142,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .scroll_wheel(true)
         .scrollbar(true)
         .scrollbar_config(modal_scrollbar_config(theme))
-        .empty_text(empty_text(state, searching))
+        .empty_text(empty_text(state, searching, available_total))
         .empty_text_style(fg_only(&theme.muted))
         .height(Length::Px(list_rows))
         // Keyboard input stays in the search field; the list only takes clicks and the wheel.
@@ -172,10 +151,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
             let row = (*select_targets.get(event.index)?)?;
             Some(Msg::ExtensionsSelect(row))
         }))
-        .on_activate(
-            ctx.link()
-                .callback(|_: ListEvent| Msg::ExtensionsToggleSelected),
-        );
+        .on_activate(ctx.link().callback(move |_: ListEvent| activate.clone()));
     let mut body = VStack::new()
         .height(Length::Auto)
         .child(search)
@@ -211,17 +187,75 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .semantic_name("Extensions")
 }
 
-fn empty_text(state: &crate::state::ExtensionsState, searching: bool) -> &'static str {
+fn extension_rows(
+    ctx: &Context<AppRoot>,
+    state: &crate::state::ExtensionsState,
+    installed_groups: Vec<(&'static str, Vec<usize>)>,
+    catalog_rows: &[usize],
+) -> (Vec<ListItem>, Vec<Option<crate::state::ExtensionPickerRow>>) {
+    use crate::state::{ExtensionPickerRow, ExtensionsTab};
+
+    let theme = &ctx.state.theme;
+    let mut items = Vec::new();
+    let mut targets = Vec::new();
+    if state.tab != ExtensionsTab::Installed && !catalog_rows.is_empty() {
+        if state.tab == ExtensionsTab::All {
+            items.push(section_item("Available", theme));
+            targets.push(None);
+        }
+        for &index in catalog_rows {
+            items.push(catalog_row(ctx, &state.catalog_entries[index]));
+            targets.push(Some(ExtensionPickerRow::Catalog(index)));
+        }
+    }
+    let installed_groups = match state.tab {
+        ExtensionsTab::Available => Vec::new(),
+        ExtensionsTab::All if !installed_groups.is_empty() => vec![(
+            "Installed",
+            installed_groups
+                .into_iter()
+                .flat_map(|(_, rows)| rows)
+                .collect(),
+        )],
+        _ => installed_groups,
+    };
+    for (title, rows) in installed_groups {
+        if !items.is_empty() {
+            items.push(ListItem::spacer());
+            targets.push(None);
+        }
+        items.push(section_item(title, theme));
+        targets.push(None);
+        for index in rows {
+            let entry = &state.entries[index];
+            items.push(installed_row(ctx, state, entry));
+            targets.push(Some(ExtensionPickerRow::Installed(index)));
+        }
+    }
+    (items, targets)
+}
+
+fn empty_text(
+    state: &crate::state::ExtensionsState,
+    searching: bool,
+    available_total: usize,
+) -> &'static str {
+    use crate::state::ExtensionsTab;
+
+    if state.tab != ExtensionsTab::Installed
+        && state.catalog_entries.is_empty()
+        && (state.catalog_loading || state.catalog_error.is_some())
+    {
+        return "";
+    }
     match state.tab {
         _ if searching => "No matches",
-        crate::state::ExtensionsTab::Installed => "No extensions installed",
-        // The status row already reports a running fetch or a failed one.
-        crate::state::ExtensionsTab::Discover
-            if state.catalog_loading || state.catalog_error.is_some() =>
-        {
-            ""
+        ExtensionsTab::Installed => "No extensions installed",
+        ExtensionsTab::Available if available_total == 0 && !state.catalog_entries.is_empty() => {
+            "All catalog extensions are installed"
         }
-        crate::state::ExtensionsTab::Discover => "No extensions available",
+        ExtensionsTab::Available => "No extensions available",
+        ExtensionsTab::All => "No extensions",
     }
 }
 
@@ -235,6 +269,14 @@ fn installed_row(
     entry: &crate::config::ExtensionInfo,
 ) -> ListItem {
     let theme = &ctx.state.theme;
+    if state.pending_remove.as_deref() == Some(entry.path.as_str()) {
+        return super::palette::render_pending_confirm_item(
+            entry.display_name(),
+            theme.status.error,
+            "again to remove",
+            true,
+        );
+    }
     let problem = !matches!(
         entry.status,
         crate::config::ExtensionStatus::Loaded | crate::config::ExtensionStatus::Disabled
@@ -251,8 +293,17 @@ fn installed_row(
         state.update_checks.get(id) == Some(&crate::state::ExtensionUpdateCheck::Checking)
     });
     let description = crate::ops::extensions_manager::extension_description(entry, state);
-    let description = fit_description(label, &description, EXTENSIONS_WIDTH);
-    let row = picker_row([Span::new(label).style(style)], description.as_str(), style);
+    let description = if state.tab == crate::state::ExtensionsTab::All
+        && entry.status == crate::config::ExtensionStatus::Disabled
+    {
+        format!("Disabled · {description}")
+    } else {
+        description
+    };
+    let trusted = state.trusted_paths.contains(entry.path.as_str());
+    let description = fit_description(label, &description, extension_row_width(trusted));
+    let spans = extension_label(ctx, label, style, trusted);
+    let row = picker_row(spans, description.as_str(), style);
     if updating {
         row.description(crate::ops::extensions_manager::EXTENSION_UPDATING_LABEL)
             .description_style(style)
@@ -270,23 +321,44 @@ fn installed_row(
     }
 }
 
-fn catalog_row(
-    ctx: &Context<AppRoot>,
-    state: &crate::state::ExtensionsState,
-    entry: &crate::extension_catalog::CatalogEntry,
-) -> ListItem {
+fn extension_row_width(trusted: bool) -> u16 {
+    // The marker takes one cell and is separated from the name by a space.
+    EXTENSIONS_WIDTH - u16::from(trusted) * 2
+}
+
+fn extension_label(ctx: &Context<AppRoot>, label: &str, style: Style, trusted: bool) -> Vec<Span> {
+    let mut spans = vec![Span::new(label).style(style)];
+    if trusted {
+        let marker = crate::view::vocabulary::extension_trust_marker(ctx.state.config.nerd_icons);
+        spans.push(Span::new(format!(" {marker}")).style(fg_only(&ctx.state.theme.muted)));
+    }
+    spans
+}
+
+fn catalog_row(ctx: &Context<AppRoot>, entry: &crate::extension_catalog::CatalogEntry) -> ListItem {
     let theme = &ctx.state.theme;
-    let installed = crate::ops::extensions_manager::catalog_entry_installed(state, entry);
-    let style = fg_only(if installed || entry.incompatibility().is_some() {
+    let reason = entry.incompatibility();
+    let style = fg_only(if reason.is_some() {
         &theme.muted
     } else {
         &theme.primary
     });
-    let description = crate::ops::extensions_manager::catalog_description(entry, installed);
+    let description = match reason.as_deref() {
+        Some(reason) => reason,
+        None => entry.description.lines().next().unwrap_or_default(),
+    };
     picker_row(
-        [Span::new(entry.title.as_str()).style(style)],
-        fit_description(&entry.title, &description, EXTENSIONS_WIDTH),
-        style,
+        extension_label(ctx, &entry.title, style, entry.is_trusted()),
+        fit_description(
+            &entry.title,
+            description,
+            extension_row_width(entry.is_trusted()),
+        ),
+        if reason.is_some() {
+            Style::new().fg(theme.status.warning)
+        } else {
+            fg_only(&theme.muted)
+        },
     )
 }
 
@@ -349,29 +421,53 @@ fn installed_actions(
         && selected.is_some_and(|entry| state.removable_entries.contains(entry.path.as_str()));
     let selected_id = selected.and_then(|entry| entry.id.as_deref());
     let update = update_action(ctx, state, selected_id);
+    let on_all = state.tab == crate::state::ExtensionsTab::All;
     vec![
-        OverlayAction::new(
-            "enter",
-            if selected
-                .is_some_and(|entry| entry.status == crate::config::ExtensionStatus::Disabled)
-            {
-                "enable"
-            } else {
-                "disable"
-            },
-            Msg::ExtensionsToggleSelected,
-            toggle,
-        ),
+        if on_all {
+            OverlayAction::new(
+                "enter",
+                "details",
+                Msg::ExtensionsOpenDetail,
+                selected.is_some(),
+            )
+        } else {
+            OverlayAction::new(
+                "enter",
+                if selected
+                    .is_some_and(|entry| entry.status == crate::config::ExtensionStatus::Disabled)
+                {
+                    "enable"
+                } else {
+                    "disable"
+                },
+                Msg::ExtensionsToggleSelected,
+                toggle,
+            )
+        },
         OverlayAction::new(
             "ctrl-d",
             "details",
             Msg::ExtensionsOpenDetail,
-            selected.is_some(),
+            !on_all && selected.is_some(),
         ),
-        OverlayAction::new("ctrl-i", "install", Msg::ExtensionsOpenInstall, true),
+        OverlayAction::new(
+            "ctrl-i",
+            if on_all {
+                "install from source"
+            } else {
+                "install"
+            },
+            Msg::ExtensionsOpenInstall,
+            true,
+        ),
         update,
         update_all_action(ctx, state),
-        OverlayAction::new("ctrl-r", "reload", Msg::ExtensionsReload, true),
+        OverlayAction::new(
+            "ctrl-r",
+            if on_all { "refresh" } else { "reload" },
+            Msg::ExtensionsReload,
+            true,
+        ),
         OverlayAction::new(
             "ctrl-o",
             "open manifest",
@@ -454,7 +550,7 @@ fn catalog_status(
     ctx: &Context<AppRoot>,
     state: &crate::state::ExtensionsState,
 ) -> Option<Element> {
-    if state.tab != crate::state::ExtensionsTab::Discover {
+    if state.tab == crate::state::ExtensionsTab::Installed {
         return None;
     }
     let theme = &ctx.state.theme;
@@ -475,7 +571,7 @@ fn catalog_status(
         let label = if listed {
             "index not refreshed"
         } else {
-            "discovery unavailable"
+            "catalog unavailable"
         };
         Text::new(format!("{label} · {error}"))
             .overflow(Overflow::Ellipsis)

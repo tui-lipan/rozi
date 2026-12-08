@@ -714,7 +714,7 @@ sees that client as one pane. The
 [claude-rozi-sessions](https://github.com/tui-lipan/claude-rozi-sessions) extension lists every
 conversation as its own row in that pane, under the repository and branch it works in. Selecting a
 row switches the client to that conversation with Claude's `/resume`. The extension never types over
-unsent text, a dialog, or a streaming response. Install it from the **Discover** tab of
+unsent text, a dialog, or a streaming response. Install it from the **Available** tab of
 **Extensions…**, or with
 `rozi extensions install https://github.com/tui-lipan/claude-rozi-sessions.git`.
 
@@ -734,7 +734,7 @@ loaded in that server as its own row in the pane running Codex, under the reposi
 works in, and shows which ones wait for an approval or an answer. A thread it saw finish stays
 listed as done until you have looked at it, even after Codex unloads it. Selecting a row switches
 the client to that thread with Codex's `/resume`, and only from an empty prompt with no turn
-running. Install it from the **Discover** tab of **Extensions…**, or with
+running. Install it from the **Available** tab of **Extensions…**, or with
 `rozi extensions install https://github.com/tui-lipan/codex-rozi-sessions.git`.
 
 A pane whose client has only one thread gets that thread's row while it is on screen, which is

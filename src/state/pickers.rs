@@ -1440,19 +1440,21 @@ pub struct PickPrompt {
 /// A tab of the Extensions manager.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExtensionsTab {
-    #[default]
     Installed,
-    Discover,
+    Available,
+    #[default]
+    All,
 }
 
 impl ExtensionsTab {
     /// The tab strip's order, shared by the strip, the keyboard cycle, and `ExtensionsTabSelected`.
-    pub const ORDER: [Self; 2] = [Self::Installed, Self::Discover];
+    pub const ORDER: [Self; 3] = [Self::Installed, Self::Available, Self::All];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::All => "All",
             Self::Installed => "Installed",
-            Self::Discover => "Discover",
+            Self::Available => "Available",
         }
     }
 
@@ -1480,8 +1482,10 @@ pub struct ExtensionsState {
     pub merged: BTreeMap<String, crate::config::ExtensionSettings>,
     /// Selected row of the Installed tab, as an index into `entries`.
     pub selected: usize,
-    /// Selected row of the Discover tab, as an index into `catalog_entries`.
+    /// Selected available row, as an index into `catalog_entries`.
     pub catalog_selected: Option<usize>,
+    /// Whether All prefers its available section when both sections have matches.
+    pub(crate) all_prefers_catalog: bool,
     /// Filters the active tab. Kept here rather than in the widget, so it survives the report and
     /// prompts that replace the picker.
     pub query: TextInput,
@@ -1504,6 +1508,7 @@ pub struct ExtensionsState {
     /// Ids from [`crate::state::State::extension_update`] that have not finished. Empty when no
     /// run is active. The picker copies this when it opens; the run itself outlives the picker.
     pub updating: BTreeSet<String>,
+    pub(crate) trusted_paths: BTreeSet<String>,
     pub(crate) manifest_entries: BTreeSet<String>,
     pub(crate) removable_entries: BTreeSet<String>,
 }

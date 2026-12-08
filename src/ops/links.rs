@@ -1533,6 +1533,7 @@ mod tests {
                 created_at_unix_ms: 1000,
                 updated_at_unix_ms: 1000,
                 delivered_at_unix_ms: Some(1000),
+                earlier_evicted: false,
             });
             (source, target)
         };
@@ -1770,6 +1771,7 @@ mod tests {
                 created_at_unix_ms: 1000,
                 updated_at_unix_ms: 1000,
                 delivered_at_unix_ms: Some(1000),
+                earlier_evicted: false,
             });
             (left, top_right, bottom_right)
         };

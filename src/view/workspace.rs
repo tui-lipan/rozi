@@ -17,8 +17,9 @@ use super::animation;
 use super::canvas_rect_to_root;
 use super::pane::pane_title_bg;
 use super::pane::{
-    PaneFrameChrome, PaneKind, PaneMerge, divider_title_element, pane_border_alert, pane_element,
-    pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
+    PaneFrameChrome, PaneKind, PaneMerge, ResizeTitle, divider_title_element,
+    in_frame_title_marks_layout, pane_border_alert, pane_element, pane_frame_chrome,
+    pane_has_tile_above, seam_title_element, tiled_resize_strips,
 };
 
 /// Everything that differs between the two pane-tree layers rozi draws: the attachment's active
@@ -530,7 +531,11 @@ pub(crate) fn render_workspace_panes(
             };
             seam_titles.push((title_rect, seam.element));
             if resize_strips_enabled && !pane.closing {
-                resize_titles.push((pane.id, title_rect.to_rect()));
+                resize_titles.push(ResizeTitle {
+                    pane_id: pane.id,
+                    rect: title_rect.to_rect(),
+                    marks_layout: seam.marks_layout,
+                });
             }
         } else if resize_strips_enabled
             && settled
@@ -550,7 +555,11 @@ pub(crate) fn render_workspace_panes(
                 title_rect.w = title_rect.w.saturating_sub(1);
             }
             title_rect.h = title_rect.h.min(1);
-            resize_titles.push((pane.id, title_rect));
+            resize_titles.push(ResizeTitle {
+                pane_id: pane.id,
+                rect: title_rect,
+                marks_layout: in_frame_title_marks_layout(ctx, pane_config.titlebar, show_border),
+            });
         }
         // Closing tiles finish above the live tiled layout. Backdrop-aware reveal effects let
         // the expanding neighbor show through wherever the closing effect has erased content.
@@ -635,39 +644,50 @@ pub(crate) fn render_workspace_panes(
                         && let Some(below) = divider.below
                         && divider_title_panes.contains(&below)
                         && let Some(pane) = workspace.panes.iter().find(|pane| pane.id == below)
-                        && let Some(label) = divider_title_element(ctx, pane, focused_pane)
                     {
-                        if resize_strips_enabled {
-                            resize_titles.push((below, divider_rect));
-                        }
-                        line = match pane_config.titlebar {
-                            // Embed the title in the line, like a Frame border header: one leading
-                            // `─` after any `├` junction, and no trailing gap before the line
-                            // continues. Horizontal dividers extend one cell into a vertical for
-                            // that junction, so inset past the junction cell when present.
-                            crate::pane::chrome::PaneTitlebarMode::Border => {
-                                let pane_left = placements
-                                    .iter()
-                                    .find(|placement| placement.id == below)
-                                    .map(|placement| placement.rect.x);
-                                let pad_left =
-                                    if pane_left.is_some_and(|x| divider.rect.x < x - 0.5) {
-                                        2
-                                    } else {
-                                        1
-                                    };
-                                line.label(label)
-                                    .label_alignment(Align::Start)
-                                    .label_padding_axes(pad_left, 0)
+                        let border_pad_left = if pane_config.titlebar
+                            == crate::pane::chrome::PaneTitlebarMode::Border
+                        {
+                            let pane_left = placements
+                                .iter()
+                                .find(|placement| placement.id == below)
+                                .map(|placement| placement.rect.x);
+                            if pane_left.is_some_and(|x| divider.rect.x < x - 0.5) {
+                                2
+                            } else {
+                                1
                             }
-                            // Fill the whole gap row with the titlebar strip, replacing the line.
-                            crate::pane::chrome::PaneTitlebarMode::Integrated => line
-                                .label(label)
-                                .label_alignment(Align::Stretch)
-                                .label_padding(0),
-                            crate::pane::chrome::PaneTitlebarMode::Bar
-                            | crate::pane::chrome::PaneTitlebarMode::Inset => line,
+                        } else {
+                            0
                         };
+                        if let Some(title) =
+                            divider_title_element(ctx, pane, focused_pane, border_pad_left)
+                        {
+                            if resize_strips_enabled {
+                                resize_titles.push(ResizeTitle {
+                                    pane_id: below,
+                                    rect: divider_rect,
+                                    marks_layout: title.marks_layout,
+                                });
+                            }
+                            line = match pane_config.titlebar {
+                                // Embed the title in the line, like a Frame border header: one leading
+                                // `─` after any `├` junction, and no trailing gap before the line
+                                // continues. Horizontal dividers extend one cell into a vertical for
+                                // that junction, so inset past the junction cell when present.
+                                crate::pane::chrome::PaneTitlebarMode::Border => line
+                                    .label(title.element)
+                                    .label_alignment(Align::Start)
+                                    .label_padding_axes(border_pad_left, 0),
+                                // Fill the whole gap row with the titlebar strip, replacing the line.
+                                crate::pane::chrome::PaneTitlebarMode::Integrated => line
+                                    .label(title.element)
+                                    .label_alignment(Align::Stretch)
+                                    .label_padding(0),
+                                crate::pane::chrome::PaneTitlebarMode::Bar
+                                | crate::pane::chrome::PaneTitlebarMode::Inset => line,
+                            };
+                        }
                     }
                     line.into()
                 }

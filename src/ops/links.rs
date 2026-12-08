@@ -1605,19 +1605,18 @@ mod tests {
         // title-mark association intact.
         {
             let state = backend.state_mut();
-            let target_pane = crate::pane::lifecycle::find_pane_mut(state, target_id)
-                .expect("target pane");
-            let row: crate::session::protocol::PublishedRow = serde_json::from_value(
-                serde_json::json!({
+            let target_pane =
+                crate::pane::lifecycle::find_pane_mut(state, target_id).expect("target pane");
+            let row: crate::session::protocol::PublishedRow =
+                serde_json::from_value(serde_json::json!({
                     "id": "codex-slot",
                     "publisher": "sessions",
                     "kind": "agent",
                     "title": "Codex",
                     "status": "working",
                     "active": true
-                }),
-            )
-            .expect("published row");
+                }))
+                .expect("published row");
             let key = crate::session::protocol::RowKey::new("sessions", "codex-slot");
             target_pane.terminal.published_rows.push(row);
             target_pane.agents[0].reference.slot = Some(key);
@@ -1642,8 +1641,8 @@ mod tests {
         backend.dispatch(Msg::CloseAgentConversations).unwrap();
         {
             let state = backend.state_mut();
-            let target_pane = crate::pane::lifecycle::find_pane_mut(state, target_id)
-                .expect("target pane");
+            let target_pane =
+                crate::pane::lifecycle::find_pane_mut(state, target_id).expect("target pane");
             target_pane.terminal.published_rows.clear();
             let mut replacement = AgentRef::for_test(target_id, 1, None);
             replacement.incarnation = 2;
@@ -1688,5 +1687,233 @@ mod tests {
         }
         assert_eq!(reading(&backend), None);
         assert_eq!(backend.state().focused_pane(), Some(target_id));
+    }
+
+    #[test]
+    fn title_agent_marks_under_resize_strip_match_rendered_cells_across_titlebar_modes() {
+        crate::test_support::on_large_stack(check_title_agent_marks_under_resize_strip);
+    }
+
+    fn check_title_agent_marks_under_resize_strip() {
+        use crate::control::{AgentRequestState, AgentRequestSummary};
+        use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
+        use crate::session::protocol::{AgentRecord, AgentRef, DetectedAgentState};
+        use crate::state::Pane;
+        use tui_lipan::CapStyle;
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        let mut backend = ready_app_backend();
+        let (left_id, top_right_id, bottom_right_id) = {
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            let left = state.focused_pane().expect("initial pane");
+            if let Some(pane) = crate::pane::lifecycle::find_pane_mut(state, left) {
+                pane.opening = false;
+                pane.terminal_active = true;
+                pane.terminal.detected_agent = Some(detected_agent(
+                    "claude",
+                    "Claude Code",
+                    DetectedAgentState::Idle,
+                ));
+                let mut record = AgentRecord::from(AgentRef::for_test(left, 1, None));
+                record.handle = Some("claude-1".into());
+                pane.agents.push(record);
+            }
+            // Three tiled panes in dwindle: left, top-right, bottom-right. Bottom-right sits
+            // directly under top-right, so a horizontal split-resize strip overlays its titlebar.
+            let top_right = left + 1;
+            let mut top_pane = Pane::new(top_right, 1000, tui_lipan::FloatRect::default());
+            top_pane.opening = false;
+            top_pane.terminal_active = true;
+            state.current_mut().workspaces[0].panes.push(top_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                top_right,
+            );
+
+            let bottom_right = left + 2;
+            let mut bottom_pane = Pane::new(bottom_right, 1000, tui_lipan::FloatRect::default());
+            bottom_pane.opening = false;
+            bottom_pane.terminal_active = true;
+            bottom_pane.title = "worker".into();
+            bottom_pane.terminal.detected_agent = Some(detected_agent(
+                "codex",
+                "Codex",
+                DetectedAgentState::Working,
+            ));
+            let mut record = AgentRecord::from(AgentRef::for_test(bottom_right, 1, None));
+            record.handle = Some("codex-1".into());
+            bottom_pane.agents.push(record);
+            state.current_mut().workspaces[0].panes.push(bottom_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                bottom_right,
+            );
+
+            state.attachment.agent_requests.push(AgentRequestSummary {
+                id: "rq_0a1b2c".into(),
+                root: "rq_fedcba".into(),
+                conversation: None,
+                parent: None,
+                from: Some(AgentRef::for_test(left, 1, None)),
+                from_label: Some("Claude Code".into()),
+                from_handle: Some("claude-1".into()),
+                to: AgentRef::for_test(bottom_right, 1, None),
+                to_label: Some("Codex".into()),
+                to_handle: Some("codex-1".into()),
+                no_reply: false,
+                state: AgentRequestState::Active,
+                reason: None,
+                response_source: None,
+                response_complete: None,
+                response_truncated: None,
+                created_at_unix_ms: 1000,
+                updated_at_unix_ms: 1000,
+                delivered_at_unix_ms: Some(1000),
+            });
+            (left, top_right, bottom_right)
+        };
+        let _ = top_right_id;
+
+        let click = |backend: &mut TestBackend<AppRoot>, x: u16, y: u16| {
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+        };
+        let reading = |backend: &TestBackend<AppRoot>| {
+            let view = backend.state().agent_conversations.as_ref()?;
+            Some((view.open.clone()?, view.message.as_ref()?.request.clone()))
+        };
+
+        let cases = [
+            (
+                "border+merged (seam, inline)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Merged,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "border+merged truncated (seam, inline)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Merged,
+                CapStyle::Padded,
+                "a-very-long-pane-title-that-must-truncate-before-the-agent-marks",
+            ),
+            (
+                "border+dividers (divider, inline)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Dividers,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "integrated+merged+padded (seam, 2-cell right pad)",
+                PaneTitlebarMode::Integrated,
+                PaneBorderMode::Merged,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "integrated+merged+half (seam, 1-cell right cap)",
+                PaneTitlebarMode::Integrated,
+                PaneBorderMode::Merged,
+                CapStyle::Half,
+                "worker",
+            ),
+            (
+                "integrated+separate+padded (in-frame, 2-cell right inset)",
+                PaneTitlebarMode::Integrated,
+                PaneBorderMode::Separate,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "border+separate (in-frame BorderLabels, 2-cell right inset)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Separate,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "bar+separate (in-frame bar, 1-cell right pad)",
+                PaneTitlebarMode::Bar,
+                PaneBorderMode::Separate,
+                CapStyle::Padded,
+                "worker",
+            ),
+        ];
+
+        for (label, titlebar, border_mode, title_style, title_text) in cases {
+            {
+                let state = backend.state_mut();
+                state.config.pane.titlebar = titlebar;
+                state.config.pane.border_mode = border_mode;
+                state.config.pane.title_style = title_style;
+                let pane = crate::pane::lifecycle::find_pane_mut(state, bottom_right_id).unwrap();
+                pane.title = title_text.into();
+            }
+            backend.dispatch(Msg::CloseAgentConversations).unwrap();
+            backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+            backend.render();
+
+            let text = backend.capture_frame().plain_text();
+            let marks = "codex-1 ←1";
+            let (col_start, col_end, row) = text
+                .lines()
+                .enumerate()
+                .find_map(|(row, line)| {
+                    let byte = line.find(marks)?;
+                    let start = unicode_width::UnicodeWidthStr::width(&line[..byte]) as u16;
+                    let width = unicode_width::UnicodeWidthStr::width(marks) as u16;
+                    Some((start, start + width, row as u16))
+                })
+                .unwrap_or_else(|| panic!("[{label}] expected `{marks}` in frame:\n{text}"));
+
+            // First and last cell of the visible marks open Agent conversations.
+            for hit_x in [col_start, col_end - 1] {
+                backend.dispatch(Msg::CloseAgentConversations).unwrap();
+                backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+                backend.render();
+                click(&mut backend, hit_x, row);
+                assert_eq!(
+                    reading(&backend),
+                    Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
+                    "[{label}] clicking visible mark cell ({hit_x}, {row}) (span {col_start}..{col_end}) should open conversation:\n{text}"
+                );
+            }
+
+            // Immediately before the marks is the separator inside the title: must focus the pane
+            // without opening Agent conversations. Immediately after the marks must also never open
+            // Agent conversations (even when it sits on the right inset/border cell).
+            for (miss_x, in_title) in [(col_start - 1, true), (col_end, false)] {
+                backend.dispatch(Msg::CloseAgentConversations).unwrap();
+                backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+                backend.render();
+                click(&mut backend, miss_x, row);
+                assert_eq!(
+                    reading(&backend),
+                    None,
+                    "[{label}] clicking non-mark cell ({miss_x}, {row}) (span {col_start}..{col_end}) must not open conversation:\n{text}"
+                );
+                if in_title {
+                    assert_eq!(
+                        backend.state().focused_pane(),
+                        Some(bottom_right_id),
+                        "[{label}] clicking non-mark title cell ({miss_x}, {row}) should focus bottom pane"
+                    );
+                }
+            }
+        }
     }
 }

@@ -281,6 +281,7 @@ impl Row {
     ) -> Self {
         let first = conversation.first();
         let latest = conversation.latest();
+        let status = conversation.status();
         let speakers = Speakers::new(state, conversation);
         let from = from_name(state, first);
         let to = to_name(state, first);
@@ -302,10 +303,10 @@ impl Row {
         } else {
             short_duration(now.saturating_sub(latest.updated_at_unix_ms))
         };
-        let (glyph, style) = state_mark(theme, latest.state);
+        let (glyph, style) = state_mark(theme, status.state);
         let asks = conversation.requests.len();
         let text = fields([
-            state_word(latest).to_string(),
+            state_word(status).to_string(),
             if asks > 1 {
                 crate::view::vocabulary::count(asks, "request")
             } else {
@@ -331,7 +332,7 @@ impl Row {
             glyph,
             style,
             waiting,
-            delivered: latest.state == AgentRequestState::Active,
+            delivered: status.state == AgentRequestState::Active,
             panes: speakers.panes(state, &names),
             go_to: pane_of(state, &first.to),
         }
@@ -1050,5 +1051,77 @@ mod tests {
             assert!(frame.contains("# literal screen line"), "{frame}");
             assert!(frame.contains("(cut short)"), "{frame}");
         });
+    }
+
+    #[test]
+    fn waiting_conversation_derives_status_from_unresolved_requests() {
+        let theme = Theme::default();
+        let state = crate::state::State::new(crate::config::Config::default(), theme.clone());
+        let summary = |id: &str,
+                       parent: Option<&str>,
+                       state: AgentRequestState,
+                       created: u64,
+                       updated: u64| AgentRequestSummary {
+            id: id.into(),
+            root: "a".into(),
+            parent: parent.map(str::to_string),
+            conversation: Some("a".into()),
+            from: Some(AgentRef::for_test(1, 1, None)),
+            to: AgentRef::for_test(2, 1, None),
+            from_label: None,
+            to_label: None,
+            from_handle: Some("claude-1".into()),
+            to_handle: Some("codex-1".into()),
+            no_reply: false,
+            state,
+            reason: None,
+            response_source: None,
+            response_complete: None,
+            response_truncated: None,
+            created_at_unix_ms: created,
+            updated_at_unix_ms: updated,
+            delivered_at_unix_ms: None,
+        };
+
+        // Claude asks Codex (`a`, active); Codex delegates (`b`), which answers while `a` is still
+        // working. The row must still show as active/answering, not answered.
+        let requests = [
+            summary("a", None, AgentRequestState::Active, 10_000, 10_000),
+            summary("b", Some("a"), AgentRequestState::Answered, 12_000, 20_000),
+        ];
+        let listed = conversations(&requests);
+        let row = Row::new(&state, &listed[0], None, 25_000, &theme);
+        assert!(row.waiting);
+        assert!(row.delivered);
+        assert_eq!(row.style, state_mark(&theme, AgentRequestState::Active).1);
+        let desc: String = row.description.iter().map(|s| s.content.as_ref()).collect();
+        assert!(desc.contains("Asked"), "{desc}");
+        assert!(!desc.contains("Answered"), "{desc}");
+        assert_eq!(listed[0].latest().id, "b");
+
+        // An active request takes precedence over a queued follow-up in the same conversation.
+        let active_and_queued = [
+            summary("a", None, AgentRequestState::Active, 10_000, 10_000),
+            summary("f", None, AgentRequestState::Queued, 22_000, 22_000),
+        ];
+        let listed = conversations(&active_and_queued);
+        let row = Row::new(&state, &listed[0], None, 25_000, &theme);
+        assert!(row.waiting);
+        assert!(row.delivered);
+        let desc: String = row.description.iter().map(|s| s.content.as_ref()).collect();
+        assert!(desc.contains("Asked"), "{desc}");
+
+        // A queued request alongside an earlier answered one shows as queued, not answered.
+        let queued_only = [
+            summary("a", None, AgentRequestState::Answered, 10_000, 20_000),
+            summary("f", None, AgentRequestState::Queued, 15_000, 15_000),
+        ];
+        let listed = conversations(&queued_only);
+        let row = Row::new(&state, &listed[0], None, 25_000, &theme);
+        assert!(row.waiting);
+        assert!(!row.delivered);
+        assert_eq!(row.glyph, "◌");
+        let desc: String = row.description.iter().map(|s| s.content.as_ref()).collect();
+        assert!(desc.contains("Queued"), "{desc}");
     }
 }

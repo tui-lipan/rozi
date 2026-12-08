@@ -199,13 +199,32 @@ impl<'a> Conversation<'a> {
         self.requests[0]
     }
 
-    /// The request that changed last: the one whose state the conversation is in.
+    /// The request that changed last, for ordering and timestamps.
     pub(crate) fn latest(&self) -> &'a AgentRequestSummary {
         self.requests
             .iter()
             .copied()
             .max_by_key(|request| (request.updated_at_unix_ms, request.created_at_unix_ms))
             .expect("a conversation has a request")
+    }
+
+    /// The request whose state the conversation wears: an unresolved one while any still waits
+    /// (actively answering ahead of promised later, and active ahead of queued), else the one
+    /// that changed last.
+    pub(crate) fn status(&self) -> &'a AgentRequestSummary {
+        self.requests
+            .iter()
+            .copied()
+            .filter(|request| !request.state.is_resolved())
+            .max_by_key(|request| {
+                let rank = match request.state {
+                    AgentRequestState::Active if !request.answering_later() => 2u8,
+                    AgentRequestState::Active => 1,
+                    _ => 0,
+                };
+                (rank, request.updated_at_unix_ms, request.created_at_unix_ms)
+            })
+            .unwrap_or_else(|| self.latest())
     }
 
     /// Whether any request in it still waits.

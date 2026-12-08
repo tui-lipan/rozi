@@ -2138,3 +2138,136 @@
     }
 }
 
+
+/* ── Scripts and agents ──────────────────────────────────────────────── */
+
+/* Flags in the shell samples: night-owl's cyan, beside the TOML colours. */
+.lp code .tk-flag {
+    color: #7fdbca;
+}
+
+/* Two agents in a horizontal split, drawn in the frames of the diagram in
+   "Bring your own terminal" (.hx-diagram and .hx-title live in
+   HostsCompare.vue). Every line is always laid out and only shown, so the
+   figure is one height at every step - see AgentTalk.vue. */
+.at-talk {
+    margin-top: 22px;
+    transition: opacity 0.7s ease;
+}
+.at-talk.fading .at-body {
+    opacity: 0;
+    transition: opacity 0.7s ease;
+}
+.at-state b {
+    display: inline-block;
+    min-width: 8ch;
+    animation: at-state 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+@keyframes at-state {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+        filter: blur(3px);
+    }
+}
+.at-panes {
+    display: grid;
+    gap: 22px;
+    padding-top: 8px;
+}
+.at-pane {
+    position: relative;
+    padding: 14px 14px 10px;
+    border: 1px solid var(--vp-c-border);
+    border-radius: 6px;
+}
+.at-run {
+    position: absolute;
+    inset: -1px;
+    width: calc(100% + 2px);
+    height: calc(100% + 2px);
+    overflow: visible;
+    pointer-events: none;
+}
+.at-run path {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-dasharray: 14 86;
+    opacity: 0;
+    filter: drop-shadow(0 0 4px #fd4a80);
+}
+.at-title {
+    align-items: center;
+    gap: 6px;
+}
+/* The open-request mark rozi puts after an agent's name in its pane title. */
+.at-mark {
+    display: inline-block;
+    font-style: normal;
+    color: var(--vp-c-brand-1);
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+        opacity 0.25s ease,
+        transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.at-mark.on {
+    opacity: 1;
+    transform: none;
+}
+.at-body {
+    transition: opacity 0.3s ease;
+}
+.at-line {
+    margin: 0;
+    font: 12px/1.65 var(--vp-font-family-mono);
+    color: var(--vp-c-text-2);
+    opacity: 0;
+    transform: translateY(3px);
+    transition:
+        opacity 0.35s ease,
+        transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.at-line.on {
+    opacity: 1;
+    transform: none;
+}
+.at-line.user {
+    color: var(--vp-c-text-3);
+}
+.at-line.cmd {
+    padding-left: 2ch;
+    color: #82aaff;
+}
+.at-line.typed {
+    color: var(--vp-c-text-1);
+}
+/* The request arrives as one block of typed text; set it in from the rest. */
+.at-line.typed:first-child {
+    color: #c792ea;
+}
+.at-line.typed + .at-line:not(.typed) {
+    margin-top: 6px;
+}
+.at-word {
+    white-space: nowrap;
+}
+.at-ghost {
+    color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+    .at-line,
+    .at-mark,
+    .at-state b {
+        transition: none;
+        animation: none;
+    }
+}
+.lp-script .lp-snips {
+    margin-top: 22px;
+}
+/* A flag split after its dashes reads as two things. */
+.lp-script .lp-lead code {
+    white-space: nowrap;
+}

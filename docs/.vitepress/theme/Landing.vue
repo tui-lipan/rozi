@@ -2,13 +2,16 @@
 import { useData, withBase } from "vitepress";
 import { computed, ref } from "vue";
 import ClipGallery from "./ClipGallery.vue";
+import AgentTalk from "./AgentTalk.vue";
 import ConfigTabs from "./ConfigTabs.vue";
+import SnipTabs from "./SnipTabs.vue";
 import HostsCompare from "./HostsCompare.vue";
 import HeroInstall from "./HeroInstall.vue";
 import DriftMarks from "./DriftMarks.vue";
 import { chargeLogo } from "./logoEgg";
 import SiteFooter from "./SiteFooter.vue";
 import SiteTop from "./SiteTop.vue";
+import { highlightShell } from "./shell";
 import { highlightToml } from "./toml";
 import heroClip from "../../assets/captures/hero.mp4";
 import heroPoster from "../../assets/captures/hero-poster.webp";
@@ -553,6 +556,83 @@ const CAPTURE_CLIP = [
   },
 ];
 
+/* "Script it": what a shell script does with the CLI, one task per tab. Each
+   sample is taken from docs/scripting.md and docs/control.md as released, so
+   it runs when pasted. **Every sample is nine lines**, so no tab leaves a gap
+   under its code (SnipTabs stacks them); trim a new one to fit. */
+const SCRIPT_SNIPS = [
+  {
+    id: "panes",
+    note: "Open a pane, type into it, and read what it printed.",
+    doc: "/scripting#open-a-pane-that-runs-a-program",
+    code: `# Open a pane that runs a program; the reply names it
+pane=$(rozi split --title Tests --argv bash | jq -r .data.id)
+
+# Type into it: text and named keys alike
+rozi send-keys --target "$pane" 'cargo test' Enter
+
+# Read what it printed, as text or as a picture
+rozi capture-pane --target "$pane" --scrollback full --format text
+rozi capture-pane --target "$pane" --render png --output pane.png`,
+  },
+  {
+    id: "wait",
+    note: "Wait for the answer, not for a guessed number of seconds.",
+    doc: "/scripting#wait-for-a-command-s-output",
+    code: `# Send, then wait for the answer instead of sleeping
+rozi send-keys --target 3 'cargo test' Enter \\
+  --wait-for 'test result:' --timeout 10m --capture text
+
+# Or until the screen has stopped changing for half a second
+rozi capture-pane --target 3 --settle 500ms --timeout 30s
+
+# Out of time, it prints what the screen showed and exits 1
+rozi capture-pane --target 3 --wait-for deployed --timeout 2m`,
+  },
+  {
+    id: "ask",
+    note: "Ask the user to choose, and show how the job is going.",
+    doc: "/scripting#ask-the-user-to-pick-something",
+    code: `# A picker over any list; Esc exits 1
+branch=$(git branch --format='%(refname:short)' | rozi pick)
+[ -n "$branch" ] && git switch -- "$branch"
+
+# Progress on the pane and in the sidebar
+rozi status working --reason "running tests"
+if cargo test; then rozi status done --reason "tests passed"
+else rozi status blocked --reason "tests failed"
+     rozi notify "tests failed" --title Tests --level error; fi`,
+  },
+  {
+    id: "events",
+    note: "Follow events, run any action, and read the layout.",
+    doc: "/scripting#react-to-events",
+    code: `# One JSON object per event, for as long as rozi runs
+rozi subscribe pane-exited agent-state-changed |
+  jq -r 'select(.event == "pane-exited") | .data.pane'
+
+# Any palette action, configured command, or extension command
+rozi run-action toggle-sidebar
+
+# Where every pane sits, to read or to rearrange
+rozi layout get --format json`,
+  },
+  {
+    id: "headless",
+    note: "Drive a session with no window, here or over SSH.",
+    doc: "/scripting#drive-a-session-with-no-window",
+    code: `# No window needed: --session talks to the session itself
+rozi --session dev list-panes
+rozi --session dev send-keys --target 3 'cargo test' Enter \\
+  --wait-for 'test result:' --timeout 10m
+rozi --session dev capture-pane --target 3 --format text
+
+# Add --remote for a session on another machine, over SSH
+rozi --remote workbox --session dev list-panes
+rozi --remote workbox --session dev capture-pane --target 3`,
+  },
+].map(({ code, ...snip }) => ({ ...snip, html: highlightShell(code) }));
+
 const EXTENSION_SAMPLE = highlightToml(`[extension]
 id = "git-tools"
 title = "Git tools"
@@ -921,6 +1001,44 @@ restart = "on-failure"`);
         <a class="lp-more" :href="withBase('/recipes')"
           >Write an extension →</a
         >
+      </section>
+
+      <section id="script-it" class="lp-section">
+        <header class="lp-head">
+          <h2>Script it, or let your agents talk</h2>
+          <p class="lp-head-note">One CLI · JSON when piped · no window needed</p>
+        </header>
+        <div class="lp-two lp-script">
+          <div>
+            <h3 class="lp-h3">Every pane is scriptable</h3>
+            <p class="lp-lead">
+              What you do with keys, a script does with the <code>rozi</code>
+              command: open panes, type into them, wait for what they print,
+              and read it back as text or a picture. Piped, it answers in JSON.
+              <code>--session</code> drives a session with no window open, and
+              <code>--remote</code> one on another machine.
+            </p>
+            <SnipTabs label="Scripting tasks" :snips="SCRIPT_SNIPS" more="Scripting" />
+            <a class="lp-more" :href="withBase('/control')">Control CLI →</a>
+            <a class="lp-more lp-more-next" :href="withBase('/recipes')">Recipes →</a>
+          </div>
+          <div>
+            <h3 class="lp-h3">Agents ask agents</h3>
+            <p class="lp-lead">
+              Coding agents use the same command to work together. One asks
+              another for a review and carries on; rozi types the request in
+              once the other agent is free, and brings the answer back.
+              <code>rozi skill install</code> teaches an agent how.
+            </p>
+            <AgentTalk />
+            <a class="lp-more" :href="withBase('/agents#ask-another-agent')"
+              >Ask another agent →</a
+            >
+            <a class="lp-more lp-more-next" :href="withBase('/agent-skill')"
+              >Agent skill →</a
+            >
+          </div>
+        </div>
       </section>
 
       <section class="lp-section">

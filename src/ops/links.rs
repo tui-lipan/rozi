@@ -196,16 +196,20 @@ pub(crate) fn scan_agent_request_links(line: &str, out: &mut Vec<std::ops::Range
     }
 }
 
-/// The live pane in the current session running an agent with `handle` (on screen or in the
-/// background).
-pub(crate) fn pane_for_agent_handle(state: &State, text: &str) -> Option<PaneId> {
-    let handle = crate::session::protocol::parse_agent_handle(text)?;
+fn live_panes(state: &State) -> impl Iterator<Item = &crate::state::Pane> {
     state
         .current()
         .workspaces
         .iter()
         .flat_map(|workspace| workspace.panes.iter())
         .filter(|pane| !pane.closing && pane.id != crate::pane::id::POPUP_PANE_ID)
+}
+
+/// The live pane in the current session running an agent with `handle` (on screen or in the
+/// background).
+pub(crate) fn pane_for_agent_handle(state: &State, text: &str) -> Option<PaneId> {
+    let handle = crate::session::protocol::parse_agent_handle(text)?;
+    live_panes(state)
         .find(|pane| {
             pane.agent_runtimes()
                 .iter()
@@ -219,7 +223,14 @@ pub(crate) fn pane_for_agent_request(state: &State, id: &str) -> Option<PaneId> 
     let request = crate::view::agent_requests::requests(state)
         .iter()
         .find(|request| request.id == id)?;
-    crate::view::agent_requests::pane_of(state, &request.to)
+    let target = request.to.instance();
+    live_panes(state)
+        .find(|pane| {
+            pane.agent_runtimes()
+                .iter()
+                .any(|runtime| runtime.reference.instance() == target)
+        })
+        .map(|pane| pane.id)
 }
 
 /// The most recent request touching any agent in `pane`, for clicking the title marks.
@@ -227,22 +238,22 @@ pub(crate) fn most_recent_request_for_pane(
     state: &State,
     pane: &crate::state::Pane,
 ) -> Option<String> {
-    let server_panes: Vec<_> = pane
+    let instances: Vec<_> = pane
         .agent_runtimes()
         .into_iter()
-        .map(|runtime| runtime.reference.pane)
+        .map(|runtime| runtime.reference.instance())
         .collect();
-    if server_panes.is_empty() {
+    if instances.is_empty() {
         return None;
     }
     crate::view::agent_requests::requests(state)
         .iter()
         .filter(|request| {
-            server_panes.contains(&request.to.pane)
+            instances.contains(&request.to.instance())
                 || request
                     .from
                     .as_ref()
-                    .is_some_and(|from| server_panes.contains(&from.pane))
+                    .is_some_and(|from| instances.contains(&from.instance()))
         })
         .max_by_key(|request| request.created_at_unix_ms)
         .map(|request| request.id.clone())
@@ -1589,5 +1600,93 @@ mod tests {
             reading(&backend),
             Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
         );
+
+        // Moving the same incarnation onto a published row keeps both the request link and the
+        // title-mark association intact.
+        {
+            let state = backend.state_mut();
+            let target_pane = crate::pane::lifecycle::find_pane_mut(state, target_id)
+                .expect("target pane");
+            let row: crate::session::protocol::PublishedRow = serde_json::from_value(
+                serde_json::json!({
+                    "id": "codex-slot",
+                    "publisher": "sessions",
+                    "kind": "agent",
+                    "title": "Codex",
+                    "status": "working",
+                    "active": true
+                }),
+            )
+            .expect("published row");
+            let key = crate::session::protocol::RowKey::new("sessions", "codex-slot");
+            target_pane.terminal.published_rows.push(row);
+            target_pane.agents[0].reference.slot = Some(key);
+        }
+        assert_eq!(
+            pane_for_agent_request(backend.state(), "rq_0a1b2c"),
+            Some(target_id)
+        );
+        assert_eq!(
+            most_recent_request_for_pane(
+                backend.state(),
+                crate::pane::lifecycle::find_pane(backend.state(), target_id).unwrap(),
+            )
+            .as_deref(),
+            Some("rq_0a1b2c")
+        );
+
+        // Replacing `codex-1` (incarnation 1) with `codex-2` (incarnation 2) in the same pane
+        // disconnects the old request from the new agent: hovering it must not breathe the pane,
+        // and clicking `codex-2`'s title mark must focus the pane instead of opening `codex-1`'s
+        // conversation.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        {
+            let state = backend.state_mut();
+            let target_pane = crate::pane::lifecycle::find_pane_mut(state, target_id)
+                .expect("target pane");
+            target_pane.terminal.published_rows.clear();
+            let mut replacement = AgentRef::for_test(target_id, 1, None);
+            replacement.incarnation = 2;
+            let mut record = AgentRecord::from(replacement);
+            record.handle = Some("codex-2".into());
+            target_pane.agents = vec![record];
+        }
+        backend
+            .dispatch(Msg::PaneLinkHover(
+                source_id,
+                Some((
+                    TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                    "rq_0a1b2c".into(),
+                )),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), None);
+
+        backend.render();
+        let text = backend.capture_frame().plain_text();
+        let (click_x, click_y) = text
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find("codex-2")?;
+                let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
+                Some((col as u16 + 1, row as u16))
+            })
+            .unwrap_or_else(|| panic!("expected `codex-2` title mark in frame:\n{text}"));
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: click_x,
+                    y: click_y,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(reading(&backend), None);
+        assert_eq!(backend.state().focused_pane(), Some(target_id));
     }
 }

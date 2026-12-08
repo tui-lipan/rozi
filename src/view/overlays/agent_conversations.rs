@@ -3,7 +3,7 @@ use tui_lipan::{
     DecorationGlyph, Edge, EdgeDecoration, MarkdownSpacing, SearchEntry, SourceSpacing,
 };
 
-use crate::control::{AgentRequestState, AgentRequestSummary, AgentResponseSource};
+use crate::control::{AgentRequestState, AgentRequestSummary};
 use crate::session::protocol::AgentRef;
 use crate::state::{RequestText, TranscriptMessage};
 use crate::view::agent_requests::{
@@ -400,7 +400,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         let is_selected = selected.as_ref() == Some(message);
         let depth = nesting(&conversation.requests, request);
         let text = message_body(theme, message, request, view.texts.get(&request.id));
-        let fold = Fold::of(&text, width, depth, view.expanded.contains(message));
+        let fold = Fold::of(&text.content, width, depth, view.expanded.contains(message));
         if is_selected {
             speaker_of_selected = Some(speaker.clone());
             fold_of_selected = fold;
@@ -585,7 +585,7 @@ struct MessageParts<'a> {
     speaker: &'a str,
     addressee: &'a str,
     selected: bool,
-    body: Body,
+    body: MessageBody,
     fold: Fold,
     now: u64,
     /// How many requests up the chain this one was asked on behalf of.
@@ -668,13 +668,16 @@ fn message_element(
             .child(header)
     };
     let mut content = VStack::new().height(Length::Auto).child(header);
-    content = match body {
+    content = match body.content {
         Body::Markdown(text) => {
             content.child(message_document(ctx, text, true, fold, click.clone()))
         }
         Body::Plain(text) => content.child(message_document(ctx, text, false, fold, click.clone())),
         Body::Note(note, style) => content.child(Text::new(note).style(style)),
     };
+    if body.truncated {
+        content = content.child(Text::new("(cut short)").style(muted.italic()));
+    }
     if let Some(label) = fold.label() {
         let mut label = MouseRegion::new()
             .on_click(ctx.link().callback(move |_| toggle.clone()))
@@ -830,6 +833,21 @@ fn indented(text: String, style: Style) -> VStack {
         .child(Text::new(text).style(style))
 }
 
+struct MessageBody {
+    content: Body,
+    truncated: bool,
+}
+
+impl MessageBody {
+    fn note(text: String, style: Style) -> Self {
+        Self {
+            content: Body::Note(text, style),
+            truncated: false,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum Body {
     Markdown(String),
     /// Text read off an agent's screen rather than given as its answer, shown as it was drawn.
@@ -843,12 +861,12 @@ fn message_body(
     message: &TranscriptMessage,
     request: &AgentRequestSummary,
     text: Option<&RequestText>,
-) -> Body {
+) -> MessageBody {
     let muted = fg_only(&theme.muted).italic();
     if message.reply {
         match request.state {
             AgentRequestState::Failed => {
-                return Body::Note(
+                return MessageBody::note(
                     format!(
                         "Failed{}",
                         request
@@ -861,7 +879,7 @@ fn message_body(
                 );
             }
             AgentRequestState::Cancelled => {
-                return Body::Note(
+                return MessageBody::note(
                     format!(
                         "Cancelled{}",
                         request
@@ -878,18 +896,22 @@ fn message_body(
     }
     match text {
         Some(RequestText::Loaded(info)) if message.reply => match info.response.as_ref() {
-            Some(response) if response.content.source == AgentResponseSource::Terminal => {
-                Body::Plain(response.content.text.clone())
-            }
-            Some(response) if response.content.truncated => {
-                Body::Markdown(format!("{}\n\n*(cut short)*", response.content.text))
-            }
-            Some(response) => Body::Markdown(response.content.text.clone()),
-            None => Body::Note("Answered with nothing to show".into(), muted),
+            Some(response) => MessageBody {
+                content: if response.content.source.is_screen() {
+                    Body::Plain(response.content.text.clone())
+                } else {
+                    Body::Markdown(response.content.text.clone())
+                },
+                truncated: response.content.truncated,
+            },
+            None => MessageBody::note("Answered with nothing to show".into(), muted),
         },
-        Some(RequestText::Loaded(info)) => Body::Markdown(info.prompt.clone()),
-        Some(RequestText::Unavailable(reason)) => Body::Note(reason.clone(), muted),
-        Some(RequestText::Loading(_)) | None => Body::Note("…".into(), muted),
+        Some(RequestText::Loaded(info)) => MessageBody {
+            content: Body::Markdown(info.prompt.clone()),
+            truncated: false,
+        },
+        Some(RequestText::Unavailable(reason)) => MessageBody::note(reason.clone(), muted),
+        Some(RequestText::Loading(_)) | None => MessageBody::note("…".into(), muted),
     }
 }
 
@@ -906,5 +928,127 @@ fn pending_status(request: &AgentRequestSummary, addressee: &str, now: u64) -> O
         }
         AgentRequestState::Active => Some(format!("{addressee} is answering{SEPARATOR}{waited}")),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tui_lipan::TestBackend;
+
+    use super::*;
+    use crate::control::{
+        AgentRequestInfo, AgentResponse, AgentResponseFidelity, AgentResponsePayload,
+        AgentResponseSource,
+    };
+    use crate::state::AgentConversationsState;
+
+    fn answered_info(
+        id: &str,
+        source: AgentResponseSource,
+        text: &str,
+        truncated: bool,
+    ) -> AgentRequestInfo {
+        AgentRequestInfo {
+            id: id.into(),
+            root: id.into(),
+            parent: None,
+            conversation: Some(id.into()),
+            from: Some(AgentRef::for_test(1, 1, None)),
+            from_native_session: None,
+            to: AgentRef::for_test(2, 1, None),
+            to_native_session: None,
+            from_label: None,
+            to_label: None,
+            from_handle: Some("claude-1".into()),
+            to_handle: Some("codex-1".into()),
+            prompt: "Check the logs".into(),
+            no_reply: false,
+            state: AgentRequestState::Answered,
+            reason: None,
+            response: Some(AgentResponse {
+                response_id: 1,
+                content: AgentResponsePayload {
+                    text: text.into(),
+                    turn_id: None,
+                    source,
+                    fidelity: if source.is_screen() {
+                        AgentResponseFidelity::Rendered
+                    } else {
+                        AgentResponseFidelity::Semantic
+                    },
+                    complete: !truncated,
+                    truncated,
+                },
+            }),
+            created_at_unix_ms: 10,
+            updated_at_unix_ms: 20,
+            delivered_at_unix_ms: Some(12),
+        }
+    }
+
+    #[test]
+    fn screen_responses_stay_plain_and_show_truncation_in_any_format() {
+        let theme = Theme::default();
+        let reply = TranscriptMessage {
+            request: "r1".into(),
+            reply: true,
+        };
+        for source in [
+            AgentResponseSource::Terminal,
+            AgentResponseSource::AlternateScreenHistory,
+        ] {
+            let info = answered_info("r1", source, "# not markdown", true);
+            let summary = AgentRequestSummary::from(&info);
+            let body = message_body(&theme, &reply, &summary, Some(&RequestText::Loaded(Box::new(info))));
+            assert_eq!(body.content, Body::Plain("# not markdown".into()), "{source:?}");
+            assert!(body.truncated, "{source:?}");
+        }
+        let semantic = answered_info("r1", AgentResponseSource::AgentCli, "# heading", true);
+        let summary = AgentRequestSummary::from(&semantic);
+        let body = message_body(
+            &theme,
+            &reply,
+            &summary,
+            Some(&RequestText::Loaded(Box::new(semantic))),
+        );
+        assert_eq!(body.content, Body::Markdown("# heading".into()));
+        assert!(body.truncated);
+
+        // Rendering an alternate-screen response keeps literal Markdown syntax and shows the
+        // truncation note.
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 140,
+                h: 40,
+            });
+            let info = answered_info(
+                "r1",
+                AgentResponseSource::AlternateScreenHistory,
+                "# literal screen line",
+                true,
+            );
+            let summary = AgentRequestSummary::from(&info);
+            {
+                let state = backend.state_mut();
+                state.current_mut().session_attached = true;
+                state.current_mut().session_name = Some("dev".into());
+                state.current_mut().agent_requests = vec![summary];
+                let mut view = AgentConversationsState::new(Some("r1".into()));
+                view.open = Some("r1".into());
+                view.texts
+                    .insert("r1".into(), RequestText::Loaded(Box::new(info)));
+                state.agent_conversations = Some(view);
+            }
+            backend.render();
+            backend.advance(std::time::Duration::from_secs(1));
+            backend.render();
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(frame.contains("# literal screen line"), "{frame}");
+            assert!(frame.contains("(cut short)"), "{frame}");
+        });
     }
 }

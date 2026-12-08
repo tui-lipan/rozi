@@ -526,11 +526,17 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             crate::ops::agent_conversations::query_changed(ctx, query)
         }
         Msg::AgentConversationsSelect(id) => crate::ops::agent_conversations::select(ctx, id),
-        Msg::AgentConversationsOpenChain(id) => {
-            crate::ops::agent_conversations::open_chain(ctx, id)
+        Msg::AgentConversationsOpen(id) => {
+            crate::ops::agent_conversations::open_conversation(ctx, id)
+        }
+        Msg::AgentConversationsMessage(message) => {
+            crate::ops::agent_conversations::highlight(ctx, message)
+        }
+        Msg::AgentConversationsToggle(message) => {
+            crate::ops::agent_conversations::toggle(ctx, message)
         }
         Msg::AgentConversationsBack => crate::ops::agent_conversations::back(ctx),
-        Msg::AgentConversationsGoTo(id) => crate::ops::agent_conversations::go_to(ctx, id),
+        Msg::AgentConversationsGoTo(pane) => crate::ops::agent_conversations::go_to(ctx, pane),
         Msg::AgentPickerQueryChanged(query) => crate::ops::agents::query_changed(ctx, query),
         Msg::AgentPickerSelect(location) => crate::ops::agents::select(ctx, location),
         Msg::AgentPickerActivate(location) => crate::ops::agents::activate(ctx, location, false),

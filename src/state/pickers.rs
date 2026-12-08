@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use tui_lipan::rank_search_palette_indices_with_mode;
@@ -532,14 +532,31 @@ pub struct AgentPickerState {
     pub tab_selected: Vec<(AgentPickerTab, AgentLocation)>,
 }
 
-/// The requests between the session's agents: a list of them, or one chain of them drawn as a
-/// sequence diagram.
+/// The conversations between the session's agents: a list of them, or one read as a transcript.
 pub struct AgentConversationsState {
     pub input: TextInput,
-    /// The highlighted request, by id: rows are rebuilt whenever the server reports a change.
+    /// The highlighted conversation, by id: rows are rebuilt whenever the server reports a change.
     pub selected: Option<String>,
-    /// The chain shown as a diagram, by its root request's id; `None` shows the list.
-    pub chain: Option<String>,
+    /// The conversation read as a transcript, by id; `None` shows the list.
+    pub open: Option<String>,
+    /// The highlighted message in the transcript.
+    pub message: Option<TranscriptMessage>,
+    /// The session server's retained request summaries, fetched independently of the capped
+    /// broadcast summaries while this view is open. `None` until the first fetch answers.
+    pub history: Option<Vec<crate::control::AgentRequestSummary>>,
+    /// Whether a fetch of the retained request summaries is currently in flight.
+    pub history_in_flight: bool,
+    /// Whether a broadcast update landed since the last retained-history fetch started.
+    pub history_stale: bool,
+    /// What each request said, fetched from the session server while the view is open. Requests
+    /// arrive without their text, which only a client allowed to read agent content may fetch.
+    pub texts: HashMap<String, RequestText>,
+    /// The `updated_at_unix_ms` of each request whose text fetch is currently in flight, kept
+    /// separately from `texts` so a refresh keeps the loaded text on screen without sending
+    /// duplicate requests.
+    pub in_flight: HashMap<String, u64>,
+    /// Long messages read in full; the rest show their first lines.
+    pub expanded: HashSet<TranscriptMessage>,
 }
 
 impl AgentConversationsState {
@@ -547,7 +564,55 @@ impl AgentConversationsState {
         Self {
             input: TextInput::new(""),
             selected,
-            chain: None,
+            open: None,
+            message: None,
+            history: None,
+            history_in_flight: false,
+            history_stale: false,
+            texts: HashMap::new(),
+            in_flight: HashMap::new(),
+            expanded: HashSet::new(),
+        }
+    }
+
+    /// Whether request `id` already has a current text or an in-flight fetch covering `updated_at`.
+    pub fn has_current_or_in_flight(&self, id: &str, updated_at: u64) -> bool {
+        self.texts
+            .get(id)
+            .is_some_and(|text| text.is_current(updated_at))
+            || self
+                .in_flight
+                .get(id)
+                .is_some_and(|&requested_at| requested_at >= updated_at)
+    }
+}
+
+/// One message in a transcript: a request as asked, or what came back for it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TranscriptMessage {
+    pub request: String,
+    /// The answer, or how the request ended, rather than the request itself.
+    pub reply: bool,
+}
+
+/// A request's text as this client has it.
+#[derive(Clone, Debug)]
+pub enum RequestText {
+    Loading,
+    Loaded(Box<crate::control::AgentRequestInfo>),
+    /// The server would not give it, saying why.
+    Unavailable(String),
+}
+
+impl RequestText {
+    /// Whether this displayed text already covers a request last changed at `updated_at`. Later,
+    /// because the text can be fresher than the list it was fetched for.
+    pub fn is_current(&self, updated_at: u64) -> bool {
+        match self {
+            Self::Loading => false,
+            Self::Loaded(info) => info.updated_at_unix_ms >= updated_at,
+            // Asking again would only be refused again.
+            Self::Unavailable(_) => true,
         }
     }
 }

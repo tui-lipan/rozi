@@ -526,6 +526,10 @@
             "null"
           ]
         },
+        "earlier_evicted": {
+          "description": "Earlier requests of this conversation were evicted from the session server's history.",
+          "type": "boolean"
+        },
         "from": {
           "anyOf": [
             {

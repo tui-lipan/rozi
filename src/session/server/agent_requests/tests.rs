@@ -3240,3 +3240,292 @@ fn a_row_without_a_conversation_is_answered_by_its_turn() {
     assert_eq!(answered.state, AgentRequestState::Answered, "{answered:?}");
     assert_eq!(answered.response.unwrap().content.text, "Checked.");
 }
+
+/// The Agent conversations view reads each request's text through its UI's attachment. That must
+/// work for the session's own UI and never hand the text to a guest only allowed to watch.
+#[test]
+fn an_attached_ui_reads_what_a_request_said_and_a_watching_guest_cannot() {
+    let mut rig = Rig::new(&[2]);
+    let asked = rig.ask(None, 2, "what is the plan");
+    let (owner, _owner_stream) = attach_client(&mut rig.server);
+    let (guest, _guest_stream) = attach_client(&mut rig.server);
+    let guest_conn = rig.server.client_mut(guest).unwrap();
+    guest_conn.guest = Some(crate::platform::user::UserAccount {
+        id: crate::platform::user::UserId::from_raw(4242),
+        name: "guest".into(),
+    });
+    guest_conn.access = protocol::ClientAccess::guest(protocol::SessionRole::Viewer, false);
+    let mut read = |client| {
+        let messages = rig.server.handle_attached_control(
+            client,
+            1,
+            ControlRequest {
+                command: ControlCommand::AgentRequest {
+                    id: asked.id.clone(),
+                },
+                source_pane: None,
+                source_session: None,
+                extension: None,
+                caller_context: None,
+                credential: None,
+            },
+        );
+        match messages.into_iter().next() {
+            Some((_, ServerMessage::AttachedControlResult { response, .. })) => response,
+            other => panic!("expected an attached result, got {other:?}"),
+        }
+    };
+    let response = read(owner);
+    assert!(response.ok, "{response:?}");
+    let info: AgentRequestInfo = serde_json::from_value(response.data.unwrap()).unwrap();
+    assert_eq!(info.prompt, "what is the plan");
+    let refused = read(guest);
+    assert!(!refused.ok);
+    assert!(refused.data.is_none());
+}
+
+#[test]
+fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
+    let mut rig = Rig::new(&[2, 3, 4]);
+    let target = rig.agent(3);
+    let other_target = rig.agent(4);
+
+    let push_settled = |server: &mut SessionServer,
+                        id: &str,
+                        conversation: &str,
+                        to: &protocol::AgentRef,
+                        at: u64| {
+        server.agent_requests.requests.push(StoredRequest {
+            info: AgentRequestInfo {
+                conversation: Some(conversation.into()),
+                id: id.into(),
+                root: id.into(),
+                parent: None,
+                from: Some(protocol::AgentRef::for_test(2, 1, None)),
+                from_native_session: None,
+                to: to.clone(),
+                to_native_session: None,
+                from_label: Some("Claude Code".into()),
+                to_label: Some("Codex".into()),
+                from_handle: Some("claude-1".into()),
+                to_handle: Some("codex-1".into()),
+                prompt: format!("prompt {id}"),
+                no_reply: false,
+                state: AgentRequestState::Answered,
+                reason: None,
+                response: None,
+                created_at_unix_ms: at,
+                updated_at_unix_ms: at,
+                delivered_at_unix_ms: Some(at),
+            },
+            target_agent: "codex".into(),
+            resumable_session: None,
+            launch: 0,
+            depth: 1,
+            asked: Instant::now(),
+            later: false,
+            delivered_order: None,
+        });
+    };
+
+    // Conversation `c0` has two settled requests (`c0` and `c1`), then more than SHOWN_SETTLED
+    // other requests settle across the session, then `c2` arrives live in `c0`.
+    push_settled(&mut rig.server, "c0", "c0", &target, 10);
+    push_settled(&mut rig.server, "c1", "c0", &target, 20);
+    for i in 0..(SHOWN_SETTLED + 2) {
+        let id = format!("other_{i}");
+        push_settled(&mut rig.server, &id, &id, &other_target, 100 + i as u64);
+    }
+    rig.server.agent_requests.requests.push(StoredRequest {
+        info: AgentRequestInfo {
+            conversation: Some("c0".into()),
+            id: "c2".into(),
+            root: "c2".into(),
+            parent: None,
+            from: Some(protocol::AgentRef::for_test(2, 1, None)),
+            from_native_session: None,
+            to: target.clone(),
+            to_native_session: None,
+            from_label: Some("Claude Code".into()),
+            to_label: Some("Codex".into()),
+            from_handle: Some("claude-1".into()),
+            to_handle: Some("codex-1".into()),
+            prompt: "live follow-up".into(),
+            no_reply: false,
+            state: AgentRequestState::Active,
+            reason: None,
+            response: None,
+            created_at_unix_ms: 500,
+            updated_at_unix_ms: 500,
+            delivered_at_unix_ms: Some(500),
+        },
+        target_agent: "codex".into(),
+        resumable_session: None,
+        launch: 0,
+        depth: 1,
+        asked: Instant::now(),
+        later: false,
+        delivered_order: None,
+    });
+
+    // Broadcast summaries stay bounded while keeping `c0` (the opener) and `c2` (live);
+    // `agent_request_list` returns all three retained requests of `c0`.
+    let broadcast = rig.server.agent_requests.summaries();
+    let broadcast_c0: Vec<&str> = broadcast
+        .iter()
+        .filter(|r| r.conversation() == "c0")
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(broadcast_c0, ["c0", "c2"]);
+    assert!(broadcast.iter().all(|r| !r.earlier_evicted));
+
+    let list: AgentRequestList =
+        serde_json::from_value(rig.server.agent_request_list(None, None).data.unwrap()).unwrap();
+    let retained_c0: Vec<&str> = list
+        .0
+        .iter()
+        .filter(|r| r.conversation() == "c0")
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(retained_c0, ["c0", "c1", "c2"]);
+    assert!(list.0.iter().all(|r| !r.earlier_evicted));
+
+    // Push resolved retention past MAX_RESOLVED so `c0` and `c1` are evicted while `c2` stays live.
+    for i in 0..=MAX_RESOLVED {
+        let id = format!("filler_{i}");
+        push_settled(&mut rig.server, &id, &id, &other_target, 1_000 + i as u64);
+    }
+    rig.server.agent_requests.prune();
+
+    let list: AgentRequestList =
+        serde_json::from_value(rig.server.agent_request_list(None, None).data.unwrap()).unwrap();
+    let c2 = list
+        .0
+        .iter()
+        .find(|r| r.id == "c2")
+        .expect("live request stays retained");
+    assert!(c2.earlier_evicted);
+    assert!(
+        !list.0.iter().any(|r| r.id == "c0" || r.id == "c1"),
+        "evicted requests are gone"
+    );
+    let unrelated = list
+        .0
+        .iter()
+        .find(|r| r.id == format!("filler_{MAX_RESOLVED}"))
+        .expect("recent unrelated request stays retained");
+    assert!(!unrelated.earlier_evicted);
+
+    let broadcast = rig.server.agent_requests.summaries();
+    let c2_broadcast = broadcast
+        .iter()
+        .find(|r| r.id == "c2")
+        .expect("live request is broadcast");
+    assert!(c2_broadcast.earlier_evicted);
+}
+
+#[test]
+fn attached_control_lists_retained_requests_but_refuses_caller_relative_directions() {
+    let mut rig = Rig::new(&[2, 3, 4]);
+    let target = rig.agent(3);
+    let other_target = rig.agent(4);
+    let (owner, _owner_stream) = attach_client(&mut rig.server);
+    let (guest, _guest_stream) = attach_client(&mut rig.server);
+    let guest_conn = rig.server.client_mut(guest).unwrap();
+    guest_conn.guest = Some(crate::platform::user::UserAccount {
+        id: crate::platform::user::UserId::from_raw(4242),
+        name: "guest".into(),
+    });
+    guest_conn.access = protocol::ClientAccess::guest(protocol::SessionRole::Viewer, false);
+
+    let push_settled = |server: &mut SessionServer,
+                        id: &str,
+                        conversation: &str,
+                        to: &protocol::AgentRef,
+                        at: u64| {
+        server.agent_requests.requests.push(StoredRequest {
+            info: AgentRequestInfo {
+                conversation: Some(conversation.into()),
+                id: id.into(),
+                root: id.into(),
+                parent: None,
+                from: Some(protocol::AgentRef::for_test(2, 1, None)),
+                from_native_session: None,
+                to: to.clone(),
+                to_native_session: None,
+                from_label: Some("Claude Code".into()),
+                to_label: Some("Codex".into()),
+                from_handle: Some("claude-1".into()),
+                to_handle: Some("codex-1".into()),
+                prompt: format!("prompt {id}"),
+                no_reply: false,
+                state: AgentRequestState::Answered,
+                reason: None,
+                response: None,
+                created_at_unix_ms: at,
+                updated_at_unix_ms: at,
+                delivered_at_unix_ms: Some(at),
+            },
+            target_agent: "codex".into(),
+            resumable_session: None,
+            launch: 0,
+            depth: 1,
+            asked: Instant::now(),
+            later: false,
+            delivered_order: None,
+        });
+    };
+
+    push_settled(&mut rig.server, "c0", "c0", &target, 10);
+    push_settled(&mut rig.server, "c1", "c0", &target, 20);
+    for i in 0..(SHOWN_SETTLED + 2) {
+        let id = format!("other_{i}");
+        push_settled(&mut rig.server, &id, &id, &other_target, 100 + i as u64);
+    }
+    push_settled(&mut rig.server, "c2", "c0", &target, 500);
+
+    let mut send = |client, direction, source_pane| {
+        let messages = rig.server.handle_attached_control(
+            client,
+            1,
+            ControlRequest {
+                command: ControlCommand::AgentRequests { direction },
+                source_pane,
+                source_session: None,
+                extension: None,
+                caller_context: None,
+                credential: None,
+            },
+        );
+        match messages.into_iter().next() {
+            Some((_, ServerMessage::AttachedControlResult { response, .. })) => response,
+            other => panic!("expected an attached result, got {other:?}"),
+        }
+    };
+
+    // Both the owner and a watching viewer can fetch the full retained summary list over attached
+    // control (beyond the 32-settled broadcast cap), with no prompt or answer text included.
+    for client in [owner, guest] {
+        let response = send(client, None, None);
+        assert!(response.ok, "{response:?}");
+        let list: AgentRequestList = serde_json::from_value(response.data.unwrap()).unwrap();
+        let c0_ids: Vec<&str> = list
+            .0
+            .iter()
+            .filter(|r| r.conversation() == "c0")
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(c0_ids, ["c0", "c1", "c2"]);
+    }
+
+    // Direction-filtered lists depend on the calling pane, which a UI cannot vouch for, so they
+    // stay refused over attached control even for the owner with a supplied source pane.
+    for direction in [
+        AgentRequestDirection::Incoming,
+        AgentRequestDirection::Outgoing,
+    ] {
+        let refused = send(owner, Some(direction), Some(2));
+        assert!(!refused.ok, "{direction:?}: {refused:?}");
+        assert_eq!(refused.code, Some(ControlErrorCode::Unsupported));
+    }
+}

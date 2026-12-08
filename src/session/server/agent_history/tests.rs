@@ -925,3 +925,15 @@ fn an_explicit_reply_during_a_requests_history_read_wins_and_restores() {
             .is_none()
     );
 }
+
+// A narrow pane wraps a long answer across rows; read back, it is one line again, so the
+// transcript rewraps it to its own width instead of keeping the pane's breaks.
+#[test]
+fn terminal_text_joins_the_rows_a_narrow_pane_wrapped() {
+    let mut screen = crate::pane::engine::screen(4, 20, 100);
+    screen.process_bytes(b"Nothing removed from the wire schema.\r\nSecond line");
+    assert_eq!(
+        bounded_terminal_text(&screen),
+        "Nothing removed from the wire schema.\nSecond line"
+    );
+}

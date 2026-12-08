@@ -114,6 +114,8 @@ pub(super) struct AgentRequestStore {
     /// The revision attached clients were last sent, and what they were sent.
     sent_revision: u64,
     sent: Vec<AgentRequestSummary>,
+    /// Conversations that still have retained requests after older ones were evicted by [`Self::prune`].
+    evicted_conversations: HashSet<String>,
 }
 
 impl Default for AgentRequestStore {
@@ -136,6 +138,7 @@ impl Default for AgentRequestStore {
             revision: 0,
             sent_revision: 0,
             sent: Vec::new(),
+            evicted_conversations: HashSet::new(),
         }
     }
 }
@@ -866,9 +869,21 @@ impl AgentRequestStore {
             }) else {
                 break;
             };
-            resolved_bytes -= request_bytes(&self.requests.remove(index).info);
+            let removed = self.requests.remove(index);
+            self.evicted_conversations
+                .insert(removed.info.conversation().to_string());
+            resolved_bytes -= request_bytes(&removed.info);
             self.revision += 1;
             resolved_count -= 1;
+        }
+        if !self.evicted_conversations.is_empty() {
+            let retained: HashSet<&str> = self
+                .requests
+                .iter()
+                .map(|stored| stored.info.conversation())
+                .collect();
+            self.evicted_conversations
+                .retain(|conversation| retained.contains(conversation.as_str()));
         }
     }
 }
@@ -877,8 +892,15 @@ impl AgentRequestStore {
 const SHOWN_SETTLED: usize = 32;
 
 impl AgentRequestStore {
-    /// What attached clients are shown: every live request and the most recently settled ones,
-    /// oldest first, without prompts or answers.
+    fn summary(&self, info: &AgentRequestInfo) -> AgentRequestSummary {
+        let mut summary = AgentRequestSummary::from(info);
+        summary.earlier_evicted = self.evicted_conversations.contains(info.conversation());
+        summary
+    }
+
+    /// What attached clients are shown: every live request, the most recently settled ones, and
+    /// the opening retained request of each shown conversation so previews stay stable, oldest
+    /// first, without prompts or answers.
     fn summaries(&self) -> Vec<AgentRequestSummary> {
         let mut settled: Vec<&AgentRequestInfo> = self
             .requests
@@ -888,13 +910,39 @@ impl AgentRequestStore {
             .collect();
         settled.sort_by_key(|info| std::cmp::Reverse(info.updated_at_unix_ms));
         settled.truncate(SHOWN_SETTLED);
+        let shown_settled: HashSet<&str> = settled.iter().map(|info| info.id.as_str()).collect();
+        let shown_conversations: HashSet<&str> = self
+            .requests
+            .iter()
+            .map(|stored| &stored.info)
+            .filter(|info| !info.state.is_resolved() || shown_settled.contains(info.id.as_str()))
+            .map(AgentRequestInfo::conversation)
+            .collect();
+        let mut openers: HashMap<&str, (&str, u64)> = HashMap::new();
+        for stored in &self.requests {
+            let info = &stored.info;
+            let conversation = info.conversation();
+            if !shown_conversations.contains(conversation) {
+                continue;
+            }
+            let key = (info.created_at_unix_ms, info.id.as_str());
+            match openers.get(conversation) {
+                Some(&(best_id, best_at)) if (best_at, best_id) <= key => {}
+                _ => {
+                    openers.insert(conversation, (info.id.as_str(), info.created_at_unix_ms));
+                }
+            }
+        }
+        let opener_ids: HashSet<&str> = openers.values().map(|&(id, _)| id).collect();
         self.requests
             .iter()
             .map(|stored| &stored.info)
             .filter(|info| {
-                !info.state.is_resolved() || settled.iter().any(|shown| shown.id == info.id)
+                !info.state.is_resolved()
+                    || shown_settled.contains(info.id.as_str())
+                    || opener_ids.contains(info.id.as_str())
             })
-            .map(AgentRequestSummary::from)
+            .map(|info| self.summary(info))
             .collect()
     }
 }
@@ -1663,7 +1711,7 @@ impl SessionServer {
                     info.from.as_ref() == Some(caller)
                 }
             })
-            .map(Into::into)
+            .map(|info| self.agent_requests.summary(info))
             .collect();
         ControlResponse::ok(AgentRequestList(requests))
     }

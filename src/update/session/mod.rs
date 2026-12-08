@@ -160,6 +160,9 @@ pub(crate) fn agent_requests_changed(
     };
     attachment.agent_requests_clock = Some((server_now_unix_ms, std::time::Instant::now()));
     let previous = std::mem::replace(&mut attachment.agent_requests, requests);
+    if epoch == ctx.state.runtime_epoch {
+        crate::ops::agent_conversations::requests_changed(ctx);
+    }
     // Only the session on screen draws marks, so only its handoffs light them.
     if epoch != ctx.state.runtime_epoch
         || !(ctx.state.config.animations.enabled && ctx.state.config.animations.agent_handoff)

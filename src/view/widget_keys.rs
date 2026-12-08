@@ -70,8 +70,8 @@ pub fn agent_conversations_key() -> &'static str {
     "rozi-agent-conversations"
 }
 
-pub fn agent_conversations_chain_key() -> &'static str {
-    "rozi-agent-conversations-chain"
+pub fn agent_conversations_transcript_key() -> &'static str {
+    "rozi-agent-conversations-transcript"
 }
 
 pub fn agent_picker_key() -> &'static str {

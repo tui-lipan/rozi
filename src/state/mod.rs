@@ -654,6 +654,10 @@ pub enum AttachedReply {
     PaletteAction(String),
     /// A sharing-picker request, answered into the open Sharing picker.
     Sharing(SharingRequestKind),
+    /// The text of an agent request, by id and requested version, for the Agent conversations view.
+    AgentRequestText { id: String, updated_at: u64 },
+    /// The session server's retained agent request summaries, for the Agent conversations view.
+    AgentRequestsHistory,
 }
 
 /// The default single-pane attachment a fresh launch, a fresh ephemeral session, or a killed
@@ -1429,6 +1433,13 @@ impl State {
     /// Whether any modal overlay (help, palette, settings, pickers, prompts) is currently open.
     pub fn has_modal_overlay(&self) -> bool {
         self.modal_overlay().is_some()
+    }
+
+    /// Whether the lowest open dialog dims the screen with its own backdrop instead of the session
+    /// layer's, so it can keep a pane lit behind it: Agent conversations, which lights the agents
+    /// it shows.
+    pub fn dialog_owns_backdrop(&self) -> bool {
+        self.modal_overlays().last() == Some("agent-conversations")
     }
 
     /// The name of the modal overlay drawn on top, if any, as a UI recording's `overlay` meta event

@@ -633,10 +633,11 @@ fn pane_unfocused_dim(
         return None;
     }
     let (workspace_dimmed, dialog_open) = ctx.state.dim_targets.get();
-    let under_backdrop = match kind {
-        PaneKind::Scratch => dialog_open,
-        _ => workspace_dimmed,
-    };
+    let under_backdrop = ctx.state.dialog_owns_backdrop()
+        || match kind {
+            PaneKind::Scratch => dialog_open,
+            _ => workspace_dimmed,
+        };
     let dimmed = !focused
         && !under_backdrop
         && pane_alert(pane, focused, config, &ctx.state.agent_attention).is_none();

@@ -555,14 +555,18 @@ pub enum Msg {
     CloseAgentPicker,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),
-    /// Highlight a request, by id.
+    /// Highlight a conversation, by id.
     AgentConversationsSelect(String),
-    /// Draw the chain a request belongs to.
-    AgentConversationsOpenChain(String),
-    /// From a chain's diagram back to the list.
+    /// Read a conversation, by id, as a transcript.
+    AgentConversationsOpen(String),
+    /// Highlight one message of the open transcript.
+    AgentConversationsMessage(crate::state::TranscriptMessage),
+    /// Show all of a long transcript message, or only its first lines again.
+    AgentConversationsToggle(crate::state::TranscriptMessage),
+    /// From a transcript back to the list.
     AgentConversationsBack,
-    /// Focus the agent a request was sent to.
-    AgentConversationsGoTo(String),
+    /// Focus an agent's pane and close the view.
+    AgentConversationsGoTo(crate::pane::id::PaneId),
     AgentPickerTab(usize),
     AgentPickerQueryChanged(String),
     /// Move the Agents view's cursor. Carries the row's location rather than its index: the list is

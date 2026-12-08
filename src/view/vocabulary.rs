@@ -66,6 +66,8 @@ pub(crate) const REQUEST_FAILED: &str = "Failed";
 pub(crate) const REQUEST_CANCELLED: &str = "Cancelled";
 /// A later exchange of a conversation, as its row says.
 pub(crate) const REQUEST_FOLLOW_UP: &str = "follow-up";
+/// A request sent with `--no-reply`, which needs no answer.
+pub(crate) const REQUEST_MESSAGE: &str = "no reply needed";
 /// An answer the agent did not give with `agents reply`, read from its last message or its
 /// screen when its turn ended.
 pub(crate) const REQUEST_LAST_MESSAGE: &str = "last message";

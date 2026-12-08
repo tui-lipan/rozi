@@ -123,13 +123,13 @@ pub(crate) fn request_remote_picker_focus(ctx: &mut Context<AppRoot>) {
 
 /// Focus the Agent conversations list, or the chain diagram when one is showing.
 pub(crate) fn request_agent_conversations_focus(ctx: &mut Context<AppRoot>) {
-    let chain = ctx
+    let transcript = ctx
         .state
         .agent_conversations
         .as_ref()
-        .is_some_and(|view| view.chain.is_some());
-    if chain {
-        focus_key(ctx, view::agent_conversations_chain_key());
+        .is_some_and(|view| view.open.is_some());
+    if transcript {
+        focus_key(ctx, view::agent_conversations_transcript_key());
     } else {
         focus_key(ctx, view::agent_conversations_key());
     }

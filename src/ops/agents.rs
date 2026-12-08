@@ -645,6 +645,7 @@ mod tests {
                 answered: 0,
                 changed_at: 0,
                 handle: None,
+                numbered: None,
             }],
         );
         state
@@ -997,6 +998,7 @@ mod tests {
                     answered: 0,
                     changed_at: 0,
                     handle: None,
+                    numbered: None,
                 }],
             );
             backend
@@ -1036,6 +1038,7 @@ mod tests {
                         answered: 0,
                         changed_at: 0,
                         handle: None,
+                        numbered: None,
                     }],
                 });
             backend
@@ -1070,6 +1073,7 @@ mod tests {
             answered: 0,
             changed_at: 0,
             handle: None,
+            numbered: None,
         };
         backend.state_mut().local_agent_snapshot =
             Some(crate::session::discovery::LocalAgentSnapshot {
@@ -1358,6 +1362,7 @@ mod tests {
                 answered: 0,
                 changed_at: 0,
                 handle: None,
+                numbered: None,
             };
             backend.state_mut().local_agent_snapshot =
                 Some(crate::session::discovery::LocalAgentSnapshot {
@@ -1421,6 +1426,7 @@ mod tests {
                     answered: 0,
                     changed_at: 0,
                     handle: None,
+                    numbered: None,
                 },
             )
             .collect::<Vec<_>>();
@@ -1793,6 +1799,7 @@ mod tests {
                         answered: 0,
                         changed_at: 0,
                         handle: None,
+                        numbered: None,
                     }],
                 });
             let frame = open_picker(&mut backend);

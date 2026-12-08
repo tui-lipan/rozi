@@ -216,6 +216,7 @@ mod tests {
             answered: 0,
             changed_at: 0,
             handle: None,
+            numbered: None,
         };
         {
             let pane = &mut state.current_mut().workspaces[0].panes[0];

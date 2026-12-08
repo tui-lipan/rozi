@@ -111,6 +111,7 @@ mod tests {
             answered: 0,
             changed_at: 1,
             handle: None,
+            numbered: None,
         }
     }
 

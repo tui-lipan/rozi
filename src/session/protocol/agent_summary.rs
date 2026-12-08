@@ -59,6 +59,11 @@ pub struct AgentSummary {
     /// The agent's handle, such as `codex-2`. See [`super::AgentRuntime::handle`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// Whether this agent carries its handle's number beside another of its kind in its session
+    /// (live or in a shown conversation). Absent from servers that do not compute it; clients then
+    /// fall back to counting handles across the session's summaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbered: Option<bool>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -120,6 +125,7 @@ mod tests {
             answered: 0,
             changed_at: 0,
             handle: None,
+            numbered: None,
         };
         use super::super::AgentState::{Idle, Working};
         assert!(summary(1, Working).same_agent(&summary(1, Idle)));

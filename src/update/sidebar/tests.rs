@@ -2734,6 +2734,7 @@ fn monitored_agent(
         answered: 0,
         changed_at: 0,
         handle: None,
+        numbered: None,
     }
 }
 

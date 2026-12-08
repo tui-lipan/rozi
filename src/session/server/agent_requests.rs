@@ -901,7 +901,7 @@ impl AgentRequestStore {
     /// What attached clients are shown: every live request, the most recently settled ones, and
     /// the opening retained request of each shown conversation so previews stay stable, oldest
     /// first, without prompts or answers.
-    fn summaries(&self) -> Vec<AgentRequestSummary> {
+    pub(super) fn summaries(&self) -> Vec<AgentRequestSummary> {
         let mut settled: Vec<&AgentRequestInfo> = self
             .requests
             .iter()

@@ -60,8 +60,26 @@ impl SessionServer {
                     answered: runtime.answered,
                     changed_at: pane.agent.summary_changed_at,
                     handle: runtime.handle,
+                    numbered: None,
                 });
             }
+        }
+        let requests = self.agent_requests.summaries();
+        let handles = protocol::SessionHandles::new(
+            summaries
+                .iter()
+                .filter_map(|summary| summary.handle.as_deref())
+                .chain(requests.iter().flat_map(|request| {
+                    [request.from_handle.as_deref(), request.to_handle.as_deref()]
+                        .into_iter()
+                        .flatten()
+                })),
+        );
+        for summary in &mut summaries {
+            summary.numbered = summary
+                .handle
+                .as_deref()
+                .map(|handle| handles.is_numbered(handle));
         }
         // `panes` is a hash map, so without this the wire order would vary between polls and a
         // client diffing two snapshots would see churn that never happened. Stable, so a pane's

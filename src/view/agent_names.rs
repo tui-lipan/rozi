@@ -5,8 +5,6 @@
 //! another agent of the same kind is about (`Codex 3`). The number is the handle's own, never a
 //! recount, so `rozi:codex-3` in an agent's text and **Codex 3** on screen stay one agent.
 
-use std::collections::{BTreeSet, HashMap};
-
 use tui_lipan::prelude::*;
 
 /// An agent's name as a person reads it. See the module documentation.
@@ -23,6 +21,31 @@ impl AgentName {
         Self {
             label: label.into(),
             number: None,
+        }
+    }
+
+    /// The name of a monitored `summary`, using the server's numbering decision when present and
+    /// falling back to `fallback` (the session's summaries) for servers that do not send it.
+    pub(crate) fn from_summary(
+        summary: &crate::session::protocol::AgentSummary,
+        fallback: impl FnOnce() -> SessionHandles,
+    ) -> Self {
+        let number = match summary.numbered {
+            Some(true) => summary
+                .handle
+                .as_deref()
+                .and_then(crate::session::protocol::split_agent_handle)
+                .map(|(_, number)| number),
+            Some(false) => None,
+            None => {
+                fallback()
+                    .name(&summary.label, summary.handle.as_deref())
+                    .number
+            }
+        };
+        Self {
+            label: summary.label.clone(),
+            number,
         }
     }
 
@@ -44,24 +67,14 @@ impl AgentName {
     }
 }
 
-/// The kind and number of a handle: `codex-3` is `("codex", 3)`.
-fn parse(handle: &str) -> Option<(&str, u32)> {
-    let (kind, number) = handle.rsplit_once('-')?;
-    Some((kind, number.parse().ok()?))
-}
-
 /// The handles one session knows, by kind: its agents' and those its requests name. Names are
 /// numbered within a session, since handles are given out per session.
 #[derive(Debug, Default)]
-pub(crate) struct SessionHandles(HashMap<String, BTreeSet<u32>>);
+pub(crate) struct SessionHandles(crate::session::protocol::SessionHandles);
 
 impl SessionHandles {
     pub(crate) fn new<'a>(handles: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut kinds: HashMap<String, BTreeSet<u32>> = HashMap::new();
-        for (kind, number) in handles.into_iter().filter_map(parse) {
-            kinds.entry(kind.to_string()).or_default().insert(number);
-        }
-        Self(kinds)
+        Self(crate::session::protocol::SessionHandles::new(handles))
     }
 
     /// The handles of `attachment`'s session: its live agents', and those its requests name, so an
@@ -71,8 +84,14 @@ impl SessionHandles {
             .workspaces
             .iter()
             .flat_map(|workspace| workspace.panes.iter())
-            .flat_map(|pane| pane.agent_runtimes())
-            .filter_map(|runtime| runtime.handle)
+            .filter(|pane| pane.id != crate::pane::id::POPUP_PANE_ID && !pane.closing)
+            .flat_map(|pane| {
+                let rows = pane.terminal.effective_rows();
+                crate::control::AgentListing::Conversations
+                    .runtimes(pane.agent_runtimes(), &rows)
+                    .filter_map(|runtime| runtime.handle)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         let asked = attachment.agent_requests.iter().flat_map(|request| {
             [request.from_handle.as_deref(), request.to_handle.as_deref()]
@@ -85,15 +104,9 @@ impl SessionHandles {
     /// `label` numbered by `handle` while another agent of its kind is about. Without a handle,
     /// `label` as it is.
     pub(crate) fn name(&self, label: &str, handle: Option<&str>) -> AgentName {
-        let number = handle.and_then(parse).and_then(|(kind, number)| {
-            self.0
-                .get(kind)
-                .is_some_and(|numbers| numbers.len() > 1)
-                .then_some(number)
-        });
         AgentName {
             label: label.to_string(),
-            number,
+            number: handle.and_then(|handle| self.0.number_for(handle)),
         }
     }
 }

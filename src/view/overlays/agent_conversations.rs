@@ -912,7 +912,7 @@ fn message_body(
             truncated: false,
         },
         Some(RequestText::Unavailable(reason)) => MessageBody::note(reason.clone(), muted),
-        Some(RequestText::Loading(_)) | None => MessageBody::note("…".into(), muted),
+        Some(RequestText::Loading) | None => MessageBody::note("…".into(), muted),
     }
 }
 

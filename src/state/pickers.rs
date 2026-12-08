@@ -544,6 +544,10 @@ pub struct AgentConversationsState {
     /// What each request said, fetched from the session server while the view is open. Requests
     /// arrive without their text, which only a client allowed to read agent content may fetch.
     pub texts: HashMap<String, RequestText>,
+    /// The `updated_at_unix_ms` of each request whose text fetch is currently in flight, kept
+    /// separately from `texts` so a refresh keeps the loaded text on screen without sending
+    /// duplicate requests.
+    pub in_flight: HashMap<String, u64>,
     /// Long messages read in full; the rest show their first lines.
     pub expanded: HashSet<TranscriptMessage>,
 }
@@ -556,8 +560,20 @@ impl AgentConversationsState {
             open: None,
             message: None,
             texts: HashMap::new(),
+            in_flight: HashMap::new(),
             expanded: HashSet::new(),
         }
+    }
+
+    /// Whether request `id` already has a current text or an in-flight fetch covering `updated_at`.
+    pub fn has_current_or_in_flight(&self, id: &str, updated_at: u64) -> bool {
+        self.texts
+            .get(id)
+            .is_some_and(|text| text.is_current(updated_at))
+            || self
+                .in_flight
+                .get(id)
+                .is_some_and(|&requested_at| requested_at >= updated_at)
     }
 }
 
@@ -572,19 +588,18 @@ pub struct TranscriptMessage {
 /// A request's text as this client has it.
 #[derive(Clone, Debug)]
 pub enum RequestText {
-    /// Asked for the version last changed at this time, on the server's clock.
-    Loading(u64),
+    Loading,
     Loaded(Box<crate::control::AgentRequestInfo>),
     /// The server would not give it, saying why.
     Unavailable(String),
 }
 
 impl RequestText {
-    /// Whether this is the text of a request last changed at `updated_at` or later, or on its
-    /// way. Later, because the text can be fresher than the list it was fetched for.
+    /// Whether this displayed text already covers a request last changed at `updated_at`. Later,
+    /// because the text can be fresher than the list it was fetched for.
     pub fn is_current(&self, updated_at: u64) -> bool {
         match self {
-            Self::Loading(at) => *at >= updated_at,
+            Self::Loading => false,
             Self::Loaded(info) => info.updated_at_unix_ms >= updated_at,
             // Asking again would only be refused again.
             Self::Unavailable(_) => true,

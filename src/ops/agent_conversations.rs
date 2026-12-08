@@ -124,9 +124,7 @@ pub(crate) fn fetch_texts(ctx: &mut Context<AppRoot>) {
             shown
                 .iter()
                 .filter(|request| {
-                    view.texts
-                        .get(&request.id)
-                        .is_none_or(|text| !text.is_current(request.updated_at_unix_ms))
+                    !view.has_current_or_in_flight(&request.id, request.updated_at_unix_ms)
                 })
                 .map(|request| (request.id.clone(), request.updated_at_unix_ms)),
         );
@@ -135,10 +133,10 @@ pub(crate) fn fetch_texts(ctx: &mut Context<AppRoot>) {
         let Some(view) = ctx.state.agent_conversations.as_mut() else {
             return;
         };
+        view.in_flight.insert(id.clone(), updated_at);
         // A loaded text stays on screen until the newer one replaces it.
         if !matches!(view.texts.get(&id), Some(RequestText::Loaded(_))) {
-            view.texts
-                .insert(id.clone(), RequestText::Loading(updated_at));
+            view.texts.insert(id.clone(), RequestText::Loading);
         }
         crate::ops::attached_control::send(
             ctx,
@@ -150,7 +148,7 @@ pub(crate) fn fetch_texts(ctx: &mut Context<AppRoot>) {
                 caller_context: None,
                 credential: None,
             },
-            AttachedReply::AgentRequestText(id),
+            AttachedReply::AgentRequestText { id, updated_at },
         );
     }
 }
@@ -160,6 +158,7 @@ pub(crate) fn text_arrived(
     ctx: &mut Context<AppRoot>,
     epoch: u64,
     id: String,
+    requested_at: u64,
     response: ControlResponse,
 ) -> Update {
     if epoch != ctx.state.runtime_epoch {
@@ -168,6 +167,9 @@ pub(crate) fn text_arrived(
     let Some(view) = ctx.state.agent_conversations.as_mut() else {
         return Update::none();
     };
+    if view.in_flight.get(&id).copied() <= Some(requested_at) {
+        view.in_flight.remove(&id);
+    }
     let text = if response.ok {
         match response
             .data
@@ -183,7 +185,18 @@ pub(crate) fn text_arrived(
                 .unwrap_or_else(|| "the session server would not say".into()),
         )
     };
-    view.texts.insert(id, text);
+    let stale = match (view.texts.get(&id), &text) {
+        (Some(RequestText::Loaded(existing)), RequestText::Loaded(arrived)) => {
+            arrived.updated_at_unix_ms < existing.updated_at_unix_ms
+        }
+        (Some(RequestText::Loaded(existing)), RequestText::Unavailable(_)) => {
+            requested_at < existing.updated_at_unix_ms
+        }
+        _ => false,
+    };
+    if !stale {
+        view.texts.insert(id, text);
+    }
     // An answer to an earlier ask can land after a later one: ask again for what is now stale.
     fetch_texts(ctx);
     Update::full()
@@ -307,23 +320,101 @@ mod tests {
             );
             assert!(fetched(&outbound).is_empty());
 
-            // Once the follow-up is answered, its text is fetched again for the answer.
+            // Once the follow-up is answered, its text is fetched again for the answer, while its
+            // loaded prompt stays displayed until the refresh lands.
             follow_up.state = AgentRequestState::Answered;
             follow_up.updated_at_unix_ms = 30;
             backend
                 .dispatch(crate::Msg::AgentRequestsChanged {
                     epoch,
-                    requests: vec![asked, follow_up, other],
+                    requests: vec![asked.clone(), follow_up.clone(), other.clone()],
                     server_now_unix_ms: 40,
                 })
                 .unwrap();
+            let refresh_30 = fetched(&outbound);
             assert_eq!(
-                fetched(&outbound)
+                refresh_30
                     .iter()
                     .map(|(_, id)| id.as_str())
                     .collect::<Vec<_>>(),
                 ["b"]
             );
+            assert!(matches!(
+                backend
+                    .state()
+                    .agent_conversations
+                    .as_ref()
+                    .unwrap()
+                    .texts
+                    .get("b"),
+                Some(RequestText::Loaded(info)) if info.prompt == "And the lexer?"
+            ));
+
+            // Additional updates and unrelated replies arriving before the refresh lands must not
+            // send duplicate fetches for the same version.
+            backend
+                .dispatch(crate::Msg::AgentRequestsChanged {
+                    epoch,
+                    requests: vec![asked.clone(), follow_up.clone(), other.clone()],
+                    server_now_unix_ms: 45,
+                })
+                .unwrap();
+            assert!(fetched(&outbound).is_empty());
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: first[1].0,
+                    response: info(&other, "Check CI"),
+                })
+                .unwrap();
+            assert!(fetched(&outbound).is_empty());
+
+            // A newer version of the same request while the first refresh is still in flight sends
+            // one fetch for the newer version, and the earlier reply landing first does not trigger
+            // another duplicate fetch.
+            let mut follow_up_v40 = follow_up.clone();
+            follow_up_v40.updated_at_unix_ms = 40;
+            backend
+                .dispatch(crate::Msg::AgentRequestsChanged {
+                    epoch,
+                    requests: vec![asked, follow_up_v40.clone(), other],
+                    server_now_unix_ms: 50,
+                })
+                .unwrap();
+            let refresh_40 = fetched(&outbound);
+            assert_eq!(
+                refresh_40
+                    .iter()
+                    .map(|(_, id)| id.as_str())
+                    .collect::<Vec<_>>(),
+                ["b"]
+            );
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: refresh_30[0].0,
+                    response: info(&follow_up, "And the lexer?"),
+                })
+                .unwrap();
+            assert!(fetched(&outbound).is_empty());
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: refresh_40[0].0,
+                    response: info(&follow_up_v40, "And the lexer?"),
+                })
+                .unwrap();
+            assert!(fetched(&outbound).is_empty());
+            assert!(matches!(
+                backend
+                    .state()
+                    .agent_conversations
+                    .as_ref()
+                    .unwrap()
+                    .texts
+                    .get("b"),
+                Some(RequestText::Loaded(info)) if info.updated_at_unix_ms == 40
+            ));
         });
     }
 

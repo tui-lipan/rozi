@@ -1,7 +1,7 @@
 /* ── Screenshot galleries ─────────────────────────────────────────────
    `CaptureGallery.vue`: a rozi window framed like the app it shows, with
    tabs for variants or numbered steps for a flow. Every image in a gallery
-   is stacked in one stage and crossfaded, so switching a theme swaps the
+   is stacked in one stage and slid in, so switching a theme swaps the
    picture in place instead of reflowing the page under the reader. */
 
 .vp-doc .rz-gallery {
@@ -129,8 +129,9 @@
     border-radius: 0 0 9px 9px;
     cursor: zoom-in;
 }
-/* The first image sizes the stage; the rest stack on top of it. Switching
-   uses the same move as the clips below - see "Every clip's video". */
+/* The first image sizes the stage; the rest stack on top of it, and only
+   the active one shows. Switching slides the next one in (stageSwap.ts),
+   the same in every gallery. */
 .rz-gallery .rz-gallery-stage img {
     position: absolute;
     inset: 0;
@@ -141,12 +142,6 @@
     object-fit: cover;
     object-position: top left;
     opacity: 0;
-    transform: scale(0.985);
-    filter: blur(3px);
-    transition:
-        opacity 0.7s ease,
-        transform 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-        filter 0.7s ease;
 }
 .rz-gallery .rz-gallery-stage img:first-child {
     position: relative;
@@ -156,9 +151,6 @@
 .rz-gallery .rz-gallery-stage img.active {
     z-index: 1;
     opacity: 1;
-    transform: none;
-    filter: none;
-    animation: rz-stage-in 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Clips (`ClipGallery.vue`) use the same frame with one video in the stage. */
@@ -214,10 +206,9 @@
         font-size: 0;
     }
 }
-/* Every clip's video is stacked in the stage; the first one sizes it. The
-   selected clip settles in from a touch closer and out of focus while the one
-   it replaces drifts back and fades. A player with `sheen` wipes instead; see
-   --wipe below. */
+/* Every clip's video is stacked in the stage; the first one sizes it, and
+   only the active one shows. Switching slides the next one in
+   (stageSwap.ts), as the screenshot galleries do. */
 .rz-clips .rz-clips-stage video {
     position: absolute;
     inset: 0;
@@ -226,13 +217,7 @@
     height: 100%;
     background: #06070f;
     opacity: 0;
-    transform: scale(0.985);
-    filter: blur(3px);
     pointer-events: none;
-    transition:
-        opacity 0.7s ease,
-        transform 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-        filter 0.7s ease;
 }
 .rz-clips .rz-clips-stage video:first-child {
     position: relative;
@@ -242,27 +227,13 @@
 .rz-clips .rz-clips-stage video.active {
     z-index: 1;
     opacity: 1;
-    transform: none;
-    filter: none;
     pointer-events: auto;
-}
-/* Entering, the clip starts slightly enlarged and blurred; the class swap
-   above carries it to rest. */
-@keyframes rz-stage-in {
-    from {
-        opacity: 0;
-        transform: scale(1.03);
-        filter: blur(8px) saturate(1.4);
-    }
-}
-.rz-clips .rz-clips-stage video.active {
-    animation: rz-stage-in 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 }
 /* A frameless clip draws its own windows on the page's background. While it
    plays, the frame around the stage goes away but keeps its size, so the page
    does not move, and the clip's edges fade into the page. Everything that
-   goes - the ring, the glow, the title bar - fades over the same 0.7s as the
-   clips crossfade, so the switch reads as one dissolve. For that the ring
+   goes - the ring, the glow, the title bar - fades over 0.7s while the
+   picture changes, so the frame dissolves with it. For that the ring
    moves to a layer of its own, since a gradient background cannot fade. */
 .rz-clips .rz-gallery-window {
     background: none;
@@ -320,98 +291,6 @@
     mask-composite: intersect;
 }
 
-/* The showcase (`sheen`) switches with a wipe rather than a crossfade. One
-   registered property, --wipe, carries the edge from 0% to 100% across the
-   stage; ClipGallery animates it. The incoming clip shows left of the edge and
-   the outgoing one right of it, and the frame's ring and title bar are cut
-   along the same line when only one of the two clips is frameless. The glow
-   around the frame cannot be cut: it would outline the space the frame left
-   as an empty rectangle. So it goes at once when the wipe starts, and comes
-   back only after the wipe that brings the frame has finished. */
-@property --wipe {
-    syntax: "<percentage>";
-    inherits: true;
-    initial-value: 100%;
-}
-.rz-clips-wipe .rz-clips-stage video {
-    opacity: 0;
-    transform: none;
-    filter: none;
-    transition: none;
-    animation: none;
-}
-.rz-clips-wipe .rz-clips-stage video.active {
-    opacity: 1;
-    z-index: 2;
-    clip-path: inset(0 calc(100% - var(--wipe)) 0 0);
-    animation: none;
-}
-.rz-clips-wipe .rz-clips-stage video.leaving {
-    opacity: 1;
-    z-index: 1;
-    clip-path: inset(0 0 0 var(--wipe));
-}
-.rz-clips-wipe .rz-gallery-window::before,
-.rz-clips-wipe .rz-gallery-bar,
-.rz-clips-wipe .rz-gallery-bar > *,
-.rz-clips-wipe .rz-gallery-stage {
-    transition: none;
-}
-.rz-clips-wipe .rz-gallery-window {
-    box-shadow: none;
-}
-.rz-clips-wipe .rz-gallery-window::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    box-shadow: var(--rz-window-glow);
-    transition: opacity 0.25s ease 0.55s;
-}
-.rz-clips-wipe.rz-clips-frameless .rz-gallery-window::after {
-    opacity: 0;
-    transition: opacity 0.12s ease;
-}
-/* Into a frameless clip: the frame stays right of the edge. */
-.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-window::before,
-.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-bar {
-    opacity: 1;
-    mask-image: linear-gradient(to right, transparent var(--wipe), #000 var(--wipe));
-}
-.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-bar {
-    background-color: #0b0d1c;
-    border-bottom-color: #1b1e36;
-}
-.rz-clips-wipe.rz-wiping.rz-clips-frameless:not(.rz-from-frameless) .rz-gallery-bar > * {
-    opacity: 1;
-}
-/* Out of one: the frame arrives left of the edge. */
-.rz-clips-wipe.rz-from-frameless:not(.rz-clips-frameless) .rz-gallery-window::before,
-.rz-clips-wipe.rz-from-frameless:not(.rz-clips-frameless) .rz-gallery-bar {
-    mask-image: linear-gradient(to right, #000 var(--wipe), transparent var(--wipe));
-}
-/* The edge itself: a thin line in the brand hues with light spilling back
-   over the clip it has just revealed. */
-.rz-stage-edge {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: var(--wipe);
-    z-index: 3;
-    width: 140px;
-    transform: translateX(-100%);
-    pointer-events: none;
-    background:
-        linear-gradient(180deg, #fd4a80, #982bf2) right / 2px 100% no-repeat,
-        linear-gradient(
-            90deg,
-            transparent,
-            color-mix(in srgb, #fd4a80 10%, transparent) 60%,
-            color-mix(in srgb, #982bf2 28%, transparent)
-        );
-    mix-blend-mode: screen;
-}
 .rz-clips-title-enter-active,
 .rz-clips-title-leave-active {
     transition:
@@ -575,7 +454,9 @@
 
 /* A stack of alternatives in one grid cell - one per tab - so the tallest
    sets the height and switching only crossfades, never reflows. Each item
-   keeps its own size, so a short one sits at the top of the space. */
+   keeps its own size, so a short one sits at the top of the space. This holds
+   at every width: a phone gets the same reserved height as a desktop, because
+   a section that changes height with its tab moves every section below it. */
 .rz-swap {
     display: grid;
     align-items: start;
@@ -591,6 +472,12 @@
         transform 0.3s ease,
         visibility 0s 0.3s;
 }
+/* A hidden alternative takes no pointer, and neither does anything in it:
+   an item a nested `.rz-swap` shows inside it is visible again, under an
+   opacity of 0, and would otherwise catch clicks meant for the one shown. */
+.rz-swap > :not(.active) {
+    pointer-events: none;
+}
 .rz-swap > .active {
     opacity: 1;
     visibility: visible;
@@ -599,22 +486,6 @@
         opacity 0.3s ease,
         transform 0.3s ease;
 }
-/* Stacked under its picture, a swap is the last thing in its band: a change in
-   height only moves what lies below, off screen, never the tabs or the frame
-   the reader is looking at. Reserving the tallest there just leaves a hole
-   under every short one, so only the shown item takes space, and the one it
-   replaces leaves at once rather than fading over the text below. */
-@media (max-width: 1000px) {
-    .rz-swap {
-        position: relative;
-    }
-    .rz-swap > :not(.active) {
-        position: absolute;
-        inset: 0 0 auto 0;
-        transition: none;
-    }
-}
-
 /* Full size. The dialog is the page's top layer, so the image can use the
    whole viewport without fighting the sidebar or the nav for z-index. */
 .rz-gallery-dialog {
@@ -674,8 +545,5 @@
     .rz-gallery-badge i,
     .lp-proof i {
         animation: none;
-    }
-    .rz-stage-edge {
-        display: none;
     }
 }

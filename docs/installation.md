@@ -147,7 +147,9 @@ checkout.
 
 ## Install the native window
 
-Download the desktop package for your system from [GitHub Releases](https://github.com/tui-lipan/rozi/releases/latest).
+<DesktopDownload />
+
+Every package is also on [GitHub Releases](https://github.com/tui-lipan/rozi/releases/latest).
 The macOS and Windows installers include the matching `rozi` command.
 
 ### Linux

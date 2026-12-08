@@ -1614,3 +1614,45 @@ body.scanlines::after {
         font-size: 15px !important;
     }
 }
+
+/* ── A glint ─────────────────────────────────────────────────────────────
+   Now and then a band of light crosses the surface, the way light catches a
+   card when it tilts. Only on what offers rozi-desktop: the one place the
+   page leans, and it should feel like the interesting choice. Each use sets
+   its own `--glint-delay`, so no two go off together, and the long idle in
+   the cycle keeps it a glimpse rather than a loop anyone has to watch. */
+.rz-glint {
+    position: relative;
+    overflow: hidden;
+}
+.rz-glint::before {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    z-index: 2;
+    pointer-events: none;
+    background: linear-gradient(
+        105deg,
+        transparent 38%,
+        rgba(255, 255, 255, var(--glint-alpha, 0.26)) 48%,
+        rgba(255, 255, 255, calc(var(--glint-alpha, 0.26) / 3)) 53%,
+        transparent 62%
+    );
+    transform: translateX(-130%);
+    animation: rz-glint var(--glint-every, 9s) ease-in-out var(--glint-delay, 2s) infinite;
+}
+@keyframes rz-glint {
+    0%,
+    90% {
+        transform: translateX(-130%);
+    }
+    100% {
+        transform: translateX(130%);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .rz-glint::before {
+        animation: none;
+        display: none;
+    }
+}

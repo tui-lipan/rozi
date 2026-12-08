@@ -1,8 +1,8 @@
 # Extension gallery
 
 Public extensions listed in the [extension index](https://tui-lipan.github.io/rozi-extension-index/v1/index.json),
-the same list **Discover** shows inside `rozi`. To install one, copy its command or open the command
-palette, choose **Extensions…**, and switch to **Discover**.
+the catalog used by the **Available** tab in `rozi`. To install one, copy its command or open the command
+palette, choose **Extensions…**, and switch to **Available**.
 
 Listed extensions are not reviewed. **Trusted** marks extensions maintained by the `rozi` author.
 Read an extension's source before you install it; see

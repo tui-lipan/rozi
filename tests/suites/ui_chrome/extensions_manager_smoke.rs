@@ -132,6 +132,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             .dispatch(rozi::Msg::RunAction(rozi::input::Action::OpenExtensions))
             .expect("open extensions");
 
+        press(&mut backend, KeyCode::Tab);
         // Opening the manager starts a real update check for the git-managed fixture, on its
         // own thread and against an unreachable remote. Its answer ("nothing available") is
         // addressed to the epoch this test would otherwise borrow, so whichever of the two
@@ -178,7 +179,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         let list = frame(&mut backend);
         assert!(list.contains("Active"), "{list}");
         assert!(list.contains("fixture-direct"), "{list}");
-        assert!(list.contains("Installed · 1 update"), "{list}");
+        assert!(list.contains("· 1 update"), "{list}");
         assert!(list.contains("0.2.1 → 0.2.2 · git"), "{list}");
         let (original, fixture) = {
             let state = backend.state().extensions.as_ref().unwrap();
@@ -747,10 +748,7 @@ fn extensions_manager_browses_catalog_entries_without_hiding_installed_managemen
             .as_ref()
             .is_some_and(|state| !state.entries.is_empty())
         {
-            assert!(
-                catalog.contains("Active") || catalog.contains("Problems"),
-                "{catalog}"
-            );
+            assert!(catalog.matches("Installed").count() >= 2, "{catalog}");
         }
 
         backend
@@ -759,28 +757,24 @@ fn extensions_manager_browses_catalog_entries_without_hiding_installed_managemen
             ))
             .expect("select catalog extension");
         let selected_catalog = frame(&mut backend);
-        assert!(selected_catalog.contains("Discover"), "{selected_catalog}");
+        assert!(selected_catalog.contains("Available"), "{selected_catalog}");
         assert!(
             selected_catalog.contains("Vim and Neovim navigator"),
             "{selected_catalog}"
         );
         assert!(
-            selected_catalog.contains("tui-lipan/vim-rozi-navigator"),
+            selected_catalog.contains("Split-aware navigation policy"),
             "{selected_catalog}"
         );
-        assert!(selected_catalog.contains("trusted"), "{selected_catalog}");
         backend
-            .dispatch(rozi::Msg::ExtensionsToggleSelected)
+            .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("open catalog detail");
         let detail = frame(&mut backend);
         assert!(
             detail.contains("Install extension · Vim and Neovim navigator"),
             "{detail}"
         );
-        assert!(
-            detail.contains("Trusted · Maintained by the rozi author"),
-            "{detail}"
-        );
+        assert!(detail.contains("Maintained by the rozi author"), "{detail}");
         assert!(!detail.contains("Not audited"), "{detail}");
         assert!(detail.contains("Unsandboxed · runs as you"), "{detail}");
         assert!(detail.contains("External tools may require"), "{detail}");
@@ -888,7 +882,7 @@ fn catalog_install_survives_refreshes_and_closed_dialogs() {
             ))
             .expect("select first catalog entry");
         backend
-            .dispatch(rozi::Msg::ExtensionsToggleSelected)
+            .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("open catalog detail");
 
         let reviewed = |backend: &TestBackend<AppRoot>| {
@@ -948,7 +942,7 @@ fn catalog_install_survives_refreshes_and_closed_dialogs() {
             ))
             .expect("select second catalog entry");
         backend
-            .dispatch(rozi::Msg::ExtensionsToggleSelected)
+            .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("open second catalog detail");
         let blocked = frame(&mut backend);
         assert!(
@@ -977,7 +971,7 @@ fn catalog_install_survives_refreshes_and_closed_dialogs() {
             .dispatch(rozi::Msg::CloseExtensionDetail)
             .expect("close second report");
         backend
-            .dispatch(rozi::Msg::ExtensionsToggleSelected)
+            .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("reopen the installing entry's report");
         assert!(
             frame(&mut backend).contains("Installing Second fixture"),
@@ -1014,9 +1008,9 @@ fn catalog_loading_shows_a_spinner_and_keeps_listed_rows_offline() {
             .expect("open extensions");
         backend
             .dispatch(rozi::Msg::ExtensionsTabSelected(
-                rozi::state::ExtensionsTab::Discover.index(),
+                rozi::state::ExtensionsTab::Available.index(),
             ))
-            .expect("switch to Discover");
+            .expect("switch to Available");
         let loading = |backend: &mut TestBackend<AppRoot>, value: bool| {
             backend
                 .state_mut()
@@ -1144,7 +1138,7 @@ fn closing_an_installed_or_catalog_detail_returns_to_the_list_at_once() {
                     "rozi-extension-detail-modal",
                 ),
                 (
-                    rozi::state::ExtensionsTab::Discover,
+                    rozi::state::ExtensionsTab::Available,
                     rozi::state::ExtensionPickerRow::Catalog(0),
                     "rozi-catalog-extension-detail-modal",
                 ),
@@ -1192,13 +1186,11 @@ fn press(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
         .expect("send key");
 }
 
-/// Installed extensions and the public index each get a tab. Discover keeps installed entries
-/// listed with a badge, and a search filters the active tab.
+/// A catalog entry must disappear from Available when its ID is already installed. In All,
+/// selection must still route to the right report without switching away from the tab.
 #[test]
-fn extensions_manager_splits_installed_and_discover_tabs() {
+fn extensions_manager_shows_each_extension_in_the_right_tab() {
     rozi::test_support::on_large_stack(|| {
-        // The isolated directories are shared by every test in this process, so this test
-        // leaves the extensions directory alone and injects its installed row instead.
         rozi::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(AppRoot::default());
         backend.set_viewport(Rect {
@@ -1213,78 +1205,84 @@ fn extensions_manager_splits_installed_and_discover_tabs() {
         let tab = |backend: &TestBackend<AppRoot>| {
             backend.state().extensions.as_ref().expect("extensions").tab
         };
-        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Installed);
-        backend
-            .state_mut()
-            .extensions
-            .as_mut()
-            .expect("extensions")
-            .entries
-            .push(installed_info("catalog-owned"));
-        let installed = frame(&mut backend);
-        assert!(
-            installed.contains("Installed") && installed.contains("Discover"),
-            "{installed}"
-        );
-        assert!(installed.contains("catalog-owned"), "{installed}");
-        assert!(installed.contains("reload"), "{installed}");
-
-        press(&mut backend, KeyCode::Tab);
-        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Discover);
+        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
+        backend.state_mut().config.nerd_icons = false;
+        backend.state_mut().extensions.as_mut().unwrap().entries = vec![
+            installed_info("catalog-owned"),
+            installed_info("local-source"),
+        ];
         load_catalog(
             &mut backend,
             serde_json::json!([
                 catalog_entry("someone/owned", "catalog-owned", "Owned fixture"),
-                catalog_entry("someone/fresh", "catalog-fresh", "Fresh fixture"),
+                catalog_entry("tui-lipan/rozi-finder", "catalog-fresh", "Fresh fixture"),
             ]),
         );
-        let discover = frame(&mut backend);
+        let all = frame(&mut backend);
         assert!(
-            discover.contains("installed · 0.1.0 · someone/owned"),
-            "an installed entry stays listed, badged:\n{discover}"
+            matches!(
+                (all.find("Installed 2"), all.find("Available 1"), all.find("All 3")),
+                (Some(installed), Some(available), Some(all)) if installed < available && available < all
+            ),
+            "{all}"
         );
-        assert!(discover.contains("Fresh fixture"), "{discover}");
-        assert!(discover.contains("refresh"), "{discover}");
-        assert!(!discover.contains("reload"), "{discover}");
+        assert!(
+            all.contains("Fresh fixture ✓") && all.contains("local-source"),
+            "{all}"
+        );
+        assert!(
+            all.contains("catalog-owned") && !all.contains("Owned fixture"),
+            "{all}"
+        );
 
-        for character in "fresh".chars() {
+        press(&mut backend, KeyCode::Down);
+        press(&mut backend, KeyCode::Enter);
+        let installed_report = frame(&mut backend);
+        assert!(
+            installed_report.contains("Extensions · catalog-owned"),
+            "{installed_report}"
+        );
+        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
+        backend.dispatch(rozi::Msg::CloseExtensionDetail).unwrap();
+
+        press(&mut backend, KeyCode::Tab);
+        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Installed);
+        let installed = frame(&mut backend);
+        assert!(
+            installed.contains("catalog-owned") && !installed.contains("Fresh fixture"),
+            "{installed}"
+        );
+
+        press(&mut backend, KeyCode::Tab);
+        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Available);
+        let available = frame(&mut backend);
+        assert!(
+            available.contains("Fresh fixture ✓") && !available.contains("catalog-owned"),
+            "{available}"
+        );
+        for character in "owned".chars() {
             press(&mut backend, KeyCode::Char(character));
         }
         let searching = frame(&mut backend);
         assert!(
-            searching.contains("1/2") && searching.contains("Installed   Discover"),
-            "the search field counts the active tab's matches; tab labels stay plain:\n{searching}"
+            searching.contains("0/1") && searching.contains("No matches"),
+            "{searching}"
         );
-        assert!(!searching.contains("Owned fixture"), "{searching}");
+        for _ in 0.."owned".len() {
+            press(&mut backend, KeyCode::Backspace);
+        }
         press(&mut backend, KeyCode::Enter);
         let fresh = frame(&mut backend);
         assert!(
             fresh.contains("Install extension · Fresh fixture")
                 && fresh.contains("install Enter")
-                && fresh.contains("open source Ctrl+L"),
+                && fresh.contains("open source Ctrl+L")
+                && fresh.contains("Maintained by the rozi author"),
             "{fresh}"
         );
-        backend
-            .dispatch(rozi::Msg::CloseExtensionDetail)
-            .expect("close fresh report");
-        for _ in 0.."fresh".len() {
-            press(&mut backend, KeyCode::Backspace);
-        }
-
-        press(&mut backend, KeyCode::Up);
-        press(&mut backend, KeyCode::Enter);
-        let owned = frame(&mut backend);
-        assert!(owned.contains("Extensions · Owned fixture"), "{owned}");
-        assert!(
-            !owned.contains("install Enter"),
-            "an installed entry cannot be installed again:\n{owned}"
-        );
-        backend
-            .dispatch(rozi::Msg::CloseExtensionDetail)
-            .expect("close owned report");
-
-        press(&mut backend, KeyCode::Left);
-        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Installed);
+        backend.dispatch(rozi::Msg::CloseExtensionDetail).unwrap();
+        press(&mut backend, KeyCode::Tab);
+        assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
     });
 }
 
@@ -2059,10 +2057,9 @@ fn installed_report_removes_its_extension_and_returns_to_the_list() {
     });
 }
 
-/// An installed extension's discovery report offers `manage` in place of a greyed-out install, and
-/// `Enter` lands on its row on the Installed tab, where it can be enabled, updated, or removed.
+/// An extension installed while its catalog report is open can be managed from that report.
 #[test]
-fn discover_report_of_an_installed_extension_opens_its_installed_row() {
+fn catalog_report_opens_the_installed_row_after_an_install_elsewhere() {
     rozi::test_support::on_large_stack(|| {
         rozi::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(AppRoot::default());
@@ -2075,8 +2072,7 @@ fn discover_report_of_an_installed_extension_opens_its_installed_row() {
         backend
             .dispatch(rozi::Msg::RunAction(rozi::input::Action::OpenExtensions))
             .expect("open extensions");
-        backend.state_mut().extensions.as_mut().unwrap().entries =
-            vec![installed_info("other"), installed_info("managed")];
+        backend.state_mut().extensions.as_mut().unwrap().entries = vec![installed_info("other")];
         load_catalog(
             &mut backend,
             serde_json::json!([
@@ -2084,7 +2080,7 @@ fn discover_report_of_an_installed_extension_opens_its_installed_row() {
                 catalog_entry("someone/managed", "managed", "Managed fixture"),
             ]),
         );
-        // A query left on Discover must not hide the row Enter lands on.
+        // A query left in All must not hide the row Enter lands on.
         for character in "Managed".chars() {
             press(&mut backend, KeyCode::Char(character));
         }
@@ -2103,8 +2099,15 @@ fn discover_report_of_an_installed_extension_opens_its_installed_row() {
             ))
             .expect("select catalog row");
         backend
-            .dispatch(rozi::Msg::ExtensionsToggleSelected)
+            .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("open discovery report");
+        backend
+            .state_mut()
+            .extensions
+            .as_mut()
+            .unwrap()
+            .entries
+            .push(installed_info("managed"));
         let report = frame(&mut backend);
         assert!(report.contains("Extensions · Managed fixture"), "{report}");
         assert!(report.contains("manage Enter"), "{report}");

@@ -105,19 +105,23 @@ pub struct CatalogEntry {
     pub(crate) suggested_keybindings: usize,
 }
 
+pub(crate) fn is_trusted_repository(repository: &str) -> bool {
+    matches!(
+        repository,
+        "tui-lipan/antigravity-rozi-sessions"
+            | "tui-lipan/claude-rozi-sessions"
+            | "tui-lipan/codex-rozi-sessions"
+            | "tui-lipan/rozi-agent-launcher"
+            | "tui-lipan/rozi-finder"
+            | "tui-lipan/rozi-terminal-browser"
+            | "tui-lipan/vim-rozi-navigator"
+    )
+}
+
 impl CatalogEntry {
     /// Trust is assigned by rozi to its author's extensions, never by extension metadata.
     pub(crate) fn is_trusted(&self) -> bool {
-        matches!(
-            self.repository.as_str(),
-            "tui-lipan/antigravity-rozi-sessions"
-                | "tui-lipan/claude-rozi-sessions"
-                | "tui-lipan/codex-rozi-sessions"
-                | "tui-lipan/rozi-agent-launcher"
-                | "tui-lipan/rozi-finder"
-                | "tui-lipan/rozi-terminal-browser"
-                | "tui-lipan/vim-rozi-navigator"
-        )
+        is_trusted_repository(&self.repository)
     }
 
     /// The `owner/name` GitHub repository, which identifies an entry across index refreshes.

@@ -369,8 +369,8 @@ leave the search text unchanged even when there are no matches.
   **Theme** and **Terminal padding** have their own editors. In the **Sessions** category,
   **On shared attach** chooses Ask, Follow, or Take control for writable attaches to a session
   another client controls.
-- **Extensions:** `Tab`, `Shift+Tab`, and `Left`/`Right` switch between **Installed** and
-  **Discover**. See the list below.
+- **Extensions:** `Tab`, `Shift+Tab`, and `Left`/`Right` switch between **Installed**,
+  **Available**, and **All**. See the list below.
 - **Collaborators:** `Enter` grants control, `Ctrl+D` declines a request, and `Ctrl+K` twice removes
   a client.
 - **Sharing:** `Ctrl+N` shares with the typed account as `viewer`, `Enter` cycles its role, and
@@ -381,14 +381,14 @@ In **Extensions**:
 
 | Key | Action |
 | --- | --- |
-| `Enter` on an installed row | Enable or disable it |
-| `Ctrl+D` on an installed row | Open its report |
-| `Enter` on a **Discover** row | Open its installation report |
-| `Enter` again in a discovery report | Install the exact indexed commit, or open an installed extension on **Installed** |
+| `Enter` in **Installed** | Enable or disable it |
+| `Ctrl+D` in **Installed** | Open its report |
+| `Enter` in **All** or **Available** | Open the selected extension’s report |
+| `Enter` in a catalog report | Install the exact indexed commit |
 | `Ctrl+I` | Open the manual install prompt |
 | `Ctrl+U` | Update a Git-managed installation, or check every one again when no update is known; also in its report |
 | `Ctrl+Y` in the picker | Update every installation with a known update, when there is more than one |
-| `Ctrl+R` | Rescan installed manifests on **Installed**; refetch the index on **Discover** |
+| `Ctrl+R` | Rescan manifests in **Installed**, refetch the catalog in **Available**, or do both in **All** |
 | `Ctrl+O` | Open an installed manifest |
 | `Ctrl+Y` in a report | Copy the report |
 | `Ctrl+K` twice | Remove an installation; also in its report |

@@ -130,7 +130,7 @@ struct InstallationRecord {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-enum InstallationSource {
+pub(crate) enum InstallationSource {
     Local { path: String },
     Git { remote: String, revision: String },
     Link { path: String },
@@ -146,7 +146,7 @@ enum ResolvedSource {
 }
 
 impl InstallationSource {
-    fn kind(&self) -> InstallKind {
+    pub(crate) fn kind(&self) -> InstallKind {
         match self {
             Self::Local { .. } => InstallKind::Local,
             Self::Git { .. } => InstallKind::Git,
@@ -215,11 +215,11 @@ fn announce_change(id: &str, done: &str) -> Option<String> {
         })
 }
 
-pub(crate) fn installation_kind(id: &str) -> Option<InstallKind> {
+pub(crate) fn installation_source(id: &str) -> Option<InstallationSource> {
     read_record(&crate::config::extensions_dir_path(), id)
         .ok()
         .flatten()
-        .map(|record| record.source.kind())
+        .map(|record| record.source)
 }
 
 pub(crate) fn forget_installation_record(id: &str) -> Result<(), String> {

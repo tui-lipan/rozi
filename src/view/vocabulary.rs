@@ -46,6 +46,14 @@ use crate::view::fg_only;
 pub(crate) const KILLING: &str = "Killing…";
 pub(crate) const SEPARATOR: &str = " · ";
 
+pub(crate) fn extension_trust_marker(nerd_icons: bool) -> &'static str {
+    if nerd_icons {
+        "󰳈" // nf-md-shield_check_outline U+F0CC8
+    } else {
+        "✓"
+    }
+}
+
 /// Marks an agent run a client keeps behind the one it shows: published for its pane, not on
 /// screen there. Layered squares - the run sits under what the pane shows - and no ring, which the
 /// session family and the idle agent glyph already use.

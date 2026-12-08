@@ -13,15 +13,14 @@ manifest launches. Those programs talk to `rozi` through the same
 **Extensions are trusted programs, not sandboxed ones.** An extension's programs run as you, with
 your user account's permissions: they can read and change your files, use your credentials, reach
 the network, and start other programs. Installing an extension is equivalent to installing any
-other software from that source. "Trusted" in **Discover** says who maintains an extension; it
-grants it nothing extra.
+other software from that source.
 
 `rozi` does limit which `rozi` requests an extension may make. A
 [placed](writing-extensions.md#run-on-the-session-host) process can only act on panes in its own
 session or host, and it cannot run other actions or read the whole client. Those limits apply only
 to what it asks `rozi` to do. It still runs as you on its host, with your account's access there.
 
-The install report in **Discover**, the install prompt, and `rozi extensions install` all repeat
+The catalog installation report, the install prompt, and `rozi extensions install` all repeat
 this.
 
 ## Review an extension before installing
@@ -57,19 +56,12 @@ and command IDs so you can review which links it handles before installation.
 
 ## Discover public extensions
 
-Open the command palette and choose **Extensions…**, then switch to the **Discover** tab. It lists
-public GitHub repositories that carry the `rozi-extension` topic.
+Open **Extensions…** from the command palette and switch to **Available** to browse the public
+catalog. **All** opens by default and includes both available and installed extensions.
 
-Discover reads an index of those repositories, published at
-[`tui-lipan/rozi-extension-index`](https://github.com/tui-lipan/rozi-extension-index). The index
-records each repository's metadata at an exact default-branch commit. It is not a package registry:
-it hosts no packages and resolves no dependencies. rozi marks its author's Agent launcher, Antigravity conversations,
-Claude Code sessions, Codex threads, Finder, Terminal browser, and Vim and Neovim navigator extensions
-as **trusted**. Their reports show "Trusted · Maintained by the rozi author". Other entries show
-"Not audited; inspect source before installing". Installing from Discover clones the repository at
-the indexed commit; from then on it is an ordinary Git installation that updates from its remote.
-
-To install from Discover:
+The [public index](https://github.com/tui-lipan/rozi-extension-index) lists GitHub repositories with
+the `rozi-extension` topic at an exact commit. A shield beside the name (✓ with Nerd Fonts off)
+marks extensions maintained by the rozi author. The report spells out who maintains the extension.
 
 1. Press `Enter` on a row to open its installation report. The report names the repository and
    commit, and shows compatibility, contribution counts, trust status, and that the extension
@@ -80,25 +72,15 @@ To install from Discover:
 
 `rozi` validates the complete extension before moving it into its private data directory. While it
 installs, a small progress card with a spinner, the extension, and the commit sits over the report,
-which stays open beneath it. When installation finishes, the report shows the extension as
-installed, and `Esc` returns to the **Discover** list with your place kept. `Esc` while installing
-closes the report without cancelling; `rozi` still loads the extension and reports the result, even
-if the manager was closed. Reopening that entry's report shows the progress again. Only one
-installation runs at a time, whether it started from a report or from the install prompt.
-
-Extensions you already have stay listed, marked `installed`, and their report says so instead of
-offering to install them again. `Enter` in that report opens the **Installed** tab on the
-extension, where you can enable, update, or remove it.
+which stays open beneath it. When installation finishes, closing the report takes you to the
+extension in **Installed**. You can close the report while installation is in progress, and
+`rozi` still loads the extension and reports the result.
 
 `rozi` fetches the index in the background when **Extensions…** opens, so the manager stays
 responsive while the request runs or when you are offline. It keeps the last fetched index in its
 cache directory and lists it immediately. A cached index up to ten minutes old is used as is; an
 older one is refreshed in the background, and a spinner above the hints shows the fetch. If a fetch
 fails, the listed entries stay and a row reports the failure. `Ctrl+R` on this tab always refetches.
-
-An index entry that `rozi` cannot validate is left out of **Discover**. Only an unreadable index or
-an unsupported index schema version makes discovery unavailable. For a repository that is not in the
-index, use the `Ctrl+I` install prompt or the CLI.
 
 To list your own extension, see [Publish to Discover](writing-extensions.md#publish-to-discover).
 
@@ -141,9 +123,8 @@ checkout take effect after an extension reload.
 
 ## Manage installed extensions
 
-Open the command palette and choose **Extensions…**. The **Installed** tab groups your extensions by
-status; the **Discover** tab lists the public index. `Tab`, `Shift+Tab`, `←`, and `→` switch tabs
-while the search field keeps focus, and typing filters the active tab.
+The **Installed** tab groups your extensions by status. `Tab`, `Shift+Tab`, `←`, and `→` switch
+tabs, and typing filters the active tab.
 
 On the **Installed** tab:
 

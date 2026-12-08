@@ -1134,7 +1134,7 @@ needed for [state](#keep-state).
 
 ## Publish to Discover
 
-Listing a public GitHub repository in **Discover** needs no submission or review:
+Listing a public GitHub repository in the public catalog needs no submission or review:
 
 1. Put `extension.toml` at the repository root.
 2. Include `id`, `title`, `description`, `version`, and `api`.
@@ -1146,7 +1146,7 @@ Listing a public GitHub repository in **Discover** needs no submission or review
 6. Push to the default branch, and add the `rozi-extension` topic to the repository.
 
 The index is rebuilt hourly. Each build reads the root `extension.toml` from the default branch,
-records the exact commit, and never runs the repository's code. **Install** in Discover installs
+records the exact commit, and never runs the repository's code. **Install** in **Available** installs
 that commit, and `rozi` validates the whole extension again before installing it. Pushing a new
 commit updates the listing at the next build.
 
@@ -1157,7 +1157,7 @@ repository. It cannot tell whether the repository is public, has the topic, or i
 disabled, or a fork.
 
 Being listed is not a review. The index only checks that the metadata is well formed, and anyone
-can list a repository, so Discover shows what it found, not what anyone vouched for. Read an
+can list a repository. Read an
 extension's source before you install it; see
 [Review an extension before installing](extensions.md#review-an-extension-before-installing).
 

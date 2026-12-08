@@ -42,12 +42,14 @@ page renamed out from under a cross-reference.
 | `theme/SiteTop.vue`, `theme/SiteFooter.vue` | The topbar and footer those two pages share |
 | `theme/InstallTabs.vue` | The hero's tabbed install box — see below |
 | `theme/ConfigTabs.vue` | The landing's tabbed `config.toml` samples — see below |
+| `theme/SnipTabs.vue` | The tabbed code panel `ConfigTabs` and the scripting samples share |
+| `theme/AgentTalk.vue` | "Agents ask agents": two agents in two panes, one asking the other for a review, played while on screen. Its command, request text, states, and title marks are rozi's real ones |
 | `theme/HostsCompare.vue` | "Bring your own terminal, or don't": `rozi` in a terminal beside `rozi-desktop`, as a two-column band with a code panel and the key-table style. Its measured numbers and how they were taken are in the comment above `FACTS` and in the footnote; it also holds the page's easter eggs. Each column ends on a button that scrolls to the hero's install box and switches it to that front end (`installMode.ts`) |
 | `theme/HeroInstall.vue` | The hero's install box: a Terminal / Desktop app toggle over `InstallTabs` and `DesktopDownload`, stacked in one `.rz-swap` cell |
 | `theme/DesktopDownload.vue` | The rozi-desktop download box, in the hero and on the installation page: a tab per build, preselected for the visitor's system. Direct links come from the release's file list at runtime, so they follow the `-unsigned` suffix; without it they open the release page |
 | `theme/DriftMarks.vue` | Small marks drifting in the landing's side margins on wide screens; they shy away from the pointer, and a click sends one spinning off. Any that would touch the hero recording or a large background mark is hidden |
 | `theme/logoEgg.ts` | The hero logo's easter egg: clicks charge it, the eighth blows the page away, and a narrator talks the visitor through carrying the logo back. Esc restores the page at once |
-| `theme/toml.ts` | Colours the landing's TOML samples, which Shiki never sees |
+| `theme/toml.ts`, `theme/shell.ts` | Colour the landing's TOML and shell samples, which Shiki never sees |
 | `../public/` | Favicons, `og-image.png`, `CNAME`, web manifest, plus the two generated installer copies |
 
 ### The hero
@@ -262,14 +264,14 @@ same bargain the install box refuses. Trim a new snippet to thirteen lines.
 
 Doc pages get Shiki through markdown. The landing page's samples live inside
 Vue components, where the markdown pipeline never reaches them, so `theme/toml.ts`
-colours them instead — a small TOML scanner emitting `tk-*` spans that
+and `theme/shell.ts` colour them instead — small scanners emitting `tk-*` spans that
 `landing.css` styles in night-owl's colours, the same theme `config.ts` gives
-the fenced blocks. Shipping Shiki to the client to highlight five constant
+the fenced blocks. Shipping Shiki to the client to highlight a handful of constant
 strings would cost more than the strings weigh.
 
-Its output is inserted with `v-html`, which is safe **because every input is a
+Their output is inserted with `v-html`, which is safe **because every input is a
 constant written in this repository**. Do not point it at anything else without
-reading the escaping in that file first.
+reading the escaping in those files first.
 
 ## The install box
 

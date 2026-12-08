@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { withBase } from "vitepress";
+import SnipTabs from "./SnipTabs.vue";
 import { highlightToml } from "./toml";
 
 /**
@@ -9,9 +8,8 @@ import { highlightToml } from "./toml";
  * rather than composed here - because a reader's next move is to paste it.
  *
  * **Every snippet is exactly thirteen lines**, so no tab leaves empty space
- * under its code. Every snippet and note is rendered, stacked in one cell, so
- * the panel takes the height of the tallest and switching tabs never moves the
- * page - but a longer snippet would grow the panel for all of them. Thirteen
+ * under its code: `SnipTabs` stacks them all, so the panel takes the height of
+ * the tallest, and a longer one would grow the panel for all of them. Thirteen
  * is the number the longest useful sample needs; trim a new one to fit rather
  * than raising it.
  */
@@ -151,48 +149,9 @@ screen = { any_of = ["esc to interrupt"] }`,
   },
 ];
 
-const active = ref(surfaces[0]);
+const snips = surfaces.map(({ id, note, doc, code }) => ({ id, note, doc, html: highlightToml(code) }));
 </script>
 
 <template>
-  <div class="lp-snips">
-    <div class="lp-snip-tabs" role="tablist" aria-label="Configuration surfaces">
-      <button
-        v-for="surface in surfaces"
-        :key="surface.id"
-        type="button"
-        role="tab"
-        class="lp-snip-tab"
-        :class="{ active: surface.id === active.id }"
-        :aria-selected="surface.id === active.id"
-        @click="active = surface"
-      >
-        {{ surface.id }}
-      </button>
-    </div>
-
-    <!-- Constant strings from this file, escaped by the highlighter. -->
-    <div class="lp-snip-body rz-swap">
-      <pre
-        v-for="surface in surfaces"
-        :key="surface.id"
-        :class="{ active: surface.id === active.id }"
-        :aria-hidden="surface.id !== active.id"
-      ><code v-html="highlightToml(surface.code)"></code></pre>
-    </div>
-
-    <!-- Notes wrap to different lengths on a narrow screen; stacked too. -->
-    <div class="lp-snip-notes rz-swap">
-      <p
-        v-for="surface in surfaces"
-        :key="surface.id"
-        class="lp-snip-note"
-        :class="{ active: surface.id === active.id }"
-        :aria-hidden="surface.id !== active.id"
-      >
-        <span>{{ surface.note }}</span>
-        <a :href="withBase(surface.doc)">Reference →</a>
-      </p>
-    </div>
-  </div>
+  <SnipTabs label="Configuration surfaces" :snips="snips" />
 </template>

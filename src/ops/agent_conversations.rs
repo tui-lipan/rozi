@@ -873,4 +873,84 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn conversations_list_matches_agents_by_handle() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 140,
+                h: 40,
+            });
+            let (client, outbound) = SessionClient::test_channel();
+            let mut first = request("rq_111111", "rq_111111", 10, AgentRequestState::Answered);
+            first.from_label = Some("Claude Code".into());
+            first.to_label = Some("Codex".into());
+            first.from_handle = Some("claude-1".into());
+            first.to_handle = Some("codex-1".into());
+
+            let mut second = request("rq_222222", "rq_222222", 20, AgentRequestState::Answered);
+            second.to = AgentRef::for_test(3, 1, None);
+            second.from_label = Some("Claude Code".into());
+            second.to_label = Some("Codex".into());
+            second.from_handle = Some("claude-1".into());
+            second.to_handle = Some("codex-2".into());
+            {
+                let state = backend.state_mut();
+                state.current_mut().session_attached = true;
+                state.current_mut().session_name = Some("dev".into());
+                state.current_mut().session_client = Some(client);
+                state.current_mut().agent_requests = vec![first.clone(), second.clone()];
+            }
+            let epoch = backend.state().runtime_epoch;
+            backend
+                .dispatch(crate::Msg::RunAction(Action::OpenAgentConversations))
+                .unwrap();
+            for message in outbound.try_iter() {
+                if let ClientOutbound::Control(ClientMessage::AttachedControl {
+                    request_id,
+                    request,
+                }) = message
+                    && let ControlCommand::AgentRequest { id } = request.command
+                {
+                    let (summary, prompt) = if id == first.id {
+                        (&first, "Review the parser")
+                    } else {
+                        (&second, "Check the lexer")
+                    };
+                    backend
+                        .dispatch(crate::Msg::SessionAttachedControlResult {
+                            epoch,
+                            request_id,
+                            response: info(summary, prompt),
+                        })
+                        .unwrap();
+                }
+            }
+            backend.render();
+            backend.advance(std::time::Duration::from_secs(1));
+            backend.render();
+            for ch in "codex-2".chars() {
+                backend
+                    .send_key(tui_lipan::KeyEvent::new(
+                        KeyCode::Char(ch),
+                        tui_lipan::KeyMods::NONE,
+                    ))
+                    .unwrap();
+            }
+            backend.render();
+            let screen = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                screen.contains("Codex 2") && screen.contains("Check the lexer"),
+                "searching by handle finds the matching conversation:\n{screen}"
+            );
+            assert!(
+                !screen.contains("Review the parser"),
+                "non-matching conversations are filtered out:\n{screen}"
+            );
+        });
+    }
 }

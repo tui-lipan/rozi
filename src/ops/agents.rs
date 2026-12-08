@@ -644,6 +644,8 @@ mod tests {
                 completions: 0,
                 answered: 0,
                 changed_at: 0,
+                handle: None,
+                numbered: false,
             }],
         );
         state
@@ -995,6 +997,8 @@ mod tests {
                     completions: 0,
                     answered: 0,
                     changed_at: 0,
+                    handle: None,
+                    numbered: false,
                 }],
             );
             backend
@@ -1033,6 +1037,8 @@ mod tests {
                         completions: 0,
                         answered: 0,
                         changed_at: 0,
+                        handle: None,
+                        numbered: false,
                     }],
                 });
             backend
@@ -1066,6 +1072,8 @@ mod tests {
             completions: 0,
             answered: 0,
             changed_at: 0,
+            handle: None,
+            numbered: false,
         };
         backend.state_mut().local_agent_snapshot =
             Some(crate::session::discovery::LocalAgentSnapshot {
@@ -1353,6 +1361,8 @@ mod tests {
                 completions: 0,
                 answered: 0,
                 changed_at: 0,
+                handle: None,
+                numbered: false,
             };
             backend.state_mut().local_agent_snapshot =
                 Some(crate::session::discovery::LocalAgentSnapshot {
@@ -1415,6 +1425,8 @@ mod tests {
                     completions: 0,
                     answered: 0,
                     changed_at: 0,
+                    handle: None,
+                    numbered: false,
                 },
             )
             .collect::<Vec<_>>();
@@ -1786,6 +1798,8 @@ mod tests {
                         completions: 0,
                         answered: 0,
                         changed_at: 0,
+                        handle: None,
+                        numbered: false,
                     }],
                 });
             let frame = open_picker(&mut backend);

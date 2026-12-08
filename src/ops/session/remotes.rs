@@ -1028,6 +1028,8 @@ mod tests {
                     completions: 0,
                     answered: 0,
                     changed_at: 0,
+                    handle: None,
+                    numbered: false,
                 }],
             );
             backend
@@ -1731,6 +1733,8 @@ mod tests {
                     completions: 1,
                     answered: 0,
                     changed_at: 0,
+                    handle: None,
+                    numbered: false,
                 };
                 {
                     let state = backend.state_mut();

@@ -1,3 +1,4 @@
+pub(crate) mod agent_names;
 pub(crate) mod agent_requests;
 pub(crate) mod agents;
 pub(crate) mod animation;

@@ -582,6 +582,8 @@ mod tests {
             completions: 0,
             answered: 0,
             changed_at: 0,
+            handle: None,
+            numbered: false,
         }
     }
 

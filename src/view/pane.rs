@@ -148,14 +148,14 @@ fn push_title_status(
 /// Role colour a pane breathes with while the pointer hovers a link naming its agent.
 pub(crate) const LINK_HOVER_COLOR: BadgeColor = BadgeColor::Accent;
 
-/// The agent's handle and the requests between this pane's agents and others: `codex-2 →2 ←1`,
-/// `→2` asked and waiting, `←1` asked of it. The handle shows once the session runs more than one
-/// agent, the only time a name has to tell them apart.
+/// The agent's name and the requests between this pane's agents and others: `Codex 2 →2 ←1`,
+/// `→2` asked and waiting, `←1` asked of it. The name shows once the session runs more than one
+/// agent, the only time it has to tell them apart.
 fn agent_links_text(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
     use super::vocabulary::{ANSWERING, ASKING};
-    let handle = super::agent_requests::title_handle(&ctx.state, pane);
+    let name = super::agent_requests::title_name(&ctx.state, pane);
     let links = super::agent_requests::pane_links(&ctx.state, pane);
-    let marks = handle
+    let marks = name
         .into_iter()
         .chain(
             [(ASKING, links.asking), (ANSWERING, links.answering)]
@@ -167,7 +167,7 @@ fn agent_links_text(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
     (!marks.is_empty()).then(|| marks.join(" "))
 }
 
-/// Append the agent handle and request marks to a title row's `spans`.
+/// Append the agent name and request marks to a title row's `spans`.
 fn push_agent_links(
     ctx: &Context<AppRoot>,
     pane: &Pane,

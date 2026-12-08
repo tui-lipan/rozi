@@ -3549,3 +3549,38 @@ fn a_new_request_id_reads_as_a_link() {
         );
     }
 }
+
+/// A monitored summary stays numbered after a same-kind partner it talked to exits, so an
+/// unattached view names it the same way an attached client does.
+#[test]
+fn a_summary_stays_numbered_after_a_conversation_partner_exits() {
+    let mut rig = Rig::new(&[1, 2]);
+    let mut solo = test_pane(1);
+    solo.runtime.detected_agent = Some(protocol::DetectedAgent {
+        blocker: None,
+        agent: protocol::AgentIdentity::new("codex", "Codex").into(),
+        state: DetectedAgentState::Idle,
+    });
+    solo.agent.sync_references(&solo.runtime);
+    solo.agent.assign_handles(&mut rig.server.agent_handles);
+    rig.server.panes.insert(3, solo);
+
+    let asked = rig.ask(Some(1), 2, "Check the diff.");
+    assert!(rig.reply(2, &asked.id, "Looks good.").ok);
+
+    rig.server.panes.get_mut(&1).unwrap().exited = Some(0);
+    let summaries = rig.server.agent_summaries();
+    let claude = summaries
+        .iter()
+        .find(|summary| summary.pane() == 2)
+        .expect("live claude summary");
+    assert_eq!(claude.handle.as_deref(), Some("claude-2"));
+    assert!(claude.numbered);
+
+    let codex = summaries
+        .iter()
+        .find(|summary| summary.pane() == 3)
+        .expect("solo codex summary");
+    assert_eq!(codex.handle.as_deref(), Some("codex-1"));
+    assert!(!codex.numbered);
+}

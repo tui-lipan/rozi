@@ -76,6 +76,11 @@ pub(crate) struct GlobalAgentRow {
     pub checkout: Option<AgentCheckout>,
     /// The agent's own name (`Codex`, `Claude Code`). Several runs of one program share it.
     pub agent: String,
+    /// What a person calls this run: [`Self::agent`], numbered by its handle beside another run
+    /// of its kind in its session (`Codex 2`).
+    pub name: crate::view::agent_names::AgentName,
+    /// The agent's handle (`codex-2`), which a search finds it by too.
+    pub handle: Option<String>,
     /// What the agent works on, when it named its work (`Fix SSH reconnect`): what tells one run of
     /// a program from another.
     pub task: Option<String>,
@@ -222,10 +227,10 @@ impl GlobalAgentRow {
     /// What the row is called: its work when it names some, else the agent, numbered only when
     /// another row would otherwise read the same. As Activity names each run of a cluster.
     pub fn title(&self) -> String {
-        let title = self.work().unwrap_or(&self.agent);
+        let title = self.work().map_or_else(|| self.name.text(), str::to_string);
         match self.ordinal {
             Some(number) => format!("{title} #{number}"),
-            None => title.to_string(),
+            None => title,
         }
     }
 
@@ -249,7 +254,7 @@ impl GlobalAgentRow {
     pub fn label(&self) -> String {
         crate::view::vocabulary::fields(
             std::iter::once(self.title())
-                .chain(self.work().is_some().then(|| self.agent.clone()))
+                .chain(self.work().is_some().then(|| self.name.text()))
                 .chain([crate::view::vocabulary::session_at(
                     &self.session,
                     self.host.as_deref(),
@@ -267,6 +272,7 @@ impl GlobalAgentRow {
         target
             .map(|target| target.to_spec())
             .into_iter()
+            .chain(self.handle.clone())
             .chain(self.place())
             .chain(self.reason.clone())
             .chain(
@@ -330,6 +336,8 @@ fn summary_row(
         agent_id: agent.agent.clone(),
         checkout: checkout.map(AgentCheckout::from_summary),
         agent: agent.label.clone(),
+        name: crate::view::agent_names::AgentName::from_summary(agent),
+        handle: agent.handle.clone(),
         task: agent
             .task
             .as_deref()
@@ -365,7 +373,7 @@ fn number_twins(rows: &mut [(GlobalAgentRow, Seat)]) {
     let key = |row: &GlobalAgentRow| {
         (
             row.title(),
-            row.work().is_some().then(|| row.agent.clone()),
+            row.work().is_some().then(|| row.name.text()),
             row.session.clone(),
             row.host.clone(),
             row.place(),
@@ -473,6 +481,7 @@ fn live_attachment_rows(
         .remote_target
         .as_ref()
         .map(|target| state.remote_target_label(target));
+    let names = crate::view::agent_names::SessionHandles::of(attachment);
     let mut rows = Vec::new();
     for row in crate::view::sidebar::agents::attachment_agent_rows(state, attachment) {
         let Some(identity) = row.identity.clone() else {
@@ -517,6 +526,8 @@ fn live_attachment_rows(
             screen_title: row.screen_title,
             agent_id: identity.id,
             checkout,
+            name: names.name(&identity.label, row.handle.as_deref()),
+            handle: row.handle,
             agent: identity.label,
             host: host.clone(),
             session: session.to_string(),
@@ -568,6 +579,8 @@ mod tests {
             completions: 0,
             answered: 0,
             changed_at: 0,
+            handle: None,
+            numbered: false,
         }
     }
 
@@ -833,6 +846,8 @@ mod tests {
             agent_id: "claude".into(),
             checkout: None,
             agent: "Claude Code".into(),
+            name: crate::view::agent_names::AgentName::plain("Claude Code"),
+            handle: None,
             task: Some("fix login redirect".into()),
             screen_title: None,
             host: None,
@@ -882,6 +897,7 @@ mod tests {
             blocker: None,
             order: 0,
             screen_title: None,
+            handle: None,
         };
         assert_eq!(
             row_project(&agent_row),
@@ -1191,5 +1207,26 @@ mod tests {
         );
         assert_eq!(rows[1].label(), "Codex · dev@workbox");
         assert_eq!(rows[0].elapsed, None);
+    }
+
+    /// Monitored summaries follow the server's `numbered` decision so a lone live agent that still
+    /// shares a conversation with an exited partner keeps its number.
+    #[test]
+    fn monitored_summaries_follow_the_servers_numbering() {
+        let mut solo_numbered = summary("api", 2, "idle");
+        solo_numbered.handle = Some("codex-2".into());
+        solo_numbered.numbered = true;
+
+        let mut solo_plain = summary("web", 3, "idle");
+        solo_plain.handle = Some("codex-2".into());
+        solo_plain.numbered = false;
+
+        let state = state_with_hosts(&[("workbox", vec![solo_numbered, solo_plain])]);
+        let names: Vec<(crate::pane::id::PaneId, String)> = global_agent_rows(&state)
+            .into_iter()
+            .map(|row| (row.location.pane(), row.name.text()))
+            .collect();
+        assert!(names.contains(&(2, "Codex 2".to_string())), "{names:?}");
+        assert!(names.contains(&(3, "Codex".to_string())), "{names:?}");
     }
 }

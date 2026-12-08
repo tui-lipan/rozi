@@ -1082,6 +1082,8 @@ fn summary_edges_report_transitions_rather_than_standing_states() {
         completions,
         answered: 0,
         changed_at: 0,
+        handle: None,
+        numbered: false,
     };
     let edges = |previous: Option<(AgentState, u64)>, current: (AgentState, u64)| {
         let previous = previous.map(|(state, completions)| summary(state, completions));

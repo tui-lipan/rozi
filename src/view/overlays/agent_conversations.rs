@@ -14,6 +14,8 @@ use crate::view::vocabulary::{ASKING, SEPARATOR, fields};
 use crate::view::widget_keys::{agent_conversations_key, agent_conversations_transcript_key};
 
 const WIDTH: u16 = 110;
+/// The most agents a transcript's title names; past it, the title counts them.
+const TITLE_NAMES: usize = 3;
 /// The widest a transcript grows on a wide screen; past it, prose lines get too long to follow.
 const TRANSCRIPT_MAX_WIDTH: u16 = 140;
 
@@ -161,7 +163,9 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
     let mut groups: Vec<(&'static str, Vec<SearchEntry<String>>)> = Vec::new();
     for row in rows.iter() {
         let title = if row.waiting { "Waiting" } else { "Settled" };
-        let entry = SearchEntry::Item(SearchItem::new(row.search.clone(), row.id.clone()));
+        let entry = SearchEntry::Item(
+            SearchItem::new(row.search.clone(), row.id.clone()).aliases(row.aliases.clone()),
+        );
         match groups.iter_mut().find(|(group, _)| *group == title) {
             Some((_, items)) => items.push(entry),
             None => groups.push((title, vec![entry])),
@@ -259,6 +263,7 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
 struct Row {
     id: String,
     search: String,
+    aliases: Vec<String>,
     label: Vec<Span>,
     description: Vec<Span>,
     glyph: &'static str,
@@ -320,13 +325,23 @@ impl Row {
             search.push(' ');
             search.push_str(&excerpt);
         }
+        let mut aliases: Vec<String> = Vec::new();
         for request in &conversation.requests {
             search.push(' ');
             search.push_str(&request.id);
+            for handle in [request.from_handle.as_deref(), request.to_handle.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if !aliases.iter().any(|known| known == handle) {
+                    aliases.push(handle.to_string());
+                }
+            }
         }
         Self {
             id: conversation.id.to_string(),
             search,
+            aliases,
             label,
             description: vec![Span::new(text).style(style)],
             glyph,
@@ -527,7 +542,11 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
     ]);
     wrap_palette_spotlit(
         ctx,
-        std::borrow::Cow::Owned(names.join(" · ")),
+        std::borrow::Cow::Owned(if names.len() > TITLE_NAMES {
+            crate::view::vocabulary::count(names.len(), "agent")
+        } else {
+            names.join(SEPARATOR)
+        }),
         Some(std::borrow::Cow::Owned(count)),
         "rozi-agent-conversation-transcript",
         Msg::AgentConversationsBack,

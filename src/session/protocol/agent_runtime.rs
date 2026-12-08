@@ -1,3 +1,5 @@
+use std::collections::{BTreeSet, HashMap};
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -213,6 +215,44 @@ pub fn parse_agent_handle(text: &str) -> Option<&str> {
         && !number.starts_with('0')
         && number.chars().all(|ch| ch.is_ascii_digit());
     (kind_ok && number_ok).then_some(handle)
+}
+
+/// The kind and number of a handle: `codex-3` is `("codex", 3)`.
+pub fn split_agent_handle(handle: &str) -> Option<(&str, u32)> {
+    let (kind, number) = handle.rsplit_once('-')?;
+    (!kind.is_empty()).then_some((kind, number.parse().ok()?))
+}
+
+/// The handles one session knows, by kind: its live agents' and those its shown requests name.
+///
+/// An agent carries its handle's number only while the session knows another agent of the same
+/// kind. Both the session server (for monitored summaries) and attached clients use this so an
+/// agent reads the same before and after attaching.
+#[derive(Debug, Default)]
+pub struct SessionHandles(HashMap<String, BTreeSet<u32>>);
+
+impl SessionHandles {
+    pub fn new<'a>(handles: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut kinds: HashMap<String, BTreeSet<u32>> = HashMap::new();
+        for (kind, number) in handles.into_iter().filter_map(split_agent_handle) {
+            kinds.entry(kind.to_string()).or_default().insert(number);
+        }
+        Self(kinds)
+    }
+
+    /// The handle's number when the session knows another agent of its kind, else `None`.
+    pub fn number_for(&self, handle: &str) -> Option<u32> {
+        let (kind, number) = split_agent_handle(handle)?;
+        self.0
+            .get(kind)
+            .is_some_and(|numbers| numbers.len() > 1)
+            .then_some(number)
+    }
+
+    /// Whether `handle` is numbered in this session.
+    pub fn is_numbered(&self, handle: &str) -> bool {
+        self.number_for(handle).is_some()
+    }
 }
 
 /// A task label and the time rozi delivered the request it came from.

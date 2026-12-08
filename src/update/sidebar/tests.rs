@@ -2733,6 +2733,8 @@ fn monitored_agent(
         completions: 0,
         answered: 0,
         changed_at: 0,
+        handle: None,
+        numbered: false,
     }
 }
 
@@ -3012,6 +3014,76 @@ fn several_runs_of_one_agent_in_a_checkout_cluster_under_it() {
         assert!(
             cluster.contains("▲1") && cluster.contains("○1"),
             "{}",
+            lines.join("\n")
+        );
+    });
+}
+
+/// Two runs of one agent with the same task inside an expanded cluster still tell apart by their
+/// numbered names (`Codex 2` vs `Codex 5`), even in a narrow tab with a long reason, while
+/// unnumbered runs from separate sessions omit the redundant agent label beneath their cluster.
+#[test]
+fn clustered_task_rows_keep_numbered_agent_names_visible() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = focused_sidebar_backend(vec![SidebarTab::agents()]);
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 30,
+        });
+        backend.state_mut().config.sidebar.layout.left.width = 32;
+        let mut first = monitored_agent("backend", 4, "working");
+        first.handle = Some("codex-2".into());
+        first.numbered = true;
+        first.task = Some("Fix SSH reconnect".into());
+        first.reason = Some("Background work running".into());
+        let mut second = monitored_agent("backend", 5, "working");
+        second.handle = Some("codex-5".into());
+        second.numbered = true;
+        second.task = Some("Fix SSH reconnect".into());
+        second.reason = Some("Background work running".into());
+        backend.state_mut().local_agent_snapshot =
+            Some(crate::session::discovery::LocalAgentSnapshot {
+                sessions: Vec::new(),
+                agents: vec![first, second],
+                projects: vec![project("backend", "/x/rozi", None, "master", &[4, 5])],
+            });
+        let lines = agents_tab_lines(&mut backend);
+        let sidebar: Vec<String> = lines
+            .iter()
+            .map(|line| line.chars().take(32).collect())
+            .collect();
+        assert!(
+            sidebar.iter().any(|line| line.contains("Codex 2"))
+                && sidebar.iter().any(|line| line.contains("Codex 5")),
+            "numbered names outrank the reason in a narrow cluster:\n{}",
+            sidebar.join("\n")
+        );
+
+        let mut dev = monitored_agent("dev", 4, "working");
+        dev.handle = Some("codex-1".into());
+        dev.numbered = false;
+        dev.task = Some("Fix SSH reconnect".into());
+        let mut api = monitored_agent("api", 5, "working");
+        api.handle = Some("codex-1".into());
+        api.numbered = false;
+        api.task = Some("Fix SSH reconnect".into());
+        backend.state_mut().local_agent_snapshot =
+            Some(crate::session::discovery::LocalAgentSnapshot {
+                sessions: Vec::new(),
+                agents: vec![dev, api],
+                projects: vec![
+                    project("dev", "/x/rozi", None, "master", &[4]),
+                    project("api", "/x/rozi", None, "master", &[5]),
+                ],
+            });
+        let lines = agents_tab_lines(&mut backend);
+        let codex_lines = lines.iter().filter(|line| line.contains("Codex")).count();
+        assert_eq!(
+            codex_lines,
+            1,
+            "unnumbered runs beneath a Codex cluster do not repeat the bare agent name:\n{}",
             lines.join("\n")
         );
     });

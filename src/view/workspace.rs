@@ -507,11 +507,21 @@ pub(crate) fn render_workspace_panes(
             theme,
             pane_surfaces,
             // A request just reached this pane's agent, or its answer came back.
-            ctx.state.agent_handoff.ripple(crate::state::HandoffTarget {
-                attachment: ctx.state.runtime_epoch,
-                pane: pane.id,
-                pty_generation: pane.pty_generation,
-            }),
+            ctx.state
+                .agent_handoff
+                .ripple(crate::state::HandoffTarget {
+                    attachment: ctx.state.runtime_epoch,
+                    pane: pane.id,
+                    pty_generation: pane.pty_generation,
+                })
+                .map(
+                    |(start_tick, direction)| super::pane_particles::PaneHandoff {
+                        start_tick,
+                        direction,
+                        title_row: pane_config.show_titles
+                            && pane_config.titlebar.takes_outer_row(),
+                    },
+                ),
         );
         let element = if pane_surfaces {
             animation::pane_surface(element, layer.pane_rect_key(pane.id), config, !scales)

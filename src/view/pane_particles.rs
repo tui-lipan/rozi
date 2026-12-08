@@ -104,8 +104,8 @@ pub(crate) const HANDOFF_RIPPLE_TICKS: u32 = 54;
 
 /// Light running along `pane`'s border, anchored at the request marks in its top right. A pane
 /// that sent a request or an answer lets it run outward from the marks; the pane that received it
-/// gathers it inward into them, at full strength, so the receiver leads and a pair started on the
-/// same tick reads as one exchange.
+/// gathers it inward into them, at full strength, once the sender's has run, so the light reads
+/// as passing from one pane to the other.
 fn handoff_ripple(
     pane: Rect,
     start_tick: u64,

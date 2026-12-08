@@ -6,6 +6,7 @@ import AgentTalk from "./AgentTalk.vue";
 import ConfigTabs from "./ConfigTabs.vue";
 import SnipTabs from "./SnipTabs.vue";
 import HostsCompare from "./HostsCompare.vue";
+import PaneLab from "./PaneLab.vue";
 import HeroInstall from "./HeroInstall.vue";
 import DriftMarks from "./DriftMarks.vue";
 import { chargeLogo } from "./logoEgg";
@@ -182,15 +183,12 @@ const features = [
  * shows it as a column of its own rather than mentioning it in a sentence
  * above and then listing prefix chords.
  */
-const firstKeys = [
-  { key: "Enter", mod: "Alt+Enter", what: "Open another pane" },
-  { key: "h j k l", mod: "Alt+H…L", what: "Move focus by direction" },
-  { key: "f", mod: "Alt+F", what: "Fullscreen the focused pane" },
-  { key: "t", mod: "Alt+T", what: "Float the pane on top" },
-  { key: "1…9", mod: "Alt+1…9", what: "Jump to a workspace" },
-  { key: "p", mod: "Alt+P", what: "Search every command" },
-  { key: "?", mod: "Alt+?", what: "Show and edit every key" },
-  { key: "d", mod: "Alt+D", what: "Leave; named sessions keep running" },
+/* The first five minutes as docs/getting-started.md walks them. */
+const firstSteps: [string[], string][] = [
+  [["rozi"], "The session picker opens"],
+  [["dev", "Ctrl+N"], "A named session starts, with a shell"],
+  [["Ctrl+A", "d"], "Leave; its panes keep running"],
+  [["rozi sessions attach dev"], "Come back to them as you left them"],
 ];
 
 /**
@@ -843,6 +841,28 @@ restart = "on-failure"`);
             />
           </CaptureGallery>
         </div>
+        <div class="lp-two lp-config">
+          <div>
+            <h3 class="lp-h3">One file</h3>
+            <p class="lp-lead">
+              Everything Settings changes lives in
+              <code>~/.config/rozi/config.toml</code>. rozi applies it when you
+              save, and a bad value falls back to its default with a warning.
+            </p>
+            <h3 class="lp-h3">Your keys</h3>
+            <p class="lp-lead">
+              <kbd>Ctrl+A</kbd> then <kbd>?</kbd> lists every key in effect.
+              Pick a command and press a new chord to rebind it; rozi shows
+              any command that already uses it before saving. Or hold
+              <kbd>Super</kbd> instead of <kbd>Alt</kbd>.
+            </p>
+            <a class="lp-more" :href="withBase('/configuration')">Configuration →</a>
+            <a class="lp-more lp-more-next" :href="withBase('/keybindings#edit-keybindings-in-rozi')"
+              >Edit keybindings →</a
+            >
+          </div>
+          <ConfigTabs />
+        </div>
       </section>
 
       <section class="lp-section">
@@ -904,57 +924,16 @@ restart = "on-failure"`);
         <header class="lp-head">
           <h2>First five minutes</h2>
           <p class="lp-head-note">
-            One file · live reload · {{ stats.commands }} rebindable commands
+            Two ways to every key · {{ stats.commands }} rebindable commands
           </p>
         </header>
-        <div class="lp-two lp-keys">
-          <div>
-            <p class="lp-lead">
-              Every command works two ways: press the prefix, then a key, or
-              hold <kbd>Alt</kbd> and press the key. Rebind either, or hold
-              <kbd>Super</kbd> instead.
-            </p>
-            <table class="lp-keytable">
-              <thead>
-                <tr>
-                  <th>Prefix, then a key</th>
-                  <th class="lp-modhead">Hold Alt</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in firstKeys" :key="row.what">
-                  <td class="lp-keycell">
-                    <kbd>Ctrl+A</kbd><kbd>{{ row.key }}</kbd>
-                  </td>
-                  <td class="lp-keycell">
-                    <kbd class="mod">{{ row.mod }}</kbd>
-                  </td>
-                  <td>{{ row.what }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="lp-lead lp-after-table">
-              <kbd>Ctrl+A</kbd> then <kbd>?</kbd> lists every key in effect.
-              Pick a command and press a new chord to rebind it; rozi shows
-              any command that already uses it before saving.
-            </p>
-            <a class="lp-more" :href="withBase('/keybindings#edit-keybindings-in-rozi')"
-              >Edit keybindings →</a
-            >
-            <a class="lp-more lp-more-next" :href="withBase('/keybindings')"
-              >Full key reference →</a
-            >
-          </div>
-          <div>
-            <p class="lp-lead">
-              Everything Settings changes lives in
-              <code>~/.config/rozi/config.toml</code>. rozi applies it when you
-              save, and a bad value falls back to its default with a warning.
-            </p>
-            <ConfigTabs />
-          </div>
-        </div>
+        <ol class="lp-flow lp-first">
+          <li v-for="[keys, step] in firstSteps" :key="step">
+            <span class="lp-first-keys"><code v-for="key in keys" :key="key">{{ key }}</code></span
+            ><span>{{ step }}</span>
+          </li>
+        </ol>
+        <PaneLab />
       </section>
 
       <section class="lp-section">

@@ -2271,3 +2271,508 @@
 .lp-script .lp-lead code {
     white-space: nowrap;
 }
+
+/* ── First five minutes: the key list and the playground ────────────── */
+
+.lp-flow.lp-first {
+    margin-bottom: 30px;
+}
+.lp-flow.lp-first code + code {
+    margin-left: 6px;
+}
+.lab-keys {
+    display: grid;
+    grid-template-columns: max-content max-content 1fr;
+    column-gap: 16px;
+    margin-top: 6px;
+}
+.lab-keyhead,
+.lab-key {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+}
+.lab-keyhead {
+    padding-bottom: 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--vp-c-text-3);
+}
+.lab-keyhead .lp-modhead {
+    color: var(--vp-c-brand-1);
+}
+/* Rows are buttons: each one plays its key in the playground. */
+.lab-key {
+    padding: 6px 8px;
+    margin: 0 -8px;
+    font: inherit;
+    font-size: 14.5px;
+    text-align: left;
+    color: var(--vp-c-text-2);
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--vp-c-divider);
+    border-radius: 0;
+    cursor: pointer;
+    transition:
+        background 0.2s,
+        color 0.2s;
+}
+.lab-key:hover {
+    color: var(--vp-c-text-1);
+    background: color-mix(in srgb, var(--vp-c-brand-1) 5%, transparent);
+}
+.lab-key:focus-visible {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: -2px;
+}
+.lab-key.lit {
+    color: var(--vp-c-text-1);
+    background: color-mix(in srgb, var(--vp-c-brand-1) 12%, transparent);
+    transition: none;
+}
+
+.lab-fig {
+    transition:
+        border-color 0.2s,
+        box-shadow 0.2s;
+}
+.lab-fig.focused {
+    border-color: color-mix(in srgb, var(--vp-c-brand-1) 60%, var(--vp-c-border));
+    box-shadow: 0 0 30px -14px var(--vp-c-brand-1);
+}
+.lab-cast {
+    display: flex;
+    gap: 4px;
+    min-height: 20px;
+}
+.lab-cast kbd {
+    font-size: 11px !important;
+    animation: at-state 0.35s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.lab-stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    aspect-ratio: 16 / 10.4;
+    font-family: var(--vp-font-family-mono);
+    border-radius: 4px;
+    outline: none;
+    cursor: pointer;
+    user-select: none;
+}
+.lab-bar {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    height: 20px;
+    font-size: 11px;
+    line-height: 20px;
+    color: var(--vp-c-text-3);
+}
+.lab-bar > span {
+    padding: 0 7px;
+}
+.lab-badge {
+    font-weight: 700;
+    color: var(--vp-code-block-bg);
+    background: var(--vp-c-brand-1);
+}
+.lab-tab.on {
+    color: var(--vp-code-block-bg);
+    background: var(--vp-c-brand-1);
+    font-weight: 600;
+}
+.lab-tab i {
+    font-style: normal;
+    opacity: 0.8;
+}
+.lab-fill {
+    flex: 1;
+}
+.lab-prefix {
+    font-weight: 700;
+    color: var(--vp-code-block-bg);
+    background: #ffcb6b;
+    opacity: 0;
+    transition: opacity 0.12s;
+}
+.lab-prefix.on {
+    opacity: 1;
+}
+.lab-session {
+    color: var(--vp-c-text-2);
+}
+.lab-area {
+    position: relative;
+    flex: 1;
+    margin-top: 4px;
+    overflow: hidden;
+    touch-action: none;
+}
+.lab-space {
+    position: absolute;
+    inset: 0;
+    transition:
+        opacity 0.5s ease,
+        filter 0.5s ease;
+}
+.lab-space.away {
+    opacity: 0.25;
+    filter: blur(2px) saturate(0.4);
+}
+/* rozi's workspace switch: the pages slide a whole width, the new one in
+   from the side of its number and the old one out the other, together,
+   easing out over 220 ms (src/view/animation.rs). */
+.lab-ws-enter-active,
+.lab-ws-leave-active {
+    transition: transform 0.22s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+.lab-ws-enter-from {
+    transform: translateX(calc(var(--slide) * 100%));
+}
+.lab-ws-leave-to {
+    transform: translateX(calc(var(--slide) * -100%));
+}
+
+/* A pane: the frame and border title of the diagrams above, pink when
+   focused, the way rozi draws its focused pane. */
+.lab-pane {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    padding: 12px 10px 6px;
+    background: var(--vp-code-block-bg);
+    border: 1px solid var(--vp-c-border);
+    border-radius: 6px;
+    transition:
+        left 0.45s cubic-bezier(0.3, 1.1, 0.45, 1),
+        top 0.45s cubic-bezier(0.3, 1.1, 0.45, 1),
+        width 0.45s cubic-bezier(0.3, 1.1, 0.45, 1),
+        height 0.45s cubic-bezier(0.3, 1.1, 0.45, 1),
+        border-color 0.2s,
+        box-shadow 0.2s,
+        opacity 0.3s;
+}
+.lab-pane.focus {
+    z-index: 1;
+    border-color: var(--vp-c-brand-1);
+    box-shadow: 0 0 24px -12px var(--vp-c-brand-1);
+}
+.lab-pane.float {
+    z-index: 2;
+    box-shadow: 0 14px 34px -10px rgba(0, 0, 0, 0.7);
+}
+.lab-pane.float.focus {
+    z-index: 3;
+    box-shadow:
+        0 14px 34px -10px rgba(0, 0, 0, 0.7),
+        0 0 24px -12px var(--vp-c-brand-1);
+}
+.lab-pane.hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+.lab-pane.bump {
+    animation: lab-bump 0.45s ease;
+}
+@keyframes lab-bump {
+    20%,
+    60% {
+        translate: -3px 0;
+    }
+    40%,
+    80% {
+        translate: 3px 0;
+    }
+}
+.lab-title {
+    position: absolute;
+    top: -8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    padding: 0 5px;
+    overflow: hidden;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 14px;
+    color: var(--vp-c-text-2);
+    background: var(--vp-code-block-bg);
+    border-radius: 2px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+/* Like rozi's own focused pane: the title takes the frame's colour as its
+   text, with no fill behind it. */
+.lab-pane.focus .lab-title {
+    color: var(--vp-c-brand-1);
+}
+.lab-body {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--vp-c-text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.lab-pane-enter-active {
+    transition:
+        opacity 0.35s ease,
+        transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.lab-pane-leave-active {
+    transition:
+        opacity 0.25s ease-in,
+        transform 0.25s ease-in;
+}
+.lab-pane-enter-from,
+.lab-pane-leave-to {
+    opacity: 0;
+    transform: scale(0.92);
+}
+/* rozi's empty-workspace card, centred in the workspace. */
+.lab-empty {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(330px, 80%);
+    padding: 14px 12px 12px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--vp-c-text-2);
+    border: 1px solid var(--vp-c-border);
+    border-radius: 3px;
+    translate: -50% -55%;
+}
+.lab-empty p {
+    margin: 0;
+}
+.lab-empty p + p {
+    margin-top: 12px;
+}
+.lab-empty .lab-title {
+    left: 6px;
+    font-weight: 400;
+    color: var(--vp-c-text-2);
+}
+
+/* Dragging: the pane in hand follows the pointer. */
+.lab-pane.held {
+    z-index: 4;
+    opacity: 0.92;
+    cursor: grabbing;
+    transition:
+        border-color 0.2s,
+        box-shadow 0.2s;
+    box-shadow: 0 16px 36px -10px rgba(0, 0, 0, 0.8);
+}
+.lab-say.nag {
+    color: #ffcb6b;
+}
+
+/* The key hint, the palette, and the detach note sit over the panes. */
+.lab-hint {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 5;
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    justify-content: space-between;
+    gap: 2px 14px;
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--vp-c-text-2);
+    background: var(--vp-code-block-bg);
+    border: 1px solid #ffcb6b;
+    border-radius: 6px;
+}
+.lab-hint b {
+    color: var(--vp-c-brand-1);
+}
+.lab-overlay {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    width: min(300px, 86%);
+    padding: 6px 1px 8px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--vp-c-text-2);
+    background: #0d0d16;
+    border: 1px solid var(--vp-c-brand-1);
+    border-radius: 6px;
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.8);
+    translate: -50% 0;
+}
+.lab-otitle {
+    position: absolute;
+    top: -9px;
+    left: 0;
+    padding-right: 2px;
+    font-weight: 700;
+    color: var(--vp-c-brand-1);
+    background: #0d0d16;
+}
+.lab-search {
+    display: flex;
+    margin: 0 8px 6px;
+    padding-bottom: 4px;
+    color: var(--vp-c-text-3);
+    border-bottom: 1px solid var(--vp-c-divider);
+}
+.lab-search i {
+    width: 7px;
+    margin-right: 1px;
+    background: var(--vp-c-brand-1);
+    animation: lab-caret 1s steps(1) infinite;
+}
+.lab-search em {
+    margin-left: auto;
+    font-style: normal;
+}
+@keyframes lab-caret {
+    50% {
+        opacity: 0;
+    }
+}
+.lab-overlay > b {
+    margin: 6px 8px 0;
+    color: var(--vp-c-brand-1);
+}
+.lab-overlay .row {
+    display: flex;
+    justify-content: space-between;
+    padding: 0 8px;
+    border-radius: 999px;
+}
+.lab-overlay .row.on {
+    font-weight: 700;
+    color: #0d0d16;
+    background: var(--vp-c-brand-1);
+}
+.lab-overlay kbd {
+    all: unset;
+    color: var(--vp-c-text-3);
+}
+.lab-overlay .row.on kbd {
+    color: #0d0d16;
+}
+.lab-detached {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    padding: 0 16px;
+    font-size: 12px;
+    text-align: center;
+    color: var(--vp-c-text-2);
+}
+.lab-detached b {
+    font-size: 14px;
+    color: var(--vp-c-text-1);
+}
+.lab-again {
+    color: var(--vp-c-text-3);
+}
+.lab-pop-enter-active {
+    transition:
+        opacity 0.25s ease,
+        transform 0.35s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.lab-pop-leave-active {
+    transition: opacity 0.18s ease-in;
+}
+.lab-pop-enter-from {
+    opacity: 0;
+    transform: translateY(-6px);
+}
+.lab-pop-leave-to {
+    opacity: 0;
+}
+.lab-try {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    z-index: 6;
+    padding: 5px 12px;
+    font: 600 12px var(--vp-font-family-base);
+    color: var(--vp-c-text-1);
+    background: color-mix(in srgb, var(--vp-c-brand-1) 22%, var(--vp-code-block-bg));
+    border: 1px solid var(--vp-c-brand-1);
+    border-radius: 999px;
+    translate: -50% 0;
+    cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+    .lab-pane,
+    .lab-space,
+    .lab-ws-enter-active,
+    .lab-ws-leave-active,
+    .lab-pane-enter-active,
+    .lab-pane-leave-active,
+    .lab-pop-enter-active {
+        transition: none;
+    }
+}
+.lp-config {
+    margin-top: 56px;
+    padding-top: 40px;
+    border-top: 1px solid var(--vp-c-divider);
+}
+.lp-config .lp-snips {
+    margin-top: 0;
+}
+.lab-cast kbd {
+    font-style: normal;
+}
+/* Side by side, the playground keeps a terminal's shape and stays in view
+   while the reader goes down the list beside it. */
+@media (min-width: 1001px) {
+    .lab-fig {
+        position: sticky;
+        top: calc(var(--vp-nav-height, 64px) + 24px);
+    }
+}
+/* Stacked, the playground comes first, so a tapped row plays where the
+   reader can see it. */
+@media (max-width: 1000px) {
+    .lab-fig {
+        order: -1;
+    }
+}
+@media (max-width: 480px) {
+    .lab-hint {
+        grid-template-columns: repeat(2, auto);
+    }
+    .lab-overlay {
+        top: 4%;
+    }
+}
+/* One line, whatever it says, so the figure never changes height. */
+.lab-fig figcaption {
+    align-items: center;
+    gap: 10px;
+    height: 22px;
+}
+.lab-say {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.lab-cast {
+    flex: none;
+}

@@ -183,40 +183,55 @@ pub(crate) fn agent_requests_changed(
                 pty_generation,
             })
         };
+        let sender = handoff.sender.and_then(pane);
+        let receiver = pane(handoff.receiver);
+        // With both panes on screen the light travels: the receiver's ripple waits for the
+        // sender's to finish, so the exchange reads as one flow from one pane to the other.
+        let both_visible = sender.zip(receiver).is_some_and(|(sender, receiver)| {
+            [sender.pane, receiver.pane]
+                .into_iter()
+                .all(|pane| crate::ops::context_menu::visible_pane(&ctx.state, pane).is_some())
+        });
+        let delay = if both_visible {
+            HANDOFF_RIPPLE_TICKS
+        } else {
+            0
+        };
         // Senders first, so a pane that sends and receives in one change shows the receiving.
-        panes.extend(handoff.sender.and_then(pane).map(|pane| (pane, Send)));
-        panes.extend(pane(handoff.receiver).map(|pane| (pane, Receive)));
+        panes.extend(sender.map(|pane| (pane, Send, 0)));
+        panes.extend(receiver.map(|pane| (pane, Receive, delay)));
     }
-    panes.sort_by_key(|(_, direction)| *direction == Receive);
+    panes.sort_by_key(|(_, direction, _)| *direction == Receive);
     if panes.is_empty() {
         return Update::full();
     }
     let start_tick = ctx.effect_phase();
     let ends: Vec<_> = panes
         .into_iter()
-        .map(|(target, direction)| {
-            (
-                target,
-                ctx.state.agent_handoff.start(target, start_tick, direction),
-            )
+        .map(|(target, direction, delay)| {
+            let revision =
+                ctx.state
+                    .agent_handoff
+                    .start(target, start_tick + u64::from(delay), direction);
+            (target, revision, agent_handoff_end(delay))
         })
         .collect();
     Update::full().merge(Update::full_with_command(ctx.link().command(
         move |link: CommandLink<crate::Msg>| {
-            for (target, revision) in ends {
-                link.send_after(
-                    AGENT_HANDOFF,
-                    crate::Msg::AgentHandoffEnded { target, revision },
-                );
+            for (target, revision, end) in ends {
+                link.send_after(end, crate::Msg::AgentHandoffEnded { target, revision });
             }
         },
     )))
 }
 
-/// How long a handoff ripple plays, with a frame to spare: 16 ms effect ticks.
-const AGENT_HANDOFF: std::time::Duration = std::time::Duration::from_millis(
-    crate::view::pane_particles::HANDOFF_RIPPLE_TICKS as u64 * 16 + 50,
-);
+use crate::view::pane_particles::HANDOFF_RIPPLE_TICKS;
+
+/// When a handoff ripple that waits `delay` effect ticks of 16 ms has played, with a frame to
+/// spare.
+fn agent_handoff_end(delay: u32) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::from(delay + HANDOFF_RIPPLE_TICKS) * 16 + 50)
+}
 
 /// The ripple has played: drop it, so its pane stops asking for effect ticks.
 pub(crate) fn agent_handoff_ended(

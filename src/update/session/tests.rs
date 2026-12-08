@@ -4570,3 +4570,129 @@ fn guest_role_mirrors_roster_live_and_renamed_keeps_owner_prefix() {
         );
     });
 }
+
+/// With both panes on screen, the receiving pane's ripple follows the sending pane's, so the light
+/// reads as passing from one to the other. A sender off screen leaves nothing to follow, so its
+/// receiver lights at once rather than after a ripple nobody saw.
+#[test]
+fn a_receiver_ripples_after_its_sender_only_when_both_are_on_screen() {
+    use crate::control::{AgentRequestState, AgentRequestSummary};
+    use crate::session::protocol::{AgentRecord, AgentRef};
+    use crate::state::HandoffDirection::{Receive, Send};
+    use crate::view::pane_particles::HANDOFF_RIPPLE_TICKS;
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(crate::AppRoot::default());
+        settle_command_link(&mut backend);
+        let epoch = backend.state().runtime_epoch;
+        let (asker, answerer, hidden) = {
+            let state = backend.state_mut();
+            state.config.animations.enabled = true;
+            state.config.animations.agent_handoff = true;
+            let asker = state.focused_pane().expect("initial pane");
+            let (answerer, hidden) = (asker + 1, asker + 2);
+            let make_agent = |pane: &mut crate::state::Pane| {
+                pane.terminal.detected_agent = agent_pane("idle").detected_agent;
+                pane.agents
+                    .push(AgentRecord::from(AgentRef::for_test(pane.id, 1, None)));
+            };
+            let new_agent_pane = |id| {
+                let mut pane = crate::state::Pane::new(id, 1000, tui_lipan::FloatRect::default());
+                make_agent(&mut pane);
+                pane
+            };
+            make_agent(crate::pane::lifecycle::find_pane_mut(state, asker).unwrap());
+            state.current_mut().workspaces[0]
+                .panes
+                .push(new_agent_pane(answerer));
+            let workspaces = &mut state.current_mut().workspaces;
+            assert!(workspaces.len() > 1, "a second workspace to hide a pane in");
+            workspaces[1].panes.push(new_agent_pane(hidden));
+            (asker, answerer, hidden)
+        };
+        let request = |id: &str, from, to, state| AgentRequestSummary {
+            id: id.into(),
+            root: id.into(),
+            conversation: None,
+            parent: None,
+            from: Some(AgentRef::for_test(from, 1, None)),
+            from_label: None,
+            from_handle: None,
+            to: AgentRef::for_test(to, 1, None),
+            to_label: None,
+            to_handle: None,
+            no_reply: false,
+            state,
+            reason: None,
+            response_source: None,
+            response_complete: None,
+            response_truncated: None,
+            created_at_unix_ms: 1000,
+            updated_at_unix_ms: 1000,
+            delivered_at_unix_ms: None,
+            earlier_evicted: false,
+        };
+        let change = |backend: &mut TestBackend<crate::AppRoot>, requests| {
+            backend
+                .dispatch(Msg::AgentRequestsChanged {
+                    epoch,
+                    requests,
+                    server_now_unix_ms: 1000,
+                })
+                .unwrap();
+        };
+        let ripple = |backend: &TestBackend<crate::AppRoot>, pane| {
+            let state = backend.state();
+            let pty_generation = crate::view::agent_requests::pty_generation(state, pane)
+                .unwrap_or_else(|| {
+                    crate::pane::lifecycle::find_pane_in_namespace(state, pane, false)
+                        .unwrap()
+                        .pty_generation
+                });
+            state.agent_handoff.ripple(crate::state::HandoffTarget {
+                attachment: epoch,
+                pane,
+                pty_generation,
+            })
+        };
+
+        change(
+            &mut backend,
+            vec![
+                request("rq_seen", asker, answerer, AgentRequestState::Queued),
+                request("rq_hidden", hidden, asker, AgentRequestState::Queued),
+            ],
+        );
+        change(
+            &mut backend,
+            vec![
+                request("rq_seen", asker, answerer, AgentRequestState::Active),
+                request("rq_hidden", hidden, asker, AgentRequestState::Queued),
+            ],
+        );
+        let (sent, Send) = ripple(&backend, asker).expect("the asker sent") else {
+            panic!("the asker sends");
+        };
+        assert_eq!(
+            ripple(&backend, answerer),
+            Some((sent + u64::from(HANDOFF_RIPPLE_TICKS), Receive)),
+            "the answerer's ripple starts as the asker's ends"
+        );
+
+        change(
+            &mut backend,
+            vec![
+                request("rq_seen", asker, answerer, AgentRequestState::Active),
+                request("rq_hidden", hidden, asker, AgentRequestState::Active),
+            ],
+        );
+        let (sent, Send) = ripple(&backend, hidden).expect("the hidden pane sent") else {
+            panic!("the hidden pane sends");
+        };
+        assert_eq!(
+            ripple(&backend, asker),
+            Some((sent, Receive)),
+            "a receiver whose sender is off screen lights at once"
+        );
+    });
+}

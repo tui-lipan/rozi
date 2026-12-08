@@ -25,7 +25,7 @@ pub(crate) fn particle_pane(
     key: Key,
     theme: &Theme,
     fill_viewport: bool,
-    handoff: Option<(u64, crate::state::HandoffDirection)>,
+    handoff: Option<PaneHandoff>,
 ) -> (FloatRect, Element) {
     // Keep this wrapper mounted at rest as well: changing terminal ancestry on the final frame
     // would lose focus and force a terminal remount. Only the effect itself comes and goes.
@@ -82,13 +82,8 @@ pub(crate) fn particle_pane(
             theme.border_active,
         ));
     }
-    if let Some((start_tick, direction)) = handoff {
-        scope = scope.effect(handoff_ripple(
-            inner,
-            start_tick,
-            direction,
-            theme.border_active,
-        ));
+    if let Some(handoff) = handoff {
+        scope = scope.effect(handoff_ripple(inner, handoff, theme.border_active));
     }
     let outer = FloatRect {
         x: f32::from(left),
@@ -99,20 +94,41 @@ pub(crate) fn particle_pane(
     (outer, Element::from(scope).key(key))
 }
 
+/// A handoff ripple to run around a pane.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PaneHandoff {
+    /// The effect tick the ripple starts on.
+    pub(crate) start_tick: u64,
+    pub(crate) direction: crate::state::HandoffDirection,
+    /// Whether the pane's title sits on its own row above the frame: the ripple keeps to the frame
+    /// and leaves that row alone.
+    pub(crate) title_row: bool,
+}
+
 /// How long a handoff ripple runs, in effect ticks of 16 ms.
 pub(crate) const HANDOFF_RIPPLE_TICKS: u32 = 54;
 
-/// Light running along `pane`'s border, anchored at the request marks in its top right. A pane
+/// Light running along `pane`'s border, anchored below the request marks in its top right. A pane
 /// that sent a request or an answer lets it run outward from the marks; the pane that received it
-/// gathers it inward into them, at full strength, so the receiver leads and a pair started on the
-/// same tick reads as one exchange.
-fn handoff_ripple(
-    pane: Rect,
-    start_tick: u64,
-    direction: crate::state::HandoffDirection,
-    color: Color,
-) -> VisualEffect {
+/// gathers it inward into them, at full strength, once the sender's has run, so the light reads
+/// as passing from one pane to the other.
+fn handoff_ripple(pane: Rect, handoff: PaneHandoff, color: Color) -> VisualEffect {
     use crate::state::HandoffDirection;
+    let PaneHandoff {
+        start_tick,
+        direction,
+        title_row,
+    } = handoff;
+    // The frame: below a separate title row, the whole pane otherwise.
+    let pane = if title_row && pane.h > 1 {
+        Rect {
+            y: pane.y + 1,
+            h: pane.h - 1,
+            ..pane
+        }
+    } else {
+        pane
+    };
     let (w, h) = (f32::from(pane.w), f32::from(pane.h));
     let reach = w.hypot(h) + 2.0;
     let (radius, strength) = match direction {

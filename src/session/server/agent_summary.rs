@@ -60,7 +60,7 @@ impl SessionServer {
                     answered: runtime.answered,
                     changed_at: pane.agent.summary_changed_at,
                     handle: runtime.handle,
-                    numbered: None,
+                    numbered: false,
                 });
             }
         }
@@ -79,7 +79,7 @@ impl SessionServer {
             summary.numbered = summary
                 .handle
                 .as_deref()
-                .map(|handle| handles.is_numbered(handle));
+                .is_some_and(|handle| handles.is_numbered(handle));
         }
         // `panes` is a hash map, so without this the wire order would vary between polls and a
         // client diffing two snapshots would see churn that never happened. Stable, so a pane's

@@ -2734,7 +2734,7 @@ fn monitored_agent(
         answered: 0,
         changed_at: 0,
         handle: None,
-        numbered: None,
+        numbered: false,
     }
 }
 
@@ -3035,11 +3035,11 @@ fn clustered_task_rows_keep_numbered_agent_names_visible() {
         backend.state_mut().config.sidebar.layout.left.width = 40;
         let mut first = monitored_agent("backend", 4, "working");
         first.handle = Some("codex-2".into());
-        first.numbered = Some(true);
+        first.numbered = true;
         first.task = Some("Fix SSH reconnect".into());
         let mut second = monitored_agent("backend", 5, "working");
         second.handle = Some("codex-5".into());
-        second.numbered = Some(true);
+        second.numbered = true;
         second.task = Some("Fix SSH reconnect".into());
         backend.state_mut().local_agent_snapshot =
             Some(crate::session::discovery::LocalAgentSnapshot {
@@ -3057,11 +3057,11 @@ fn clustered_task_rows_keep_numbered_agent_names_visible() {
 
         let mut dev = monitored_agent("dev", 4, "working");
         dev.handle = Some("codex-1".into());
-        dev.numbered = Some(false);
+        dev.numbered = false;
         dev.task = Some("Fix SSH reconnect".into());
         let mut api = monitored_agent("api", 5, "working");
         api.handle = Some("codex-1".into());
-        api.numbered = Some(false);
+        api.numbered = false;
         api.task = Some("Fix SSH reconnect".into());
         backend.state_mut().local_agent_snapshot =
             Some(crate::session::discovery::LocalAgentSnapshot {

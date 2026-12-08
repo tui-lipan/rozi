@@ -318,7 +318,6 @@ fn summary_row(
     agent: &crate::session::protocol::AgentSummary,
     target: Option<&crate::session::remote::RemoteTarget>,
     projects: &[crate::session::protocol::ProjectSummary],
-    name: crate::view::agent_names::AgentName,
 ) -> GlobalAgentRow {
     let checkout =
         crate::session::protocol::checkout_of(projects, &agent.session, agent.pane(), agent.row());
@@ -337,7 +336,7 @@ fn summary_row(
         agent_id: agent.agent.clone(),
         checkout: checkout.map(AgentCheckout::from_summary),
         agent: agent.label.clone(),
-        name,
+        name: crate::view::agent_names::AgentName::from_summary(agent),
         handle: agent.handle.clone(),
         task: agent
             .task
@@ -462,18 +461,8 @@ fn monitor_agent_rows(
                     })
                 })
                 .map(move |(index, agent)| {
-                    let name = crate::view::agent_names::AgentName::from_summary(agent, || {
-                        // Older servers omit `numbered`; fall back to counting handles within
-                        // the agent's own session.
-                        crate::view::agent_names::SessionHandles::new(
-                            agents
-                                .iter()
-                                .filter(|other| other.session == agent.session)
-                                .filter_map(|other| other.handle.as_deref()),
-                        )
-                    });
                     (
-                        summary_row(state, agent, target, projects, name),
+                        summary_row(state, agent, target, projects),
                         (agent.pane(), index),
                     )
                 })
@@ -591,7 +580,7 @@ mod tests {
             answered: 0,
             changed_at: 0,
             handle: None,
-            numbered: None,
+            numbered: false,
         }
     }
 
@@ -1221,34 +1210,23 @@ mod tests {
     }
 
     /// Monitored summaries follow the server's `numbered` decision so a lone live agent that still
-    /// shares a conversation with an exited partner keeps its number, while older servers without
-    /// the field still fall back to numbering across the session's live summaries.
+    /// shares a conversation with an exited partner keeps its number.
     #[test]
-    fn monitored_summaries_follow_the_servers_numbering_and_fall_back_for_older_servers() {
+    fn monitored_summaries_follow_the_servers_numbering() {
         let mut solo_numbered = summary("api", 2, "idle");
         solo_numbered.handle = Some("codex-2".into());
-        solo_numbered.numbered = Some(true);
+        solo_numbered.numbered = true;
 
         let mut solo_plain = summary("web", 3, "idle");
         solo_plain.handle = Some("codex-2".into());
-        solo_plain.numbered = Some(false);
+        solo_plain.numbered = false;
 
-        let mut legacy_one = summary("legacy", 4, "idle");
-        legacy_one.handle = Some("codex-1".into());
-        let mut legacy_two = summary("legacy", 5, "idle");
-        legacy_two.handle = Some("codex-2".into());
-
-        let state = state_with_hosts(&[(
-            "workbox",
-            vec![solo_numbered, solo_plain, legacy_one, legacy_two],
-        )]);
+        let state = state_with_hosts(&[("workbox", vec![solo_numbered, solo_plain])]);
         let names: Vec<(crate::pane::id::PaneId, String)> = global_agent_rows(&state)
             .into_iter()
             .map(|row| (row.location.pane(), row.name.text()))
             .collect();
         assert!(names.contains(&(2, "Codex 2".to_string())), "{names:?}");
         assert!(names.contains(&(3, "Codex".to_string())), "{names:?}");
-        assert!(names.contains(&(4, "Codex 1".to_string())), "{names:?}");
-        assert!(names.contains(&(5, "Codex 2".to_string())), "{names:?}");
     }
 }

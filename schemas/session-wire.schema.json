@@ -500,11 +500,8 @@
           "type": "string"
         },
         "numbered": {
-          "description": "Whether this agent carries its handle's number beside another of its kind in its session\n(live or in a shown conversation). Absent from servers that do not compute it; clients then\nfall back to counting handles across the session's summaries.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "description": "Whether this agent carries its handle's number beside another of its kind in its session\n(live or in a shown conversation).",
+          "type": "boolean"
         },
         "reason": {
           "description": "Why the agent is in its state, as it said (`Permission required`).",

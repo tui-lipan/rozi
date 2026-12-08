@@ -24,25 +24,18 @@ impl AgentName {
         }
     }
 
-    /// The name of a monitored `summary`, using the server's numbering decision when present and
-    /// falling back to `fallback` (the session's summaries) for servers that do not send it.
-    pub(crate) fn from_summary(
-        summary: &crate::session::protocol::AgentSummary,
-        fallback: impl FnOnce() -> SessionHandles,
-    ) -> Self {
-        let number = match summary.numbered {
-            Some(true) => summary
-                .handle
-                .as_deref()
-                .and_then(crate::session::protocol::split_agent_handle)
-                .map(|(_, number)| number),
-            Some(false) => None,
-            None => {
-                fallback()
-                    .name(&summary.label, summary.handle.as_deref())
-                    .number
-            }
-        };
+    /// The name of a monitored `summary`, using the server's numbering decision.
+    pub(crate) fn from_summary(summary: &crate::session::protocol::AgentSummary) -> Self {
+        let number = summary
+            .numbered
+            .then(|| {
+                summary
+                    .handle
+                    .as_deref()
+                    .and_then(crate::session::protocol::split_agent_handle)
+                    .map(|(_, number)| number)
+            })
+            .flatten();
         Self {
             label: summary.label.clone(),
             number,

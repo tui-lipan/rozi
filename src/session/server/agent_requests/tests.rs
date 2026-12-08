@@ -3575,12 +3575,12 @@ fn a_summary_stays_numbered_after_a_conversation_partner_exits() {
         .find(|summary| summary.pane() == 2)
         .expect("live claude summary");
     assert_eq!(claude.handle.as_deref(), Some("claude-2"));
-    assert_eq!(claude.numbered, Some(true));
+    assert!(claude.numbered);
 
     let codex = summaries
         .iter()
         .find(|summary| summary.pane() == 3)
         .expect("solo codex summary");
     assert_eq!(codex.handle.as_deref(), Some("codex-1"));
-    assert_eq!(codex.numbered, Some(false));
+    assert!(!codex.numbered);
 }

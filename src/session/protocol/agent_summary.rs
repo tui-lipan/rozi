@@ -60,10 +60,9 @@ pub struct AgentSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
     /// Whether this agent carries its handle's number beside another of its kind in its session
-    /// (live or in a shown conversation). Absent from servers that do not compute it; clients then
-    /// fall back to counting handles across the session's summaries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub numbered: Option<bool>,
+    /// (live or in a shown conversation).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub numbered: bool,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -125,7 +124,7 @@ mod tests {
             answered: 0,
             changed_at: 0,
             handle: None,
-            numbered: None,
+            numbered: false,
         };
         use super::super::AgentState::{Idle, Working};
         assert!(summary(1, Working).same_agent(&summary(1, Idle)));

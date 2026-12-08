@@ -2372,6 +2372,8 @@ mod tests {
             drag_rect: FloatRect::default(),
             pointer_x: 0,
             pointer_y: 0,
+            drop_rect: None,
+            drop_jump: 0.0,
         });
 
         let carried = &state.current().workspaces[0].panes[0];

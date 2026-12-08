@@ -1988,6 +1988,8 @@ fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes_bod
             drag_rect: tui_lipan::FloatRect::default(),
             pointer_x: 0,
             pointer_y: 0,
+            drop_rect: None,
+            drop_jump: 0.0,
         });
     }
     backend

@@ -175,6 +175,8 @@ fn none_removes_frames_while_dividers_draw_only_internal_splits() {
             },
             pointer_x: 5,
             pointer_y: 3,
+            drop_rect: None,
+            drop_jump: 0.0,
         });
         moving.render();
         assert_eq!(

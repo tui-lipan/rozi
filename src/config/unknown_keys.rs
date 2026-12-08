@@ -143,6 +143,7 @@ const PANE_KEYS: &[&str] = &[
     "alert_paint",
     "alert",
     "keep_special_borders",
+    "drop_preview",
     "background_follows_terminal",
     "border_style",
     "float_border_style",

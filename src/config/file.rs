@@ -531,6 +531,7 @@ pub(super) struct PaneFileConfig {
     alert_paint: Option<String>,
     pub(super) alert: PaneAlertFileConfig,
     keep_special_borders: Option<bool>,
+    drop_preview: Option<bool>,
     background_follows_terminal: Option<bool>,
     border_style: Option<String>,
     float_border_style: Option<String>,
@@ -1353,6 +1354,9 @@ fn load_config_for_client(
     }
     if let Some(keep_special_borders) = parsed.pane.keep_special_borders {
         config.pane.keep_special_borders = keep_special_borders;
+    }
+    if let Some(drop_preview) = parsed.pane.drop_preview {
+        config.pane.drop_preview = drop_preview;
     }
     if let Some(border_mode) = parsed.pane.border_mode.as_deref() {
         match PaneBorderMode::parse(border_mode) {

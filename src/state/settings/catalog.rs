@@ -932,6 +932,13 @@ pub static SETTINGS: &[SettingSpec] = {
             },
         ),
         row(
+            ToggleDropPreview,
+            G::Input,
+            "Drop preview",
+            &["mouse", "drag", "move", "placeholder", "guide"],
+            toggle(config_field!(pane.drop_preview), "pane", "drop_preview"),
+        ),
+        row(
             EditScrollMultiplier,
             G::Input,
             "Scroll multiplier",

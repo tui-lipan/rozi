@@ -757,6 +757,8 @@ pub struct PaneConfig {
     pub highlight_focused_titlebar: bool,
     /// Whether moving the mouse over a pane focuses it.
     pub focus_on_hover: bool,
+    /// Whether dragging a tiled pane outlines the slot it would drop into.
+    pub drop_preview: bool,
     /// Modifier that temporarily suspends hover focus while held.
     pub focus_on_hover_pause_modifier: HoverFocusPauseModifier,
     /// Whether the workbar (workspace tabs, mode chips, etc.) is shown.
@@ -867,6 +869,7 @@ impl Default for PaneConfig {
             alert_border: AlertMode::Pulse,
             alert_paint: PaneAlertPaint::Both,
             alert_colors: PaneAlertColors::default(),
+            drop_preview: false,
             keep_special_borders: true,
             background_follows_terminal: false,
             border_style: PaneBorderStyle::Rounded,

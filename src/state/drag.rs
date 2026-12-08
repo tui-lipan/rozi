@@ -34,6 +34,11 @@ pub struct MoveSession {
     /// drop exactly like a mouse release before changing the pane's mode.
     pub pointer_x: i32,
     pub pointer_y: i32,
+    /// Canvas rect a tiled pane would land in if released now, kept while `drop_preview` is on.
+    pub drop_rect: Option<FloatRect>,
+    /// How far, in cells, the outline's last change of target moved its farthest edge. The view
+    /// glides a long jump faster, so a quick sweep across the screen does not trail behind.
+    pub drop_jump: f32,
 }
 
 /// A split-boundary drag in flight. The session is the authority for the whole gesture: it records

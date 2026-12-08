@@ -140,6 +140,8 @@ To move or resize a pane with the mouse, start a left drag (move) or right drag 
 the modifier (`Alt` by default) held. Once the drag starts, you can release the modifier and
 keep dragging.
 Instead of holding the modifier, you can press the prefix before dragging.
+To see where a dragged tiled pane will land before you release it, turn on `[pane].drop_preview`
+or **Input › Drop preview** in Settings. An empty frame then shows the slot it would take.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

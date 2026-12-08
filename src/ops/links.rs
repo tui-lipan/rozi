@@ -2049,10 +2049,6 @@ mod tests {
             Some((view.open.clone()?, view.message.as_ref()?.request.clone()))
         };
 
-        // Each entry is `(label, titlebar, border_mode, title_style, title_text, has_clickable_marks)`.
-        // `border+separate` renders its title via `Frame::titles(BorderLabels)`, whose labels are
-        // not yet individually clickable; the other seven modes render `title_trailer` with its
-        // own `MouseRegion` that receives clicks through the `click_through` resize strip.
         let cases = [
             (
                 "border+merged (seam, inline)",
@@ -2060,7 +2056,6 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Padded,
                 "worker",
-                true,
             ),
             (
                 "border+merged truncated (seam, inline)",
@@ -2068,7 +2063,6 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Padded,
                 "a-very-long-pane-title-that-must-truncate-before-the-agent-marks",
-                true,
             ),
             (
                 "border+dividers (divider, inline)",
@@ -2076,7 +2070,6 @@ mod tests {
                 PaneBorderMode::Dividers,
                 CapStyle::Padded,
                 "worker",
-                true,
             ),
             (
                 "integrated+merged+padded (seam, 2-cell right pad)",
@@ -2084,7 +2077,6 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Padded,
                 "worker",
-                true,
             ),
             (
                 "integrated+merged+half (seam, 1-cell right cap)",
@@ -2092,7 +2084,6 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Half,
                 "worker",
-                true,
             ),
             (
                 "integrated+separate+padded (in-frame, 2-cell right inset)",
@@ -2100,7 +2091,6 @@ mod tests {
                 PaneBorderMode::Separate,
                 CapStyle::Padded,
                 "worker",
-                true,
             ),
             (
                 "border+separate (in-frame BorderLabels, 2-cell right inset)",
@@ -2108,7 +2098,6 @@ mod tests {
                 PaneBorderMode::Separate,
                 CapStyle::Padded,
                 "worker",
-                false,
             ),
             (
                 "bar+separate (in-frame bar, 1-cell right pad)",
@@ -2116,11 +2105,10 @@ mod tests {
                 PaneBorderMode::Separate,
                 CapStyle::Padded,
                 "worker",
-                true,
             ),
         ];
 
-        for (label, titlebar, border_mode, title_style, title_text, has_clickable_marks) in cases {
+        for (label, titlebar, border_mode, title_style, title_text) in cases {
             {
                 let state = backend.state_mut();
                 state.config.pane.titlebar = titlebar;
@@ -2147,18 +2135,16 @@ mod tests {
                 .unwrap_or_else(|| panic!("[{label}] expected `{marks}` in frame:\n{text}"));
 
             // First and last cell of the visible marks open Agent conversations through the strip.
-            if has_clickable_marks {
-                for hit_x in [col_start, col_end - 1] {
-                    backend.dispatch(Msg::CloseAgentConversations).unwrap();
-                    backend.dispatch(Msg::FocusPane(left_id)).unwrap();
-                    backend.render();
-                    click(&mut backend, hit_x, row);
-                    assert_eq!(
-                        reading(&backend),
-                        Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
-                        "[{label}] clicking visible mark cell ({hit_x}, {row}) (span {col_start}..{col_end}) should open conversation:\n{text}"
-                    );
-                }
+            for hit_x in [col_start, col_end - 1] {
+                backend.dispatch(Msg::CloseAgentConversations).unwrap();
+                backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+                backend.render();
+                click(&mut backend, hit_x, row);
+                assert_eq!(
+                    reading(&backend),
+                    Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
+                    "[{label}] clicking visible mark cell ({hit_x}, {row}) (span {col_start}..{col_end}) should open conversation:\n{text}"
+                );
             }
 
             // Immediately before the marks is the separator inside the title: must focus the pane

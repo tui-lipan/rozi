@@ -9,7 +9,6 @@ use crate::layout::tiling::PanePlacement;
 use crate::layout::{
     ordered_panes, placement_for, workspace_target_rects_excluding_with_visible_and_float_bounds,
 };
-use crate::pane::chrome::PaneTitlebarMode;
 use crate::pane::id::PaneId;
 use crate::state::ChromeSlot;
 
@@ -17,9 +16,8 @@ use super::animation;
 use super::canvas_rect_to_root;
 use super::pane::pane_title_bg;
 use super::pane::{
-    PaneFrameChrome, PaneKind, PaneMerge, ResizeTitle, divider_title_element,
-    in_frame_title_marks_layout, pane_border_alert, pane_element, pane_frame_chrome,
-    pane_has_tile_above, seam_title_element, tiled_resize_strips,
+    PaneFrameChrome, PaneKind, PaneMerge, divider_title_element, pane_border_alert, pane_element,
+    pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
 };
 
 /// Everything that differs between the two pane-tree layers rozi draws: the attachment's active
@@ -237,7 +235,6 @@ pub(crate) fn render_workspace_panes(
     let mut divider_title_panes = Vec::new();
     let mut divider_alerts = Vec::new();
     let mut seam_titles: Vec<(FloatRect, Element)> = Vec::new();
-    let mut resize_titles = Vec::new();
     let resize_strips_enabled = tiled_resize_strips_enabled(ctx, layer);
     let mut animating_tiles: Vec<(FloatRect, Element)> = Vec::new();
     let mut dragged_tiles: Vec<(FloatRect, Element)> = Vec::new();
@@ -479,7 +476,6 @@ pub(crate) fn render_workspace_panes(
             (0.0, 0.0)
         };
         let mut chrome = pane_frame_chrome(ctx, pane, focused_pane, kind);
-        let show_border = chrome.show_border;
         chrome.show_border &= scales;
         let element = clipped_pane_element(
             element,
@@ -530,36 +526,6 @@ pub(crate) fn render_workspace_panes(
                 h: 1.0,
             };
             seam_titles.push((title_rect, seam.element));
-            if resize_strips_enabled && !pane.closing {
-                resize_titles.push(ResizeTitle {
-                    pane_id: pane.id,
-                    rect: title_rect.to_rect(),
-                    marks_layout: seam.marks_layout,
-                });
-            }
-        } else if resize_strips_enabled
-            && settled
-            && !pane.closing
-            && !pane.floating
-            && !pane.fullscreen
-            && moving.is_none()
-            && pane_config.show_titles
-            && !title_on_divider
-        {
-            let mut title_rect = render_rect.to_rect();
-            if pane_config.titlebar == PaneTitlebarMode::Inset && show_border {
-                title_rect = title_rect.inset(Padding::BORDER);
-            }
-            if left_seam && super::pane::title_cap_style(ctx).chars().is_none() {
-                title_rect.x += 1;
-                title_rect.w = title_rect.w.saturating_sub(1);
-            }
-            title_rect.h = title_rect.h.min(1);
-            resize_titles.push(ResizeTitle {
-                pane_id: pane.id,
-                rect: title_rect,
-                marks_layout: in_frame_title_marks_layout(ctx, pane_config.titlebar, show_border),
-            });
         }
         // Closing tiles finish above the live tiled layout. Backdrop-aware reveal effects let
         // the expanding neighbor show through wherever the closing effect has erased content.
@@ -660,28 +626,19 @@ pub(crate) fn render_workspace_panes(
                         } else {
                             0
                         };
-                        if let Some(title) =
-                            divider_title_element(ctx, pane, focused_pane, border_pad_left)
-                        {
-                            if resize_strips_enabled {
-                                resize_titles.push(ResizeTitle {
-                                    pane_id: below,
-                                    rect: divider_rect,
-                                    marks_layout: title.marks_layout,
-                                });
-                            }
+                        if let Some(title) = divider_title_element(ctx, pane, focused_pane) {
                             line = match pane_config.titlebar {
                                 // Embed the title in the line, like a Frame border header: one leading
                                 // `─` after any `├` junction, and no trailing gap before the line
                                 // continues. Horizontal dividers extend one cell into a vertical for
                                 // that junction, so inset past the junction cell when present.
                                 crate::pane::chrome::PaneTitlebarMode::Border => line
-                                    .label(title.element)
+                                    .label(title)
                                     .label_alignment(Align::Start)
                                     .label_padding_axes(border_pad_left, 0),
                                 // Fill the whole gap row with the titlebar strip, replacing the line.
                                 crate::pane::chrome::PaneTitlebarMode::Integrated => line
-                                    .label(title.element)
+                                    .label(title)
                                     .label_alignment(Align::Stretch)
                                     .label_padding(0),
                                 crate::pane::chrome::PaneTitlebarMode::Bar
@@ -709,7 +666,7 @@ pub(crate) fn render_workspace_panes(
     if resize_strips_enabled {
         // Draggable strips sit above every tiled pane but below floating/fullscreen panes, so a
         // floating pane occludes split handles underneath it instead of passing drag events through.
-        for (rect, element) in tiled_resize_strips(ctx, &placements, workspace, &resize_titles) {
+        for (rect, element) in tiled_resize_strips(ctx, &placements, workspace) {
             canvas = canvas.child_at(rect, element);
         }
     }

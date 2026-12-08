@@ -45,7 +45,7 @@ exclude = [
 
 [dependencies]
 # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
-tui-lipan = { version = "0.53.0", features = [
+tui-lipan = { version = "0.54.0", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",

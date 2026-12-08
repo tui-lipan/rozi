@@ -1953,6 +1953,10 @@ mod tests {
             Some((view.open.clone()?, view.message.as_ref()?.request.clone()))
         };
 
+        // Each entry is `(label, titlebar, border_mode, title_style, title_text, has_clickable_marks)`.
+        // `border+separate` renders its title via `Frame::titles(BorderLabels)`, whose labels are
+        // not yet individually clickable; the other seven modes render `title_trailer` with its
+        // own `MouseRegion` that receives clicks through the `click_through` resize strip.
         let cases = [
             (
                 "border+merged (seam, inline)",
@@ -1960,6 +1964,7 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Padded,
                 "worker",
+                true,
             ),
             (
                 "border+merged truncated (seam, inline)",
@@ -1967,6 +1972,7 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Padded,
                 "a-very-long-pane-title-that-must-truncate-before-the-agent-marks",
+                true,
             ),
             (
                 "border+dividers (divider, inline)",
@@ -1974,6 +1980,7 @@ mod tests {
                 PaneBorderMode::Dividers,
                 CapStyle::Padded,
                 "worker",
+                true,
             ),
             (
                 "integrated+merged+padded (seam, 2-cell right pad)",
@@ -1981,6 +1988,7 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Padded,
                 "worker",
+                true,
             ),
             (
                 "integrated+merged+half (seam, 1-cell right cap)",
@@ -1988,6 +1996,7 @@ mod tests {
                 PaneBorderMode::Merged,
                 CapStyle::Half,
                 "worker",
+                true,
             ),
             (
                 "integrated+separate+padded (in-frame, 2-cell right inset)",
@@ -1995,6 +2004,7 @@ mod tests {
                 PaneBorderMode::Separate,
                 CapStyle::Padded,
                 "worker",
+                true,
             ),
             (
                 "border+separate (in-frame BorderLabels, 2-cell right inset)",
@@ -2002,6 +2012,7 @@ mod tests {
                 PaneBorderMode::Separate,
                 CapStyle::Padded,
                 "worker",
+                false,
             ),
             (
                 "bar+separate (in-frame bar, 1-cell right pad)",
@@ -2009,10 +2020,11 @@ mod tests {
                 PaneBorderMode::Separate,
                 CapStyle::Padded,
                 "worker",
+                true,
             ),
         ];
 
-        for (label, titlebar, border_mode, title_style, title_text) in cases {
+        for (label, titlebar, border_mode, title_style, title_text, has_clickable_marks) in cases {
             {
                 let state = backend.state_mut();
                 state.config.pane.titlebar = titlebar;
@@ -2038,17 +2050,19 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("[{label}] expected `{marks}` in frame:\n{text}"));
 
-            // First and last cell of the visible marks open Agent conversations.
-            for hit_x in [col_start, col_end - 1] {
-                backend.dispatch(Msg::CloseAgentConversations).unwrap();
-                backend.dispatch(Msg::FocusPane(left_id)).unwrap();
-                backend.render();
-                click(&mut backend, hit_x, row);
-                assert_eq!(
-                    reading(&backend),
-                    Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
-                    "[{label}] clicking visible mark cell ({hit_x}, {row}) (span {col_start}..{col_end}) should open conversation:\n{text}"
-                );
+            // First and last cell of the visible marks open Agent conversations through the strip.
+            if has_clickable_marks {
+                for hit_x in [col_start, col_end - 1] {
+                    backend.dispatch(Msg::CloseAgentConversations).unwrap();
+                    backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+                    backend.render();
+                    click(&mut backend, hit_x, row);
+                    assert_eq!(
+                        reading(&backend),
+                        Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
+                        "[{label}] clicking visible mark cell ({hit_x}, {row}) (span {col_start}..{col_end}) should open conversation:\n{text}"
+                    );
+                }
             }
 
             // Immediately before the marks is the separator inside the title: must focus the pane
@@ -2071,6 +2085,63 @@ mod tests {
                         "[{label}] clicking non-mark title cell ({miss_x}, {row}) should focus bottom pane"
                     );
                 }
+            }
+
+            // Prove a resize strip actually sits over these marks: dragging from the first mark
+            // cell resizes the split instead of opening Agent conversations or focusing the pane.
+            backend.dispatch(Msg::CloseAgentConversations).unwrap();
+            backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+            backend.render();
+            for (y, kind) in [
+                (row, MouseKind::Down(MouseButton::Left)),
+                (row + 1, MouseKind::Drag(MouseButton::Left)),
+                (row + 1, MouseKind::Up(MouseButton::Left)),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x: col_start,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(
+                reading(&backend),
+                None,
+                "[{label}] dragging the strip over the marks must not open Agent conversations"
+            );
+            assert_eq!(
+                backend.state().focused_pane(),
+                Some(left_id),
+                "[{label}] dragging the strip over the marks must not steal focus"
+            );
+            let shifted_row = backend
+                .capture_frame()
+                .plain_text()
+                .lines()
+                .position(|line| line.contains(marks))
+                .expect("marks should still be visible after drag")
+                as u16;
+            assert_eq!(
+                shifted_row,
+                row + 1,
+                "[{label}] dragging from the marks cell should resize the split down by one row"
+            );
+            // Drag back so later cases start from the same balanced split.
+            for (y, kind) in [
+                (shifted_row, MouseKind::Down(MouseButton::Left)),
+                (row, MouseKind::Drag(MouseButton::Left)),
+                (row, MouseKind::Up(MouseButton::Left)),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x: col_start,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
             }
         }
     }

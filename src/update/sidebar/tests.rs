@@ -3019,6 +3019,70 @@ fn several_runs_of_one_agent_in_a_checkout_cluster_under_it() {
     });
 }
 
+/// Two runs of one agent with the same task inside an expanded cluster still tell apart by their
+/// numbered names (`Codex 2` vs `Codex 5`), while unnumbered runs from separate sessions omit the
+/// redundant agent label beneath their cluster.
+#[test]
+fn clustered_task_rows_keep_numbered_agent_names_visible() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = focused_sidebar_backend(vec![SidebarTab::agents()]);
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 30,
+        });
+        backend.state_mut().config.sidebar.layout.left.width = 40;
+        let mut first = monitored_agent("backend", 4, "working");
+        first.handle = Some("codex-2".into());
+        first.numbered = Some(true);
+        first.task = Some("Fix SSH reconnect".into());
+        let mut second = monitored_agent("backend", 5, "working");
+        second.handle = Some("codex-5".into());
+        second.numbered = Some(true);
+        second.task = Some("Fix SSH reconnect".into());
+        backend.state_mut().local_agent_snapshot =
+            Some(crate::session::discovery::LocalAgentSnapshot {
+                sessions: Vec::new(),
+                agents: vec![first, second],
+                projects: vec![project("backend", "/x/rozi", None, "master", &[4, 5])],
+            });
+        let lines = agents_tab_lines(&mut backend);
+        assert!(
+            lines.iter().any(|line| line.contains("Codex 2"))
+                && lines.iter().any(|line| line.contains("Codex 5")),
+            "clustered runs with the same task keep their numbered names:\n{}",
+            lines.join("\n")
+        );
+
+        let mut dev = monitored_agent("dev", 4, "working");
+        dev.handle = Some("codex-1".into());
+        dev.numbered = Some(false);
+        dev.task = Some("Fix SSH reconnect".into());
+        let mut api = monitored_agent("api", 5, "working");
+        api.handle = Some("codex-1".into());
+        api.numbered = Some(false);
+        api.task = Some("Fix SSH reconnect".into());
+        backend.state_mut().local_agent_snapshot =
+            Some(crate::session::discovery::LocalAgentSnapshot {
+                sessions: Vec::new(),
+                agents: vec![dev, api],
+                projects: vec![
+                    project("dev", "/x/rozi", None, "master", &[4]),
+                    project("api", "/x/rozi", None, "master", &[5]),
+                ],
+            });
+        let lines = agents_tab_lines(&mut backend);
+        let codex_lines = lines.iter().filter(|line| line.contains("Codex")).count();
+        assert_eq!(
+            codex_lines,
+            1,
+            "unnumbered runs beneath a Codex cluster do not repeat the bare agent name:\n{}",
+            lines.join("\n")
+        );
+    });
+}
+
 /// An agent run reads the same in Agents as in Activity: its work with its session on the right, then
 /// its state, then why. A long task cannot push the session off its line, and in a narrow tab the
 /// agent's name gives way before the reason, and the reason before the state.

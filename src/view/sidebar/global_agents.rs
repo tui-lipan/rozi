@@ -491,11 +491,14 @@ impl Layout<'_> {
     /// is in it.
     ///
     /// On its own, a run that named its work ends its detail line with the agent's name, the first
-    /// thing to give way. Beneath a cluster, which already names the agent, it leaves it out.
+    /// thing to give way. Beneath a cluster, which already names the agent, it leaves out an
+    /// unnumbered name, and keeps a numbered one (`Codex 2`) so runs of the same agent with the
+    /// same task stay apart.
     fn run_row(&self, row: &GlobalAgentRow, in_cluster: bool) -> SidebarRow {
         let theme = &self.state.theme;
         let title_style = super::super::fg_only(&theme.primary);
-        let agent = (!in_cluster && row.work().is_some()).then(|| row.name.text());
+        let agent = (row.work().is_some() && (!in_cluster || row.name.is_numbered()))
+            .then(|| row.name.text());
         let mut content = super::agents::RunLines {
             title: row.title(),
             title_style: if row.background {

@@ -49,6 +49,11 @@ impl AgentName {
         }
     }
 
+    /// Whether this name carries a handle number (`Codex 3`) rather than the bare label (`Codex`).
+    pub(crate) fn is_numbered(&self) -> bool {
+        self.number.is_some()
+    }
+
     /// `Codex 3`, or `Codex` when no other agent of its kind is about.
     pub(crate) fn text(&self) -> String {
         match self.number {

@@ -42,6 +42,11 @@ page renamed out from under a cross-reference.
 | `theme/SiteTop.vue`, `theme/SiteFooter.vue` | The topbar and footer those two pages share |
 | `theme/InstallTabs.vue` | The hero's tabbed install box — see below |
 | `theme/ConfigTabs.vue` | The landing's tabbed `config.toml` samples — see below |
+| `theme/HostsCompare.vue` | "Bring your own terminal, or don't": `rozi` in a terminal beside `rozi-desktop`, as a two-column band with a code panel and the key-table style. Its measured numbers and how they were taken are in the comment above `FACTS` and in the footnote; it also holds the page's easter eggs. Each column ends on a button that scrolls to the hero's install box and switches it to that front end (`installMode.ts`) |
+| `theme/HeroInstall.vue` | The hero's install box: a Terminal / Desktop app toggle over `InstallTabs` and `DesktopDownload`, stacked in one `.rz-swap` cell |
+| `theme/DesktopDownload.vue` | The rozi-desktop download box, in the hero and on the installation page: a tab per build, preselected for the visitor's system. Direct links come from the release's file list at runtime, so they follow the `-unsigned` suffix; without it they open the release page |
+| `theme/DriftMarks.vue` | Small marks drifting in the landing's side margins on wide screens; they shy away from the pointer, and a click sends one spinning off. Any that would touch the hero recording or a large background mark is hidden |
+| `theme/logoEgg.ts` | The hero logo's easter egg: clicks charge it, the eighth blows the page away, and a narrator talks the visitor through carrying the logo back. Esc restores the page at once |
 | `theme/toml.ts` | Colours the landing's TOML samples, which Shiki never sees |
 | `../public/` | Favicons, `og-image.png`, `CNAME`, web manifest, plus the two generated installer copies |
 
@@ -272,12 +277,10 @@ reading the escaping in that file first.
 entry per tab. `command` is exactly what reaches the clipboard, so nothing a
 shell must not receive belongs in it; `note` is the line under it.
 
-**Both are one line, and that is what keeps the box a fixed height.** The
-earlier version reserved two lines of code height so the box would not resize
-when a two-line command was selected, which traded a resize for a permanently
-visible blank line - worse, because it showed on every tab instead of during a
-switch. Keeping every command and note to one line removes the need for either.
-A new channel that does not fit on one line needs a different design, not a
+**Keep both to one line.** On a phone they wrap anyway, so every command and
+every note is rendered into one `.rz-swap` cell and the box keeps the height of
+the longest at every width; a tab never changes its height. A channel whose
+command or note runs past one line on a desktop needs a different design, not a
 taller box.
 
 The whole command strip is the copy button, so the click target is the command

@@ -8,8 +8,10 @@ import {
   onMounted,
   ref,
   useSlots,
+  watch,
   type VNode,
 } from "vue";
+import { stageSwap } from "./stageSwap";
 import { highlightToml } from "./toml";
 
 /**
@@ -79,7 +81,16 @@ const current = computed(() => shots.value[active.value]);
 const captioned = computed(() => shots.value.some((shot) => shot.caption || shot.code));
 
 const root = ref<HTMLElement>();
+const stage = ref<HTMLElement>();
 const tabs = ref<HTMLButtonElement[]>([]);
+
+/* Each switch slides the next shot in, forward the short way round. */
+watch(active, (now, before) => {
+  const imgs = stage.value?.querySelectorAll<HTMLElement>("img");
+  if (!imgs) return;
+  const count = shots.value.length;
+  stageSwap(imgs[now], imgs[before], (now - before + count) % count <= count / 2);
+});
 const zoomed = ref(false);
 const dialog = ref<HTMLDialogElement>();
 
@@ -218,7 +229,13 @@ onBeforeUnmount(() => {
           </button>
         </span>
       </div>
-      <button type="button" class="rz-gallery-stage" aria-label="View full size" @click="openZoom">
+      <button
+        ref="stage"
+        type="button"
+        class="rz-gallery-stage"
+        aria-label="View full size"
+        @click="openZoom"
+      >
         <img
           v-for="(shot, index) in shots"
           :key="shot.src"

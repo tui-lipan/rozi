@@ -369,9 +369,9 @@
     width: min(1080px, calc(100vw - 32px));
     margin: 28px auto 64px;
 }
-/* The showcase: three recordings on one stage, wider than the page column so
-   the terminal text in each clip stays readable. The cards above it are its
-   tabs; the playing one fills its rule as the clip runs. */
+/* The showcase: recordings on one stage, in the page column like every other
+   section. The cards above it are its tabs; the playing one fills its rule as
+   the clip runs. */
 /* The hero clip's caption: one quiet line under the frame, with the same
    recording light the frames' badges carry. */
 .lp-proof {
@@ -398,10 +398,6 @@
     color: var(--vp-c-brand-1);
 }
 
-.lp-showcase {
-    width: min(1240px, calc(100vw - 32px));
-    margin-inline: calc(50% - min(620px, 50vw - 16px));
-}
 .lp-spot-tabs {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -432,9 +428,11 @@
     opacity: 0.9;
     border-color: var(--vp-c-border);
 }
+/* The site's picked look, strip and glow, like every other tab - see
+   --rz-picked in style.css. */
 .lp-spot-tab.active {
     opacity: 1;
-    background: var(--rz-glow), var(--vp-c-bg-alt);
+    background: var(--rz-picked);
     border-color: var(--rz-ring);
     transform: translateY(-2px);
 }
@@ -467,7 +465,13 @@
     right: 0;
     bottom: 0;
     height: 2px;
-    background: var(--vp-c-divider);
+    /* The picked strip, faded: the fill runs over it as the clip plays, so
+       the card wears the same strip as every picked tab. */
+    background: linear-gradient(
+        90deg,
+        color-mix(in srgb, #fd4a80 35%, var(--vp-c-bg-alt)),
+        color-mix(in srgb, #982bf2 35%, var(--vp-c-bg-alt))
+    );
     opacity: 0;
     transition: opacity 0.2s;
 }
@@ -583,6 +587,258 @@
     /* A violet bloom under the mark. */
     filter: drop-shadow(0 16px 38px rgba(152, 43, 242, 0.38));
 }
+/* Clicks charge it; see logoEgg.ts. */
+.lp-mark {
+    cursor: pointer;
+    transition: filter 0.35s ease-out;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-drag: none;
+    user-select: none;
+}
+
+/* The logo egg's effects, over the whole viewport (logoEgg.ts). */
+.rz-egg {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    overflow: hidden;
+    pointer-events: none;
+}
+.rz-egg-ring {
+    position: absolute;
+    border: 2px solid rgba(253, 74, 128, 0.9);
+    border-radius: 50%;
+    box-shadow:
+        0 0 24px rgba(253, 74, 128, 0.6),
+        inset 0 0 24px rgba(152, 43, 242, 0.5);
+}
+.rz-egg-spark,
+.rz-egg-mark {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+.rz-egg-spark {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow:
+        0 0 8px #fd4a80,
+        0 0 16px #982bf2;
+}
+.rz-egg-mark {
+    width: var(--s);
+    height: calc(var(--s) * 1.1);
+    background: var(--rozi-mark) center / contain no-repeat;
+    filter: drop-shadow(0 0 8px rgba(253, 74, 128, 0.7));
+}
+.rz-egg-flash {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+        circle at var(--x) var(--y),
+        #fff 0,
+        rgba(253, 74, 128, 0.85) 12%,
+        rgba(152, 43, 242, 0.45) 40%,
+        transparent 75%
+    );
+}
+
+/* After the supernova: the page is veiled until the logo is carried home. */
+.rz-egg-veil {
+    position: absolute;
+    inset: 0;
+    background: var(--vp-c-bg);
+    opacity: 0;
+    pointer-events: auto;
+}
+/* Spreading out of the blast (--sx, --sy, --sr by script). */
+.rz-egg-veil.spread {
+    -webkit-mask-image: radial-gradient(circle at var(--sx) var(--sy), #000 calc(var(--sr) * 0.72), transparent var(--sr));
+    mask-image: radial-gradient(circle at var(--sx) var(--sy), #000 calc(var(--sr) * 0.72), transparent var(--sr));
+}
+/* The lamp: while the logo is carried, the page shows only around it. */
+.rz-egg-veil.lit {
+    -webkit-mask-image: radial-gradient(
+        circle at var(--lx) var(--ly),
+        transparent 0,
+        rgba(0, 0, 0, 0.35) calc(var(--lr) * 0.45),
+        #000 var(--lr)
+    );
+    mask-image: radial-gradient(
+        circle at var(--lx) var(--ly),
+        transparent 0,
+        rgba(0, 0, 0, 0.35) calc(var(--lr) * 0.45),
+        #000 var(--lr)
+    );
+}
+/* The narrator: a small dark glass panel with scanlines, glitching now and then. */
+.rz-egg-say {
+    position: absolute;
+    top: 40%;
+    left: 50%;
+    width: max-content;
+    max-width: min(90vw, 640px);
+    margin: 0;
+    padding: 12px 22px;
+    transform: translate(-50%, -50%);
+    font-family: var(--vp-font-family-mono);
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--vp-c-text-1);
+    text-align: center;
+    background:
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 3px),
+        linear-gradient(135deg, rgba(253, 74, 128, 0.08), rgba(152, 43, 242, 0.08)),
+        rgba(10, 10, 16, 0.82);
+    border: 1px solid rgba(253, 74, 128, 0.28);
+    border-radius: 8px;
+    box-shadow:
+        0 0 0 1px rgba(152, 43, 242, 0.12),
+        0 0 30px rgba(253, 74, 128, 0.14),
+        0 12px 40px rgba(0, 0, 0, 0.6);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    transition: opacity 0.22s;
+}
+.rz-egg-say:empty {
+    opacity: 0;
+}
+.rz-egg-say::after {
+    content: "▍";
+    margin-left: 2px;
+    color: var(--vp-c-brand-1);
+    animation: rz-caret 1s steps(1) infinite;
+}
+.rz-egg-say.out {
+    opacity: 0;
+}
+/* The last line goes calmly; the sting glitches away (logoEgg.ts). */
+.rz-egg-say.calm {
+    transition: opacity 1s ease-in-out;
+}
+@keyframes rz-caret {
+    50% {
+        opacity: 0;
+    }
+}
+/* A jolt (logoEgg.ts sets the numbers): the line splits into cyan and rose,
+   and a slice of it, torn off in --gt..--gb, slides sideways. */
+.rz-egg-say::before {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    padding: inherit;
+    color: #fd4a80;
+    text-shadow: -2px 0 rgba(0, 229, 255, 0.9);
+    background: rgba(10, 10, 16, 0.92);
+    border-radius: inherit;
+    clip-path: inset(var(--gt, 40%) 0 var(--gb, 40%) 0);
+    transform: translateX(var(--gs, 8px));
+    opacity: 0;
+    pointer-events: none;
+}
+.rz-egg-say.jolt {
+    transform: translate(calc(-50% + var(--gx, 0px)), -50%) skewX(var(--gk, 0deg));
+    text-shadow:
+        calc(var(--gx, 0px) * -0.8) 0 rgba(0, 229, 255, 0.85),
+        calc(var(--gx, 0px) * 0.8) 0 rgba(253, 74, 128, 0.9);
+    border-color: rgba(0, 229, 255, 0.45);
+}
+.rz-egg-say.jolt::before {
+    opacity: 1;
+}
+/* Where it belongs: shown once it is picked up, faint from afar and brighter
+   as the logo nears (--pull, by script). */
+.rz-egg-slot {
+    --pull: 0;
+    position: absolute;
+    border: 2px dashed rgba(253, 74, 128, calc(0.3 + var(--pull) * 0.6));
+    border-radius: 26%;
+    box-shadow: 0 0 calc(var(--pull) * 34px) rgba(253, 74, 128, calc(var(--pull) * 0.6));
+    opacity: 0;
+    transform: scale(calc(1 + var(--pull) * 0.06));
+    transition: opacity 0.5s;
+}
+.rz-egg-slot.shown {
+    opacity: calc(0.3 + var(--pull) * 0.7);
+    animation: rz-slot 1.6s ease-in-out infinite;
+}
+@keyframes rz-slot {
+    50% {
+        border-color: rgba(253, 74, 128, calc(0.45 + var(--pull) * 0.55));
+    }
+}
+/* The fallen logo: dim, brighter as the pointer nears (--near, by script). */
+.rz-egg-fallen {
+    --near: 0;
+    position: absolute;
+    top: 0;
+    left: 0;
+    cursor: grab;
+    touch-action: none;
+    pointer-events: auto;
+    opacity: calc(0.22 + var(--near) * 0.78);
+    filter: brightness(calc(0.55 + var(--near) * 0.6))
+        drop-shadow(0 0 calc(4px + var(--near) * 30px) rgba(253, 74, 128, calc(0.15 + var(--near) * 0.65)));
+}
+.rz-egg-fallen.held {
+    cursor: grabbing;
+}
+.rz-egg-fallen img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+.rz-egg-fallen.glitch img {
+    animation: rz-glitch 2.6s steps(1) infinite;
+}
+@keyframes rz-glitch {
+    0%,
+    100% {
+        transform: none;
+        filter: none;
+    }
+    8% {
+        transform: translate(3px, -1px) skewX(8deg);
+        filter: drop-shadow(-3px 0 0 rgba(0, 229, 255, 0.7)) drop-shadow(3px 0 0 rgba(253, 74, 128, 0.85));
+    }
+    9% {
+        transform: translate(-2px, 1px);
+        filter: hue-rotate(70deg);
+    }
+    11% {
+        transform: none;
+        filter: none;
+    }
+    47% {
+        transform: translateX(-4px) skewX(-5deg);
+    }
+    48% {
+        transform: none;
+    }
+    71% {
+        transform: translate(2px, 0) scaleY(0.92);
+        filter: drop-shadow(2px 0 0 rgba(0, 229, 255, 0.6)) drop-shadow(-2px 0 0 rgba(253, 74, 128, 0.75));
+    }
+    73% {
+        transform: none;
+        filter: none;
+    }
+}
+/* The page coming back to life. */
+.rz-revive .lp {
+    animation: rz-revive 1.8s ease-out;
+}
+@keyframes rz-revive {
+    from {
+        filter: brightness(1.8) saturate(1.6);
+    }
+}
+
 .lp-wordmark {
     margin: 0;
     font-family: var(--rozi-font-display);
@@ -662,6 +918,129 @@
     color: var(--vp-c-text-1);
     background: var(--rz-rule);
 }
+/* The tab bar with the release it installs at its end, shared by both sides
+   of the hero's install box and the installation page. The selectors are
+   doubled up where the docs' own `.vp-doc a` would restyle the link. */
+.lp-install-bar {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--vp-c-divider);
+}
+.lp-install-bar > .lp-install-tabs {
+    flex: 1;
+    min-width: 0;
+    border-bottom: 0;
+}
+.lp-install-bar a.lp-install-version {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    font-family: var(--vp-font-family-mono);
+    font-size: 12px;
+    font-weight: inherit;
+    color: var(--vp-c-text-3);
+    text-decoration: none;
+    border-left: 1px solid var(--vp-c-divider);
+    transition: color 0.15s;
+}
+.lp-install-bar a.lp-install-version:hover {
+    color: var(--vp-c-brand-1);
+}
+/* The install box's motion, shared with the hero's Terminal / Desktop app
+   header: one highlight slides to the picked tab (`slidingTabs.ts`), and the
+   content comes in from the picked tab's side and leaves the other way. Until
+   the highlight is measured, the active tab keeps its own. */
+.lp-install {
+    overflow: hidden;
+}
+.lp-install-tabs {
+    position: relative;
+}
+.lp-install-thumb {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 0;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(
+        to top,
+        color-mix(in srgb, var(--vp-c-brand-1) 19%, transparent) 0%,
+        color-mix(in srgb, var(--vp-c-brand-1) 6%, transparent) 38%,
+        transparent 74%
+    );
+}
+.lp-install-thumb::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--rozi-gradient);
+    box-shadow: 0 0 10px var(--vp-c-brand-1);
+}
+.lp-install-tabs.sliding .lp-install-thumb {
+    opacity: 1;
+}
+.lp-install-tabs.moving .lp-install-thumb {
+    transition:
+        transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1),
+        width 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.lp-install-tabs.sliding .lp-install-tab.active {
+    background: none;
+    border-bottom-color: transparent;
+}
+.lp-install-tabs.sliding .lp-install-tab.active::after {
+    display: none;
+}
+.lp-install .rz-swap > * {
+    transition:
+        opacity 0.3s ease,
+        transform 0.45s cubic-bezier(0.3, 1.1, 0.45, 1),
+        filter 0.3s ease,
+        background-color 0.15s,
+        visibility 0s 0.45s;
+}
+.lp-install .rz-swap > .before {
+    transform: translateX(-24px);
+    filter: blur(3px);
+}
+.lp-install .rz-swap > .after {
+    transform: translateX(24px);
+    filter: blur(3px);
+}
+.lp-install .rz-swap > .active {
+    transform: none;
+    filter: none;
+    transition:
+        opacity 0.35s ease 0.05s,
+        transform 0.5s cubic-bezier(0.3, 1.25, 0.45, 1),
+        filter 0.35s ease 0.05s,
+        background-color 0.15s;
+}
+@media (prefers-reduced-motion: reduce) {
+    .lp-install-tabs.moving .lp-install-thumb,
+    .lp-install .rz-swap > *,
+    .lp-install .rz-swap > .active {
+        transition: none;
+    }
+}
+
+/* The reader's own system: a dot after its tab's name, on both sides. */
+.lp-install-mine {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-left: 6px;
+    vertical-align: middle;
+    border-radius: 50%;
+    background: var(--vp-c-brand-1);
+    box-shadow: 0 0 6px var(--vp-c-brand-1);
+}
 
 /* Both tab rows glow off the active bar - see the shared rule further down. */
 
@@ -731,8 +1110,25 @@
         opacity: 0;
     }
 }
-.lp-install-cmd code {
+.lp-install-code {
     flex: 1;
+    min-width: 0;
+}
+/* A command is a block of its own line height, inside a cell or not, so
+   every command row is the same height for the same number of lines. */
+.lp-install-code > code {
+    display: block;
+}
+/* A one-line command centred in a cell kept tall for a two-line one. */
+.lp-install-code.rz-swap {
+    align-items: center;
+}
+/* A command wraps between words only: a break after the `-` of `--desktop`
+   reads as a different flag. The text selected and copied is unchanged. */
+.lp-word {
+    white-space: nowrap;
+}
+.lp-install-cmd code {
     min-width: 0;
     font-family: var(--vp-font-family-mono);
     font-size: 12.5px;
@@ -770,6 +1166,9 @@
 }
 /* Ruled off from the command above it, the same way the config panel's note
    is - the note is a caption for the box, not a third line of the command. */
+.lp-install-note p {
+    margin: 0;
+}
 .lp-install-note {
     margin: 0;
     padding: 11px 16px 12px;
@@ -777,6 +1176,22 @@
     font-size: 12px;
     line-height: 1.5;
     color: var(--vp-c-text-3);
+}
+
+/* Under the hero's install box: where to go once it has done its job. */
+.lp-next {
+    margin: 14px 0 0;
+    font-size: 14px;
+    color: var(--vp-c-text-3);
+}
+.lp-next a {
+    margin-left: 4px;
+    font-weight: 600;
+    color: var(--vp-c-brand-1);
+    text-decoration: none;
+}
+.lp-next a:hover {
+    text-decoration: underline;
 }
 
 .lp-cta {
@@ -1555,6 +1970,10 @@
         padding: 10px 11px 8px;
         font-size: 11px;
     }
+    .lp-install-bar a.lp-install-version {
+        padding: 0 10px;
+        font-size: 11px;
+    }
     .lp-install-note {
         padding: 10px 14px 11px;
         font-size: 11px;
@@ -1718,3 +2137,4 @@
         display: block;
     }
 }
+

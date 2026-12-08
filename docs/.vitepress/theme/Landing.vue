@@ -3,7 +3,10 @@ import { useData, withBase } from "vitepress";
 import { computed, ref } from "vue";
 import ClipGallery from "./ClipGallery.vue";
 import ConfigTabs from "./ConfigTabs.vue";
-import InstallTabs from "./InstallTabs.vue";
+import HostsCompare from "./HostsCompare.vue";
+import HeroInstall from "./HeroInstall.vue";
+import DriftMarks from "./DriftMarks.vue";
+import { chargeLogo } from "./logoEgg";
 import SiteFooter from "./SiteFooter.vue";
 import SiteTop from "./SiteTop.vue";
 import { highlightToml } from "./toml";
@@ -565,6 +568,7 @@ exec = ["python", "{extension_dir}/bin/branches.py"]
 name = "watch"
 exec = ["./bin/watch", "--json"]
 restart = "on-failure"`);
+
 </script>
 
 <template>
@@ -591,6 +595,9 @@ restart = "on-failure"`);
           <div class="lp-lockup">
             <img
               class="lp-mark"
+              draggable="false"
+              @click="chargeLogo"
+              @dragstart.prevent
               :src="withBase('/logo.svg')"
               alt=""
               width="120"
@@ -602,19 +609,19 @@ restart = "on-failure"`);
             Your terminals, tiled like a window manager.
           </p>
           <p class="lp-sub">
-            A terminal multiplexer that arranges panes as you open them, runs
+            A terminal multiplexer, in your terminal or as its own app, that
+            arranges panes as you open them, runs
             sessions on other machines as if they were here, lets others join
             them, and shows which coding agent needs you.
           </p>
 
-          <InstallTabs />
+          <HeroInstall />
 
-          <div class="lp-cta">
-            <a class="lp-cta-btn primary" :href="withBase('/getting-started')"
-              >Get started →</a
-            >
-            <a class="lp-cta-btn" :href="withBase('/overview')">What it does</a>
-          </div>
+          <!-- The step after the box, not a second way in: the page below is
+               what rozi does, so the hero asks for nothing else. -->
+          <p class="lp-next">
+            Installed? <a :href="withBase('/getting-started')">Get started →</a>
+          </p>
         </div>
       </section>
 
@@ -670,7 +677,6 @@ restart = "on-failure"`);
           :title="showItem.window"
           :tabs="false"
           advance
-          sheen
           @progress="showProgress = $event"
         />
         <!-- Every caption is rendered into one grid cell, so the tallest sets
@@ -696,6 +702,8 @@ restart = "on-failure"`);
           </div>
         </div>
       </section>
+
+      <HostsCompare />
 
       <section class="lp-section">
         <header class="lp-head">
@@ -1003,6 +1011,10 @@ rozi record export ~/demo.rozirec --to png-frames frames</code></pre>
         </div>
       </section>
     </main>
+
+    <!-- Small marks drifting in the side margins: they shy away from the
+         pointer, and a click sends one spinning off. -->
+    <DriftMarks />
 
     <SiteFooter />
   </div>

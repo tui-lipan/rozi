@@ -163,7 +163,9 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
     let mut groups: Vec<(&'static str, Vec<SearchEntry<String>>)> = Vec::new();
     for row in rows.iter() {
         let title = if row.waiting { "Waiting" } else { "Settled" };
-        let entry = SearchEntry::Item(SearchItem::new(row.search.clone(), row.id.clone()));
+        let entry = SearchEntry::Item(
+            SearchItem::new(row.search.clone(), row.id.clone()).aliases(row.aliases.clone()),
+        );
         match groups.iter_mut().find(|(group, _)| *group == title) {
             Some((_, items)) => items.push(entry),
             None => groups.push((title, vec![entry])),
@@ -261,6 +263,7 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
 struct Row {
     id: String,
     search: String,
+    aliases: Vec<String>,
     label: Vec<Span>,
     description: Vec<Span>,
     glyph: &'static str,
@@ -322,13 +325,23 @@ impl Row {
             search.push(' ');
             search.push_str(&excerpt);
         }
+        let mut aliases: Vec<String> = Vec::new();
         for request in &conversation.requests {
             search.push(' ');
             search.push_str(&request.id);
+            for handle in [request.from_handle.as_deref(), request.to_handle.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if !aliases.iter().any(|known| known == handle) {
+                    aliases.push(handle.to_string());
+                }
+            }
         }
         Self {
             id: conversation.id.to_string(),
             search,
+            aliases,
             label,
             description: vec![Span::new(text).style(style)],
             glyph,

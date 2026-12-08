@@ -3423,3 +3423,109 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
         .expect("live request is broadcast");
     assert!(c2_broadcast.earlier_evicted);
 }
+
+#[test]
+fn attached_control_lists_retained_requests_but_refuses_caller_relative_directions() {
+    let mut rig = Rig::new(&[2, 3, 4]);
+    let target = rig.agent(3);
+    let other_target = rig.agent(4);
+    let (owner, _owner_stream) = attach_client(&mut rig.server);
+    let (guest, _guest_stream) = attach_client(&mut rig.server);
+    let guest_conn = rig.server.client_mut(guest).unwrap();
+    guest_conn.guest = Some(crate::platform::user::UserAccount {
+        id: crate::platform::user::UserId::from_raw(4242),
+        name: "guest".into(),
+    });
+    guest_conn.access = protocol::ClientAccess::guest(protocol::SessionRole::Viewer, false);
+
+    let push_settled = |server: &mut SessionServer,
+                        id: &str,
+                        conversation: &str,
+                        to: &protocol::AgentRef,
+                        at: u64| {
+        server.agent_requests.requests.push(StoredRequest {
+            info: AgentRequestInfo {
+                conversation: Some(conversation.into()),
+                id: id.into(),
+                root: id.into(),
+                parent: None,
+                from: Some(protocol::AgentRef::for_test(2, 1, None)),
+                from_native_session: None,
+                to: to.clone(),
+                to_native_session: None,
+                from_label: Some("Claude Code".into()),
+                to_label: Some("Codex".into()),
+                from_handle: Some("claude-1".into()),
+                to_handle: Some("codex-1".into()),
+                prompt: format!("prompt {id}"),
+                no_reply: false,
+                state: AgentRequestState::Answered,
+                reason: None,
+                response: None,
+                created_at_unix_ms: at,
+                updated_at_unix_ms: at,
+                delivered_at_unix_ms: Some(at),
+            },
+            target_agent: "codex".into(),
+            resumable_session: None,
+            launch: 0,
+            depth: 1,
+            asked: Instant::now(),
+            later: false,
+            delivered_order: None,
+        });
+    };
+
+    push_settled(&mut rig.server, "c0", "c0", &target, 10);
+    push_settled(&mut rig.server, "c1", "c0", &target, 20);
+    for i in 0..(SHOWN_SETTLED + 2) {
+        let id = format!("other_{i}");
+        push_settled(&mut rig.server, &id, &id, &other_target, 100 + i as u64);
+    }
+    push_settled(&mut rig.server, "c2", "c0", &target, 500);
+
+    let mut send = |client, direction, source_pane| {
+        let messages = rig.server.handle_attached_control(
+            client,
+            1,
+            ControlRequest {
+                command: ControlCommand::AgentRequests { direction },
+                source_pane,
+                source_session: None,
+                extension: None,
+                caller_context: None,
+                credential: None,
+            },
+        );
+        match messages.into_iter().next() {
+            Some((_, ServerMessage::AttachedControlResult { response, .. })) => response,
+            other => panic!("expected an attached result, got {other:?}"),
+        }
+    };
+
+    // Both the owner and a watching viewer can fetch the full retained summary list over attached
+    // control (beyond the 32-settled broadcast cap), with no prompt or answer text included.
+    for client in [owner, guest] {
+        let response = send(client, None, None);
+        assert!(response.ok, "{response:?}");
+        let list: AgentRequestList = serde_json::from_value(response.data.unwrap()).unwrap();
+        let c0_ids: Vec<&str> = list
+            .0
+            .iter()
+            .filter(|r| r.conversation() == "c0")
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(c0_ids, ["c0", "c1", "c2"]);
+    }
+
+    // Direction-filtered lists depend on the calling pane, which a UI cannot vouch for, so they
+    // stay refused over attached control even for the owner with a supplied source pane.
+    for direction in [
+        AgentRequestDirection::Incoming,
+        AgentRequestDirection::Outgoing,
+    ] {
+        let refused = send(owner, Some(direction), Some(2));
+        assert!(!refused.ok, "{direction:?}: {refused:?}");
+        assert_eq!(refused.code, Some(ControlErrorCode::Unsupported));
+    }
+}

@@ -726,6 +726,8 @@ pub enum Msg {
     PaneInput(PaneId, TerminalInputEvent),
     PaneKey(PaneId, KeyEvent),
     PaneLinkActivate(PaneId, TerminalLinkKind, std::sync::Arc<str>),
+    PaneLinkHover(PaneId, Option<(TerminalLinkKind, std::sync::Arc<str>)>),
+    OpenAgentRequest(String),
     /// Forward one configured prefix key after the hidden `<prefix> <prefix>` chord matches.
     ForwardPrefix(KeyEvent),
     PaneMouse(PaneId, ForwardedMouseEvent),

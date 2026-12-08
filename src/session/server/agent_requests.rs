@@ -959,11 +959,18 @@ fn request_bytes(info: &AgentRequestInfo) -> usize {
             .map_or(0, |response| response.content.text.len())
 }
 
-fn new_request_id() -> String {
-    let mut bytes = [0u8; 8];
-    getrandom::fill(&mut bytes).expect("operating-system randomness unavailable");
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("rq_{hex}")
+/// A request id no request in this session has: `rq_` and a few random hex digits, short enough
+/// to read and to repeat in every prompt.
+fn new_request_id(requests: &AgentRequestStore) -> String {
+    loop {
+        let mut bytes = [0u8; crate::control::AGENT_REQUEST_ID_HEX_LEN / 2];
+        getrandom::fill(&mut bytes).expect("operating-system randomness unavailable");
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let id = format!("rq_{hex}");
+        if requests.get(&id).is_none() {
+            return id;
+        }
+    }
 }
 
 fn error_text(response: ControlResponse) -> String {
@@ -1051,7 +1058,7 @@ impl SessionServer {
             Ok(conversation) => conversation,
             Err(response) => return response,
         };
-        let id = new_request_id();
+        let id = new_request_id(&self.agent_requests);
         let created = crate::runtime_metrics::unix_time_millis();
         let (parent, root, depth) = match lineage {
             Some((parent, root, depth)) => (Some(parent), root, depth),

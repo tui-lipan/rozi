@@ -303,7 +303,10 @@ as a `rozi status` in a pane with no detected agent, appear only in the sidebar'
 Every agent has a handle, such as `codex-2`: its kind and a number the session never gives another
 agent of that kind, so a handle never names the agent that replaced it. Agents write it as
 `rozi:codex-2` when they mention each other, and pane titles show it once the session runs more
-than one agent.
+than one agent. In a pane, `rozi:<handle>` mentions and request IDs (`rq_…`) are links: holding
+`Ctrl` over one highlights the agent's pane, `Ctrl+click` on a handle focuses that pane, and
+`Ctrl+click` on a request ID (or a click on a pane's title marks) opens that request's
+conversation in **Agent conversations**.
 
 Target an agent by pane id or handle with `--target`, or by the exact agent with `--ref '<json>'`.
 A handle reaches that one agent wherever it runs, like `--ref`. A bare pane id, as in

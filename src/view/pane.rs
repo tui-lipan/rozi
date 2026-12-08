@@ -76,6 +76,14 @@ fn title_spans(lead: &str, title: &str) -> Vec<Span> {
     spans
 }
 
+fn spans_display_width(spans: &[Span]) -> u16 {
+    spans
+        .iter()
+        .map(|span| unicode_width::UnicodeWidthStr::width(span.content.as_ref()))
+        .sum::<usize>()
+        .min(u16::MAX as usize) as u16
+}
+
 /// The one recording status a title row ends with: a single dot, then a steady label naming what
 /// records. `● REC` while the pane records and `● UI REC` while the title carries this UI's
 /// recording; a fullscreen pane also counts the pane recordings it covers, `● REC + 1 PANE` or
@@ -137,16 +145,13 @@ fn push_title_status(
     }
 }
 
+/// Role colour a pane breathes with while the pointer hovers a link naming its agent.
+pub(crate) const LINK_HOVER_COLOR: BadgeColor = BadgeColor::Accent;
+
 /// The agent's handle and the requests between this pane's agents and others: `codex-2 →2 ←1`,
 /// `→2` asked and waiting, `←1` asked of it. The handle shows once the session runs more than one
-/// agent, the only time a name has to tell them apart. They wear the title's own colour, as
-/// everything else in it does.
-fn push_agent_links(
-    ctx: &Context<AppRoot>,
-    pane: &Pane,
-    spans: &mut Vec<Span>,
-    lead: &'static str,
-) {
+/// agent, the only time a name has to tell them apart.
+fn agent_links_text(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
     use super::vocabulary::{ANSWERING, ASKING};
     let handle = super::agent_requests::title_handle(&ctx.state, pane);
     let links = super::agent_requests::pane_links(&ctx.state, pane);
@@ -159,20 +164,32 @@ fn push_agent_links(
                 .map(|(mark, count)| format!("{mark}{count}")),
         )
         .collect::<Vec<_>>();
-    if marks.is_empty() {
+    (!marks.is_empty()).then(|| marks.join(" "))
+}
+
+/// Append the agent handle and request marks to a title row's `spans`.
+fn push_agent_links(
+    ctx: &Context<AppRoot>,
+    pane: &Pane,
+    spans: &mut Vec<Span>,
+    lead: &'static str,
+) {
+    let Some(marks) = agent_links_text(ctx, pane) else {
         return;
-    }
+    };
     let gap = if spans.is_empty() { lead } else { " " };
     if !gap.is_empty() {
         spans.push(Span::new(gap));
     }
-    spans.push(Span::new(marks.join(" ")));
+    spans.push(Span::new(marks));
 }
 
-/// What ends a title row: the pane's badge, preformatted by the layout, then the recording marker.
+/// What ends a title row: the pane's badge, preformatted by the layout, agent handle/request marks,
+/// then the recording marker.
 ///
 /// Kept apart from the title so the title alone truncates: the marker always shows whole at the end
-/// of the row, since a recording must never be invisible.
+/// of the row, since a recording must never be invisible. When the pane's agents have a request,
+/// clicking the handle/marks group opens Agent conversations on its most recent request.
 fn title_trailer(
     ctx: &Context<AppRoot>,
     pane: &Pane,
@@ -180,6 +197,35 @@ fn title_trailer(
     style: Style,
     marker: Color,
 ) -> Option<Element> {
+    let agent_links = agent_links_text(ctx, pane);
+    let request_id = agent_links
+        .as_ref()
+        .and_then(|_| crate::ops::links::most_recent_request_for_pane(&ctx.state, pane));
+    if let (Some(marks), Some(request_id)) = (agent_links, request_id) {
+        let mut row = HStack::new().width(Length::Auto).height(Length::Px(1));
+        if let Some(badge) = badge {
+            row = row.child(Text::new(badge).style(style).height(Length::Px(1)));
+        }
+        row = row.child(Text::new(" ").style(style).height(Length::Px(1)));
+        row = row.child(
+            MouseRegion::new()
+                .disabled(pane.closing)
+                .capture_click(true)
+                .hover_style(style.underline())
+                .on_click(
+                    ctx.link()
+                        .callback(move |_| Msg::OpenAgentRequest(request_id.clone())),
+                )
+                .child(Text::new(marks).style(style).height(Length::Px(1))),
+        );
+        if let Some(status) = title_recording_spans(ctx, pane, marker) {
+            let mut rec = Vec::with_capacity(status.len() + 1);
+            rec.push(Span::new(" · "));
+            rec.extend(status);
+            row = row.child(Text::from_spans(rec).style(style).height(Length::Px(1)));
+        }
+        return Some(row.into());
+    }
     let mut spans: Vec<Span> = badge.into_iter().map(Span::new).collect();
     push_title_status(ctx, pane, marker, &mut spans, " ");
     (!spans.is_empty()).then(|| {
@@ -340,27 +386,41 @@ pub(crate) fn pane_frame_chrome(
         && ctx.state.focused_pane_target() == Some((pane.id, kind == PaneKind::Scratch)))
     .then(|| animation::mode_border_color(ctx))
     .flatten();
+    let link_hovered = !matches!(kind, PaneKind::Scratch | PaneKind::Popup)
+        && ctx.state.hovered_link_target() == Some(pane.id);
     let alert = (border_mode.draws_frames() && mode_color.is_none())
         .then(|| {
-            pane_border_alert(
-                pane,
-                focused,
-                &ctx.state.config.pane,
-                &ctx.state.agent_attention,
-            )
+            if link_hovered {
+                Some((crate::state::PaneAlert::Working, LINK_HOVER_COLOR))
+            } else {
+                pane_border_alert(
+                    pane,
+                    focused,
+                    &ctx.state.config.pane,
+                    &ctx.state.agent_attention,
+                )
+            }
         })
         .flatten();
     let alert_pulses = alert.is_some_and(|(state, color)| {
-        pane_alert_breathes(state, pane, focused)
-            && pane_alert_pulses(
-                theme,
-                color,
-                &ctx.state.config.pane,
-                ctx.state.alert_pulse_armed,
-                ctx.state.config.animations,
-            )
+        if link_hovered {
+            let animations = ctx.state.config.animations;
+            ctx.state.alert_pulse_armed
+                && animations.enabled
+                && animations.focus_chrome
+                && crate::ops::theme::pane_frame_alert_can_pulse(theme, color)
+        } else {
+            pane_alert_breathes(state, pane, focused)
+                && pane_alert_pulses(
+                    theme,
+                    color,
+                    &ctx.state.config.pane,
+                    ctx.state.alert_pulse_armed,
+                    ctx.state.config.animations,
+                )
+        }
     });
-    let alert_calm = alert.is_some_and(|(state, _)| state.is_calm());
+    let alert_calm = !link_hovered && alert.is_some_and(|(state, _)| state.is_calm());
     // Another client carrying the pane, or a drag from another application over it: either way the
     // border says this pane is where a drag lands.
     let carried_by_other_client = !matches!(kind, PaneKind::Scratch | PaneKind::Popup)
@@ -590,23 +650,33 @@ fn pane_content_alert_tint(
     pane: &Pane,
     focused: bool,
 ) -> Option<(Color, EffectAmount)> {
+    let link_hovered = ctx.state.hovered_link_target() == Some(pane.id);
     let config = &ctx.state.config.pane;
-    if !config.alert_paint.paints_content() {
-        return None;
-    }
-    let (alert, color) = pane_alert(pane, focused, config, &ctx.state.agent_attention)?;
+    let animations = ctx.state.config.animations;
+    let (color, pulses, calm) = if link_hovered {
+        (
+            LINK_HOVER_COLOR,
+            animations.enabled && animations.focus_chrome,
+            false,
+        )
+    } else {
+        if !config.alert_paint.paints_content() {
+            return None;
+        }
+        let (alert, color) = pane_alert(pane, focused, config, &ctx.state.agent_attention)?;
+        let pulses = config.alert_border == AlertMode::Pulse
+            && animations.enabled
+            && animations.focus_chrome
+            && pane_alert_breathes(alert, pane, focused);
+        (color, pulses, alert.is_calm())
+    };
     let theme = &ctx.state.theme;
     if !pane_content_alert_can_tint(theme, color) {
         return None;
     }
     let target = crate::ops::theme::pane_frame_alert_foreground(theme, color);
-    let animations = ctx.state.config.animations;
-    let pulses = config.alert_border == AlertMode::Pulse
-        && animations.enabled
-        && animations.focus_chrome
-        && pane_alert_breathes(alert, pane, focused);
     let amount = pulses
-        .then(|| animation::alert_tint_pulse(ctx, alert.is_calm()))
+        .then(|| animation::alert_tint_pulse(ctx, calm))
         .flatten()
         .unwrap_or(EffectAmount::from(crate::layout::anim::ALERT_CONTENT_TINT));
     Some((target, amount))
@@ -640,6 +710,7 @@ fn pane_unfocused_dim(
         };
     let dimmed = !focused
         && !under_backdrop
+        && ctx.state.hovered_link_target() != Some(pane.id)
         && pane_alert(pane, focused, config, &ctx.state.agent_attention).is_none();
     Some(ctx.animated_amount(
         pane.keys.content_dim.clone(),
@@ -877,6 +948,65 @@ fn filled_title_row(
     }
 }
 
+/// How a pane title lays out its trailing agent handle/request marks inside its title rect.
+///
+/// Computed alongside the title element itself so split-resize overlays that sit above the
+/// titlebar route clicks to the exact cells where the marks are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitleMarksLayout {
+    /// Marks sit in a right-aligned trailer inset by `right_pad` cells from the right edge of the
+    /// title rect (`Bar`, `Integrated`, `Inset`, and in-frame `Border`).
+    RightAligned { right_pad: u16 },
+    /// Marks sit inline immediately after `left_pad`, `title_width`, any `badge_width`, and the
+    /// leading space separator (`Border` titles on merged seams and horizontal dividers).
+    AfterTitle {
+        left_pad: u16,
+        title_width: u16,
+        badge_width: u16,
+    },
+}
+
+/// One pane title rect overlaid by tiled split-resize handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResizeTitle {
+    pub(crate) pane_id: PaneId,
+    pub(crate) rect: Rect,
+    pub(crate) marks_layout: TitleMarksLayout,
+}
+
+/// How an in-frame pane title (drawn inside `pane_element`) positions its agent marks inside its
+/// title rect.
+pub(crate) fn in_frame_title_marks_layout(
+    ctx: &Context<AppRoot>,
+    titlebar: PaneTitlebarMode,
+    show_border: bool,
+) -> TitleMarksLayout {
+    let right_pad = match titlebar {
+        PaneTitlebarMode::Bar | PaneTitlebarMode::Inset => 1,
+        PaneTitlebarMode::Integrated => {
+            if show_border && title_cap_style(ctx) != CapStyle::Half {
+                2
+            } else {
+                1
+            }
+        }
+        PaneTitlebarMode::Border => {
+            if show_border {
+                2
+            } else {
+                1
+            }
+        }
+    };
+    TitleMarksLayout::RightAligned { right_pad }
+}
+
+/// A titlebar drawn into a horizontal divider, along with how it places its agent marks.
+pub(crate) struct DividerTitle {
+    pub element: Element,
+    pub marks_layout: TitleMarksLayout,
+}
+
 /// Title content drawn into a horizontal divider above `pane` in dividers mode.
 ///
 /// `border` embeds the icon and title in the line (like a Frame border header). `integrated`
@@ -885,7 +1015,8 @@ pub(crate) fn divider_title_element(
     ctx: &Context<AppRoot>,
     pane: &Pane,
     focused_pane: Option<PaneId>,
-) -> Option<Element> {
+    border_pad_left: u16,
+) -> Option<DividerTitle> {
     let pane_config = ctx.state.pane_config_for(pane.id);
     if !pane_config.show_titles {
         return None;
@@ -910,16 +1041,25 @@ pub(crate) fn divider_title_element(
     } = title_parts(ctx, pane, focused_pane);
 
     match titlebar {
-        PaneTitlebarMode::Border => Some(inline_title(
-            Text::from_spans(title_spans(&icon_lead(icon), &title)).style(text_style),
-            title_trailer(
-                ctx,
-                pane,
-                badge.map(|badge| format!("  · {badge}")),
-                text_style,
-                marker,
-            ),
-        )),
+        PaneTitlebarMode::Border => {
+            let label = title_spans(&icon_lead(icon), &title);
+            let title_width = spans_display_width(&label);
+            let formatted_badge = badge.map(|badge| format!("  · {badge}"));
+            let badge_width = formatted_badge.as_deref().map_or(0, |text| {
+                unicode_width::UnicodeWidthStr::width(text).min(u16::MAX as usize) as u16
+            });
+            Some(DividerTitle {
+                element: inline_title(
+                    Text::from_spans(label).style(text_style),
+                    title_trailer(ctx, pane, formatted_badge, text_style, marker),
+                ),
+                marks_layout: TitleMarksLayout::AfterTitle {
+                    left_pad: border_pad_left,
+                    title_width,
+                    badge_width,
+                },
+            })
+        }
         PaneTitlebarMode::Integrated => {
             let title_text: Element = Text::from_spans(title_spans(&icon_lead(icon), &title))
                 .style(text_style)
@@ -942,7 +1082,10 @@ pub(crate) fn divider_title_element(
                 title_text,
                 badge_text,
             );
-            Some(title_region(ctx, pane).child(title_row).into())
+            Some(DividerTitle {
+                element: title_region(ctx, pane).child(title_row).into(),
+                marks_layout: TitleMarksLayout::RightAligned { right_pad: 1 },
+            })
         }
         // Both keep their title inside the pane's own Frame, so a divider carries no label for them.
         PaneTitlebarMode::Bar | PaneTitlebarMode::Inset => None,
@@ -953,6 +1096,7 @@ pub(crate) fn divider_title_element(
 /// pane's rect.
 pub(crate) struct SeamTitle {
     pub inset: f32,
+    pub marks_layout: TitleMarksLayout,
     pub element: Element,
 }
 
@@ -984,8 +1128,14 @@ pub(crate) fn seam_title_element(
         // it where `BorderLabels::padding(1)` puts it: past the corner and its one `─` of padding.
         PaneTitlebarMode::Border => {
             let style = parts.text_style.bg(parts.frame_bg);
+            let title_width = spans_display_width(&label);
             Some(SeamTitle {
                 inset: 2.0,
+                marks_layout: TitleMarksLayout::AfterTitle {
+                    left_pad: 0,
+                    title_width,
+                    badge_width: 0,
+                },
                 element: inline_title(
                     Text::from_spans(label).style(style),
                     title_trailer(ctx, pane, None, style, parts.marker),
@@ -1017,12 +1167,13 @@ pub(crate) fn seam_title_element(
                     .height(Length::Px(1))
                     .into()
             };
-            let (inset, row): (f32, Element) = match title_style.chars() {
+            let (inset, right_pad, row): (f32, u16, Element) = match title_style.chars() {
                 // `integrated_titlebar_top_edge` paints the corner cells in the title color too, so
                 // the strip owns the whole row. Padding 2 lands the text exactly where the frame's
                 // header (inset 1 past the corner, padded 1) would have put it.
                 None => (
                     0.0,
+                    2,
                     HStack::new()
                         .style(parts.fill_style)
                         .padding((0, 2))
@@ -1034,6 +1185,7 @@ pub(crate) fn seam_title_element(
                 // `integrated_half_titlebar_top_edge` turns the corner cells into half-block caps.
                 Some((left, right)) if title_style == CapStyle::Half => (
                     0.0,
+                    1,
                     HStack::new()
                         .width(Length::Flex(1))
                         .height(Length::Px(1))
@@ -1053,6 +1205,7 @@ pub(crate) fn seam_title_element(
                 // and keep fusing with the neighbours' borders - so inset past them.
                 Some((left, right)) => (
                     1.0,
+                    1,
                     HStack::new()
                         .width(Length::Flex(1))
                         .height(Length::Px(1))
@@ -1070,6 +1223,7 @@ pub(crate) fn seam_title_element(
             };
             Some(SeamTitle {
                 inset,
+                marks_layout: TitleMarksLayout::RightAligned { right_pad },
                 element: title_region(ctx, pane).child(row).into(),
             })
         }
@@ -1433,6 +1587,13 @@ pub(crate) fn pane_element(
         }
         if !copying && pinned_target.is_none() {
             terminal_widget = terminal_widget
+                .link_patterns(ctx.state.pane_link_patterns.clone())
+                .on_link_hover(
+                    ctx.link()
+                        .callback(move |event: Option<TerminalLinkEvent>| {
+                            Msg::PaneLinkHover(id, event.map(|link| (link.kind, link.uri)))
+                        }),
+                )
                 .on_link_activate(ctx.link().callback(move |event: TerminalLinkEvent| {
                     Msg::PaneLinkActivate(id, event.kind, event.uri)
                 }))
@@ -2146,7 +2307,7 @@ pub(crate) fn tiled_resize_strips(
     ctx: &Context<AppRoot>,
     placements: &[PanePlacement],
     workspace: &Workspace,
-    titles: &[(PaneId, Rect)],
+    titles: &[ResizeTitle],
 ) -> Vec<(Rect, Element)> {
     let master = matches!(workspace.layout_kind, LayoutKind::Master);
     if !master && workspace.layout_kind != LayoutKind::Dwindle {
@@ -2411,13 +2572,53 @@ fn resize_junction_hitboxes(
     junctions
 }
 
+/// Horizontal range `[start_x, end_x)` inside `title.rect` covering the pane's clickable agent
+/// handle and request marks, paired with its most recent request id. Used by split-resize overlays
+/// that sit on top of a pane's titlebar so clicking the marks still opens Agent conversations.
+fn title_agent_marks_hitbox(
+    ctx: &Context<AppRoot>,
+    title: ResizeTitle,
+) -> Option<(i16, i16, String)> {
+    let pane = crate::pane::lifecycle::find_pane(&ctx.state, title.pane_id)?;
+    if pane.closing {
+        return None;
+    }
+    let marks = agent_links_text(ctx, pane)?;
+    let request_id = crate::ops::links::most_recent_request_for_pane(&ctx.state, pane)?;
+    let marks_w = unicode_width::UnicodeWidthStr::width(marks.as_str()) as i16;
+    let rec_w = title_recording_spans(ctx, pane, ctx.state.theme.status.error)
+        .map_or(0, |spans| 3 + spans_display_width(&spans) as i16);
+    let rect = title.rect;
+    let (start_x, end_x) = match title.marks_layout {
+        TitleMarksLayout::RightAligned { right_pad } => {
+            let end_x = rect.x + rect.w as i16 - right_pad as i16 - rec_w;
+            let start_x = (end_x - marks_w).max(rect.x);
+            (start_x, end_x)
+        }
+        TitleMarksLayout::AfterTitle {
+            left_pad,
+            title_width,
+            badge_width,
+        } => {
+            let avail_w = rect.w.saturating_sub(left_pad) as i16;
+            let trailer_w = badge_width as i16 + 1 + marks_w + rec_w;
+            let shown_title_w = (title_width as i16).min((avail_w - trailer_w).max(0));
+            let start_x = rect.x + left_pad as i16 + shown_title_w + badge_width as i16 + 1;
+            let end_x = (start_x + marks_w).min(rect.x + rect.w as i16);
+            (start_x, end_x)
+        }
+    };
+    (start_x < end_x).then_some((start_x, end_x, request_id))
+}
+
 /// A handle overlays its titlebars and dividers. Only a completed left click on a title focuses
-/// its pane; the same press can instead turn into a resize as soon as it moves a cell.
+/// its pane (or opens Agent conversations when it lands on the agent handle/request marks); the
+/// same press can instead turn into a resize as soon as it moves a cell.
 fn resize_handle_content(
     ctx: &Context<AppRoot>,
     mut handle: MouseRegion,
     rect: Rect,
-    titles: &[(PaneId, Rect)],
+    titles: &[ResizeTitle],
 ) -> Element {
     let mut content: Element = Text::new("")
         .width(Length::Flex(1))
@@ -2426,27 +2627,42 @@ fn resize_handle_content(
     let titles: Vec<_> = titles
         .iter()
         .rev()
-        .filter_map(|&(id, title)| {
-            let mut overlap = rect.intersection(&title);
+        .filter_map(|&title| {
+            let mut overlap = rect.intersection(&title.rect);
             if overlap.w == 0 || overlap.h == 0 {
                 return None;
             }
+            let marks = title_agent_marks_hitbox(ctx, title)
+                .map(|(start_x, end_x, req)| (start_x - rect.x, end_x - rect.x, req));
             overlap.x -= rect.x;
             overlap.y -= rect.y;
-            Some((id, overlap))
+            Some((title.pane_id, overlap, marks))
         })
         .collect();
     if !titles.is_empty() {
         let titles = std::sync::Arc::new(titles);
-        let title_at = move |x: u16, y: u16| {
-            titles
-                .iter()
-                .find(|(_, title)| title.contains(x as i16, y as i16))
-                .map(|&(id, _)| id)
+        let title_at = {
+            let titles = titles.clone();
+            move |x: u16, y: u16| {
+                titles
+                    .iter()
+                    .find(|(_, title, _)| title.contains(x as i16, y as i16))
+                    .map(|(id, _, _)| *id)
+            }
         };
-        let click_title = title_at.clone();
+        let click_titles = titles.clone();
         handle = handle.on_click(ctx.link().callback_opt(move |event: MouseRegionEvent| {
-            click_title(event.local_x, event.local_y).map(Msg::FocusPane)
+            let (x, y) = (event.local_x as i16, event.local_y as i16);
+            let (id, _, marks) = click_titles
+                .iter()
+                .find(|(_, title, _)| title.contains(x, y))?;
+            if let Some((start_x, end_x, request_id)) = marks
+                && x >= *start_x
+                && x < *end_x
+            {
+                return Some(Msg::OpenAgentRequest(request_id.clone()));
+            }
+            Some(Msg::FocusPane(*id))
         }));
         if ctx.state.config.mouse.context_menus {
             // Restrict the right-click hitbox to titles without shrinking the left drag hitbox.
@@ -2472,7 +2688,7 @@ fn resize_strip_element(
     strip: &ResizeStripHitbox,
     horizontal_split: bool,
     rect: Rect,
-    titles: &[(PaneId, Rect)],
+    titles: &[ResizeTitle],
 ) -> Element {
     let pane_id = strip.pane_id;
 
@@ -2511,7 +2727,7 @@ fn resize_junction_element(
     left_offset: f32,
     top_offset: f32,
     rect: Rect,
-    titles: &[(PaneId, Rect)],
+    titles: &[ResizeTitle],
 ) -> Element {
     let horizontal_targets = junction.horizontal_targets;
     let vertical_targets = junction.vertical_targets;

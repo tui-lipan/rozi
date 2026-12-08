@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tui_lipan::TerminalLinkKind;
 use tui_lipan::prelude::*;
 use tui_lipan::utils::hints::PathPosition;
+use tui_lipan::{TerminalLinkKind, TerminalLinkPattern};
 
 use crate::AppRoot;
 use crate::config::{LinkAction, LinkHandler, UserCommandAction};
@@ -123,6 +123,181 @@ fn open_destination_with_file(
     }
 }
 
+/// Custom terminal link tag for `rozi:<handle>` agent handles.
+pub(crate) const AGENT_HANDLE_LINK_TAG: u16 = 1;
+/// Custom terminal link tag for `rq_<hex>` agent request ids.
+pub(crate) const AGENT_REQUEST_LINK_TAG: u16 = 2;
+
+const REQUEST_ID_PREFIX: &str = "rq_";
+const REQUEST_ID_HEX_LEN: usize = crate::control::AGENT_REQUEST_ID_HEX_LEN;
+
+/// Custom terminal link patterns registered on every pane terminal.
+pub(crate) fn agent_link_patterns() -> Vec<TerminalLinkPattern> {
+    vec![
+        TerminalLinkPattern::new(AGENT_HANDLE_LINK_TAG, scan_agent_handle_links),
+        TerminalLinkPattern::new(AGENT_REQUEST_LINK_TAG, scan_agent_request_links),
+    ]
+}
+
+fn is_handle_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+fn is_request_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Scan one rejoined logical terminal line for `rozi:<handle>` agent handles.
+pub(crate) fn scan_agent_handle_links(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+    use crate::session::protocol::{AGENT_HANDLE_PREFIX, parse_agent_handle};
+
+    let bytes = line.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = line[cursor..].find(AGENT_HANDLE_PREFIX) {
+        let start = cursor + rel;
+        let prefix_end = start + AGENT_HANDLE_PREFIX.len();
+        if start > 0 && is_handle_word_byte(bytes[start - 1]) {
+            cursor = prefix_end;
+            continue;
+        }
+        let mut end = prefix_end;
+        while end < bytes.len() && is_handle_word_byte(bytes[end]) {
+            end += 1;
+        }
+        if end > prefix_end && parse_agent_handle(&line[start..end]).is_some() {
+            out.push(start..end);
+        }
+        cursor = end.max(prefix_end);
+    }
+}
+
+/// Scan one rejoined logical terminal line for `rq_<lowercase hex>` request ids.
+pub(crate) fn scan_agent_request_links(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
+    let bytes = line.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(rel) = line[cursor..].find(REQUEST_ID_PREFIX) {
+        let start = cursor + rel;
+        let hex_start = start + REQUEST_ID_PREFIX.len();
+        let end = hex_start + REQUEST_ID_HEX_LEN;
+        let left_ok = start == 0 || !is_request_word_byte(bytes[start - 1]);
+        let right_ok =
+            end <= bytes.len() && (end == bytes.len() || !is_request_word_byte(bytes[end]));
+        if left_ok
+            && right_ok
+            && bytes[hex_start..end]
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        {
+            out.push(start..end);
+            cursor = end;
+        } else {
+            cursor = hex_start;
+        }
+    }
+}
+
+fn live_panes(state: &State) -> impl Iterator<Item = &crate::state::Pane> {
+    state
+        .current()
+        .workspaces
+        .iter()
+        .flat_map(|workspace| workspace.panes.iter())
+        .filter(|pane| !pane.closing && pane.id != crate::pane::id::POPUP_PANE_ID)
+}
+
+/// The live pane in the current session running an agent with `handle` (on screen or in the
+/// background).
+pub(crate) fn pane_for_agent_handle(state: &State, text: &str) -> Option<PaneId> {
+    let handle = crate::session::protocol::parse_agent_handle(text)?;
+    live_panes(state)
+        .find(|pane| {
+            pane.agent_runtimes()
+                .iter()
+                .any(|runtime| runtime.handle.as_deref() == Some(handle))
+        })
+        .map(|pane| pane.id)
+}
+
+/// The live pane of the agent that request `id` went to.
+pub(crate) fn pane_for_agent_request(state: &State, id: &str) -> Option<PaneId> {
+    let request = crate::view::agent_requests::requests(state)
+        .iter()
+        .find(|request| request.id == id)?;
+    let target = request.to.instance();
+    live_panes(state)
+        .find(|pane| {
+            pane.agent_runtimes()
+                .iter()
+                .any(|runtime| runtime.reference.instance() == target)
+        })
+        .map(|pane| pane.id)
+}
+
+/// The most recent request touching any agent in `pane`, for clicking the title marks.
+pub(crate) fn most_recent_request_for_pane(
+    state: &State,
+    pane: &crate::state::Pane,
+) -> Option<String> {
+    let instances: Vec<_> = pane
+        .agent_runtimes()
+        .into_iter()
+        .map(|runtime| runtime.reference.instance())
+        .collect();
+    if instances.is_empty() {
+        return None;
+    }
+    crate::view::agent_requests::requests(state)
+        .iter()
+        .filter(|request| {
+            instances.contains(&request.to.instance())
+                || request
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| instances.contains(&from.instance()))
+        })
+        .max_by_key(|request| request.created_at_unix_ms)
+        .map(|request| request.id.clone())
+}
+
+/// Update which pane breathes while the pointer hovers an agent handle or request id link.
+pub(crate) fn hover(
+    ctx: &mut Context<AppRoot>,
+    source: PaneId,
+    link: Option<(TerminalLinkKind, std::sync::Arc<str>)>,
+) -> Update {
+    let target = link.and_then(|(kind, text)| match kind {
+        TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG) => pane_for_agent_handle(&ctx.state, &text),
+        TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG) => {
+            pane_for_agent_request(&ctx.state, &text)
+        }
+        _ => None,
+    });
+    let next = match target {
+        Some(target) => Some((source, target)),
+        None => ctx
+            .state
+            .link_hover_pane
+            .filter(|(owner, _)| *owner != source),
+    };
+    if ctx.state.link_hover_pane == next {
+        return Update::none();
+    }
+    ctx.state.link_hover_pane = next;
+    Update::full()
+}
+
+fn open_agent_handle(ctx: &mut Context<AppRoot>, text: &str) -> Update {
+    let Some(handle) = crate::session::protocol::parse_agent_handle(text) else {
+        return Update::none();
+    };
+    if let Some(target) = pane_for_agent_handle(&ctx.state, text) {
+        crate::ops::focus::focus_pane_anywhere(ctx, target);
+        return Update::full();
+    }
+    crate::pane::pty_events::notify_info(ctx, format!("`{handle}` is no longer running"));
+    Update::full()
+}
+
 /// Open a link a pane activated, by what the terminal recognized it as.
 pub(crate) fn activate(
     ctx: &mut Context<AppRoot>,
@@ -132,6 +307,10 @@ pub(crate) fn activate(
 ) -> Update {
     match kind {
         TerminalLinkKind::Path => open_path(ctx, source, text),
+        TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG) => open_agent_handle(ctx, text),
+        TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG) => {
+            crate::ops::agent_conversations::open_request(ctx, text.to_string())
+        }
         _ => open(ctx, source, text),
     }
 }
@@ -1100,5 +1279,778 @@ mod tests {
             .unwrap();
         backend.pump().unwrap();
         assert!(!out.exists());
+    }
+
+    #[test]
+    fn agent_link_scanners_match_handles_and_request_ids_with_word_boundaries() {
+        fn scan_handles(line: &str) -> Vec<&str> {
+            let mut ranges = Vec::new();
+            scan_agent_handle_links(line, &mut ranges);
+            ranges.into_iter().map(|r| &line[r]).collect()
+        }
+        assert_eq!(
+            scan_handles(
+                "ask rozi:codex-2, (rozi:claude-code-12), `rozi:a-1`: done; skip myrozi:codex-3 rozi:codex-0 rozi:CODEX-1 rozi:codex-2abc rozi:codex"
+            ),
+            vec!["rozi:codex-2", "rozi:claude-code-12", "rozi:a-1"]
+        );
+
+        fn scan_requests(line: &str) -> Vec<&str> {
+            let mut ranges = Vec::new();
+            scan_agent_request_links(line, &mut ranges);
+            ranges.into_iter().map(|r| &line[r]).collect()
+        }
+        assert_eq!(
+            scan_requests(
+                "see rq_0a1b2c and (rq_fedcba). skip rq_0a1b2 rq_0a1b2c3 rq_0A1B2C foo_rq_0a1b2c rq_0a1b2c_x"
+            ),
+            vec!["rq_0a1b2c", "rq_fedcba"]
+        );
+    }
+
+    fn ready_app_backend() -> TestBackend<AppRoot> {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 36,
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while backend.state().command_link.is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            backend.pump().unwrap();
+            std::thread::yield_now();
+        }
+        backend.render();
+        backend
+    }
+
+    fn detected_agent(
+        id: &str,
+        label: &str,
+        state: crate::session::protocol::DetectedAgentState,
+    ) -> crate::session::protocol::DetectedAgent {
+        crate::session::protocol::DetectedAgent {
+            agent: std::sync::Arc::new(crate::session::protocol::AgentIdentity {
+                id: id.into(),
+                label: label.into(),
+            }),
+            state,
+            blocker: None,
+        }
+    }
+
+    #[test]
+    fn agent_handle_link_hover_and_click_focus_target_pane_or_toast_when_gone() {
+        crate::test_support::on_large_stack(check_agent_handle_links);
+    }
+
+    fn check_agent_handle_links() {
+        use crate::session::protocol::{
+            AgentRecord, AgentRef, DetectedAgentState, PublishedRow, RowKey,
+        };
+        use crate::state::{Pane, Workspace};
+
+        let mut backend = ready_app_backend();
+
+        let (source_id, ws1_pane_id, bg_pane_id) = {
+            let state = backend.state_mut();
+            let source = state.focused_pane().expect("initial pane");
+            if let Some(source_pane) = crate::pane::lifecycle::find_pane_mut(state, source) {
+                source_pane.opening = false;
+                source_pane.terminal_active = true;
+            }
+
+            // A pane on workspace 1 running an on-screen agent `codex-2`.
+            let ws1_id = source + 1;
+            let mut ws1_pane = Pane::new(ws1_id, 1000, tui_lipan::FloatRect::default());
+            ws1_pane.opening = false;
+            ws1_pane.terminal_active = true;
+            ws1_pane.terminal.detected_agent =
+                Some(detected_agent("codex", "Codex", DetectedAgentState::Idle));
+            let mut ws1_record = AgentRecord::from(AgentRef::for_test(ws1_id, 1, None));
+            ws1_record.handle = Some("codex-2".into());
+            ws1_pane.agents.push(ws1_record);
+            if state.current().workspaces.len() < 2 {
+                state.current_mut().workspaces.push(Workspace::new(2));
+            }
+            state.current_mut().workspaces[1].panes.push(ws1_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[1],
+                ws1_id,
+            );
+
+            // A second pane on workspace 0 with a background published agent `claude-3`.
+            let bg_id = source + 2;
+            let mut bg_pane = Pane::new(bg_id, 1000, tui_lipan::FloatRect::default());
+            bg_pane.opening = false;
+            bg_pane.terminal_active = true;
+            let row: PublishedRow = serde_json::from_value(serde_json::json!({
+                "id": "bg-conv",
+                "publisher": "sessions",
+                "kind": "agent",
+                "title": "Background",
+                "status": "idle",
+                "active": false
+            }))
+            .expect("published row");
+            let key = RowKey::new("sessions", "bg-conv");
+            bg_pane.terminal.published_rows.push(row);
+            let mut bg_record = AgentRecord::from(AgentRef::for_test(bg_id, 1, Some(key)));
+            bg_record.handle = Some("claude-3".into());
+            bg_pane.agents.push(bg_record);
+            state.current_mut().workspaces[0].panes.push(bg_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                bg_id,
+            );
+            (source, ws1_id, bg_id)
+        };
+
+        // Hovering `rozi:claude-3` breathes the pane running that background agent and arms the pulse.
+        backend
+            .dispatch(Msg::PaneLinkHover(
+                source_id,
+                Some((
+                    TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                    "rozi:claude-3".into(),
+                )),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), Some(bg_pane_id));
+        assert!(backend.state().alert_pulse_armed);
+
+        // Leaving clears the breathe immediately.
+        backend
+            .dispatch(Msg::PaneLinkHover(source_id, None))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), None);
+
+        // Clicking `rozi:claude-3` focuses the pane hosting that background conversation.
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                "rozi:claude-3".into(),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(bg_pane_id));
+
+        // Clicking `rozi:codex-2` switches to workspace 1 and focuses its pane.
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                "rozi:codex-2".into(),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().current().active_workspace, 1);
+        assert_eq!(backend.state().focused_pane(), Some(ws1_pane_id));
+
+        // Clicking a handle no agent has shows the gone toast without changing focus.
+        backend.state_mut().config.animations.enabled = false;
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                ws1_pane_id,
+                TerminalLinkKind::Custom(AGENT_HANDLE_LINK_TAG),
+                "rozi:codex-99".into(),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(ws1_pane_id));
+        let rendered = backend.capture_frame().plain_text();
+        assert!(
+            rendered.contains("codex-99 is no longer running"),
+            "expected gone-agent toast in frame:\n{rendered}"
+        );
+    }
+
+    #[test]
+    fn agent_request_link_hover_breathes_recipient_and_click_opens_request_dialog() {
+        crate::test_support::on_large_stack(check_agent_request_links);
+    }
+
+    fn check_agent_request_links() {
+        use crate::control::{
+            AgentRequestList, AgentRequestState, AgentRequestSummary, ControlCommand,
+            ControlResponse,
+        };
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use crate::session::protocol::{AgentRecord, AgentRef, ClientMessage, DetectedAgentState};
+        use crate::state::Pane;
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        let mut backend = ready_app_backend();
+        let (client, outbound) = SessionClient::test_channel();
+        let take_commands = |outbound: &std::sync::mpsc::Receiver<ClientOutbound>| {
+            outbound
+                .try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::AttachedControl {
+                        request_id,
+                        request,
+                    }) => Some((request_id, request.command)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let (source_id, target_id, broadcast_req, retained_only_req) = {
+            let state = backend.state_mut();
+            state.current_mut().session_attached = true;
+            state.current_mut().session_name = Some("dev".into());
+            state.current_mut().session_client = Some(client);
+            let source = state.focused_pane().expect("initial pane");
+            // Give the source pane an agent too so pane titles render handles (>1 agent).
+            if let Some(source_pane) = crate::pane::lifecycle::find_pane_mut(state, source) {
+                source_pane.opening = false;
+                source_pane.terminal_active = true;
+                source_pane.terminal.detected_agent = Some(detected_agent(
+                    "claude",
+                    "Claude Code",
+                    DetectedAgentState::Idle,
+                ));
+                let mut record = AgentRecord::from(AgentRef::for_test(source, 1, None));
+                record.handle = Some("claude-1".into());
+                source_pane.agents.push(record);
+            }
+            let target = source + 1;
+            let mut pane = Pane::new(target, 1000, tui_lipan::FloatRect::default());
+            pane.opening = false;
+            pane.terminal_active = true;
+            pane.terminal.detected_agent = Some(detected_agent(
+                "codex",
+                "Codex",
+                DetectedAgentState::Working,
+            ));
+            let mut record = AgentRecord::from(AgentRef::for_test(target, 1, None));
+            record.handle = Some("codex-1".into());
+            pane.agents.push(record);
+            state.current_mut().workspaces[0].panes.push(pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                target,
+            );
+            let broadcast_req = AgentRequestSummary {
+                id: "rq_0a1b2c".into(),
+                // A follow-up, so its conversation is not its own id.
+                root: "rq_fedcba".into(),
+                conversation: None,
+                parent: None,
+                from: Some(AgentRef::for_test(source, 1, None)),
+                from_label: Some("Claude Code".into()),
+                from_handle: Some("claude-1".into()),
+                to: AgentRef::for_test(target, 1, None),
+                to_label: Some("Codex".into()),
+                to_handle: Some("codex-1".into()),
+                no_reply: false,
+                state: AgentRequestState::Active,
+                reason: None,
+                response_source: None,
+                response_complete: None,
+                response_truncated: None,
+                created_at_unix_ms: 1000,
+                updated_at_unix_ms: 1000,
+                delivered_at_unix_ms: Some(1000),
+                earlier_evicted: false,
+            };
+            // An earlier settled request in the same conversation that fell past the broadcast cap
+            // and lives only in the server's retained history.
+            let retained_only_req = AgentRequestSummary {
+                id: "rq_112233".into(),
+                state: AgentRequestState::Answered,
+                created_at_unix_ms: 500,
+                updated_at_unix_ms: 600,
+                delivered_at_unix_ms: Some(500),
+                ..broadcast_req.clone()
+            };
+            state.attachment.agent_requests.push(broadcast_req.clone());
+            (source, target, broadcast_req, retained_only_req)
+        };
+        let epoch = backend.state().runtime_epoch;
+        let _ = take_commands(&outbound);
+
+        // Hovering the request id breathes the recipient pane.
+        backend
+            .dispatch(Msg::PaneLinkHover(
+                source_id,
+                Some((
+                    TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                    "rq_0a1b2c".into(),
+                )),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), Some(target_id));
+
+        // Ctrl+clicking a broadcast request id opens its conversation at that request and also
+        // fetches full retained history so older messages join the transcript.
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                "rq_0a1b2c".into(),
+            ))
+            .unwrap();
+        let reading = |backend: &TestBackend<AppRoot>| {
+            let view = backend.state().agent_conversations.as_ref()?;
+            Some((view.open.clone()?, view.message.as_ref()?.request.clone()))
+        };
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
+        );
+        let history_req = take_commands(&outbound)
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+            })
+            .expect("opening a request link fetches full retained history");
+        backend
+            .dispatch(Msg::SessionAttachedControlResult {
+                epoch,
+                request_id: history_req,
+                response: ControlResponse::ok(AgentRequestList(vec![
+                    retained_only_req.clone(),
+                    broadcast_req.clone(),
+                ])),
+            })
+            .unwrap();
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
+        );
+        assert!(
+            take_commands(&outbound).iter().any(|(_, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequest { id } if id == "rq_112233")
+            }),
+            "arriving retained history should fetch texts for older messages in the open transcript"
+        );
+
+        // Ctrl+clicking an older id that is only in retained history waits for the history reply,
+        // then opens its conversation at that request and fetches its text.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        let _ = take_commands(&outbound);
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                "rq_112233".into(),
+            ))
+            .unwrap();
+        assert_eq!(reading(&backend), None);
+        let history_req = take_commands(&outbound)
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+            })
+            .expect("opening a retained-only request link fetches full retained history");
+        backend
+            .dispatch(Msg::SessionAttachedControlResult {
+                epoch,
+                request_id: history_req,
+                response: ControlResponse::ok(AgentRequestList(vec![
+                    retained_only_req.clone(),
+                    broadcast_req.clone(),
+                ])),
+            })
+            .unwrap();
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_112233".into()))
+        );
+        assert!(
+            take_commands(&outbound).iter().any(|(_, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequest { id } if id == "rq_112233")
+            }),
+            "resolving a retained-only request should fetch its text"
+        );
+
+        // Ctrl+clicking an unknown/evicted id falls back to the conversation list once history
+        // confirms the server does not have it.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        let _ = take_commands(&outbound);
+        backend
+            .dispatch(Msg::PaneLinkActivate(
+                source_id,
+                TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                "rq_999999".into(),
+            ))
+            .unwrap();
+        let history_req = take_commands(&outbound)
+            .into_iter()
+            .find_map(|(id, cmd)| {
+                matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+            })
+            .expect("unknown request id still checks retained history before falling back");
+        backend
+            .dispatch(Msg::SessionAttachedControlResult {
+                epoch,
+                request_id: history_req,
+                response: ControlResponse::ok(AgentRequestList(vec![
+                    retained_only_req,
+                    broadcast_req,
+                ])),
+            })
+            .unwrap();
+        assert_eq!(reading(&backend), None);
+        let view = backend
+            .state()
+            .agent_conversations
+            .as_ref()
+            .expect("falls back to conversation list");
+        assert_eq!(view.selected.as_deref(), Some("rq_fedcba"));
+        assert_eq!(view.pending_request, None);
+
+        // Close the dialog, render, and click the actual `codex-1` handle/marks group in the
+        // target pane's titlebar to verify the click target opens Agent conversations on that
+        // request.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        assert!(backend.state().agent_conversations.is_none());
+        backend.render();
+        let frame = backend.capture_frame();
+        let text = frame.plain_text();
+        let (click_x, click_y) = text
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find("codex-1")?;
+                let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
+                Some((col as u16 + 1, row as u16))
+            })
+            .unwrap_or_else(|| panic!("expected `codex-1` title mark in frame:\n{text}"));
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: click_x,
+                    y: click_y,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
+        );
+
+        // Moving the same incarnation onto a published row keeps both the request link and the
+        // title-mark association intact.
+        {
+            let state = backend.state_mut();
+            let target_pane =
+                crate::pane::lifecycle::find_pane_mut(state, target_id).expect("target pane");
+            let row: crate::session::protocol::PublishedRow =
+                serde_json::from_value(serde_json::json!({
+                    "id": "codex-slot",
+                    "publisher": "sessions",
+                    "kind": "agent",
+                    "title": "Codex",
+                    "status": "working",
+                    "active": true
+                }))
+                .expect("published row");
+            let key = crate::session::protocol::RowKey::new("sessions", "codex-slot");
+            target_pane.terminal.published_rows.push(row);
+            target_pane.agents[0].reference.slot = Some(key);
+        }
+        assert_eq!(
+            pane_for_agent_request(backend.state(), "rq_0a1b2c"),
+            Some(target_id)
+        );
+        assert_eq!(
+            most_recent_request_for_pane(
+                backend.state(),
+                crate::pane::lifecycle::find_pane(backend.state(), target_id).unwrap(),
+            )
+            .as_deref(),
+            Some("rq_0a1b2c")
+        );
+
+        // Replacing `codex-1` (incarnation 1) with `codex-2` (incarnation 2) in the same pane
+        // disconnects the old request from the new agent: hovering it must not breathe the pane,
+        // and clicking `codex-2`'s title mark must focus the pane instead of opening `codex-1`'s
+        // conversation.
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        {
+            let state = backend.state_mut();
+            let target_pane =
+                crate::pane::lifecycle::find_pane_mut(state, target_id).expect("target pane");
+            target_pane.terminal.published_rows.clear();
+            let mut replacement = AgentRef::for_test(target_id, 1, None);
+            replacement.incarnation = 2;
+            let mut record = AgentRecord::from(replacement);
+            record.handle = Some("codex-2".into());
+            target_pane.agents = vec![record];
+        }
+        backend
+            .dispatch(Msg::PaneLinkHover(
+                source_id,
+                Some((
+                    TerminalLinkKind::Custom(AGENT_REQUEST_LINK_TAG),
+                    "rq_0a1b2c".into(),
+                )),
+            ))
+            .unwrap();
+        assert_eq!(backend.state().hovered_link_target(), None);
+
+        backend.render();
+        let text = backend.capture_frame().plain_text();
+        let (click_x, click_y) = text
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find("codex-2")?;
+                let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
+                Some((col as u16 + 1, row as u16))
+            })
+            .unwrap_or_else(|| panic!("expected `codex-2` title mark in frame:\n{text}"));
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: click_x,
+                    y: click_y,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(reading(&backend), None);
+        assert_eq!(backend.state().focused_pane(), Some(target_id));
+    }
+
+    #[test]
+    fn title_agent_marks_under_resize_strip_match_rendered_cells_across_titlebar_modes() {
+        crate::test_support::on_large_stack(check_title_agent_marks_under_resize_strip);
+    }
+
+    fn check_title_agent_marks_under_resize_strip() {
+        use crate::control::{AgentRequestState, AgentRequestSummary};
+        use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
+        use crate::session::protocol::{AgentRecord, AgentRef, DetectedAgentState};
+        use crate::state::Pane;
+        use tui_lipan::CapStyle;
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        let mut backend = ready_app_backend();
+        let (left_id, top_right_id, bottom_right_id) = {
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            let left = state.focused_pane().expect("initial pane");
+            if let Some(pane) = crate::pane::lifecycle::find_pane_mut(state, left) {
+                pane.opening = false;
+                pane.terminal_active = true;
+                pane.terminal.detected_agent = Some(detected_agent(
+                    "claude",
+                    "Claude Code",
+                    DetectedAgentState::Idle,
+                ));
+                let mut record = AgentRecord::from(AgentRef::for_test(left, 1, None));
+                record.handle = Some("claude-1".into());
+                pane.agents.push(record);
+            }
+            // Three tiled panes in dwindle: left, top-right, bottom-right. Bottom-right sits
+            // directly under top-right, so a horizontal split-resize strip overlays its titlebar.
+            let top_right = left + 1;
+            let mut top_pane = Pane::new(top_right, 1000, tui_lipan::FloatRect::default());
+            top_pane.opening = false;
+            top_pane.terminal_active = true;
+            state.current_mut().workspaces[0].panes.push(top_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                top_right,
+            );
+
+            let bottom_right = left + 2;
+            let mut bottom_pane = Pane::new(bottom_right, 1000, tui_lipan::FloatRect::default());
+            bottom_pane.opening = false;
+            bottom_pane.terminal_active = true;
+            bottom_pane.title = "worker".into();
+            bottom_pane.terminal.detected_agent = Some(detected_agent(
+                "codex",
+                "Codex",
+                DetectedAgentState::Working,
+            ));
+            let mut record = AgentRecord::from(AgentRef::for_test(bottom_right, 1, None));
+            record.handle = Some("codex-1".into());
+            bottom_pane.agents.push(record);
+            state.current_mut().workspaces[0].panes.push(bottom_pane);
+            crate::layout::tiling::append_tiled_window(
+                &mut state.current_mut().workspaces[0],
+                bottom_right,
+            );
+
+            state.attachment.agent_requests.push(AgentRequestSummary {
+                id: "rq_0a1b2c".into(),
+                root: "rq_fedcba".into(),
+                conversation: None,
+                parent: None,
+                from: Some(AgentRef::for_test(left, 1, None)),
+                from_label: Some("Claude Code".into()),
+                from_handle: Some("claude-1".into()),
+                to: AgentRef::for_test(bottom_right, 1, None),
+                to_label: Some("Codex".into()),
+                to_handle: Some("codex-1".into()),
+                no_reply: false,
+                state: AgentRequestState::Active,
+                reason: None,
+                response_source: None,
+                response_complete: None,
+                response_truncated: None,
+                created_at_unix_ms: 1000,
+                updated_at_unix_ms: 1000,
+                delivered_at_unix_ms: Some(1000),
+                earlier_evicted: false,
+            });
+            (left, top_right, bottom_right)
+        };
+        let _ = top_right_id;
+
+        let click = |backend: &mut TestBackend<AppRoot>, x: u16, y: u16| {
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+        };
+        let reading = |backend: &TestBackend<AppRoot>| {
+            let view = backend.state().agent_conversations.as_ref()?;
+            Some((view.open.clone()?, view.message.as_ref()?.request.clone()))
+        };
+
+        let cases = [
+            (
+                "border+merged (seam, inline)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Merged,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "border+merged truncated (seam, inline)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Merged,
+                CapStyle::Padded,
+                "a-very-long-pane-title-that-must-truncate-before-the-agent-marks",
+            ),
+            (
+                "border+dividers (divider, inline)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Dividers,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "integrated+merged+padded (seam, 2-cell right pad)",
+                PaneTitlebarMode::Integrated,
+                PaneBorderMode::Merged,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "integrated+merged+half (seam, 1-cell right cap)",
+                PaneTitlebarMode::Integrated,
+                PaneBorderMode::Merged,
+                CapStyle::Half,
+                "worker",
+            ),
+            (
+                "integrated+separate+padded (in-frame, 2-cell right inset)",
+                PaneTitlebarMode::Integrated,
+                PaneBorderMode::Separate,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "border+separate (in-frame BorderLabels, 2-cell right inset)",
+                PaneTitlebarMode::Border,
+                PaneBorderMode::Separate,
+                CapStyle::Padded,
+                "worker",
+            ),
+            (
+                "bar+separate (in-frame bar, 1-cell right pad)",
+                PaneTitlebarMode::Bar,
+                PaneBorderMode::Separate,
+                CapStyle::Padded,
+                "worker",
+            ),
+        ];
+
+        for (label, titlebar, border_mode, title_style, title_text) in cases {
+            {
+                let state = backend.state_mut();
+                state.config.pane.titlebar = titlebar;
+                state.config.pane.border_mode = border_mode;
+                state.config.pane.title_style = title_style;
+                let pane = crate::pane::lifecycle::find_pane_mut(state, bottom_right_id).unwrap();
+                pane.title = title_text.into();
+            }
+            backend.dispatch(Msg::CloseAgentConversations).unwrap();
+            backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+            backend.render();
+
+            let text = backend.capture_frame().plain_text();
+            let marks = "codex-1 ←1";
+            let (col_start, col_end, row) = text
+                .lines()
+                .enumerate()
+                .find_map(|(row, line)| {
+                    let byte = line.find(marks)?;
+                    let start = unicode_width::UnicodeWidthStr::width(&line[..byte]) as u16;
+                    let width = unicode_width::UnicodeWidthStr::width(marks) as u16;
+                    Some((start, start + width, row as u16))
+                })
+                .unwrap_or_else(|| panic!("[{label}] expected `{marks}` in frame:\n{text}"));
+
+            // First and last cell of the visible marks open Agent conversations.
+            for hit_x in [col_start, col_end - 1] {
+                backend.dispatch(Msg::CloseAgentConversations).unwrap();
+                backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+                backend.render();
+                click(&mut backend, hit_x, row);
+                assert_eq!(
+                    reading(&backend),
+                    Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
+                    "[{label}] clicking visible mark cell ({hit_x}, {row}) (span {col_start}..{col_end}) should open conversation:\n{text}"
+                );
+            }
+
+            // Immediately before the marks is the separator inside the title: must focus the pane
+            // without opening Agent conversations. Immediately after the marks must also never open
+            // Agent conversations (even when it sits on the right inset/border cell).
+            for (miss_x, in_title) in [(col_start - 1, true), (col_end, false)] {
+                backend.dispatch(Msg::CloseAgentConversations).unwrap();
+                backend.dispatch(Msg::FocusPane(left_id)).unwrap();
+                backend.render();
+                click(&mut backend, miss_x, row);
+                assert_eq!(
+                    reading(&backend),
+                    None,
+                    "[{label}] clicking non-mark cell ({miss_x}, {row}) (span {col_start}..{col_end}) must not open conversation:\n{text}"
+                );
+                if in_title {
+                    assert_eq!(
+                        backend.state().focused_pane(),
+                        Some(bottom_right_id),
+                        "[{label}] clicking non-mark title cell ({miss_x}, {row}) should focus bottom pane"
+                    );
+                }
+            }
+        }
     }
 }

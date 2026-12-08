@@ -265,6 +265,14 @@ pub(super) fn pane_link_activate(
     crate::ops::links::activate(ctx, id, kind, &link)
 }
 
+pub(super) fn pane_link_hover(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    link: Option<(TerminalLinkKind, std::sync::Arc<str>)>,
+) -> Update {
+    crate::ops::links::hover(ctx, id, link)
+}
+
 pub(super) fn forward_prefix(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Update {
     let Some(id) = ctx.state.focused_pane() else {
         return Update::none();
@@ -385,6 +393,7 @@ fn alert_pulse_should_run(state: &State) -> bool {
         return false;
     }
     (state.config.pane.alert_border == AlertMode::Pulse && visible_pane_alert_can_pulse(state))
+        || visible_link_hover_can_pulse(state)
         || (state.config.workbar.alert.mode == AlertMode::Pulse
             && inactive_tab_marker_can_pulse(state))
         || visible_recording_dot(state)
@@ -425,6 +434,24 @@ fn workbar_shows_workspace_tabs(state: &State) -> bool {
             .workbar
             .all_items()
             .any(|item| matches!(item.segment, crate::config::WorkbarSegment::Workspaces))
+}
+
+fn visible_link_hover_can_pulse(state: &State) -> bool {
+    let Some(target) = state.hovered_link_target() else {
+        return false;
+    };
+    let visible = state
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .any(|pane| pane.id == target && !pane.closing);
+    if !visible {
+        return false;
+    }
+    let color = crate::view::LINK_HOVER_COLOR;
+    let frames = state.active_pane_config().border_mode.draws_frames();
+    (frames && crate::ops::theme::pane_frame_alert_can_pulse(&state.theme, color))
+        || crate::view::pane_content_alert_can_tint(&state.theme, color)
 }
 
 fn visible_pane_alert_can_pulse(state: &State) -> bool {

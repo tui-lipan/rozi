@@ -1791,9 +1791,9 @@ mod tests {
             Some("rq_0a1b2c")
         );
 
-        // Replacing `codex-1` (incarnation 1) with `codex-2` (incarnation 2) in the same pane
+        // Replacing `codex-2` (incarnation 1) with `codex-3` (incarnation 2) in the same pane
         // disconnects the old request from the new agent: hovering it must not breathe the pane,
-        // and clicking `codex-2`'s title mark must focus the pane instead of opening `codex-1`'s
+        // and clicking Codex 3's title mark must focus the pane instead of opening `codex-2`'s
         // conversation.
         backend.dispatch(Msg::CloseAgentConversations).unwrap();
         {
@@ -1804,7 +1804,7 @@ mod tests {
             let mut replacement = AgentRef::for_test(target_id, 1, None);
             replacement.incarnation = 2;
             let mut record = AgentRecord::from(replacement);
-            record.handle = Some("codex-2".into());
+            record.handle = Some("codex-3".into());
             target_pane.agents = vec![record];
         }
         backend
@@ -1824,11 +1824,11 @@ mod tests {
             .lines()
             .enumerate()
             .find_map(|(row, line)| {
-                let byte = line.find("codex-2")?;
+                let byte = line.find("Codex 3")?;
                 let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
                 Some((col as u16 + 1, row as u16))
             })
-            .unwrap_or_else(|| panic!("expected `codex-2` title mark in frame:\n{text}"));
+            .unwrap_or_else(|| panic!("expected `Codex 3` title mark in frame:\n{text}"));
         for kind in [
             MouseKind::Down(MouseButton::Left),
             MouseKind::Up(MouseButton::Left),
@@ -2026,7 +2026,7 @@ mod tests {
             backend.render();
 
             let text = backend.capture_frame().plain_text();
-            let marks = "codex-1 ←1";
+            let marks = "Codex ←1";
             let (col_start, col_end, row) = text
                 .lines()
                 .enumerate()

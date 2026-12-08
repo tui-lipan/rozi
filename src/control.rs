@@ -3172,6 +3172,9 @@ pub struct AgentRequestSummary {
     pub updated_at_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at_unix_ms: Option<u64>,
+    /// Earlier requests of this conversation were evicted from the session server's history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub earlier_evicted: bool,
 }
 
 impl AgentRequestInfo {
@@ -3228,6 +3231,7 @@ impl From<&AgentRequestInfo> for AgentRequestSummary {
             created_at_unix_ms: request.created_at_unix_ms,
             updated_at_unix_ms: request.updated_at_unix_ms,
             delivered_at_unix_ms: request.delivered_at_unix_ms,
+            earlier_evicted: false,
         }
     }
 }

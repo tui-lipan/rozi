@@ -4,22 +4,29 @@
 use tui_lipan::prelude::*;
 
 use crate::app::AppRoot;
-use crate::control::{AgentRequestInfo, ControlCommand, ControlRequest, ControlResponse};
+use crate::control::{
+    AgentRequestInfo, AgentRequestList, ControlCommand, ControlRequest, ControlResponse,
+};
 use crate::pane::id::PaneId;
 use crate::state::{AgentConversationsState, AttachedReply, RequestText, TranscriptMessage};
-use crate::view::agent_requests::{conversations, requests, transcript};
+use crate::view::agent_requests::{conversation_requests, conversations, requests, transcript};
 
-pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
-    // Land on the newest conversation still waiting, else the newest one at all.
-    let listed = conversations(requests(&ctx.state));
-    let selected = listed
+fn default_selected(state: &crate::state::State) -> Option<String> {
+    let listed = conversations(conversation_requests(state));
+    listed
         .iter()
         .find(|conversation| conversation.waiting())
         .or_else(|| listed.first())
-        .map(|conversation| conversation.id.to_string());
+        .map(|conversation| conversation.id.to_string())
+}
+
+pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
+    // Land on the newest conversation still waiting, else the newest one at all.
+    let selected = default_selected(&ctx.state);
     ctx.state.agent_conversations = Some(AgentConversationsState::new(selected));
     ctx.state.commands_dirty = true;
     fetch_texts(ctx);
+    fetch_history(ctx);
     request_focus(ctx);
     Update::full()
 }
@@ -57,14 +64,18 @@ pub(crate) fn select(ctx: &mut Context<AppRoot>, conversation: String) -> Update
 
 /// Read `conversation` as a transcript, at its latest message.
 pub(crate) fn open_conversation(ctx: &mut Context<AppRoot>, conversation: String) -> Update {
-    let latest = transcript(requests(&ctx.state), &conversation).pop();
+    let latest = transcript(conversation_requests(&ctx.state), &conversation).pop();
     let Some(view) = ctx.state.agent_conversations.as_mut() else {
         return Update::none();
     };
     view.selected = Some(conversation.clone());
     view.open = Some(conversation);
     view.message = latest;
+    let needs_history = view.history.is_none() || view.history_stale;
     fetch_texts(ctx);
+    if needs_history {
+        fetch_history(ctx);
+    }
     request_focus(ctx);
     Update::full()
 }
@@ -106,6 +117,107 @@ pub(crate) fn go_to(ctx: &mut Context<AppRoot>, pane: PaneId) -> Update {
     close(ctx)
 }
 
+/// Update the open view when the session server broadcasts new request summaries.
+///
+/// Broadcasts only carry live requests plus the most recently settled ones, so incoming summaries
+/// are merged into the fetched retained history rather than replacing it and dropping older
+/// messages.
+pub(crate) fn requests_changed(ctx: &mut Context<AppRoot>) {
+    let incoming = requests(&ctx.state).to_vec();
+    if let Some(view) = ctx.state.agent_conversations.as_mut() {
+        if let Some(history) = view.history.as_mut() {
+            for summary in incoming {
+                if let Some(existing) = history.iter_mut().find(|item| item.id == summary.id) {
+                    *existing = summary;
+                } else {
+                    history.push(summary);
+                }
+            }
+        }
+        view.history_stale = true;
+    }
+    fetch_texts(ctx);
+}
+
+/// Fetch the session server's full retained request list independently of the capped broadcast
+/// summaries, so conversations keep their earlier messages and opening previews.
+pub(crate) fn fetch_history(ctx: &mut Context<AppRoot>) {
+    let Some(view) = ctx.state.agent_conversations.as_mut() else {
+        return;
+    };
+    if view.history_in_flight {
+        return;
+    }
+    view.history_in_flight = true;
+    view.history_stale = false;
+    crate::ops::attached_control::send(
+        ctx,
+        ControlRequest {
+            command: ControlCommand::AgentRequests { direction: None },
+            source_pane: None,
+            source_session: None,
+            extension: None,
+            caller_context: None,
+            credential: None,
+        },
+        AttachedReply::AgentRequestsHistory,
+    );
+}
+
+/// The session server's answer with its full retained request list.
+pub(crate) fn history_arrived(
+    ctx: &mut Context<AppRoot>,
+    epoch: u64,
+    response: ControlResponse,
+) -> Update {
+    if epoch != ctx.state.runtime_epoch {
+        return Update::none();
+    }
+    let Some(view) = ctx.state.agent_conversations.as_mut() else {
+        return Update::none();
+    };
+    view.history_in_flight = false;
+    if !response.ok {
+        return Update::none();
+    }
+    let Some(AgentRequestList(mut retained)) = response
+        .data
+        .and_then(|data| serde_json::from_value::<AgentRequestList>(data).ok())
+    else {
+        return Update::none();
+    };
+    if view.history_stale {
+        for summary in ctx.state.attachment.agent_requests.iter() {
+            if let Some(existing) = retained.iter_mut().find(|item| item.id == summary.id) {
+                if summary.updated_at_unix_ms > existing.updated_at_unix_ms {
+                    *existing = summary.clone();
+                }
+            } else if !summary.state.is_resolved() {
+                retained.push(summary.clone());
+            }
+        }
+    }
+    let open = view.open.clone();
+    let needs_message = view.message.is_none();
+    let needs_selected = view.open.is_none() && view.selected.is_none();
+    view.history = Some(retained);
+    if let Some(conversation) = open
+        && needs_message
+    {
+        let latest = transcript(conversation_requests(&ctx.state), &conversation).pop();
+        if let Some(view) = ctx.state.agent_conversations.as_mut() {
+            view.message = latest;
+        }
+    } else if needs_selected {
+        let selected = default_selected(&ctx.state);
+        if let Some(view) = ctx.state.agent_conversations.as_mut() {
+            view.selected = selected;
+        }
+    }
+    fetch_texts(ctx);
+    Update::full()
+}
+
 /// Ask the session server for the text the view shows and does not have yet, or has only for an
 /// older state of its request: the first request of every conversation for the list, and every
 /// request of the open conversation for its transcript.
@@ -114,7 +226,7 @@ pub(crate) fn fetch_texts(ctx: &mut Context<AppRoot>) {
         return;
     };
     let mut wanted: Vec<(String, u64)> = Vec::new();
-    for conversation in conversations(requests(&ctx.state)) {
+    for conversation in conversations(conversation_requests(&ctx.state)) {
         let shown: &[_] = if view.open.as_deref() == Some(conversation.id) {
             &conversation.requests
         } else {
@@ -238,6 +350,7 @@ mod tests {
             updated_at_unix_ms: at,
             delivered_at_unix_ms: None,
             no_reply: false,
+            earlier_evicted: false,
         }
     }
 
@@ -449,8 +562,11 @@ mod tests {
                 .try_iter()
                 .find_map(|message| match message {
                     ClientOutbound::Control(ClientMessage::AttachedControl {
-                        request_id, ..
-                    }) => Some(request_id),
+                        request_id,
+                        request,
+                    }) if matches!(request.command, ControlCommand::AgentRequest { .. }) => {
+                        Some(request_id)
+                    }
                     _ => None,
                 })
                 .expect("the transcript fetches what was asked");
@@ -517,6 +633,186 @@ mod tests {
             }
             let folded = screen(&mut backend);
             assert!(!folded.contains("Point 4 of"), "{folded}");
+        });
+    }
+
+    #[test]
+    fn transcript_fetches_retained_history_beyond_broadcast_cap_and_reports_eviction() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 140,
+                h: 40,
+            });
+            let (client, outbound) = SessionClient::test_channel();
+            let r0 = request("r0", "r0", 10, AgentRequestState::Answered);
+            let r1 = request("r1", "r0", 20, AgentRequestState::Answered);
+            let mut r2 = request("r2", "r0", 30, AgentRequestState::Active);
+            // Broadcast summaries only contain `r2` (simulating `r0` and `r1` falling past the
+            // 32-settled broadcast cap while still retained on the server).
+            {
+                let state = backend.state_mut();
+                state.current_mut().session_attached = true;
+                state.current_mut().session_name = Some("dev".into());
+                state.current_mut().session_client = Some(client);
+                state.current_mut().agent_requests = vec![r2.clone()];
+            }
+            let epoch = backend.state().runtime_epoch;
+            let take_commands = |outbound: &std::sync::mpsc::Receiver<ClientOutbound>| {
+                outbound
+                    .try_iter()
+                    .filter_map(|message| match message {
+                        ClientOutbound::Control(ClientMessage::AttachedControl {
+                            request_id,
+                            request,
+                        }) => Some((request_id, request.command)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let screen = |backend: &mut TestBackend<AppRoot>| {
+                backend.render();
+                backend.advance(std::time::Duration::from_secs(1));
+                backend.render();
+                backend.capture_frame().to_fixed_grid_lines().join("\n")
+            };
+
+            backend
+                .dispatch(crate::Msg::RunAction(Action::OpenAgentConversations))
+                .unwrap();
+            backend
+                .dispatch(crate::Msg::AgentConversationsOpen("r0".into()))
+                .unwrap();
+            let commands = take_commands(&outbound);
+            let history_req = commands
+                .iter()
+                .find_map(|(id, cmd)| {
+                    matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(*id)
+                })
+                .expect("opening fetches full retained request summaries");
+            let r2_req = commands
+                .iter()
+                .find_map(|(id, cmd)| match cmd {
+                    ControlCommand::AgentRequest { id: req_id } if req_id == "r2" => Some(*id),
+                    _ => None,
+                })
+                .expect("r2 text is fetched");
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: r2_req,
+                    response: info(&r2, "Latest follow-up"),
+                })
+                .unwrap();
+
+            // Before retained history lands, a capped broadcast must not falsely claim eviction.
+            let before_history = screen(&mut backend);
+            assert!(
+                !before_history.contains("Older messages were evicted"),
+                "{before_history}"
+            );
+
+            // Once retained history arrives with `r0` and `r1`, the transcript shows them and
+            // fetches their texts too.
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: history_req,
+                    response: ControlResponse::ok(AgentRequestList(vec![
+                        r0.clone(),
+                        r1.clone(),
+                        r2.clone(),
+                    ])),
+                })
+                .unwrap();
+            let fetched_older: Vec<(u64, String)> = take_commands(&outbound)
+                .into_iter()
+                .filter_map(|(id, cmd)| match cmd {
+                    ControlCommand::AgentRequest { id: req_id } => Some((id, req_id)),
+                    _ => None,
+                })
+                .collect();
+            let mut older_ids: Vec<&str> =
+                fetched_older.iter().map(|(_, id)| id.as_str()).collect();
+            older_ids.sort();
+            assert_eq!(older_ids, ["r0", "r1"]);
+            for (req_id, id) in fetched_older {
+                let (summary, prompt) = if id == "r0" {
+                    (&r0, "Opening question")
+                } else {
+                    (&r1, "Middle question")
+                };
+                backend
+                    .dispatch(crate::Msg::SessionAttachedControlResult {
+                        epoch,
+                        request_id: req_id,
+                        response: info(summary, prompt),
+                    })
+                    .unwrap();
+            }
+
+            // A subsequent capped broadcast must not drop `r0` or `r1` from the open transcript.
+            r2.updated_at_unix_ms = 35;
+            backend
+                .dispatch(crate::Msg::AgentRequestsChanged {
+                    epoch,
+                    requests: vec![r2.clone()],
+                    server_now_unix_ms: 40,
+                })
+                .unwrap();
+            let full = screen(&mut backend);
+            assert!(full.contains("Opening question"), "{full}");
+            assert!(full.contains("Middle question"), "{full}");
+            assert!(full.contains("Latest follow-up"), "{full}");
+            assert!(!full.contains("Older messages were evicted"), "{full}");
+
+            // Reopening after server eviction fetches fresh retained history and clearly states
+            // that older messages were evicted.
+            let _ = take_commands(&outbound);
+            backend
+                .dispatch(crate::Msg::AgentConversationsBack)
+                .unwrap();
+            backend
+                .dispatch(crate::Msg::AgentConversationsOpen("r0".into()))
+                .unwrap();
+            let refresh_history = take_commands(&outbound)
+                .into_iter()
+                .find_map(|(id, cmd)| {
+                    matches!(cmd, ControlCommand::AgentRequests { direction: None }).then_some(id)
+                })
+                .expect("reopening after changes refreshes retained history");
+            r2.earlier_evicted = true;
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: refresh_history,
+                    response: ControlResponse::ok(AgentRequestList(vec![r2.clone()])),
+                })
+                .unwrap();
+            let evicted = screen(&mut backend);
+            assert!(
+                evicted.contains("Older messages were evicted from this session"),
+                "{evicted}"
+            );
+            assert!(evicted.contains("older evicted"), "{evicted}");
+
+            // Fallback for older servers without `earlier_evicted`: missing opening request in the
+            // fetched retained history still displays the eviction notice.
+            r2.earlier_evicted = false;
+            backend
+                .state_mut()
+                .agent_conversations
+                .as_mut()
+                .unwrap()
+                .history = Some(vec![r2]);
+            let fallback = screen(&mut backend);
+            assert!(
+                fallback.contains("Older messages were evicted from this session"),
+                "{fallback}"
+            );
         });
     }
 }

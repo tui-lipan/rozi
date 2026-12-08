@@ -541,6 +541,13 @@ pub struct AgentConversationsState {
     pub open: Option<String>,
     /// The highlighted message in the transcript.
     pub message: Option<TranscriptMessage>,
+    /// The session server's retained request summaries, fetched independently of the capped
+    /// broadcast summaries while this view is open. `None` until the first fetch answers.
+    pub history: Option<Vec<crate::control::AgentRequestSummary>>,
+    /// Whether a fetch of the retained request summaries is currently in flight.
+    pub history_in_flight: bool,
+    /// Whether a broadcast update landed since the last retained-history fetch started.
+    pub history_stale: bool,
     /// What each request said, fetched from the session server while the view is open. Requests
     /// arrive without their text, which only a client allowed to read agent content may fetch.
     pub texts: HashMap<String, RequestText>,
@@ -559,6 +566,9 @@ impl AgentConversationsState {
             selected,
             open: None,
             message: None,
+            history: None,
+            history_in_flight: false,
+            history_stale: false,
             texts: HashMap::new(),
             in_flight: HashMap::new(),
             expanded: HashSet::new(),

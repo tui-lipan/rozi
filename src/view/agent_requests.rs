@@ -29,6 +29,16 @@ pub(crate) fn requests(state: &State) -> &[AgentRequestSummary] {
     &state.attachment.agent_requests
 }
 
+/// The requests shown in the Agent conversations view: the server's retained history once fetched,
+/// else the broadcast summaries until that answer arrives.
+pub(crate) fn conversation_requests(state: &State) -> &[AgentRequestSummary] {
+    state
+        .agent_conversations
+        .as_ref()
+        .and_then(|view| view.history.as_deref())
+        .unwrap_or_else(|| requests(state))
+}
+
 /// Whether `agent` belongs to `pane`: the pane the server knows it by.
 fn in_pane(agent: &AgentRef, pane: &[PaneRef]) -> bool {
     pane.contains(&agent.pane)
@@ -233,6 +243,23 @@ impl<'a> Conversation<'a> {
             .iter()
             .any(|request| !request.state.is_resolved())
     }
+
+    /// Whether older messages of this conversation were evicted from the session server's
+    /// retained history. When `complete_history` is true, missing opening or parent requests also
+    /// signal eviction from servers that predate `earlier_evicted`.
+    pub(crate) fn earlier_evicted(&self, complete_history: bool) -> bool {
+        if self.requests.iter().any(|request| request.earlier_evicted) {
+            return true;
+        }
+        complete_history
+            && (!self.requests.iter().any(|request| request.id == self.id)
+                || self.requests.iter().any(|request| {
+                    request
+                        .parent
+                        .as_deref()
+                        .is_some_and(|parent| !self.requests.iter().any(|r| r.id == parent))
+                }))
+    }
 }
 
 /// `requests` by conversation, the one that changed last first, as a messenger lists its chats.
@@ -398,6 +425,7 @@ mod tests {
             updated_at_unix_ms: 0,
             delivered_at_unix_ms: None,
             no_reply: false,
+            earlier_evicted: false,
         }
     }
 

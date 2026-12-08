@@ -396,6 +396,9 @@ fn answer(
         AttachedReply::AgentRequestText { id, updated_at } => {
             crate::ops::agent_conversations::text_arrived(ctx, epoch, id, updated_at, response)
         }
+        AttachedReply::AgentRequestsHistory => {
+            crate::ops::agent_conversations::history_arrived(ctx, epoch, response)
+        }
     }
 }
 

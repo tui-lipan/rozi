@@ -656,6 +656,8 @@ pub enum AttachedReply {
     Sharing(SharingRequestKind),
     /// The text of an agent request, by id and requested version, for the Agent conversations view.
     AgentRequestText { id: String, updated_at: u64 },
+    /// The session server's retained agent request summaries, for the Agent conversations view.
+    AgentRequestsHistory,
 }
 
 /// The default single-pane attachment a fresh launch, a fresh ephemeral session, or a killed

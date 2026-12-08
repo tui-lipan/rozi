@@ -7,8 +7,8 @@ use crate::control::{AgentRequestState, AgentRequestSummary};
 use crate::session::protocol::AgentRef;
 use crate::state::{RequestText, TranscriptMessage};
 use crate::view::agent_requests::{
-    Conversation, agent_name, conversations, is_follow_up, not_a_reply, pane_of, requests,
-    short_duration, state_word, transcript,
+    Conversation, agent_name, conversation_requests, conversations, is_follow_up, not_a_reply,
+    pane_of, short_duration, state_word, transcript,
 };
 use crate::view::vocabulary::{ASKING, SEPARATOR, fields};
 use crate::view::widget_keys::{agent_conversations_key, agent_conversations_transcript_key};
@@ -148,7 +148,7 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
         .as_ref()
         .map(|view| &view.texts);
     let now = crate::view::agent_requests::server_now_ms(&ctx.state).unwrap_or(0);
-    let listed = conversations(requests(&ctx.state));
+    let listed = conversations(conversation_requests(&ctx.state));
     let rows: Arc<Vec<Row>> = Arc::new(
         listed
             .iter()
@@ -356,16 +356,20 @@ fn state_mark(theme: &Theme, state: AgentRequestState) -> (&'static str, Style) 
 /// dialog; `↑` and `↓` move between messages.
 fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
     let theme = &ctx.state.theme;
-    let all = requests(&ctx.state);
-    let listed = conversations(all);
-    let Some(conversation) = listed.iter().find(|conversation| conversation.id == id) else {
-        return gone_overlay(ctx);
-    };
     let view = ctx
         .state
         .agent_conversations
         .as_ref()
         .expect("drawn while open");
+    let all = conversation_requests(&ctx.state);
+    let listed = conversations(all);
+    let Some(conversation) = listed.iter().find(|conversation| conversation.id == id) else {
+        if view.history.is_none() && view.history_in_flight {
+            return loading_overlay(ctx);
+        }
+        return gone_overlay(ctx);
+    };
+    let earlier_evicted = conversation.earlier_evicted(view.history.is_some());
     let speakers = Speakers::new(&ctx.state, conversation);
     let messages = transcript(all, id);
     let selected = view
@@ -382,6 +386,12 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         .scrollbar(true)
         .scrollbar_config(modal_scrollbar_config(theme))
         .height(Length::Auto);
+    if earlier_evicted {
+        body = body.child(
+            Text::new("Older messages were evicted from this session")
+                .style(fg_only(&theme.muted).italic()),
+        );
+    }
     let mut speaker_of_selected = None;
     let mut fold_of_selected = Fold::Short;
     let width = transcript_width(ctx);
@@ -502,13 +512,19 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         .iter()
         .filter(|request| !request.state.is_resolved())
         .count();
-    let count = match waiting {
-        0 => crate::view::vocabulary::count(messages.len(), "message"),
-        waiting => format!(
-            "{}{SEPARATOR}{waiting} waiting",
-            crate::view::vocabulary::count(messages.len(), "message")
-        ),
-    };
+    let count = fields([
+        crate::view::vocabulary::count(messages.len(), "message"),
+        if waiting > 0 {
+            format!("{waiting} waiting")
+        } else {
+            String::new()
+        },
+        if earlier_evicted {
+            "older evicted".to_string()
+        } else {
+            String::new()
+        },
+    ]);
     wrap_palette_spotlit(
         ctx,
         std::borrow::Cow::Owned(names.join(" · ")),
@@ -522,8 +538,17 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
     )
 }
 
+/// A transcript waiting for its retained history to arrive from the session server.
+fn loading_overlay(ctx: &Context<AppRoot>) -> Element {
+    status_transcript_overlay(ctx, "Loading conversation…")
+}
+
 /// The transcript of a conversation that is no longer in the session's list.
 fn gone_overlay(ctx: &Context<AppRoot>) -> Element {
+    status_transcript_overlay(ctx, "This conversation is no longer in the session")
+}
+
+fn status_transcript_overlay(ctx: &Context<AppRoot>, message: &str) -> Element {
     let actions = vec![OverlayAction::new(
         "esc",
         "back",
@@ -538,10 +563,7 @@ fn gone_overlay(ctx: &Context<AppRoot>) -> Element {
                 .on_key(overlay_interceptor(ctx, &actions))
                 .key(agent_conversations_transcript_key()),
         )
-        .child(indented(
-            "This conversation is no longer in the session".into(),
-            fg_only(&ctx.state.theme.muted),
-        ))
+        .child(indented(message.into(), fg_only(&ctx.state.theme.muted)))
         .child(overlay_hints(ctx, &actions));
     wrap_palette_spotlit(
         ctx,
@@ -1000,8 +1022,17 @@ mod tests {
         ] {
             let info = answered_info("r1", source, "# not markdown", true);
             let summary = AgentRequestSummary::from(&info);
-            let body = message_body(&theme, &reply, &summary, Some(&RequestText::Loaded(Box::new(info))));
-            assert_eq!(body.content, Body::Plain("# not markdown".into()), "{source:?}");
+            let body = message_body(
+                &theme,
+                &reply,
+                &summary,
+                Some(&RequestText::Loaded(Box::new(info))),
+            );
+            assert_eq!(
+                body.content,
+                Body::Plain("# not markdown".into()),
+                "{source:?}"
+            );
             assert!(body.truncated, "{source:?}");
         }
         let semantic = answered_info("r1", AgentResponseSource::AgentCli, "# heading", true);
@@ -1081,6 +1112,7 @@ mod tests {
             created_at_unix_ms: created,
             updated_at_unix_ms: updated,
             delivered_at_unix_ms: None,
+            earlier_evicted: false,
         };
 
         // Claude asks Codex (`a`, active); Codex delegates (`b`), which answers while `a` is still

@@ -331,19 +331,22 @@ pub enum PickerAnimationStyle {
     Off,
     #[default]
     Fade,
+    /// A fade that lifts the picker into place.
+    Rise,
     Portal,
     Scan,
 }
 
 impl PickerAnimationStyle {
     pub fn all() -> &'static [Self] {
-        &[Self::Off, Self::Fade, Self::Portal, Self::Scan]
+        &[Self::Off, Self::Fade, Self::Rise, Self::Portal, Self::Scan]
     }
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Fade => "fade",
+            Self::Rise => "rise",
             Self::Portal => "portal",
             Self::Scan => "scan",
         }
@@ -353,6 +356,7 @@ impl PickerAnimationStyle {
         match self {
             Self::Off => "Off",
             Self::Fade => "Fade",
+            Self::Rise => "Rise",
             Self::Portal => "Portal",
             Self::Scan => "Scan",
         }
@@ -362,7 +366,7 @@ impl PickerAnimationStyle {
     pub(crate) fn enter_transition(self) -> TransitionConfig {
         let (millis, easing) = match self {
             Self::Off => (0, Easing::Linear),
-            Self::Fade => (150, Easing::EaseOutQuad),
+            Self::Fade | Self::Rise => (150, Easing::EaseOutQuad),
             Self::Portal => (240, Easing::EaseInOutCubic),
             Self::Scan => (240, Easing::EaseInOutSine),
         };
@@ -375,7 +379,7 @@ impl PickerAnimationStyle {
     pub(crate) fn exit_transition(self) -> TransitionConfig {
         let (millis, easing) = match self {
             Self::Off => (0, Easing::Linear),
-            Self::Fade | Self::Portal => (100, Easing::EaseInQuad),
+            Self::Fade | Self::Rise | Self::Portal => (100, Easing::EaseInQuad),
             Self::Scan => (220, Easing::EaseInOutSine),
         };
         TransitionConfig {

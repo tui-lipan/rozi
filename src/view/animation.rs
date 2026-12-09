@@ -9,8 +9,7 @@ use crate::state::{ChromeSlot, Mode, Pane, WorkspaceSlide};
 
 /// Modal lifecycle is owned by the renderer: no view/layout work on animation ticks.
 /// Keyed portals retain closing content, disable its input, and reverse safely on reopening.
-/// On multi-surface desktop hosts, `Fade` pairs its GPU opacity fade with a subtle vertical lift
-/// (0 cell repaints on the host).
+/// On multi-surface desktop hosts, `Fade` and `Rise` run on the GPU (0 cell repaints on the host).
 #[cfg(test)]
 pub(crate) fn picker_animation(
     animations: anim::WindowAnimationConfig,
@@ -36,7 +35,9 @@ pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
     let compositable_picker = !animations.enabled
         || matches!(
             animations.picker,
-            anim::PickerAnimationStyle::Off | anim::PickerAnimationStyle::Fade
+            anim::PickerAnimationStyle::Off
+                | anim::PickerAnimationStyle::Fade
+                | anim::PickerAnimationStyle::Rise
         );
     ctx.host_surface_limit() > 1
         && compositable_picker
@@ -47,7 +48,7 @@ pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
 
 pub(crate) fn picker_animation_for_host(
     animations: anim::WindowAnimationConfig,
-    lift: bool,
+    sub_cell: bool,
 ) -> Option<VisibilityAnimation> {
     let style = animations.picker;
     if !animations.enabled || style == anim::PickerAnimationStyle::Off {
@@ -69,7 +70,8 @@ pub(crate) fn picker_animation_for_host(
                 )
             })
         }
-        anim::PickerAnimationStyle::Fade if lift => animation.slide(0.0, 0.35),
+        // A desktop host moves the picker a fraction of a cell; a terminal moves whole rows.
+        anim::PickerAnimationStyle::Rise => animation.slide(0.0, if sub_cell { 0.35 } else { 1.0 }),
         anim::PickerAnimationStyle::Fade => animation,
         anim::PickerAnimationStyle::Off => unreachable!(),
     })
@@ -1095,6 +1097,7 @@ mod tests {
         use anim::PickerAnimationStyle;
         for style in [
             PickerAnimationStyle::Fade,
+            PickerAnimationStyle::Rise,
             PickerAnimationStyle::Portal,
             PickerAnimationStyle::Scan,
         ] {

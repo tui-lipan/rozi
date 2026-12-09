@@ -930,6 +930,60 @@ mod tests {
     }
 
     #[test]
+    fn hosted_fade_holds_a_picker_still_and_rise_lifts_it() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            use crate::layout::anim::PickerAnimationStyle;
+            // Where the palette's surface sits on each frame of its entry.
+            let entry = |style| {
+                let mut app = hosted_test_app_with(true, 16, |config| {
+                    config.animations.picker = style;
+                });
+                app.advance().expect("start");
+                present_hosted_frame(&mut app);
+                app.advance_clock(Duration::from_millis(600));
+                app.advance().expect("settle startup");
+                present_hosted_frame(&mut app);
+                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                app.dispatch(HostEvent::Key(KeyEvent::new(
+                    KeyCode::Char('p'),
+                    KeyMods::NONE,
+                )));
+                let mut origins = Vec::new();
+                for _ in 0..12 {
+                    app.advance().expect("animate");
+                    if let Some(frame) = app.frame().expect("draw") {
+                        if let Some(palette) = frame
+                            .surfaces
+                            .iter()
+                            .find(|surface| surface.backdrop.is_some())
+                        {
+                            origins.push(palette.origin.y);
+                        }
+                        let generation = frame.generation;
+                        drop(frame);
+                        app.presented(generation, PresentOutcome::Presented);
+                    }
+                    app.advance_clock(Duration::from_millis(20));
+                }
+                origins
+            };
+            let fade = entry(PickerAnimationStyle::Fade);
+            assert!(fade.len() > 2, "the fade is drawn: {fade:?}");
+            assert!(
+                fade.windows(2).all(|pair| pair[0] == pair[1]),
+                "fade stays put: {fade:?}"
+            );
+            let rise = entry(PickerAnimationStyle::Rise);
+            assert!(
+                rise[0] > *rise.last().unwrap(),
+                "rise lifts into place: {rise:?}"
+            );
+            assert_eq!(rise.last(), fade.last(), "and lands where fade does");
+        });
+    }
+
+    #[test]
     fn hosted_stacked_settings_picker_darkens_like_the_dialog_under_it() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();

@@ -13,7 +13,7 @@ pub(crate) fn keyboard_step_cells(available: f32) -> f32 {
 }
 
 pub(crate) use float::{
-    begin_move, begin_resize, end_move, finish_pointer_layout_interaction,
+    begin_move, begin_resize, drag_edge_scroll_tick, end_move, finish_pointer_layout_interaction,
     finish_shared_pointer_gesture, move_pane, resize_pane,
 };
 pub(crate) use keyboard::resize_focused_in_direction;

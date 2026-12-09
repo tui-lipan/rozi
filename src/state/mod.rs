@@ -302,6 +302,9 @@ pub struct State {
     /// The recording dot's off half of its blink, at the calm rate: flipped once per full urgent
     /// cycle of the tick chain. Alert borders, tints and tabs read registry pulses instead.
     pub alert_pulse_calm_phase: bool,
+    /// Whether a delayed tick is queued to scroll the Scrollable strip under a pane dragged to its
+    /// edge.
+    pub drag_edge_scroll_armed: bool,
     /// Whether one delayed alert-pulse tick is already queued.
     pub alert_pulse_armed: bool,
     /// Where the chain's beat is anchored, on the runtime clock ([`Context::elapsed`]): the instant
@@ -803,6 +806,7 @@ impl State {
             last_clock_text: RefCell::new(None),
             wall_anchor: Cell::new(None),
             alert_pulse_calm_phase: false,
+            drag_edge_scroll_armed: false,
             alert_pulse_armed: false,
             alert_pulse_armed_at: std::time::Duration::ZERO,
             alert_pulse_half: std::time::Duration::ZERO,

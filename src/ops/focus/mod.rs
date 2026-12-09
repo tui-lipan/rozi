@@ -1082,6 +1082,67 @@ pub(crate) fn pin_scrollable_scroll(state: &mut State, exclude: Option<PaneId>, 
     );
 }
 
+/// The horizontal interval of the active Scrollable strip that is on screen, in canvas cells, as
+/// drawn with `exclude` lifted out. `None` outside Scrollable or before the first render.
+pub(crate) fn scrollable_visible_span(
+    state: &State,
+    exclude: Option<PaneId>,
+) -> Option<(f32, f32)> {
+    if state.active_workspace_ref().layout_kind != LayoutKind::Scrollable {
+        return None;
+    }
+    let geometry = scrollable_geometry(state, exclude)?;
+    Some((geometry.visible_left, geometry.visible_right))
+}
+
+/// Scroll the active Scrollable strip, as drawn with `exclude` lifted out, just far enough to bring
+/// the nearest clipped column on one side fully into view. Returns whether the strip moved; it
+/// does not when nothing is clipped on that side.
+pub(crate) fn step_scrollable_strip(
+    state: &mut State,
+    exclude: Option<PaneId>,
+    rightward: bool,
+) -> bool {
+    // Cell-safe epsilon, as in `classify_scrollable_reveal`.
+    const EPS: f32 = 0.5;
+    let Some(scroll) = scrollable_scroll(state, exclude) else {
+        return false;
+    };
+    let Some(geometry) = scrollable_geometry(state, exclude) else {
+        return false;
+    };
+    let (left, right) = (geometry.visible_left, geometry.visible_right);
+    // How far the strip has to scroll to show each clipped column on that side, signed; a column
+    // wider than the visible span aligns its near edge instead.
+    let mut steps: Vec<(f32, f32)> = geometry
+        .placements
+        .iter()
+        .map(|placement| placement.rect)
+        .filter_map(|rect| {
+            let delta = if rightward {
+                (rect.x + rect.w - right).min(rect.x - left)
+            } else {
+                -(left - rect.x).min(right - rect.x - rect.w)
+            };
+            (delta.abs() > EPS && (delta > 0.0) == rightward).then_some((delta.abs(), rect.w))
+        })
+        .collect();
+    steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // A column that only peeks past the edge by a sliver - a gap's width - is not worth a step of
+    // its own: go on to the next one, unless it is the last.
+    let Some(distance) = steps
+        .iter()
+        .find(|(distance, width)| *distance > width / 4.0)
+        .or(steps.last())
+        .map(|(distance, _)| *distance)
+    else {
+        return false;
+    };
+    let delta = if rightward { distance } else { -distance };
+    pin_scrollable_scroll(state, exclude, scroll + delta);
+    scrollable_scroll(state, exclude).is_some_and(|moved| (moved - scroll).abs() > EPS)
+}
+
 /// Settle the Scrollable viewport after `id` moved to a new place in the strip.
 ///
 /// When `id` lands fully visible at `prior_scroll`, the strip stays exactly where it was and only

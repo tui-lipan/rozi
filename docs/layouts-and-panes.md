@@ -108,6 +108,8 @@ focused pane.
   scrolls when a key or click reaches that pane.
 - Moving, swapping, or dragging a column does not scroll the strip if the column ends up fully
   visible. If it lands partly hidden, the strip scrolls just far enough to show it.
+- Holding a dragged column at the left or right edge of the view scrolls the strip one column at
+  a time.
 - A script can scroll the strip to a pane without focusing it with
   [`rozi pane reveal`](control.md#changing-the-layout).
 

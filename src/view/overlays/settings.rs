@@ -434,22 +434,23 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .transition(crate::view::animation::scratch_transition_config(ctx))
         .into();
 
-    Modal::new()
-        .animation(crate::view::animation::picker_animation(
-            ctx.state.config.animations,
-        ))
-        .width(Length::Px(modal_width))
-        .height(Length::Auto)
-        .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .border(false)
-        .padding(0)
-        .frame_style(Style::new().bg(ctx.state.theme.surface.element))
-        .dismiss_on_escape(false)
-        .on_close(ctx.link().callback(|_| Msg::CloseSettings))
-        .child(panel)
-        .key("rozi-settings-modal")
-        .semantic_name("Settings")
+    with_desktop_modal_backdrop(
+        ctx,
+        Modal::new()
+            .animation(crate::view::animation::picker_animation_for_ctx(ctx))
+            .width(Length::Px(modal_width))
+            .height(Length::Auto)
+            .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .border(false)
+            .padding(0)
+            .frame_style(Style::new().bg(ctx.state.theme.surface.element))
+            .dismiss_on_escape(false)
+            .on_close(ctx.link().callback(|_| Msg::CloseSettings))
+            .child(panel),
+    )
+    .key("rozi-settings-modal")
+    .semantic_name("Settings")
 }
 
 fn settings_actions(

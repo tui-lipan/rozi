@@ -118,12 +118,48 @@ pub(crate) fn apply_default_caret_palette(theme: Theme) -> Theme {
 /// set a concrete color - so it always resolves to the host terminal's background. When unset,
 /// the theme's own `backdrop` is left as authored (concrete, or a sentinel from a custom file);
 /// `Theme::concretize_backdrop` still resolves any sentinel so nothing collapses to black.
+/// Default desktop overlay chrome (rounded corners + soft/subtle shadows). Ignored on terminal
+/// frontends; leaves custom themes that set their own `overlay_chrome` intact.
+pub(crate) fn apply_default_overlay_chrome(mut theme: Theme) -> Theme {
+    if theme.overlay_chrome == tui_lipan::style::OverlayChromePalette::default() {
+        use tui_lipan::style::{OverlayChrome, OverlayShadow};
+        theme.overlay_chrome = tui_lipan::style::OverlayChromePalette {
+            modal: Some(
+                OverlayChrome::rounded(1.0).shadow(
+                    OverlayShadow::soft()
+                        .opacity(0.62)
+                        .blur(2.6)
+                        .offset(0.0, 0.75),
+                ),
+            ),
+            popover: Some(
+                OverlayChrome::rounded(0.8).shadow(
+                    OverlayShadow::soft()
+                        .opacity(0.58)
+                        .blur(2.0)
+                        .offset(0.0, 0.55),
+                ),
+            ),
+            toast: Some(
+                OverlayChrome::rounded(0.8).shadow(
+                    OverlayShadow::soft()
+                        .opacity(0.50)
+                        .blur(1.8)
+                        .offset(0.0, 0.45),
+                ),
+            ),
+        };
+    }
+    theme
+}
+
 pub(crate) fn apply_backdrop_policy(
     theme: Theme,
     host_bg: Option<Color>,
     follow_terminal: bool,
 ) -> Theme {
-    let mut theme = ensure_rozi_color(apply_default_caret_palette(theme));
+    let mut theme =
+        apply_default_overlay_chrome(ensure_rozi_color(apply_default_caret_palette(theme)));
     if follow_terminal {
         theme.surface.backdrop = Color::Backdrop;
     }

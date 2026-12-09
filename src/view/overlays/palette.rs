@@ -780,9 +780,7 @@ pub(super) fn wrap_palette_spotlit(
                 .child(body)
                 .into();
             Modal::new()
-                .animation(crate::view::animation::picker_animation(
-                    ctx.state.config.animations,
-                ))
+                .animation(crate::view::animation::picker_animation_for_ctx(ctx))
                 .width(width)
                 .height(Length::Auto)
                 .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
@@ -797,7 +795,7 @@ pub(super) fn wrap_palette_spotlit(
         Some(keys) => modal
             .backdrop_style(owned_backdrop(&ctx.state.theme))
             .spotlight(keys),
-        None => modal,
+        None => with_desktop_modal_backdrop(ctx, modal),
     };
     nest_modal(ctx, modal, depth)
         .on_close(ctx.link().callback(move |_| close.clone()))

@@ -53,4 +53,5 @@ pub(crate) mod update_check;
 pub(crate) mod usage_count;
 pub(crate) mod user_command;
 pub(crate) mod welcome;
+pub(crate) mod window;
 pub(crate) mod worktrees;

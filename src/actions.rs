@@ -548,6 +548,13 @@ fn dispatch_action(
             }
             Update::none()
         }
+        Action::NewWindow => crate::ops::window::open_new_window(ctx),
+        Action::TearOffPane => {
+            let Some(id) = ctx.state.focused_pane() else {
+                return Update::none();
+            };
+            crate::ops::window::tear_off_pane_to_new_window(ctx, id)
+        }
         Action::CycleFocus(forward) => {
             if let Some(id) = cycle_focus_in_tiled_order(&mut ctx.state, forward) {
                 request_pane_focus(ctx, id);

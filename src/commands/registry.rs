@@ -138,8 +138,10 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     let active = commands_active(state);
     let float_movement = focused_pane_can_slide(state);
     for command in BUILTIN_COMMANDS {
-        if matches!(command.action, Action::Zoom(_))
-            && config.input.frontend == crate::config::InputFrontend::Terminal
+        if matches!(
+            command.action,
+            Action::Zoom(_) | Action::NewWindow | Action::TearOffPane
+        ) && config.input.frontend == crate::config::InputFrontend::Terminal
         {
             continue;
         }
@@ -421,7 +423,16 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
     }
     let shared = state.current().shared.as_ref();
     match action {
-        Action::Zoom(_) => state.config.input.frontend != crate::config::InputFrontend::Terminal,
+        Action::Zoom(_) | Action::NewWindow => {
+            state.config.input.frontend != crate::config::InputFrontend::Terminal
+        }
+        Action::TearOffPane => {
+            state.config.input.frontend != crate::config::InputFrontend::Terminal
+                && !state.scratch_visible
+                && state
+                    .focused_pane()
+                    .is_some_and(|id| crate::ops::window::can_tear_off_pane(state, id))
+        }
         Action::RespawnPane => state.focused_pane().is_some_and(|focused| {
             state
                 .active_workspace_ref()

@@ -112,6 +112,8 @@ focused pane.
   a time.
 - A script can scroll the strip to a pane without focusing it with
   [`rozi pane reveal`](control.md#changing-the-layout).
+- In `rozi-desktop`, horizontal trackpad scrolling pans the strip pixel-smoothly; keyboard focus
+  commands snap back to the focused column.
 
 A column's default width is `0.45` of the view, and widths are limited to `0.20` through `0.80`.
 To change the focused column's width, use `=` and `-`, the horizontal resize-mode keys, or drag
@@ -144,6 +146,10 @@ keep dragging.
 Instead of holding the modifier, you can press the prefix before dragging.
 To see where a dragged tiled pane will land before you release it, turn on `[pane].drop_preview`
 or **Input › Drop preview** in Settings. An empty frame then shows the slot it would take.
+
+In `rozi-desktop`, dragging a pane outside the window and releasing opens it in a new window
+attached to the same session (also available as **New window** / **Move pane to new window** in
+the command palette, or `new-window` / `tear-off-pane` in `[keys]`).
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

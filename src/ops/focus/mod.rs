@@ -836,7 +836,9 @@ fn focus_pane_with_reveal(state: &mut State, id: PaneId, reveal: bool) {
                 true,
             );
         } else {
-            state.active_workspace_mut().scrollable_anchor = Some(id);
+            let ws = state.active_workspace_mut();
+            ws.scrollable_anchor = Some(id);
+            ws.scrollable_pan_offset = None;
         }
     }
     if previous != state.focused_pane() && state.focused_pane() == Some(id) {

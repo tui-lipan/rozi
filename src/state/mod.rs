@@ -355,6 +355,8 @@ pub struct State {
     pub settings_navigation: SettingsNavigation,
     pub settings_choice: Option<SettingsChoiceEditor>,
     pub(crate) desktop_font_families: Option<std::rc::Rc<dyn Fn() -> Vec<String>>>,
+    /// Workspace and pane a secondary desktop window should jump to once its session attaches.
+    pub(crate) pending_initial_window_target: Option<(usize, PaneId)>,
     pub do_not_disturb: bool,
     pub(crate) sound_cues: HashMap<crate::platform::sound::Cue, std::time::Instant>,
     pub settings_number_editor: Option<SettingsNumberEditor>,
@@ -828,6 +830,7 @@ impl State {
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,
             desktop_font_families: None,
+            pending_initial_window_target: None,
             do_not_disturb: false,
             sound_cues: HashMap::new(),
             settings_number_editor: None,

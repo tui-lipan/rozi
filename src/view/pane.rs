@@ -843,7 +843,16 @@ fn title_parts(ctx: &Context<AppRoot>, pane: &Pane, focused_pane: Option<PaneId>
     let focused = focused_pane == Some(id);
     let titlebar_focused = focused && ctx.state.config.pane.highlight_focused_titlebar;
     let icon = pane_icon(ctx, pane);
-    let badge = if pane.fullscreen {
+    let tearing_off = ctx.state.moving_pane.is_some_and(|session| {
+        session.id == id
+            && session.outside_window
+            && !ctx.state.scratch_visible
+            && ctx.host().supports_windows()
+            && crate::ops::window::can_tear_off_pane(&ctx.state, id)
+    });
+    let badge = if tearing_off {
+        Some("↗ new window")
+    } else if pane.fullscreen {
         Some("fullscreen")
     } else if pane.pinned {
         Some("pinned")
@@ -1224,7 +1233,16 @@ pub(crate) fn pane_element(
     let id = pane.id;
     let focused = effective_focus == Some(id);
     let icon = pane_icon(ctx, pane);
-    let badge = if pane.fullscreen {
+    let tearing_off = ctx.state.moving_pane.is_some_and(|session| {
+        session.id == id
+            && session.outside_window
+            && !ctx.state.scratch_visible
+            && ctx.host().supports_windows()
+            && crate::ops::window::can_tear_off_pane(&ctx.state, id)
+    });
+    let badge = if tearing_off {
+        Some("↗ new window")
+    } else if pane.fullscreen {
         Some("fullscreen")
     } else if pane.pinned {
         Some("pinned")
@@ -1800,50 +1818,53 @@ pub(crate) fn pane_element(
     } else {
         ctx.state.config.input.modifier.key_mods()
     };
-    let mut window_region =
-        MouseRegion::new()
-            .disabled(pane.closing)
-            .capture_requires_mods(mouse_gesture_mods)
-            .drag_requires_mods(mouse_gesture_mods)
-            .right_drag_requires_mods(mouse_gesture_mods)
-            .on_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
-                Msg::BeginMove(
-                    id,
-                    animated_rect,
-                    event.from_local_x,
-                    event.from_local_y,
-                    event.target_w,
-                    event.target_h,
-                    prefix_active || event.mods.alt || event.mods.super_key,
-                )
-            }))
-            .on_drag(ctx.link().callback(move |event: MouseDragEvent| {
-                Msg::MovePane(id, event.delta_x, event.delta_y)
-            }))
-            .on_drag_end(
-                ctx.link()
-                    .callback(move |event: MouseDragEvent| Msg::EndMove(id, event.x, event.y)),
+    let mut window_region = MouseRegion::new()
+        .disabled(pane.closing)
+        .capture_requires_mods(mouse_gesture_mods)
+        .drag_requires_mods(mouse_gesture_mods)
+        .right_drag_requires_mods(mouse_gesture_mods)
+        .on_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
+            Msg::BeginMove(
+                id,
+                animated_rect,
+                event.from_local_x,
+                event.from_local_y,
+                event.target_w,
+                event.target_h,
+                prefix_active || event.mods.alt || event.mods.super_key,
             )
-            .on_right_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
-                Msg::BeginResize(
-                    id,
-                    crate::layout::geometry::nearest_resize_corner(event),
-                    event.from_x,
-                    event.from_y,
-                    prefix_active || event.mods.alt || event.mods.super_key,
-                )
-            }))
-            .on_right_drag(ctx.link().callback(move |event: MouseDragEvent| {
-                Msg::ResizePane(
-                    id,
-                    crate::layout::geometry::nearest_resize_corner(event),
-                    event.from_x,
-                    event.from_y,
-                    event.x,
-                    event.y,
-                )
-            }))
-            .on_right_drag_end(ctx.link().callback(move |_| Msg::EndResize(id)));
+        }))
+        .on_drag(ctx.link().callback(move |event: MouseDragEvent| {
+            Msg::MovePane(
+                id,
+                event.exact_delta_x(),
+                event.exact_delta_y(),
+                event.outside,
+            )
+        }))
+        .on_drag_end(ctx.link().callback(move |event: MouseDragEvent| {
+            Msg::EndMove(id, event.x, event.y, event.outside)
+        }))
+        .on_right_drag_start(ctx.link().callback(move |event: MouseDragEvent| {
+            Msg::BeginResize(
+                id,
+                crate::layout::geometry::nearest_resize_corner(event),
+                event.from_x,
+                event.from_y,
+                prefix_active || event.mods.alt || event.mods.super_key,
+            )
+        }))
+        .on_right_drag(ctx.link().callback(move |event: MouseDragEvent| {
+            Msg::ResizePane(
+                id,
+                crate::layout::geometry::nearest_resize_corner(event),
+                event.from_x,
+                event.from_y,
+                f32::from(event.from_x) + event.total_delta_x(),
+                f32::from(event.from_y) + event.total_delta_y(),
+            )
+        }))
+        .on_right_drag_end(ctx.link().callback(move |_| Msg::EndResize(id)));
 
     if ctx.state.config.pane.focus_on_hover {
         window_region = window_region.on_mouse_move(
@@ -1980,7 +2001,13 @@ fn pane_gesture_pointer(
     id: PaneId,
     prefix_active: bool,
 ) -> Option<PointerShape> {
-    if state.moving_pane.is_some_and(|session| session.id == id) {
+    if let Some(session) = state.moving_pane.filter(|session| session.id == id) {
+        if session.outside_window
+            && !state.scratch_visible
+            && crate::ops::window::can_tear_off_pane(state, id)
+        {
+            return Some(PointerShape::Copy);
+        }
         return Some(PointerShape::Grabbing);
     }
     if let Some(session) = state
@@ -2530,12 +2557,12 @@ fn resize_strip_element(
                 horizontal_split,
                 event.from_x,
                 event.from_y,
-                event.x,
-                event.y,
+                f32::from(event.from_x) + event.total_delta_x(),
+                f32::from(event.from_y) + event.total_delta_y(),
             )
         }))
         .on_drag_end(ctx.link().callback(move |_| Msg::EndResizeSplit))
-        .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1)))
+        .child(Spacer::new().width(Length::Flex(1)).height(Length::Flex(1)))
         .pointer_shape(if horizontal_split {
             PointerShape::EwResize
         } else {
@@ -2569,10 +2596,15 @@ fn resize_junction_element(
             )
         }))
         .on_drag(ctx.link().callback(move |event: MouseDragEvent| {
-            Msg::ResizeSplitJunction(event.from_x, event.from_y, event.x, event.y)
+            Msg::ResizeSplitJunction(
+                event.from_x,
+                event.from_y,
+                f32::from(event.from_x) + event.total_delta_x(),
+                f32::from(event.from_y) + event.total_delta_y(),
+            )
         }))
         .on_drag_end(ctx.link().callback(move |_| Msg::EndResizeSplit))
-        .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1)))
+        .child(Spacer::new().width(Length::Flex(1)).height(Length::Flex(1)))
         .pointer_shape(PointerShape::AllScroll)
         .key(junction.key)
 }

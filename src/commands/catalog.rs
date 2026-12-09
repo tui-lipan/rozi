@@ -394,6 +394,20 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::NewWindow,
+        label: "New window",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::TearOffPane,
+        label: "Move pane to new window",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::UpdateRozi,
         label: "Update rozi",
         category: "App",

@@ -828,6 +828,55 @@ pub fn allocate_scrollable(
     allocate_scrollable_with_visible(panes, rect, rect, gap, anchor, reveal_edge, placements);
 }
 
+/// Compute the anchor-derived scroll offset and valid `[scroll_min, scroll_max]` clamp range for
+/// a Scrollable strip, returning `None` when the strip already fits inside `visible`.
+pub fn scrollable_scroll_state(
+    panes: &[(PaneId, f32)],
+    layout: FloatRect,
+    visible: FloatRect,
+    gap: TileGap,
+    anchor: Option<PaneId>,
+    reveal_edge: ScrollableRevealEdge,
+) -> Option<(f32, f32, f32)> {
+    let n = panes.len();
+    if n == 0 {
+        return None;
+    }
+    let gap = gap.for_axis(SplitAxis::Horizontal);
+    let usable_gap = if layout.w > gap { gap } else { 0.0 };
+    let widths = scrollable_allocated_widths(panes, layout.w, usable_gap);
+    let mut prefix = Vec::with_capacity(n + 1);
+    prefix.push(0.0);
+    for (index, width) in widths.iter().enumerate() {
+        prefix.push(prefix[index] + width + if index + 1 < n { usable_gap } else { 0.0 });
+    }
+    let strip_w = prefix[n];
+    let vis_left = visible.x;
+    let vis_right = visible.x + visible.w.max(1.0);
+    let vis_w = (vis_right - vis_left).max(1.0);
+    if strip_w <= vis_w + 0.5 {
+        return None;
+    }
+    let scroll_min = layout.x - vis_left;
+    let scroll_max = layout.x + strip_w - vis_right;
+    let lo = scroll_min.min(scroll_max);
+    let hi = scroll_max.max(scroll_min);
+    let anchor_index = anchor
+        .and_then(|id| panes.iter().position(|(pane, _)| *pane == id))
+        .unwrap_or(0);
+    let desired = match reveal_edge {
+        ScrollableRevealEdge::Left => layout.x + prefix[anchor_index] - vis_left,
+        ScrollableRevealEdge::Right => {
+            let focused_right = prefix[anchor_index] + widths[anchor_index];
+            layout.x + focused_right - vis_right
+        }
+        ScrollableRevealEdge::LeftOffset(cells) => {
+            layout.x + prefix[anchor_index] - vis_left - cells as f32
+        }
+    };
+    Some((desired.clamp(lo, hi), lo, hi))
+}
+
 /// Like [`allocate_scrollable`], but clamps scrolling against `visible` while deriving column
 /// widths from canonical `layout.w`.
 ///
@@ -847,6 +896,31 @@ pub fn allocate_scrollable_with_visible(
     gap: TileGap,
     anchor: Option<PaneId>,
     reveal_edge: ScrollableRevealEdge,
+    placements: &mut Vec<PanePlacement>,
+) {
+    allocate_scrollable_with_visible_and_pan(
+        panes,
+        layout,
+        visible,
+        gap,
+        anchor,
+        reveal_edge,
+        None,
+        placements,
+    );
+}
+
+/// Like [`allocate_scrollable_with_visible`], with an optional fractional-cell `pan_override`
+/// driven by free horizontal trackpad panning.
+#[allow(clippy::too_many_arguments)]
+pub fn allocate_scrollable_with_visible_and_pan(
+    panes: &[(PaneId, f32)],
+    layout: FloatRect,
+    visible: FloatRect,
+    gap: TileGap,
+    anchor: Option<PaneId>,
+    reveal_edge: ScrollableRevealEdge,
+    pan_override: Option<f32>,
     placements: &mut Vec<PanePlacement>,
 ) {
     let n = panes.len();
@@ -873,20 +947,26 @@ pub fn allocate_scrollable_with_visible(
         // May be negative when layout overhangs left of the local viewport (follower letterbox).
         let scroll_min = layout.x - vis_left;
         let scroll_max = layout.x + strip_w - vis_right;
-        let anchor_index = anchor
-            .and_then(|id| panes.iter().position(|(pane, _)| *pane == id))
-            .unwrap_or(0);
-        let desired = match reveal_edge {
-            ScrollableRevealEdge::Left => layout.x + prefix[anchor_index] - vis_left,
-            ScrollableRevealEdge::Right => {
-                let focused_right = prefix[anchor_index] + widths[anchor_index];
-                layout.x + focused_right - vis_right
-            }
-            ScrollableRevealEdge::LeftOffset(cells) => {
-                layout.x + prefix[anchor_index] - vis_left - cells as f32
+        let lo = scroll_min.min(scroll_max);
+        let hi = scroll_max.max(scroll_min);
+        let desired = if let Some(pan) = pan_override.filter(|value| value.is_finite()) {
+            pan
+        } else {
+            let anchor_index = anchor
+                .and_then(|id| panes.iter().position(|(pane, _)| *pane == id))
+                .unwrap_or(0);
+            match reveal_edge {
+                ScrollableRevealEdge::Left => layout.x + prefix[anchor_index] - vis_left,
+                ScrollableRevealEdge::Right => {
+                    let focused_right = prefix[anchor_index] + widths[anchor_index];
+                    layout.x + focused_right - vis_right
+                }
+                ScrollableRevealEdge::LeftOffset(cells) => {
+                    layout.x + prefix[anchor_index] - vis_left - cells as f32
+                }
             }
         };
-        desired.clamp(scroll_min.min(scroll_max), scroll_max.max(scroll_min))
+        desired.clamp(lo, hi)
     };
 
     for (index, (id, _)) in panes.iter().enumerate() {

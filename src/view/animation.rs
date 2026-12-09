@@ -9,8 +9,37 @@ use crate::state::{ChromeSlot, Mode, Pane, WorkspaceSlide};
 
 /// Modal lifecycle is owned by the renderer: no view/layout work on animation ticks.
 /// Keyed portals retain closing content, disable its input, and reverse safely on reopening.
+/// On multi-surface desktop hosts, `Fade` pairs its GPU opacity fade with a subtle vertical lift
+/// (0 cell repaints on the host).
+#[cfg(test)]
 pub(crate) fn picker_animation(
     animations: anim::WindowAnimationConfig,
+) -> Option<VisibilityAnimation> {
+    picker_animation_for_host(animations, false)
+}
+
+pub(crate) fn picker_animation_for_ctx(ctx: &Context<AppRoot>) -> Option<VisibilityAnimation> {
+    picker_animation_for_host(ctx.state.config.animations, ctx.host_surface_limit() > 1)
+}
+
+/// Whether the host can composite modal backdrop dimming on the GPU without repainting surface 0.
+pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
+    let animations = ctx.state.config.animations;
+    let compositable_picker = !animations.enabled
+        || matches!(
+            animations.picker,
+            anim::PickerAnimationStyle::Off | anim::PickerAnimationStyle::Fade
+        );
+    ctx.host_surface_limit() > 1
+        && compositable_picker
+        && ctx.state.unfocused_dim_preview().is_none()
+        && !ctx.state.dialog_owns_backdrop()
+        && !crate::scratchpad::backdrop_shown(&ctx.state)
+}
+
+pub(crate) fn picker_animation_for_host(
+    animations: anim::WindowAnimationConfig,
+    multi_surface: bool,
 ) -> Option<VisibilityAnimation> {
     let style = animations.picker;
     if !animations.enabled || style == anim::PickerAnimationStyle::Off {
@@ -32,6 +61,7 @@ pub(crate) fn picker_animation(
                 )
             })
         }
+        anim::PickerAnimationStyle::Fade if multi_surface => animation.slide(0.0, 0.35),
         anim::PickerAnimationStyle::Fade => animation,
         anim::PickerAnimationStyle::Off => unreachable!(),
     })
@@ -137,17 +167,45 @@ pub(crate) fn transition_config_for(
     anim::geometry_transition_for_pane(&ctx.state, pane, viewport_changed, Some(target_rect))
 }
 
+/// Explicit GPU surface overrides for a pane on multi-surface hosts (`max_surfaces > 1`).
+#[derive(Clone, Copy)]
+pub(crate) struct PaneSurfaceStyle {
+    pub(crate) promote: bool,
+    pub(crate) offset: (f32, f32),
+    pub(crate) size_delta: (f32, f32),
+    pub(crate) opacity: f32,
+    pub(crate) chrome: Option<tui_lipan::style::OverlayChrome>,
+}
+
+impl Default for PaneSurfaceStyle {
+    fn default() -> Self {
+        Self {
+            promote: false,
+            offset: (0.0, 0.0),
+            size_delta: (0.0, 0.0),
+            opacity: 1.0,
+            chrome: None,
+        }
+    }
+}
+
 /// A keyed wrapper keeps pane geometry in the host renderer across layout changes.
 pub(crate) fn pane_surface(
     element: Element,
     key: String,
     config: TransitionConfig,
     motion: bool,
+    style: PaneSurfaceStyle,
 ) -> Element {
     Animated::new(element)
         .position_transition(motion)
         .size_transition(motion)
         .transition(config)
+        .promote_surface(style.promote)
+        .surface_offset(style.offset.0, style.offset.1)
+        .surface_size_delta(style.size_delta.0, style.size_delta.1)
+        .opacity(style.opacity)
+        .surface_chrome(style.chrome)
         .key(key)
 }
 

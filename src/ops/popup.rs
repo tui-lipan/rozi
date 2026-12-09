@@ -268,7 +268,13 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
         None,
     );
     let element = if pane_surface {
-        crate::view::animation::pane_surface(element, key(), config, true)
+        crate::view::animation::pane_surface(
+            element,
+            key(),
+            config,
+            true,
+            crate::view::animation::PaneSurfaceStyle::default(),
+        )
     } else {
         element
     };

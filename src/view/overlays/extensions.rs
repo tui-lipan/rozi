@@ -163,28 +163,29 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         body = body.child(status);
     }
     body = body.child(overlay_hints(ctx, &actions));
-    Modal::new()
-        .animation(crate::view::animation::picker_animation(
-            ctx.state.config.animations,
-        ))
-        .width(Length::Px(EXTENSIONS_WIDTH))
-        // Content-sized and capped, with the top edge pinned so filtering shrinks it downward. The
-        // reserve matches the install prompt's, which stacks one row below this frame.
-        .height(Length::Auto)
-        .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .border(false)
-        .padding(0)
-        .frame_style(Style::new().bg(theme.surface.element))
-        .on_close(ctx.link().callback(|_| Msg::CloseExtensions))
-        .child(super::palette::tabbed_picker_panel(
-            ctx,
-            "Extensions",
-            Length::Auto,
-            body.into(),
-        ))
-        .key("rozi-extensions-modal")
-        .semantic_name("Extensions")
+    with_desktop_modal_backdrop(
+        ctx,
+        Modal::new()
+            .animation(crate::view::animation::picker_animation_for_ctx(ctx))
+            .width(Length::Px(EXTENSIONS_WIDTH))
+            // Content-sized and capped, with the top edge pinned so filtering shrinks it downward. The
+            // reserve matches the install prompt's, which stacks one row below this frame.
+            .height(Length::Auto)
+            .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .border(false)
+            .padding(0)
+            .frame_style(Style::new().bg(theme.surface.element))
+            .on_close(ctx.link().callback(|_| Msg::CloseExtensions))
+            .child(super::palette::tabbed_picker_panel(
+                ctx,
+                "Extensions",
+                Length::Auto,
+                body.into(),
+            )),
+    )
+    .key("rozi-extensions-modal")
+    .semantic_name("Extensions")
 }
 
 fn extension_rows(

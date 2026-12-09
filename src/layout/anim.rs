@@ -2374,6 +2374,9 @@ mod tests {
             pointer_y: 0,
             drop_rect: None,
             drop_jump: 0.0,
+            pointer_exact_x: 0.0,
+            pointer_exact_y: 0.0,
+            outside_window: false,
         });
 
         let carried = &state.current().workspaces[0].panes[0];

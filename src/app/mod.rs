@@ -20,12 +20,26 @@ mod startup;
 
 pub use desktop::{DESKTOP_APP_ID, DesktopWindowOptions, report_startup_error, run_desktop};
 pub use entry::run;
-pub(crate) use entry::{clipboard_config, clipboard_copy_feedback_duration, sync_cursor_trail};
+pub(crate) use entry::{
+    clipboard_config, clipboard_copy_feedback_duration, desktop_client_app, sync_cursor_trail,
+};
 use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
+
+/// How a secondary desktop OS window starts inside an already-running `rozi-desktop` process.
+pub(crate) enum SecondaryWindowStart {
+    Attach {
+        request: state::AttachRequest,
+        initial_target: Option<(usize, crate::pane::id::PaneId)>,
+    },
+    Picker {
+        last_session: Option<String>,
+    },
+}
 
 pub struct AppRoot {
     config: Config,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
+    initial_window_target: Option<(usize, crate::pane::id::PaneId)>,
     startup_profile: Option<StartupProfile>,
     /// The first pane's directory for a created session (`sessions new --cwd`, `worktrees open`).
     startup_cwd: Option<StartupCwd>,
@@ -86,6 +100,7 @@ impl Default for AppRoot {
         Self {
             config,
             desktop_font_families: None,
+            initial_window_target: None,
             startup_profile: None,
             startup_cwd: None,
             startup_messages: Vec::new(),
@@ -140,6 +155,7 @@ impl AppRoot {
         Self {
             config,
             desktop_font_families: None,
+            initial_window_target: None,
             startup_profile,
             startup_cwd: None,
             startup_messages,
@@ -180,6 +196,41 @@ impl AppRoot {
     ) -> Self {
         self.desktop_font_families = Some(Rc::new(families));
         self
+    }
+
+    /// Build a secondary OS window hosted inside the same `rozi-desktop` process.
+    pub(crate) fn secondary_desktop_window(
+        config: Config,
+        desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
+        start: SecondaryWindowStart,
+    ) -> Self {
+        let (startup_session, initial_window_target) = match start {
+            SecondaryWindowStart::Attach {
+                request,
+                initial_target,
+            } => (
+                StartupSession::Attach {
+                    request,
+                    auto_created: false,
+                },
+                initial_target,
+            ),
+            SecondaryWindowStart::Picker { last_session } => (
+                StartupSession::Picker {
+                    remote: None,
+                    last_session,
+                },
+                None,
+            ),
+        };
+        let mut root = Self::new(config, None, Vec::new(), None, None, startup_session);
+        root.desktop_font_families = desktop_font_families;
+        root.initial_window_target = initial_window_target;
+        root.watch_hangup = false;
+        root.update_checks = false;
+        root.welcome = false;
+        root.release_notes = None;
+        root
     }
 
     fn with_startup_cwd(mut self, cwd: Option<StartupCwd>) -> Self {
@@ -342,6 +393,7 @@ impl Component for AppRoot {
         state
             .desktop_font_families
             .clone_from(&self.desktop_font_families);
+        state.pending_initial_window_target = self.initial_window_target;
         state.relaunch.handover = self.handover.clone();
         state.relaunch.finds_binaries = self.finds_binaries;
         state.control_socket_path = self
@@ -504,6 +556,49 @@ impl Component for AppRoot {
         let update = ops::theme::host_terminal_colors_changed(ctx);
         ops::theme::sync_app_theme(ctx);
         update
+    }
+
+    fn on_unhandled_scroll(
+        &mut self,
+        event: tui_lipan::UnhandledScrollEvent,
+        ctx: &mut Context<Self>,
+    ) -> Update {
+        if event.delta_x.abs() <= 1e-4
+            || ctx.state.has_modal_overlay()
+            || ctx.state.scratch_visible
+            || ctx.state.moving_pane.is_some()
+            || ctx.state.resizing_pane.is_some()
+            || ctx.state.split_drag.is_some()
+            || ctx.state.current().workspaces.is_empty()
+        {
+            return Update::none();
+        }
+        let boxes = crate::view::workspace_page_boxes(&ctx.state, ctx.viewport());
+        let top_gap = ctx.state.workspace_top_gap();
+        let tile_gap = ctx.state.tile_gap();
+        let ws = ctx.state.active_workspace_ref();
+        if ws.layout_kind != crate::layout::model::LayoutKind::Scrollable
+            || ws.panes.iter().any(|pane| pane.fullscreen && !pane.closing)
+        {
+            return Update::none();
+        }
+        let Some((anchor_scroll, lo, hi)) = crate::layout::workspace_scrollable_scroll_state(
+            ws,
+            boxes.bounds,
+            Some(boxes.local_bounds),
+            top_gap,
+            tile_gap,
+        ) else {
+            return Update::none();
+        };
+        let current = ws.scrollable_pan_offset.unwrap_or(anchor_scroll);
+        let next = (current - event.delta_x).clamp(lo, hi);
+        if (next - current).abs() <= 1e-4 {
+            return Update::none();
+        }
+        ctx.state.active_workspace_mut().scrollable_pan_offset = Some(next);
+        ctx.state.animation = crate::layout::anim::GeometryAnimation::None;
+        Update::full()
     }
 
     fn on_focus_changed(&mut self, change: &FocusChanged, ctx: &mut Context<Self>) -> Update {
@@ -3097,6 +3192,672 @@ mod tests {
                 (0, Vec::new()),
                 "do-not-disturb must suppress both host attention and bell sound"
             );
+        });
+    }
+
+    #[test]
+    fn hosted_desktop_surfaces_cover_modals_popovers_drag_and_resize() {
+        use std::time::Duration;
+        use tui_lipan::core::event::MouseButton;
+        use tui_lipan::host::{BackdropTransform, HostPointer, HostPointerKind};
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let config = tui_lipan::App::new()
+                .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+                .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+            let mut root = AppRoot::default();
+            root.config.animations.enabled = true;
+            root.config.animations.picker = crate::layout::anim::PickerAnimationStyle::Fade;
+            root.config.animations.pane_open_style =
+                crate::layout::anim::PaneAnimationStyle::Portal;
+            root.config.animations.pane_close_style =
+                crate::layout::anim::PaneAnimationStyle::Particles;
+            root.config.animations.session = crate::layout::anim::SessionAnimationStyle::Wave;
+            root.config.animations.cursor_trail.mode = crate::layout::anim::CursorTrailMode::Jump;
+            root.config.animations.cursor_trail.style =
+                crate::layout::anim::CursorTrailStyle::Sparks;
+            root.config.animations.cursor_trail.settle = tui_lipan::CursorTrailSettle::DEFAULT;
+            root.config.pane.workbar_at_bottom = true;
+            root.config.theme.name = "gruvbox-light".into();
+            root.startup_profile = Some(super::startup::StartupProfile {
+                profile: Profile {
+                    workspaces: vec![WorkspaceProfile {
+                        index: 0,
+                        name: Some("Main".into()),
+                        focused_pane: Some(1),
+                        panes: vec![
+                            PaneProfile {
+                                id: 1,
+                                title: Some("Left".into()),
+                                ..Default::default()
+                            },
+                            PaneProfile {
+                                id: 2,
+                                title: Some("TopRight".into()),
+                                ..Default::default()
+                            },
+                            PaneProfile {
+                                id: 3,
+                                title: Some("BottomRight".into()),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                name: "test".into(),
+                path: std::path::PathBuf::new(),
+                records_origin: false,
+            });
+            let mut profile = HostProfile::new(
+                120,
+                35,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            profile.max_surfaces = 16;
+            profile.clock = tui_lipan::ClockMode::Controlled;
+            let mut app = HostedApp::new(config, root, (), profile, ()).expect("mount rozi");
+
+            // Settle initial startup frame.
+            app.advance().expect("initial advance");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(600));
+            app.advance().expect("settle startup");
+            present_hosted_frame(&mut app);
+
+            // 1. Open Command Palette with Fade: verify GPU surface, see-through fade opacity,
+            // rounded corners, soft shadow, and GPU backdrop dim.
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            app.dispatch(HostEvent::Key(KeyEvent::new(
+                KeyCode::Char('p'),
+                KeyMods::NONE,
+            )));
+            app.advance().expect("open palette");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(40));
+            app.advance().expect("mid-fade palette");
+            {
+                let frame = app.frame().expect("mid-fade frame").expect("frame");
+                assert!(
+                    frame.surfaces.len() >= 2,
+                    "palette modal must split into its own GPU surface even with cursor_trail enabled, got {} surfaces",
+                    frame.surfaces.len()
+                );
+                let modal = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.backdrop.is_some())
+                    .expect("modal surface with GPU backdrop");
+                assert!(
+                    modal.opacity > 0.0 && modal.opacity < 1.0,
+                    "fade modal must be GPU-translucent mid-enter, got opacity={}",
+                    modal.opacity
+                );
+                assert!(modal.corner_radius > 0.0, "modal must have rounded corners");
+                assert!(modal.shadow.is_some(), "modal must have a soft drop shadow");
+                assert!(
+                    matches!(modal.backdrop, Some(BackdropTransform::Dim(_))),
+                    "modal must use GPU backdrop dim, got {:?}",
+                    modal.backdrop
+                );
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            // Close palette and settle.
+            send_hosted_key(&mut app, KeyCode::Esc, KeyMods::NONE);
+            app.advance_clock(Duration::from_millis(500));
+            app.advance().expect("close palette");
+            present_hosted_frame(&mut app);
+
+            // 2. Context Menu (Popover): right-click bottom workbar workspace tab 1 -> must split
+            // with shadow and rounded corners.
+            let mut rclick = HostPointer::new(HostPointerKind::Down(MouseButton::Right), 8, 34);
+            rclick.sub_cell = Some((4, 10));
+            app.dispatch(HostEvent::Pointer(rclick));
+            let mut rup = HostPointer::new(HostPointerKind::Up(MouseButton::Right), 8, 34);
+            rup.sub_cell = Some((4, 10));
+            app.dispatch(HostEvent::Pointer(rup));
+            app.advance().expect("open context menu");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(200));
+            app.advance().expect("settle context menu");
+            {
+                let frame = app.frame().expect("context menu frame").expect("frame");
+                assert!(
+                    frame.surfaces.len() >= 2,
+                    "context menu popover must split into its own GPU surface, got {} surfaces",
+                    frame.surfaces.len()
+                );
+                let pop = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.shadow.is_some())
+                    .expect("popover surface with drop shadow");
+                assert!(
+                    pop.corner_radius > 0.0,
+                    "context menu popover must have rounded corners"
+                );
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            send_hosted_key(&mut app, KeyCode::Esc, KeyMods::NONE);
+            app.advance_clock(Duration::from_millis(200));
+            app.advance().expect("close context menu");
+            present_hosted_frame(&mut app);
+
+            // 3. Tiled pane Alt+Left drag across 30 consecutive 1px steps in a 3-pane workspace
+            // (crossing multiple cell boundaries and the live split-resize strip between panes 2 &
+            // 3, with 16ms frame ticks): the dragged pane must stay promoted on EVERY single frame
+            // with exact 1px motion, shadow, rounded corners, and translucent opacity.
+            let ptr = |kind, col, row, sub, mods| {
+                let mut p = HostPointer::new(kind, col, row);
+                p.sub_cell = Some(sub);
+                p.modifiers = mods;
+                HostEvent::Pointer(p)
+            };
+            app.dispatch(ptr(
+                HostPointerKind::Down(MouseButton::Left),
+                15,
+                10,
+                (2, 4),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("drag down");
+            present_hosted_frame(&mut app);
+            // Cross 1-cell threshold to start drag.
+            app.dispatch(ptr(
+                HostPointerKind::Drag(MouseButton::Left),
+                17,
+                11,
+                (2, 4),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("drag start");
+            let mut prev_origin = {
+                let frame = app.frame().expect("drag1 frame").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.shadow.is_some())
+                    .expect("dragged tiled pane must promote with shadow on start");
+                assert!(dragged.corner_radius > 0.0);
+                assert!(dragged.opacity < 0.99);
+                let origin = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+                origin
+            };
+            let mut px = 17 * 10 + 2;
+            let mut py = 11 * 20 + 4;
+            for step in 1..=30 {
+                px += 1;
+                py += 1;
+                app.advance_clock(Duration::from_millis(16));
+                app.dispatch(ptr(
+                    HostPointerKind::Drag(MouseButton::Left),
+                    (px / 10) as u16,
+                    (py / 20) as u16,
+                    ((px % 10) as u16, (py % 20) as u16),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("drag subcell step");
+                let frame = app.frame().expect("drag frame").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.shadow.is_some())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "dragged tiled pane lost GPU surface/shadow on step {step} (surfaces={})",
+                            frame.surfaces.len()
+                        )
+                    });
+                assert_eq!(
+                    dragged.origin.x,
+                    prev_origin.x + 1,
+                    "tiled drag x must advance by exact +1px on step {step}"
+                );
+                assert_eq!(
+                    dragged.origin.y,
+                    prev_origin.y + 1,
+                    "tiled drag y must advance by exact +1px on step {step}"
+                );
+                assert!(
+                    dragged.corner_radius > 0.0,
+                    "tiled drag lost rounded corners on step {step}"
+                );
+                assert!(
+                    dragged.opacity < 0.99,
+                    "tiled drag lost translucency on step {step}, opacity={}",
+                    dragged.opacity
+                );
+                prev_origin = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            app.dispatch(ptr(
+                HostPointerKind::Up(MouseButton::Left),
+                (px / 10) as u16,
+                (py / 20) as u16,
+                ((px % 10) as u16, (py % 20) as u16),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("drag up");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(500));
+            app.advance().expect("settle after drag");
+            present_hosted_frame(&mut app);
+
+            // 4. Toggle floating on pane 1 (`Ctrl+A t`), settle the lift-off animation, verify
+            // floating drag is pixel-smooth, then resize its UpperLeft corner pixel-by-pixel
+            // across a full cell height and verify the bottom edge pixel never flickers.
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('t'), KeyMods::NONE);
+            for _ in 0..10 {
+                app.advance_clock(Duration::from_millis(80));
+                app.advance().expect("settle float");
+                present_hosted_frame(&mut app);
+            }
+
+            // Drag the floating pane across 30 consecutive 1px steps and verify exact 1px motion,
+            // shadow, rounded corners, and translucency on every single frame.
+            app.dispatch(ptr(
+                HostPointerKind::Down(MouseButton::Left),
+                25,
+                10,
+                (1, 2),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("float drag down");
+            present_hosted_frame(&mut app);
+            app.dispatch(ptr(
+                HostPointerKind::Drag(MouseButton::Left),
+                27,
+                11,
+                (1, 2),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("float drag start");
+            let mut float_prev = {
+                let frame = app.frame().expect("float drag1").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|s| s.shadow.is_some())
+                    .expect("dragged floating pane must promote to a shadowed GPU surface");
+                assert!(dragged.corner_radius > 0.0);
+                assert!(dragged.opacity < 0.9);
+                let origin = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+                origin
+            };
+            let mut fpx = 27 * 10 + 1;
+            let mut fpy = 11 * 20 + 2;
+            for step in 1..=30 {
+                fpx += 1;
+                fpy += 1;
+                app.advance_clock(Duration::from_millis(16));
+                app.dispatch(ptr(
+                    HostPointerKind::Drag(MouseButton::Left),
+                    (fpx / 10) as u16,
+                    (fpy / 20) as u16,
+                    ((fpx % 10) as u16, (fpy % 20) as u16),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("float drag subcell");
+                let frame = app.frame().expect("float drag frame").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|s| s.shadow.is_some())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "dragged floating pane lost GPU surface/shadow on step {step} (surfaces={})",
+                            frame.surfaces.len()
+                        )
+                    });
+                assert_eq!(
+                    dragged.origin.x,
+                    float_prev.x + 1,
+                    "floating pane x must move +1px on step {step}"
+                );
+                assert_eq!(
+                    dragged.origin.y,
+                    float_prev.y + 1,
+                    "floating pane y must move +1px on step {step}"
+                );
+                assert!(
+                    dragged.corner_radius > 0.0,
+                    "floating drag lost rounded corners on step {step}"
+                );
+                assert!(dragged.opacity < 0.9, "floating drag must be translucent");
+                float_prev = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            app.dispatch(ptr(
+                HostPointerKind::Up(MouseButton::Left),
+                (fpx / 10) as u16,
+                (fpy / 20) as u16,
+                ((fpx % 10) as u16, (fpy % 20) as u16),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("float drag up");
+            present_hosted_frame(&mut app);
+
+            // Press near the upper-left corner of the floating pane (using its actual origin) and
+            // resize diagonally pixel-by-pixel across more than a full cell height and width.
+            let ul_col = (float_prev.x / 10 + 3).clamp(1, 118) as u16;
+            let ul_row = (float_prev.y / 20 + 3).clamp(2, 33) as u16;
+            app.dispatch(ptr(
+                HostPointerKind::Down(MouseButton::Right),
+                ul_col,
+                ul_row,
+                (0, 0),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("resize down");
+            present_hosted_frame(&mut app);
+            // Cross 1-cell threshold to start resize.
+            app.dispatch(ptr(
+                HostPointerKind::Drag(MouseButton::Right),
+                ul_col + 1,
+                ul_row + 1,
+                (0, 0),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("resize start");
+            present_hosted_frame(&mut app);
+
+            let mut expected_bottom: Option<i32> = None;
+            let mut expected_right: Option<i32> = None;
+            let mut prev_top: Option<i32> = None;
+            for (dcol, sub_x, drow, sub_y) in [
+                (1u16, 2u16, 1u16, 2u16),
+                (1, 4, 1, 6),
+                (1, 6, 1, 10),
+                (1, 8, 1, 14),
+                (2, 1, 1, 18),
+                (2, 3, 2, 2),
+                (2, 5, 2, 8),
+                (2, 7, 2, 16),
+            ] {
+                let col = ul_col + dcol;
+                let row = ul_row + drow;
+                app.dispatch(ptr(
+                    HostPointerKind::Drag(MouseButton::Right),
+                    col,
+                    row,
+                    (sub_x, sub_y),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("resize subcell");
+                let frame = app.frame().expect("resize frame").expect("frame");
+                assert!(
+                    frame.surfaces.len() >= 2,
+                    "resizing floating pane must promote to GPU surfaces at ({row}, {sub_y}), got {}",
+                    frame.surfaces.len()
+                );
+                let top_px = frame.surfaces[1..]
+                    .iter()
+                    .map(|s| s.clip.y)
+                    .min()
+                    .expect("surface top");
+                let bottom_px = frame.surfaces[1..]
+                    .iter()
+                    .map(|s| s.clip.y + s.clip.height as i32)
+                    .max()
+                    .expect("surface bottom");
+                let right_px = frame.surfaces[1..]
+                    .iter()
+                    .map(|s| s.clip.x + s.clip.width as i32)
+                    .max()
+                    .expect("surface right");
+                if let Some(prev) = prev_top {
+                    assert!(
+                        top_px > prev,
+                        "top edge must move smoothly downward: prev={prev}, cur={top_px}"
+                    );
+                }
+                prev_top = Some(top_px);
+                if let Some(prev) = expected_bottom {
+                    assert_eq!(
+                        bottom_px, prev,
+                        "bottom edge flickered at ({drow}, {sub_y}): expected {prev}, got {bottom_px}"
+                    );
+                } else {
+                    expected_bottom = Some(bottom_px);
+                }
+                if let Some(prev) = expected_right {
+                    assert_eq!(
+                        right_px, prev,
+                        "right edge flickered at ({dcol}, {sub_x}): expected {prev}, got {right_px}"
+                    );
+                } else {
+                    expected_right = Some(right_px);
+                }
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+        });
+    }
+
+    #[test]
+    fn diag_startup_picker_and_drag_flicker() {
+        crate::test_support::on_large_stack(|| {
+            use crate::profiles::{PaneProfile, Profile, WorkspaceProfile};
+            use std::time::Duration;
+            use tui_lipan::core::event::MouseButton;
+            use tui_lipan::host::{
+                HostEvent, HostPointer, HostPointerKind, HostProfile, HostedApp, PixelSize,
+                PresentOutcome,
+            };
+
+            crate::test_support::isolate_user_dirs();
+            let user_toml = std::fs::read_to_string("/home/razuer/.config/rozi/config.toml")
+                .expect("read user config");
+            let cfg_path = crate::config::config_path();
+            std::fs::create_dir_all(cfg_path.parent().unwrap()).expect("mkdir cfg");
+            std::fs::write(&cfg_path, &user_toml).expect("write isolated cfg");
+            let loaded_user =
+                crate::config::load_client_config(crate::config::InputFrontend::Desktop);
+
+            // --- Part A: Initial startup session picker with user's exact config + warnings ---
+            {
+                eprintln!(
+                    "LOADED user config warnings={:?} picker={:?} session={:?} theme={:?} toast_opacity={} trail={:?}",
+                    loaded_user.warnings,
+                    loaded_user.config.animations.picker,
+                    loaded_user.config.animations.session,
+                    loaded_user.config.theme.name,
+                    loaded_user.config.pane.toast_opacity,
+                    loaded_user.config.animations.cursor_trail.mode,
+                );
+                let mut root = AppRoot::new(
+                    loaded_user.config.clone(),
+                    None,
+                    loaded_user.warnings.clone(),
+                    None,
+                    None,
+                    StartupSession::Picker {
+                        remote: None,
+                        last_session: None,
+                    },
+                );
+                root.startup_tasks = false;
+                root.update_checks = false;
+                root.finds_binaries = false;
+                root.welcome = false;
+                root.watch_hangup = false;
+
+                let mut profile = HostProfile::new(
+                    120,
+                    35,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                profile.max_surfaces = 16;
+                profile.clock = tui_lipan::ClockMode::Controlled;
+                let mut app = HostedApp::new(App::new(), root, (), profile, ()).expect("mount");
+                for step in 0..10 {
+                    app.advance().expect("advance");
+                    if let Some(frame) = app.frame().expect("frame") {
+                        eprintln!(
+                            "PICKER step={step} surfaces={} overlays={:?}",
+                            frame.surfaces.len(),
+                            frame
+                                .surfaces
+                                .iter()
+                                .skip(1)
+                                .map(|s| (s.origin, s.opacity, s.corner_radius, s.shadow.is_some(), s.backdrop))
+                                .collect::<Vec<_>>()
+                        );
+                        let gen_id = frame.generation;
+                        drop(frame);
+                        app.presented(gen_id, PresentOutcome::Presented);
+                    }
+                    app.advance_clock(Duration::from_millis(80));
+                }
+            }
+
+            // --- Part B: Dragged Pane 3 with user's exact config (no warning toast) ---
+            {
+                let mut root =
+                    AppRoot::configured_for_test_without_control(loaded_user.config.clone());
+                root.startup_tasks = false;
+                let (client, _rx) = crate::session::client::SessionClient::test_channel();
+                root.test_session_client = Some(client);
+                root.startup_profile = Some(super::startup::StartupProfile {
+                    profile: Profile {
+                        workspaces: vec![WorkspaceProfile {
+                            index: 0,
+                            name: Some("Main".into()),
+                            focused_pane: Some(3),
+                            panes: vec![
+                                PaneProfile {
+                                    id: 1,
+                                    title: Some("rozi/docs".into()),
+                                    ..Default::default()
+                                },
+                                PaneProfile {
+                                    id: 2,
+                                    title: Some("rozi/docs".into()),
+                                    ..Default::default()
+                                },
+                                PaneProfile {
+                                    id: 3,
+                                    title: Some("rozi/docs".into()),
+                                    ..Default::default()
+                                },
+                            ],
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                    name: "test".into(),
+                    path: std::path::PathBuf::new(),
+                    records_origin: false,
+                });
+                let mut profile = HostProfile::new(
+                    200,
+                    60,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                profile.max_surfaces = 16;
+                profile.clock = tui_lipan::ClockMode::Controlled;
+                let mut app = HostedApp::new(App::new(), root, (), profile, ()).expect("mount");
+                app.advance().expect("init");
+                present_hosted_frame(&mut app);
+                app.advance_clock(Duration::from_millis(600));
+                app.advance().expect("settle");
+                present_hosted_frame(&mut app);
+
+                let ptr = |kind, col, row, sub, mods| {
+                    let mut p = HostPointer::new(kind, col, row);
+                    p.sub_cell = Some(sub);
+                    p.modifiers = mods;
+                    HostEvent::Pointer(p)
+                };
+                // Pick up Pane 3 (bottom-right: col 150, row 45) with Alt+Left drag and move to center (col 110, row 25)
+                app.dispatch(ptr(
+                    HostPointerKind::Down(MouseButton::Left),
+                    150,
+                    45,
+                    (2, 4),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("down");
+                present_hosted_frame(&mut app);
+                // Drag smoothly left and up in 60 steps of 3px each (sub-cell steps!)
+                let mut px = 150 * 10 + 2;
+                let mut py = 45 * 20 + 4;
+                for step in 1..=120 {
+                    if step <= 40 {
+                        px -= 7;
+                        py -= 6;
+                    } else if step <= 80 {
+                        // Tiny 1px sub-cell movements (same cell!)
+                        px -= 1;
+                        py -= 1;
+                    }
+                    // step 81..=120: HOLD STILL while cursor blinks / animations / timers run!
+                    app.advance_clock(Duration::from_millis(25));
+                    if step <= 80 {
+                        app.dispatch(ptr(
+                            HostPointerKind::Drag(MouseButton::Left),
+                            (px / 10) as u16,
+                            (py / 20) as u16,
+                            ((px % 10) as u16, (py % 20) as u16),
+                            KeyMods::ALT,
+                        ));
+                    }
+                    app.advance().expect("drag step");
+                    if let Some(frame) = app.frame().expect("drag frame") {
+                        let has_shadow = frame.surfaces.iter().skip(1).any(|s| s.shadow.is_some());
+                        if !has_shadow || step <= 3 || step == 41 || step == 81 || step % 20 == 0 {
+                            eprintln!(
+                                "DRAG3 step={step} t={}ms surfaces={} has_shadow={has_shadow} cursor={:?} overlays={:?}",
+                                step * 25,
+                                frame.surfaces.len(),
+                                frame.cursor.map(|c| (c.surface, c.column, c.row)),
+                                frame
+                                    .surfaces
+                                    .iter()
+                                    .skip(1)
+                                    .map(|s| (s.id, s.origin, s.opacity, s.corner_radius, s.shadow.is_some()))
+                                    .collect::<Vec<_>>()
+                            );
+                        }
+                        let gen_id = frame.generation;
+                        drop(frame);
+                        app.presented(gen_id, PresentOutcome::Presented);
+                    }
+                }
+            }
         });
     }
 }

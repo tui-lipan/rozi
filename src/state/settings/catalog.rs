@@ -1587,6 +1587,33 @@ pub static SETTINGS: &[SettingSpec] = {
             &["launch", "new window"],
             SettingControl::Desktop(DesktopSetting::SecondInstance),
         ),
+        row(
+            DesktopEffects,
+            G::Desktop,
+            "Effects",
+            &[
+                "rounded corners",
+                "shadow",
+                "translucent",
+                "smooth",
+                "plain terminal look",
+            ],
+            SettingControl::Desktop(DesktopSetting::Effects),
+        ),
+        row(
+            DesktopFloatingActiveOpacity,
+            G::Desktop,
+            "Focused floating opacity",
+            &["transparency", "translucent", "active", "float"],
+            SettingControl::Desktop(DesktopSetting::FloatingActiveOpacity),
+        ),
+        row(
+            DesktopFloatingInactiveOpacity,
+            G::Desktop,
+            "Unfocused floating opacity",
+            &["transparency", "translucent", "inactive", "drag", "float"],
+            SettingControl::Desktop(DesktopSetting::FloatingInactiveOpacity),
+        ),
     ]
 };
 

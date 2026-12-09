@@ -284,14 +284,21 @@ pub(crate) fn end_move(
             return crate::ops::window::tear_off_pane_to_new_window(ctx, id);
         }
         if session.was_floating {
+            let snapped = FloatRect {
+                x: session.drag_rect.x.round(),
+                y: session.drag_rect.y.round(),
+                w: session.drag_rect.w.round().max(1.0),
+                h: session.drag_rect.h.round().max(1.0),
+            };
             if let Some(pane) = active_pane_mut(&mut ctx.state, id) {
-                pane.floating_rect = FloatRect {
-                    x: session.drag_rect.x.round(),
-                    y: session.drag_rect.y.round(),
-                    w: session.drag_rect.w.round().max(1.0),
-                    h: session.drag_rect.h.round().max(1.0),
-                };
+                pane.floating_rect = snapped;
             }
+            ctx.restart_transition_from(
+                crate::view::animation::float_settle_key(id),
+                session.drag_rect,
+                snapped,
+                crate::view::animation::FLOAT_SETTLE,
+            );
         } else {
             let viewport = ctx.viewport();
             drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
@@ -1798,8 +1805,9 @@ mod tests {
             backend
                 .dispatch(Msg::MovePane(
                     1,
-                    (target.x + target.w * 0.9 - start.x).round() as i16,
-                    (target.y + target.h * 0.5 - start.y).round() as i16,
+                    (target.x + target.w * 0.9 - start.x).round(),
+                    (target.y + target.h * 0.5 - start.y).round(),
+                    false,
                 ))
                 .expect("drag onto column 3");
             let session = backend.state().moving_pane.expect("drag session");
@@ -1810,6 +1818,7 @@ mod tests {
                     1,
                     session.pointer_x as u16,
                     session.pointer_y as u16,
+                    false,
                 ))
                 .expect("drop");
             backend.render();
@@ -1845,7 +1854,7 @@ mod tests {
                 .expect("lift column 1");
             backend.render();
             backend
-                .dispatch(Msg::MovePane(1, 500, 0))
+                .dispatch(Msg::MovePane(1, 500.0, 0.0, false))
                 .expect("drag to the right edge");
             backend.render();
             backend
@@ -2329,8 +2338,9 @@ mod tests {
             backend
                 .dispatch(Msg::MovePane(
                     1,
-                    (right.x + right.w * 0.5 - start.x).round() as i16,
-                    (right.y + right.h * 0.85 - start.y).round() as i16,
+                    (right.x + right.w * 0.5 - start.x).round(),
+                    (right.y + right.h * 0.85 - start.y).round(),
+                    false,
                 ))
                 .expect("drag onto pane 2");
             backend.render();
@@ -2347,6 +2357,7 @@ mod tests {
                     1,
                     session.pointer_x as u16,
                     session.pointer_y as u16,
+                    false,
                 ))
                 .expect("drop");
             assert_eq!(placement_of(backend.state(), 1), outline);

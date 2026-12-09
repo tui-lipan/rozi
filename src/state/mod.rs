@@ -265,6 +265,10 @@ pub struct State {
     /// Last [`Self::session_view_revision`] the view rendered, so the reveal starts exactly once.
     pub session_reveal_seen: Cell<Option<u64>>,
     pub(crate) session_reveal_started: Cell<Option<std::time::Duration>>,
+    /// Whether each pane was last drawn pinned, and where. Pinning moves a pane to another layer,
+    /// where its wrapper mounts afresh; it starts its motion from where it was drawn.
+    pub(crate) pinned_when_drawn:
+        RefCell<HashMap<crate::pane::id::PaneId, (bool, tui_lipan::FloatRect)>>,
     pub(crate) dialog_dim_snapshot: Cell<Option<crate::layout::anim::DimSnapshot>>,
     pub(crate) scratch_dim_snapshot: Cell<Option<crate::layout::anim::DimSnapshot>>,
     /// Whether the frame being rendered is the first to show a new session view. Focus chrome
@@ -793,6 +797,7 @@ impl State {
             session_layer_key: Cell::new((0, 0)),
             session_reveal_seen: Cell::new(None),
             session_reveal_started: Cell::new(None),
+            pinned_when_drawn: RefCell::default(),
             dialog_dim_snapshot: Cell::new(None),
             scratch_dim_snapshot: Cell::new(None),
             session_view_changed: Cell::new(false),

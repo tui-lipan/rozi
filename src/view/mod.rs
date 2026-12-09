@@ -1217,10 +1217,11 @@ pub(crate) fn overlay_border_style(ctx: &Context<AppRoot>) -> BorderStyle {
 }
 
 /// Attach the GPU-composited backdrop dim to a modal on multi-surface desktop hosts so surface 0
-/// does not repaint cells when opening or closing the dialog.
+/// does not repaint cells when opening or closing the dialog. It dims text as well as
+/// backgrounds, as a terminal host's merged dim does.
 pub(crate) fn with_desktop_modal_backdrop(ctx: &Context<AppRoot>, modal: Modal) -> Modal {
     if animation::host_composited_modal_backdrop(ctx) {
-        modal.backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
+        modal.backdrop_style(Style::new().dim_by(0.35))
     } else {
         modal
     }

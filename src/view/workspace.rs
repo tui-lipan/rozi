@@ -354,7 +354,7 @@ pub(crate) fn render_workspace_panes(
     canvas = canvas.passthrough(true);
     let mut floating_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
-    let pane_surfaces = ctx.host_surface_limit() > 1;
+    let pane_surfaces = animation::desktop_effects(ctx);
     for pane in ordered_panes(workspace, focused_pane, |pane| {
         pane_border_alert(
             pane,
@@ -598,15 +598,12 @@ pub(crate) fn render_workspace_panes(
                         promote: true,
                         offset: (sub_dx, sub_dy),
                         size_delta: (0.0, 0.0),
-                        opacity: if tear_off { 0.68 } else { 0.85 },
-                        chrome: Some(
-                            tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
-                                tui_lipan::style::OverlayShadow::soft()
-                                    .opacity(0.62)
-                                    .blur(2.4)
-                                    .offset(0.0, 0.7),
-                            ),
-                        ),
+                        // A carried pane looks like one without focus; leaving the window, fainter.
+                        opacity: ctx.state.config.desktop_floating_inactive_opacity
+                            * if tear_off { 0.75 } else { 1.0 },
+                        fade: false,
+                        motion_from: None,
+                        chrome: Some(animation::lifted_pane_chrome()),
                     },
                     false,
                 )
@@ -636,6 +633,8 @@ pub(crate) fn render_workspace_panes(
                             offset: (sub_dx, sub_dy),
                             size_delta: (sub_dw, sub_dh),
                             opacity: 1.0,
+                            fade: false,
+                            motion_from: None,
                             chrome: None,
                         },
                         false,
@@ -662,6 +661,8 @@ pub(crate) fn render_workspace_panes(
                             offset: (sub_dx, 0.0),
                             size_delta: (0.0, 0.0),
                             opacity: 1.0,
+                            fade: false,
+                            motion_from: None,
                             chrome: None,
                         },
                         false,
@@ -669,6 +670,48 @@ pub(crate) fn render_workspace_panes(
                 } else {
                     (render_rect, animation::PaneSurfaceStyle::default(), !scales)
                 }
+            } else if pane.floating && !pane.fullscreen && !pane.opening && !pane.closing {
+                // A dropped pane glides the last fraction of a cell into place; the session
+                // already holds the snapped rect, so other clients see it there at once.
+                let settled = ctx.transition(
+                    animation::float_settle_key(pane.id),
+                    pane.floating_rect,
+                    crate::layout::anim::instant_transition(),
+                );
+                let shown = FloatRect {
+                    x: render_rect.x + settled.x - pane.floating_rect.x,
+                    y: render_rect.y + settled.y - pane.floating_rect.y,
+                    ..render_rect
+                };
+                let cell = shown.to_rect();
+                let offset = (shown.x - f32::from(cell.x), shown.y - f32::from(cell.y));
+                let settling = settled != pane.floating_rect;
+                (
+                    if settling {
+                        FloatRect {
+                            x: f32::from(cell.x),
+                            y: f32::from(cell.y),
+                            w: f32::from(cell.w),
+                            h: f32::from(cell.h),
+                        }
+                    } else {
+                        render_rect
+                    },
+                    animation::PaneSurfaceStyle {
+                        promote: true,
+                        offset,
+                        size_delta: (0.0, 0.0),
+                        opacity: if focused_pane == Some(pane.id) {
+                            ctx.state.config.desktop_floating_active_opacity
+                        } else {
+                            ctx.state.config.desktop_floating_inactive_opacity
+                        },
+                        fade: true,
+                        motion_from: None,
+                        chrome: Some(animation::floating_pane_chrome()),
+                    },
+                    !settling,
+                )
             } else {
                 (render_rect, animation::PaneSurfaceStyle::default(), !scales)
             }
@@ -743,12 +786,27 @@ pub(crate) fn render_workspace_panes(
                 ),
         );
         let element = if pane_surfaces {
+            // Pinning moves the pane to another layer, where its wrapper mounts afresh and would
+            // appear in place: start it from where the pane was last drawn.
+            let motion_from = if layer.scratch {
+                None
+            } else {
+                ctx.state
+                    .pinned_when_drawn
+                    .borrow_mut()
+                    .insert(pane.id, (pane.pinned, layout_rect))
+                    .filter(|(was_pinned, _)| *was_pinned != pane.pinned)
+                    .map(|(_, rect)| rect.to_rect())
+            };
             animation::pane_surface(
                 element,
                 layer.pane_rect_key(pane.id),
                 config,
                 surface_motion,
-                surface_style,
+                animation::PaneSurfaceStyle {
+                    motion_from,
+                    ..surface_style
+                },
             )
         } else {
             element
@@ -1410,7 +1468,7 @@ pub(crate) fn workspace_pages(
             page = page.child(MouseRegion::new().capture_click(true).child(Spacer::new()));
         }
         let exact_shift = offset * f32::from(content_viewport.w);
-        let multi_surface = ctx.host_surface_limit() > 1;
+        let multi_surface = animation::desktop_effects(ctx);
         let smooth_slide = multi_surface && offset.abs() > 1e-4;
         let shift = if smooth_slide {
             exact_shift.trunc() as i32

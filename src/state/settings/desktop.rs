@@ -1,5 +1,6 @@
 use crate::config::{
-    Config, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopSecondInstance, InputFrontend,
+    Config, DesktopEffects, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopSecondInstance,
+    InputFrontend,
 };
 
 use super::SettingsChoiceRing;
@@ -13,9 +14,20 @@ pub enum DesktopSetting {
     Titlebar,
     OptionAsAlt,
     SecondInstance,
+    Effects,
+    FloatingActiveOpacity,
+    FloatingInactiveOpacity,
 }
 
 impl DesktopSetting {
+    /// Whether a saved change waits for the next launch. The others apply as soon as they save.
+    pub(crate) fn needs_relaunch(self) -> bool {
+        matches!(
+            self,
+            Self::Titlebar | Self::OptionAsAlt | Self::SecondInstance
+        )
+    }
+
     pub(crate) fn available_on(self, frontend: InputFrontend) -> bool {
         match frontend {
             InputFrontend::Terminal => false,
@@ -31,6 +43,9 @@ impl DesktopSetting {
             Titlebar => return ("desktop", "macos_titlebar"),
             OptionAsAlt => return ("desktop", "macos_option_as_alt"),
             SecondInstance => return ("desktop", "second_instance"),
+            Effects => return ("desktop", "effects"),
+            FloatingActiveOpacity => return ("desktop", "floating_active_opacity"),
+            FloatingInactiveOpacity => return ("desktop", "floating_inactive_opacity"),
             Family => "family",
             Size => "size",
             Ligatures => "ligatures",
@@ -53,6 +68,7 @@ impl DesktopSetting {
                 ("Focus existing window", "focus"),
                 ("Open new window", "new-window"),
             ],
+            Effects => &[("Full", "full"), ("Plain", "plain")],
             _ => &[],
         }
     }
@@ -71,6 +87,7 @@ impl DesktopSetting {
             SecondInstance => {
                 usize::from(config.desktop_second_instance == DesktopSecondInstance::NewWindow)
             }
+            Effects => usize::from(config.desktop_effects == DesktopEffects::Plain),
             _ => 0,
         }
     }
@@ -112,6 +129,14 @@ impl DesktopSetting {
                 };
                 true
             }
+            Effects if index < 2 => {
+                config.desktop_effects = if index == 1 {
+                    DesktopEffects::Plain
+                } else {
+                    DesktopEffects::Full
+                };
+                true
+            }
             _ => false,
         }
     }
@@ -148,9 +173,15 @@ impl DesktopSetting {
                     (config.desktop_background_opacity * 100.0).round() as u16
                 )
             }
+            Self::FloatingActiveOpacity => percent(config.desktop_floating_active_opacity),
+            Self::FloatingInactiveOpacity => percent(config.desktop_floating_inactive_opacity),
             _ => self.options()[self.choice_index(config)].0.to_owned(),
         }
     }
+}
+
+fn percent(opacity: f32) -> String {
+    format!("{}%", (opacity * 100.0).round() as u16)
 }
 
 const SYSTEM_MONOSPACE: &str = "System monospace";

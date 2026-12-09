@@ -500,7 +500,7 @@ pub(crate) fn scratch_panes(
             // Scratch floats are already canvas-absolute; see `WorkspaceLayer::float_origin`.
             float_origin: (0.0, 0.0),
             scratch: true,
-            scratch_sub_y: if docked && ctx.host_surface_limit() > 1 {
+            scratch_sub_y: if docked && crate::view::animation::desktop_effects(ctx) {
                 deploying_sub_y(bounds, height_fraction, progress, top_gap)
             } else {
                 0.0
@@ -535,7 +535,7 @@ pub(crate) fn clip_docked_panes(ctx: &Context<AppRoot>, panes: Canvas, sub_dy: f
         .max_width(Length::Px(viewport.w))
         .min_height(Length::Px(viewport.h))
         .max_height(Length::Px(viewport.h));
-    let inner: Element = if ctx.host_surface_limit() > 1 {
+    let inner: Element = if crate::view::animation::desktop_effects(ctx) {
         Animated::new(sized)
             .height(Length::Px(viewport.h))
             .transition(crate::layout::anim::instant_transition())

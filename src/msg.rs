@@ -222,6 +222,8 @@ pub enum Msg {
     /// Advance the Agents sidebar's elapsed-time column. Self-rescheduling while the tab is showing
     /// a duration; see [`crate::update::sidebar::arm_agent_tick`].
     AgentTick,
+    /// Scroll the Scrollable strip one more column while a dragged pane rests at its edge.
+    DragEdgeScrollTick,
     /// Advance the shared alert-border/workspace-marker breathe phase.
     AlertPulseTick,
     /// Forward a pane's newest held pointer position when its next frame interval begins.

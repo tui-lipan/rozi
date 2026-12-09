@@ -21,7 +21,8 @@ use crate::layout::{
 };
 use crate::ops::focus::{
     active_pane_mut, focus_pane, focus_pane_in_place, pin_scrollable_scroll, request_pane_focus,
-    scrollable_scroll, settle_scrollable_after_reorder, sync_scrollable_reveal,
+    scrollable_scroll, scrollable_visible_span, settle_scrollable_after_reorder,
+    step_scrollable_strip, sync_scrollable_reveal,
 };
 use crate::pane::id::PaneId;
 use crate::state::{MoveSession, ResizeSession, State, Workspace};
@@ -182,6 +183,7 @@ pub(crate) fn begin_move(
     }
     ctx.state.moving_pane = session;
     refresh_drop_preview(ctx);
+    arm_drag_edge_scroll(ctx);
     ctx.state.animation = if session.is_some_and(|session| !session.was_floating) {
         GeometryAnimation::TileFloat
     } else {
@@ -241,6 +243,7 @@ pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16
         pane.floating_rect = rect;
     }
     refresh_drop_preview(ctx);
+    arm_drag_edge_scroll(ctx);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     publish_tiled_drag(ctx, session);
     Update::full()
@@ -685,6 +688,65 @@ fn tiled_drop_preview(
         workspace.scrollable_reveal_edge,
     ) = saved;
     rect
+}
+
+/// How close to the strip's visible edge, in cells, a dragged pane's pointer scrolls it. Wider than
+/// a ScrollView's two-row zone: a column is a big target, and a thin strip at the screen edge is
+/// hard to hit with a pane in hand.
+const DRAG_EDGE_SCROLL_MARGIN: f32 = 6.0;
+/// How long the pointer rests at the edge before each column the strip scrolls.
+const DRAG_EDGE_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The side of the Scrollable strip a tiled drag's pointer rests against, if any: `true` right.
+fn drag_edge_side(state: &State, viewport: Rect) -> Option<bool> {
+    let session = state.moving_pane.filter(|session| !session.was_floating)?;
+    let (left, right) = scrollable_visible_span(state, Some(session.id))?;
+    let (x, _) = canvas_local_point_from_mouse(
+        session.pointer_x.clamp(0, i32::from(u16::MAX)) as u16,
+        session.pointer_y.clamp(0, i32::from(u16::MAX)) as u16,
+        state.layout_bounds(viewport),
+        state.terminal_content_left_offset(viewport),
+        state.content_top_offset(),
+    );
+    if x < left + DRAG_EDGE_SCROLL_MARGIN {
+        Some(false)
+    } else if x >= right - DRAG_EDGE_SCROLL_MARGIN {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Queue a strip scroll when a tiled drag reaches the edge of a Scrollable strip with columns
+/// clipped beyond it. The tick scrolls only if the pointer is still there by then.
+fn arm_drag_edge_scroll(ctx: &mut Context<AppRoot>) {
+    if ctx.state.drag_edge_scroll_armed || drag_edge_side(&ctx.state, ctx.viewport()).is_none() {
+        return;
+    }
+    let Some(link) = ctx.state.command_link.clone() else {
+        return;
+    };
+    ctx.state.drag_edge_scroll_armed = true;
+    link.send_after(DRAG_EDGE_SCROLL_INTERVAL, crate::Msg::DragEdgeScrollTick);
+}
+
+/// Scroll the strip one column toward the edge the dragged pane rests against, then wait for the
+/// next one.
+pub(crate) fn drag_edge_scroll_tick(ctx: &mut Context<AppRoot>) -> Update {
+    ctx.state.drag_edge_scroll_armed = false;
+    let Some(rightward) = drag_edge_side(&ctx.state, ctx.viewport()) else {
+        return Update::none();
+    };
+    let Some(id) = ctx.state.moving_pane.map(|session| session.id) else {
+        return Update::none();
+    };
+    if !step_scrollable_strip(&mut ctx.state, Some(id), rightward) {
+        return Update::none();
+    }
+    ctx.state.animation = GeometryAnimation::TileFloat;
+    refresh_drop_preview(ctx);
+    arm_drag_edge_scroll(ctx);
+    Update::full()
 }
 
 /// Refresh the drop outline of the drag in flight, when the user asked for one.
@@ -1696,6 +1758,53 @@ mod tests {
             );
             assert_fully_visible(backend.state(), 1);
             assert_eq!(placement_of(backend.state(), 1), outline);
+        });
+    }
+
+    /// Holding a dragged column at the strip's edge scrolls the clipped column beyond it into view.
+    #[test]
+    fn a_drag_held_at_the_scrollable_edge_scrolls_the_strip() {
+        in_test_stack(|| {
+            let mut backend = scrollable_backend_with(4, 0.50, 1);
+            let start = placement_of(backend.state(), 1);
+            let content_top = backend.state().content_top_offset();
+            backend
+                .dispatch(Msg::BeginMove(
+                    1,
+                    FloatRect {
+                        y: start.y + f32::from(content_top),
+                        ..start
+                    },
+                    0,
+                    0,
+                    10,
+                    10,
+                    true,
+                ))
+                .expect("lift column 1");
+            backend.render();
+            backend
+                .dispatch(Msg::MovePane(1, 500, 0))
+                .expect("drag to the right edge");
+            backend.render();
+            backend
+                .dispatch(Msg::DragEdgeScrollTick)
+                .expect("edge scroll tick");
+            backend.render();
+            let state = backend.state();
+            let lifted = workspace_target_rects_excluding(
+                state.active_workspace_ref(),
+                state.layout_bounds(state.last_viewport.get().unwrap()),
+                Some(1),
+                state.layout_top_gap(),
+                state.tile_gap(),
+            );
+            let column = placement_for(&lifted, 4).expect("column 4");
+            let visible = visible_tile(state);
+            assert!(
+                column.x >= visible.x - 0.5 && column.x + column.w <= visible.x + visible.w + 0.5,
+                "column 4 {column:?} must be inside {visible:?}"
+            );
         });
     }
 

@@ -625,20 +625,6 @@ fn tiled_drop_at(state: &State, id: PaneId, x: u16, y: u16, viewport: Rect) -> O
     })
 }
 
-/// Move `id` in `workspace`'s tree as `drop` says. The target's slot is always halved: dropping a
-/// pane onto another is a fresh split, so it reads as one regardless of how wide or tall either
-/// pane happened to be beforehand.
-fn apply_tiled_drop(workspace: &mut Workspace, id: PaneId, drop: &TiledDrop) {
-    move_tiled_window_around_target(
-        workspace,
-        id,
-        drop.target,
-        drop.axis,
-        drop.moving_first,
-        EVEN_SPLIT_RATIO,
-    );
-}
-
 fn drop_tiled_pane_at(state: &mut State, id: PaneId, x: u16, y: u16, viewport: Rect) {
     state.animation = GeometryAnimation::TileFloat;
     // The strip the pointer dropped onto is the one drawn with this pane lifted out; its scroll is
@@ -646,13 +632,23 @@ fn drop_tiled_pane_at(state: &mut State, id: PaneId, x: u16, y: u16, viewport: R
     let prior_scroll = scrollable_scroll(state, Some(id));
     // No target: the pane returns to its own slot, under the same scroll.
     if let Some(drop) = tiled_drop_at(state, id, x, y, viewport) {
-        apply_tiled_drop(state.active_workspace_mut(), id, &drop);
+        // The target's slot is always halved: dropping a pane onto another is a fresh split, so it
+        // reads as one regardless of how wide or tall either pane happened to be beforehand.
+        move_tiled_window_around_target(
+            state.active_workspace_mut(),
+            id,
+            drop.target,
+            drop.axis,
+            drop.moving_first,
+            EVEN_SPLIT_RATIO,
+        );
     }
     settle_scrollable_after_reorder(state, id, prior_scroll);
 }
 
-/// The canvas rect tiled pane `id` would take if released at root point `(x, y)`: the drop is
-/// applied to the tree, measured, and undone, so the outline and the landing cannot disagree.
+/// The canvas rect tiled pane `id` would take if released at root point `(x, y)`. The release
+/// itself runs - the tree move and the Scrollable viewport settling after it - is measured, and is
+/// undone, so the outline and the landing cannot disagree.
 fn tiled_drop_preview(
     state: &mut State,
     id: PaneId,
@@ -660,27 +656,33 @@ fn tiled_drop_preview(
     y: u16,
     viewport: Rect,
 ) -> Option<FloatRect> {
-    let drop = tiled_drop_at(state, id, x, y, viewport);
-    let bounds = state.layout_bounds(viewport);
-    let top_gap = state.layout_top_gap();
-    let tile_gap = state.tile_gap();
-    let workspace = state.active_workspace_mut();
+    let animation = state.animation;
+    let workspace = state.active_workspace_ref();
     let saved = (
         workspace.tile_tree.clone(),
         workspace.last_move_swap,
         workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
     );
-    if let Some(drop) = &drop {
-        apply_tiled_drop(workspace, id, drop);
-    }
+    drop_tiled_pane_at(state, id, x, y, viewport);
     let rect = placement_for(
-        &workspace_target_rects(workspace, bounds, top_gap, tile_gap),
+        &workspace_target_rects(
+            state.active_workspace_ref(),
+            state.layout_bounds(viewport),
+            state.layout_top_gap(),
+            state.tile_gap(),
+        ),
         id,
     );
+    state.animation = animation;
+    let workspace = state.active_workspace_mut();
     (
         workspace.tile_tree,
         workspace.last_move_swap,
         workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
     ) = saved;
     rect
 }
@@ -1631,6 +1633,69 @@ mod tests {
                 placement_of(backend.state(), 2).x > target.x,
                 "the dropped column lands right of its target, where it was dropped"
             );
+        });
+    }
+
+    /// A drop past the visible end of the strip scrolls it, and the outline has to show the slot
+    /// the pane lands in after that scroll, not before it.
+    #[test]
+    fn a_scrollable_drop_outline_follows_the_scroll_the_drop_makes() {
+        in_test_stack(|| {
+            let mut backend = scrollable_backend_with(3, 0.50, 1);
+            backend.state_mut().config.pane.drop_preview = true;
+            let start = placement_of(backend.state(), 1);
+            let content_top = backend.state().content_top_offset();
+            backend
+                .dispatch(Msg::BeginMove(
+                    1,
+                    FloatRect {
+                        y: start.y + f32::from(content_top),
+                        ..start
+                    },
+                    0,
+                    0,
+                    10,
+                    10,
+                    true,
+                ))
+                .expect("lift column 1");
+            backend.render();
+            let target = {
+                let state = backend.state();
+                let lifted = workspace_target_rects_excluding(
+                    state.active_workspace_ref(),
+                    state.layout_bounds(state.last_viewport.get().unwrap()),
+                    Some(1),
+                    state.layout_top_gap(),
+                    state.tile_gap(),
+                );
+                placement_for(&lifted, 3).expect("column 3")
+            };
+            // The right side of column 3: column 1 lands after it, past the visible strip.
+            backend
+                .dispatch(Msg::MovePane(
+                    1,
+                    (target.x + target.w * 0.9 - start.x).round() as i16,
+                    (target.y + target.h * 0.5 - start.y).round() as i16,
+                ))
+                .expect("drag onto column 3");
+            let session = backend.state().moving_pane.expect("drag session");
+            let outline = session.drop_rect.expect("drop outline");
+
+            backend
+                .dispatch(Msg::EndMove(
+                    1,
+                    session.pointer_x as u16,
+                    session.pointer_y as u16,
+                ))
+                .expect("drop");
+            backend.render();
+            assert_eq!(
+                backend.state().active_workspace_ref().tiled_ids(),
+                vec![2, 3, 1]
+            );
+            assert_fully_visible(backend.state(), 1);
+            assert_eq!(placement_of(backend.state(), 1), outline);
         });
     }
 

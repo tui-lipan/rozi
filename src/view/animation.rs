@@ -203,6 +203,32 @@ pub(crate) fn floating_pane_chrome() -> tui_lipan::style::OverlayChrome {
     )
 }
 
+/// Rounded corners and a shadow lighter than a floating pane's, so floats still sit above tiles.
+pub(crate) fn tile_chrome() -> tui_lipan::style::OverlayChrome {
+    tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
+        tui_lipan::style::OverlayShadow::soft()
+            .opacity(0.3)
+            .blur(1.5)
+            .offset(0.0, 0.35),
+    )
+}
+
+/// Whether a workspace with `panes` panes rounds its tiles. Each rounded tile is a surface of its
+/// own, and a workspace switch shows two workspaces at once: a workspace too full for both to fit
+/// keeps square tiles, rather than rounding some of them and not others.
+pub(crate) fn rounds_tiles(
+    ctx: &Context<AppRoot>,
+    border_mode: crate::pane::chrome::PaneBorderMode,
+    panes: usize,
+) -> bool {
+    // Surface 0, plus a slide's page and a few overlays and resize strips, per workspace.
+    const RESERVED: usize = 3;
+    desktop_effects(ctx)
+        && ctx.state.config.desktop_rounded_tiles
+        && border_mode == crate::pane::chrome::PaneBorderMode::Separate
+        && panes + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
+}
+
 /// A deeper shadow for a pane the pointer is carrying.
 pub(crate) fn lifted_pane_chrome() -> tui_lipan::style::OverlayChrome {
     tui_lipan::style::OverlayChrome::rounded(0.75).shadow(

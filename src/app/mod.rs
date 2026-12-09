@@ -728,11 +728,20 @@ mod tests {
     use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
 
     fn hosted_test_app(animations: bool, max_surfaces: usize) -> HostedApp<AppRoot> {
+        hosted_test_app_with(animations, max_surfaces, |_| {})
+    }
+
+    fn hosted_test_app_with(
+        animations: bool,
+        max_surfaces: usize,
+        configure: impl FnOnce(&mut crate::config::Config),
+    ) -> HostedApp<AppRoot> {
         let config = tui_lipan::App::new()
             .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
             .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
         let mut root = AppRoot::default();
         root.config.animations.enabled = animations;
+        configure(&mut root.config);
         root.startup_profile = Some(super::startup::StartupProfile {
             profile: Profile {
                 workspaces: vec![
@@ -917,6 +926,51 @@ mod tests {
                         .as_deref()
                         .is_some_and(|name| name.starts_with("2:"))
             }));
+        });
+    }
+
+    #[test]
+    fn hosted_rounded_tiles_need_separate_borders_and_room_for_every_tile() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            // The rounded surfaces of a settled frame, as (corner radius, shadow opacity).
+            let rounded = |max_surfaces: usize, border_mode| {
+                let mut app = hosted_test_app_with(false, max_surfaces, |config| {
+                    config.desktop_rounded_tiles = true;
+                    config.pane.border_mode = border_mode;
+                });
+                let frame = app.frame().expect("draw").expect("first frame");
+                frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .filter(|surface| surface.corner_radius > 0.0)
+                    .map(|surface| {
+                        assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
+                        let shadow = surface.shadow.expect("a rounded tile casts a shadow");
+                        let floating = crate::view::animation::floating_pane_chrome()
+                            .shadow
+                            .expect("floating shadow");
+                        assert!(
+                            shadow.opacity < floating.opacity,
+                            "floating panes must stand out above tiles"
+                        );
+                        surface.corner_radius
+                    })
+                    .count()
+            };
+            use crate::pane::chrome::PaneBorderMode;
+            assert_eq!(rounded(32, PaneBorderMode::Separate), 2, "both tiles round");
+            assert_eq!(
+                rounded(32, PaneBorderMode::Merged),
+                0,
+                "merged tiles share edges"
+            );
+            assert_eq!(
+                rounded(9, PaneBorderMode::Separate),
+                0,
+                "a host without room for every tile keeps them all square"
+            );
         });
     }
 

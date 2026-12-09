@@ -2129,6 +2129,7 @@ mod tests {
             for action in [
                 SettingsAction::DesktopFloatingActiveOpacity,
                 SettingsAction::DesktopFloatingInactiveOpacity,
+                SettingsAction::DesktopRoundedTiles,
             ] {
                 assert_eq!(
                     action.disabled_reason(&backend.state().config),

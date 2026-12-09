@@ -355,6 +355,8 @@ pub(crate) fn render_workspace_panes(
     let mut floating_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
     let pane_surfaces = animation::desktop_effects(ctx);
+    let rounded_tiles =
+        animation::rounds_tiles(ctx, pane_config.border_mode, workspace.panes.len());
     for pane in ordered_panes(workspace, focused_pane, |pane| {
         pane_border_alert(
             pane,
@@ -717,6 +719,23 @@ pub(crate) fn render_workspace_panes(
             }
         } else {
             (render_rect, animation::PaneSurfaceStyle::default(), !scales)
+        };
+        // A tile keeps its rounded surface at rest and through every move, so it never flips
+        // square. Paint effects and Scale draw the pane themselves until it settles.
+        let surface_style = if rounded_tiles
+            && !pane.floating
+            && !pane.fullscreen
+            && !scales
+            && !revealing_now
+            && surface_style.chrome.is_none()
+        {
+            animation::PaneSurfaceStyle {
+                promote: true,
+                chrome: Some(animation::tile_chrome()),
+                ..surface_style
+            }
+        } else {
+            surface_style
         };
         let element = pane_element(
             ctx,

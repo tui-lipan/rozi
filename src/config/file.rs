@@ -143,6 +143,7 @@ struct FileConfig {
 struct DesktopFileConfig {
     second_instance: Option<String>,
     effects: Option<String>,
+    rounded_tiles: Option<bool>,
     floating_active_opacity: Option<f32>,
     floating_inactive_opacity: Option<f32>,
     macos_option_as_alt: Option<String>,
@@ -1004,6 +1005,9 @@ fn load_config_for_client(
                 "Ignored desktop.effects {effects:?} (expected full or plain)"
             )),
         }
+    }
+    if let Some(rounded_tiles) = parsed.desktop.rounded_tiles {
+        config.desktop_rounded_tiles = rounded_tiles;
     }
     if let Some(option_as_alt) = parsed.desktop.macos_option_as_alt.as_deref() {
         match option_as_alt {

@@ -1601,6 +1601,13 @@ pub static SETTINGS: &[SettingSpec] = {
             SettingControl::Desktop(DesktopSetting::Effects),
         ),
         row(
+            DesktopRoundedTiles,
+            G::Desktop,
+            "Rounded tiles",
+            &["rounded corners", "shadow", "tiled", "windows"],
+            SettingControl::Desktop(DesktopSetting::RoundedTiles),
+        ),
+        row(
             DesktopFloatingActiveOpacity,
             G::Desktop,
             "Focused floating opacity",

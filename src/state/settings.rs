@@ -231,6 +231,7 @@ settings_actions! {
     DesktopOptionAsAlt,
     DesktopSecondInstance,
     DesktopEffects,
+    DesktopRoundedTiles,
     DesktopFloatingActiveOpacity,
     DesktopFloatingInactiveOpacity,
 }
@@ -366,10 +367,15 @@ impl SettingsAction {
         }
         let pane = &config.pane;
         match self {
-            Self::DesktopFloatingActiveOpacity | Self::DesktopFloatingInactiveOpacity
+            Self::DesktopFloatingActiveOpacity
+            | Self::DesktopFloatingInactiveOpacity
+            | Self::DesktopRoundedTiles
                 if config.desktop_effects == crate::config::DesktopEffects::Plain =>
             {
                 Some("Needs full effects")
+            }
+            Self::DesktopRoundedTiles if pane.border_mode != PaneBorderMode::Separate => {
+                Some("Needs separate borders")
             }
             Self::CycleTitleStyle if !pane.show_titles => Some("Needs titlebar"),
             Self::CycleTitleStyle if !pane.titlebar.fills_strip() => {

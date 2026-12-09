@@ -203,6 +203,23 @@ impl SessionServer {
                 },
             )];
         }
+        // With desktop windows a commit lands only on its writer's workspaces, so one that leaves
+        // them as they are changes nothing. Publishing it anyway would hand every other writer a
+        // revision to answer, and writers that each answer the other's never stop. The writer
+        // alone hears that its commit stands, at the revision it already is.
+        let windowed = matches!(writer, crate::layout::shared::LayoutWriter::Window(_))
+            || crate::layout::shared::has_window_workspaces(&layout);
+        if windowed && self.layout.as_ref() == Some(&layout) {
+            return vec![(
+                Target::Sender,
+                ServerMessage::LayoutCommitted {
+                    rev: self.layout_rev,
+                    author: client_id,
+                    layout,
+                    live,
+                },
+            )];
+        }
         self.publish_shared_layout(layout, client_id, live)
     }
 

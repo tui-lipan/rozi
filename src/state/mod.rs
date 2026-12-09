@@ -1449,6 +1449,16 @@ impl State {
             .is_some_and(|workspace| workspace.window == self.desktop_window)
     }
 
+    /// The configuration as the user set it, without the workbar this window put away; see
+    /// [`State::sync_window_workbar`]. A window opened from this one starts from it.
+    pub(crate) fn configured(&self) -> crate::config::Config {
+        let mut config = self.config.clone();
+        if self.window_workbar_hidden {
+            config.pane.show_workbar = true;
+        }
+        config
+    }
+
     /// Put a desktop window's workbar away while the window holds a single workspace with a single
     /// pane, which leaves it nothing to switch between, and bring it back once there is. Returns
     /// whether the workbar changed. The main view, and a window whose workbar is turned off, keep

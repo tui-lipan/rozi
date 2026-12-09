@@ -985,6 +985,58 @@ mod reconciler_tests {
         });
     }
 
+    /// The document's canvas is the main view's, not a window's own. A window that took that
+    /// difference for a change of its own answered every other writer's revision with a commit,
+    /// and two windows then committed in answer to each other without end.
+    #[test]
+    fn a_window_does_not_answer_another_writers_revision_with_a_commit() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .window = Some(7);
+            // The main view's document: every workspace, at the main view's size.
+            let mut document = shared_layout_from_state(backend.state(), (211, 104));
+            for workspace in &mut document.workspaces {
+                workspace.panes.clear();
+                workspace.tree = None;
+            }
+            for rev in [5, 6] {
+                rx.try_iter().for_each(drop);
+                backend
+                    .dispatch_server(Msg::SessionLayoutCommitted {
+                        epoch: 0,
+                        rev,
+                        author: 2,
+                        layout: document.clone(),
+                        live: false,
+                    })
+                    .expect("dispatch commit");
+                backend
+                    .dispatch(Msg::FlushLayoutCommit { epoch: 0 })
+                    .expect("flush");
+            }
+            let commits = rx
+                .try_iter()
+                .filter(|message| {
+                    matches!(
+                        message,
+                        ClientOutbound::Control(ClientMessage::CommitLayout { .. })
+                    )
+                })
+                .count();
+            assert_eq!(commits, 0, "nothing changed here, so nothing is sent");
+        });
+    }
+
     /// With several writers the server places a spawn at whatever revision is next, not one past
     /// the spawn's base. A spawn left in flight holds back every later commit of the client.
     #[test]

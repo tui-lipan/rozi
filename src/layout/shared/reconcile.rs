@@ -985,6 +985,38 @@ mod reconciler_tests {
         });
     }
 
+    /// With several writers the server places a spawn at whatever revision is next, not one past
+    /// the spawn's base. A spawn left in flight holds back every later commit of the client.
+    #[test]
+    fn a_spawn_is_confirmed_by_its_echo_at_any_later_revision() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            let shared = backend.state_mut().current_mut().shared.as_mut().unwrap();
+            shared.window = Some(7);
+            shared.spawn_in_flight = Some(crate::state::SharedSpawnInFlight {
+                pane_id: 9,
+                generation: 1,
+                base_rev: 3,
+                failed: false,
+            });
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 6,
+                    author: 1,
+                    layout: layout_with_panes(&[(9, 1)]),
+                    live: false,
+                })
+                .expect("dispatch commit");
+            let shared = backend.state().current().shared.as_ref().unwrap();
+            assert!(shared.spawn_in_flight.is_none());
+        });
+    }
+
     #[test]
     fn remote_removal_drops_pane_without_sending_kill() {
         in_stack(|| {

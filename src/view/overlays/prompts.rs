@@ -6,9 +6,9 @@ use super::*;
 const BACKDROP_RECESSION: f32 = 0.5;
 
 /// The backdrop of a dialog stacked on another one: everything already on screen beneath it fades
-/// by [`BACKDROP_RECESSION`] once more.
+/// by [`BACKDROP_RECESSION`] once more, toward the theme's scrim.
 pub(super) fn receding_backdrop(theme: &Theme) -> Style {
-    Style::new().tint_by(theme.surface.backdrop, BACKDROP_RECESSION)
+    Style::new().tint_by(theme.scrim(None), BACKDROP_RECESSION)
 }
 
 /// Footer hints shared by the single-input prompt overlays (rename pane/workspace/session, save

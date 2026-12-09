@@ -9,7 +9,9 @@ use crate::layout::geometry::{
     canvas_local_point_from_mouse, clamp_float_rect, clamp_floating_rect,
     grabbed_edge_on_outer_border, resize_float_rect_from_corner, workspace_tile_bounds,
 };
-use crate::layout::model::{Direction, EVEN_SPLIT_RATIO, LayoutKind, ResizeCorner, TileGap};
+use crate::layout::model::{
+    Direction, EVEN_SPLIT_RATIO, LayoutKind, ResizeCorner, SplitAxis, TileGap,
+};
 use crate::layout::tiling::{
     SplitEdge, allocate_dwindle, move_tiled_window_around_target, resize_tiled_split_for_edge,
 };
@@ -165,6 +167,8 @@ pub(crate) fn begin_move(
                 pointer_y: i32::from(content_top)
                     + drag_rect.y.round() as i32
                     + i32::from(from_local_y.min(target_h.saturating_sub(1))),
+                drop_rect: None,
+                drop_jump: 0.0,
             });
         }
     }
@@ -177,6 +181,7 @@ pub(crate) fn begin_move(
         }
     }
     ctx.state.moving_pane = session;
+    refresh_drop_preview(ctx);
     ctx.state.animation = if session.is_some_and(|session| !session.was_floating) {
         GeometryAnimation::TileFloat
     } else {
@@ -235,6 +240,7 @@ pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16
     {
         pane.floating_rect = rect;
     }
+    refresh_drop_preview(ctx);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     publish_tiled_drag(ctx, session);
     Update::full()
@@ -577,11 +583,16 @@ fn split_edge_for_corner(axis: crate::layout::model::SplitAxis, corner: ResizeCo
     }
 }
 
-fn drop_tiled_pane_at(state: &mut State, id: PaneId, x: u16, y: u16, viewport: Rect) {
-    state.animation = GeometryAnimation::TileFloat;
+/// Where a tiled pane released at root point `(x, y)` lands: the pane whose slot is split for it,
+/// and how. `None` sends it back to its own slot.
+struct TiledDrop {
+    target: PaneId,
+    axis: SplitAxis,
+    moving_first: bool,
+}
+
+fn tiled_drop_at(state: &State, id: PaneId, x: u16, y: u16, viewport: Rect) -> Option<TiledDrop> {
     let bounds = state.layout_bounds(viewport);
-    let top_gap = state.layout_top_gap();
-    let tile_gap = state.tile_gap();
     let drop_point = canvas_local_point_from_mouse(
         x,
         y,
@@ -589,44 +600,121 @@ fn drop_tiled_pane_at(state: &mut State, id: PaneId, x: u16, y: u16, viewport: R
         state.terminal_content_left_offset(viewport),
         state.content_top_offset(),
     );
+    let workspace = state.active_workspace_ref();
+    let placements = workspace_target_rects_excluding(
+        workspace,
+        bounds,
+        Some(id),
+        state.layout_top_gap(),
+        state.tile_gap(),
+    );
+    let tiled_ids: Vec<PaneId> = workspace
+        .tiled_ids()
+        .into_iter()
+        .filter(|target_id| *target_id != id)
+        .collect();
+    let target = target_tiled_pane_for_drop(&placements, &tiled_ids, drop_point)?;
+    let target_rect = placement_for(&placements, target)?;
+    // `target_rect` comes from the layout with the dragged pane already taken out, which is both
+    // what the drop edge is measured against and the slot the new split will divide.
+    let (axis, moving_first) = layout::drop_split_for_target(target_rect, drop_point);
+    Some(TiledDrop {
+        target,
+        axis,
+        moving_first,
+    })
+}
+
+fn drop_tiled_pane_at(state: &mut State, id: PaneId, x: u16, y: u16, viewport: Rect) {
+    state.animation = GeometryAnimation::TileFloat;
     // The strip the pointer dropped onto is the one drawn with this pane lifted out; its scroll is
     // what the landing is measured against.
     let prior_scroll = scrollable_scroll(state, Some(id));
-    let target = {
-        let workspace = state.active_workspace_ref();
-        let placements =
-            workspace_target_rects_excluding(workspace, bounds, Some(id), top_gap, tile_gap);
-        let tiled_ids: Vec<PaneId> = workspace
-            .tiled_ids()
-            .into_iter()
-            .filter(|target_id| *target_id != id)
-            .collect();
-        target_tiled_pane_for_drop(&placements, &tiled_ids, drop_point).and_then(|target_id| {
-            placement_for(&placements, target_id).map(|rect| (target_id, rect))
-        })
-    };
+    // No target: the pane returns to its own slot, under the same scroll.
+    if let Some(drop) = tiled_drop_at(state, id, x, y, viewport) {
+        // The target's slot is always halved: dropping a pane onto another is a fresh split, so it
+        // reads as one regardless of how wide or tall either pane happened to be beforehand.
+        move_tiled_window_around_target(
+            state.active_workspace_mut(),
+            id,
+            drop.target,
+            drop.axis,
+            drop.moving_first,
+            EVEN_SPLIT_RATIO,
+        );
+    }
+    settle_scrollable_after_reorder(state, id, prior_scroll);
+}
 
-    let Some((target_id, target_rect)) = target else {
-        // No target: the pane returns to its own slot, under the same scroll.
-        settle_scrollable_after_reorder(state, id, prior_scroll);
+/// The canvas rect tiled pane `id` would take if released at root point `(x, y)`. The release
+/// itself runs - the tree move and the Scrollable viewport settling after it - is measured, and is
+/// undone, so the outline and the landing cannot disagree.
+fn tiled_drop_preview(
+    state: &mut State,
+    id: PaneId,
+    x: u16,
+    y: u16,
+    viewport: Rect,
+) -> Option<FloatRect> {
+    let animation = state.animation;
+    let workspace = state.active_workspace_ref();
+    let saved = (
+        workspace.tile_tree.clone(),
+        workspace.last_move_swap,
+        workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
+    );
+    drop_tiled_pane_at(state, id, x, y, viewport);
+    let rect = placement_for(
+        &workspace_target_rects(
+            state.active_workspace_ref(),
+            state.layout_bounds(viewport),
+            state.layout_top_gap(),
+            state.tile_gap(),
+        ),
+        id,
+    );
+    state.animation = animation;
+    let workspace = state.active_workspace_mut();
+    (
+        workspace.tile_tree,
+        workspace.last_move_swap,
+        workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
+    ) = saved;
+    rect
+}
+
+/// Refresh the drop outline of the drag in flight, when the user asked for one.
+fn refresh_drop_preview(ctx: &mut Context<AppRoot>) {
+    let Some(session) = ctx.state.moving_pane else {
         return;
     };
-
-    let (axis, moving_first) = layout::drop_split_for_target(target_rect, drop_point);
-    // `target_rect` comes from the layout with the dragged pane already taken out, which is both
-    // what the drop edge is measured against and the slot the new split will divide. That slot is
-    // always halved: dropping a pane onto another is a fresh split, so it reads as one regardless
-    // of how wide or tall either pane happened to be beforehand.
-    let workspace = state.active_workspace_mut();
-    move_tiled_window_around_target(
-        workspace,
-        id,
-        target_id,
-        axis,
-        moving_first,
-        EVEN_SPLIT_RATIO,
-    );
-    settle_scrollable_after_reorder(state, id, prior_scroll);
+    let rect = (ctx.state.config.pane.drop_preview && !session.was_floating)
+        .then(|| {
+            let viewport = ctx.viewport();
+            let x = session.pointer_x.clamp(0, i32::from(u16::MAX)) as u16;
+            let y = session.pointer_y.clamp(0, i32::from(u16::MAX)) as u16;
+            tiled_drop_preview(&mut ctx.state, session.id, x, y, viewport)
+        })
+        .flatten();
+    if let Some(session) = ctx.state.moving_pane.as_mut() {
+        if let (Some(old), Some(new)) = (session.drop_rect, rect)
+            && old != new
+        {
+            session.drop_jump = [
+                new.x - old.x,
+                new.y - old.y,
+                new.x + new.w - old.x - old.w,
+                new.y + new.h - old.y - old.h,
+            ]
+            .into_iter()
+            .fold(0.0, |far, edge| far.max(edge.abs()));
+        }
+        session.drop_rect = rect;
+    }
 }
 
 #[cfg(test)]
@@ -1548,6 +1636,69 @@ mod tests {
         });
     }
 
+    /// A drop past the visible end of the strip scrolls it, and the outline has to show the slot
+    /// the pane lands in after that scroll, not before it.
+    #[test]
+    fn a_scrollable_drop_outline_follows_the_scroll_the_drop_makes() {
+        in_test_stack(|| {
+            let mut backend = scrollable_backend_with(3, 0.50, 1);
+            backend.state_mut().config.pane.drop_preview = true;
+            let start = placement_of(backend.state(), 1);
+            let content_top = backend.state().content_top_offset();
+            backend
+                .dispatch(Msg::BeginMove(
+                    1,
+                    FloatRect {
+                        y: start.y + f32::from(content_top),
+                        ..start
+                    },
+                    0,
+                    0,
+                    10,
+                    10,
+                    true,
+                ))
+                .expect("lift column 1");
+            backend.render();
+            let target = {
+                let state = backend.state();
+                let lifted = workspace_target_rects_excluding(
+                    state.active_workspace_ref(),
+                    state.layout_bounds(state.last_viewport.get().unwrap()),
+                    Some(1),
+                    state.layout_top_gap(),
+                    state.tile_gap(),
+                );
+                placement_for(&lifted, 3).expect("column 3")
+            };
+            // The right side of column 3: column 1 lands after it, past the visible strip.
+            backend
+                .dispatch(Msg::MovePane(
+                    1,
+                    (target.x + target.w * 0.9 - start.x).round() as i16,
+                    (target.y + target.h * 0.5 - start.y).round() as i16,
+                ))
+                .expect("drag onto column 3");
+            let session = backend.state().moving_pane.expect("drag session");
+            let outline = session.drop_rect.expect("drop outline");
+
+            backend
+                .dispatch(Msg::EndMove(
+                    1,
+                    session.pointer_x as u16,
+                    session.pointer_y as u16,
+                ))
+                .expect("drop");
+            backend.render();
+            assert_eq!(
+                backend.state().active_workspace_ref().tiled_ids(),
+                vec![2, 3, 1]
+            );
+            assert_fully_visible(backend.state(), 1);
+            assert_eq!(placement_of(backend.state(), 1), outline);
+        });
+    }
+
     #[test]
     fn begin_move_converts_root_rect_y_to_canvas_once() {
         in_test_stack(|| {
@@ -1925,6 +2076,80 @@ mod tests {
                 (ratio - EVEN_SPLIT_RATIO).abs() < 1e-3,
                 "the dropped pane halves its new slot, got {ratio}"
             );
+        });
+    }
+
+    /// The drop outline is only worth having if the pane lands exactly on it.
+    #[test]
+    fn a_tiled_drop_lands_on_its_preview_outline() {
+        in_test_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 30,
+            });
+            {
+                let state = backend.state_mut();
+                state.config.pane.drop_preview = true;
+                let workspace = state.active_workspace_mut();
+                workspace.panes.clear();
+                for id in [1, 2] {
+                    let mut pane = Pane::new(id, 100, FloatRect::default());
+                    pane.opening = false;
+                    pane.opening_animation = None;
+                    workspace.panes.push(pane);
+                }
+                workspace.layout_kind = LayoutKind::Dwindle;
+                workspace.tile_tree = Some(DwindleTree::Split {
+                    axis: SplitAxis::Horizontal,
+                    ratio: 0.5,
+                    first: Box::new(DwindleTree::Leaf(1)),
+                    second: Box::new(DwindleTree::Leaf(2)),
+                });
+                workspace.focused_pane = Some(1);
+                state.current_mut().focused_pane = Some(1);
+            }
+            backend.render();
+            let start = placement_of(backend.state(), 1);
+            let right = placement_of(backend.state(), 2);
+            backend
+                .dispatch(Msg::BeginMove(
+                    1,
+                    start,
+                    0,
+                    0,
+                    start.w.round() as u16,
+                    start.h.round() as u16,
+                    true,
+                ))
+                .expect("begin move");
+            // From pane 1's top-left corner into the lower part of pane 2's slot.
+            backend
+                .dispatch(Msg::MovePane(
+                    1,
+                    (right.x + right.w * 0.5 - start.x).round() as i16,
+                    (right.y + right.h * 0.85 - start.y).round() as i16,
+                ))
+                .expect("drag onto pane 2");
+            backend.render();
+            let session = backend.state().moving_pane.expect("drag session");
+            let outline = session.drop_rect.expect("drop outline");
+            // Pane 2 fills the row while pane 1 is lifted, so its lower half spans the row.
+            assert!(
+                outline.y > right.y + right.h * 0.4 && outline.w > right.w,
+                "the outline takes the lower half of pane 2's slot: {outline:?}"
+            );
+
+            backend
+                .dispatch(Msg::EndMove(
+                    1,
+                    session.pointer_x as u16,
+                    session.pointer_y as u16,
+                ))
+                .expect("drop");
+            assert_eq!(placement_of(backend.state(), 1), outline);
         });
     }
 

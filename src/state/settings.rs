@@ -147,6 +147,7 @@ settings_actions! {
     ToggleClearSelectionAfterCopy,
     ToggleOsc52,
     ToggleFocusOnHover,
+    ToggleDropPreview,
     EditScrollMultiplier,
     ToggleBackgroundFollowsTerminal,
     EditUnfocusedDim,

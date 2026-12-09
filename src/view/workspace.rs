@@ -1,5 +1,6 @@
 use tui_lipan::FloatRect;
 use tui_lipan::prelude::*;
+use tui_lipan::style::BorderGlyphs;
 
 use crate::AppRoot;
 use crate::layout::geometry::{
@@ -10,7 +11,7 @@ use crate::layout::{
     ordered_panes, placement_for, workspace_target_rects_excluding_with_visible_and_float_bounds,
 };
 use crate::pane::id::PaneId;
-use crate::state::ChromeSlot;
+use crate::state::{ChromeSlot, PaneBorderStyle};
 
 use super::animation;
 use super::canvas_rect_to_root;
@@ -170,6 +171,115 @@ fn layer_drag(
         },
         floating: false,
     })
+}
+
+/// Dashed edges with the corners of the user's tiled `border_style`: a guide where a pane will go,
+/// not a pane. Heavy styles keep heavy dashes, since a light dash does not join a heavy corner.
+fn drop_outline_glyphs(style: PaneBorderStyle) -> BorderGlyphs {
+    let ([top_left, top_right, bottom_left, bottom_right], [horizontal, vertical]) = match style {
+        PaneBorderStyle::Rounded => (["╭", "╮", "╰", "╯"], ["╌", "╎"]),
+        PaneBorderStyle::Double => (["╔", "╗", "╚", "╝"], ["╌", "╎"]),
+        PaneBorderStyle::Thick
+        | PaneBorderStyle::HeavyDoubleDashed
+        | PaneBorderStyle::HeavyTripleDashed
+        | PaneBorderStyle::HeavyQuadrupleDashed => (["┏", "┓", "┗", "┛"], ["╍", "╏"]),
+        PaneBorderStyle::Plain
+        | PaneBorderStyle::LightDoubleDashed
+        | PaneBorderStyle::LightTripleDashed
+        | PaneBorderStyle::LightQuadrupleDashed => (["┌", "┐", "└", "┘"], ["╌", "╎"]),
+    };
+    BorderGlyphs {
+        top_left,
+        top: horizontal,
+        top_right,
+        left: vertical,
+        right: vertical,
+        bottom_left,
+        bottom: horizontal,
+        bottom_right,
+    }
+}
+
+/// The see-through frame marking where this client's tiled drag would land (`[pane].drop_preview`).
+///
+/// It fades in when the drag lifts the pane and glides from slot to slot as the target changes;
+/// the release then lands the pane exactly on it. The colour key is read on every frame, so a
+/// fresh drag always departs from the backdrop; the rect key is read only during a drag, so a
+/// fresh drag starts where its first outline is instead of where the last one ended.
+fn drop_outline(
+    ctx: &Context<AppRoot>,
+    layer: &WorkspaceLayer<'_>,
+    here: &impl Fn(PaneId) -> bool,
+    top_offset: u16,
+) -> Option<(Rect, Element)> {
+    // The pinned layer holds only floating panes and shares the workspace layer's keys.
+    if layer.panes == LayerPanes::Pinned {
+        return None;
+    }
+    let theme = &ctx.state.theme;
+    let animations = ctx.state.config.animations;
+    let session = ctx
+        .state
+        .moving_pane
+        .filter(|session| !session.was_floating && here(session.id));
+    let drop = session.and_then(|session| session.drop_rect);
+    let (fade, glide) = if animations.enabled {
+        // The ordinary geometry glide, trimmed for long jumps: 30% shorter by 60 cells, so
+        // sweeping a pane across the screen does not leave the outline trailing the pointer.
+        let jump = session.map_or(0.0, |session| session.drop_jump);
+        let geometry = animations.geometry_duration;
+        (
+            crate::layout::anim::geometry_transition(geometry),
+            crate::layout::anim::geometry_transition(
+                geometry.mul_f32(1.0 - (jump / 60.0).min(1.0) * 0.3),
+            ),
+        )
+    } else {
+        let instant = crate::layout::anim::instant_transition();
+        (instant, instant)
+    };
+    let prefix = if layer.scratch {
+        "rozi-scratch-drop-outline"
+    } else {
+        "rozi-drop-outline"
+    };
+    let fg = ctx.animated_color(
+        format!("{prefix}-fg"),
+        if drop.is_some() {
+            // The focused pane's own frame colour: this slot is where that pane will go.
+            crate::ops::theme::pane_frame_foreground(
+                theme,
+                true,
+                ctx.state.config.pane.highlight_focused_border,
+            )
+        } else {
+            theme.surface.backdrop
+        },
+        fade,
+    );
+    let mut drop = drop?;
+    let pane_config = if layer.scratch {
+        ctx.state.config.pane
+    } else {
+        ctx.state.workspace_pane_config()
+    };
+    // A bar title is a row of its own above the frame; the outline marks the frame, not the bar.
+    if pane_config.show_titles && pane_config.titlebar.takes_outer_row() && drop.h > 3.0 {
+        drop.y += 1.0;
+        drop.h -= 1.0;
+    }
+    let target = canvas_rect_to_root(drop, top_offset);
+    let rect = ctx.transition(format!("{prefix}-rect"), target, glide);
+    let element = Frame::new()
+        .border(true)
+        .border_style(BorderStyle::Custom {
+            glyphs: drop_outline_glyphs(ctx.state.config.pane.border_style),
+        })
+        // Over the tiles' own borders, never fused into junctions with them.
+        .border_merge_mode(BorderMergeMode::Replace)
+        .style(Style::new().fg(fg))
+        .into();
+    Some((rect.to_rect(), element))
 }
 
 fn tiled_resize_strips_enabled(ctx: &Context<AppRoot>, layer: &WorkspaceLayer<'_>) -> bool {
@@ -546,7 +656,8 @@ pub(crate) fn render_workspace_panes(
             floating_panes.push((element_rect, element, pane.closing));
         } else if pane.closing {
             closing_tiles.push((element_rect, element));
-        } else if above_settled_tiles && moving.is_some() {
+        } else if moving.is_some() {
+            // Above every settled tile and the drop outline, in every border mode.
             dragged_tiles.push((element_rect, element));
         } else if above_settled_tiles
             && (!settled || (divider_mode && (pane.opening || pane.closing)))
@@ -668,6 +779,9 @@ pub(crate) fn render_workspace_panes(
     // must not be crossed by a stray row of someone else's chrome.
     for (rect, element) in seam_titles {
         canvas = canvas.child_at(rect.to_rect(), element);
+    }
+    if let Some((rect, element)) = drop_outline(ctx, layer, &moving_here, top_offset) {
+        canvas = canvas.child_at(rect, element);
     }
     for (rect, element) in animating_tiles.into_iter().chain(dragged_tiles) {
         canvas = canvas.child_at(rect.to_rect(), element);

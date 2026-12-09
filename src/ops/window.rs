@@ -163,7 +163,7 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
     request.window = Some(window);
     let app = crate::app::desktop_client_app(&ctx.state.config);
     let root = AppRoot::secondary_desktop_window(
-        ctx.state.config.clone(),
+        ctx.state.configured(),
         ctx.state.desktop_font_families.clone(),
         crate::app::SecondaryWindowStart::Attach {
             request,
@@ -197,7 +197,7 @@ pub(crate) fn open_new_window(ctx: &mut Context<AppRoot>) -> Update {
     }
     let app = crate::app::desktop_client_app(&ctx.state.config);
     let root = AppRoot::secondary_desktop_window(
-        ctx.state.config.clone(),
+        ctx.state.configured(),
         ctx.state.desktop_font_families.clone(),
         crate::app::SecondaryWindowStart::Picker {
             last_session: ctx.state.current().session_name.clone(),
@@ -290,6 +290,10 @@ mod tests {
         assert!(
             !state.config.pane.show_workbar,
             "one workspace, one pane: no workbar"
+        );
+        assert!(
+            state.configured().pane.show_workbar,
+            "a window opened from this one starts with the workbar the user set"
         );
 
         assert!(

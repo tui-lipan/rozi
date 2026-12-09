@@ -475,6 +475,41 @@ mod tests {
         assert_eq!(names(&server)[1], (1, Some("torn".into()), None));
     }
 
+    /// A commit that leaves a window's workspaces as they are is no revision: every other writer
+    /// would have one more to answer.
+    #[test]
+    fn a_commit_that_changes_nothing_is_not_published() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        let document = layout(vec![
+            workspace(0, "main", None),
+            workspace(1, "torn", Some(WINDOW)),
+        ]);
+        commit(&mut server, main, 0, document.clone());
+        let (window, _s2) = attach_window(&mut server);
+        let mut unchanged = document;
+        unchanged.canvas_cols = 40;
+        let responses = server.handle_message(
+            window,
+            ClientMessage::CommitLayout {
+                base_rev: 1,
+                layout: unchanged,
+                live: false,
+            },
+        );
+        assert_eq!(server.layout_rev, 1);
+        assert!(
+            matches!(
+                responses.as_slice(),
+                [(
+                    Target::Sender,
+                    ServerMessage::LayoutCommitted { rev: 1, .. }
+                )]
+            ),
+            "only the writer hears its commit stands: {responses:?}"
+        );
+    }
+
     #[test]
     fn a_window_that_detaches_gives_its_workspaces_back_at_once() {
         let mut server = SessionServer::new_named("dev");

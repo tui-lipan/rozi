@@ -16,6 +16,8 @@ pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdate
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
     WindowOpened(tui_lipan::host::ServiceResult<tui_lipan::host::HostWindowId>),
+    /// Another desktop window of this process chose a pane or workspace that this window shows.
+    RevealFromWindow(crate::ops::window_registry::Reveal),
     GitDiff(crate::ops::git_diff::Message),
     #[cfg(feature = "ghostty-engine")]
     IdleCompressionTick,

@@ -551,6 +551,7 @@ impl Component for AppRoot {
     }
 
     fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
+        ops::window_registry::forget(ctx);
         ops::exit::detach_window(ctx)
     }
 

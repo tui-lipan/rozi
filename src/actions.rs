@@ -506,6 +506,14 @@ fn dispatch_action(
             Update::full()
         }
         Action::SwitchWorkspace(index) => {
+            // A workspace another desktop window shows is brought forward there.
+            if crate::ops::window_registry::reveal_elsewhere(
+                ctx,
+                index,
+                crate::ops::window_registry::Reveal::Workspace(index),
+            ) {
+                return Update::none();
+            }
             switch_workspace(&mut ctx.state, index);
             request_current_pane_focus(ctx);
             Update::full()

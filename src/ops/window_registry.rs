@@ -29,6 +29,8 @@ struct Shows {
 pub enum Reveal {
     Workspace(usize),
     Pane(PaneId),
+    /// Open a new pane on this workspace.
+    NewPane(usize),
 }
 
 struct Entry {
@@ -126,6 +128,12 @@ pub(crate) fn revealed(ctx: &mut Context<AppRoot>, what: Reveal) -> Update {
             crate::ops::focus::switch_workspace(&mut ctx.state, index);
             crate::ops::focus::request_current_pane_focus(ctx);
         }
+        Reveal::NewPane(index) => {
+            if !ctx.state.shows_workspace(index) {
+                return Update::none();
+            }
+            return crate::update::sidebar::spawn_new_pane(ctx, index);
+        }
     }
     Update::full()
 }
@@ -142,10 +150,9 @@ mod tests {
     use crate::input::Action;
     use crate::state::Pane;
 
-    /// Choosing a workspace that a torn-off window shows used to do nothing at all: the window that
-    /// shows it has to bring it forward and take focus.
-    #[test]
-    fn choosing_another_windows_workspace_raises_that_window() {
+    /// A main window of session `demo` whose workspace 1 holds pane 7 and belongs to window token
+    /// 9, which host window 5 shows. Returns what window 5 was asked to reveal.
+    fn main_window_beside_window_nine() -> (TestBackend<AppRoot>, Rc<RefCell<Vec<Reveal>>>) {
         let mut backend = TestBackend::new(AppRoot::default());
         let attachment = backend.state_mut().current_mut();
         attachment.session_name = Some("demo".into());
@@ -167,6 +174,14 @@ mod tests {
             });
         });
         let _ = backend.take_host_calls();
+        (backend, revealed)
+    }
+
+    /// Choosing a workspace that a torn-off window shows used to do nothing at all: the window that
+    /// shows it has to bring it forward and take focus.
+    #[test]
+    fn choosing_another_windows_workspace_raises_that_window() {
+        let (mut backend, revealed) = main_window_beside_window_nine();
 
         backend
             .dispatch(Msg::RunAction(Action::SwitchWorkspace(1)))
@@ -179,5 +194,37 @@ mod tests {
                 .contains(&HostCall::FocusWindow(HostWindowId(5)))
         );
         assert_eq!(backend.state().current().active_workspace, 0);
+    }
+
+    /// "New pane" under another window's workspace switched the main window there and opened a
+    /// pane the server then refused. The window that owns the workspace opens it instead.
+    #[test]
+    fn a_new_pane_for_another_windows_workspace_opens_in_that_window() {
+        crate::test_support::on_large_stack(|| {
+            let (mut backend, revealed) = main_window_beside_window_nine();
+            let state = backend.state_mut();
+            state.sidebar.shown = [true, false];
+            state.sidebar.panels[0].active_tab = Some(crate::config::SidebarTabId::new("panes"));
+            let index = backend
+                .state()
+                .sidebar_rows(&crate::config::SidebarTab::Panes)
+                .iter()
+                .position(|item| {
+                    matches!(
+                        item.target,
+                        crate::state::RowTarget::NewPane { workspace: 1 }
+                    )
+                })
+                .expect("workspace 2 has a new-pane row");
+
+            backend
+                .dispatch(Msg::SidebarRowActivate { panel: 0, index })
+                .expect("activate new pane");
+
+            assert_eq!(*revealed.borrow(), [Reveal::NewPane(1)]);
+            let attachment = backend.state().current();
+            assert_eq!(attachment.active_workspace, 0);
+            assert_eq!(attachment.workspaces[1].panes.len(), 1);
+        });
     }
 }

@@ -809,7 +809,7 @@ pub(super) fn wrap_palette_spotlit(
 fn owned_backdrop(theme: &Theme) -> Style {
     match theme.surface.backdrop {
         Color::Reset | Color::Backdrop | Color::Transparent => Style::new().dim_by(0.5),
-        _ => receding_backdrop(theme),
+        _ => receding_tint(theme),
     }
 }
 
@@ -826,7 +826,7 @@ fn nest_modal(ctx: &Context<AppRoot>, modal: Modal, depth: u16) -> Modal {
             ACTION_PALETTE_MAX_HEIGHT_PERCENT,
             depth,
         ))
-        .backdrop_style(receding_backdrop(&ctx.state.theme))
+        .backdrop_style(receding_backdrop(ctx))
 }
 
 /// Shared category navigation. Query inputs retain keyboard focus while tabs accept clicks.

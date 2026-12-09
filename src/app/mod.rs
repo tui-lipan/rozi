@@ -930,6 +930,43 @@ mod tests {
     }
 
     #[test]
+    fn hosted_stacked_settings_picker_darkens_like_the_dialog_under_it() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            use tui_lipan::host::BackdropTransform;
+            let mut app = hosted_test_app(false, 16);
+            present_hosted_frame(&mut app);
+            let type_text = |app: &mut HostedApp<AppRoot>, text: &str| {
+                for ch in text.chars() {
+                    send_hosted_key(app, KeyCode::Char(ch), KeyMods::NONE);
+                }
+                send_hosted_key(app, KeyCode::Enter, KeyMods::NONE);
+            };
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('p'), KeyMods::NONE);
+            type_text(&mut app, "Settings");
+            for ch in "titlebar layout".chars() {
+                send_hosted_key(&mut app, KeyCode::Char(ch), KeyMods::NONE);
+            }
+            app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE)));
+            app.advance().expect("open the choice");
+            let frame = app.frame().expect("draw").expect("the choice opens");
+            let backdrops: Vec<_> = frame
+                .surfaces
+                .iter()
+                .filter_map(|surface| surface.backdrop.as_ref())
+                .collect();
+            assert_eq!(backdrops.len(), 2, "Settings and its picker each dim");
+            for backdrop in backdrops {
+                assert!(
+                    matches!(backdrop, BackdropTransform::Dim(_)),
+                    "a stacked picker must darken, not tint toward the backdrop: {backdrop:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
     fn hosted_rounded_tiles_need_separate_borders_and_room_for_every_tile() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();

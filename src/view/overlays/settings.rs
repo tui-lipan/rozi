@@ -529,7 +529,6 @@ pub(crate) fn settings_choice_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(editor) = ctx.state.settings_choice.as_ref() else {
         return Text::new("").into();
     };
-    let theme = &ctx.state.theme;
     let entries: Vec<SearchEntry<usize>> = editor
         .options
         .iter()
@@ -562,7 +561,7 @@ pub(crate) fn settings_choice_overlay(ctx: &Context<AppRoot>) -> Element {
         );
     nested_action_palette_modal(ctx, editor.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(SETTINGS_CHOICE_WIDTH))
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::SettingsChoiceCancel))
         .child(palette)

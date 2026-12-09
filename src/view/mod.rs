@@ -1221,10 +1221,15 @@ pub(crate) fn overlay_border_style(ctx: &Context<AppRoot>) -> BorderStyle {
 /// backgrounds, as a terminal host's merged dim does.
 pub(crate) fn with_desktop_modal_backdrop(ctx: &Context<AppRoot>, modal: Modal) -> Modal {
     if animation::host_composited_modal_backdrop(ctx) {
-        modal.backdrop_style(Style::new().dim_by(0.35))
+        modal.backdrop_style(desktop_modal_backdrop())
     } else {
         modal
     }
+}
+
+/// How a desktop host darkens everything behind a dialog.
+pub(crate) fn desktop_modal_backdrop() -> Style {
+    Style::new().dim_by(0.35)
 }
 
 pub(crate) fn styled_modal(ctx: &Context<AppRoot>, title: &str, width: u16) -> Modal {

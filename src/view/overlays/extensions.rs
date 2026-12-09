@@ -629,7 +629,7 @@ pub(crate) fn extension_install_progress_overlay(ctx: &Context<AppRoot>) -> Elem
             layers,
         ))
         .height(Length::Auto)
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .on_close(ctx.link().callback(move |_| close.clone()))
         .child(
             VStack::new()

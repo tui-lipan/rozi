@@ -1188,7 +1188,7 @@ fn keybinding_change_overlay(ctx: &Context<AppRoot>) -> Element {
             .child(keybinding_change_hints(ctx, &change));
     nested_action_palette_modal(ctx, heading.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(KEYBINDING_CARD_WIDTH))
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::KeybindingCancelCapture))
         .child(body)
@@ -1302,7 +1302,7 @@ fn keybinding_modifier_overlay(ctx: &Context<AppRoot>) -> Element {
         .child(hints);
     nested_action_palette_modal(ctx, "Change modifier", ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(KEYBINDING_CARD_WIDTH))
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::KeybindingCancelCapture))
         .child(body)

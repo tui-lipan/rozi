@@ -456,17 +456,13 @@ workbar_at_bottom = true`,
     src: shotPersonalized,
     alt: "Gruvbox Dark, a master layout, merged thick frames, a bottom workbar, and the sidebar on the right",
     label: "All together",
-    code: `[theme]
-name = "gruvbox-dark"
+    code: `theme = { name = "gruvbox-dark" }
+sidebar = { visible = true, position = "right" }
 
 [pane]
 border_mode = "merged"
 border_style = "thick"
-workbar_at_bottom = true
-
-[sidebar]
-visible = true
-position = "right"`,
+workbar_at_bottom = true`,
   },
 ];
 const themeShot = ref(0);
@@ -558,6 +554,25 @@ const CAPTURE_CLIP = [
    sample is taken from docs/scripting.md and docs/control.md as released, so
    it runs when pasted. **Every sample is nine lines**, so no tab leaves a gap
    under its code (SnipTabs stacks them); trim a new one to fit. */
+/* Under "Screenshots and recordings": capturing under the copy, recording
+   under the clip, one box each, so the two rows end level. */
+const CAPTURE_CODE = highlightShell(`# The whole window, as rozi drew it
+rozi capture-ui --render png --output ui.png
+
+# One pane, as text with its colors
+rozi capture-pane --target 3 --render ansi
+
+# A detached session works too
+rozi --session dev capture-pane --target 3 --format text`);
+const RECORD_CODE = highlightShell(`# Record this pane, label a moment, stop
+rozi record start --output ~/demo.rozirec
+rozi record mark "tests started"
+rozi record stop
+
+# Watch it back, or turn it into frames
+rozi record play ~/demo.rozirec --speed 2
+rozi record export ~/demo.rozirec --to png-frames frames`);
+
 const SCRIPT_SNIPS = [
   {
     id: "panes",
@@ -812,10 +827,12 @@ restart = "on-failure"`);
               Every tab here is the same workspace with different lines of
               config.
             </p>
-            <a class="lp-more" :href="withBase('/customize')">Customize rozi →</a>
-            <a class="lp-more lp-more-next" :href="withBase('/themes')"
-              >Browse themes →</a
-            >
+            <p class="lp-links">
+              <a class="lp-more" :href="withBase('/customize')">Customize rozi →</a>
+              <a class="lp-more lp-more-next" :href="withBase('/themes')"
+                >Browse themes →</a
+              >
+            </p>
             <!-- Every tab's lines, stacked in one cell so the tallest sets
                  its height and a switch never moves the page. -->
             <div class="rz-swap lp-theme-code">
@@ -856,10 +873,18 @@ restart = "on-failure"`);
               any command that already uses it before saving. Or hold
               <kbd>Super</kbd> instead of <kbd>Alt</kbd>.
             </p>
-            <a class="lp-more" :href="withBase('/configuration')">Configuration →</a>
-            <a class="lp-more lp-more-next" :href="withBase('/keybindings#edit-keybindings-in-rozi')"
-              >Edit keybindings →</a
-            >
+            <h3 class="lp-h3">Your colors</h3>
+            <p class="lp-lead">
+              A theme of your own is a short file in
+              <code>~/.config/rozi/themes/</code> that lists only the colors it
+              changes. While it is active, rozi reloads it each time you save.
+            </p>
+            <p class="lp-links">
+              <a class="lp-more" :href="withBase('/configuration')">Configuration →</a>
+              <a class="lp-more lp-more-next" :href="withBase('/keybindings#edit-keybindings-in-rozi')"
+                >Edit keybindings →</a
+              >
+            </p>
           </div>
           <ConfigTabs />
         </div>
@@ -998,8 +1023,10 @@ restart = "on-failure"`);
               <code>--remote</code> one on another machine.
             </p>
             <SnipTabs label="Scripting tasks" :snips="SCRIPT_SNIPS" more="Scripting" />
-            <a class="lp-more" :href="withBase('/control')">Control CLI →</a>
-            <a class="lp-more lp-more-next" :href="withBase('/recipes')">Recipes →</a>
+            <p class="lp-links">
+              <a class="lp-more" :href="withBase('/control')">Control CLI →</a>
+              <a class="lp-more lp-more-next" :href="withBase('/recipes')">Recipes →</a>
+            </p>
           </div>
           <div>
             <h3 class="lp-h3">Agents ask agents</h3>
@@ -1010,12 +1037,14 @@ restart = "on-failure"`);
               <code>rozi skill install</code> teaches an agent how.
             </p>
             <AgentTalk />
-            <a class="lp-more" :href="withBase('/agents#ask-another-agent')"
-              >Ask another agent →</a
-            >
-            <a class="lp-more lp-more-next" :href="withBase('/agent-skill')"
-              >Agent skill →</a
-            >
+            <p class="lp-links">
+              <a class="lp-more" :href="withBase('/agents#ask-another-agent')"
+                >Ask another agent →</a
+              >
+              <a class="lp-more lp-more-next" :href="withBase('/agent-skill')"
+                >Agent skill →</a
+              >
+            </p>
           </div>
         </div>
       </section>
@@ -1025,8 +1054,8 @@ restart = "on-failure"`);
           <h2>Screenshots and recordings</h2>
           <p class="lp-head-note">For agents, scripts, demos, and bug reports</p>
         </header>
-        <div class="lp-two lp-capture">
-          <div>
+        <div class="lp-two lp-capture lp-shots">
+          <div class="lp-shots-copy">
             <p class="lp-lead">
               <code>rozi capture-ui</code> returns the screen as rozi drew it:
               every pane, border, and overlay, and the images programs displayed.
@@ -1041,26 +1070,21 @@ restart = "on-failure"`);
               window instead for a demo, then replay it in a terminal or export a
               GIF, a video, or an asciinema cast.
             </p>
-            <a class="lp-more" :href="withBase('/control#capturing-the-whole-ui')"
-              >Capturing the screen →</a
-            >
-            <a class="lp-more lp-more-next" :href="withBase('/recording')"
-              >Recording →</a
-            >
+            <p class="lp-links">
+              <a class="lp-more" :href="withBase('/control#capturing-the-whole-ui')"
+                >Capturing the screen →</a
+              >
+              <a class="lp-more lp-more-next" :href="withBase('/recording')"
+                >Recording →</a
+              >
+            </p>
           </div>
-          <div class="lp-capture-side">
-            <ClipGallery :clips="CAPTURE_CLIP" title="~/src/rozi — api" />
-            <div class="lp-code">
-              <pre><code><span class="tk-comment"># one pane, as text with its colors</span>
-rozi capture-pane --target 3 --render ansi
-<span class="tk-comment"># record this pane, label a moment, stop</span>
-rozi record start --output ~/demo.rozirec
-rozi record mark "tests started"
-rozi record stop
-<span class="tk-comment"># watch it back, or turn it into frames</span>
-rozi record play ~/demo.rozirec --speed 2
-rozi record export ~/demo.rozirec --to png-frames frames</code></pre>
-            </div>
+          <ClipGallery :clips="CAPTURE_CLIP" title="~/src/rozi — api" />
+          <div class="lp-code">
+            <pre><code v-html="CAPTURE_CODE"></code></pre>
+          </div>
+          <div class="lp-code">
+            <pre><code v-html="RECORD_CODE"></code></pre>
           </div>
         </div>
       </section>

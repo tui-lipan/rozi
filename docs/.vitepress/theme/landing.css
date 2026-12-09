@@ -2194,8 +2194,21 @@
 .lp-capture .rz-gallery {
     margin: 0;
 }
-.lp-capture-side .lp-code {
-    margin-top: 20px;
+/* Screenshots and recordings: copy beside the clip, then a code box under
+   each. The copy's links sit at its foot, so both rows end level. */
+.lp-shots {
+    align-items: stretch;
+    row-gap: 24px;
+}
+.lp-shots-copy {
+    display: flex;
+    flex-direction: column;
+}
+.lp-shots-copy .lp-links {
+    margin: auto 0 0;
+}
+.lp-shots .rz-gallery {
+    align-self: start;
 }
 
 /* The themes gallery's config lines move into the copy column, which has room
@@ -2203,6 +2216,32 @@
    the column, so a longer snippet grows into empty space and moves nothing. */
 .lp-theme-code {
     margin-top: 28px;
+}
+/* Both pairs of columns end level. Beside the screenshot, the config box
+   takes the rest of its column, one size for every tab; beside the config
+   tabs, the links sit at the column's foot. */
+.lp-themes,
+.lp-config {
+    align-items: stretch;
+}
+.lp-themes > div:first-child,
+.lp-config > div:first-child {
+    display: flex;
+    flex-direction: column;
+}
+.lp-themes .lp-links,
+.lp-config .lp-links {
+    margin: 0;
+}
+.lp-themes .lp-theme-code {
+    flex: 1;
+    align-items: stretch;
+}
+.lp-themes .rz-gallery {
+    align-self: start;
+}
+.lp-config .lp-links {
+    margin-top: auto;
 }
 /* The motion clips have no caption band, so their config stays in the copy
    column at every width. */
@@ -2271,7 +2310,7 @@
 }
 .at-pane {
     position: relative;
-    padding: 14px 14px 10px;
+    padding: 14px 14px 8px;
     border: 1px solid var(--vp-c-border);
     border-radius: 6px;
 }
@@ -2286,19 +2325,13 @@
 .at-run path {
     fill: none;
     stroke-width: 2;
-    stroke-linecap: round;
-    stroke-dasharray: 14 86;
     opacity: 0;
     filter: drop-shadow(0 0 4px #fd4a80);
 }
-.at-title {
-    align-items: center;
-    gap: 6px;
-}
-/* The open-request mark rozi puts after an agent's name in its pane title. */
-.at-mark {
-    display: inline-block;
-    font-style: normal;
+/* The open-request marks, at the right end of the title row as in rozi. */
+.at-marks {
+    left: auto;
+    right: 18px;
     color: var(--vp-c-brand-1);
     opacity: 0;
     transform: scale(0.6);
@@ -2306,43 +2339,105 @@
         opacity 0.25s ease,
         transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
 }
-.at-mark.on {
+.at-marks.on {
     opacity: 1;
     transform: none;
 }
 .at-body {
-    transition: opacity 0.3s ease;
-}
-.at-line {
-    margin: 0;
     font: 12px/1.65 var(--vp-font-family-mono);
     color: var(--vp-c-text-2);
+    transition: opacity 0.3s ease;
+}
+.at-body p {
+    margin: 0;
+}
+.at-line {
     opacity: 0;
     transform: translateY(3px);
     transition:
         opacity 0.35s ease,
         transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
 }
+.at-line + .at-line {
+    margin-top: 6px;
+}
 .at-line.on {
     opacity: 1;
     transform: none;
 }
-.at-line.user {
-    color: var(--vp-c-text-3);
-}
-.at-line.cmd {
-    padding-left: 2ch;
-    color: #82aaff;
-}
+/* What the person typed: set off on a faint band, as both agents do. */
+.at-line.user,
 .at-line.typed {
+    margin-inline: -4px;
+    padding: 1px 4px;
+    color: var(--vp-c-text-1);
+    background: rgba(255, 255, 255, 0.045);
+}
+.at-line.turn {
     color: var(--vp-c-text-1);
 }
-/* The request arrives as one block of typed text; set it in from the rest. */
-.at-line.typed:first-child {
-    color: #c792ea;
+.at-line.tool {
+    color: var(--vp-c-text-2);
 }
-.at-line.typed + .at-line:not(.typed) {
-    margin-top: 6px;
+.at-line.tool b {
+    font-weight: 700;
+    color: var(--vp-c-text-1);
+}
+.at-bullet {
+    color: #c3e88d;
+}
+.at-line.out {
+    margin-top: 0;
+    padding-left: 2ch;
+    color: var(--vp-c-text-3);
+}
+/* Codex's own: the request rozi typed in is one user message, in one band. */
+.at-line.typed + .at-line.typed {
+    margin-top: 0;
+    padding-top: 7px;
+}
+.codex .at-line.typed {
+    padding-left: 2ch;
+}
+.codex .at-line.typed:first-child::before {
+    content: "› ";
+    margin-left: -2ch;
+    color: var(--vp-c-text-3);
+}
+.codex .at-line.tool {
+    color: var(--vp-c-text-3);
+}
+.at-body .at-busy {
+    margin-top: 10px;
+    min-height: 1.65em;
+    color: var(--vp-c-brand-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.codex .at-busy {
+    color: var(--vp-c-text-3);
+}
+/* Claude Code's composer sits between two rules; Codex's on a band. */
+.claude .at-composer {
+    margin-top: 4px;
+    padding: 2px 0;
+    border-block: 1px solid #3a3d4d;
+    color: var(--vp-c-text-3);
+}
+.codex .at-composer {
+    margin: 4px -4px 0;
+    padding: 1px 4px;
+    color: var(--vp-c-text-3);
+    background: rgba(255, 255, 255, 0.045);
+}
+.at-footer {
+    padding-left: 2ch;
+    color: #a3a3d0;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .at-word {
     white-space: nowrap;
@@ -2352,14 +2447,31 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .at-line,
-    .at-mark,
+    .at-marks,
     .at-state b {
         transition: none;
         animation: none;
     }
 }
+/* Both columns end level: each is a stack whose box takes the height the
+   taller column needs, the scripting box by growing its code area. */
+.lp-script {
+    align-items: stretch;
+}
+.lp-script > div {
+    display: grid;
+    grid-template-rows: auto auto 1fr auto;
+}
+.lp-script .lp-links {
+    margin: 0;
+}
 .lp-script .lp-snips {
+    display: flex;
+    flex-direction: column;
     margin-top: 22px;
+}
+.lp-script .lp-snip-body {
+    flex: 1;
 }
 /* A flag split after its dashes reads as two things. */
 .lp-script .lp-lead code {

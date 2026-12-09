@@ -89,6 +89,8 @@ impl SharedLayout {
                 split_ratios: crate::layout::model::LayoutKind::default_split_ratios(),
                 tree: None,
                 panes: Vec::new(),
+                window: None,
+                canvas: None,
             });
             self.workspaces.sort_by_key(|workspace| workspace.index);
         }

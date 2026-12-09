@@ -9,7 +9,8 @@ pub(crate) fn switch_workspace(state: &mut State, index: usize) {
     if state.scratch_visible {
         return;
     }
-    if index >= state.current().workspaces.len() {
+    // A workspace another window shows stays there.
+    if !state.take_workspace(index) {
         return;
     }
     let previous = state.current().active_workspace;
@@ -43,7 +44,8 @@ pub(crate) fn gather_pinned_panes(state: &mut State, target: usize) -> Vec<PaneI
         .workspaces
         .iter()
         .enumerate()
-        .filter(|(index, _)| *index != target)
+        // Another window's pinned panes stay with that window.
+        .filter(|(index, _)| *index != target && state.shows_workspace(*index))
         .flat_map(|(index, workspace)| {
             workspace
                 .panes

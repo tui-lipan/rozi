@@ -988,6 +988,8 @@ fn layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::SharedLay
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                 })
                 .collect(),
+            canvas: None,
+            window: None,
         }],
     }
 }

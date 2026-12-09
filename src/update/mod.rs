@@ -1366,6 +1366,10 @@ fn post_update_sync(
     // Repairs: which panes the session is told this client is showing, after focus, workspace,
     // layout or attachment changes.
     session::presentation::sync_interest(ctx);
+    // Repairs: a desktop window's workbar, after its workspaces or their panes change.
+    if ctx.state.sync_window_workbar() {
+        update = update.merge(Update::full());
+    }
     // Repairs: closed panes whose retention window has ended.
     ctx.state.current_mut().retired_panes.expire();
     for attachment in ctx.state.background.values_mut() {

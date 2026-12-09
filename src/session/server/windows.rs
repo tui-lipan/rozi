@@ -1,0 +1,385 @@
+//! Desktop windows that own workspaces of this session.
+//!
+//! The layout controller arranges the main view; a client attached as a desktop window
+//! ([`protocol::Capability::WindowWorkspaces`]) arranges the workspaces the shared layout gives its
+//! window. Each writer's commits land only on its own workspaces (see
+//! [`crate::layout::shared::merge_commit`]), so writers do not reject each other's revisions:
+//! a commit is stale only when someone else changed one of the committer's own workspaces since
+//! the revision it was based on.
+//!
+//! A window that detaches gives its workspaces back to the main view at once. One that drops off
+//! the network, or that was handed workspaces and never attached, keeps them for
+//! [`ABSENT_WINDOW_HOLD`] so a reconnect finds them where it left them.
+
+use super::*;
+use crate::layout::shared::{LayoutWriter, WindowToken};
+
+/// How long workspaces wait for a window that is not attached before they return to the main view.
+pub(super) const ABSENT_WINDOW_HOLD: Duration = Duration::from_secs(20);
+
+/// Who last changed each part of the shared layout, so a commit based on an older revision is
+/// refused only when it would undo someone else's change to what the committer arranges.
+#[derive(Default)]
+pub(super) struct LayoutAuthorship {
+    /// The revision and author of the last change to each workspace, by index.
+    workspaces: HashMap<usize, (u64, ClientId)>,
+    /// The revision and author of the last change to the document's canvas and geometry.
+    document: Option<(u64, ClientId)>,
+}
+
+impl SessionServer {
+    /// What `client_id` may arrange: the main view as the lease holder, or the workspaces of the
+    /// desktop window it draws. `None` for a client that may not write the layout.
+    pub(super) fn layout_writer(&self, client_id: ClientId) -> Option<LayoutWriter> {
+        if self.client_read_only(client_id) {
+            return None;
+        }
+        if let Some(window) = self.client(client_id).and_then(|client| client.window) {
+            return self
+                .client_allows(client_id, protocol::Permission::Layout)
+                .then_some(LayoutWriter::Window(window));
+        }
+        self.is_controller(client_id)
+            .then_some(LayoutWriter::Controller)
+    }
+
+    /// Whether a commit from `client_id` based on `base_rev` would overwrite a change someone
+    /// else made since to what `writer` arranges.
+    ///
+    /// Without desktop windows only the lease holder writes, so every revision since `base_rev`
+    /// was its own and the commit is stale exactly when the revisions differ.
+    pub(super) fn layout_commit_is_stale(
+        &self,
+        client_id: ClientId,
+        writer: LayoutWriter,
+        base_rev: u64,
+        proposed: &SharedLayout,
+    ) -> bool {
+        if base_rev == self.layout_rev {
+            return false;
+        }
+        let Some(current) = self.layout.as_ref() else {
+            return true;
+        };
+        let windowed = matches!(writer, LayoutWriter::Window(_))
+            || crate::layout::shared::has_window_workspaces(current)
+            || crate::layout::shared::has_window_workspaces(proposed);
+        if !windowed {
+            return true;
+        }
+        let changed_by_another = |change: Option<&(u64, ClientId)>| {
+            change.is_some_and(|&(rev, author)| rev > base_rev && author != client_id)
+        };
+        if writer == LayoutWriter::Controller
+            && changed_by_another(self.layout_authorship.document.as_ref())
+        {
+            return true;
+        }
+        writer
+            .editable(current, proposed)
+            .iter()
+            .any(|index| changed_by_another(self.layout_authorship.workspaces.get(index)))
+    }
+
+    /// Note who changed which parts of the layout going from `previous` to `next` at `rev`.
+    pub(super) fn record_layout_authorship(
+        &mut self,
+        previous: Option<&SharedLayout>,
+        next: &SharedLayout,
+        author: ClientId,
+        rev: u64,
+    ) {
+        let authorship = &mut self.layout_authorship;
+        let document_changed = previous.is_none_or(|previous| {
+            (
+                previous.canvas_cols,
+                previous.canvas_rows,
+                previous.pane_geometry,
+            ) != (next.canvas_cols, next.canvas_rows, next.pane_geometry)
+        });
+        if document_changed {
+            authorship.document = Some((rev, author));
+        }
+        for index in 0..crate::layout::model::WORKSPACE_COUNT {
+            let before =
+                previous.and_then(|layout| crate::layout::shared::workspace_at(layout, index));
+            let after = crate::layout::shared::workspace_at(next, index);
+            if before != after {
+                authorship.workspaces.insert(index, (rev, author));
+            }
+        }
+    }
+
+    /// Give every workspace of `windows` back to the main view, as a revision the server authors.
+    pub(super) fn release_window_workspaces(
+        &mut self,
+        windows: &[WindowToken],
+    ) -> Vec<(Target, ServerMessage)> {
+        for window in windows {
+            self.absent_windows.remove(window);
+        }
+        let Some(mut layout) = self.layout.clone() else {
+            return Vec::new();
+        };
+        if !crate::layout::shared::release_windows(&mut layout, windows) {
+            return Vec::new();
+        }
+        self.publish_shared_layout(layout, 0, false)
+    }
+
+    /// A desktop window detached: it gives its workspaces back to the main view now, unless
+    /// another client still draws the same window. A window that drops off instead keeps them for
+    /// [`ABSENT_WINDOW_HOLD`] (see [`Self::expire_absent_windows`]).
+    pub(super) fn window_detached(&mut self, window: WindowToken) {
+        if self
+            .clients
+            .iter()
+            .any(|client| client.attached && client.window == Some(window))
+        {
+            return;
+        }
+        for (target, message) in self.release_window_workspaces(&[window]) {
+            self.enqueue(0, target, message);
+        }
+    }
+
+    /// Return the workspaces of every window that has stayed away for [`ABSENT_WINDOW_HOLD`]: one
+    /// that dropped off, or one whose workspaces were handed over and that never attached.
+    pub(super) fn expire_absent_windows(&mut self) {
+        let Some(layout) = self.layout.as_ref() else {
+            self.absent_windows.clear();
+            return;
+        };
+        let now = Instant::now();
+        let mut expired = Vec::new();
+        let present: Vec<WindowToken> = crate::layout::shared::window_tokens(layout);
+        self.absent_windows
+            .retain(|window, _| present.contains(window));
+        for window in present {
+            if self
+                .clients
+                .iter()
+                .any(|client| client.attached && client.window == Some(window))
+            {
+                self.absent_windows.remove(&window);
+                continue;
+            }
+            let since = *self.absent_windows.entry(window).or_insert(now);
+            if now.saturating_duration_since(since) >= ABSENT_WINDOW_HOLD {
+                expired.push(window);
+            }
+        }
+        if !expired.is_empty() {
+            for (target, message) in self.release_window_workspaces(&expired) {
+                self.enqueue(0, target, message);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::shared::{SHARED_LAYOUT_VERSION, SharedWorkspace};
+    use crate::session::server::tests::{add_client, attach_client};
+    use std::os::unix::net::UnixStream;
+
+    const WINDOW: WindowToken = 7;
+
+    fn attach_window(server: &mut SessionServer) -> (ClientId, UnixStream) {
+        let (id, stream) = add_client(server);
+        server.handle_message(
+            id,
+            ClientMessage::Attach {
+                capabilities: Some(protocol::Capabilities::current()),
+                session: server.session_name.clone(),
+                protocol_version: PROTOCOL_VERSION,
+                min_protocol_version: PROTOCOL_VERSION,
+                label: format!("window-{id}"),
+                read_only: false,
+                shares_filesystem: true,
+                expected_server_nonce: None,
+                handoff_token: None,
+                window: Some(WINDOW),
+            },
+        );
+        assert!(server.client_attached(id));
+        (id, stream)
+    }
+
+    fn workspace(index: usize, name: &str, window: Option<WindowToken>) -> SharedWorkspace {
+        let mut workspace = crate::session::server::tests::shared_layout_for_panes(&[])
+            .workspaces
+            .remove(0);
+        workspace.index = index;
+        workspace.name = Some(name.to_string());
+        workspace.window = window;
+        workspace
+    }
+
+    fn layout(workspaces: Vec<SharedWorkspace>) -> SharedLayout {
+        SharedLayout {
+            version: SHARED_LAYOUT_VERSION,
+            pane_geometry: Default::default(),
+            canvas_cols: 80,
+            canvas_rows: 24,
+            workspaces,
+        }
+    }
+
+    fn commit(server: &mut SessionServer, client: ClientId, base_rev: u64, layout: SharedLayout) {
+        server.handle_message(
+            client,
+            ClientMessage::CommitLayout {
+                base_rev,
+                layout,
+                live: false,
+            },
+        );
+    }
+
+    fn names(server: &SessionServer) -> Vec<(usize, Option<String>, Option<WindowToken>)> {
+        server
+            .layout
+            .as_ref()
+            .expect("a layout")
+            .workspaces
+            .iter()
+            .map(|workspace| (workspace.index, workspace.name.clone(), workspace.window))
+            .collect()
+    }
+
+    /// The main view and a window each arrange their own workspaces at once: neither undoes the
+    /// other's work, and neither is refused for basing a commit on a revision the other moved on.
+    #[test]
+    fn a_window_and_the_main_view_each_commit_only_their_own_workspaces() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        commit(
+            &mut server,
+            main,
+            0,
+            layout(vec![
+                workspace(0, "main", None),
+                workspace(1, "torn", Some(WINDOW)),
+            ]),
+        );
+        let (window, _s2) = attach_window(&mut server);
+        assert_eq!(
+            server.controller,
+            Some(main),
+            "a window never takes the lease"
+        );
+
+        // The window renames its workspace and tries to rename the main view's.
+        commit(
+            &mut server,
+            window,
+            1,
+            layout(vec![
+                workspace(0, "hijacked", None),
+                workspace(1, "mine", Some(WINDOW)),
+            ]),
+        );
+        // The main view, still on revision 1, renames its own and repeats the window's old name.
+        commit(
+            &mut server,
+            main,
+            1,
+            layout(vec![
+                workspace(0, "renamed", None),
+                workspace(1, "torn", Some(WINDOW)),
+            ]),
+        );
+        assert_eq!(server.layout_rev, 3);
+        assert_eq!(
+            names(&server),
+            vec![
+                (0, Some("renamed".into()), None),
+                (1, Some("mine".into()), Some(WINDOW)),
+            ]
+        );
+
+        // Revisions since the window's base that only the window itself made are no conflict:
+        // its commits pipeline on revisions the other writer keeps moving.
+        commit(
+            &mut server,
+            window,
+            1,
+            layout(vec![workspace(1, "pipelined", Some(WINDOW))]),
+        );
+        assert_eq!(server.layout_rev, 4);
+        assert_eq!(names(&server)[1].1.as_deref(), Some("pipelined"));
+        assert_eq!(names(&server)[0].1.as_deref(), Some("renamed"));
+
+        // One that would undo the main view's change to a workspace the window takes is refused.
+        commit(
+            &mut server,
+            main,
+            4,
+            layout(vec![
+                workspace(0, "renamed", None),
+                workspace(1, "pipelined", Some(WINDOW)),
+                workspace(2, "spare", None),
+            ]),
+        );
+        commit(
+            &mut server,
+            window,
+            4,
+            layout(vec![
+                workspace(1, "pipelined", Some(WINDOW)),
+                workspace(2, "claimed", Some(WINDOW)),
+            ]),
+        );
+        assert_eq!(server.layout_rev, 5, "the stale claim was refused");
+        assert_eq!(names(&server)[2], (2, Some("spare".into()), None));
+    }
+
+    #[test]
+    fn a_window_that_detaches_gives_its_workspaces_back_at_once() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        commit(
+            &mut server,
+            main,
+            0,
+            layout(vec![
+                workspace(0, "main", None),
+                workspace(1, "torn", Some(WINDOW)),
+            ]),
+        );
+        let (window, _s2) = attach_window(&mut server);
+        server.process_client_frame(window, Frame::Control(ClientMessage::Detach));
+        assert_eq!(
+            names(&server),
+            vec![
+                (0, Some("main".into()), None),
+                (1, Some("torn".into()), None)
+            ]
+        );
+    }
+
+    /// A window that drops off, or that is handed workspaces and never attaches, keeps them for a
+    /// while so a reconnect finds them, then the main view gets them back.
+    #[test]
+    fn an_absent_window_keeps_its_workspaces_until_the_hold_ends() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        commit(
+            &mut server,
+            main,
+            0,
+            layout(vec![workspace(1, "torn", Some(WINDOW))]),
+        );
+        server.expire_absent_windows();
+        assert_eq!(names(&server), vec![(1, Some("torn".into()), Some(WINDOW))]);
+
+        let long_ago = Instant::now()
+            .checked_sub(ABSENT_WINDOW_HOLD + Duration::from_secs(1))
+            .expect("a monotonic clock that has run a while");
+        server.absent_windows.insert(WINDOW, long_ago);
+        server.expire_absent_windows();
+        assert_eq!(names(&server), vec![(1, Some("torn".into()), None)]);
+    }
+}

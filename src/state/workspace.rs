@@ -52,6 +52,11 @@ pub struct Workspace {
     /// User-assigned label shown in the workbar in place of (or alongside) the workspace
     /// number. `None` keeps the default numeric display.
     pub name: Option<String>,
+    /// The desktop window that owns this workspace in the shared layout, or `None` for the main
+    /// view. Only the owner shows and arranges it.
+    pub window: Option<crate::layout::shared::WindowToken>,
+    /// The pane canvas `(cols, rows)` the owning window gave this workspace, when it has its own.
+    pub canvas: Option<(u16, u16)>,
 }
 
 impl Workspace {
@@ -72,6 +77,8 @@ impl Workspace {
             scrollable_pan_offset: None,
             unpinned_focus: None,
             name: None,
+            window: None,
+            canvas: None,
         }
     }
 

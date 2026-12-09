@@ -297,7 +297,14 @@ fn strip_unsupported_workspace(
         split_ratios: _,
         tree,
         panes,
+        window,
+        canvas,
     } = workspace;
+    // An older server drops these when it re-encodes the document; a newer one must enforce them.
+    if !server_caps.supports(crate::session::protocol::Capability::WindowWorkspaces) {
+        *window = None;
+        *canvas = None;
+    }
     match layout {
         SharedLayoutKind::Dwindle
         | SharedLayoutKind::Master

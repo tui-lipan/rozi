@@ -74,6 +74,7 @@ mod shutdown;
 mod subscriptions;
 mod waits;
 mod wake;
+mod windows;
 mod worktree;
 pub(crate) use create::{
     create_detached_session, report_startup_error, restart_named_session, upgrade_named_session,
@@ -240,6 +241,10 @@ pub struct SessionServer {
     next_generation: u64,
     layout: Option<SharedLayout>,
     layout_rev: u64,
+    /// Who last changed each part of `layout`; see [`windows`].
+    layout_authorship: windows::LayoutAuthorship,
+    /// Desktop windows given workspaces that are not attached, and since when.
+    absent_windows: HashMap<crate::layout::shared::WindowToken, Instant>,
     /// Immutable provenance claimed by the client that first seeds an empty session.
     origin: SessionOrigin,
     origin_seed_client: Option<ClientId>,
@@ -1261,6 +1266,10 @@ struct ClientConn {
     capabilities: protocol::Capabilities,
     /// True while this client has an unanswered request for the control lease.
     requesting_control: bool,
+    /// The desktop window this client draws, which arranges the workspaces the layout gives it
+    /// and never holds the lease. Set only for a client that negotiated
+    /// [`protocol::Capability::WindowWorkspaces`].
+    window: Option<crate::layout::shared::WindowToken>,
     /// True while this client keeps the session open in the background instead of using it. A
     /// parked client stays attached and keeps receiving output, but never holds the control lease
     /// and is skipped when the lease has to move, so it does not occupy the session (protocol 14+;
@@ -1315,6 +1324,7 @@ impl ClientConn {
             effective_protocol: 0,
             capabilities: protocol::Capabilities::default(),
             requesting_control: false,
+            window: None,
             parked: false,
             last_request_notify: None,
             resync_pending: BTreeSet::new(),
@@ -2147,6 +2157,8 @@ impl SessionServer {
             next_generation: 1,
             layout: None,
             layout_rev: 0,
+            layout_authorship: Default::default(),
+            absent_windows: HashMap::new(),
             origin: SessionOrigin::default(),
             origin_seed_client: None,
             controller: None,

@@ -13,6 +13,7 @@ pub(super) struct AttachRequest {
     pub shares_filesystem: bool,
     pub expected_server_nonce: Option<String>,
     pub handoff_token: Option<String>,
+    pub window: Option<crate::layout::shared::WindowToken>,
 }
 
 fn valid_origin(origin: &SessionOrigin) -> bool {
@@ -432,7 +433,11 @@ impl SessionServer {
             // A client that says it is leaving is leaving, whatever it reserved: only a connection
             // that ends after a commit is a client in transit.
             self.handoffs.forget_client(id);
+            let window = self.client(id).and_then(|client| client.window);
             self.remove_client(id);
+            if let Some(window) = window {
+                self.window_detached(window);
+            }
         }
     }
 
@@ -669,6 +674,7 @@ impl SessionServer {
                 shares_filesystem,
                 expected_server_nonce,
                 handoff_token,
+                window,
             } => self.handle_attach(
                 client_id,
                 AttachRequest {
@@ -681,6 +687,7 @@ impl SessionServer {
                     shares_filesystem,
                     expected_server_nonce,
                     handoff_token,
+                    window,
                 },
             ),
             ClientMessage::PrepareHandoff {
@@ -1697,6 +1704,7 @@ impl SessionServer {
             shares_filesystem,
             expected_server_nonce,
             handoff_token,
+            window,
         } = request;
         let effective = match protocol::negotiate_protocol(
             protocol_version,
@@ -1795,6 +1803,8 @@ impl SessionServer {
             }
             client.last_pong = Instant::now();
             client.effective_protocol = effective;
+            client.window =
+                window.filter(|_| capabilities.supports(protocol::Capability::WindowWorkspaces));
             if !was_attached {
                 joined_label = client.label.clone();
             }

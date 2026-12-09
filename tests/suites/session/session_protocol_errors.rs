@@ -19,6 +19,7 @@ fn version_mismatch_is_refused_without_stopping_the_listener() {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     });
     read_until(&mut client, |frame| {
         matches!(

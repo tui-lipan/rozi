@@ -79,6 +79,11 @@ pub enum ClientMessage {
         /// negotiated [`super::Capability::ClientHandoff`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handoff_token: Option<String>,
+        /// The desktop window this connection draws, which arranges the workspaces the shared
+        /// layout gives that window. Sent only to a server that negotiated
+        /// [`super::Capability::WindowWorkspaces`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<crate::layout::shared::WindowToken>,
     },
     /// Record the provenance that supplied this session's initial panes. Sent only after the seed
     /// requests have been queued successfully.

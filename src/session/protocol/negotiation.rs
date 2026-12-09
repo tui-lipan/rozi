@@ -68,6 +68,8 @@ pub struct AttachProof {
     pub expected_server_nonce: Option<String>,
     /// The token from [`super::ServerMessage::HandoffPrepared`] that claims a reserved client slot.
     pub handoff_token: Option<String>,
+    /// The desktop window this connection draws; see [`super::Capability::WindowWorkspaces`].
+    pub window: Option<crate::layout::shared::WindowToken>,
 }
 
 impl AttachProof {
@@ -76,7 +78,13 @@ impl AttachProof {
         Self {
             expected_server_nonce: nonce,
             handoff_token: None,
+            window: None,
         }
+    }
+
+    pub fn with_window(mut self, window: Option<crate::layout::shared::WindowToken>) -> Self {
+        self.window = window;
+        self
     }
 
     pub fn with_handoff_token(mut self, token: Option<String>) -> Self {
@@ -119,5 +127,6 @@ pub fn attach_message_with_proof(
         shares_filesystem,
         expected_server_nonce: proof.expected_server_nonce,
         handoff_token: proof.handoff_token,
+        window: proof.window,
     }
 }

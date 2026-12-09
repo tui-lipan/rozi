@@ -487,6 +487,11 @@ impl Attachment {
 
     /// Whether this client may mutate the shared layout: always true when purely local (no shared
     /// session), otherwise true only while it holds the layout-control lease.
+    /// The desktop window this client draws, when it owns workspaces apart from the main view.
+    pub fn own_window(&self) -> Option<crate::layout::shared::WindowToken> {
+        self.shared.as_ref().and_then(|shared| shared.window)
+    }
+
     pub fn is_controller(&self) -> bool {
         self.shared
             .as_ref()

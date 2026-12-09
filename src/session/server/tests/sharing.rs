@@ -79,6 +79,7 @@ fn attach_guest_msg(session: &str, label: &str, read_only: bool) -> ClientMessag
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     }
 }
 
@@ -849,6 +850,7 @@ fn guest_handoff_respects_role_changes_and_read_only_clamp_persists_across_upgra
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: Some(token),
+            window: None,
         },
     );
     let ServerMessage::Attached {

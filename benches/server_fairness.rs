@@ -53,6 +53,8 @@ fn spawn_placement(last_pane: u32) -> protocol::SpawnPlacementCommit {
                         scrollable_width: rozi::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                     })
                     .collect(),
+                canvas: None,
+                window: None,
             }],
         },
     }
@@ -828,6 +830,7 @@ fn saturation_probe() {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     )
     .expect("attach slow client");
@@ -1230,6 +1233,7 @@ fn attach_relay_observer(server: &ServerOwner) -> JoinHandle<io::Result<()>> {
             shares_filesystem: false,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     )
     .expect("attach remote observer");

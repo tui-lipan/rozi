@@ -42,6 +42,7 @@ impl SharedPaneGeometry {
 pub fn shared_layout_from_state(state: &State, canvas: (u16, u16)) -> SharedLayout {
     let canvas_cols = canvas.0.max(1);
     let canvas_rows = canvas.1.max(1);
+    let own_window = state.current().own_window();
     let mut layout = SharedLayout {
         version: SHARED_LAYOUT_VERSION,
         canvas_cols,
@@ -53,7 +54,16 @@ pub fn shared_layout_from_state(state: &State, canvas: (u16, u16)) -> SharedLayo
             .iter()
             .enumerate()
             .map(|(index, workspace)| {
-                shared_workspace_from_state(index, workspace, canvas_cols, canvas_rows)
+                // A window sizes the workspaces it owns; every other one keeps the canvas its own
+                // fractions were made for.
+                let canvas = match workspace.window {
+                    Some(window) if own_window == Some(window) => (canvas_cols, canvas_rows),
+                    Some(_) => workspace.canvas.unwrap_or((canvas_cols, canvas_rows)),
+                    None => (canvas_cols, canvas_rows),
+                };
+                let mut shared = shared_workspace_from_state(index, workspace, canvas.0, canvas.1);
+                shared.canvas = workspace.window.is_some().then_some(canvas);
+                shared
             })
             .collect(),
     };
@@ -147,6 +157,8 @@ pub(super) fn shared_workspace_from_state(
                 ),
             })
             .collect(),
+        window: workspace.window,
+        canvas: workspace.canvas,
     }
 }
 
@@ -340,6 +352,8 @@ mod tests {
                         rect: None,
                         scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                     }],
+                    canvas: None,
+                    window: None,
                 }],
             };
             let encoded = serde_json::to_value(&layout).expect("encode");

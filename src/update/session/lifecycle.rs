@@ -316,6 +316,7 @@ pub(crate) fn attached(
     shared.layout_rev = layout_rev;
     shared.assumed_rev = layout_rev;
     shared.controller = controller;
+    shared.window = ctx.state.desktop_window;
     shared.read_only = read_only;
     shared.sync_roster(clients, input_locked, allow_takeover);
     let effective_read_only = shared.read_only;

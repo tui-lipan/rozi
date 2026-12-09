@@ -140,6 +140,7 @@ pub(crate) fn layout_committed(
         }
         Update::none()
     } else {
+        let layout = keep_own_workspaces(ctx, layout);
         let update = reconcile_with_pending_spawns(ctx, &layout, rev);
         // A step of the controller's gesture is drawn where it lands, as the controller draws it.
         // Only the default transition yields: a revision that closes panes keeps its exit motion.
@@ -148,6 +149,46 @@ pub(crate) fn layout_committed(
         }
         update
     }
+}
+
+/// Another writer's revision, with the workspaces this client arranges as this client has them.
+///
+/// With desktop windows several clients write the layout, each only its own workspaces, and the
+/// server keeps each writer's part from that writer. A revision another writer authored therefore
+/// holds this client's workspaces as of an earlier commit of its own, possibly older than what it
+/// has committed since. Taking them from the revision would undo that; keeping them local cannot
+/// lose anything, as nobody else changes them. A workspace this client did not arrange before, or
+/// that changed hands in this revision, comes from the revision.
+fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> SharedLayout {
+    let state = &ctx.state;
+    let Some(shared) = state.current().shared.as_ref() else {
+        return layout;
+    };
+    let local = &state.current().workspaces;
+    let windowed = shared.window.is_some()
+        || crate::layout::shared::has_window_workspaces(&layout)
+        || local.iter().any(|workspace| workspace.window.is_some());
+    if !windowed || !state.is_controller() {
+        return layout;
+    }
+    let bounds = state.canvas_bounds_from_terminal_viewport(ctx.viewport());
+    let canvas = (
+        bounds.w.round().max(1.0) as u16,
+        bounds.h.round().max(1.0) as u16,
+    );
+    let mine = crate::layout::shared::shared_layout_from_state(state, canvas);
+    for workspace in &mut layout.workspaces {
+        let Some(own) = local.get(workspace.index) else {
+            continue;
+        };
+        if shared.owns_workspace(own.window)
+            && workspace.window == own.window
+            && let Some(kept) = crate::layout::shared::workspace_at(&mine, workspace.index)
+        {
+            *workspace = kept.clone();
+        }
+    }
+    layout
 }
 
 fn background_layout_committed(

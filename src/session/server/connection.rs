@@ -562,7 +562,7 @@ impl SessionServer {
             cell_height,
         } = request;
         let owner = local.then_some(client_id);
-        if owner.is_none() && !self.is_controller(client_id) {
+        if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
             return Vec::new();
         }
         if self.defer_history_resize(client_id, request) {
@@ -1181,7 +1181,7 @@ impl SessionServer {
                 generation,
             } => {
                 let owner = local.then_some(client_id);
-                if owner.is_none() && !self.is_controller(client_id) {
+                if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
                     return Vec::new();
                 }
                 if self
@@ -1210,7 +1210,7 @@ impl SessionServer {
                 palette,
             } => {
                 let owner = local.then_some(client_id);
-                if owner.is_none() && !self.is_controller(client_id) {
+                if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
                     return Vec::new();
                 }
                 if let Some(pane) = self.live_pane_mut(owner, pane_id, generation) {
@@ -1227,7 +1227,7 @@ impl SessionServer {
                 cwd,
             } => {
                 let owner = local.then_some(client_id);
-                if owner.is_none() && !self.is_controller(client_id) {
+                if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
                     return Vec::new();
                 }
                 if let Some(pane) = self.live_pane_mut(owner, pane_id, generation) {
@@ -1267,7 +1267,7 @@ impl SessionServer {
             // controller to inherit, and the `ControllerChanged` every disconnect already
             // broadcasts is what tells followers to stop lifting.
             ClientMessage::DragUpdate { pane_id, rect } => {
-                if !self.is_controller(client_id) || self.client_read_only(client_id) {
+                if self.layout_writer(client_id).is_none() {
                     return Vec::new();
                 }
                 vec![(
@@ -1279,7 +1279,7 @@ impl SessionServer {
                 )]
             }
             ClientMessage::DragEnd => {
-                if !self.is_controller(client_id) || self.client_read_only(client_id) {
+                if self.layout_writer(client_id).is_none() {
                     return Vec::new();
                 }
                 vec![(

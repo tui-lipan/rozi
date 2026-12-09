@@ -43,6 +43,23 @@ impl SessionServer {
             .then_some(LayoutWriter::Controller)
     }
 
+    /// Whether `client_id` may drive shared pane `pane_id`: resize its terminal, close it, or set
+    /// what it reports. The lease holder drives the panes of the main view, and a desktop window
+    /// the panes of its own workspaces.
+    pub(super) fn may_drive_shared_pane(&self, client_id: ClientId, pane_id: PaneId) -> bool {
+        let window_of_pane = self.layout.as_ref().and_then(|layout| {
+            layout
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.panes.iter().any(|pane| pane.pane_id == pane_id))
+                .map(|workspace| workspace.window)
+        });
+        match self.client(client_id).and_then(|client| client.window) {
+            Some(window) => window_of_pane == Some(Some(window)),
+            None => self.is_controller(client_id) && window_of_pane.flatten().is_none(),
+        }
+    }
+
     /// Whether a commit from `client_id` based on `base_rev` would overwrite a change someone
     /// else made since to what `writer` arranges.
     ///
@@ -334,6 +351,31 @@ mod tests {
         );
         assert_eq!(server.layout_rev, 5, "the stale claim was refused");
         assert_eq!(names(&server)[2], (2, Some("spare".into()), None));
+    }
+
+    /// Closing, resizing or retitling a pane goes to whoever arranges its workspace. A window
+    /// whose kill was dropped saw its closed pane come back to life.
+    #[test]
+    fn each_writer_drives_only_the_panes_it_arranges() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        let (window, _s2) = attach_window(&mut server);
+        let mut main_workspace = workspace(0, "main", None);
+        let mut window_workspace = workspace(1, "torn", Some(WINDOW));
+        main_workspace.panes = crate::session::server::tests::shared_layout_for_panes(&[(1, 1)])
+            .workspaces
+            .remove(0)
+            .panes;
+        window_workspace.panes = crate::session::server::tests::shared_layout_for_panes(&[(2, 1)])
+            .workspaces
+            .remove(0)
+            .panes;
+        server.layout = Some(layout(vec![main_workspace, window_workspace]));
+
+        assert!(server.may_drive_shared_pane(main, 1));
+        assert!(!server.may_drive_shared_pane(main, 2));
+        assert!(server.may_drive_shared_pane(window, 2));
+        assert!(!server.may_drive_shared_pane(window, 1));
     }
 
     #[test]

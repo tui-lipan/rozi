@@ -161,6 +161,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
         Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
+        Msg::RevealFromWindow(what) => crate::ops::window_registry::revealed(ctx, what),
         Msg::WindowOpened(result) => match result {
             Ok(_) => Update::none(),
             Err(error) => crate::pane::pty_events::notify_error(
@@ -1370,6 +1371,8 @@ fn post_update_sync(
     if ctx.state.sync_window_workbar() {
         update = update.merge(Update::full());
     }
+    // Repairs: what this desktop window tells the others it shows.
+    crate::ops::window_registry::sync(ctx);
     // Repairs: closed panes whose retention window has ended.
     ctx.state.current_mut().retired_panes.expire();
     for attachment in ctx.state.background.values_mut() {

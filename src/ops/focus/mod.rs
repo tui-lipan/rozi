@@ -151,6 +151,14 @@ pub(crate) fn focus_pane_anywhere(ctx: &mut Context<AppRoot>, target: PaneId) ->
     }) else {
         return false;
     };
+    // A pane another desktop window shows is focused there.
+    if !ctx.state.shows_workspace(workspace_index) {
+        return crate::ops::window_registry::reveal_elsewhere(
+            ctx,
+            workspace_index,
+            crate::ops::window_registry::Reveal::Pane(target),
+        );
+    }
     let cross_workspace = workspace_index != ctx.state.current().active_workspace;
     if cross_workspace {
         switch_workspace(&mut ctx.state, workspace_index);

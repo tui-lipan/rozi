@@ -43,6 +43,7 @@ page renamed out from under a cross-reference.
 | `theme/InstallTabs.vue` | The hero's tabbed install box — see below |
 | `theme/ConfigTabs.vue` | The landing's tabbed `config.toml` samples — see below |
 | `theme/SnipTabs.vue` | The tabbed code panel `ConfigTabs` and the scripting samples share |
+| `theme/PaneLab.vue` | "First five minutes": the starter keys beside a small rozi that answers them. Focus it and press `Ctrl+A` then a key, or the key with `Alt`, or click a row; until the visitor touches it, it plays the keys itself. It models only what the list names, the way Dwindle, workspaces, and detach behave |
 | `theme/AgentTalk.vue` | "Agents ask agents": two agents in two panes, one asking the other for a review, played while on screen. Its command, request text, states, and title marks are rozi's real ones |
 | `theme/HostsCompare.vue` | "Bring your own terminal, or don't": `rozi` in a terminal beside `rozi-desktop`, as a two-column band with a code panel and the key-table style. Its measured numbers and how they were taken are in the comment above `FACTS` and in the footnote; it also holds the page's easter eggs. Each column ends on a button that scrolls to the hero's install box and switches it to that front end (`installMode.ts`) |
 | `theme/HeroInstall.vue` | The hero's install box: a Terminal / Desktop app toggle over `InstallTabs` and `DesktopDownload`, stacked in one `.rz-swap` cell |
@@ -248,7 +249,7 @@ are fixed by the design rather than by a list to count.
 
 ## The config box
 
-`theme/ConfigTabs.vue` is the "Make it yours" panel: one tab per customization
+`theme/ConfigTabs.vue` is the config panel under "Make it yours": one tab per customization
 surface, each holding a real `config.toml` fragment. The fragments come from
 `examples/config.toml` and `examples/sidebar.toml` rather than being composed
 for the page, because a reader's next move is to paste one.

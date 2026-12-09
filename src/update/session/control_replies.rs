@@ -137,6 +137,7 @@ pub(crate) fn layout_committed(
         // Echo of our own commit: confirm the revision, never re-apply our own layout.
         if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
             shared.layout_rev = rev;
+            shared.assumed_rev = shared.assumed_rev.max(rev);
         }
         Update::none()
     } else {
@@ -227,7 +228,9 @@ fn confirm_shared_spawn(
     let Some(flight) = shared.spawn_in_flight else {
         return;
     };
-    if author != shared.client_id || rev != flight.base_rev.saturating_add(1) {
+    // Other writers (desktop windows, or the main view for one) may commit between the base and
+    // the spawn's revision, so the echo is recognized by its author and its pane, not its number.
+    if author != shared.client_id || rev <= flight.base_rev {
         return;
     }
     if !layout

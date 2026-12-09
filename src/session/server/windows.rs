@@ -43,6 +43,41 @@ impl SessionServer {
             .then_some(LayoutWriter::Controller)
     }
 
+    /// `proposed` as it lands from `writer`: its own workspaces from `proposed`, the rest as the
+    /// server holds them (see [`crate::layout::shared::merge_commit`]).
+    ///
+    /// A pane closed in a workspace someone else arranges leaves the server before that writer's
+    /// commit takes it out of the layout, and the writer may never send that commit: a window can
+    /// close first. The workspaces kept from the current layout therefore drop panes the server no
+    /// longer has, so no revision refers to one and every later commit still validates.
+    pub(super) fn merge_layout_commit(
+        &self,
+        current: &SharedLayout,
+        proposed: SharedLayout,
+        writer: LayoutWriter,
+    ) -> SharedLayout {
+        let editable = writer.editable(current, &proposed);
+        let mut merged = crate::layout::shared::merge_commit(current, proposed, writer);
+        let dead: Vec<PaneId> = merged
+            .workspaces
+            .iter()
+            .filter(|workspace| !editable.contains(&workspace.index))
+            .flat_map(|workspace| &workspace.panes)
+            .filter(|pane| !self.holds_shared_pane(pane.pane_id, pane.generation))
+            .map(|pane| pane.pane_id)
+            .collect();
+        for pane_id in dead {
+            merged.remove_pane(pane_id);
+        }
+        merged
+    }
+
+    fn holds_shared_pane(&self, pane_id: PaneId, generation: u64) -> bool {
+        self.panes
+            .get(&pane_id)
+            .is_some_and(|pane| pane.generation == generation)
+    }
+
     /// Whether `client_id` may drive shared pane `pane_id`: resize its terminal, close it, or set
     /// what it reports. The lease holder drives the panes of the main view, and a desktop window
     /// the panes of its own workspaces.
@@ -140,6 +175,17 @@ impl SessionServer {
         };
         if !crate::layout::shared::release_windows(&mut layout, windows) {
             return Vec::new();
+        }
+        // A window that closed a pane and left before committing its removal.
+        let dead: Vec<PaneId> = layout
+            .workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.panes)
+            .filter(|pane| !self.holds_shared_pane(pane.pane_id, pane.generation))
+            .map(|pane| pane.pane_id)
+            .collect();
+        for pane_id in dead {
+            layout.remove_pane(pane_id);
         }
         self.publish_shared_layout(layout, 0, false)
     }
@@ -376,6 +422,57 @@ mod tests {
         assert!(!server.may_drive_shared_pane(main, 2));
         assert!(server.may_drive_shared_pane(window, 2));
         assert!(!server.may_drive_shared_pane(window, 1));
+    }
+
+    /// A window that closes a pane and leaves before committing the pane's removal must not leave
+    /// the layout naming a pane the server no longer has: every later commit and spawn would be
+    /// refused.
+    #[test]
+    fn a_pane_closed_by_a_window_that_leaves_does_not_outlive_it_in_the_layout() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        let (window, _s2) = attach_window(&mut server);
+        server
+            .panes
+            .insert(1, crate::session::server::tests::test_pane(1));
+        server
+            .panes
+            .insert(2, crate::session::server::tests::test_pane(1));
+        let with_panes = |index, name, window, panes: &[(PaneId, u64)]| {
+            let mut workspace = workspace(index, name, window);
+            workspace.panes = crate::session::server::tests::shared_layout_for_panes(panes)
+                .workspaces
+                .remove(0)
+                .panes;
+            workspace
+        };
+        server.layout = Some(layout(vec![
+            with_panes(0, "main", None, &[(1, 1)]),
+            with_panes(1, "torn", Some(WINDOW), &[(2, 1)]),
+        ]));
+
+        server.handle_message(
+            window,
+            ClientMessage::Kill {
+                pane_id: 2,
+                local: false,
+                generation: 1,
+            },
+        );
+        // Until the window commits, the main view still commits around its workspace.
+        let rev = server.layout_rev;
+        commit(
+            &mut server,
+            main,
+            rev,
+            layout(vec![with_panes(0, "renamed", None, &[(1, 1)])]),
+        );
+        assert_eq!(server.layout_rev, rev + 1, "the main view's commit landed");
+
+        server.process_client_frame(window, Frame::Control(ClientMessage::Detach));
+        let layout = server.layout.clone().expect("a layout");
+        assert!(server.validate_shared_layout_against_panes(&layout));
+        assert_eq!(names(&server)[1], (1, Some("torn".into()), None));
     }
 
     #[test]

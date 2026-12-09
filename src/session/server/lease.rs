@@ -86,7 +86,7 @@ impl SessionServer {
             None => placement.base_rev != self.layout_rev,
         };
         if let (Some(writer), Some(current)) = (writer, self.layout.as_ref()) {
-            placement.layout = crate::layout::shared::merge_commit(
+            placement.layout = self.merge_layout_commit(
                 current,
                 std::mem::replace(&mut placement.layout, current.clone()),
                 writer,
@@ -187,7 +187,7 @@ impl SessionServer {
         };
         let stale = self.layout_commit_is_stale(client_id, writer, base_rev, &layout);
         let layout = match self.layout.as_ref() {
-            Some(current) => crate::layout::shared::merge_commit(current, layout, writer),
+            Some(current) => self.merge_layout_commit(current, layout, writer),
             None if writer == crate::layout::shared::LayoutWriter::Controller => layout,
             None => return Vec::new(),
         };

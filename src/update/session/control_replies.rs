@@ -140,6 +140,11 @@ pub(crate) fn layout_committed(
         }
         Update::none()
     } else {
+        // Base the next commit on this revision. With desktop windows other writers commit while
+        // this client writes, and the server judges a commit stale by what changed since its base.
+        if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
+            shared.assumed_rev = shared.assumed_rev.max(rev);
+        }
         let layout = keep_own_workspaces(ctx, layout);
         let update = reconcile_with_pending_spawns(ctx, &layout, rev);
         // A step of the controller's gesture is drawn where it lands, as the controller draws it.

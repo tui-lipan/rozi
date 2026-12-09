@@ -942,6 +942,49 @@ mod reconciler_tests {
         });
     }
 
+    /// A desktop window writes the layout while the main view does too. Its next commit has to
+    /// say it saw the main view's revision, or the server finds it stale and drops it.
+    #[test]
+    fn a_window_bases_its_next_commit_on_another_writers_revision() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .window = Some(7);
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 5,
+                    author: 2,
+                    layout: layout_with_panes(&[]),
+                    live: false,
+                })
+                .expect("dispatch commit");
+            let bases: Vec<u64> = rx
+                .try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::CommitLayout { base_rev, .. }) => {
+                        Some(base_rev)
+                    }
+                    _ => None,
+                })
+                .collect();
+            // The last commit is the one made after the revision arrived.
+            assert!(
+                bases.last().is_some_and(|&base| base >= 5),
+                "bases {bases:?}"
+            );
+        });
+    }
+
     #[test]
     fn remote_removal_drops_pane_without_sending_kill() {
         in_stack(|| {

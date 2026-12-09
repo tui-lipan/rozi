@@ -15,6 +15,7 @@ pub(crate) fn switch_workspace(state: &mut State, index: usize) {
     }
     let previous = state.current().active_workspace;
     state.current_mut().active_workspace = index;
+    give_back_empty_workspace(state, previous);
     state.animation = GeometryAnimation::None;
     let carried = gather_pinned_panes(state, index);
     arrive_with_pinned_panes(state, &carried);
@@ -26,6 +27,23 @@ pub(crate) fn switch_workspace(state: &mut State, index: usize) {
     state.animation = GeometryAnimation::None;
     if previous != index {
         emit_workspace_switched(state, index);
+    }
+}
+
+/// A desktop window that leaves an empty workspace of its own gives it back to the main view,
+/// which can use it again. A window holds only the workspaces it has panes in, and the one it
+/// shows.
+fn give_back_empty_workspace(state: &mut State, index: usize) {
+    let window = state.desktop_window;
+    if window.is_none() || index == state.current().active_workspace {
+        return;
+    }
+    if let Some(workspace) = state.current_mut().workspaces.get_mut(index)
+        && workspace.window == window
+        && workspace.panes.is_empty()
+    {
+        workspace.window = None;
+        workspace.canvas = None;
     }
 }
 

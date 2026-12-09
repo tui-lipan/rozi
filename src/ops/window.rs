@@ -303,5 +303,11 @@ mod tests {
             state.config.pane.show_workbar,
             "two workspaces bring the workbar back"
         );
+
+        // Leaving an empty workspace gives it back, so the main view can use it again.
+        crate::ops::focus::switch_workspace(&mut state, 2);
+        crate::ops::focus::switch_workspace(&mut state, 1);
+        assert_eq!(state.current().workspaces[2].window, None);
+        assert_eq!(state.current().workspaces[1].window, Some(7));
     }
 }

@@ -52,6 +52,8 @@ pub(crate) struct WorkspaceLayer<'a> {
     pub scratch: bool,
     /// Sub-cell vertical slide remainder for the docked scratchpad dropdown on desktop hosts.
     pub scratch_sub_y: f32,
+    /// Rows the docked scratchpad dropdown still has to rise before it is deployed.
+    pub scratch_rest_dy: i16,
     pub viewport_changed: bool,
     /// Which of the workspace's panes this layer draws.
     pub panes: LayerPanes,
@@ -988,7 +990,12 @@ pub(crate) fn render_workspace_panes(
     }
     let canvas = paint_only_pane_layer(canvas, closing_tiles);
     let canvas = if layer.scratch {
-        crate::scratchpad::clip_docked_panes(ctx, canvas, layer.scratch_sub_y)
+        crate::scratchpad::clip_docked_panes(
+            ctx,
+            canvas,
+            layer.scratch_sub_y,
+            layer.scratch_rest_dy,
+        )
     } else {
         canvas
     };
@@ -1476,6 +1483,7 @@ pub(crate) fn workspace_pages(
                 float_origin: (bounds.x, bounds.y),
                 scratch: false,
                 scratch_sub_y: 0.0,
+                scratch_rest_dy: 0,
                 viewport_changed,
                 panes: LayerPanes::Unpinned,
             },
@@ -1574,6 +1582,7 @@ pub(crate) fn workspace_pages(
                 float_origin: (bounds.x, bounds.y),
                 scratch: false,
                 scratch_sub_y: 0.0,
+                scratch_rest_dy: 0,
                 viewport_changed,
                 panes: LayerPanes::Pinned,
             },

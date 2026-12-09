@@ -505,6 +505,13 @@ pub(crate) fn scratch_panes(
             } else {
                 0.0
             },
+            // A caret in the rising dropdown is headed where it deploys, so a cursor trail aims
+            // there instead of chasing it up.
+            scratch_rest_dy: if docked && ctx.state.scratch_visible {
+                (scratch_rect(bounds, height_fraction, top_gap).y - deploying.y) as i16
+            } else {
+                0
+            },
             panes: view::LayerPanes::All,
             // Snap whenever the dropdown moves during the slide. A transition chasing its box
             // would settle on its own, longer curve instead of this one. Compare the box rather
@@ -522,7 +529,12 @@ pub(crate) fn scratch_panes(
 
 /// Clip the docked subtree at the stationary tile area while keeping its full root allocation.
 /// Floating and fullscreen scratch panes are mounted outside this clip.
-pub(crate) fn clip_docked_panes(ctx: &Context<AppRoot>, panes: Canvas, sub_dy: f32) -> Canvas {
+pub(crate) fn clip_docked_panes(
+    ctx: &Context<AppRoot>,
+    panes: Canvas,
+    sub_dy: f32,
+    rest_dy: i16,
+) -> Canvas {
     let viewport = ctx.state.content_viewport(ctx.viewport());
     let bounds = workspace_tile_bounds(
         ctx.state
@@ -535,19 +547,17 @@ pub(crate) fn clip_docked_panes(ctx: &Context<AppRoot>, panes: Canvas, sub_dy: f
         .max_width(Length::Px(viewport.w))
         .min_height(Length::Px(viewport.h))
         .max_height(Length::Px(viewport.h));
-    let inner: Element = if crate::view::animation::desktop_effects(ctx) {
-        Animated::new(sized)
-            .height(Length::Px(viewport.h))
-            .transition(crate::layout::anim::instant_transition())
-            .promote_surface(sub_dy.abs() > 1e-4)
-            .surface_offset(0.0, sub_dy)
-            // The dropdown spans only part of this area: the dimmed workspace must show around
-            // it on frames that promote it, as it does on frames that do not.
-            .surface_see_through(true)
-            .key("rozi-scratch-dock-surface")
-    } else {
-        sized
-    };
+    // `sub_dy` is zero without desktop effects, which leaves this a plain layer.
+    let inner: Element = Animated::new(sized)
+        .height(Length::Px(viewport.h))
+        .transition(crate::layout::anim::instant_transition())
+        .promote_surface(sub_dy.abs() > 1e-4)
+        .surface_offset(0.0, sub_dy)
+        // The dropdown spans only part of this area: the dimmed workspace must show around it on
+        // frames that promote it, as it does on frames that do not.
+        .surface_see_through(true)
+        .caret_rest_offset(0, rest_dy)
+        .key("rozi-scratch-dock-surface");
     let panes = PanView::new()
         .offset((i32::from(clip.x), i32::from(clip.y)))
         .clamp(false)

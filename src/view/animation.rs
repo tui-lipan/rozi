@@ -213,6 +213,17 @@ pub(crate) fn tile_chrome() -> tui_lipan::style::OverlayChrome {
     )
 }
 
+/// Whether rounded tiles are asked for and can apply: the setting is on, under full effects and
+/// separate borders.
+fn tiles_are_cards(
+    ctx: &Context<AppRoot>,
+    border_mode: crate::pane::chrome::PaneBorderMode,
+) -> bool {
+    desktop_effects(ctx)
+        && ctx.state.config.desktop_rounded_tiles
+        && border_mode == crate::pane::chrome::PaneBorderMode::Separate
+}
+
 /// Whether a workspace with `panes` panes rounds its tiles. Each rounded tile is a surface of its
 /// own, and a workspace switch shows two workspaces at once: a workspace too full for both to fit
 /// keeps square tiles, rather than rounding some of them and not others.
@@ -223,9 +234,7 @@ pub(crate) fn rounds_tiles(
 ) -> bool {
     // Surface 0, plus a slide's page and a few overlays and resize strips, per workspace.
     const RESERVED: usize = 3;
-    desktop_effects(ctx)
-        && ctx.state.config.desktop_rounded_tiles
-        && border_mode == crate::pane::chrome::PaneBorderMode::Separate
+    tiles_are_cards(ctx, border_mode)
         && panes + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
 }
 

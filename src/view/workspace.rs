@@ -1271,7 +1271,7 @@ fn clipped_pane_element(
     let clipped = PanView::new()
         .width(width)
         .height(height)
-        .fill_content(fill_viewport)
+        .fit_content(fill_viewport)
         .offset((
             (visible.x - rect.x - slide_offset.0).round() as i32,
             (visible.y - rect.y - slide_offset.1).round() as i32,

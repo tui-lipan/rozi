@@ -541,6 +541,9 @@ pub(crate) fn clip_docked_panes(ctx: &Context<AppRoot>, panes: Canvas, sub_dy: f
             .transition(crate::layout::anim::instant_transition())
             .promote_surface(sub_dy.abs() > 1e-4)
             .surface_offset(0.0, sub_dy)
+            // The dropdown spans only part of this area: the dimmed workspace must show around
+            // it on frames that promote it, as it does on frames that do not.
+            .surface_see_through(true)
             .key("rozi-scratch-dock-surface")
     } else {
         sized

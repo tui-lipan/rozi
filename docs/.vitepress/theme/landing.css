@@ -779,9 +779,103 @@
     cursor: grab;
     touch-action: none;
     pointer-events: auto;
-    opacity: calc(0.22 + var(--near) * 0.78);
+    opacity: calc((0.22 + var(--near) * 0.78) * var(--seen, 1));
     filter: brightness(calc(0.55 + var(--near) * 0.6))
         drop-shadow(0 0 calc(4px + var(--near) * 30px) rgba(253, 74, 128, calc(0.15 + var(--near) * 0.65)));
+}
+/* Cracks across the fallen logo, drawn in by script as it takes damage. */
+.rz-egg-cracks {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+}
+.rz-egg-cracks polyline {
+    fill: none;
+    stroke: #05040a;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    filter: drop-shadow(0 0 1.5px rgba(253, 74, 128, 0.9));
+    transition: stroke-dashoffset 0.25s ease-out;
+}
+/* Hiding in the dark: lit only under the torch, and a little smaller. */
+.rz-egg-fallen.hiding img {
+    scale: 0.8;
+}
+/* A piece of the shattered logo: the whole logo, cut down to one wedge by a
+   clip-path, placed and turned by script like the logo it came from. */
+.rz-egg-shard {
+    --near: 0;
+    position: absolute;
+    top: 0;
+    left: 0;
+    cursor: grab;
+    touch-action: none;
+    pointer-events: none;
+    opacity: calc(0.4 + var(--near) * 0.6);
+    filter: brightness(calc(0.6 + var(--near) * 0.6))
+        drop-shadow(0 0 calc(2px + var(--near) * 18px) rgba(253, 74, 128, calc(0.2 + var(--near) * 0.6)));
+}
+/* In hand, the pieces glow as one logo would: no light along their joins. */
+.rz-egg-shard.held {
+    cursor: grabbing;
+    opacity: 1;
+    filter: brightness(1.15);
+}
+.rz-egg-shard img {
+    /* Only the piece itself takes the pointer, not its square. */
+    pointer-events: auto;
+    display: block;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+.rz-egg-shard.glitch:not(.held) img {
+    animation: rz-glitch 3.4s steps(1) infinite;
+}
+/* The torch in hide and seek: a soft light under the pointer. */
+.rz-egg-torch {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 208px;
+    height: 208px;
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(
+        circle,
+        rgba(255, 236, 246, 0.1) 0,
+        rgba(253, 74, 128, 0.06) 45%,
+        transparent 70%
+    );
+    opacity: 0;
+    transition: opacity 0.4s;
+}
+.rz-egg-torch.on {
+    opacity: 1;
+}
+/* A throw at the slot: it flashes and refuses. */
+.rz-egg-slot.nope {
+    border-color: #ffcb6b;
+    box-shadow: 0 0 28px rgba(255, 203, 107, 0.7);
+    animation: rz-nope 0.4s ease;
+}
+@keyframes rz-nope {
+    25% {
+        translate: -5px 0;
+    }
+    50% {
+        translate: 5px 0;
+    }
+    75% {
+        translate: -3px 0;
+    }
 }
 .rz-egg-fallen.held {
     cursor: grabbing;

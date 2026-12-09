@@ -61,7 +61,13 @@ jobs:
       # platform reported no test results at all - the step never started, so the run said nothing
       # about the thing the matrix is for.
       - name: Test (including native process integration)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: cargo test --locked --no-fail-fast --features ghostty-engine
+      # Parallel PTY-heavy tests on macOS intermittently fail in openpty with ENXIO.
+      - name: Test on macOS (including native process integration)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        env:
+          RUST_TEST_THREADS: '1'
         run: cargo test --locked --no-fail-fast --features ghostty-engine
       # The published control API schema and the session wire schema are generated from the types
       # that serialize them, so they can only be trusted if regenerating them is a no-op. One

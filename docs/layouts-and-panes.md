@@ -147,9 +147,12 @@ Instead of holding the modifier, you can press the prefix before dragging.
 To see where a dragged tiled pane will land before you release it, turn on `[pane].drop_preview`
 or **Input › Drop preview** in Settings. An empty frame then shows the slot it would take.
 
-In `rozi-desktop`, dragging a pane outside the window and releasing opens it in a new window
-attached to the same session (also available as **New window** / **Move pane to new window** in
-the command palette, or `new-window` / `tear-off-pane` in `[keys]`).
+In `rozi-desktop`, dragging a pane outside the window and releasing moves it to a workspace of its
+own in a new window (also available as **Move pane to new window** in the command palette, or
+`tear-off-pane` in `[keys]`). The pane keeps running, and the new window sizes and arranges it on
+its own. Each window's workbar lists only that window's workspaces, and is hidden while the window
+holds a single pane. Closing the window returns its workspaces, with their panes, to the main
+window. **New window** (`new-window`) opens another window on the same session.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

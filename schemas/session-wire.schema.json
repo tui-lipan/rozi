@@ -1139,6 +1139,15 @@
             "type": {
               "const": "attach",
               "type": "string"
+            },
+            "window": {
+              "description": "The desktop window this connection draws, which arranges the workspaces the shared\nlayout gives that window. Sent only to a server that negotiated\n[`super::Capability::WindowWorkspaces`].",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9053,6 +9062,29 @@
     },
     "SharedWorkspace": {
       "properties": {
+        "canvas": {
+          "description": "The pane canvas `(cols, rows)` this workspace's fractions are relative to, when it differs\nfrom the document's: a window sizes its own workspaces.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "index": {
           "format": "uint",
           "minimum": 0,
@@ -9094,6 +9126,15 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "window": {
+          "description": "The desktop window that owns this workspace, which alone arranges it and shows it. `None`\nis the session's main view, arranged by the layout controller.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         }
       },
@@ -10087,7 +10128,8 @@
     "session-publish",
     "session-sharing",
     "spawn-agent-resume",
-    "split-direction"
+    "split-direction",
+    "window-workspaces"
   ],
   "x-rozi-shared-layout-version": 4,
   "x-rozi-wire-generation": 52,

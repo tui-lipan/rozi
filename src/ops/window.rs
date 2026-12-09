@@ -26,32 +26,50 @@ pub(crate) fn can_tear_off_pane(state: &State, id: PaneId) -> bool {
     if live_in_active >= 2 {
         return true;
     }
+    // Tearing off the last pane this window shows would leave it empty.
     let populated_workspaces = state
         .current()
         .workspaces
         .iter()
-        .filter(|ws| ws.visible_count() > 0)
+        .enumerate()
+        .filter(|&(index, ws)| ws.visible_count() > 0 && state.shows_workspace(index))
         .count();
     populated_workspaces >= 2
 }
 
-/// Choose a workspace to host a torn-off pane: prefer an empty workspace so the new window opens
-/// with just that pane, falling back to the next workspace when all slots already have panes.
+/// The workspace a torn-off pane moves to: an empty one of the main view, which the new window
+/// takes as its own. A window never shares a workspace, so there is no fallback to a populated one.
 fn tear_off_target_workspace(state: &State, source_index: usize) -> Option<usize> {
-    let workspaces = &state.current().workspaces;
-    if workspaces.len() < 2 {
-        return None;
-    }
-    workspaces
+    state
+        .current()
+        .workspaces
         .iter()
         .enumerate()
-        .find(|&(index, ws)| index != source_index && ws.visible_count() == 0)
+        .find(|&(index, ws)| {
+            index != source_index
+                && ws.window.is_none()
+                && ws.visible_count() == 0
+                && ws.panes.is_empty()
+        })
         .map(|(index, _)| index)
-        .or_else(|| Some((source_index + 1) % workspaces.len()))
 }
 
-/// Move pane `id` to a dedicated workspace in the active session and open a new OS window attached
-/// to that session focused on the torn-off pane (keeping its live PTY and scrollback intact).
+/// A fresh token naming a desktop window in the shared layout.
+fn new_window_token() -> crate::layout::shared::WindowToken {
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        bytes = (now.as_nanos() as u64 ^ u64::from(std::process::id())).to_le_bytes();
+    }
+    u64::from_le_bytes(bytes).max(1)
+}
+
+/// Tear pane `id` off into a window of its own: the pane moves to an empty workspace that the new
+/// window owns, keeping its live PTY and scrollback. That workspace leaves this window's workbar
+/// and shows in the new window alone, which arranges it at its own size. Closing the window gives
+/// the workspace back.
 pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
     if !ctx.host().supports_windows() {
         return crate::pane::pty_events::notify_error(
@@ -67,10 +85,33 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
     let Some(session_name) = ctx.state.current().session_name.clone() else {
         return Update::none();
     };
+    let capability = crate::session::protocol::Capability::WindowWorkspaces;
+    if !ctx
+        .state
+        .current()
+        .session_client
+        .as_ref()
+        .is_some_and(|client| client.supports(capability))
+    {
+        return crate::pane::pty_events::notify_error(
+            ctx,
+            "Cannot open the pane in its own window",
+            format!(
+                "This needs session `{session_name}` on rozi {} or later. Upgrade the session to use it.",
+                capability.introduced_in()
+            ),
+        )
+        .update();
+    }
     let remote = ctx.state.current().remote_target.clone();
     let source_index = ctx.state.current().active_workspace;
     let Some(target_index) = tear_off_target_workspace(&ctx.state, source_index) else {
-        return Update::none();
+        return crate::pane::pty_events::notify_error(
+            ctx,
+            "Cannot open the pane in its own window",
+            "Every workspace is in use. Close one to tear a pane off.",
+        )
+        .update();
     };
 
     let window_title = ctx.state.current().workspaces[source_index]
@@ -91,19 +132,19 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
     if !crate::ops::focus::transfer_pane(&mut ctx.state, id, source_index, target_index) {
         return Update::none();
     }
-    ctx.state.current_mut().workspaces[target_index].focused_pane = Some(id);
-    // Keep the source window focused on one of its remaining panes (or another populated workspace
-    // if this workspace is now empty).
+    let window = new_window_token();
+    let target = &mut ctx.state.current_mut().workspaces[target_index];
+    target.focused_pane = Some(id);
+    target.window = Some(window);
+    // Keep this window focused on one of its remaining panes (or another workspace it shows if
+    // this one is now empty).
     if ctx.state.current().workspaces[source_index].visible_count() == 0 {
-        if let Some(fallback_ws) = ctx
-            .state
-            .current()
-            .workspaces
-            .iter()
-            .enumerate()
-            .find(|&(idx, ws)| idx != source_index && idx != target_index && ws.visible_count() > 0)
-            .map(|(idx, _)| idx)
-        {
+        let fallback = (0..ctx.state.current().workspaces.len()).find(|&index| {
+            index != source_index
+                && ctx.state.shows_workspace(index)
+                && ctx.state.current().workspaces[index].visible_count() > 0
+        });
+        if let Some(fallback_ws) = fallback {
             crate::ops::focus::switch_workspace(&mut ctx.state, fallback_ws);
         } else {
             crate::ops::focus::choose_fallback_focus(&mut ctx.state);
@@ -114,11 +155,12 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
     if let Some(focused) = ctx.state.focused_pane() {
         crate::ops::focus::request_pane_focus(ctx, focused);
     }
-    // Commit the updated layout to the session server immediately before the new window attaches.
+    // Commit the hand-over to the session server before the new window attaches.
     crate::ops::session::finish_published_drag(ctx);
 
     let mut request = AttachRequest::new(session_name, AttachMode::Join);
     request.remote = remote;
+    request.window = Some(window);
     let app = crate::app::desktop_client_app(&ctx.state.config);
     let root = AppRoot::secondary_desktop_window(
         ctx.state.config.clone(),
@@ -203,11 +245,63 @@ mod tests {
             .push(Pane::new(2, 100, FloatRect::default()));
         assert!(can_tear_off_pane(&state, 1));
         assert_eq!(tear_off_target_workspace(&state, 0), Some(1));
+        // A workspace another window owns is never the target, even while it is empty.
+        state.current_mut().workspaces[1].window = Some(9);
+        assert_eq!(tear_off_target_workspace(&state, 0), Some(2));
 
         // A follower without layout authority cannot tear off.
         let mut shared = crate::state::SharedSessionState::new(2);
         shared.controller = Some(1);
         state.current_mut().shared = Some(shared);
         assert!(!can_tear_off_pane(&state, 1));
+    }
+
+    /// A desktop window shows the workspaces it owns and no others, takes an empty one of the main
+    /// view when the user goes to it, and keeps its workbar away while it holds a single workspace
+    /// with a single pane.
+    #[test]
+    fn a_window_shows_only_its_own_workspaces_and_hides_its_workbar_while_it_holds_one_pane() {
+        let mut state = State::new(crate::config::Config::default(), Theme::default());
+        for workspace in &mut state.current_mut().workspaces {
+            workspace.panes.clear();
+        }
+        state.current_mut().workspaces[0]
+            .panes
+            .push(Pane::new(1, 100, FloatRect::default()));
+        state.current_mut().workspaces[1]
+            .panes
+            .push(Pane::new(2, 100, FloatRect::default()));
+        state.current_mut().workspaces[1].window = Some(7);
+
+        // The main view: workspace 1 is the window's.
+        assert!(state.shows_workspace(0) && !state.shows_workspace(1));
+        assert!(
+            !state.take_workspace(1),
+            "the main view cannot open a window's workspace"
+        );
+        assert!(
+            !state.sync_window_workbar(),
+            "the main view keeps its workbar"
+        );
+
+        state.desktop_window = Some(7);
+        assert!(!state.shows_workspace(0) && state.shows_workspace(1));
+        assert!(state.sync_window_workbar());
+        assert!(
+            !state.config.pane.show_workbar,
+            "one workspace, one pane: no workbar"
+        );
+
+        assert!(
+            !state.take_workspace(0),
+            "a populated main workspace stays in the main view"
+        );
+        assert!(state.take_workspace(2), "an empty one becomes the window's");
+        assert_eq!(state.current().workspaces[2].window, Some(7));
+        assert!(state.sync_window_workbar());
+        assert!(
+            state.config.pane.show_workbar,
+            "two workspaces bring the workbar back"
+        );
     }
 }

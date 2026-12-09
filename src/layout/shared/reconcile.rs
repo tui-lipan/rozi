@@ -297,9 +297,12 @@ fn rebuild_shared_workspaces(
             next_pane_id = next_pane_id.max(shared_pane.pane_id.saturating_add(1));
             next_generation = next_generation.max(shared_pane.generation.saturating_add(1));
 
+            let (cols, rows) = shared_workspace
+                .canvas
+                .unwrap_or((canvas_cols, canvas_rows));
             let float_rect = shared_pane
                 .rect
-                .map(|rect| frac_rect_to_float(rect, canvas_cols, canvas_rows))
+                .map(|rect| frac_rect_to_float(rect, cols, rows))
                 .unwrap_or_else(|| {
                     crate::layout::geometry::default_floating_rect(bounds, shared_pane.pane_id)
                 });
@@ -368,6 +371,8 @@ fn rebuild_shared_workspaces(
             .filter(|name| !name.is_empty())
             .map(str::to_string);
         workspace.synchronized = shared_workspace.synchronized;
+        workspace.window = shared_workspace.window;
+        workspace.canvas = shared_workspace.canvas;
         workspace.layout_kind = shared_workspace.layout.into();
         workspace.start_axis = shared_workspace.start_axis.into();
         if !shared_workspace.split_ratios.is_empty() {
@@ -1482,6 +1487,8 @@ mod reconciler_tests {
                             rect: None,
                             scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                         }],
+                        canvas: None,
+                        window: None,
                     },
                     SharedWorkspace {
                         index: 1,
@@ -1509,6 +1516,8 @@ mod reconciler_tests {
                                 scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                             })
                             .collect(),
+                        canvas: None,
+                        window: None,
                     },
                 ],
             };

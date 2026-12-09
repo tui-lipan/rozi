@@ -1139,10 +1139,16 @@ fn workspace_tabs_element(ctx: &Context<AppRoot>) -> Element {
 fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
     let state = &ctx.state;
     let theme = &ctx.state.theme;
-    let shown = workspace_tab_count(state);
+    // Tabs are positions in `slots`; each names the workspace slot it stands for.
+    let slots = workspace_tab_slots(state);
+    let selected = slots
+        .iter()
+        .position(|&slot| slot == state.current().active_workspace)
+        .unwrap_or(0);
 
-    let tabs: Vec<DraggableTab> = (0..shown)
-        .map(|idx| {
+    let tabs: Vec<DraggableTab> = slots
+        .iter()
+        .map(|&idx| {
             let count = state.current().workspaces[idx].visible_count();
             let workspace = &state.current().workspaces[idx];
             let marker = workspace_marker(
@@ -1252,12 +1258,7 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
 
     let bar = super::scrolling_tab_bar(theme, fill)
         .tabs(tabs)
-        .selected(
-            state
-                .current()
-                .active_workspace
-                .min(shown.saturating_sub(1)),
-        )
+        .selected(selected)
         .width(Length::Auto)
         .height(Length::Px(1))
         .divider(' ')
@@ -1266,7 +1267,13 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
         // Dropping a tab moves its workspace to that slot (`move_workspace`). The bar previews the move while dragging,
         // and the workspaces themselves only move once the button is released.
         .reorder_mode(DragReorderMode::OnDrop)
-        .position_label(|slot, identity| workspace_tab_label(slot, identity).into())
+        .position_label({
+            let slots = slots.clone();
+            move |position, identity| {
+                let slot = slots.get(position).copied().unwrap_or(position);
+                workspace_tab_label(slot, identity).into()
+            }
+        })
         // The bar already draws the dragged tab in its new slot, under its new number. The floating
         // copy is a snapshot from when the drag began, so it would sit on that slot with the old one.
         .drag_preview(false)
@@ -1296,25 +1303,32 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
         // `transform_bg` rather than `elevate_by`, which would transform the foreground too: the
         // label is already contrast-picked against the tab, so lifting it as well would erode that.
         .tab_hover_style(Style::new().transform_bg(crate::view::hover_lift()))
-        .on_select(
-            ctx.link()
-                .callback(|event: TabsEvent| Msg::RunAction(Action::SwitchWorkspace(event.index))),
-        )
-        .on_reorder(ctx.link().callback(|event: DraggableTabReorderEvent| {
-            Msg::RunAction(Action::MoveWorkspace(event.from, event.to))
-        }));
+        .on_select({
+            let slots = slots.clone();
+            ctx.link().callback(move |event: TabsEvent| {
+                let slot = slots.get(event.index).copied().unwrap_or(event.index);
+                Msg::RunAction(Action::SwitchWorkspace(slot))
+            })
+        })
+        .on_reorder({
+            let slots = slots.clone();
+            ctx.link().callback(move |event: DraggableTabReorderEvent| {
+                let slot = |position: usize| slots.get(position).copied().unwrap_or(position);
+                Msg::RunAction(Action::MoveWorkspace(slot(event.from), slot(event.to)))
+            })
+        });
     if !ctx.state.config.mouse.context_menus {
         return bar;
     }
-    bar.on_context_menu(
-        ctx.link()
-            .callback(|(slot, event): (Option<usize>, MouseEvent)| {
-                Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::WorkspaceTab {
-                    slot,
-                    anchor: (event.x, event.y),
-                })
-            }),
-    )
+    bar.on_context_menu(ctx.link().callback(
+        move |(position, event): (Option<usize>, MouseEvent)| {
+            let slot = position.map(|position| slots.get(position).copied().unwrap_or(position));
+            Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::WorkspaceTab {
+                slot,
+                anchor: (event.x, event.y),
+            })
+        },
+    ))
 }
 
 /// Whether a workspace tab carries the recording dot: its workspace holds a recorded pane that the
@@ -1470,22 +1484,30 @@ pub(crate) fn workspace_marker_color(
     configured.unwrap_or(fallback)
 }
 
-/// Number of workspace tabs to show: at least 5, growing to include the active
-/// workspace and the highest one that currently holds panes.
-fn workspace_tab_count(state: &crate::state::State) -> usize {
+/// The workspace slots with a tab: at least the first 5, growing to include the active workspace
+/// and the highest one that currently holds panes, less those another window shows. A desktop
+/// window has a tab for each workspace it owns and no others.
+fn workspace_tab_slots(state: &crate::state::State) -> Vec<usize> {
+    let all = 0..state.current().workspaces.len();
+    if state.desktop_window.is_some() {
+        return all.filter(|&index| state.shows_workspace(index)).collect();
+    }
     let occupied = state
         .current()
         .workspaces
         .iter()
         .enumerate()
-        .filter(|(_, ws)| ws.visible_count() > 0)
+        .filter(|&(idx, ws)| ws.visible_count() > 0 && state.shows_workspace(idx))
         .map(|(idx, _)| idx + 1)
         .max()
         .unwrap_or(0);
-    occupied
+    let count = occupied
         .max(state.current().active_workspace + 1)
         .max(5)
-        .min(state.current().workspaces.len())
+        .min(state.current().workspaces.len());
+    (0..count)
+        .filter(|&index| state.shows_workspace(index))
+        .collect()
 }
 
 pub(crate) fn empty_workspace_panel(input: &InputConfig, theme: &Theme) -> Element {

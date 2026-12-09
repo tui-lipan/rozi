@@ -373,6 +373,8 @@ pub(crate) fn start_attach(
     pending: crate::state::PendingSessionAttach,
 ) -> Update {
     let epoch = pending.epoch;
+    let mut pending = pending;
+    pending.request.window = ctx.state.desktop_window;
     let request = pending.request.clone();
     install_pending_attach(ctx, pending);
     let remote_config = ctx.state.config.remote.clone();

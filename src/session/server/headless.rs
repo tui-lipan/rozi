@@ -1144,6 +1144,19 @@ impl SessionServer {
                 ),
             ));
         }
+        if self
+            .layout
+            .as_ref()
+            .is_some_and(crate::layout::shared::has_window_workspaces)
+        {
+            return Err(ControlResponse::error_with(
+                ControlErrorCode::NotController,
+                format!(
+                    "a desktop window arranges part of session `{}`; change the layout there, or close the window first",
+                    self.session_name
+                ),
+            ));
+        }
         let revision = self.layout.as_ref().map(|_| self.layout_rev);
         crate::control::check_if_revision(if_revision, revision)?;
         match &self.layout {
@@ -2662,6 +2675,8 @@ impl SessionServer {
                 split_ratios: Vec::new(),
                 tree: None,
                 panes: vec![shared_pane],
+                window: None,
+                canvas: None,
             }),
         }
         // A document the server would itself reject is worse than no document: the caller is told
@@ -3126,6 +3141,8 @@ mod tests {
                     rect: None,
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                 }],
+                canvas: None,
+                window: None,
             }],
         }
     }
@@ -4264,6 +4281,7 @@ mod tests {
                 shares_filesystem: true,
                 expected_server_nonce: None,
                 handoff_token: None,
+                window: None,
             },
         );
         let attached = super::super::tests::attached_reply(&server, late);

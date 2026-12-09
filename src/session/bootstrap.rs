@@ -89,8 +89,9 @@ pub(crate) fn run_attach(
         link.send(Msg::SessionAttachFailed { epoch, message });
         return;
     }
-    let proof =
-        crate::session::protocol::AttachProof::default().with_handoff_token(request.handoff_token);
+    let proof = crate::session::protocol::AttachProof::default()
+        .with_handoff_token(request.handoff_token)
+        .with_window(request.window);
     if let Some(target) = request.remote {
         attach_remote(
             epoch,
@@ -458,7 +459,7 @@ fn attach_remote(
             &remote_config,
             budget,
             policy.reconnect.then_some(epoch),
-            proof.handoff_token.clone(),
+            proof.clone(),
             &link,
         );
         if remote_attach_cancelled(epoch) {
@@ -598,7 +599,7 @@ fn attach_remote_after_skew(
                 remote_config,
                 None,
                 None,
-                None,
+                crate::session::protocol::AttachProof::default(),
                 link,
             ) {
                 AttachRemoteOutcome::Done => {}
@@ -647,7 +648,7 @@ fn try_attach_remote(
     remote_config: &crate::config::RemoteConfig,
     budget: Option<std::time::Duration>,
     cancel_epoch: Option<u64>,
-    handoff_token: Option<String>,
+    proof: crate::session::protocol::AttachProof,
     link: &CommandLink<Msg>,
 ) -> AttachRemoteOutcome {
     let attempt_started = std::time::Instant::now();
@@ -714,7 +715,8 @@ fn try_attach_remote(
                         timeout,
                         cancel_epoch,
                         crate::session::protocol::AttachProof::server_nonce(preamble.server_nonce)
-                            .with_handoff_token(handoff_token),
+                            .with_handoff_token(proof.handoff_token.clone())
+                            .with_window(proof.window),
                     )
                 }
                 None => super::client::SessionClient::from_stream_attached_mailbox(
@@ -724,7 +726,8 @@ fn try_attach_remote(
                     read_only,
                     false,
                     crate::session::protocol::AttachProof::server_nonce(preamble.server_nonce)
-                        .with_handoff_token(handoff_token),
+                        .with_handoff_token(proof.handoff_token.clone())
+                        .with_window(proof.window),
                 ),
             };
             match attached {

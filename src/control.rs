@@ -3845,6 +3845,7 @@ mod tests {
                 crate::session::protocol::Capability::GitDiff
                 | crate::session::protocol::Capability::SplitDirection => "0.2.2",
                 crate::session::protocol::Capability::AgentHookSessionReports => "0.3.0",
+                crate::session::protocol::Capability::WindowWorkspaces => "0.3.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

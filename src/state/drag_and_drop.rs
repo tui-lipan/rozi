@@ -41,6 +41,19 @@ pub struct DragAndDropState {
     /// A pane just dropped on this window, with where the picture of it beside the pointer was,
     /// in root cells. Its first frame here starts from there.
     pub(crate) arrival: std::cell::Cell<Option<(PaneId, tui_lipan::FloatRect)>>,
+    /// The picture of the pane going out, as the drag carries it: the window shrinks it from the
+    /// pane into the picture beside the pointer.
+    pub(crate) leaving: Option<Leaving>,
+}
+
+/// A pane shrinking out of its window into the picture a drag carries.
+pub(crate) struct Leaving {
+    pub pane_id: PaneId,
+    /// The pane's picture, as PNG.
+    pub png: std::sync::Arc<[u8]>,
+    /// Where the lifted pane was when the drag started, in canvas cells, as the view drew it.
+    pub drag_rect: tui_lipan::FloatRect,
+    pub floating: bool,
 }
 
 /// A pane dragged out of this window. The platform carries it once the drag has started.
@@ -105,6 +118,7 @@ impl Default for DragAndDropState {
             pane_out: None,
             pane_in: None,
             arrival: std::cell::Cell::new(None),
+            leaving: None,
         }
     }
 }

@@ -140,6 +140,65 @@ struct PaneDrag {
 /// the workspace layer alone - the scratchpad is client-local, so no other client can be dragging
 /// inside it - and only while the pane is really in this workspace, because the follower chooses
 /// its own active workspace and may not be watching the one the controller is rearranging.
+/// The picture of pane `id`, which a drag is carrying out of the window, on its way from where the
+/// lifted pane was into the picture beside the pointer: its root rect and element. `None` once it
+/// has got there, or when there is no picture.
+fn leaving_picture(
+    ctx: &Context<AppRoot>,
+    id: PaneId,
+    bounds: FloatRect,
+    floating_bounds: FloatRect,
+    top_offset: u16,
+) -> Option<(FloatRect, Element)> {
+    let to = ctx.state.drag_and_drop.leave_to(id)?;
+    let leaving = ctx
+        .state
+        .drag_and_drop
+        .leaving
+        .as_ref()
+        .filter(|leaving| leaving.pane_id == id)?;
+    let progress = ctx.transition(
+        crate::ops::window_drag::leave_key(id),
+        1.0_f32,
+        crate::ops::window_drag::LEAVE,
+    );
+    if progress >= 1.0 {
+        return None;
+    }
+    let from = canvas_rect_to_root(
+        clamp_floating_rect(
+            leaving.drag_rect,
+            if leaving.floating {
+                floating_bounds
+            } else {
+                bounds
+            },
+        ),
+        top_offset,
+    );
+    let lerp = |a: f32, b: f32| a + (b - a) * progress;
+    let rect = FloatRect {
+        x: lerp(from.x, to.x),
+        y: lerp(from.y, to.y),
+        w: lerp(from.w, to.w).max(1.0),
+        h: lerp(from.h, to.h).max(1.0),
+    };
+    let cell = FloatRect {
+        x: rect.x.floor(),
+        y: rect.y.floor(),
+        w: rect.w.round().max(1.0),
+        h: rect.h.round().max(1.0),
+    };
+    let picture = Image::from_bytes(std::sync::Arc::clone(&leaving.png)).fit(ImageFit::Scale);
+    let element = Animated::new(picture)
+        .promote_surface(true)
+        .surface_offset(rect.x - cell.x, rect.y - cell.y)
+        .surface_chrome(Some(animation::lifted_pane_chrome()))
+        .opacity(ctx.state.config.desktop_floating_inactive_opacity)
+        .key(format!("rozi-pane-leaving-{id}"));
+    Some((cell, element))
+}
+
 fn layer_drag(
     ctx: &Context<AppRoot>,
     layer: &WorkspaceLayer<'_>,
@@ -392,27 +451,15 @@ pub(crate) fn render_workspace_panes(
         }
         // A pane away in a drag to another window shows only beside the pointer, once it has
         // shrunk into the picture of it there.
-        let leaving = if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
-            let Some(to) = ctx
-                .state
-                .drag_and_drop
-                .leave_to(pane.id)
-                .filter(|_| pane_surfaces)
-            else {
-                continue;
-            };
-            let shrunk = ctx.transition(
-                crate::ops::window_drag::leave_key(pane.id),
-                1.0_f32,
-                crate::ops::window_drag::LEAVE,
-            );
-            if shrunk >= 1.0 {
-                continue;
+        if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
+            if pane_surfaces
+                && let Some((rect, element)) =
+                    leaving_picture(ctx, pane.id, bounds, layer.floating_bounds, top_offset)
+            {
+                floating_panes.push((rect, element, false));
             }
-            Some(to)
-        } else {
-            None
-        };
+            continue;
+        }
         // Floating geometry is stored in canvas-origin coordinates; translate it by the (possibly
         // negative) letterbox origin so a follower's floats sit inside the centered canvas. This is
         // a no-op for the controller and local sessions, where `bounds` starts at the origin.
@@ -614,18 +661,7 @@ pub(crate) fn render_workspace_panes(
             PaneKind::Tiled
         };
         let fade = animation::pane_fade(ctx, pane);
-        let (layout_rect, surface_style, surface_motion) = if let Some(to) = leaving {
-            (
-                to,
-                animation::PaneSurfaceStyle {
-                    promote: true,
-                    opacity: ctx.state.config.desktop_floating_inactive_opacity * 0.75,
-                    chrome: Some(animation::lifted_pane_chrome()),
-                    ..animation::PaneSurfaceStyle::default()
-                },
-                true,
-            )
-        } else if pane_surfaces && !scales {
+        let (layout_rect, surface_style, surface_motion) = if pane_surfaces && !scales {
             let local_moving = ctx
                 .state
                 .moving_pane
@@ -883,11 +919,7 @@ pub(crate) fn render_workspace_panes(
             animation::pane_surface(
                 element,
                 layer.pane_rect_key(pane.id),
-                if leaving.is_some() {
-                    crate::ops::window_drag::LEAVE
-                } else {
-                    config
-                },
+                config,
                 surface_motion,
                 animation::PaneSurfaceStyle {
                     motion_from,

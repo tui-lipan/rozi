@@ -73,7 +73,16 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
         &payload,
         &mut out,
     );
+    ctx.state.drag_and_drop.leaving = None;
     if let Some((format, bytes, _)) = image {
+        if format == DragImageFormat::Png {
+            ctx.state.drag_and_drop.leaving = Some(crate::state::Leaving {
+                pane_id: id,
+                png: std::sync::Arc::from(bytes.as_slice()),
+                drag_rect: tui_lipan::FloatRect::default(),
+                floating: false,
+            });
+        }
         stream(
             &ProgramCommand::PresentImage {
                 image: 1,
@@ -281,11 +290,12 @@ pub(crate) fn leave_key(id: PaneId) -> String {
 /// Pane `id` has gone with the platform: start it shrinking into its picture, which shows with its
 /// top-left corner at the pointer.
 fn leave(ctx: &mut Context<AppRoot>, id: PaneId, picture: Option<(u32, u32)>) {
-    let pointer = ctx
-        .state
-        .moving_pane
-        .filter(|session| session.id == id)
-        .map(|session| (session.pointer_x, session.pointer_y));
+    let session = ctx.state.moving_pane.filter(|session| session.id == id);
+    if let (Some(session), Some(leaving)) = (session, ctx.state.drag_and_drop.leaving.as_mut()) {
+        leaving.drag_rect = session.drag_rect;
+        leaving.floating = session.was_floating;
+    }
+    let pointer = session.map(|session| (session.pointer_x, session.pointer_y));
     let (Some((x, y)), Some((width, height)), Some(cell)) = (pointer, picture, ctx.cell_size())
     else {
         return;

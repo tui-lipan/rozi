@@ -9,6 +9,10 @@ use tui_lipan_desktop::{
     ThemePalette, WindowIcon,
 };
 
+/// The Dock draws icons as they are: macOS's has the margin Apple's icon grid leaves around the art.
+#[cfg(target_os = "macos")]
+const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo-macos.png");
+#[cfg(not(target_os = "macos"))]
 const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo.png");
 
 fn main() -> std::process::ExitCode {

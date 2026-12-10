@@ -55,9 +55,9 @@ done
 iconset="$stage/rozi.iconset"
 mkdir "$iconset"
 for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$repo/assets/logo.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z "$size" "$size" "$repo/assets/logo-macos.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
     double=$((size * 2))
-    sips -z "$double" "$double" "$repo/assets/logo.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    sips -z "$double" "$double" "$repo/assets/logo-macos.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$resources/rozi.icns" "$iconset"
 ln -s /Applications "$image/Applications"

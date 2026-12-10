@@ -32,7 +32,9 @@ use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
 pub(crate) enum SecondaryWindowStart {
     Attach {
         request: state::AttachRequest,
-        initial_target: Option<(usize, crate::pane::id::PaneId)>,
+        /// The workspace to show once attached, and the pane to focus there; `None` opens a new
+        /// one.
+        initial_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     },
     Picker {
         last_session: Option<String>,
@@ -42,7 +44,7 @@ pub(crate) enum SecondaryWindowStart {
 pub struct AppRoot {
     config: Config,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
-    initial_window_target: Option<(usize, crate::pane::id::PaneId)>,
+    initial_window_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     /// The desktop window this root draws, when it owns workspaces apart from the main view.
     desktop_window: Option<crate::layout::shared::WindowToken>,
     startup_profile: Option<StartupProfile>,

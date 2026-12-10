@@ -2244,6 +2244,45 @@ mod reconciler_tests {
             .collect()
     }
 
+    /// A new desktop window is given an empty workspace of the session; it opens a shell there.
+    #[test]
+    fn a_new_window_opens_a_shell_in_the_workspace_it_was_given() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            {
+                let state = backend.state_mut();
+                state.desktop_window = Some(7);
+                state.pending_initial_window_target = Some((1, None));
+                state.current_mut().pending_session_attach =
+                    Some(crate::state::PendingSessionAttach {
+                        epoch: 0,
+                        request: crate::state::AttachRequest::new(
+                            "demo",
+                            crate::state::AttachMode::Join,
+                        ),
+                        client: Some(client),
+                        left: None,
+                        parked_epoch: None,
+                    });
+                state.current_mut().connection = crate::state::ConnectionState::Connecting;
+            }
+            let mut message = attach_message(0, "demo", &[(4, 1)]);
+            if let Msg::SessionAttached { layout, .. } = &mut message {
+                let layout = layout.as_mut().unwrap();
+                let mut given = layout_with_panes(&[]).workspaces.remove(0);
+                given.index = 1;
+                given.window = Some(7);
+                layout.workspaces.push(given);
+            }
+            backend.dispatch_server(message).expect("attach");
+            assert_eq!(backend.state().current().active_workspace, 1);
+            let opened = backend.state().current().workspaces[1].visible_count();
+            assert_eq!(opened, 1, "a shell opens in workspace 2");
+        });
+    }
+
     /// A cold attach goes session -> Connecting -> session. The session that lands reuses the
     /// outgoing session's pane ids, and so its chrome animation keys; its first frame must already
     /// wear its settled chrome, with nothing left to fade in afterwards.

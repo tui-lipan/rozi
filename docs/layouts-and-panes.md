@@ -160,7 +160,8 @@ closed, as in a crash or a logout, opens again with its workspaces the next time
 the session. **New window** (`new-window`) opens another window with a shell in a workspace of its own.
 **Move workspace to new window** (`tear-off-workspace`, or **Open in new window** on a workspace tab)
 moves a whole workspace into a window of its own; **Move workspace to main window**
-(`return-workspace`) gives it back.
+(`return-workspace`) gives it back. Dragging a workspace tab out of its window moves the workspace
+to the window you drop it on, or to a new window when you drop it elsewhere.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

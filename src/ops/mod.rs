@@ -56,4 +56,5 @@ pub(crate) mod welcome;
 pub(crate) mod window;
 pub(crate) mod window_drag;
 pub(crate) mod window_registry;
+pub(crate) mod workspace_drag;
 pub(crate) mod worktrees;

@@ -1972,6 +1972,33 @@
           "type": "object"
         },
         {
+          "description": "Take workspace `index` from `from`, the desktop window that holds it now (`None` is the main\nview), into what this client arranges: its own window, or the main view for the lease\nholder. Sent when a workspace tab is dragged from one window and dropped on another. The\nserver refuses it, quietly, once `index` is no longer `from`'s.",
+          "properties": {
+            "from": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "claim-workspace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Controller-only: a tiled pane is lifted out of the tiling and is currently at `rect`.\n\nTransient presence state, relayed rather than recorded: it carries no revision, is never\nmerged into the shared layout, and the server keeps none of it. Sent continuously for the\nlength of the gesture, so a follower can lift the same pane instead of watching the tiles\nbehind it reflow around a pane that never moved.",
           "properties": {
             "pane_id": {

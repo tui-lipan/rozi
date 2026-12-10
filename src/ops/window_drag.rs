@@ -200,7 +200,7 @@ fn framed(png: &[u8], color: (u8, u8, u8)) -> Option<(Vec<u8>, (u32, u32))> {
     Some((encoded, (outer_w, outer_h)))
 }
 
-fn stream(command: &ProgramCommand, bytes: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn stream(command: &ProgramCommand, bytes: &[u8], out: &mut Vec<u8>) {
     if let Some(meta) = command.data_meta() {
         let mut writer = DataStreamWriter::new(meta);
         writer.write(bytes, out);

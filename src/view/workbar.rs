@@ -1323,7 +1323,19 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
                 let slot = |position: usize| slots.get(position).copied().unwrap_or(position);
                 Msg::RunAction(Action::MoveWorkspace(slot(event.from), slot(event.to)))
             })
-        });
+        })
+        // Past the window's edge, the tab goes on as a drag to another window.
+        .on_drag_outside({
+            let slots = slots.clone();
+            ctx.link()
+                .callback(move |event: tui_lipan::DraggableTabDragOutsideEvent| {
+                    Msg::WorkspaceTabOutside(slots.get(event.index).copied().unwrap_or(event.index))
+                })
+        })
+        .on_drag_end(
+            ctx.link()
+                .callback(|_: tui_lipan::DraggableTabDragEndEvent| Msg::WorkspaceTabDragEnded),
+        );
     if !ctx.state.config.mouse.context_menus {
         return bar;
     }

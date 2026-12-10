@@ -1262,6 +1262,9 @@ impl SessionServer {
                 }
                 responses
             }
+            ClientMessage::ClaimWorkspace { index, from } => {
+                self.claim_workspace(client_id, index, from)
+            }
             // Pure relay: a drag is presence, not state. Keeping none of it here is what makes a
             // controller that vanishes mid-gesture self-healing - there is no stale lift for a new
             // controller to inherit, and the `ControllerChanged` every disconnect already

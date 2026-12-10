@@ -30,18 +30,26 @@ fn main() -> std::process::ExitCode {
                 DesktopMacosTitlebar::Themed => MacosTitlebar::Themed,
                 DesktopMacosTitlebar::Native => MacosTitlebar::Native,
             };
+            // An app bundle's icon stays, so macOS can draw it in each icon appearance.
+            let default_icon = || -> Result<Option<WindowIcon>, _> {
+                if rozi::app::desktop_bundle_supplies_icon() {
+                    Ok(None)
+                } else {
+                    WindowIcon::from_png(ROZI_ICON).map(Some)
+                }
+            };
             let icon = match window.icon {
                 Some(path) => match WindowIcon::from_path(&path) {
-                    Ok(icon) => icon,
+                    Ok(icon) => Some(icon),
                     Err(error) => {
                         root = root.with_startup_warning(format!(
                             "Could not load desktop.icon {}: {error}. Using the Rozi icon.",
                             path.display(),
                         ));
-                        WindowIcon::from_png(ROZI_ICON)?
+                        default_icon()?
                     }
                 },
-                None => WindowIcon::from_png(ROZI_ICON)?,
+                None => default_icon()?,
             };
             let fonts = SystemFonts::discover();
             let picker_fonts = fonts.clone();
@@ -55,7 +63,6 @@ fn main() -> std::process::ExitCode {
                 .with_activation_token(token)
                 .with_macos_option_as_alt(option_as_alt)
                 .with_macos_titlebar(titlebar)
-                .with_icon(icon)
                 .with_window_font(window.font)
                 .with_background_opacity(window.background_opacity)
                 .with_background_opacity_cells(window.background_opacity_cells)
@@ -66,6 +73,9 @@ fn main() -> std::process::ExitCode {
                 light.bold_is_bright = true;
                 dark.bold_is_bright = true;
                 options.palette = ThemePalette::Adaptive { light, dark };
+            }
+            if let Some(icon) = icon {
+                options = options.with_icon(icon);
             }
             if let Some((columns, rows)) = window.window_size {
                 options = options.with_cells(columns, rows);

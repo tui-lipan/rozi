@@ -60,6 +60,21 @@ for size in 16 32 128 256 512; do
     sips -z "$double" "$double" "$repo/assets/logo-macos.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$resources/rozi.icns" "$iconset"
+# macOS 26 and later draw the Icon Composer icon in every icon appearance; earlier versions keep
+# reading rozi.icns.
+mkdir "$stage/icon"
+xcrun actool "$repo/packaging/desktop/macos/rozi.icon" --compile "$stage/icon" \
+    --app-icon rozi --platform macosx --target-device mac --minimum-deployment-target 13.0 \
+    --output-partial-info-plist "$stage/icon/Info.plist" >"$stage/icon/actool.log" ||
+    { cat "$stage/icon/actool.log" >&2; exit 1; }
+if ! icon_name="$(plutil -extract CFBundleIconName raw -o - "$stage/icon/Info.plist")" ||
+    [[ ! -f "$stage/icon/Assets.car" ]]; then
+    echo "actool did not compile the rozi icon" >&2
+    cat "$stage/icon/actool.log" >&2
+    exit 1
+fi
+install -m 644 "$stage/icon/Assets.car" "$resources/Assets.car"
+plutil -replace CFBundleIconName -string "$icon_name" "$app/Contents/Info.plist"
 ln -s /Applications "$image/Applications"
 
 notarize() {

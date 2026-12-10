@@ -152,7 +152,7 @@ fn payload(state: &State, id: PaneId) -> Option<Payload> {
     Some(Payload {
         session: attachment.session_instance.clone()?,
         pane: id,
-        generation: pane.terminal.generation,
+        generation: pane.pty_generation,
     })
 }
 
@@ -230,21 +230,22 @@ fn target_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
                 ..PaneIn::default()
             });
             hover(ctx, position.cell_x, position.cell_y);
-            Some(Update::none())
+            Some(Update::full())
         }
         TerminalEvent::DragOver { position, .. } if ctx.state.drag_and_drop.pane_in.is_some() => {
             hover(ctx, position.cell_x, position.cell_y);
-            Some(Update::none())
+            Some(Update::full())
         }
         TerminalEvent::DragLeave => {
             ctx.state.drag_and_drop.pane_in.take()?;
-            Some(Update::none())
+            Some(Update::full())
         }
         TerminalEvent::Drop { position, .. } => {
             let pane_in = ctx.state.drag_and_drop.pane_in.as_mut()?;
             pane_in.x = cell(position.cell_x);
             pane_in.y = cell(position.cell_y);
             pane_in.read = Some(Vec::new());
+            pane_in.drop_rect = None;
             let index = pane_in.mime_index;
             ctx.host_drag_and_drop()
                 .send(&ProgramCommand::RequestData(DataTarget::Mime { index }));
@@ -287,10 +288,38 @@ fn hover(ctx: &mut Context<AppRoot>, x: u32, y: u32) {
     } else {
         DropOperation::None
     };
+    preview(ctx, operation == DropOperation::Move);
     ctx.host_drag_and_drop().send(&ProgramCommand::DropStatus {
         operation,
         mimes: Some(vec![Arc::from(PANE_MIME)]),
     });
+}
+
+/// A pane id no pane has: the stand-in measuring where a pane from another window would land.
+const STAND_IN: PaneId = PaneId::MAX - 1;
+
+/// Outline where the pane over this window would land, when the user asked for drop outlines.
+fn preview(ctx: &mut Context<AppRoot>, may_take: bool) {
+    let viewport = ctx.viewport();
+    let state = &mut ctx.state;
+    let Some(pane_in) = state.drag_and_drop.pane_in.as_mut() else {
+        return;
+    };
+    if !may_take || !state.config.pane.drop_preview {
+        pane_in.drop_rect = None;
+        return;
+    }
+    let (x, y) = (pane_in.x, pane_in.y);
+    let stand_in = pane_in.stand_in.take().map_or_else(
+        || crate::state::Pane::new_local(STAND_IN, 0, tui_lipan::FloatRect::default()),
+        |pane| *pane,
+    );
+    let (rect, stand_in) =
+        crate::ops::resize_move::incoming_drop_preview(state, stand_in, x, y, viewport);
+    if let Some(pane_in) = state.drag_and_drop.pane_in.as_mut() {
+        pane_in.drop_rect = rect;
+        pane_in.stand_in = Some(Box::new(stand_in));
+    }
 }
 
 /// Whether this window can take a pane into what it shows now.
@@ -328,9 +357,7 @@ fn take(ctx: &mut Context<AppRoot>, payload: &Payload, x: u16, y: u16) -> bool {
     }
     let Some(source) = ctx.state.current().workspaces.iter().position(|workspace| {
         workspace.panes.iter().any(|pane| {
-            pane.id == payload.pane
-                && !pane.closing
-                && pane.terminal.generation == payload.generation
+            pane.id == payload.pane && !pane.closing && pane.pty_generation == payload.generation
         })
     }) else {
         return false;

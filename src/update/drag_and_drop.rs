@@ -659,6 +659,96 @@ mod tests {
         });
     }
 
+    /// A pane dragged in from another desktop window lands on the outline drawn while it hovered,
+    /// and measuring that outline leaves the workspace as it was.
+    #[test]
+    fn a_pane_from_another_window_lands_on_its_outline() {
+        crate::test_support::on_large_stack(|| {
+            let mut h = harness();
+            let session = crate::session::protocol::SessionInstanceId::generate();
+            let moved: PaneId = 9;
+            {
+                let state = h.backend.state_mut();
+                state.config.pane.drop_preview = true;
+                let attachment = state.current_mut();
+                attachment.session_attached = true;
+                attachment.session_instance = Some(session.clone());
+                let mut pane = crate::state::Pane::new(moved, 100, FloatRect::default());
+                pane.opening = false;
+                pane.pty_generation = 4;
+                let other = &mut attachment.workspaces[1];
+                other.panes.push(pane);
+                crate::layout::tiling::append_tiled_window(other, moved);
+            }
+            h.backend.render();
+            let layout_of = |state: &crate::state::State| {
+                let workspace = state.active_workspace_ref();
+                let ids: Vec<PaneId> = workspace.panes.iter().map(|pane| pane.id).collect();
+                (ids, workspace.tile_tree.clone())
+            };
+            let before = layout_of(h.backend.state());
+            let mimes = vec![Arc::from("application/x-rozi-pane")];
+            // Over the right half of the one pane this window shows.
+            let point = h.at(h.rect.w * 3 / 4, h.rect.h / 2);
+            h.host(TerminalEvent::DragOver {
+                position: point,
+                operations: DropOperations::MOVE,
+                mimes: Some(mimes.clone()),
+            });
+            let outline = h
+                .backend
+                .state()
+                .drag_and_drop
+                .pane_in
+                .as_ref()
+                .and_then(|pane_in| pane_in.drop_rect)
+                .expect("an outline while the pane hovers");
+            assert_eq!(
+                layout_of(h.backend.state()),
+                before,
+                "measuring the outline leaves the workspace alone"
+            );
+            h.host(TerminalEvent::Drop {
+                position: point,
+                operations: DropOperations::MOVE,
+                mimes,
+            });
+            assert!(
+                h.sent_to_host()
+                    .contains(&ProgramCommand::RequestData(DataTarget::Mime { index: 1 }))
+            );
+            let payload = format!(
+                r#"{{"session":{},"pane":{moved},"generation":4}}"#,
+                serde_json::to_string(&session).unwrap()
+            );
+            for (bytes, end) in [(payload.into_bytes(), false), (Vec::new(), true)] {
+                h.host(TerminalEvent::Data {
+                    target: DataTarget::Mime { index: 1 },
+                    kind: None,
+                    remote: false,
+                    bytes,
+                    end,
+                });
+            }
+            assert!(h.sent_to_host().contains(&ProgramCommand::FinishDrop {
+                operation: DropOperation::Move
+            }));
+            let state = h.backend.state();
+            assert!(state.current().workspaces[1].panes.is_empty());
+            let viewport = h.backend.viewport();
+            let landed = crate::layout::placement_for(
+                &crate::layout::workspace_target_rects(
+                    state.active_workspace_ref(),
+                    state.layout_bounds(viewport),
+                    state.layout_top_gap(),
+                    state.tile_gap(),
+                ),
+                moved,
+            );
+            assert_eq!(landed, Some(outline));
+        });
+    }
+
     #[test]
     fn rozi_registers_with_the_host_and_offers_drags_while_a_pane_does() {
         crate::test_support::on_large_stack(|| {

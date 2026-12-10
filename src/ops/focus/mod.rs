@@ -2755,6 +2755,35 @@ mod tests {
         }
     }
 
+    /// Moving a workspace while another desktop window owns some slots moves only this window's
+    /// own: the other window's workspace stays put, and a step past it lands beyond it.
+    #[test]
+    fn moving_a_workspace_passes_over_another_windows_workspaces() {
+        let mut state = state_with_tiled(&[1, 2]);
+        for (slot, name) in ["one", "theirs", "three", "four"].iter().enumerate() {
+            state.current_mut().workspaces[slot].name = Some((*name).to_string());
+        }
+        state.current_mut().workspaces[1].window = Some(9);
+        state.current_mut().active_workspace = 0;
+
+        move_workspace(&mut state, 0, 1);
+
+        let names = |state: &State| -> Vec<String> {
+            state.current().workspaces[..4]
+                .iter()
+                .map(|workspace| workspace.name.clone().unwrap_or_default())
+                .collect()
+        };
+        assert_eq!(names(&state), ["three", "theirs", "one", "four"]);
+        assert_eq!(state.current().workspaces[1].window, Some(9));
+        assert_eq!(state.current().active_workspace, 2);
+
+        move_workspace(&mut state, 3, 0);
+        assert_eq!(names(&state), ["four", "theirs", "three", "one"]);
+        assert_eq!(state.current().workspaces[1].window, Some(9));
+        assert_eq!(state.current().active_workspace, 3);
+    }
+
     #[test]
     fn relocate_active_workspace_preserves_layout_on_empty_target() {
         let mut state = state_with_tiled(&[1, 2]);

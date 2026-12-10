@@ -527,8 +527,8 @@ fn dispatch_action(
             Update::full()
         }
         Action::RelocateWorkspace(index) => {
-            // Moving workspaces between slots would move another window's workspaces too.
-            if ctx.state.hides_workspaces() {
+            // Another window's workspace stays where it is.
+            if !ctx.state.take_workspace(index) {
                 return Update::none();
             }
             relocate_active_workspace(&mut ctx.state, index);
@@ -536,9 +536,6 @@ fn dispatch_action(
             Update::full()
         }
         Action::MoveWorkspace(from, to) => {
-            if ctx.state.hides_workspaces() {
-                return Update::none();
-            }
             move_workspace(&mut ctx.state, from, to);
             request_current_pane_focus(ctx);
             Update::full()

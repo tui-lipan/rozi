@@ -350,21 +350,52 @@ pub(crate) fn relocate_active_workspace(state: &mut State, target_index: usize) 
 /// which takes the place `from` leaves, as the tab bar previews it. The view follows its content, so
 /// whatever was on screen stays there under its new number. Dropping a workspace tab between others
 /// does this.
+///
+/// Only the slots this window shows take part; the others belong to other desktop windows. A `to`
+/// that is not one of them stands for the nearest one beyond it, so moving a workspace one slot
+/// along passes over other windows' workspaces.
 pub(crate) fn move_workspace(state: &mut State, from: usize, to: usize) {
     let len = state.current().workspaces.len();
     if from == to || from >= len || to >= len {
         return;
     }
+    let mine: Vec<usize> = (0..len)
+        .filter(|&slot| state.shows_workspace(slot))
+        .collect();
+    let Some(from_at) = mine.iter().position(|&slot| slot == from) else {
+        return;
+    };
+    let to_at = if to > from {
+        mine.iter().position(|&slot| slot >= to)
+    } else {
+        mine.iter().rposition(|&slot| slot <= to)
+    };
+    let Some(to_at) = to_at.filter(|&at| at != from_at) else {
+        return;
+    };
     let workspaces = &mut state.current_mut().workspaces;
-    let order = DraggableTabReorderEvent::new(from, to)
-        .order(len, |slot| workspace_is_vacant(&workspaces[slot]));
-    let mut slots: Vec<_> = std::mem::take(workspaces).into_iter().map(Some).collect();
-    workspaces.extend(order.iter().filter_map(|&slot| slots[slot].take()));
+    let order = DraggableTabReorderEvent::new(from_at, to_at)
+        .order(mine.len(), |at| workspace_is_vacant(&workspaces[mine[at]]));
+    let mut taken: Vec<_> = mine
+        .iter()
+        .map(|&slot| {
+            Some(std::mem::replace(
+                &mut workspaces[slot],
+                Workspace::new(slot),
+            ))
+        })
+        .collect();
+    for (&slot, &at) in mine.iter().zip(&order) {
+        if let Some(workspace) = taken[at].take() {
+            workspaces[slot] = workspace;
+        }
+    }
     let active = state.current().active_workspace;
-    let followed = order
+    let followed = mine
         .iter()
         .position(|&slot| slot == active)
-        .unwrap_or(active);
+        .and_then(|at| order.iter().position(|&moved| moved == at))
+        .map_or(active, |at| mine[at]);
     if followed == active {
         return;
     }

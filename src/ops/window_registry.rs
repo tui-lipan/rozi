@@ -178,22 +178,45 @@ mod tests {
     }
 
     /// Choosing a workspace that a torn-off window shows used to do nothing at all: the window that
-    /// shows it has to bring it forward and take focus.
+    /// shows it has to bring it forward and take focus, from a workspace key or `rozi workspace`.
     #[test]
     fn choosing_another_windows_workspace_raises_that_window() {
-        let (mut backend, revealed) = main_window_beside_window_nine();
+        for by_command in [false, true] {
+            WINDOWS.with_borrow_mut(Vec::clear);
+            let (mut backend, revealed) = main_window_beside_window_nine();
 
-        backend
-            .dispatch(Msg::RunAction(Action::SwitchWorkspace(1)))
-            .expect("switch workspace");
+            if by_command {
+                let (reply, response) = std::sync::mpsc::channel();
+                backend
+                    .dispatch(Msg::ControlRequest(crate::control::ControlEnvelope {
+                        request: crate::control::ControlRequest {
+                            command: crate::control::ControlCommand::SwitchWorkspace { index: 2 },
+                            source_pane: None,
+                            source_session: None,
+                            extension: None,
+                            caller_context: None,
+                            credential: None,
+                        },
+                        reply,
+                        worker: None,
+                        caller: None,
+                    }))
+                    .expect("workspace command");
+                assert!(response.recv().unwrap().ok);
+            } else {
+                backend
+                    .dispatch(Msg::RunAction(Action::SwitchWorkspace(1)))
+                    .expect("switch workspace");
+            }
 
-        assert_eq!(*revealed.borrow(), [Reveal::Workspace(1)]);
-        assert!(
-            backend
-                .take_host_calls()
-                .contains(&HostCall::FocusWindow(HostWindowId(5)))
-        );
-        assert_eq!(backend.state().current().active_workspace, 0);
+            assert_eq!(*revealed.borrow(), [Reveal::Workspace(1)], "{by_command}");
+            assert!(
+                backend
+                    .take_host_calls()
+                    .contains(&HostCall::FocusWindow(HostWindowId(5)))
+            );
+            assert_eq!(backend.state().current().active_workspace, 0);
+        }
     }
 
     /// "New pane" under another window's workspace switched the main window there and opened a

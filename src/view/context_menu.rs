@@ -246,6 +246,10 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
         .panes
         .iter()
         .any(|pane| !pane.closing && !pane.pinned);
+    // Another window shows it: that window has the workspace's own menu.
+    if !ctx.state.shows_workspace(slot) {
+        return vec![ContextMenuEntry::action(SWITCH, "Show window")];
+    }
     let mut windows = Vec::new();
     if ctx.state.desktop_window.is_some() {
         windows.push(

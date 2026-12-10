@@ -15,7 +15,7 @@ pub(crate) mod sidebar;
 pub(crate) mod vocabulary;
 mod which_key;
 mod widget_keys;
-mod workbar;
+pub(crate) mod workbar;
 mod workspace;
 
 pub(crate) use pane::{

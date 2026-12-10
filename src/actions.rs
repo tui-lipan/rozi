@@ -570,6 +570,14 @@ fn dispatch_action(
             };
             crate::ops::window::tear_off_pane_to_new_window(ctx, id)
         }
+        Action::TearOffWorkspace => {
+            let index = ctx.state.current().active_workspace;
+            crate::ops::window::tear_off_workspace(ctx, index)
+        }
+        Action::ReturnWorkspace => {
+            let index = ctx.state.current().active_workspace;
+            crate::ops::window::return_workspace_to_main(ctx, index)
+        }
         Action::CycleFocus(forward) => {
             if let Some(id) = cycle_focus_in_tiled_order(&mut ctx.state, forward) {
                 request_pane_focus(ctx, id);

@@ -156,6 +156,9 @@ pane leaves or exits closes. Each window's workbar lists only that window's work
 holds a single pane. Going to a pane or workspace that another window shows, from the agent
 picker, the sidebar or a workspace key, brings that window to the front. Closing the window returns
 its workspaces, with their panes, to the main window. **New window** (`new-window`) opens another window with a shell in a workspace of its own.
+**Move workspace to new window** (`tear-off-workspace`, or **Open in new window** on a workspace tab)
+moves a whole workspace into a window of its own; **Move workspace to main window**
+(`return-workspace`) gives it back.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

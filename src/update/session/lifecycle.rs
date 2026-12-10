@@ -370,7 +370,10 @@ pub(crate) fn attached(
                     .iter()
                     .any(|pane| pane.id == pane_id && !pane.closing)
             });
-            if pane_id.is_none() && ctx.state.shows_workspace(workspace_index) {
+            if pane_id.is_none()
+                && ctx.state.shows_workspace(workspace_index)
+                && ctx.state.current().workspaces[workspace_index].visible_count() == 0
+            {
                 open_pane_in = Some(workspace_index);
             }
             if let Some(pane_id) = has_pane {

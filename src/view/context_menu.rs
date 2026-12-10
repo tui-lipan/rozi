@@ -246,7 +246,21 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
         .panes
         .iter()
         .any(|pane| !pane.closing && !pane.pinned);
-    vec![
+    let mut windows = Vec::new();
+    if ctx.state.desktop_window.is_some() {
+        windows.push(
+            ContextMenuEntry::action(MAIN_WINDOW, "Move to main window")
+                .disabled(!crate::ops::window::can_return_workspace(&ctx.state, slot)),
+        );
+    }
+    if ctx.host().supports_windows() {
+        windows.push(
+            ContextMenuEntry::action(NEW_WINDOW, "Open in new window").disabled(
+                !crate::ops::window::can_tear_off_workspace(&ctx.state, slot),
+            ),
+        );
+    }
+    let mut entries = vec![
         with_shortcut(
             ctx,
             ContextMenuEntry::action(SWITCH, "Switch to"),
@@ -262,11 +276,15 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
         ContextMenuEntry::separator(),
         ContextMenuEntry::action(MOVE_LEFT, "Move left").disabled(slot == 0),
         ContextMenuEntry::action(MOVE_RIGHT, "Move right").disabled(slot >= last),
+    ];
+    entries.extend(windows);
+    entries.extend([
         ContextMenuEntry::separator(),
         ContextMenuEntry::action(KILL, "Kill panes")
             .destructive(true)
             .disabled(empty),
-    ]
+    ]);
+    entries
 }
 
 fn layout_menu(current: LayoutKind) -> ContextMenuEntry {

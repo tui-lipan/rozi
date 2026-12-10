@@ -206,6 +206,128 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
     Update::full()
 }
 
+/// Whether this window can give workspace `index` a window of its own: it shows panes there, and
+/// keeps others to show.
+pub(crate) fn can_tear_off_workspace(state: &State, index: usize) -> bool {
+    let attachment = state.current();
+    let supported = attachment.session_client.as_ref().is_some_and(|client| {
+        client.supports(crate::session::protocol::Capability::WindowWorkspaces)
+    });
+    let populated = |slot: usize| {
+        state.shows_workspace(slot) && attachment.workspaces[slot].visible_count() > 0
+    };
+    supported
+        && attachment.session_attached
+        && state.is_controller()
+        && !state.scratch_visible
+        && index < attachment.workspaces.len()
+        && populated(index)
+        && (0..attachment.workspaces.len()).any(|slot| slot != index && populated(slot))
+}
+
+/// Move workspace `index`, with its panes, layout and name, to a new window of its own.
+pub(crate) fn tear_off_workspace(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    if !ctx.host().supports_windows() {
+        return crate::pane::pty_events::notify_error(
+            ctx,
+            "Multiple windows unavailable",
+            "Run rozi-desktop to open workspaces in separate windows.",
+        )
+        .update();
+    }
+    if !can_tear_off_workspace(&ctx.state, index) {
+        return Update::none();
+    }
+    let Some(session_name) = ctx.state.current().session_name.clone() else {
+        return Update::none();
+    };
+    if ctx.state.current().active_workspace == index {
+        let stays = (0..ctx.state.current().workspaces.len()).find(|&slot| {
+            slot != index
+                && ctx.state.shows_workspace(slot)
+                && ctx.state.current().workspaces[slot].visible_count() > 0
+        });
+        if let Some(slot) = stays {
+            crate::ops::focus::switch_workspace(&mut ctx.state, slot);
+            crate::ops::focus::request_current_pane_focus(ctx);
+        }
+    }
+    let window = new_window_token();
+    let workspace = &mut ctx.state.current_mut().workspaces[index];
+    workspace.window = Some(window);
+    let focused = workspace.focused_pane;
+    let title = workspace
+        .name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map_or_else(
+            || format!("rozi — {session_name}"),
+            |name| format!("{name} — {session_name}"),
+        );
+    // The workspace is the new window's before it attaches.
+    crate::ops::session::flush_layout_commit(ctx);
+
+    let mut request = AttachRequest::new(session_name, AttachMode::Join);
+    request.remote = ctx.state.current().remote_target.clone();
+    request.window = Some(window);
+    let app = crate::app::desktop_client_app(&ctx.state.config);
+    let root = AppRoot::secondary_desktop_window(
+        ctx.state.configured(),
+        ctx.state.desktop_font_families.clone(),
+        crate::app::SecondaryWindowStart::Attach {
+            request,
+            initial_target: Some((index, focused)),
+        },
+    );
+    let win_req = WindowRequest::component(app, root, ()).title(title);
+    if let Err(err) = ctx
+        .host()
+        .open_window(win_req, ctx.link().callback(Msg::WindowOpened))
+    {
+        // Nobody will draw the workspace: it stays here.
+        ctx.state.current_mut().workspaces[index].window = None;
+        return crate::pane::pty_events::notify_error(
+            ctx,
+            "Could not open window",
+            err.to_string(),
+        )
+        .update();
+    }
+    Update::full()
+}
+
+/// Whether workspace `index` is one this separate window shows, which it can give to the main
+/// window.
+pub(crate) fn can_return_workspace(state: &State, index: usize) -> bool {
+    state.desktop_window.is_some()
+        && state.current().session_attached
+        && !state.scratch_visible
+        && state.shows_workspace(index)
+}
+
+/// Give workspace `index` of this separate window, with its panes, to the main window. A window
+/// left with no panes closes.
+pub(crate) fn return_workspace_to_main(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    if !can_return_workspace(&ctx.state, index) {
+        return Update::none();
+    }
+    ctx.state.current_mut().workspaces[index].window = None;
+    if ctx.state.current().active_workspace == index {
+        let count = ctx.state.current().workspaces.len();
+        let populated =
+            |state: &State, slot: usize| state.current().workspaces[slot].visible_count() > 0;
+        let stays = (0..count)
+            .filter(|&slot| ctx.state.shows_workspace(slot))
+            .max_by_key(|&slot| populated(&ctx.state, slot));
+        if let Some(slot) = stays {
+            crate::ops::focus::switch_workspace(&mut ctx.state, slot);
+            crate::ops::focus::request_current_pane_focus(ctx);
+        }
+    }
+    crate::ops::session::flush_layout_commit(ctx);
+    Update::full()
+}
+
 /// Open a new OS window inside the same `rozi-desktop` process (sharing GPU device and font atlas).
 ///
 /// On a session that gives windows workspaces of their own, the window takes an empty workspace and
@@ -395,5 +517,51 @@ mod tests {
         crate::ops::focus::switch_workspace(&mut state, 1);
         assert_eq!(state.current().workspaces[2].window, None);
         assert_eq!(state.current().workspaces[1].window, Some(7));
+    }
+
+    /// Moving the workspace on screen to a new window must leave this window on another of its
+    /// workspaces, and giving it back must hand it to the main window and leave it.
+    #[test]
+    fn a_workspace_moves_to_a_new_window_and_back() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
+            let (client, _rx) = crate::session::client::SessionClient::test_channel();
+            backend.state_mut().config.input.frontend = crate::config::InputFrontend::Desktop;
+            let attachment = backend.state_mut().current_mut();
+            attachment.session_name = Some("demo".into());
+            attachment.session_attached = true;
+            attachment.session_client = Some(client);
+            attachment.workspaces[1]
+                .panes
+                .push(Pane::new(3, 100, FloatRect::default()));
+            attachment.workspaces[1].focused_pane = Some(3);
+            crate::ops::focus::switch_workspace(backend.state_mut(), 1);
+            let _ = backend.take_host_calls();
+
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::TearOffWorkspace))
+                .expect("tear off");
+
+            let window = backend.state().current().workspaces[1].window;
+            assert!(window.is_some(), "the workspace is the new window's");
+            assert_eq!(backend.state().current().active_workspace, 0);
+            assert!(
+                backend
+                    .take_host_calls()
+                    .iter()
+                    .any(|call| matches!(call, tui_lipan::host::HostCall::OpenWindow { .. }))
+            );
+
+            // The new window gives it back.
+            backend.state_mut().desktop_window = window;
+            backend.state_mut().current_mut().active_workspace = 1;
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::ReturnWorkspace))
+                .expect("return");
+            let attachment = backend.state().current();
+            assert_eq!(attachment.workspaces[1].window, None);
+            assert_eq!(attachment.workspaces[1].panes.len(), 1);
+            assert!(!backend.state().shows_workspace(attachment.active_workspace));
+        });
     }
 }

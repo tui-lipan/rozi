@@ -390,10 +390,29 @@ pub(crate) fn render_workspace_panes(
         if !layer.panes.includes(pane) {
             continue;
         }
-        // A pane away in a drag to another window shows only beside the pointer.
-        if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
-            continue;
-        }
+        // A pane away in a drag to another window shows only beside the pointer, once it has
+        // shrunk into the picture of it there.
+        let leaving = if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
+            let Some(to) = ctx
+                .state
+                .drag_and_drop
+                .leave_to(pane.id)
+                .filter(|_| pane_surfaces)
+            else {
+                continue;
+            };
+            let shrunk = ctx.transition(
+                crate::ops::window_drag::leave_key(pane.id),
+                1.0_f32,
+                crate::ops::window_drag::LEAVE,
+            );
+            if shrunk >= 1.0 {
+                continue;
+            }
+            Some(to)
+        } else {
+            None
+        };
         // Floating geometry is stored in canvas-origin coordinates; translate it by the (possibly
         // negative) letterbox origin so a follower's floats sit inside the centered canvas. This is
         // a no-op for the controller and local sessions, where `bounds` starts at the origin.
@@ -595,7 +614,18 @@ pub(crate) fn render_workspace_panes(
             PaneKind::Tiled
         };
         let fade = animation::pane_fade(ctx, pane);
-        let (layout_rect, surface_style, surface_motion) = if pane_surfaces && !scales {
+        let (layout_rect, surface_style, surface_motion) = if let Some(to) = leaving {
+            (
+                to,
+                animation::PaneSurfaceStyle {
+                    promote: true,
+                    opacity: ctx.state.config.desktop_floating_inactive_opacity * 0.75,
+                    chrome: Some(animation::lifted_pane_chrome()),
+                    ..animation::PaneSurfaceStyle::default()
+                },
+                true,
+            )
+        } else if pane_surfaces && !scales {
             let local_moving = ctx
                 .state
                 .moving_pane
@@ -853,7 +883,11 @@ pub(crate) fn render_workspace_panes(
             animation::pane_surface(
                 element,
                 layer.pane_rect_key(pane.id),
-                config,
+                if leaving.is_some() {
+                    crate::ops::window_drag::LEAVE
+                } else {
+                    config
+                },
                 surface_motion,
                 animation::PaneSurfaceStyle {
                     motion_from,

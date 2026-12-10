@@ -546,6 +546,10 @@ mod tests {
             assert!(window.is_some(), "the workspace is the new window's");
             assert_eq!(backend.state().current().active_workspace, 0);
             assert!(
+                crate::view::workbar::workspace_tab_slots(backend.state()).contains(&1),
+                "the main window keeps the workspace's tab, so the numbers stay put"
+            );
+            assert!(
                 backend
                     .take_host_calls()
                     .iter()

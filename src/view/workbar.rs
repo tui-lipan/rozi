@@ -1165,6 +1165,13 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
                 count,
             ))
             .vacant(vacant);
+            // Another window shows it: the tab brings that window forward and stays in its slot.
+            if !state.shows_workspace(idx) {
+                return tab
+                    .reorderable(false)
+                    .style(theme.muted)
+                    .semantic_description("in another window");
+            }
             let status = [
                 vacant.then_some("empty"),
                 recording.then_some("recording"),
@@ -1485,9 +1492,10 @@ pub(crate) fn workspace_marker_color(
 }
 
 /// The workspace slots with a tab: at least the first 5, growing to include the active workspace
-/// and the highest one that currently holds panes, less those another window shows. A desktop
-/// window has a tab for each workspace it owns and no others.
-fn workspace_tab_slots(state: &crate::state::State) -> Vec<usize> {
+/// and the highest one that currently holds panes. The main view keeps a dimmed tab for a
+/// workspace another window shows, so the numbers stay put; a desktop window has a tab for each
+/// workspace it owns and no others.
+pub(crate) fn workspace_tab_slots(state: &crate::state::State) -> Vec<usize> {
     let all = 0..state.current().workspaces.len();
     if state.desktop_window.is_some() {
         return all.filter(|&index| state.shows_workspace(index)).collect();
@@ -1497,7 +1505,7 @@ fn workspace_tab_slots(state: &crate::state::State) -> Vec<usize> {
         .workspaces
         .iter()
         .enumerate()
-        .filter(|&(idx, ws)| ws.visible_count() > 0 && state.shows_workspace(idx))
+        .filter(|&(idx, ws)| ws.visible_count() > 0 || !state.shows_workspace(idx))
         .map(|(idx, _)| idx + 1)
         .max()
         .unwrap_or(0);
@@ -1505,9 +1513,7 @@ fn workspace_tab_slots(state: &crate::state::State) -> Vec<usize> {
         .max(state.current().active_workspace + 1)
         .max(5)
         .min(state.current().workspaces.len());
-    (0..count)
-        .filter(|&index| state.shows_workspace(index))
-        .collect()
+    (0..count).collect()
 }
 
 pub(crate) fn empty_workspace_panel(input: &InputConfig, theme: &Theme) -> Element {

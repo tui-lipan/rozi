@@ -4548,6 +4548,20 @@ mod tests {
         (backend, (canvas.cols, canvas.rows))
     }
 
+    /// A script must be able to tell which workspaces a separate desktop window shows.
+    #[test]
+    fn layout_get_names_the_window_that_shows_a_workspace() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(crate::AppRoot::default());
+            backend.state_mut().current_mut().workspaces[1].window = Some(9);
+            let report = dispatch(&mut backend, ControlCommand::LayoutGet { workspace: None });
+            let report: crate::control::LayoutReport =
+                serde_json::from_value(report.data.expect("layout data")).expect("a LayoutReport");
+            let windows: Vec<_> = report.workspaces.iter().map(|w| w.window).collect();
+            assert_eq!(windows[..3], [None, Some(9), None]);
+        });
+    }
+
     /// Moves and swaps, like `pane set`, must commit the document a session server would write.
     #[test]
     fn a_ui_moves_and_swaps_panes_into_the_document_a_session_server_would_write() {

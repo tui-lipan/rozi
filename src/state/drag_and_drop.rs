@@ -38,6 +38,9 @@ pub struct DragAndDropState {
     pub(crate) pane_out: Option<PaneOut>,
     /// A pane another desktop window is dragging over this one.
     pub(crate) pane_in: Option<PaneIn>,
+    /// A pane just dropped on this window, with where the picture of it beside the pointer was,
+    /// in root cells. Its first frame here starts from there.
+    pub(crate) arrival: std::cell::Cell<Option<(PaneId, tui_lipan::FloatRect)>>,
 }
 
 /// A pane dragged out of this window. The platform carries it once the drag has started.
@@ -45,6 +48,8 @@ pub struct DragAndDropState {
 pub(crate) struct PaneOut {
     pub pane_id: PaneId,
     pub started: bool,
+    /// The pane is away with the platform: this window does not draw it until it lands.
+    pub away: bool,
     /// The platform would not start it. Released with the press, like one never started.
     pub failed: bool,
 }
@@ -66,6 +71,14 @@ pub(crate) struct PaneIn {
     pub stand_in: Option<Box<crate::state::Pane>>,
 }
 
+impl DragAndDropState {
+    /// Whether pane `id` is away in a drag to another window, so this window leaves it out.
+    pub(crate) fn is_away(&self, id: PaneId) -> bool {
+        self.pane_out
+            .is_some_and(|out| out.away && out.pane_id == id)
+    }
+}
+
 impl Default for DragAndDropState {
     fn default() -> Self {
         Self {
@@ -76,6 +89,7 @@ impl Default for DragAndDropState {
             attachment_epoch: 0,
             pane_out: None,
             pane_in: None,
+            arrival: std::cell::Cell::new(None),
         }
     }
 }

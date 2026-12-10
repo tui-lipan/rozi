@@ -31,6 +31,10 @@ struct Payload {
     session: SessionInstanceId,
     pane: PaneId,
     generation: u64,
+    /// The size of the pane's picture beside the pointer, in pixels, so the window it lands in
+    /// can start it from there.
+    #[serde(default)]
+    picture: Option<(u32, u32)>,
 }
 
 /// Whether panes can be dragged between windows here.
@@ -45,13 +49,14 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
     if ctx.state.drag_and_drop.pane_out.is_some() || ctx.state.scratch_visible || !available(ctx) {
         return;
     }
-    let Some(payload) = payload(&ctx.state, id) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_vec(&payload) else {
+    let Some(mut payload) = payload(&ctx.state, id) else {
         return;
     };
     let image = image(&ctx.state, id);
+    payload.picture = image.as_ref().and_then(|(_, _, size)| *size);
+    let Ok(payload) = serde_json::to_vec(&payload) else {
+        return;
+    };
     let host = ctx.host_drag_and_drop();
     host.send(&ProgramCommand::Offer {
         operations: DropOperations::MOVE,
@@ -67,7 +72,7 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
         &payload,
         &mut out,
     );
-    if let Some((format, bytes)) = image {
+    if let Some((format, bytes, _)) = image {
         stream(
             &ProgramCommand::PresentImage {
                 image: 1,
@@ -87,6 +92,7 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
     ctx.state.drag_and_drop.pane_out = Some(PaneOut {
         pane_id: id,
         started: false,
+        away: false,
         failed: false,
     });
 }
@@ -94,9 +100,15 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
 /// The widest and tallest a pane's picture beside the pointer is drawn, in pixels.
 const PICTURE_SIZE: (u16, u16) = (480, 360);
 
-/// What shows beside the pointer while pane `id` is dragged: a small picture of its screen, or its
-/// title when that cannot be drawn.
-fn image(state: &State, id: PaneId) -> Option<(DragImageFormat, Vec<u8>)> {
+/// A drag image: its format, its bytes, and its size in pixels when it is a picture.
+type Picture = (DragImageFormat, Vec<u8>, Option<(u32, u32)>);
+
+/// How wide the frame around a pane's picture is, in pixels.
+const PICTURE_BORDER: u32 = 2;
+
+/// What shows beside the pointer while pane `id` is dragged: a small framed picture of its screen,
+/// with its size in pixels, or its title when that cannot be drawn.
+fn image(state: &State, id: PaneId) -> Option<Picture> {
     let pane = state
         .active_workspace_ref()
         .panes
@@ -123,11 +135,56 @@ fn image(state: &State, id: PaneId) -> Option<(DragImageFormat, Vec<u8>)> {
         };
         frame.to_png(&options).ok()
     });
-    if let Some(png) = picture {
-        return Some((DragImageFormat::Png, png));
+    let border = state
+        .theme
+        .border_active
+        .to_rgb()
+        .unwrap_or((255, 255, 255));
+    if let Some((png, size)) = picture.and_then(|png| framed(&png, border)) {
+        return Some((DragImageFormat::Png, png, Some(size)));
     }
     let title = pane.titlebar_title(state.current().remote_target.is_some());
-    Some((DragImageFormat::Text, title.into_bytes()))
+    Some((DragImageFormat::Text, title.into_bytes(), None))
+}
+
+/// `png` inside a frame of `color`, [`PICTURE_BORDER`] pixels wide, with its new size.
+fn framed(png: &[u8], color: (u8, u8, u8)) -> Option<(Vec<u8>, (u32, u32))> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    let channels = match info.color_type {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        _ => return None,
+    };
+    let (width, height) = (info.width, info.height);
+    let (outer_w, outer_h) = (width + PICTURE_BORDER * 2, height + PICTURE_BORDER * 2);
+    let frame = [color.0, color.1, color.2, 255];
+    let mut out = Vec::with_capacity((outer_w * outer_h * 4) as usize);
+    for y in 0..outer_h {
+        for x in 0..outer_w {
+            let inside = (PICTURE_BORDER..PICTURE_BORDER + width).contains(&x)
+                && (PICTURE_BORDER..PICTURE_BORDER + height).contains(&y);
+            if inside {
+                let at = (((y - PICTURE_BORDER) * width + x - PICTURE_BORDER) as usize) * channels;
+                out.extend_from_slice(&pixels[at..at + 3]);
+                out.push(if channels == 4 { pixels[at + 3] } else { 255 });
+            } else {
+                out.extend_from_slice(&frame);
+            }
+        }
+    }
+    let mut encoded = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut encoded, outer_w, outer_h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(&out).ok()?;
+    }
+    Some((encoded, (outer_w, outer_h)))
 }
 
 fn stream(command: &ProgramCommand, bytes: &[u8], out: &mut Vec<u8>) {
@@ -153,6 +210,7 @@ fn payload(state: &State, id: PaneId) -> Option<Payload> {
         session: attachment.session_instance.clone()?,
         pane: id,
         generation: pane.pty_generation,
+        picture: None,
     })
 }
 
@@ -176,6 +234,7 @@ fn source_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
     match event {
         TerminalEvent::DragStarted => {
             out.started = true;
+            out.away = true;
             // The platform has the pointer now: the pane goes back to its slot until a window
             // takes it, and no release comes to end the move.
             crate::ops::resize_move::hand_move_to_platform(ctx);
@@ -375,5 +434,77 @@ fn take(ctx: &mut Context<AppRoot>, payload: &Payload, x: u16, y: u16) -> bool {
     crate::ops::resize_move::place_dropped_pane(ctx, payload.pane, x, y);
     crate::ops::focus::focus_pane(&mut ctx.state, payload.pane);
     crate::ops::focus::request_pane_focus(ctx, payload.pane);
+    // Dropped back on the window it left, it is here again.
+    if let Some(out) = ctx.state.drag_and_drop.pane_out.as_mut()
+        && out.pane_id == payload.pane
+    {
+        out.away = false;
+    }
+    arrive(ctx, payload, x, y);
     true
+}
+
+/// Start pane `payload.pane`, just placed, from the picture of it the pointer carried: its top-left
+/// corner at the pointer, `(x, y)`.
+fn arrive(ctx: &mut Context<AppRoot>, payload: &Payload, x: u16, y: u16) {
+    let (Some((width, height)), Some(cell)) = (payload.picture, ctx.cell_size()) else {
+        return;
+    };
+    if cell.width == 0 || cell.height == 0 {
+        return;
+    }
+    let from = tui_lipan::FloatRect {
+        x: f32::from(x),
+        y: f32::from(y),
+        w: (width as f32 / cell.width as f32).max(1.0),
+        h: (height as f32 / cell.height as f32).max(1.0),
+    };
+    ctx.state
+        .drag_and_drop
+        .arrival
+        .set(Some((payload.pane, from)));
+    // Without pane surfaces, the pane's rect transition carries it from there.
+    ctx.restart_transition_from(
+        format!("rozi-pane-rect-{}", payload.pane),
+        from,
+        from,
+        crate::layout::anim::instant_transition(),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pane's picture beside the pointer gets a frame in the border colour, and the size the
+    /// window it lands in starts it from counts the frame.
+    #[test]
+    fn a_pane_picture_is_framed_and_reports_its_framed_size() {
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 3, 2);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[10; 3 * 2 * 3]).unwrap();
+        }
+
+        let (framed_png, size) = framed(&png, (200, 100, 50)).expect("framed");
+
+        let border = PICTURE_BORDER;
+        assert_eq!(size, (3 + border * 2, 2 + border * 2));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(framed_png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), size);
+        let at = |x: u32, y: u32| {
+            let i = ((y * info.width + x) * 4) as usize;
+            pixels[i..i + 4].to_vec()
+        };
+        assert_eq!(at(0, 0), [200, 100, 50, 255]);
+        assert_eq!(at(border, border), [10, 10, 10, 255]);
+        assert_eq!(at(info.width - 1, info.height - 1), [200, 100, 50, 255]);
+    }
 }

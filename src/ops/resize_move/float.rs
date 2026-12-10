@@ -788,6 +788,19 @@ pub(crate) fn incoming_drop_preview(
     (rect, stand_in)
 }
 
+/// The canvas rect tiled pane `id` of the active workspace, away in a drag to another window, would
+/// take if dropped back at root point `(x, y)`. Measured with the pane itself left out, as it is
+/// drawn while away.
+pub(crate) fn returning_drop_preview(
+    state: &mut State,
+    id: PaneId,
+    x: u16,
+    y: u16,
+    viewport: Rect,
+) -> Option<FloatRect> {
+    tiled_drop_preview(state, id, x, y, viewport)
+}
+
 /// How close to the strip's visible edge, in cells, a dragged pane's pointer scrolls it. Wider than
 /// a ScrollView's two-row zone: a column is a big target, and a thin strip at the screen edge is
 /// hard to hit with a pane in hand.

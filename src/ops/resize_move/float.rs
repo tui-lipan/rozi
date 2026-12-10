@@ -285,7 +285,7 @@ pub(crate) fn end_move(
             && ctx.host().supports_windows()
             && crate::ops::window::can_tear_off_pane(&ctx.state, id);
         if should_tear_off {
-            return crate::ops::window::tear_off_pane_to_new_window(ctx, id);
+            return crate::ops::window::tear_off_pane_to_new_window(ctx, id, true);
         }
         if session.was_floating {
             let snapped = FloatRect {

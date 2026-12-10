@@ -841,7 +841,7 @@ mod tests {
     }
 
     /// A workspace tab dragged out of the window and dropped where no window takes it opens in a
-    /// window of its own.
+    /// window of its own; Esc keeps it here.
     #[test]
     fn a_workspace_tab_dropped_outside_every_window_opens_in_a_new_one() {
         crate::test_support::on_large_stack(|| {
@@ -860,21 +860,33 @@ mod tests {
                     FloatRect::default(),
                 ));
             }
-            h.backend
-                .dispatch(crate::Msg::WorkspaceTabOutside(1))
-                .unwrap();
-            let sent = h.sent_to_host();
-            assert!(sent.iter().any(|command| matches!(
-                command,
-                ProgramCommand::Offer { mimes, .. }
-                    if mimes[..] == [Arc::from(crate::ops::workspace_drag::WORKSPACE_MIME)]
-            )));
-            assert!(sent.contains(&ProgramCommand::StartDrag));
-            let _ = h.backend.take_host_calls();
+            let drag_out = |h: &mut Harness| {
+                h.backend
+                    .dispatch(crate::Msg::WorkspaceTabOutside(1))
+                    .unwrap();
+                let sent = h.sent_to_host();
+                assert!(sent.iter().any(|command| matches!(
+                    command,
+                    ProgramCommand::Offer { mimes, .. }
+                        if mimes[..] == [Arc::from(crate::ops::workspace_drag::WORKSPACE_MIME)]
+                )));
+                assert!(sent.contains(&ProgramCommand::StartDrag));
+                let _ = h.backend.take_host_calls();
+                h.host(TerminalEvent::DragStarted);
+            };
 
-            h.host(TerminalEvent::DragStarted);
-            h.host(TerminalEvent::DragFinished { canceled: true });
+            drag_out(&mut h);
+            h.host(TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            });
+            assert!(h.backend.state().current().workspaces[1].window.is_none());
 
+            drag_out(&mut h);
+            h.host(TerminalEvent::DragFinished {
+                canceled: false,
+                operation: Some(DropOperation::None),
+            });
             assert!(h.backend.state().current().workspaces[1].window.is_some());
             assert!(
                 h.backend

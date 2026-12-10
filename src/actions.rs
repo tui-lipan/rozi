@@ -568,11 +568,11 @@ fn dispatch_action(
             let Some(id) = ctx.state.focused_pane() else {
                 return Update::none();
             };
-            crate::ops::window::tear_off_pane_to_new_window(ctx, id)
+            crate::ops::window::tear_off_pane_to_new_window(ctx, id, false)
         }
         Action::TearOffWorkspace => {
             let index = ctx.state.current().active_workspace;
-            crate::ops::window::tear_off_workspace(ctx, index)
+            crate::ops::window::tear_off_workspace(ctx, index, false)
         }
         Action::ReturnWorkspace => {
             let index = ctx.state.current().active_workspace;

@@ -90,8 +90,12 @@ pub(crate) fn close_if_emptied(ctx: &mut Context<AppRoot>) {
 /// Tear pane `id` off into a window of its own: the pane moves to an empty workspace that the new
 /// window owns, keeping its live PTY and scrollback. That workspace leaves this window's workbar
 /// and shows in the new window alone, which arranges it at its own size. Closing the window gives
-/// the workspace back.
-pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
+/// the workspace back. With `at_pointer`, the window opens at the pointer.
+pub(crate) fn tear_off_pane_to_new_window(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    at_pointer: bool,
+) -> Update {
     if !ctx.host().supports_windows() {
         return crate::pane::pty_events::notify_error(
             ctx,
@@ -192,6 +196,11 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
         },
     );
     let win_req = WindowRequest::component(app, root, ()).title(window_title);
+    let win_req = if at_pointer {
+        win_req.at_pointer()
+    } else {
+        win_req
+    };
     if let Err(err) = ctx
         .host()
         .open_window(win_req, ctx.link().callback(Msg::WindowOpened))
@@ -225,8 +234,13 @@ pub(crate) fn can_tear_off_workspace(state: &State, index: usize) -> bool {
         && (0..attachment.workspaces.len()).any(|slot| slot != index && populated(slot))
 }
 
-/// Move workspace `index`, with its panes, layout and name, to a new window of its own.
-pub(crate) fn tear_off_workspace(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+/// Move workspace `index`, with its panes, layout and name, to a new window of its own, opened at
+/// the pointer with `at_pointer`.
+pub(crate) fn tear_off_workspace(
+    ctx: &mut Context<AppRoot>,
+    index: usize,
+    at_pointer: bool,
+) -> Update {
     if !ctx.host().supports_windows() {
         return crate::pane::pty_events::notify_error(
             ctx,
@@ -252,14 +266,16 @@ pub(crate) fn tear_off_workspace(ctx: &mut Context<AppRoot>, index: usize) -> Up
             crate::ops::focus::request_current_pane_focus(ctx);
         }
     }
-    open_window_holding(ctx, &session_name, &[index])
+    open_window_holding(ctx, &session_name, &[index], at_pointer)
 }
 
-/// Open a window of its own for workspaces `indices` of the main view, the first shown first.
+/// Open a window of its own for workspaces `indices` of the main view, the first shown first, at
+/// the pointer with `at_pointer`.
 fn open_window_holding(
     ctx: &mut Context<AppRoot>,
     session_name: &str,
     indices: &[usize],
+    at_pointer: bool,
 ) -> Update {
     let Some(&index) = indices.first() else {
         return Update::none();
@@ -294,6 +310,11 @@ fn open_window_holding(
         },
     );
     let win_req = WindowRequest::component(app, root, ()).title(title);
+    let win_req = if at_pointer {
+        win_req.at_pointer()
+    } else {
+        win_req
+    };
     if let Err(err) = ctx
         .host()
         .open_window(win_req, ctx.link().callback(Msg::WindowOpened))
@@ -363,7 +384,7 @@ pub(crate) fn reopen_windows(ctx: &mut Context<AppRoot>) {
         }
     }
     for (_, indices) in groups {
-        let _ = open_window_holding(ctx, &session_name, &indices);
+        let _ = open_window_holding(ctx, &session_name, &indices, false);
     }
 }
 

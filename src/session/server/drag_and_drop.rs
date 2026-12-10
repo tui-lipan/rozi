@@ -70,7 +70,11 @@ impl PaneDragAndDrop {
             TerminalEvent::DragLeave.encode(drop_id, &mut bytes);
         }
         if self.dragging {
-            TerminalEvent::DragFinished { canceled: true }.encode(drag_id, &mut bytes);
+            TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            }
+            .encode(drag_id, &mut bytes);
         }
         *self = Self::default();
         bytes
@@ -380,7 +384,10 @@ mod tests {
 
         state.observe_command(&ProgramCommand::StartDrag);
         assert!(state.busy());
-        state.observe_written(&written(&[TerminalEvent::DragFinished { canceled: false }]));
+        state.observe_written(&written(&[TerminalEvent::DragFinished {
+            canceled: false,
+            operation: None,
+        }]));
         assert!(!state.busy());
     }
 
@@ -403,7 +410,13 @@ mod tests {
             events,
             [
                 (Some(4), TerminalEvent::DragLeave),
-                (Some(7), TerminalEvent::DragFinished { canceled: true }),
+                (
+                    Some(7),
+                    TerminalEvent::DragFinished {
+                        canceled: true,
+                        operation: None,
+                    }
+                ),
             ]
         );
         assert!(!state.busy());
@@ -422,7 +435,10 @@ mod tests {
         };
         for cleanup in [
             TerminalEvent::DragLeave,
-            TerminalEvent::DragFinished { canceled: true },
+            TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            },
             TerminalEvent::DragFailed(DndError::with_description(
                 ErrorCode::PermissionDenied,
                 "canceled",

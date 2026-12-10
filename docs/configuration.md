@@ -693,7 +693,8 @@ with `cargo install rozi`, has none, so it shows neither the dialog nor the comm
 | `pane_error` | bool | `true` | Notifies when an agent, one of its conversations, or a pane's own status fails in a pane you are not looking at. |
 | `bell` | bool | `true` | Marks an unattended pane urgent when it rings the terminal bell (BEL), unless it is running an agent. Works even when `enabled` is off. |
 
-Desktop notifications go through the platform's notification service and are best effort.
+Desktop notifications go through the platform's notification service and are best effort. In
+`rozi-desktop`, clicking a notification about a pane brings its window forward and shows the pane.
 
 `pane_blocked`, `pane_done`, and `pane_error` also cover agents in other local sessions and in sessions on a
 [connected remote host](remote.md#agents-on-a-machine-you-are-not-in) that this client is not

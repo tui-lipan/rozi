@@ -585,6 +585,11 @@ pub enum Msg {
     /// can point at a different agent by the time it is used.
     AgentPickerSelect(crate::state::AgentLocation),
     AgentPickerActivate(crate::state::AgentLocation),
+    /// The user clicked a desktop notification about `pane` of the session `session` was then.
+    NotificationClicked {
+        session: Option<crate::session::protocol::SessionInstanceId>,
+        pane: crate::pane::id::PaneId,
+    },
     /// Ctrl+Enter in the Agents view: switch to a background conversation, or reopen it in a new
     /// pane, whichever Enter does not.
     AgentPickerActivateOther(crate::state::AgentLocation),

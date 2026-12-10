@@ -69,7 +69,8 @@ pub fn has_window_workspaces(layout: &SharedLayout) -> bool {
 
 /// `proposed` as it lands on `current` from `writer`: the writer's own workspaces from
 /// `proposed`, everything else from `current`. A writer may hand a workspace it arranges to
-/// another window, or a window give one back to the main view.
+/// another window, or a window give one back to the main view. A pane the writer moved into one of
+/// its workspaces, dragged there from another window, leaves the workspace it was in.
 pub fn merge_commit(
     current: &SharedLayout,
     proposed: SharedLayout,
@@ -94,6 +95,7 @@ pub fn merge_commit(
         };
         merged.workspaces.extend(workspace);
     }
+    merged.release_moved_panes(&editable);
     merged
 }
 
@@ -186,11 +188,11 @@ mod tests {
         // Both writers propose a document where everything moved: each keeps only its part.
         let proposed = layout(
             80,
-            vec![workspace(0, None, &[1]), workspace(1, Some(7), &[3, 2])],
+            vec![workspace(0, None, &[2, 1]), workspace(1, Some(7), &[3, 2])],
         );
 
         let by_controller = merge_commit(&current, proposed.clone(), LayoutWriter::Controller);
-        assert_eq!(panes_of(&by_controller, 0), [1]);
+        assert_eq!(panes_of(&by_controller, 0), [2, 1]);
         assert_eq!(
             panes_of(&by_controller, 1),
             [3],
@@ -204,10 +206,11 @@ mod tests {
         let by_window = merge_commit(&current, proposed, LayoutWriter::Window(7));
         assert_eq!(
             panes_of(&by_window, 0),
-            [1, 2],
-            "the main view is not the window's"
+            [1],
+            "the main view is not the window's, but the pane it took leaves it"
         );
         assert_eq!(panes_of(&by_window, 1), [3, 2]);
+        assert!(by_window.validate().is_ok(), "no pane is in two workspaces");
         assert_eq!(
             by_window.canvas_cols, 100,
             "a window leaves the document canvas alone"

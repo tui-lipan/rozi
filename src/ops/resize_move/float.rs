@@ -260,6 +260,9 @@ pub(crate) fn move_pane(
     arm_drag_edge_scroll(ctx);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     publish_tiled_drag(ctx, session);
+    if outside && session.is_some() {
+        crate::ops::window_drag::start(ctx, id);
+    }
     Update::full()
 }
 
@@ -271,6 +274,7 @@ pub(crate) fn end_move(
     outside: bool,
 ) -> Update {
     crate::ops::session::flush_live_layout_gesture(ctx);
+    crate::ops::window_drag::released(&mut ctx.state);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     if session.is_some() {
         ctx.state.moving_pane = None;
@@ -309,6 +313,29 @@ pub(crate) fn end_move(
         }
     }
     Update::full()
+}
+
+/// The platform took over a pane drag that left the window, to carry the pane to another one. The
+/// pane goes back to where it was; the window it is dropped on decides where it goes next.
+pub(crate) fn hand_move_to_platform(ctx: &mut Context<AppRoot>) {
+    crate::ops::session::flush_live_layout_gesture(ctx);
+    let Some(session) = ctx.state.moving_pane.take() else {
+        return;
+    };
+    if !session.was_floating {
+        ctx.state.animation = GeometryAnimation::TileFloat;
+        crate::ops::session::finish_published_drag(ctx);
+    }
+}
+
+/// Place pane `id`, just brought into the active workspace, where it was dropped: root cell
+/// `(x, y)`. A floating pane keeps its own place.
+pub(crate) fn place_dropped_pane(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) {
+    let floating = active_pane_mut(&mut ctx.state, id).is_none_or(|pane| pane.floating);
+    if !floating {
+        let viewport = ctx.viewport();
+        drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
+    }
 }
 
 /// End any pointer gesture on the shared workspace before a discrete change to the shared layout.

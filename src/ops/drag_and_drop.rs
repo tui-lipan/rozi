@@ -211,6 +211,8 @@ fn sync_registration(ctx: &mut Context<AppRoot>) {
     if !host.supported() {
         return;
     }
+    // Panes dragged between desktop windows arrive as drops of their own type.
+    let windows = crate::ops::window_drag::available(ctx);
     let wanted = if ctx.state.config.clipboard.drag_and_drop {
         let panes = registered_panes(&ctx.state);
         let mut mimes: Vec<String> = panes
@@ -219,11 +221,19 @@ fn sync_registration(ctx: &mut Context<AppRoot>) {
             .flat_map(|drops| drops.mimes.iter().cloned())
             .filter(|mime| tui_lipan::dnd::is_valid_mime(mime))
             .collect();
+        if windows {
+            mimes.push(crate::ops::window_drag::PANE_MIME.to_owned());
+        }
         mimes.sort();
         mimes.dedup();
         HostRegistration {
             accepting: Some(mimes),
             offering: panes.iter().any(|pane| pane.drags.is_some()),
+        }
+    } else if windows {
+        HostRegistration {
+            accepting: Some(vec![crate::ops::window_drag::PANE_MIME.to_owned()]),
+            offering: false,
         }
     } else {
         HostRegistration::default()

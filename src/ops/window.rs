@@ -66,6 +66,27 @@ fn new_window_token() -> crate::layout::shared::WindowToken {
     u64::from_le_bytes(bytes).max(1)
 }
 
+/// Close this desktop window once it shows no pane: its last one went to another window, or
+/// exited. A window that has shown none yet is still opening.
+pub(crate) fn close_if_emptied(ctx: &mut Context<AppRoot>) {
+    let state = &ctx.state;
+    if state.desktop_window.is_none() || !state.current().session_attached {
+        return;
+    }
+    let shows_panes = state
+        .current()
+        .workspaces
+        .iter()
+        .enumerate()
+        .any(|(index, workspace)| workspace.visible_count() > 0 && state.shows_workspace(index));
+    if shows_panes {
+        ctx.state.window_showed_panes = true;
+    } else if std::mem::take(&mut ctx.state.window_showed_panes) {
+        crate::ops::window_registry::forget(ctx);
+        let _ = crate::ops::exit::detach_window(ctx);
+    }
+}
+
 /// Tear pane `id` off into a window of its own: the pane moves to an empty workspace that the new
 /// window owns, keeping its live PTY and scrollback. That workspace leaves this window's workbar
 /// and shows in the new window alone, which arranges it at its own size. Closing the window gives

@@ -149,8 +149,10 @@ or **Input › Drop preview** in Settings. An empty frame then shows the slot it
 
 In `rozi-desktop`, dragging a pane outside the window and releasing moves it to a workspace of its
 own in a new window (also available as **Move pane to new window** in the command palette, or
-`tear-off-pane` in `[keys]`). The pane keeps running, and the new window sizes and arranges it on
-its own. Each window's workbar lists only that window's workspaces, and is hidden while the window
+`tear-off-pane` in `[keys]`). Released over another window of the same session, it joins that
+window's workspace where you drop it. A small picture of the pane follows the pointer on the way.
+The pane keeps running, and the new window sizes and arranges it on its own. A window whose last
+pane leaves or exits closes. Each window's workbar lists only that window's workspaces, and is hidden while the window
 holds a single pane. Going to a pane or workspace that another window shows, from the agent
 picker, the sidebar or a workspace key, brings that window to the front. Closing the window returns
 its workspaces, with their panes, to the main window. **New window** (`new-window`) opens another window on the same session.

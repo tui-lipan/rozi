@@ -1484,6 +1484,9 @@ fn post_update_sync(
     // Repairs: each workspace's own remembered focus, which a pinned pane must not overwrite.
     crate::ops::focus::note_unpinned_focus(&mut ctx.state);
 
+    // Repairs: a torn-off desktop window left without panes closes.
+    crate::ops::window::close_if_emptied(ctx);
+
     // Layout commit chokepoint: after every message, schedule a bounded trailing-edge diff. The
     // flush message itself is excluded so an idle client does not perpetually re-arm the timer.
     if !is_layout_flush {

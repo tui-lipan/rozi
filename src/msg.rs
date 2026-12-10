@@ -543,6 +543,8 @@ pub enum Msg {
     SessionPickerQueryChanged(String),
     SessionPickerSelect(usize),
     SessionPickerActivate(usize),
+    /// Open the Sessions picker row at this index in a new desktop window.
+    SessionPickerActivateInNewWindow(usize),
     /// Show the Sessions picker tab at this index of [`crate::ops::session::session_picker_tabs`].
     SessionPickerTab(usize),
     /// Go to this client's scratch session from the picker (`Ctrl+T`, or `Enter` with nothing to

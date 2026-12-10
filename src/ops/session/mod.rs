@@ -6,11 +6,12 @@ pub(crate) mod open;
 pub(crate) mod remotes;
 
 pub(crate) use attach::{
-    CONNECT_HOLD, ParkLease, abandon_session_reconnect, apply_pending_background_closes,
-    arm_connect_hold, attach_session_by_name, begin_named_attach_parking,
-    clear_pending_session_action, connect_hold_elapsed, disconnect_host, ensure_session_for_pty,
-    enter_launcher, enter_sessionless, handle_offline_session_key, held_ephemeral_session_in,
-    holding_previous_view, install_fresh_attachment, install_pending_attach, kill_current_session,
+    CONNECT_HOLD, ParkLease, SessionDestination, abandon_session_reconnect,
+    apply_pending_background_closes, arm_connect_hold, attach_session_by_name,
+    begin_named_attach_parking, clear_pending_session_action, connect_hold_elapsed,
+    disconnect_host, ensure_session_for_pty, enter_launcher, enter_sessionless,
+    handle_offline_session_key, held_ephemeral_session_in, holding_previous_view,
+    install_fresh_attachment, install_pending_attach, kill_current_session,
     land_on_surviving_session, may_shutdown_ephemeral, needs_session_for_pty,
     park_current_and_install, park_current_session, reconnect_after_transport_loss,
     reconnect_current_session, recreate_lost_remote_session, release_background_for_exit,
@@ -30,18 +31,18 @@ pub(crate) use discovery::{
     seed_host_registry,
 };
 pub(crate) use lifecycle::{
-    activate_discovered_session, activate_selected_session, apply_rename_session,
-    can_restart_discovered_session, clear_pending_session_arms, close_rename_session,
-    close_session_picker, connect_session_picker_host, disconnect_discovered_attachment,
-    disconnect_selected_attachment, disconnect_selected_host, host_can_disconnect,
-    kill_discovered_session, kill_or_forget_session, kill_selected_session, open_create_session,
-    open_create_session_on_host, open_ephemeral_session, open_leave_prompt, open_rename_session,
-    open_session_picker, open_startup_session_picker, restart_discovered_session,
-    restart_selected_session, select_session_picker_tab, session_picker_can_create,
-    session_picker_creation_target, session_picker_tabs, session_picker_unreached_host,
-    session_row_can_disconnect, session_row_can_kill, session_row_can_restart,
-    session_row_is_current, session_row_is_last_seen, session_row_is_restorable,
-    set_session_picker_query,
+    activate_discovered_session, activate_selected_session, activate_selected_session_in,
+    apply_rename_session, can_restart_discovered_session, clear_pending_session_arms,
+    close_rename_session, close_session_picker, connect_session_picker_host,
+    disconnect_discovered_attachment, disconnect_selected_attachment, disconnect_selected_host,
+    host_can_disconnect, kill_discovered_session, kill_or_forget_session, kill_selected_session,
+    open_create_session, open_create_session_on_host, open_ephemeral_session, open_leave_prompt,
+    open_rename_session, open_session_picker, open_startup_session_picker,
+    restart_discovered_session, restart_selected_session, select_session_picker_tab,
+    session_picker_can_create, session_picker_creation_target, session_picker_tabs,
+    session_picker_unreached_host, session_row_can_disconnect, session_row_can_kill,
+    session_row_can_restart, session_row_is_current, session_row_is_last_seen,
+    session_row_is_restorable, set_session_picker_query,
 };
 pub(crate) use remotes::{open_new_host_flow, open_remote_hosts, open_startup_remote_picker};
 

@@ -523,6 +523,13 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SessionPickerQueryChanged(query) => prompts::session_picker_query_changed(ctx, query),
         Msg::SessionPickerSelect(index) => prompts::session_picker_select(ctx, index),
         Msg::SessionPickerActivate(index) => prompts::session_picker_activate(ctx, index),
+        Msg::SessionPickerActivateInNewWindow(index) => {
+            crate::ops::session::activate_selected_session_in(
+                ctx,
+                index,
+                crate::ops::session::SessionDestination::NewWindow,
+            )
+        }
         Msg::SessionPickerTab(index) => crate::ops::session::select_session_picker_tab(ctx, index),
         Msg::SessionPickerEphemeral => crate::ops::session::open_ephemeral_session(ctx),
         Msg::SessionPickerConnectHost => crate::ops::session::connect_session_picker_host(ctx),

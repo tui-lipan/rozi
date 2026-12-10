@@ -438,6 +438,65 @@ pub(crate) fn open_new_window(ctx: &mut Context<AppRoot>) -> Update {
     Update::none()
 }
 
+/// Give back the workspaces this separate window holds before it leaves its session, which shows
+/// them in the session's main window again, and make this window a main view. Returns whether it
+/// was a separate window.
+pub(crate) fn leave_window_workspaces(ctx: &mut Context<AppRoot>) -> bool {
+    let Some(window) = ctx.state.desktop_window.take() else {
+        return false;
+    };
+    ctx.state.window_showed_panes = false;
+    // Detaching gives the workspaces back on the server: the session's own layout says so.
+    let returned: Vec<String> = ctx
+        .state
+        .current()
+        .workspaces
+        .iter()
+        .enumerate()
+        .filter(|(_, workspace)| workspace.window == Some(window) && workspace.visible_count() > 0)
+        .map(|(slot, _)| (slot + 1).to_string())
+        .collect();
+    if !returned.is_empty() && ctx.state.current().session_attached {
+        let what = match &returned[..] {
+            [one] => format!("Workspace {one} is"),
+            many => format!("Workspaces {} are", many.join(", ")),
+        };
+        crate::pane::pty_events::notify_info(ctx, format!("{what} back in the main window"));
+    }
+    true
+}
+
+/// Open session `request` names in a new window, as that window's main view.
+pub(crate) fn open_session_in_new_window(
+    ctx: &mut Context<AppRoot>,
+    mut request: AttachRequest,
+) -> Update {
+    request.window = None;
+    let title = format!("rozi — {}", request.name);
+    let app = crate::app::desktop_client_app(&ctx.state.config);
+    let root = AppRoot::secondary_desktop_window(
+        ctx.state.configured(),
+        ctx.state.desktop_font_families.clone(),
+        crate::app::SecondaryWindowStart::Attach {
+            request,
+            initial_target: None,
+        },
+    );
+    let win_req = WindowRequest::component(app, root, ()).title(title);
+    if let Err(err) = ctx
+        .host()
+        .open_window(win_req, ctx.link().callback(Msg::WindowOpened))
+    {
+        return crate::pane::pty_events::notify_error(
+            ctx,
+            "Could not open window",
+            err.to_string(),
+        )
+        .update();
+    }
+    Update::full()
+}
+
 /// Open a window that owns an empty workspace of this session, with a shell in it. `None` when
 /// this session cannot give a window workspaces of its own.
 fn open_window_on_this_session(ctx: &mut Context<AppRoot>) -> Option<Update> {
@@ -637,6 +696,102 @@ mod tests {
                 .filter(|call| matches!(call, tui_lipan::host::HostCall::OpenWindow { .. }))
                 .count();
             assert_eq!(opened, 1);
+        });
+    }
+
+    /// A separate window holding a workspace of session `demo`, with the Sessions picker open on
+    /// session `other`.
+    fn separate_window_picking_a_session() -> (
+        tui_lipan::TestBackend<AppRoot>,
+        std::sync::mpsc::Receiver<crate::session::client::ClientOutbound>,
+    ) {
+        let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
+        let (client, rx) = crate::session::client::SessionClient::test_channel();
+        backend.state_mut().desktop_window = Some(7);
+        let attachment = backend.state_mut().current_mut();
+        attachment.session_name = Some("demo".into());
+        attachment.session_attached = true;
+        attachment.session_client = Some(client);
+        attachment.pending_session_attach = None;
+        attachment.workspaces[1]
+            .panes
+            .push(Pane::new(3, 100, FloatRect::default()));
+        attachment.workspaces[1].window = Some(7);
+        let row = crate::session::discovery::DiscoveredSession {
+            name: "other".into(),
+            origin: Default::default(),
+            ephemeral: false,
+            host: None,
+            remote_target: None,
+            status: crate::session::discovery::DiscoveredSessionStatus::Running {
+                terminal_engine: None,
+                panes: 1,
+                has_layout: true,
+                clients: 0,
+                effective_protocol: None,
+                rozi_version: None,
+            },
+        };
+        backend.state_mut().session_picker = Some(crate::state::SessionPickerState::new(vec![row]));
+        backend.state_mut().show_session_picker = true;
+        let _ = backend.take_host_calls();
+        (backend, rx)
+    }
+
+    fn opened_windows(backend: &mut tui_lipan::TestBackend<AppRoot>) -> usize {
+        backend
+            .take_host_calls()
+            .iter()
+            .filter(|call| matches!(call, tui_lipan::host::HostCall::OpenWindow { .. }))
+            .count()
+    }
+
+    /// A separate window switches to a session picked there: it leaves its own session, whose
+    /// server gives the workspaces back to the main window, and becomes the new session's window.
+    #[test]
+    fn a_separate_window_switches_to_a_session_picked_there() {
+        crate::test_support::on_large_stack(|| {
+            let (mut backend, rx) = separate_window_picking_a_session();
+
+            backend
+                .dispatch(Msg::SessionPickerActivate(0))
+                .expect("pick a session");
+
+            assert!(
+                rx.try_iter().any(|message| matches!(
+                    message,
+                    crate::session::client::ClientOutbound::Control(
+                        crate::session::protocol::ClientMessage::Detach
+                    )
+                )),
+                "the window leaves its session instead of keeping it in the background"
+            );
+            let state = backend.state();
+            assert_eq!(state.desktop_window, None, "the window is now a main view");
+            assert!(state.background.is_empty());
+            let pending = state.current().pending_session_attach.as_ref().unwrap();
+            assert_eq!(pending.request.name, "other");
+            assert_eq!(pending.request.window, None);
+            assert_eq!(opened_windows(&mut backend), 0);
+        });
+    }
+
+    /// `Ctrl+Enter` in the Sessions picker opens the session in a new window and leaves this one.
+    #[test]
+    fn a_session_opens_in_a_new_window_on_request() {
+        crate::test_support::on_large_stack(|| {
+            let (mut backend, _rx) = separate_window_picking_a_session();
+
+            backend
+                .dispatch(Msg::SessionPickerActivateInNewWindow(0))
+                .expect("pick a session");
+
+            let state = backend.state();
+            assert_eq!(state.desktop_window, Some(7));
+            assert_eq!(state.current().session_name.as_deref(), Some("demo"));
+            assert!(state.current().session_attached);
+            assert!(state.current().pending_session_attach.is_none());
+            assert_eq!(opened_windows(&mut backend), 1);
         });
     }
 

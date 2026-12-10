@@ -44,6 +44,31 @@ pub struct DragAndDropState {
     /// The picture of the pane going out, as the drag carries it: the window shrinks it from the
     /// pane into the picture beside the pointer.
     pub(crate) leaving: Option<Leaving>,
+    /// A workspace tab this window is dragging out, to another window or to a new one.
+    pub(crate) workspace_out: Option<WorkspaceOut>,
+    /// A workspace tab another window is dragging over this one.
+    pub(crate) workspace_in: Option<WorkspaceIn>,
+    /// The workspace this window asked the server for after its tab was dropped here, and when:
+    /// the window goes to it once it arrives.
+    pub(crate) claimed: Option<(usize, std::time::Instant)>,
+}
+
+/// A workspace tab dragged out of this window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WorkspaceOut {
+    pub slot: usize,
+    pub started: bool,
+    /// The platform would not start it: the tab drag goes on in the window.
+    pub failed: bool,
+}
+
+/// A workspace tab dragged over this window from another.
+#[derive(Default)]
+pub(crate) struct WorkspaceIn {
+    /// The one-based index of the workspace type among the types the drag offers.
+    pub mime_index: u32,
+    /// The payload read after the drop, until it ends.
+    pub read: Option<Vec<u8>>,
 }
 
 /// A pane shrinking out of its window into the picture a drag carries.
@@ -119,6 +144,9 @@ impl Default for DragAndDropState {
             pane_in: None,
             arrival: std::cell::Cell::new(None),
             leaving: None,
+            workspace_out: None,
+            workspace_in: None,
+            claimed: None,
         }
     }
 }

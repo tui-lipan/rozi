@@ -18,6 +18,10 @@ pub enum Msg {
     WindowOpened(tui_lipan::host::ServiceResult<tui_lipan::host::HostWindowId>),
     /// Another desktop window of this process chose a pane or workspace that this window shows.
     RevealFromWindow(crate::ops::window_registry::Reveal),
+    /// A workspace tab drag has the pointer outside the window: the slot of the dragged tab.
+    WorkspaceTabOutside(usize),
+    /// A workspace tab drag ended in the window.
+    WorkspaceTabDragEnded,
     GitDiff(crate::ops::git_diff::Message),
     #[cfg(feature = "ghostty-engine")]
     IdleCompressionTick,

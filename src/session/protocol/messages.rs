@@ -300,6 +300,15 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live: bool,
     },
+    /// Take workspace `index` from `from`, the desktop window that holds it now (`None` is the main
+    /// view), into what this client arranges: its own window, or the main view for the lease
+    /// holder. Sent when a workspace tab is dragged from one window and dropped on another. The
+    /// server refuses it, quietly, once `index` is no longer `from`'s.
+    ClaimWorkspace {
+        index: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<crate::layout::shared::WindowToken>,
+    },
     /// Controller-only: a tiled pane is lifted out of the tiling and is currently at `rect`.
     ///
     /// Transient presence state, relayed rather than recorded: it carries no revision, is never
@@ -1091,6 +1100,7 @@ impl ClientMessage {
                 Some(super::Capability::AgentSessionReports)
             }
             ClientMessage::SendMouse { .. } => Some(super::Capability::SendMouse),
+            ClientMessage::ClaimWorkspace { .. } => Some(super::Capability::WindowWorkspaces),
             ClientMessage::Unknown => {
                 debug_assert!(false, "ClientMessage::Unknown is never sent");
                 None
@@ -1128,6 +1138,7 @@ impl ClientMessage {
             | ClientMessage::SetPalette { .. }
             | ClientMessage::ConfigurePane { .. }
             | ClientMessage::CommitLayout { .. }
+            | ClientMessage::ClaimWorkspace { .. }
             | ClientMessage::DragUpdate { .. }
             | ClientMessage::DragEnd
             | ClientMessage::SetControlTakeover { .. }

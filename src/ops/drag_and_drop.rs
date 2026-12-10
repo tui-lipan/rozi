@@ -223,6 +223,7 @@ fn sync_registration(ctx: &mut Context<AppRoot>) {
             .collect();
         if windows {
             mimes.push(crate::ops::window_drag::PANE_MIME.to_owned());
+            mimes.push(crate::ops::workspace_drag::WORKSPACE_MIME.to_owned());
         }
         mimes.sort();
         mimes.dedup();
@@ -232,7 +233,10 @@ fn sync_registration(ctx: &mut Context<AppRoot>) {
         }
     } else if windows {
         HostRegistration {
-            accepting: Some(vec![crate::ops::window_drag::PANE_MIME.to_owned()]),
+            accepting: Some(vec![
+                crate::ops::window_drag::PANE_MIME.to_owned(),
+                crate::ops::workspace_drag::WORKSPACE_MIME.to_owned(),
+            ]),
             offering: false,
         }
     } else {

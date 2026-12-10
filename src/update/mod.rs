@@ -162,6 +162,14 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::RunAction(action) => overlays::run_action(ctx, action),
         Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
         Msg::RevealFromWindow(what) => crate::ops::window_registry::revealed(ctx, what),
+        Msg::WorkspaceTabOutside(slot) => {
+            crate::ops::workspace_drag::start(ctx, slot);
+            Update::none()
+        }
+        Msg::WorkspaceTabDragEnded => {
+            crate::ops::workspace_drag::tab_drag_ended(&mut ctx.state);
+            Update::none()
+        }
         Msg::WindowOpened(result) => match result {
             Ok(_) => Update::none(),
             Err(error) => crate::pane::pty_events::notify_error(
@@ -1488,6 +1496,7 @@ fn post_update_sync(
     // without closing open again.
     crate::ops::window::close_if_emptied(ctx);
     crate::ops::window::reopen_windows(ctx);
+    crate::ops::workspace_drag::follow_workspaces(ctx);
 
     // Layout commit chokepoint: after every message, schedule a bounded trailing-edge diff. The
     // flush message itself is excluded so an idle client does not perpetually re-arm the timer.

@@ -162,6 +162,43 @@ impl SessionServer {
         }
     }
 
+    /// Move workspace `index` from `from` (`None` is the main view) to what `client_id` arranges,
+    /// with its panes and layout. Nothing happens once `from` no longer holds it, or for a client
+    /// that arranges nothing.
+    pub(super) fn claim_workspace(
+        &mut self,
+        client_id: ClientId,
+        index: usize,
+        from: Option<WindowToken>,
+    ) -> Vec<(Target, ServerMessage)> {
+        let Some(writer) = self.layout_writer(client_id) else {
+            return Vec::new();
+        };
+        let to = match writer {
+            LayoutWriter::Controller => None,
+            LayoutWriter::Window(window) => Some(window),
+        };
+        let Some(mut layout) = self.layout.clone() else {
+            return Vec::new();
+        };
+        let Some(workspace) = layout
+            .workspaces
+            .iter_mut()
+            .find(|workspace| workspace.index == index)
+        else {
+            return Vec::new();
+        };
+        if workspace.window != from || from == to {
+            return Vec::new();
+        }
+        workspace.window = to;
+        workspace.canvas = None;
+        workspace.reopen = None;
+        // The server's revision: the claimer has not made the change itself, so it must not take
+        // the revision for the echo of its own commit and skip it.
+        self.publish_shared_layout(layout, 0, false)
+    }
+
     /// Give every workspace of `windows` back to the main view, as a revision the server authors.
     /// With `reopen`, for a window that went away without closing, each remembers its window.
     pub(super) fn release_window_workspaces(
@@ -312,6 +349,60 @@ mod tests {
             .iter()
             .map(|workspace| (workspace.index, workspace.name.clone(), workspace.window))
             .collect()
+    }
+
+    /// A workspace tab dropped on another window: the window it lands on takes the workspace from
+    /// the one that held it, and a claim on a workspace that has moved on since is ignored.
+    #[test]
+    fn a_workspace_dropped_on_another_window_moves_to_it() {
+        let mut server = SessionServer::new_named("dev");
+        let (main, _s1) = attach_client(&mut server);
+        commit(
+            &mut server,
+            main,
+            0,
+            layout(vec![
+                workspace(0, "main", None),
+                workspace(1, "torn", Some(WINDOW)),
+            ]),
+        );
+        let (window, _s2) = attach_window(&mut server);
+        let claim = |server: &mut SessionServer, client, index, from| {
+            server.handle_message(client, ClientMessage::ClaimWorkspace { index, from });
+        };
+
+        claim(&mut server, window, 0, None);
+        assert_eq!(
+            names(&server),
+            vec![
+                (0, Some("main".into()), Some(WINDOW)),
+                (1, Some("torn".into()), Some(WINDOW))
+            ]
+        );
+
+        claim(&mut server, main, 1, None);
+        assert_eq!(
+            names(&server)[1].2,
+            Some(WINDOW),
+            "1 is not the main view's to give"
+        );
+
+        let responses = server.handle_message(
+            main,
+            ClientMessage::ClaimWorkspace {
+                index: 1,
+                from: Some(WINDOW),
+            },
+        );
+        assert_eq!(names(&server)[1], (1, Some("torn".into()), None));
+        // Its own commits are echoes a client skips; this one it has to apply.
+        assert!(
+            responses.iter().any(|(_, message)| matches!(
+                message,
+                ServerMessage::LayoutCommitted { author, .. } if *author != main
+            )),
+            "{responses:?}"
+        );
     }
 
     /// The main view and a window each arrange their own workspaces at once: neither undoes the

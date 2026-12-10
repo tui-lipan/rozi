@@ -40,6 +40,9 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: Msg) -> Update {
 }
 
 fn host_event(ctx: &mut Context<AppRoot>, event: HostEvent) -> Update {
+    if let Some(update) = crate::ops::window_drag::host_event(ctx, &event) {
+        return update;
+    }
     if !ctx.state.config.clipboard.drag_and_drop {
         return Update::none();
     }
@@ -148,6 +151,7 @@ fn pane_commands(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::mpsc::Receiver;
 
     use tui_lipan::TestBackend;
@@ -661,8 +665,9 @@ mod tests {
             let mut h = harness();
             h.backend.dispatch(crate::Msg::RefreshPaintLayers).unwrap();
             let registered = h.sent_to_host();
+            // The recording host has windows, so panes dragged between them arrive as drops.
             assert!(
-                matches!(&registered[..], [ProgramCommand::AcceptDrops { mimes }, ..] if mimes.is_empty()),
+                matches!(&registered[..], [ProgramCommand::AcceptDrops { mimes }, ..] if mimes[..] == [Arc::from("application/x-rozi-pane")]),
                 "{registered:?}"
             );
             assert!(
@@ -687,10 +692,8 @@ mod tests {
             h.backend.dispatch(crate::Msg::RefreshPaintLayers).unwrap();
             assert_eq!(
                 h.sent_to_host(),
-                [
-                    ProgramCommand::StopAcceptingDrops,
-                    ProgramCommand::StopOfferingDrags
-                ]
+                [ProgramCommand::StopOfferingDrags],
+                "turning drag and drop off for programs still lets panes move between windows"
             );
         });
     }

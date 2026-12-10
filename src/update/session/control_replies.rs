@@ -183,17 +183,19 @@ fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> Shar
         bounds.h.round().max(1.0) as u16,
     );
     let mine = crate::layout::shared::shared_layout_from_state(state, canvas);
+    let mut theirs = Vec::new();
     for workspace in &mut layout.workspaces {
-        let Some(own) = local.get(workspace.index) else {
-            continue;
-        };
-        if shared.owns_workspace(own.window)
-            && workspace.window == own.window
-            && let Some(kept) = crate::layout::shared::workspace_at(&mine, workspace.index)
-        {
-            *workspace = kept.clone();
+        let kept = local
+            .get(workspace.index)
+            .filter(|own| shared.owns_workspace(own.window) && workspace.window == own.window)
+            .and_then(|_| crate::layout::shared::workspace_at(&mine, workspace.index));
+        match kept {
+            Some(kept) => *workspace = kept.clone(),
+            None => theirs.push(workspace.index),
         }
     }
+    // A pane another window took, by a drag into one of its workspaces, is no longer ours.
+    layout.release_moved_panes(&theirs);
     layout
 }
 

@@ -491,6 +491,8 @@ pub struct State {
     /// Whether this desktop window has put its workbar away while it holds one workspace with one
     /// pane; see [`State::sync_window_workbar`].
     pub(crate) window_workbar_hidden: bool,
+    /// Whether this desktop window has shown a pane yet; one that has and shows none now closes.
+    pub(crate) window_showed_panes: bool,
     /// Focus to restore when the scratchpad is hidden again.
     pub scratch_return_focus: Option<PaneId>,
     /// Runtime height override for the scratchpad as a fraction of the tile height, set by
@@ -843,6 +845,7 @@ impl State {
             desktop_font_families: None,
             pending_initial_window_target: None,
             window_workbar_hidden: false,
+            window_showed_panes: false,
             do_not_disturb: false,
             sound_cues: HashMap::new(),
             settings_number_editor: None,

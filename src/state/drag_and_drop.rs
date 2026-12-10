@@ -34,6 +34,31 @@ pub struct DragAndDropState {
     pub(crate) registered: HostRegistration,
     /// The attachment the router's panes belong to; another one starts it afresh.
     pub(crate) attachment_epoch: u64,
+    /// A pane this desktop window is dragging out, to another window or to a new one.
+    pub(crate) pane_out: Option<PaneOut>,
+    /// A pane another desktop window is dragging over this one.
+    pub(crate) pane_in: Option<PaneIn>,
+}
+
+/// A pane dragged out of this window. The platform carries it once the drag has started.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PaneOut {
+    pub pane_id: PaneId,
+    pub started: bool,
+    /// The platform would not start it. Released with the press, like one never started.
+    pub failed: bool,
+}
+
+/// A pane dragged over this window from another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PaneIn {
+    /// The one-based index of the pane type among the types the drag offers.
+    pub mime_index: u32,
+    /// The last pointer position, in window cells.
+    pub x: u16,
+    pub y: u16,
+    /// The payload read after the drop, until it ends.
+    pub read: Option<Vec<u8>>,
 }
 
 impl Default for DragAndDropState {
@@ -44,6 +69,8 @@ impl Default for DragAndDropState {
             hovered: None,
             registered: HostRegistration::default(),
             attachment_epoch: 0,
+            pane_out: None,
+            pane_in: None,
         }
     }
 }

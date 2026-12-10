@@ -1037,6 +1037,61 @@ mod reconciler_tests {
         });
     }
 
+    /// A pane dragged from this window into another leaves this window by the other's revision. A
+    /// window that kept it in its own workspace would show it twice and take it back by its next
+    /// commit.
+    #[test]
+    fn a_pane_another_window_took_leaves_this_one() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .window = Some(7);
+            let document = |ours: &[(PaneId, u64)], theirs: &[(PaneId, u64)]| {
+                let mut layout = layout_with_panes(ours);
+                layout.workspaces[0].window = Some(7);
+                let mut other = layout_with_panes(theirs).workspaces.remove(0);
+                other.index = 1;
+                other.window = Some(8);
+                layout.workspaces.push(other);
+                layout
+            };
+            for (rev, layout) in [
+                (5, document(&[(9, 1), (10, 1)], &[(11, 1)])),
+                // Window 8 took pane 9 by a drag.
+                (6, document(&[(10, 1)], &[(11, 1), (9, 1)])),
+            ] {
+                backend
+                    .dispatch_server(Msg::SessionLayoutCommitted {
+                        epoch: 0,
+                        rev,
+                        author: 3,
+                        layout,
+                        live: false,
+                    })
+                    .expect("dispatch commit");
+            }
+            let shows = |index: usize| -> Vec<PaneId> {
+                backend.state().current().workspaces[index]
+                    .panes
+                    .iter()
+                    .filter(|pane| !pane.closing)
+                    .map(|pane| pane.id)
+                    .collect()
+            };
+            assert_eq!(shows(0), [10]);
+            assert_eq!(shows(1), [11, 9]);
+        });
+    }
+
     /// With several writers the server places a spawn at whatever revision is next, not one past
     /// the spawn's base. A spawn left in flight holds back every later commit of the client.
     #[test]

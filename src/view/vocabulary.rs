@@ -545,11 +545,17 @@ pub(crate) fn session_version_badge(entry: &DiscoveredSession) -> Option<String>
     (version != env!("CARGO_PKG_VERSION")).then(|| format!("rozi {version}"))
 }
 
-/// How many clients other than this one are attached to a running session.
+/// How many clients other than this one, and the other windows of this process, are attached to a
+/// running session.
 pub(crate) fn other_clients(entry: &DiscoveredSession, presence: SessionPresence) -> u32 {
     match &entry.status {
         DiscoveredSessionStatus::Running { clients, .. } => {
-            clients.saturating_sub(u32::from(presence.is_held()))
+            let own = crate::ops::window_registry::windows_showing(
+                &entry.name,
+                entry.remote_target.as_ref(),
+            )
+            .max(u32::from(presence.is_held()));
+            clients.saturating_sub(own)
         }
         _ => 0,
     }

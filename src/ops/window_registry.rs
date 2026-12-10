@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use tui_lipan::host::HostWindowId;
 use tui_lipan::prelude::*;
 
-use crate::layout::shared::WindowToken;
+use crate::layout::shared::{ClientId, WindowToken};
 use crate::pane::id::PaneId;
 use crate::session::remote::RemoteTarget;
 use crate::{AppRoot, Msg};
@@ -22,6 +22,8 @@ struct Shows {
     session: String,
     remote: Option<RemoteTarget>,
     token: Option<WindowToken>,
+    /// The window's client of the session, once attached.
+    client: Option<ClientId>,
 }
 
 /// What another window is asked to bring into view before it is focused.
@@ -49,6 +51,7 @@ fn shows(ctx: &Context<AppRoot>) -> Option<Shows> {
         session: attachment.session_name.clone()?,
         remote: attachment.remote_target.clone(),
         token: ctx.state.desktop_window,
+        client: attachment.shared.as_ref().map(|shared| shared.client_id),
     })
 }
 
@@ -68,6 +71,49 @@ pub(crate) fn sync(ctx: &Context<AppRoot>) {
                 reveal: ctx.link().callback(Msg::RevealFromWindow),
             });
         }
+    });
+}
+
+/// How many windows of this process show session `session` on `remote`. Each is a client of the
+/// session, and none of them is somebody else sharing it.
+pub(crate) fn windows_showing(session: &str, remote: Option<&RemoteTarget>) -> u32 {
+    WINDOWS.with_borrow(|windows| {
+        windows
+            .iter()
+            .filter_map(|entry| entry.shows.as_ref())
+            .filter(|shows| shows.session == session && shows.remote.as_ref() == remote)
+            .count() as u32
+    })
+}
+
+/// The clients of session `session` on `remote` that are windows of this process.
+pub(crate) fn own_clients(session: &str, remote: Option<&RemoteTarget>) -> Vec<ClientId> {
+    WINDOWS.with_borrow(|windows| {
+        windows
+            .iter()
+            .filter_map(|entry| entry.shows.as_ref())
+            .filter(|shows| shows.session == session && shows.remote.as_ref() == remote)
+            .filter_map(|shows| shows.client)
+            .collect()
+    })
+}
+
+/// Stand in for another window of this process showing `session` through `client`; `None` forgets
+/// every window.
+#[cfg(test)]
+pub(crate) fn pretend_window(window: Option<(u64, &str, ClientId)>) {
+    WINDOWS.with_borrow_mut(|windows| match window {
+        Some((host, session, client)) => windows.push(Entry {
+            host: HostWindowId(host),
+            shows: Some(Shows {
+                session: session.into(),
+                remote: None,
+                token: Some(host),
+                client: Some(client),
+            }),
+            reveal: Callback::new(|_| {}),
+        }),
+        None => windows.clear(),
     });
 }
 
@@ -169,12 +215,42 @@ mod tests {
                     session: "demo".into(),
                     remote: None,
                     token: Some(9),
+                    client: None,
                 }),
                 reveal: Callback::new(move |what| sink.borrow_mut().push(what)),
             });
         });
         let _ = backend.take_host_calls();
         (backend, revealed)
+    }
+
+    /// A session shown in a main window and a detached window of this process is shared with
+    /// nobody: the Sessions picker counts only clients of other people or processes.
+    #[test]
+    fn this_processs_own_windows_do_not_count_as_others_sharing_a_session() {
+        use crate::session::discovery::{DiscoveredSession, DiscoveredSessionStatus};
+        WINDOWS.with_borrow_mut(Vec::clear);
+        let (mut backend, _) = main_window_beside_window_nine();
+        backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+        let row = |clients| DiscoveredSession {
+            name: "demo".into(),
+            origin: Default::default(),
+            ephemeral: false,
+            host: None,
+            remote_target: None,
+            status: DiscoveredSessionStatus::Running {
+                terminal_engine: None,
+                panes: 1,
+                has_layout: true,
+                clients,
+                effective_protocol: None,
+                rozi_version: None,
+            },
+        };
+        let presence = crate::view::vocabulary::session_row_presence(backend.state(), &row(2));
+        assert_eq!(crate::view::vocabulary::other_clients(&row(2), presence), 0);
+        assert_eq!(crate::view::vocabulary::other_clients(&row(3), presence), 1);
+        WINDOWS.with_borrow_mut(Vec::clear);
     }
 
     /// Choosing a workspace that a detached window shows used to do nothing at all: the window that

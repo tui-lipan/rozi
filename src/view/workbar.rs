@@ -390,9 +390,9 @@ fn collaboration_status(
         return Some((" READ ONLY ", theme.status.warning));
     }
     // Only clients actually using the session make it shared. A parked one is a background
-    // connection with no view and no claim on control, so badging CTRL/FOLLOW for it would report
-    // company that is not there.
-    if shared.active_clients() <= 1 {
+    // connection with no view and no claim on control, and another window of this rozi-desktop is
+    // this user's own, so badging CTRL/FOLLOW for either would report company that is not there.
+    if company(state, true) <= 1 {
         return None;
     }
     // A pending control request pulls the controller's badge to the warning color and appends a dot
@@ -803,7 +803,7 @@ fn segment_label(ctx: &Context<AppRoot>, segment: &WorkbarSegment) -> Option<Str
         WorkbarSegment::Location => location_label(&ctx.state),
         WorkbarSegment::Session => {
             let name = attached_session_name(ctx)?;
-            let clients = ctx.state.attached_client_count();
+            let clients = company(&ctx.state, false).max(1);
             Some(session_badge_label(
                 &name,
                 clients,
@@ -915,6 +915,27 @@ fn location_label(state: &crate::state::State) -> Option<String> {
         })
         .count();
     (retained > 0).then(|| format!(" {icon}{retained} "))
+}
+
+/// How many clients share the session on screen: this one, and every other that is not another
+/// window of this process. With `active`, parked clients do not count either.
+fn company(state: &crate::state::State, active: bool) -> u32 {
+    let attachment = state.current();
+    let Some(shared) = attachment.shared.as_ref() else {
+        return 1;
+    };
+    let own = attachment
+        .session_name
+        .as_deref()
+        .map_or_else(Vec::new, |name| {
+            crate::ops::window_registry::own_clients(name, attachment.remote_target.as_ref())
+        });
+    shared
+        .clients
+        .iter()
+        .filter(|client| !(active && client.parked))
+        .filter(|client| client.id == shared.client_id || !own.contains(&client.id))
+        .count() as u32
 }
 
 fn session_badge_label(name: &str, clients: u32, icon: &str) -> String {
@@ -2104,6 +2125,43 @@ mod tests {
             collaboration_status(&state, &theme).unwrap().0,
             " READ ONLY "
         );
+    }
+
+    /// Another window of this rozi-desktop is the user's own: it neither shares the session nor
+    /// makes this window the controller of company.
+    #[test]
+    fn this_processs_other_windows_are_not_company() {
+        let theme = Theme::default();
+        let mut state = crate::state::State::new(crate::config::Config::default(), theme.clone());
+        state.current_mut().session_name = Some("demo".into());
+        let mut shared = crate::state::SharedSessionState::new(1);
+        shared.controller = Some(1);
+        let client = |id| crate::session::protocol::ClientInfo {
+            id,
+            label: String::new(),
+            read_only: false,
+            requesting_control: false,
+            parked: false,
+            role: None,
+            user: None,
+        };
+        shared.clients = vec![client(1), client(2)];
+        state.current_mut().shared = Some(shared);
+        crate::ops::window_registry::pretend_window(Some((5, "demo", 2)));
+
+        assert!(collaboration_status(&state, &theme).is_none());
+        assert_eq!(super::company(&state, false), 1);
+
+        state
+            .current_mut()
+            .shared
+            .as_mut()
+            .unwrap()
+            .clients
+            .push(client(3));
+        assert_eq!(collaboration_status(&state, &theme).unwrap().0, " CTRL ");
+        assert_eq!(super::company(&state, false), 2);
+        crate::ops::window_registry::pretend_window(None);
     }
 
     #[test]

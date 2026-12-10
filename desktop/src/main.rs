@@ -10,6 +10,18 @@ use tui_lipan_desktop::{
 };
 
 const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo.png");
+/// The icon `rozi.rc` embeds in rozi-desktop.exe.
+#[cfg(target_os = "windows")]
+const ROZI_ICON_RESOURCE: u16 = 1;
+
+/// Windows draws the executable's icon file at each icon size; elsewhere the PNG is the icon.
+fn rozi_icon() -> Result<WindowIcon, tui_lipan_desktop::WindowIconError> {
+    #[cfg(target_os = "windows")]
+    if let Ok(icon) = WindowIcon::from_resource(ROZI_ICON_RESOURCE) {
+        return Ok(icon);
+    }
+    WindowIcon::from_png(ROZI_ICON)
+}
 
 fn main() -> std::process::ExitCode {
     let token = tui_lipan_desktop::launch_activation_token();
@@ -34,10 +46,10 @@ fn main() -> std::process::ExitCode {
                             "Could not load desktop.icon {}: {error}. Using the Rozi icon.",
                             path.display(),
                         ));
-                        WindowIcon::from_png(ROZI_ICON)?
+                        rozi_icon()?
                     }
                 },
-                None => WindowIcon::from_png(ROZI_ICON)?,
+                None => rozi_icon()?,
             };
             let fonts = SystemFonts::discover();
             let picker_fonts = fonts.clone();

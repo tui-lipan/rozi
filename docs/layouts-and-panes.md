@@ -147,24 +147,6 @@ Instead of holding the modifier, you can press the prefix before dragging.
 To see where a dragged tiled pane will land before you release it, turn on `[pane].drop_preview`
 or **Input › Drop preview** in Settings. An empty frame then shows the slot it would take.
 
-In `rozi-desktop`, dragging a pane outside the window and releasing moves it to a workspace of its
-own in a new window (also available as **Move pane to new window** in the command palette, or
-`tear-off-pane` in `[keys]`). Released over another window of the same session, it joins that
-window's workspace where you drop it. A small picture of the pane follows the pointer on the way.
-The pane keeps running, and the new window sizes and arranges it on its own. A window whose last
-pane leaves or exits closes. Each window's workbar lists only that window's workspaces, and is hidden while the window
-holds a single pane. The main window keeps a dimmed tab for each workspace another window shows. Going to a pane or workspace that another window shows, from the agent
-picker, the sidebar or a workspace key, brings that window to the front. Closing the window returns
-its workspaces, with their panes, to the main window. A window that goes away without being
-closed, as in a crash or a logout, opens again with its workspaces the next time rozi-desktop shows
-the session. **New window** (`new-window`) opens another window with a shell in a workspace of its own.
-**Move workspace to new window** (`tear-off-workspace`, or **Open in new window** on a workspace tab)
-moves a whole workspace into a window of its own; **Move workspace to main window**
-(`return-workspace`) gives it back. Dragging a workspace tab out of its window moves the workspace
-to the window you drop it on, or to a new window when you drop it elsewhere. Opening another
-session in a window that holds workspaces gives them back to the main window first. In the
-Sessions picker, `Ctrl+Enter` opens the session in a new window instead.
-
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and
 the old one returns to its place.
@@ -281,6 +263,30 @@ the slide.
 To turn the slide off, use **Motion › Animations › Workspace switching** in Settings, or set
 `[animations] workspace = false`. `workspace_ms` sets the duration (default 220 ms). The master
 `[animations] enabled` switch also turns it off.
+
+## Detached windows
+
+In `rozi-desktop`, a session can spread over several windows: the main window and any number of
+detached windows. Each detached window shows workspaces of its own, and its panes keep running
+when they move between windows.
+
+- **Drag a pane** out of the window to give it a workspace in a new detached window, or onto
+  another window of the session to put it where you drop it. **Move pane to new window**
+  (`tear-off-pane`) does the same from the keyboard.
+- **Drag a workspace tab** out of the window to move the whole workspace to the window you drop it
+  on, or to a new window. **Move workspace to new window** (`tear-off-workspace`) and **Move
+  workspace to main window** (`return-workspace`) are on the tab's menu and in the palette.
+- **New window** (`new-window`) opens a detached window with a shell in a workspace of its own.
+
+A detached window's workbar lists only its own workspaces, and hides while the window holds a
+single pane. The main window keeps a dimmed tab for each workspace a detached window shows.
+Choosing that tab, or a pane or workspace from the agent picker, the sidebar or a workspace key,
+brings its window to the front.
+
+Closing a detached window, or its last pane, gives its workspaces back to the main window. One
+that goes away without closing, as in a crash, opens again the next time `rozi-desktop` shows the
+session. Opening another session in a detached window also gives its workspaces back first; in
+the Sessions picker, `Ctrl+Enter` opens the session in a new window instead.
 
 ## Popups and scratch panes
 

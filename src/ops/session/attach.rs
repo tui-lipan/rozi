@@ -831,7 +831,7 @@ pub(crate) fn begin_named_attach_parking(
     lease: ParkLease,
 ) -> Update {
     ctx.state.remote.startup_resume = None;
-    // A separate desktop window leaves its session rather than keeping it in the background: the
+    // A detached desktop window leaves its session rather than keeping it in the background: the
     // session's workspaces go back to its main window and this window becomes the new session's.
     let separate = crate::ops::window::leave_window_workspaces(ctx);
     // Attach-elsewhere. Retain both live and offline sessions in the background so their screens

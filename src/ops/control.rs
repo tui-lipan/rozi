@@ -4548,7 +4548,7 @@ mod tests {
         (backend, (canvas.cols, canvas.rows))
     }
 
-    /// A script must be able to tell which workspaces a separate desktop window shows.
+    /// A script must be able to tell which workspaces a detached desktop window shows.
     #[test]
     fn layout_get_names_the_window_that_shows_a_workspace() {
         crate::test_support::on_large_stack(|| {

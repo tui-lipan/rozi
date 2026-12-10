@@ -696,7 +696,7 @@ reports the one it commits.
 | `workspaces` | Every workspace in the layout, including empty ones, so a script can see a workspace's layout before using it. `index` is one-based. A UI always reports all nine. A layout the server started for a headless `split` holds only the workspaces it placed panes in; the others take each client's configured default layout. |
 | `layout` | `dwindle`, `master`, `grid`, `columns`, `rows`, `scrollable`, or `monocle`. |
 | `master_ratio` | Master workspaces only: the master pane's share of the width. |
-| `window` | Present when a separate desktop window shows the workspace: that window's id, the same for every workspace it shows. Absent for the main window. |
+| `window` | Present when a detached desktop window shows the workspace: that window's id, the same for every workspace it shows. Absent for the main window. |
 | `order` | The pane's position in the tiling order that every layout except Dwindle arranges panes in. Null for a floating pane. |
 | `pinned` | Whether the pane is pinned. A pinned pane floats, is never fullscreen, and moves to each workspace the controlling client switches to. |
 | `rect` | Where the pane sits on the shared canvas, in whole cells. Gaps, borders, and the workbar are left out, because each client draws those differently. |

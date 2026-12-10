@@ -16,7 +16,7 @@ use crate::session::remote::RemoteTarget;
 use crate::{AppRoot, Msg};
 
 /// Which part of a session a window shows: its main view (`token` `None`), or the workspaces a
-/// torn-off window owns.
+/// detached window owns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shows {
     session: String,
@@ -177,7 +177,7 @@ mod tests {
         (backend, revealed)
     }
 
-    /// Choosing a workspace that a torn-off window shows used to do nothing at all: the window that
+    /// Choosing a workspace that a detached window shows used to do nothing at all: the window that
     /// shows it has to bring it forward and take focus, from a workspace key or `rozi workspace`.
     #[test]
     fn choosing_another_windows_workspace_raises_that_window() {

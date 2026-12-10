@@ -660,10 +660,17 @@ mod tests {
     }
 
     /// A pane dragged in from another desktop window lands on the outline drawn while it hovered,
-    /// and measuring that outline leaves the workspace as it was.
+    /// and measuring that outline leaves the workspace as it was. So does a pane of this window's
+    /// own workspace brought back after it left: it is measured without itself, not split.
     #[test]
     fn a_pane_from_another_window_lands_on_its_outline() {
-        crate::test_support::on_large_stack(|| {
+        for returning in [false, true] {
+            pane_lands_on_its_outline(returning);
+        }
+    }
+
+    fn pane_lands_on_its_outline(returning: bool) {
+        crate::test_support::on_large_stack(move || {
             let mut h = harness();
             let session = crate::session::protocol::SessionInstanceId::generate();
             let moved: PaneId = 9;
@@ -676,9 +683,17 @@ mod tests {
                 let mut pane = crate::state::Pane::new(moved, 100, FloatRect::default());
                 pane.opening = false;
                 pane.pty_generation = 4;
-                let other = &mut attachment.workspaces[1];
+                let other = &mut attachment.workspaces[usize::from(!returning)];
                 other.panes.push(pane);
                 crate::layout::tiling::append_tiled_window(other, moved);
+                if returning {
+                    state.drag_and_drop.pane_out = Some(crate::state::PaneOut {
+                        pane_id: moved,
+                        started: true,
+                        away: true,
+                        failed: false,
+                    });
+                }
             }
             h.backend.render();
             let layout_of = |state: &crate::state::State| {
@@ -735,6 +750,10 @@ mod tests {
             }));
             let state = h.backend.state();
             assert!(state.current().workspaces[1].panes.is_empty());
+            assert!(
+                !state.drag_and_drop.is_away(moved),
+                "back, it is drawn again"
+            );
             let viewport = h.backend.viewport();
             let landed = crate::layout::placement_for(
                 &crate::layout::workspace_target_rects(
@@ -745,7 +764,7 @@ mod tests {
                 ),
                 moved,
             );
-            assert_eq!(landed, Some(outline));
+            assert_eq!(landed, Some(outline), "returning: {returning}");
         });
     }
 

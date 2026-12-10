@@ -331,9 +331,18 @@ pub(crate) fn render_workspace_panes(
     // dropdown does not exclude a workspace pane, nor the workspace a scratch pane.
     let moving_here = |id: PaneId| workspace.panes.iter().any(|pane| pane.id == id);
     let dragged = layer_drag(ctx, layer, &moving_here);
+    // A tile away in a drag to another window has left: the others close the gap.
+    let away_tiled = ctx.state.drag_and_drop.away().filter(|id| {
+        !layer.scratch
+            && workspace
+                .panes
+                .iter()
+                .any(|pane| pane.id == *id && !pane.floating)
+    });
     let moving_tiled = dragged
         .filter(|drag| !drag.floating)
-        .map(|drag| drag.pane_id);
+        .map(|drag| drag.pane_id)
+        .or(away_tiled);
     let placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
         workspace,
         bounds,

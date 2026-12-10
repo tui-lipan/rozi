@@ -369,6 +369,24 @@ fn preview(ctx: &mut Context<AppRoot>, may_take: bool) {
         return;
     }
     let (x, y) = (pane_in.x, pane_in.y);
+    // The pane coming back is this window's own, away: measure where it lands without it.
+    let away = state.drag_and_drop.away().filter(|id| {
+        state
+            .active_workspace_ref()
+            .panes
+            .iter()
+            .any(|pane| pane.id == *id && !pane.floating)
+    });
+    if let Some(id) = away {
+        let rect = crate::ops::resize_move::returning_drop_preview(state, id, x, y, viewport);
+        if let Some(pane_in) = state.drag_and_drop.pane_in.as_mut() {
+            pane_in.drop_rect = rect;
+        }
+        return;
+    }
+    let Some(pane_in) = state.drag_and_drop.pane_in.as_mut() else {
+        return;
+    };
     let stand_in = pane_in.stand_in.take().map_or_else(
         || crate::state::Pane::new_local(STAND_IN, 0, tui_lipan::FloatRect::default()),
         |pane| *pane,

@@ -74,8 +74,12 @@ pub(crate) struct PaneIn {
 impl DragAndDropState {
     /// Whether pane `id` is away in a drag to another window, so this window leaves it out.
     pub(crate) fn is_away(&self, id: PaneId) -> bool {
-        self.pane_out
-            .is_some_and(|out| out.away && out.pane_id == id)
+        self.away() == Some(id)
+    }
+
+    /// The pane away in a drag to another window, if any.
+    pub(crate) fn away(&self) -> Option<PaneId> {
+        self.pane_out.filter(|out| out.away).map(|out| out.pane_id)
     }
 }
 

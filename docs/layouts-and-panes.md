@@ -161,7 +161,9 @@ the session. **New window** (`new-window`) opens another window with a shell in 
 **Move workspace to new window** (`tear-off-workspace`, or **Open in new window** on a workspace tab)
 moves a whole workspace into a window of its own; **Move workspace to main window**
 (`return-workspace`) gives it back. Dragging a workspace tab out of its window moves the workspace
-to the window you drop it on, or to a new window when you drop it elsewhere.
+to the window you drop it on, or to a new window when you drop it elsewhere. Opening another
+session in a window that holds workspaces gives them back to the main window first. In the
+Sessions picker, `Ctrl+Enter` opens the session in a new window instead.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

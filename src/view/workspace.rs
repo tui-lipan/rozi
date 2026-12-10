@@ -381,6 +381,10 @@ pub(crate) fn render_workspace_panes(
         if !layer.panes.includes(pane) {
             continue;
         }
+        // A pane away in a drag to another window shows only beside the pointer.
+        if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
+            continue;
+        }
         // Floating geometry is stored in canvas-origin coordinates; translate it by the (possibly
         // negative) letterbox origin so a follower's floats sit inside the centered canvas. This is
         // a no-op for the controller and local sessions, where `bounds` starts at the origin.
@@ -822,12 +826,20 @@ pub(crate) fn render_workspace_panes(
             let motion_from = if layer.scratch {
                 None
             } else {
-                ctx.state
+                let pinned = ctx
+                    .state
                     .pinned_when_drawn
                     .borrow_mut()
                     .insert(pane.id, (pane.pinned, layout_rect))
                     .filter(|(was_pinned, _)| *was_pinned != pane.pinned)
-                    .map(|(_, rect)| rect.to_rect())
+                    .map(|(_, rect)| rect.to_rect());
+                // A pane dropped from another window starts where its picture was.
+                let arrival = &ctx.state.drag_and_drop.arrival;
+                let arrived = arrival.get().filter(|(id, _)| *id == pane.id);
+                if arrived.is_some() {
+                    arrival.set(None);
+                }
+                arrived.map(|(_, rect)| rect.to_rect()).or(pinned)
             };
             animation::pane_surface(
                 element,

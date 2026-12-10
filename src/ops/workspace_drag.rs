@@ -54,7 +54,11 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, slot: usize) {
     let Ok(payload) = serde_json::to_vec(&payload) else {
         return;
     };
-    let label = label(&ctx.state, slot);
+    let viewport = ctx.viewport();
+    let image = picture(&ctx.state, slot, viewport).map_or_else(
+        || (DragImageFormat::Text, label(&ctx.state, slot).into_bytes()),
+        |png| (DragImageFormat::Png, png),
+    );
     let host = ctx.host_drag_and_drop();
     host.send(&ProgramCommand::Offer {
         operations: DropOperations::MOVE,
@@ -73,14 +77,14 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, slot: usize) {
     crate::ops::window_drag::stream(
         &ProgramCommand::PresentImage {
             image: 1,
-            format: DragImageFormat::Text,
+            format: image.0,
             width: 1,
             height: 1,
             opacity: 1024,
             bytes: Vec::new(),
             end: true,
         },
-        label.as_bytes(),
+        &image.1,
         &mut out,
     );
     host.send_encoded(&out);
@@ -126,7 +130,88 @@ fn payload(state: &State, slot: usize) -> Option<Payload> {
     })
 }
 
-/// The tab's label, which shows beside the pointer.
+/// The widest and tallest a workspace's picture beside the pointer is drawn, in pixels.
+const PICTURE_SIZE: (f32, f32) = (480.0, 360.0);
+
+/// A small picture of workspace `slot` for beside the pointer: each pane's screen where the
+/// workspace arranges it, outlined like its border, in the frame a dragged pane's picture has.
+fn picture(state: &State, slot: usize, viewport: tui_lipan::Rect) -> Option<Vec<u8>> {
+    use crate::ops::window_drag::{Pixels, framed, screen_png};
+    let workspace = state.current().workspaces.get(slot)?;
+    let placements = crate::layout::workspace_target_rects(
+        workspace,
+        state.layout_bounds(viewport),
+        state.layout_top_gap(),
+        state.tile_gap(),
+    );
+    let shown: Vec<_> = placements
+        .iter()
+        .filter_map(|placement| {
+            let pane = workspace
+                .panes
+                .iter()
+                .find(|pane| pane.id == placement.id && !pane.closing)?;
+            Some((pane, placement.rect))
+        })
+        .collect();
+    let left = shown
+        .iter()
+        .map(|(_, rect)| rect.x)
+        .fold(f32::MAX, f32::min);
+    let top = shown
+        .iter()
+        .map(|(_, rect)| rect.y)
+        .fold(f32::MAX, f32::min);
+    let right = shown
+        .iter()
+        .map(|(_, rect)| rect.x + rect.w)
+        .fold(0.0, f32::max);
+    let bottom = shown
+        .iter()
+        .map(|(_, rect)| rect.y + rect.h)
+        .fold(0.0, f32::max);
+    let (cols, rows) = ((right - left).max(1.0), (bottom - top).max(1.0));
+    // Cells twice as tall as wide, as small as it takes to fit, and never under 2 by 4 pixels.
+    let cell = (PICTURE_SIZE.0 / cols)
+        .min(PICTURE_SIZE.1 / rows / 2.0)
+        .floor()
+        .clamp(2.0, 8.0);
+    let px = |cells: f32| (cells * cell).round().max(0.0) as u32;
+    let rgb = |color: tui_lipan::Color| color.to_rgb_or(tui_lipan::Color::Black);
+    let theme = &state.theme;
+    let mut canvas = Pixels::filled(px(cols), px(rows * 2.0), rgb(theme.surface.backdrop));
+    let active = rgb(theme.border_active);
+    let inactive = match theme.border.fg {
+        Some(tui_lipan::Paint::Solid(color) | tui_lipan::Paint::Alpha { color, .. }) => rgb(color),
+        _ => active,
+    };
+    for (pane, rect) in shown {
+        let (x, y) = (px(rect.x - left), px((rect.y - top) * 2.0));
+        let (w, h) = (px(rect.w), px(rect.h * 2.0));
+        if let Some(screen) = screen_png(pane, cell as u16).and_then(|png| Pixels::decode(&png)) {
+            // The screen sits inside the pane's one-cell border.
+            let inset = px(1.0);
+            let content_h = h.saturating_sub(px(2.0) * 2);
+            canvas.draw(
+                &screen,
+                x + inset,
+                y + px(2.0),
+                w.saturating_sub(inset * 2),
+                content_h,
+            );
+        }
+        let border = if workspace.focused_pane == Some(pane.id) {
+            active
+        } else {
+            inactive
+        };
+        canvas.outline(x, y, w, h, 1, border);
+    }
+    let (png, _) = framed(&canvas.encode()?, active)?;
+    Some(png)
+}
+
+/// The tab's label, which shows beside the pointer when no picture can be drawn.
 fn label(state: &State, slot: usize) -> String {
     let name = state.current().workspaces[slot]
         .name

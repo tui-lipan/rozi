@@ -127,27 +127,15 @@ fn image(state: &State, id: PaneId) -> Option<Picture> {
         .panes
         .iter()
         .find(|pane| pane.id == id)?;
-    let picture = pane.terminal.with_screen_mut(|screen| {
+    let (cols, rows) = pane.terminal.with_screen_mut(|screen| {
         let frame = screen.capture_frame();
-        let palette = screen.palette();
-        let cols = frame.width.max(1);
-        let rows = frame.height.max(1);
-        // Cells twice as tall as wide, as small as it takes to fit, and never under 2 by 4 pixels.
-        let width = (PICTURE_SIZE.0 / cols)
-            .min(PICTURE_SIZE.1 / rows / 2)
-            .clamp(2, 8);
-        let options = tui_lipan::PngOptions {
-            cell_width: width,
-            cell_height: width * 2,
-            scale: 1,
-            render_cursor: false,
-            default_fg: palette.foreground.unwrap_or(tui_lipan::Color::White),
-            default_bg: palette.background.unwrap_or(tui_lipan::Color::Black),
-            ansi_palette: palette.ansi,
-            ..tui_lipan::PngOptions::default()
-        };
-        frame.to_png(&options).ok()
+        (frame.width.max(1), frame.height.max(1))
     });
+    // Cells twice as tall as wide, as small as it takes to fit, and never under 2 by 4 pixels.
+    let width = (PICTURE_SIZE.0 / cols)
+        .min(PICTURE_SIZE.1 / rows / 2)
+        .clamp(2, 8);
+    let picture = screen_png(pane, width);
     let border = state
         .theme
         .border_active
@@ -160,44 +148,137 @@ fn image(state: &State, id: PaneId) -> Option<Picture> {
     Some((DragImageFormat::Text, title.into_bytes(), None))
 }
 
-/// `png` inside a frame of `color`, [`PICTURE_BORDER`] pixels wide, with its new size.
-fn framed(png: &[u8], color: (u8, u8, u8)) -> Option<(Vec<u8>, (u32, u32))> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().ok()?;
-    let mut pixels = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut pixels).ok()?;
-    let channels = match info.color_type {
-        png::ColorType::Rgba => 4,
-        png::ColorType::Rgb => 3,
-        _ => return None,
-    };
-    let (width, height) = (info.width, info.height);
-    let (outer_w, outer_h) = (width + PICTURE_BORDER * 2, height + PICTURE_BORDER * 2);
-    let frame = [color.0, color.1, color.2, 255];
-    let mut out = Vec::with_capacity((outer_w * outer_h * 4) as usize);
-    for y in 0..outer_h {
-        for x in 0..outer_w {
-            let inside = (PICTURE_BORDER..PICTURE_BORDER + width).contains(&x)
-                && (PICTURE_BORDER..PICTURE_BORDER + height).contains(&y);
-            if inside {
-                let at = (((y - PICTURE_BORDER) * width + x - PICTURE_BORDER) as usize) * channels;
-                out.extend_from_slice(&pixels[at..at + 3]);
-                out.push(if channels == 4 { pixels[at + 3] } else { 255 });
-            } else {
-                out.extend_from_slice(&frame);
+/// Pane `pane`'s screen as PNG, `cell_width` pixels to a cell and twice that tall.
+pub(crate) fn screen_png(pane: &crate::state::Pane, cell_width: u16) -> Option<Vec<u8>> {
+    pane.terminal.with_screen_mut(|screen| {
+        let frame = screen.capture_frame();
+        let palette = screen.palette();
+        let options = tui_lipan::PngOptions {
+            cell_width,
+            cell_height: cell_width * 2,
+            scale: 1,
+            render_cursor: false,
+            default_fg: palette.foreground.unwrap_or(tui_lipan::Color::White),
+            default_bg: palette.background.unwrap_or(tui_lipan::Color::Black),
+            ansi_palette: palette.ansi,
+            ..tui_lipan::PngOptions::default()
+        };
+        frame.to_png(&options).ok()
+    })
+}
+
+/// An RGBA picture, row by row.
+pub(crate) struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Pixels {
+    /// A `width` by `height` picture filled with `color`.
+    pub(crate) fn filled(width: u32, height: u32, color: (u8, u8, u8)) -> Self {
+        let pixel = [color.0, color.1, color.2, 255];
+        Self {
+            width,
+            height,
+            rgba: pixel.repeat((width * height) as usize),
+        }
+    }
+
+    pub(crate) fn decode(png: &[u8]) -> Option<Self> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info().ok()?;
+        let mut pixels = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut pixels).ok()?;
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => pixels,
+            png::ColorType::Rgb => pixels
+                .chunks_exact(3)
+                .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
+                .collect(),
+            _ => return None,
+        };
+        Some(Self {
+            width: info.width,
+            height: info.height,
+            rgba,
+        })
+    }
+
+    pub(crate) fn encode(&self) -> Option<Vec<u8>> {
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, self.width, self.height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().ok()?;
+            writer.write_image_data(&self.rgba).ok()?;
+        }
+        Some(encoded)
+    }
+
+    /// Fill the rectangle at `(x, y)`, `w` by `h`, with `color`, clipped to the picture.
+    pub(crate) fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: (u8, u8, u8)) {
+        for row in y..(y + h).min(self.height) {
+            for col in x..(x + w).min(self.width) {
+                let at = ((row * self.width + col) * 4) as usize;
+                self.rgba[at..at + 4].copy_from_slice(&[color.0, color.1, color.2, 255]);
             }
         }
     }
-    let mut encoded = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut encoded, outer_w, outer_h);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().ok()?;
-        writer.write_image_data(&out).ok()?;
+
+    /// An outline `thickness` pixels wide just inside the rectangle at `(x, y)`, `w` by `h`.
+    pub(crate) fn outline(
+        &mut self,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        thickness: u32,
+        color: (u8, u8, u8),
+    ) {
+        let t = thickness.min(w).min(h);
+        self.fill(x, y, w, t, color);
+        self.fill(x, (y + h).saturating_sub(t), w, t, color);
+        self.fill(x, y, t, h, color);
+        self.fill((x + w).saturating_sub(t), y, t, h, color);
     }
-    Some((encoded, (outer_w, outer_h)))
+
+    /// Draw `other` with its top-left at `(x, y)`, cut to the `w` by `h` box there.
+    pub(crate) fn draw(&mut self, other: &Self, x: u32, y: u32, w: u32, h: u32) {
+        let w = w.min(other.width);
+        let h = h.min(other.height);
+        for row in 0..h {
+            let (dy, sy) = (y + row, row);
+            if dy >= self.height {
+                break;
+            }
+            let cols = w.min(self.width.saturating_sub(x));
+            let src = ((sy * other.width) * 4) as usize;
+            let dst = ((dy * self.width + x) * 4) as usize;
+            let len = (cols * 4) as usize;
+            self.rgba[dst..dst + len].copy_from_slice(&other.rgba[src..src + len]);
+        }
+    }
+}
+
+/// `png` inside a frame of `color`, [`PICTURE_BORDER`] pixels wide, with its new size.
+pub(crate) fn framed(png: &[u8], color: (u8, u8, u8)) -> Option<(Vec<u8>, (u32, u32))> {
+    let inner = Pixels::decode(png)?;
+    let (outer_w, outer_h) = (
+        inner.width + PICTURE_BORDER * 2,
+        inner.height + PICTURE_BORDER * 2,
+    );
+    let mut out = Pixels::filled(outer_w, outer_h, color);
+    out.draw(
+        &inner,
+        PICTURE_BORDER,
+        PICTURE_BORDER,
+        inner.width,
+        inner.height,
+    );
+    Some((out.encode()?, (outer_w, outer_h)))
 }
 
 pub(crate) fn stream(command: &ProgramCommand, bytes: &[u8], out: &mut Vec<u8>) {

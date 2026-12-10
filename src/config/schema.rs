@@ -2967,6 +2967,11 @@ impl Config {
         self.chrome_icon("󰑊", "●")
     }
 
+    /// Workspace tab mark for a workspace another desktop window shows.
+    pub fn other_window_icon(&self) -> &'static str {
+        self.chrome_icon("󰏌", "↗")
+    }
+
     /// Workbar location / SSH host prefix, including the trailing space.
     pub fn remote_host_icon(&self) -> &'static str {
         self.chrome_icon("󰒍 ", "⌁ ")

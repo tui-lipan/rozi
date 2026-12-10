@@ -55,6 +55,7 @@ fn spawn_placement(last_pane: u32) -> protocol::SpawnPlacementCommit {
                     .collect(),
                 canvas: None,
                 window: None,
+                reopen: None,
             }],
         },
     }

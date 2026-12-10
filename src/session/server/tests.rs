@@ -3436,6 +3436,7 @@ pub(super) fn shared_layout_for_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
                 .collect(),
             canvas: None,
             window: None,
+            reopen: None,
         }],
     }
 }
@@ -8953,6 +8954,7 @@ impl EventParityHarness {
                 }],
                 canvas: None,
                 window: None,
+                reopen: None,
             }],
         });
 

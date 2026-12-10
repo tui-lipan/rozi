@@ -72,6 +72,7 @@ pub(super) fn layout_with_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
                 .collect(),
             canvas: None,
             window: None,
+            reopen: None,
         }],
     }
 }

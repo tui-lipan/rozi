@@ -3660,6 +3660,7 @@ fn attached_layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::
                 .collect(),
             canvas: None,
             window: None,
+            reopen: None,
         }],
     }
 }

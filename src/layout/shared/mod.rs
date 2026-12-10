@@ -102,6 +102,10 @@ pub struct SharedWorkspace {
     /// is the session's main view, arranged by the layout controller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowToken>,
+    /// The window this workspace was in when that window went away without being closed, such as
+    /// in a crash or a logout. A desktop client reopens a window for each, holding them again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopen: Option<WindowToken>,
     /// The pane canvas `(cols, rows)` this workspace's fractions are relative to, when it differs
     /// from the document's: a window sizes its own workspaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]

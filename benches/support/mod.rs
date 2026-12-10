@@ -266,6 +266,7 @@ fn large_layout() -> SharedLayout {
                     panes,
                     canvas: None,
                     window: None,
+                    reopen: None,
                 }
             })
             .collect(),

@@ -183,6 +183,7 @@ fn real_server_replays_pane_backlog_and_layout_after_reattach() {
             }],
             canvas: None,
             window: None,
+            reopen: None,
         }],
     };
     first.write_control(&ClientMessage::CommitLayout {

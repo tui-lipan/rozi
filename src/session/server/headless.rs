@@ -2676,6 +2676,7 @@ impl SessionServer {
                 tree: None,
                 panes: vec![shared_pane],
                 window: None,
+                reopen: None,
                 canvas: None,
             }),
         }
@@ -3143,6 +3144,7 @@ mod tests {
                 }],
                 canvas: None,
                 window: None,
+                reopen: None,
             }],
         }
     }

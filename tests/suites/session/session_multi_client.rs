@@ -458,6 +458,7 @@ fn pane_layout() -> SharedLayout {
             }],
             canvas: None,
             window: None,
+            reopen: None,
         }],
     }
 }

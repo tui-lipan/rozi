@@ -990,6 +990,7 @@ fn layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::SharedLay
                 .collect(),
             canvas: None,
             window: None,
+            reopen: None,
         }],
     }
 }

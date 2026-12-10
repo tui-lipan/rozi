@@ -76,6 +76,7 @@ fn golden_layout_commit_json_shape() {
             }],
             canvas: None,
             window: None,
+            reopen: None,
         }],
     };
 

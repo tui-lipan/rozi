@@ -1167,9 +1167,20 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
             .vacant(vacant);
             // Another window shows it: the tab brings that window forward and stays in its slot.
             if !state.shows_workspace(idx) {
+                // Contrast off: the bar would otherwise lift the dim label back to full strength.
+                let dim = theme
+                    .muted
+                    .fg
+                    .unwrap_or(tui_lipan::Paint::Solid(theme.border_active));
                 return tab
                     .reorderable(false)
-                    .style(theme.muted)
+                    .icon(Span::new(state.config.other_window_icon()))
+                    .style(
+                        Style::new()
+                            .fg(dim)
+                            .italic()
+                            .contrast_policy(ContrastPolicy::Off),
+                    )
                     .semantic_description("in another window");
             }
             let status = [

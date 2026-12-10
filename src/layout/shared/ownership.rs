@@ -99,14 +99,18 @@ pub fn merge_commit(
     merged
 }
 
-/// Every workspace of `layout` owned by one of `windows` given back to the main view.
-pub fn release_windows(layout: &mut SharedLayout, windows: &[WindowToken]) -> bool {
+/// Every workspace of `layout` owned by one of `windows` given back to the main view. With
+/// `reopen`, each remembers its window so a desktop client opens it again.
+pub fn release_windows(layout: &mut SharedLayout, windows: &[WindowToken], reopen: bool) -> bool {
     let mut changed = false;
     for workspace in &mut layout.workspaces {
         if workspace
             .window
             .is_some_and(|window| windows.contains(&window))
         {
+            if reopen {
+                workspace.reopen = workspace.window;
+            }
             workspace.window = None;
             workspace.canvas = None;
             changed = true;
@@ -159,6 +163,7 @@ mod tests {
                 })
                 .collect(),
             window,
+            reopen: None,
             canvas: window.map(|_| (40, 10)),
         }
     }
@@ -267,9 +272,12 @@ mod tests {
             vec![workspace(0, None, &[1]), workspace(1, Some(7), &[2])],
         );
         assert_eq!(window_tokens(&document), [7]);
-        assert!(release_windows(&mut document, &[7]));
+        assert!(release_windows(&mut document, &[7], false));
         let released = workspace_at(&document, 1).unwrap();
-        assert_eq!((released.window, released.canvas), (None, None));
+        assert_eq!(
+            (released.window, released.canvas, released.reopen),
+            (None, None, None)
+        );
         assert!(!has_window_workspaces(&document));
     }
 }

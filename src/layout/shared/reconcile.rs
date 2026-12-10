@@ -372,6 +372,7 @@ fn rebuild_shared_workspaces(
             .map(str::to_string);
         workspace.synchronized = shared_workspace.synchronized;
         workspace.window = shared_workspace.window;
+        workspace.reopen = shared_workspace.reopen;
         workspace.canvas = shared_workspace.canvas;
         workspace.layout_kind = shared_workspace.layout.into();
         workspace.start_axis = shared_workspace.start_axis.into();
@@ -1671,6 +1672,7 @@ mod reconciler_tests {
                         }],
                         canvas: None,
                         window: None,
+                        reopen: None,
                     },
                     SharedWorkspace {
                         index: 1,
@@ -1700,6 +1702,7 @@ mod reconciler_tests {
                             .collect(),
                         canvas: None,
                         window: None,
+                        reopen: None,
                     },
                 ],
             };

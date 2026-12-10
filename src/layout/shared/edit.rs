@@ -90,6 +90,7 @@ impl SharedLayout {
                 tree: None,
                 panes: Vec::new(),
                 window: None,
+                reopen: None,
                 canvas: None,
             });
             self.workspaces.sort_by_key(|workspace| workspace.index);

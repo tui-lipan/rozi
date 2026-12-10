@@ -155,7 +155,9 @@ The pane keeps running, and the new window sizes and arranges it on its own. A w
 pane leaves or exits closes. Each window's workbar lists only that window's workspaces, and is hidden while the window
 holds a single pane. The main window keeps a dimmed tab for each workspace another window shows. Going to a pane or workspace that another window shows, from the agent
 picker, the sidebar or a workspace key, brings that window to the front. Closing the window returns
-its workspaces, with their panes, to the main window. **New window** (`new-window`) opens another window with a shell in a workspace of its own.
+its workspaces, with their panes, to the main window. A window that goes away without being
+closed, as in a crash or a logout, opens again with its workspaces the next time rozi-desktop shows
+the session. **New window** (`new-window`) opens another window with a shell in a workspace of its own.
 **Move workspace to new window** (`tear-off-workspace`, or **Open in new window** on a workspace tab)
 moves a whole workspace into a window of its own; **Move workspace to main window**
 (`return-workspace`) gives it back.

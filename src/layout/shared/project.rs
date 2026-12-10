@@ -158,6 +158,7 @@ pub(super) fn shared_workspace_from_state(
             })
             .collect(),
         window: workspace.window,
+        reopen: workspace.reopen,
         canvas: workspace.canvas,
     }
 }
@@ -354,6 +355,7 @@ mod tests {
                     }],
                     canvas: None,
                     window: None,
+                    reopen: None,
                 }],
             };
             let encoded = serde_json::to_value(&layout).expect("encode");

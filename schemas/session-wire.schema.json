@@ -9105,6 +9105,15 @@
           },
           "type": "array"
         },
+        "reopen": {
+          "description": "The window this workspace was in when that window went away without being closed, such as\nin a crash or a logout. A desktop client reopens a window for each, holding them again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "split_ratios": {
           "items": {
             "format": "float",

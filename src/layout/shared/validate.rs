@@ -298,11 +298,13 @@ fn strip_unsupported_workspace(
         tree,
         panes,
         window,
+        reopen,
         canvas,
     } = workspace;
     // An older server drops these when it re-encodes the document; a newer one must enforce them.
     if !server_caps.supports(crate::session::protocol::Capability::WindowWorkspaces) {
         *window = None;
+        *reopen = None;
         *canvas = None;
     }
     match layout {

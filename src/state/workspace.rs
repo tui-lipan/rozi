@@ -55,6 +55,8 @@ pub struct Workspace {
     /// The desktop window that owns this workspace in the shared layout, or `None` for the main
     /// view. Only the owner shows and arranges it.
     pub window: Option<crate::layout::shared::WindowToken>,
+    /// See [`crate::layout::shared::SharedWorkspace::reopen`].
+    pub reopen: Option<crate::layout::shared::WindowToken>,
     /// The pane canvas `(cols, rows)` the owning window gave this workspace, when it has its own.
     pub canvas: Option<(u16, u16)>,
 }
@@ -78,6 +80,7 @@ impl Workspace {
             unpinned_focus: None,
             name: None,
             window: None,
+            reopen: None,
             canvas: None,
         }
     }

@@ -604,6 +604,7 @@ pub(crate) fn spawn_placement(
                     .collect(),
                 canvas: None,
                 window: None,
+                reopen: None,
             }],
         },
     }

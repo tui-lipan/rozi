@@ -163,9 +163,11 @@ impl SessionServer {
     }
 
     /// Give every workspace of `windows` back to the main view, as a revision the server authors.
+    /// With `reopen`, for a window that went away without closing, each remembers its window.
     pub(super) fn release_window_workspaces(
         &mut self,
         windows: &[WindowToken],
+        reopen: bool,
     ) -> Vec<(Target, ServerMessage)> {
         for window in windows {
             self.absent_windows.remove(window);
@@ -173,7 +175,7 @@ impl SessionServer {
         let Some(mut layout) = self.layout.clone() else {
             return Vec::new();
         };
-        if !crate::layout::shared::release_windows(&mut layout, windows) {
+        if !crate::layout::shared::release_windows(&mut layout, windows, reopen) {
             return Vec::new();
         }
         // A window that closed a pane and left before committing its removal.
@@ -201,7 +203,7 @@ impl SessionServer {
         {
             return;
         }
-        for (target, message) in self.release_window_workspaces(&[window]) {
+        for (target, message) in self.release_window_workspaces(&[window], false) {
             self.enqueue(0, target, message);
         }
     }
@@ -233,7 +235,7 @@ impl SessionServer {
             }
         }
         if !expired.is_empty() {
-            for (target, message) in self.release_window_workspaces(&expired) {
+            for (target, message) in self.release_window_workspaces(&expired, true) {
                 self.enqueue(0, target, message);
             }
         }
@@ -532,10 +534,15 @@ mod tests {
                 (1, Some("torn".into()), None)
             ]
         );
+        assert_eq!(
+            reopen(&server),
+            [None, None],
+            "a closed window is not reopened"
+        );
     }
 
     /// A window that drops off, or that is handed workspaces and never attaches, keeps them for a
-    /// while so a reconnect finds them, then the main view gets them back.
+    /// while so a reconnect finds them, then the main view gets them back, marked to reopen.
     #[test]
     fn an_absent_window_keeps_its_workspaces_until_the_hold_ends() {
         let mut server = SessionServer::new_named("dev");
@@ -555,5 +562,19 @@ mod tests {
         server.absent_windows.insert(WINDOW, long_ago);
         server.expire_absent_windows();
         assert_eq!(names(&server), vec![(1, Some("torn".into()), None)]);
+        assert_eq!(
+            reopen(&server),
+            [Some(WINDOW)],
+            "a window that went away without closing opens again on the next desktop start"
+        );
+    }
+
+    fn reopen(server: &SessionServer) -> Vec<Option<WindowToken>> {
+        let layout = server.layout.as_ref().expect("a layout");
+        layout
+            .workspaces
+            .iter()
+            .map(|workspace| workspace.reopen)
+            .collect()
     }
 }

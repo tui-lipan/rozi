@@ -2341,11 +2341,24 @@ fn switch_workspace_command(ctx: &mut Context<AppRoot>, index: usize) -> Control
         return ControlResponse::error("scratchpad is open");
     }
     let Some(response) = validate_workspace_index(index) else {
-        switch_workspace(&mut ctx.state, index - 1);
+        // A workspace another desktop window shows is brought forward there, as its key does.
+        let slot = index - 1;
+        let what = crate::ops::window_registry::Reveal::Workspace(slot);
+        if crate::ops::window_registry::reveal_elsewhere(ctx, slot, what) {
+            return ControlResponse::empty();
+        }
+        switch_workspace(&mut ctx.state, slot);
+        if ctx.state.current().active_workspace != slot {
+            return another_windows_workspace(index);
+        }
         request_current_pane_focus(ctx);
         return ControlResponse::empty();
     };
     response
+}
+
+fn another_windows_workspace(index: usize) -> ControlResponse {
+    ControlResponse::error(format!("workspace {index} is in another window"))
 }
 
 fn move_to_workspace_command(ctx: &mut Context<AppRoot>, index: usize) -> ControlResponse {
@@ -2356,6 +2369,9 @@ fn move_to_workspace_command(ctx: &mut Context<AppRoot>, index: usize) -> Contro
         return ControlResponse::error_with(ControlErrorCode::NotController, "not controller");
     }
     let Some(response) = validate_workspace_index(index) else {
+        if !ctx.state.take_workspace(index - 1) {
+            return another_windows_workspace(index);
+        }
         move_focused_to_workspace(&mut ctx.state, index - 1);
         request_current_pane_focus(ctx);
         return ControlResponse::empty();

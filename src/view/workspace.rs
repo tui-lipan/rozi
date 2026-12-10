@@ -226,7 +226,17 @@ fn drop_outline(
         .state
         .moving_pane
         .filter(|session| !session.was_floating && here(session.id));
-    let drop = session.and_then(|session| session.drop_rect);
+    // A pane from another desktop window lands in the workspace this window shows.
+    let incoming = ctx
+        .state
+        .drag_and_drop
+        .pane_in
+        .as_ref()
+        .and_then(|pane_in| pane_in.drop_rect)
+        .filter(|_| {
+            !layer.scratch && std::ptr::eq(layer.workspace, ctx.state.active_workspace_ref())
+        });
+    let drop = session.and_then(|session| session.drop_rect).or(incoming);
     let (fade, glide) = if animations.enabled {
         // The ordinary geometry glide, trimmed for long jumps: 30% shorter by 60 cells, so
         // sweeping a pane across the screen does not leave the outline trailing the pointer.

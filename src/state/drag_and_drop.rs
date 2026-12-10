@@ -50,7 +50,7 @@ pub(crate) struct PaneOut {
 }
 
 /// A pane dragged over this window from another.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(crate) struct PaneIn {
     /// The one-based index of the pane type among the types the drag offers.
     pub mime_index: u32,
@@ -59,6 +59,11 @@ pub(crate) struct PaneIn {
     pub y: u16,
     /// The payload read after the drop, until it ends.
     pub read: Option<Vec<u8>>,
+    /// Where the pane would land, in canvas cells, while `[pane].drop_preview` is on.
+    pub drop_rect: Option<tui_lipan::FloatRect>,
+    /// Stands in for the pane to measure `drop_rect`; see
+    /// [`crate::ops::resize_move::incoming_drop_preview`].
+    pub stand_in: Option<Box<crate::state::Pane>>,
 }
 
 impl Default for DragAndDropState {

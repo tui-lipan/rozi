@@ -50,6 +50,8 @@ pub enum Action {
     Zoom(WindowZoom),
     NewWindow,
     TearOffPane,
+    TearOffWorkspace,
+    ReturnWorkspace,
     /// Trade slots with the directional neighbor, keeping the layout's shape. Contrast [`Self::Move`],
     /// which lifts the pane out and re-inserts it beside that neighbor, reshaping the tree.
     Swap(Direction),
@@ -220,6 +222,8 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::Zoom(WindowZoom::Reset),
     Action::NewWindow,
     Action::TearOffPane,
+    Action::TearOffWorkspace,
+    Action::ReturnWorkspace,
     Action::FlipSplit,
     Action::AdjustRatio(true),
     Action::AdjustRatio(false),
@@ -366,6 +370,8 @@ impl Action {
             Action::Zoom(WindowZoom::Reset) => "zoom-reset",
             Action::NewWindow => "new-window",
             Action::TearOffPane => "tear-off-pane",
+            Action::TearOffWorkspace => "tear-off-workspace",
+            Action::ReturnWorkspace => "return-workspace",
             Action::FlipSplit => "flip-split",
             Action::AdjustRatio(true) => "grow-split",
             Action::AdjustRatio(false) => "shrink-split",
@@ -516,6 +522,8 @@ impl Action {
             | Action::Zoom(_)
             | Action::NewWindow
             | Action::TearOffPane
+            | Action::TearOffWorkspace
+            | Action::ReturnWorkspace
             | Action::Swap(_)
             | Action::CycleFocus(_)
             | Action::PromoteToMaster

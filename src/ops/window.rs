@@ -188,7 +188,7 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
         ctx.state.desktop_font_families.clone(),
         crate::app::SecondaryWindowStart::Attach {
             request,
-            initial_target: Some((target_index, id)),
+            initial_target: Some((target_index, Some(id))),
         },
     );
     let win_req = WindowRequest::component(app, root, ()).title(window_title);
@@ -207,6 +207,9 @@ pub(crate) fn tear_off_pane_to_new_window(ctx: &mut Context<AppRoot>, id: PaneId
 }
 
 /// Open a new OS window inside the same `rozi-desktop` process (sharing GPU device and font atlas).
+///
+/// On a session that gives windows workspaces of their own, the window takes an empty workspace and
+/// opens a shell in it. Otherwise it starts with the session picker.
 pub(crate) fn open_new_window(ctx: &mut Context<AppRoot>) -> Update {
     if !ctx.host().supports_windows() {
         return crate::pane::pty_events::notify_error(
@@ -215,6 +218,9 @@ pub(crate) fn open_new_window(ctx: &mut Context<AppRoot>) -> Update {
             "Run rozi-desktop to open additional windows.",
         )
         .update();
+    }
+    if let Some(update) = open_window_on_this_session(ctx) {
+        return update;
     }
     let app = crate::app::desktop_client_app(&ctx.state.config);
     let root = AppRoot::secondary_desktop_window(
@@ -237,6 +243,61 @@ pub(crate) fn open_new_window(ctx: &mut Context<AppRoot>) -> Update {
         .update();
     }
     Update::none()
+}
+
+/// Open a window that owns an empty workspace of this session, with a shell in it. `None` when
+/// this session cannot give a window workspaces of its own.
+fn open_window_on_this_session(ctx: &mut Context<AppRoot>) -> Option<Update> {
+    let attachment = ctx.state.current();
+    let session_name = attachment.session_name.clone()?;
+    let supported = attachment.session_client.as_ref().is_some_and(|client| {
+        client.supports(crate::session::protocol::Capability::WindowWorkspaces)
+    });
+    if !attachment.session_attached || !supported || !ctx.state.is_controller() {
+        return None;
+    }
+    let remote = attachment.remote_target.clone();
+    let active = attachment.active_workspace;
+    let Some(target_index) = tear_off_target_workspace(&ctx.state, active) else {
+        return Some(
+            crate::pane::pty_events::notify_error(
+                ctx,
+                "Cannot open a new window",
+                "Every workspace is in use. Close one to open another window.",
+            )
+            .update(),
+        );
+    };
+    let window = new_window_token();
+    ctx.state.current_mut().workspaces[target_index].window = Some(window);
+    // The workspace is the new window's before it attaches.
+    crate::ops::session::flush_layout_commit(ctx);
+
+    let mut request = AttachRequest::new(session_name.clone(), AttachMode::Join);
+    request.remote = remote;
+    request.window = Some(window);
+    let app = crate::app::desktop_client_app(&ctx.state.config);
+    let root = AppRoot::secondary_desktop_window(
+        ctx.state.configured(),
+        ctx.state.desktop_font_families.clone(),
+        crate::app::SecondaryWindowStart::Attach {
+            request,
+            initial_target: Some((target_index, None)),
+        },
+    );
+    let win_req = WindowRequest::component(app, root, ()).title(format!("rozi — {session_name}"));
+    if let Err(err) = ctx
+        .host()
+        .open_window(win_req, ctx.link().callback(Msg::WindowOpened))
+    {
+        // Nobody will draw the workspace: it stays with the main view.
+        ctx.state.current_mut().workspaces[target_index].window = None;
+        return Some(
+            crate::pane::pty_events::notify_error(ctx, "Could not open window", err.to_string())
+                .update(),
+        );
+    }
+    Some(Update::full())
 }
 
 #[cfg(test)]

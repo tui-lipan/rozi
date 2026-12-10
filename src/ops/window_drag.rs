@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tui_lipan::FloatRect;
 use tui_lipan::dnd::{
     DataStreamWriter, DataTarget, DragImageFormat, DropOperation, DropOperations, HostEvent,
     ProgramCommand, TerminalEvent,
@@ -303,12 +304,22 @@ fn leave(ctx: &mut Context<AppRoot>, id: PaneId, picture: Option<(u32, u32)>) {
     if cell.width == 0 || cell.height == 0 || !ctx.state.config.animations.enabled {
         return;
     }
-    let to = tui_lipan::FloatRect {
-        x: x as f32,
-        y: y as f32,
-        w: (width as f32 / cell.width as f32).max(1.0),
-        h: (height as f32 / cell.height as f32).max(1.0),
-    };
+    let w = (width as f32 / cell.width as f32).max(1.0);
+    let h = (height as f32 / cell.height as f32).max(1.0);
+    let viewport = ctx.viewport();
+    let (vw, vh) = (f32::from(viewport.w), f32::from(viewport.h));
+    let (x, y) = (x as f32, y as f32);
+    // Out through the edge the pointer left by, so it is seen to go rather than vanish inside.
+    let past = [
+        (-x, FloatRect { x: -w, y, w, h }),
+        (x - vw, FloatRect { x: vw, y, w, h }),
+        (-y, FloatRect { x, y: -h, w, h }),
+        (y - vh, FloatRect { x, y: vh, w, h }),
+    ];
+    let to = past
+        .into_iter()
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(FloatRect { x, y, w, h }, |(_, rect)| rect);
     if let Some(out) = ctx.state.drag_and_drop.pane_out.as_mut() {
         out.leave_to = Some(to);
     }

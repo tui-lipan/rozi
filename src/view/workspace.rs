@@ -165,7 +165,7 @@ fn leaving_picture(
     if progress >= 1.0 {
         return None;
     }
-    let from = canvas_rect_to_root(
+    let lifted = canvas_rect_to_root(
         clamp_floating_rect(
             leaving.drag_rect,
             if leaving.floating {
@@ -176,6 +176,23 @@ fn leaving_picture(
         ),
         top_offset,
     );
+    // The picture's shape, centred in the lifted pane, so it fills its box all the way.
+    let aspect = to.w / to.h.max(f32::EPSILON);
+    let from = if lifted.w / lifted.h.max(f32::EPSILON) > aspect {
+        let w = lifted.h * aspect;
+        FloatRect {
+            x: lifted.x + (lifted.w - w) / 2.0,
+            w,
+            ..lifted
+        }
+    } else {
+        let h = lifted.w / aspect;
+        FloatRect {
+            y: lifted.y + (lifted.h - h) / 2.0,
+            h,
+            ..lifted
+        }
+    };
     let lerp = |a: f32, b: f32| a + (b - a) * progress;
     let rect = FloatRect {
         x: lerp(from.x, to.x),
@@ -189,7 +206,10 @@ fn leaving_picture(
         w: rect.w.round().max(1.0),
         h: rect.h.round().max(1.0),
     };
-    let picture = Image::from_bytes(std::sync::Arc::clone(&leaving.png)).fit(ImageFit::Scale);
+    let picture = Image::from_bytes(std::sync::Arc::clone(&leaving.png))
+        .fit(ImageFit::Scale)
+        .width(Length::Percent(100))
+        .height(Length::Percent(100));
     let element = Animated::new(picture)
         .promote_surface(true)
         .surface_offset(rect.x - cell.x, rect.y - cell.y)

@@ -156,6 +156,8 @@ These actions are available in the command palette, and you can bind them under 
 - `toggle-input-lock`
 - `toggle-control-takeover`
 - `kill-workspace`
+- `new-window`, `tear-off-pane`, `tear-off-workspace`, `return-workspace` (`rozi-desktop`); see
+  [Detached windows](layouts-and-panes.md#detached-windows)
 - `kill-session`
 - `restart-session`
 - `upgrade-session` (listed when the attached session runs another rozi release)
@@ -265,6 +267,7 @@ than going to it, or the reverse with `[sidebar.settings.agents] open = "pane"`.
 | Key | Action |
 | --- | --- |
 | `Enter` | Connect, switch, or restore |
+| `Ctrl+Enter` | Open the session in a new window (`rozi-desktop`) |
 | `Ctrl+N` | Create a named session on the active tab's host |
 | `Ctrl+T` | Open the temporary shell on the active tab's host |
 | `Ctrl+K` twice | Kill a live session, or forget a snapshot or last-seen cache entry |

@@ -5,7 +5,7 @@ use crate::pane::id::PaneId;
 use crate::state::{AttachMode, AttachRequest, State};
 use crate::{AppRoot, Msg};
 
-/// Whether `id` in the active workspace can be torn off into a separate desktop OS window.
+/// Whether `id` in the active workspace can be torn off into a detached desktop window.
 ///
 /// Matches browser tab tear-off: tearing off requires an attached session, controller authority
 /// (so the pane can move to a dedicated workspace in the shared layout), and at least one other
@@ -367,7 +367,7 @@ pub(crate) fn reopen_windows(ctx: &mut Context<AppRoot>) {
     }
 }
 
-/// Whether workspace `index` is one this separate window shows, which it can give to the main
+/// Whether workspace `index` is one this detached window shows, which it can give to the main
 /// window.
 pub(crate) fn can_return_workspace(state: &State, index: usize) -> bool {
     state.desktop_window.is_some()
@@ -376,7 +376,7 @@ pub(crate) fn can_return_workspace(state: &State, index: usize) -> bool {
         && state.shows_workspace(index)
 }
 
-/// Give workspace `index` of this separate window, with its panes, to the main window. A window
+/// Give workspace `index` of this detached window, with its panes, to the main window. A window
 /// left with no panes closes.
 pub(crate) fn return_workspace_to_main(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     if !can_return_workspace(&ctx.state, index) {
@@ -438,9 +438,9 @@ pub(crate) fn open_new_window(ctx: &mut Context<AppRoot>) -> Update {
     Update::none()
 }
 
-/// Give back the workspaces this separate window holds before it leaves its session, which shows
+/// Give back the workspaces this detached window holds before it leaves its session, which shows
 /// them in the session's main window again, and make this window a main view. Returns whether it
-/// was a separate window.
+/// was a detached window.
 pub(crate) fn leave_window_workspaces(ctx: &mut Context<AppRoot>) -> bool {
     let Some(window) = ctx.state.desktop_window.take() else {
         return false;
@@ -699,9 +699,9 @@ mod tests {
         });
     }
 
-    /// A separate window holding a workspace of session `demo`, with the Sessions picker open on
+    /// A detached window holding a workspace of session `demo`, with the Sessions picker open on
     /// session `other`.
-    fn separate_window_picking_a_session() -> (
+    fn detached_window_picking_a_session() -> (
         tui_lipan::TestBackend<AppRoot>,
         std::sync::mpsc::Receiver<crate::session::client::ClientOutbound>,
     ) {
@@ -746,12 +746,12 @@ mod tests {
             .count()
     }
 
-    /// A separate window switches to a session picked there: it leaves its own session, whose
+    /// A detached window switches to a session picked there: it leaves its own session, whose
     /// server gives the workspaces back to the main window, and becomes the new session's window.
     #[test]
-    fn a_separate_window_switches_to_a_session_picked_there() {
+    fn a_detached_window_switches_to_a_session_picked_there() {
         crate::test_support::on_large_stack(|| {
-            let (mut backend, rx) = separate_window_picking_a_session();
+            let (mut backend, rx) = detached_window_picking_a_session();
 
             backend
                 .dispatch(Msg::SessionPickerActivate(0))
@@ -780,7 +780,7 @@ mod tests {
     #[test]
     fn a_session_opens_in_a_new_window_on_request() {
         crate::test_support::on_large_stack(|| {
-            let (mut backend, _rx) = separate_window_picking_a_session();
+            let (mut backend, _rx) = detached_window_picking_a_session();
 
             backend
                 .dispatch(Msg::SessionPickerActivateInNewWindow(0))

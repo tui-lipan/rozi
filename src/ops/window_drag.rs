@@ -53,7 +53,8 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
         return;
     };
     let image = image(&ctx.state, id);
-    payload.picture = image.as_ref().and_then(|(_, _, size)| *size);
+    let picture = image.as_ref().and_then(|(_, _, size)| *size);
+    payload.picture = picture;
     let Ok(payload) = serde_json::to_vec(&payload) else {
         return;
     };
@@ -93,6 +94,8 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>, id: PaneId) {
         pane_id: id,
         started: false,
         away: false,
+        picture,
+        leave_to: None,
         failed: false,
     });
 }
@@ -235,6 +238,8 @@ fn source_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
         TerminalEvent::DragStarted => {
             out.started = true;
             out.away = true;
+            let (id, picture) = (out.pane_id, out.picture);
+            leave(ctx, id, picture);
             // The platform has the pointer now: the pane goes back to its slot until a window
             // takes it, and no release comes to end the move.
             crate::ops::resize_move::hand_move_to_platform(ctx);
@@ -260,6 +265,44 @@ fn source_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
         }
         _ => None,
     }
+}
+
+/// How long a pane takes to shrink into the picture of it the pointer carries away.
+pub(crate) const LEAVE: TransitionConfig = TransitionConfig {
+    duration: std::time::Duration::from_millis(180),
+    easing: tui_lipan::animation::Easing::EaseOutQuad,
+};
+
+/// The key of pane `id`'s progress shrinking into its picture.
+pub(crate) fn leave_key(id: PaneId) -> String {
+    format!("rozi-pane-leave-{id}")
+}
+
+/// Pane `id` has gone with the platform: start it shrinking into its picture, which shows with its
+/// top-left corner at the pointer.
+fn leave(ctx: &mut Context<AppRoot>, id: PaneId, picture: Option<(u32, u32)>) {
+    let pointer = ctx
+        .state
+        .moving_pane
+        .filter(|session| session.id == id)
+        .map(|session| (session.pointer_x, session.pointer_y));
+    let (Some((x, y)), Some((width, height)), Some(cell)) = (pointer, picture, ctx.cell_size())
+    else {
+        return;
+    };
+    if cell.width == 0 || cell.height == 0 || !ctx.state.config.animations.enabled {
+        return;
+    }
+    let to = tui_lipan::FloatRect {
+        x: x as f32,
+        y: y as f32,
+        w: (width as f32 / cell.width as f32).max(1.0),
+        h: (height as f32 / cell.height as f32).max(1.0),
+    };
+    if let Some(out) = ctx.state.drag_and_drop.pane_out.as_mut() {
+        out.leave_to = Some(to);
+    }
+    ctx.restart_transition_from(leave_key(id), 0.0_f32, 1.0, LEAVE);
 }
 
 /// Nothing took the pane: it opens in a window of its own, when it can.
@@ -524,5 +567,36 @@ mod tests {
         assert_eq!(at(0, 0), [200, 100, 50, 255]);
         assert_eq!(at(border, border), [10, 10, 10, 255]);
         assert_eq!(at(info.width - 1, info.height - 1), [200, 100, 50, 255]);
+    }
+
+    /// A pane shrinking into its picture as it leaves for another window reports ever smaller
+    /// viewports; its program must keep its size.
+    #[test]
+    fn a_pane_leaving_in_a_drag_keeps_its_programs_size() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
+            let (client, _rx) = crate::session::client::SessionClient::test_channel();
+            let attachment = backend.state_mut().current_mut();
+            attachment.session_name = Some("demo".into());
+            attachment.session_attached = true;
+            attachment.session_client = Some(client);
+            backend.state_mut().drag_and_drop.pane_out = Some(PaneOut {
+                pane_id: 1,
+                started: true,
+                away: true,
+                picture: None,
+                leave_to: None,
+                failed: false,
+            });
+            backend.render();
+
+            backend.dispatch(crate::Msg::PaneResize(1, 5, 3)).unwrap();
+            assert!(backend.state().current().pending_resizes.is_empty());
+
+            // Back in place, it resizes as ever.
+            backend.state_mut().drag_and_drop.pane_out = None;
+            backend.dispatch(crate::Msg::PaneResize(1, 5, 3)).unwrap();
+            assert_eq!(backend.state().current().pending_resizes.len(), 1);
+        });
     }
 }

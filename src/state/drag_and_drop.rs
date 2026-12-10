@@ -50,6 +50,10 @@ pub(crate) struct PaneOut {
     pub started: bool,
     /// The pane is away with the platform: this window does not draw it until it lands.
     pub away: bool,
+    /// The size of the picture beside the pointer, in pixels.
+    pub picture: Option<(u32, u32)>,
+    /// Where that picture first showed, in root cells: the pane shrinks into it as it leaves.
+    pub leave_to: Option<tui_lipan::FloatRect>,
     /// The platform would not start it. Released with the press, like one never started.
     pub failed: bool,
 }
@@ -75,6 +79,13 @@ impl DragAndDropState {
     /// Whether pane `id` is away in a drag to another window, so this window leaves it out.
     pub(crate) fn is_away(&self, id: PaneId) -> bool {
         self.away() == Some(id)
+    }
+
+    /// Where pane `id`, leaving in a drag, shrinks to.
+    pub(crate) fn leave_to(&self, id: PaneId) -> Option<tui_lipan::FloatRect> {
+        self.pane_out
+            .filter(|out| out.away && out.pane_id == id)
+            .and_then(|out| out.leave_to)
     }
 
     /// The pane away in a drag to another window, if any.

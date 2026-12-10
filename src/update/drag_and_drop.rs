@@ -691,6 +691,8 @@ mod tests {
                         pane_id: moved,
                         started: true,
                         away: true,
+                        picture: None,
+                        leave_to: None,
                         failed: false,
                     });
                 }

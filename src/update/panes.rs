@@ -311,6 +311,10 @@ pub(super) fn pane_mouse(
 }
 
 pub(super) fn pane_resize(ctx: &mut Context<AppRoot>, id: PaneId, cols: u16, rows: u16) -> Update {
+    // A pane shrinking into the picture of it a drag carries keeps its program's size.
+    if ctx.state.drag_and_drop.is_away(id) {
+        return Update::none();
+    }
     // The terminal also reports its viewport when mounted, after losing its widget selection.
     if let Some(pane) = find_pane_mut(&mut ctx.state, id) {
         pane.mouse_selection = None;

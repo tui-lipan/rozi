@@ -753,8 +753,9 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             let (mut backend, rx) = detached_window_picking_a_session();
 
+            // Without running the attach, which would fail here at once and leave nothing pending.
             backend
-                .dispatch(Msg::SessionPickerActivate(0))
+                .update_level(Msg::SessionPickerActivate(0))
                 .expect("pick a session");
 
             assert!(

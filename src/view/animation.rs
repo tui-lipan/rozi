@@ -338,6 +338,14 @@ pub(crate) fn window_opacity_config(ctx: &Context<AppRoot>, pane: &Pane) -> Tran
     }
 }
 
+/// The colour a layer under a dialog or the scratchpad dims toward. On a light theme the backdrop
+/// would wash the layer out instead of dimming it.
+pub(crate) fn scrim(ctx: &Context<AppRoot>) -> Color {
+    ctx.state
+        .theme
+        .scrim(ctx.host_terminal_colors().map(|colors| colors.bg))
+}
+
 pub(crate) fn scratch_transition_config(ctx: &Context<AppRoot>) -> TransitionConfig {
     let animations = ctx.state.config.animations;
     if animations.enabled && animations.tile_float {

@@ -806,7 +806,7 @@ pub(super) fn wrap_palette_spotlit(
 }
 
 /// The backdrop of a dialog that dims the screen itself: as far as the session layer's dim goes,
-/// toward the theme's backdrop. A backdrop the host terminal never reported has no color to tint
+/// toward the theme's scrim. A backdrop the host terminal never reported has no color to tint
 /// toward, so the screen dims instead.
 fn owned_backdrop(theme: &Theme) -> Style {
     match theme.surface.backdrop {

@@ -3957,9 +3957,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui-lipan"
-version = "0.54.0"
+version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e75bc97dc15da683bc7ccee87ca37e26a21d623c8ad537918775cf291dc2d4d7"
+checksum = "a2d0bc3520fda3c4061dabede0f799330f5b725950f0d5b6b29854b862efc644"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -4026,9 +4026,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.54.0"
+version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "196c6ca55715cbf6d449032f4b78cfdef9d7ea5c57adde25d443656332c8dabb"
+checksum = "19d7d057d9a3153563b5d9a7ef1fa49f404e74c887b759813c7e5ed3d48c2f53"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",

@@ -29,6 +29,13 @@ fn settings_groups(ctx: &Context<AppRoot>) -> Vec<SettingGroup> {
         if spec.action == SettingsAction::SidebarLayoutPreset && config.sidebar.presets.is_empty() {
             continue;
         }
+        if matches!(
+            spec.action,
+            SettingsAction::ThemeDark | SettingsAction::ThemeLight
+        ) && !system_pairing_visible(config)
+        {
+            continue;
+        }
         let status = match &spec.control {
             SettingControl::Toggle { field, .. } => enabled_status((field.get)(config)),
             SettingControl::ActionToggle { value, .. } => enabled_status(value(config)),
@@ -54,6 +61,8 @@ fn custom_status(ctx: &Context<AppRoot>, action: SettingsAction) -> String {
     let config = &ctx.state.config;
     match action {
         SettingsAction::Theme => current_theme_label(ctx),
+        SettingsAction::ThemeDark => theme_label(&config.theme.dark),
+        SettingsAction::ThemeLight => theme_label(&config.theme.light),
         SettingsAction::EditScrollMultiplier => {
             crate::state::scroll_multiplier_label(config.input.scroll_multiplier)
         }
@@ -580,12 +589,23 @@ fn enabled_status(enabled: bool) -> String {
 }
 
 fn current_theme_label(ctx: &Context<AppRoot>) -> String {
-    let current = &ctx.state.config.theme.name;
+    theme_label(&ctx.state.config.theme.name)
+}
+
+fn theme_label(name: &str) -> String {
     crate::config::theme_choices()
         .into_iter()
-        .find(|choice| &choice.id() == current)
+        .find(|choice| choice.id() == name)
         .map(|choice| choice.label())
-        .unwrap_or_else(|| current.clone())
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn system_pairing_visible(config: &crate::config::Config) -> bool {
+    matches!(
+        config.input.frontend,
+        crate::config::InputFrontend::Desktop | crate::config::InputFrontend::MacosDesktop
+    ) && config.theme.name.eq_ignore_ascii_case("system")
+        && !crate::config::custom_theme_path("system").is_file()
 }
 
 pub(super) fn action_search_palette(

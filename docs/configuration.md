@@ -533,7 +533,9 @@ If your editor or terminal draws its own cursor trail, such as smear-cursor.nvim
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `name` | string | `"rozi"` | A built-in theme ID, `"system"`, or a file name (without extension) from the themes directory. An active custom theme reloads when its file changes. |
+| `name` | string | `"rozi"` | A built-in theme ID, `"system"`, or a file name (without extension) from the themes directory. An active custom theme reloads when its file changes. In a terminal, `"system"` follows the host terminal. In rozi-desktop, it follows `dark` and `light`. |
+| `dark` | string | `"rozi"` | Theme rozi-desktop uses for `"system"` when the OS appearance is dark, or has not been reported. |
+| `light` | string | `"rozi-light"` | Theme rozi-desktop uses for `"system"` when the OS appearance is light. |
 
 See [Themes](themes.md).
 

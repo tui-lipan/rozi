@@ -364,6 +364,8 @@ pub struct State {
     /// `initial_selected_item_index` so filtering preserves the user's selection (or falls to the
     /// first match) instead of snapping back to the active theme. `None` when the picker is closed.
     pub theme_picker_selected: Option<usize>,
+    /// Which theme config key the open picker writes. Active writes `[theme].name`.
+    pub theme_picker_slot: ThemePairSlot,
     pub show_layout_picker: bool,
     pub layout_picker: Option<LayoutPickerState>,
     pub show_pick: bool,
@@ -834,6 +836,7 @@ impl State {
             show_theme_picker: false,
             theme_picker_preview: None,
             theme_picker_selected: None,
+            theme_picker_slot: ThemePairSlot::Active,
             show_layout_picker: false,
             layout_picker: None,
             show_pick: false,

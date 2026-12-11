@@ -126,6 +126,8 @@ macro_rules! settings_actions {
 
 settings_actions! {
     Theme,
+    ThemeDark,
+    ThemeLight,
     EditPadding,
     ToggleAnimations,
     ToggleWorkspaceAnimation,

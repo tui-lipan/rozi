@@ -6,11 +6,13 @@ use tui_lipan::FocusChanged;
 use tui_lipan::prelude::*;
 
 use crate::Msg;
+#[cfg(test)]
+use crate::config;
 use crate::config::Config;
 use crate::input::routing;
 use crate::session::bootstrap::SessionStart;
 use crate::state::{State, ThemePreset};
-use crate::{commands, config, control, events, ops, state, update, view};
+use crate::{commands, control, events, ops, state, update, view};
 
 mod desktop;
 mod entry;
@@ -378,8 +380,8 @@ impl Component for AppRoot {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        let resolved =
-            config::resolve_theme(&ctx.state.config.theme.name, ctx.host_terminal_colors());
+        let name = ctx.state.config.theme.name.clone();
+        let resolved = ops::theme::resolve_configured(ctx, &name);
         self.startup_messages.extend(resolved.warnings);
         ops::theme::apply_resolved_theme(ctx, resolved.theme);
         ops::theme::install_theme_watcher(ctx, resolved.watch_path.as_deref());
@@ -3098,5 +3100,44 @@ mod tests {
                 "do-not-disturb must suppress both host attention and bell sound"
             );
         });
+    }
+
+    #[test]
+    fn desktop_system_theme_tracks_the_reported_color_scheme() {
+        let mut root = AppRoot::default();
+        root.config.input.frontend = config::InputFrontend::Desktop;
+        root.config.theme.name = "system".into();
+        let mut backend = TestBackend::new(root);
+        let colors = tui_lipan::HostTerminalColors::from_theme(&ThemePreset::ROZI.theme())
+            .expect("rozi resolves to rgb");
+        assert!(backend.set_host_terminal_colors(colors).unwrap());
+        assert_eq!(
+            backend.state().theme.surface.backdrop,
+            ThemePreset::ROZI.theme().surface.backdrop,
+            "an unreported scheme uses the dark pair"
+        );
+
+        assert!(
+            backend
+                .set_host_color_scheme(tui_lipan::ColorScheme::Light)
+                .unwrap()
+        );
+        assert_eq!(
+            backend.state().theme.surface.backdrop,
+            ThemePreset::ROZI_LIGHT.theme().surface.backdrop,
+            "a light report selects theme.light"
+        );
+
+        backend.state_mut().config.theme.name = "nord".into();
+        assert!(
+            backend
+                .set_host_color_scheme(tui_lipan::ColorScheme::Dark)
+                .unwrap()
+        );
+        assert_eq!(
+            backend.state().theme.surface.backdrop,
+            ThemePreset::parse("nord").unwrap().theme().surface.backdrop,
+            "an explicit theme keeps its colors when the OS appearance changes"
+        );
     }
 }

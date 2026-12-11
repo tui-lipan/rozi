@@ -616,6 +616,8 @@ struct InputFileConfig {
 #[serde(default)]
 struct ThemeFileConfig {
     name: Option<String>,
+    dark: Option<String>,
+    light: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1141,6 +1143,12 @@ fn load_config_for_client(
 
     if let Some(name) = non_empty(parsed.theme.name) {
         config.theme.name = name;
+    }
+    if let Some(dark) = non_empty(parsed.theme.dark) {
+        config.theme.dark = dark;
+    }
+    if let Some(light) = non_empty(parsed.theme.light) {
+        config.theme.light = light;
     }
     if let Some(name) = non_empty(parsed.profile.default) {
         config.profile.default = Some(name);

@@ -434,6 +434,18 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
             Theme => {
                 execute_action(ctx, Action::OpenThemePicker);
             }
+            ThemeDark => {
+                return crate::ops::theme::open_theme_picker_for(
+                    ctx,
+                    crate::state::ThemePairSlot::Dark,
+                );
+            }
+            ThemeLight => {
+                return crate::ops::theme::open_theme_picker_for(
+                    ctx,
+                    crate::state::ThemePairSlot::Light,
+                );
+            }
             EditPadding | EditScrollMultiplier | EditUnfocusedDim => {
                 return open_settings_number(ctx, action);
             }

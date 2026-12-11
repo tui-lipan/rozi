@@ -197,6 +197,10 @@ fn multiline_string_close_end(line: &str, quote: MultilineQuote) -> Option<usize
 }
 
 pub fn persist_theme_name(name: &str) -> std::result::Result<PathBuf, String> {
+    persist_theme_key("name", name)
+}
+
+pub fn persist_theme_key(key: &str, value: &str) -> std::result::Result<PathBuf, String> {
     let _edit = config_edit_lock();
     let path = config_path();
     let text = match fs::read_to_string(&path) {
@@ -205,23 +209,23 @@ pub fn persist_theme_name(name: &str) -> std::result::Result<PathBuf, String> {
         Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
     };
 
-    let updated = upsert_theme_name(&text, name);
+    let updated = upsert_theme_key(&text, key, value);
     write_config_text(&path, updated)?;
     Ok(path)
 }
 
-fn upsert_theme_name(text: &str, name: &str) -> String {
+fn upsert_theme_key(text: &str, key: &str, value: &str) -> String {
     let mut output = String::new();
     let mut in_theme = false;
     let mut saw_theme = false;
-    let mut wrote_name = false;
+    let mut wrote_key = false;
 
     for line in text.lines() {
         let trimmed = line.trim();
         if let Some(section) = table_header_path(trimmed) {
-            if in_theme && !wrote_name {
-                output.push_str(&format!("name = \"{name}\"\n"));
-                wrote_name = true;
+            if in_theme && !wrote_key {
+                output.push_str(&format!("{key} = \"{value}\"\n"));
+                wrote_key = true;
             }
             in_theme = section.len() == 1 && section[0] == "theme";
             saw_theme |= in_theme;
@@ -230,27 +234,32 @@ fn upsert_theme_name(text: &str, name: &str) -> String {
         if in_theme
             && trimmed
                 .split_once('=')
-                .is_some_and(|(key, _)| key.trim() == "name")
+                .is_some_and(|(existing, _)| existing.trim() == key)
         {
-            if !wrote_name {
-                output.push_str(&format!("name = \"{name}\"\n"));
-                wrote_name = true;
+            if !wrote_key {
+                output.push_str(&format!("{key} = \"{value}\"\n"));
+                wrote_key = true;
             }
             continue;
+        }
+
+        if in_theme && !wrote_key && trimmed.is_empty() {
+            output.push_str(&format!("{key} = \"{value}\"\n"));
+            wrote_key = true;
         }
 
         output.push_str(line);
         output.push('\n');
     }
 
-    if in_theme && !wrote_name {
-        output.push_str(&format!("name = \"{name}\"\n"));
+    if in_theme && !wrote_key {
+        output.push_str(&format!("{key} = \"{value}\"\n"));
     } else if !saw_theme {
         if !output.is_empty() && !output.ends_with("\n\n") {
             output.push('\n');
         }
         output.push_str("[theme]\n");
-        output.push_str(&format!("name = \"{name}\"\n"));
+        output.push_str(&format!("{key} = \"{value}\"\n"));
     }
 
     output
@@ -1779,17 +1788,28 @@ name = \"rozi\"
     #[test]
     fn theme_upsert_adds_missing_section() {
         assert_eq!(
-            upsert_theme_name("scrollback = 100\n", "lipan"),
+            upsert_theme_key("scrollback = 100\n", "name", "lipan"),
             "scrollback = 100\n\n[theme]\nname = \"lipan\"\n"
         );
 
-        let updated = upsert_theme_name(
+        let updated = upsert_theme_key(
             "[theme]\nname = \"dracula\"\n\n[session]\nautosave = true\n",
+            "name",
             "my-nord",
         );
         assert_eq!(
             updated,
             "[theme]\nname = \"my-nord\"\n\n[session]\nautosave = true\n"
+        );
+
+        let paired = upsert_theme_key(
+            "[theme]\nname = \"system\"\n\n[session]\nautosave = true\n",
+            "light",
+            "rozi-light",
+        );
+        assert_eq!(
+            paired,
+            "[theme]\nname = \"system\"\nlight = \"rozi-light\"\n\n[session]\nautosave = true\n"
         );
     }
 }

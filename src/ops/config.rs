@@ -193,7 +193,22 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     }
     let mut new_config = loaded.config;
 
-    let resolved = crate::config::resolve_theme(&new_config.theme.name, ctx.host_terminal_colors());
+    let resolved = {
+        let desktop = matches!(
+            new_config.input.frontend,
+            crate::config::InputFrontend::Desktop | crate::config::InputFrontend::MacosDesktop
+        )
+        .then_some(crate::config::DesktopSystemTheme {
+            scheme: ctx.host_color_scheme(),
+            dark: new_config.theme.dark.as_str(),
+            light: new_config.theme.light.as_str(),
+        });
+        crate::config::resolve_theme_with(
+            &new_config.theme.name,
+            ctx.host_terminal_colors(),
+            desktop,
+        )
+    };
     let start_theme_tick =
         crate::ops::theme::install_theme_watcher(ctx, resolved.watch_path.as_deref());
 

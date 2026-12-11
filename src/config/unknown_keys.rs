@@ -265,7 +265,7 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
     collect_named_table(table, "", "cursor", &["blink", "pointer"], unknown);
     collect_named_table(table, "", "input", INPUT_KEYS, unknown);
     collect_animations(table, unknown);
-    collect_named_table(table, "", "theme", &["name"], unknown);
+    collect_named_table(table, "", "theme", &["name", "dark", "light"], unknown);
     collect_named_table(table, "", "profile", &["default"], unknown);
     collect_named_table(
         table,
@@ -656,7 +656,10 @@ mod tests {
 
     #[test]
     fn known_keys_are_silent() {
-        assert!(parse("[sidebar]\ngap = false\n[theme]\nname = \"rozi\"\n").is_empty());
+        assert!(
+            parse("[sidebar]\ngap = false\n[theme]\nname = \"system\"\ndark = \"rozi\"\nlight = \"rozi-light\"\n")
+                .is_empty()
+        );
     }
 
     #[test]

@@ -66,8 +66,8 @@ and becomes editable when you turn that feature back on.
 
 ## Change the theme
 
-rozi ships thirty built-in themes, including Catppuccin, Tokyo Night, Gruvbox, Nord, Rose
-Pine, Kanagawa, and Everforest. Open **Settings**, choose **Theme**, and move through the list; the
+rozi ships built-in themes, including Rozi, Rozi Light, Catppuccin, Tokyo Night, Gruvbox,
+Nord, Rose Pine, Kanagawa, and Everforest. Open **Settings**, choose **Theme**, and move through the list; the
 whole interface and the colors inside your panes change as you go. Press `Enter` to keep a theme or
 `Esc` to go back to the one you had.
 
@@ -88,8 +88,8 @@ name = "catppuccin-mocha"
 The programs in these panes use your terminal's 16 colors, so the theme recolors them too: the
 editor, lazygit, and btop change along with rozi's own frames and bars.
 
-Set `name = "system"` to follow your host terminal's colors; rozi updates when you change the
-terminal's theme. To tweak a built-in theme instead, create a file in `~/.config/rozi/themes/` that
+Set `name = "system"` to follow your host terminal's colors, or the `dark` and `light` themes in
+rozi-desktop. To tweak a built-in theme instead, create a file in `~/.config/rozi/themes/` that
 extends it and overrides only the colors you want:
 
 ```toml

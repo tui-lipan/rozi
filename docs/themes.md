@@ -30,6 +30,7 @@ Programs in panes that use the 16 ANSI colors, as most do, follow the theme too.
 | Id | Label |
 | --- | --- |
 | `rozi` | Rozi, the default |
+| `rozi-light` | Rozi Light |
 | `lipan` | Lipan |
 | `one-dark` | One Dark |
 | `dracula` | Dracula |
@@ -71,11 +72,26 @@ picker.
 
 An unknown theme name falls back to `rozi` with a warning.
 
-## Use the host terminal colors
+## System
 
-Set `name = "system"` to build the theme from the host terminal's foreground, background, and ANSI
-colors. If the terminal does not answer rozi's color query, rozi warns and uses `ansi` for that
-run. `system` stays configured, and rozi tries again at the next launch.
+`name = "system"` follows the environment.
+
+In a terminal, rozi builds the theme from the host terminal's foreground, background, and all 16
+ANSI colors, and updates them when that theme changes. If the terminal does not answer rozi's
+color query, rozi warns and uses `ansi` for that run. `system` stays configured, and rozi tries
+again at the next launch.
+
+In rozi-desktop, `system` uses the theme named by `dark` or `light`, following the operating
+system's appearance. An appearance the desktop has not reported uses `dark`.
+
+```toml
+[theme]
+name = "system"
+dark = "rozi"
+light = "rozi-light"
+```
+
+A file named `system.toml` in the themes directory replaces `system`.
 
 To keep your chosen theme but use the host terminal's background behind panes, turn on
 **Appearance › Background › Follows terminal** in Settings, or set:
@@ -86,9 +102,6 @@ background_follows_terminal = true
 ```
 
 With either one, a translucent host terminal shows through the background.
-
-rozi watches the host terminal's colors while it runs. When you change the host terminal's theme,
-the foreground, background, and all 16 ANSI colors update without restarting rozi.
 
 The sidebar normally uses the theme's raised element color. To give it the same backdrop as the
 panes instead, turn on **Bars › Sidebar › Follows canvas** in Settings, or set:
@@ -123,7 +136,9 @@ A custom file with the same id as a built-in theme, or named `system`, replaces 
 
 `extends` is optional; without it, the theme starts from `lipan`. It accepts every built-in theme
 and `ansi`. It does not accept `system`. Matching ignores case, hyphens,
-underscores, and spaces.
+underscores, and spaces. A theme file can use `[palette]` instead of `extends` when another
+program only has a background, a foreground, and ANSI colors to give rozi. Rozi reloads the file
+when it changes, so that program can publish the theme by writing this file.
 
 While a custom theme is active, rozi reloads it when the file changes. Unknown keys and undefined
 color names are theme errors. An invalid edit leaves the current theme visible and shows a warning.
@@ -147,7 +162,8 @@ The other top-level fields are:
 
 | Field | Shape |
 | --- | --- |
-| `extends` | preset id |
+| `extends` | preset id. Not together with `[palette]` |
+| `[palette]` | `background` and `foreground`, plus optional `accent`, `cursor`, `selection`, `selection_foreground`, `border`, `muted`, and `ansi` (exactly 16 colors). Rozi derives the rest of the theme, including light or dark surfaces. Any other table on this page overrides that derivation |
 | `focus_decoration` | boolean |
 | `border_active` | color |
 | `caret` | `shape`, `color`, `blinking` |
@@ -244,7 +260,8 @@ If the host background is not available, rozi uses the theme's panel color.
 ## Terminal colors
 
 When you change themes, rozi applies the new theme's terminal palette to existing panes as well as
-new ones. `ansi` and `system` pass the host terminal's palette through more directly. In a custom
+new ones. `ansi`, and `system` in a terminal, pass the host terminal's palette through more
+directly. In a custom
 theme, status, accent, and related palette colors supply ANSI slots that the preset or theme file
 leaves unspecified. Use `[terminal.ansi]` with keys `"0"` through `"15"` to set the exact slots.
 

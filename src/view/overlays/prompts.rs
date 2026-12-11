@@ -6,8 +6,7 @@ use super::*;
 const BACKDROP_RECESSION: f32 = 0.5;
 
 /// The backdrop of a dialog stacked on another one: everything already on screen beneath it fades
-/// once more. A desktop host darkens it the way it darkens behind the first dialog; a tint toward
-/// the theme's backdrop there would lighten what that dim already darkened.
+/// once more. Desktop hosts can composite the dim directly.
 pub(super) fn receding_backdrop(ctx: &Context<AppRoot>) -> Style {
     if crate::view::animation::host_composited_modal_backdrop(ctx) {
         crate::view::desktop_modal_backdrop()
@@ -16,9 +15,9 @@ pub(super) fn receding_backdrop(ctx: &Context<AppRoot>) -> Style {
     }
 }
 
-/// Everything beneath faded by [`BACKDROP_RECESSION`] toward the theme's backdrop.
+/// Everything beneath faded by [`BACKDROP_RECESSION`] toward the theme's scrim.
 pub(super) fn receding_tint(theme: &Theme) -> Style {
-    Style::new().tint_by(theme.surface.backdrop, BACKDROP_RECESSION)
+    Style::new().tint_by(theme.scrim(None), BACKDROP_RECESSION)
 }
 
 /// Footer hints shared by the single-input prompt overlays (rename pane/workspace/session, save

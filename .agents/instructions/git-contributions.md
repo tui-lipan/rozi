@@ -1,76 +1,46 @@
 # Git and contributions
 
-## Worktree safety
+Commit, push, tag, publish or release only on user request. Inspect the exact refs and commits
+first. Never force-push or perform destructive Git operations without explicit approval.
 
-- Preserve unrelated changes. Never revert files you did not change.
-- Do not sweep untracked local scratch files or unrelated `.agents/` material into commits.
-- Before committing, inspect `git status --short`, `git diff --stat`, and `git log --oneline -10`.
-- Stage explicit paths and run `git diff --check`.
-- Do not force-push or run destructive Git commands without explicit approval.
+## Commits
 
-## Commits and DCO
+- Follow [CONTRIBUTING.md](../../CONTRIBUTING.md) for branches and MPL-2.0 contributions.
+  Inspect `git status --short`, `git diff --stat` and `git log --oneline -10`. Stage explicit paths,
+  review the staged diff and run `git diff --cached --check`.
+- Every commit requires a DCO sign-off matching the author. Use `git commit -s` or enable the
+  [tracked hook](../../.githooks/prepare-commit-msg). For a sign-off repair alone, use
+  `git commit --amend -s --no-edit` or `git rebase --signoff <base>` as needed.
+  Preserve authorship and content. Never bypass the [lock check](framework.md#local-iteration).
+- Use conventional titles. For a regression introduced since the last release, use `build`,
+  `test` or `chore` as applicable. A direct `feat`, `fix` or `perf` commit needs a body describing
+  the user-visible effect for release notes.
 
-Use concise conventional prefixes, for example `fix: improve toast confirmation behavior` or
-`feat: live reload config changes`.
+## Breaking changes
 
-Mark every breaking change with `!` after the type or scope, for example
-`feat(sidebar)!: move tab settings into the app`. Add a `### Breaking changes` section saying what
-breaks and how to migrate. It goes in the PR Summary, or in the commit body when there is no PR. A
-`!` title without it fails the `PR description` check, and release notes list the section under
-Compatibility.
+Prefer a clean break over aliases unless compatibility is requested or required by the
+[wire policy](../../dev/wire-compatibility.md). For example, use `feat(sidebar)!: move tab settings`.
+Put the impact and migration in the PR Summary, or the commit body without a PR.
 
-A change is breaking only when it breaks rozi itself for someone who upgrades: its behavior, CLI,
-configuration, actions, hooks, extension interface, or session protocol and snapshots. Repository
-layout, developer tooling, and the paths of third-party plugins kept in this repository (such as
-`integrations/opencode`) are not, even when someone must update a path in another program's config.
-The interface such a plugin uses to talk to rozi is part of rozi: breaking it is breaking. Anything
-distributed through a release archive or a package registry also counts, including its install path
-and package name.
+Count changes that break an upgrade to rozi behavior, CLI, configuration, actions, hooks,
+extension interfaces, sessions, snapshots or distributed packages and install paths. Raising
+either `PROTOCOL_VERSION` or `MIN_SUPPORTED_PROTOCOL` always counts. A capability-gated addition,
+developer tooling or moving an in-repo third-party plugin alone does not.
 
-Raising the session wire generation (`PROTOCOL_VERSION`) or the oldest generation a build speaks
-(`MIN_SUPPORTED_PROTOCOL`) is always a breaking change: running sessions on an older generation need
-Upgrade session. An additive wire change behind a capability is not. See
-`dev/wire-compatibility.md`.
+## Pull requests
 
-Every commit needs a `Signed-off-by` trailer matching its author identity. The tracked
-`.githooks/prepare-commit-msg` hook adds that trailer automatically from your own `user.name` and
-`user.email`, and refuses the commit when either is unset. The
-tracked `.githooks/pre-commit` hook additionally refuses a `Cargo.lock` whose entries have lost
-their registry `source`, which is what a local `[patch.crates-io]` in a gitignored
-`.cargo/config.toml` does to it. Regenerate the lockfile with that override moved aside rather than
-committing through with `--no-verify`; `--locked` CI fails on such an entry immediately. Without the
-hooks enabled, use `git commit -s`. See `CONTRIBUTING.md` and `DCO`.
+Use the [PR template](../../.github/PULL_REQUEST_TEMPLATE.md). Keep Checklist items consecutive.
+Rosie writes release notes from Summary. Put checks, coverage and limitations in Verification.
+The PR description check requires Summary for `feat`, `fix`, `perf` and breaking titles.
 
-Repair a missing sign-off automatically when that is the only history change:
+- Attach captures with `gh pr create` or `gh pr comment` using repeatable
+  `--attach './shot.png#alt text'`. A matching body reference embeds the upload in place.
+- If blocked on an upstream release, use `gh pr create --draft` and put
+  `> **Blocked:** waits for <project> <version or PR link>.` above Summary.
+  After release, update the dependency, remove the line and run `gh pr ready`.
 
-```bash
-git commit --amend -s --no-edit
-git rebase --signoff <base>
-```
+## Releases
 
-This permission covers DCO repair, not rewriting content or authorship. If repaired commits are
-already pushed, do not force-push without explicit approval.
-
-Contributions use inbound equals outbound under MPL-2.0. The DCO records provenance; it does not
-assign copyright or grant relicensing rights.
-
-## Pull request descriptions
-
-Use `.github/PULL_REQUEST_TEMPLATE.md` when creating or rewriting a pull request description.
-Keep its Summary, Verification, and Checklist headings. Release notes are written from the Summary,
-and the `PR description` check fails without it on `feat`, `fix`, `perf`, and `!` titles. Put test results, manual checks, and
-limitations under Verification. Keep the Checklist as a separate list with no blank lines between
-items so GitHub renders it compactly. Wrap continuation lines within the same item; put detailed
-explanations under Verification.
-
-Release notes compare two releases, so a change that only repairs something broken since the last
-release, such as a build that stopped compiling, takes `build`, `test`, or `chore` as its type
-rather than `fix`. For a direct push, give a `feat`, `fix`, or `perf` commit a body that says what
-users see: it is the only Summary the notes get.
-
-## Pushing and releases
-
-Commit, push, tag, publish, or create a release only when the user asks. Before any of those actions,
-inspect the exact commits and refs involved. Release archives include `README.md`, `LICENSE`,
-`THIRD_PARTY_NOTICES.md`, and `examples/`; `.github/workflows/release.yml` is the source of truth for the current matrix and
-signing flow.
+Follow [the release checklist](../../dev/release-process.md#prepare-the-release) for versioning,
+wire fixtures, signing and publication. GitHub Releases is the only changelog. Keep release-note
+structure in [the changelog command](../../.opencode/commands/changelog.md).

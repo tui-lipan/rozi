@@ -11,8 +11,8 @@ use crate::{AppRoot, Msg};
 /// on disk. Watching the parent directory (like tui-lipan's `ThemeWatcher`) catches editors
 /// that save via write-to-temp + rename; rozi's own persistence writes are filtered out in
 /// the `Msg::ConfigFileChanged` handler by comparing against the last text this process read
-/// or wrote. Fire-and-forget for the life of the app.
-pub(crate) fn spawn_config_watcher(link: &CommandLink<Msg>) {
+/// or wrote. Stops when this window closes.
+pub(crate) fn spawn_config_watcher(link: &CommandLink<Msg>, window: std::sync::Weak<()>) {
     let link = link.clone();
     std::thread::spawn(move || {
         let path = crate::config::config_path();
@@ -34,11 +34,11 @@ pub(crate) fn spawn_config_watcher(link: &CommandLink<Msg>) {
             return;
         }
 
-        loop {
-            let event = match event_rx.recv() {
+        while window.strong_count() > 0 {
+            let event = match event_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Ok(event)) => event,
-                Ok(Err(_)) => continue,
-                Err(_) => return,
+                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
             };
             if !event_touches_config(&event, &path) {
                 continue;
@@ -60,7 +60,7 @@ pub(crate) fn spawn_config_watcher(link: &CommandLink<Msg>) {
 /// Watches the extension store's revision and requests an extension reload when another process,
 /// or this one, changes the installed set. Only the revision file counts: staging clones and
 /// metadata records written beside it are ignored, and edits inside an extension are never seen.
-pub(crate) fn spawn_extension_store_watcher(link: &CommandLink<Msg>) {
+pub(crate) fn spawn_extension_store_watcher(link: &CommandLink<Msg>, window: std::sync::Weak<()>) {
     let link = link.clone();
     std::thread::spawn(move || {
         let root = crate::config::extensions_dir_path();
@@ -88,11 +88,11 @@ pub(crate) fn spawn_extension_store_watcher(link: &CommandLink<Msg>) {
         // otherwise missed; the handler drops the wakeup when nothing changed.
         link.send(Msg::ExtensionStoreChanged);
 
-        loop {
-            let event = match event_rx.recv() {
+        while window.strong_count() > 0 {
+            let event = match event_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Ok(event)) => event,
-                Ok(Err(_)) => continue,
-                Err(_) => return,
+                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
             };
             if !event_touches_store_revision(&event) {
                 continue;

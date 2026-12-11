@@ -1,79 +1,76 @@
-# Rozi agent guide
+# Working on rozi
 
-Rozi is a cross-platform, modern tiling terminal multiplexer built in Rust on `tui-lipan`. Its
-tiling layout and keyboard flow take their cues from the Hyprland window manager.
+rozi is a Rust 2024 tiling terminal multiplexer built on tui-lipan. Every PTY belongs to a
+session server. A client showing panes must attach to that server. The startup picker can run
+without an attachment.
 
-## Always
+## Protect live sessions and local work
 
-- Use Cargo. The crate uses Rust 2024 and supports Rust `1.96` or newer.
-- Every PTY belongs to a session server. A client that displays panes attaches to that server, but
-  the startup launcher may remain sessionless until the user chooses or creates a session.
-- Preserve unrelated worktree changes. Never discard or overwrite changes you did not create.
-- Do not edit `target/` or commit generated output, personal config, runtime data, logs, socket
-  paths, credentials, or captures unless a test fixture explicitly requires scrubbed capture data.
-- Tests must never write to the developer's config, state, cache, or runtime directories. An
-  integration test that builds `AppRoot` calls `rozi::test_support::isolate_user_dirs()` first.
-- Test production behavior. Do not reproduce application logic in test-only stand-ins. Read
-  `.agents/instructions/testing.md` before adding, changing, or removing tests.
-- Before adding a test, name a realistic production defect we would fix promptly and check whether
-  an existing test would catch it. Cover meaningful gaps with the smallest effective test or
-  assertion. A change with adequate coverage needs no new test.
-- Do not run Cargo commands concurrently in this workspace; they only contend on build locks.
-- New OS-specific behavior belongs behind `src/platform/`. Existing exceptions are not precedent.
-- Reusable framework behavior and framework defects belong in the sibling `../tui-lipan`
-  repository. Do not add a Rozi-local workaround; use a local path override only for iteration,
-  then consume the released framework version.
-- Keep user-facing docs in sync with behavior, CLI, configuration, and workflow changes. Docs
-  describe current behavior for users: no change history, migration notes, or implementation
-  detail. The rules are in `.agents/instructions/documentation.md`.
-- Keep docs short. Write as much as a user needs to use the thing, not as much as it took to
-  build: a setting is one reference row, a small behavior change is one edited sentence, and a fix
-  that makes rozi match its docs is nothing.
-- After a change users can see, show it: capture the UI with rozi (`rozi capture-ui --render png`,
-  or `capture-pane --render png` for one pane) in an isolated session, and attach the image to the
-  pull request or your hand-off. The `rozi-visual` skill covers the setup. Keep personal paths and
-  hostnames out of the shot.
-- GitHub Releases is the only changelog. Do not recreate `CHANGELOG.md`. The `/changelog` command
-  defines release-note structure; Rosie writes the prose from each PR Summary.
-- Mark every breaking change with `!` in the commit or PR title and add a `### Breaking changes`
-  section saying what breaks and how to migrate. The rules are in
-  `.agents/instructions/git-contributions.md`. Before 1.0, a release with a breaking change raises
-  the minor version and any other release the patch version.
-- Prefer a clean breaking change over aliases or compatibility shims unless the user asks for
-  compatibility or a protocol test intentionally covers version skew.
-- The repository is MPL-2.0. Contributions require a DCO sign-off.
+- From outside a lab, put `--runtime-dir "$lab"` first on each test command. Use a short private
+  directory from [the isolated run recipe](.agents/instructions/development.md#isolated-run).
+  Stop only sessions you created, by name in that same directory. Never kill rozi by process name.
+- Keep test reads and writes out of real config, state, data, cache and runtime directories.
+  In integration tests call `rozi::test_support::isolate_user_dirs()` before building `AppRoot`.
+- Preserve unrelated edits. Never hand-edit `target/` or commit build output, personal config,
+  credentials, logs, socket paths or private captures. Review and scrub any required fixtures.
 
-## Baseline checks
+## Check the affected paths
 
-Use the narrowest useful command while editing. Before handing off a Rust application change, run:
+- Trace input through the TUI and desktop client, UI control socket and headless `--session`
+  endpoint as applicable. Check local and SSH attachments, controller and follower, reconnect
+  and restore. Preserve [wire compatibility](dev/wire-compatibility.md) across releases.
+- Put new OS-specific behavior behind `src/platform/`. Consider Linux, macOS, Windows and NetBSD.
+  Check both terminal engines when output or replay changes.
+- Update user docs with changed behavior, CLI, configuration and workflows. A fix that matches
+  existing docs needs no new prose. For a visible UI change, use `rozi-visual` and attach an
+  isolated PNG to the PR or handoff. Keep hostnames and personal paths out of it.
+- Check whether your change makes any guidance in root or nested `AGENTS.md` files,
+  `.agents/instructions/` or `.agents/skills/` inaccurate. Update or remove stale guidance
+  in the same commit as the change.
+- For a breaking change, mark the commit or PR title with `!` and explain migration under
+  `### Breaking changes`. See [the criteria](.agents/instructions/git-contributions.md#breaking-changes).
 
-```bash
-cargo fmt --all -- --check
-cargo test
-cargo clippy --all-targets -- -D warnings
-git diff --check
-```
+## Commands
 
-Run `cargo build` for broader feature work. Report any check you could not run or that failed.
+Use Cargo with Rust 1.96+. Run Cargo commands serially to avoid build-lock contention.
+
+- Focused example — `cargo test --test pane_suite pane_slide_smoke`.
+- Rust application handoff — `sh tools/check` runs the [local baseline](CONTRIBUTING.md#development-workflow).
+  Also run `cargo build` for broader features. CI features and platforms vary by job.
+- Agent guidance — `python3 tools/conformance/agent_guides.py`.
 
 ## Read before editing
 
-Read the matching file before you edit in one of these areas. Each carries constraints this guide
-does not repeat, and violating one is usually invisible until review or CI.
+Read every `AGENTS.md` on the path from the repository root to the file. Also read the matching
+guides below, even for changes outside the subsystem.
 
-| Work | Instructions |
+| When changing | Read |
 | --- | --- |
-| Build, run, benchmark, or CI | [.agents/instructions/development.md](.agents/instructions/development.md) |
-| User documentation or the docs website | [.agents/instructions/documentation.md](.agents/instructions/documentation.md) |
-| Runtime architecture, panes, layouts, or sessions | [.agents/instructions/architecture.md](.agents/instructions/architecture.md) |
-| Session wire protocol or snapshot format | [dev/wire-compatibility.md](dev/wire-compatibility.md) |
-| Platform, IPC, shell integration, clipboard, or security | [.agents/instructions/platform-security.md](.agents/instructions/platform-security.md) |
-| Actions, commands, config keys, hooks, or environment contracts | [.agents/instructions/config-actions.md](.agents/instructions/config-actions.md) |
-| Overlays, prompts, palettes, toasts, or animation | [.agents/instructions/ui.md](.agents/instructions/ui.md) |
-| Tests, fixtures, or benchmarks | [.agents/instructions/testing.md](.agents/instructions/testing.md) |
-| Headless component capture or snapshot debugging | the `tui-lipan-visual` skill, including its "Rozi capture specifics" section |
-| Live pane/UI visual review, previews, or recordings through rozi | [.agents/skills/rozi-visual/SKILL.md](.agents/skills/rozi-visual/SKILL.md) |
-| `tui-lipan`, dependency sources, or lockfile updates | [.agents/instructions/framework.md](.agents/instructions/framework.md) |
-| Commits, history repair, push, or release work | [.agents/instructions/git-contributions.md](.agents/instructions/git-contributions.md) |
-| Agent detection rules or screen fixtures | [.agents/skills/agent-screens/SKILL.md](.agents/skills/agent-screens/SKILL.md) |
-| Extension development | [.agents/skills/rozi-extension/SKILL.md](.agents/skills/rozi-extension/SKILL.md) |
+| Builds, runs or CI | [Development](.agents/instructions/development.md) |
+| Terminal engines or benchmarks | [Engines](dev/terminal-engines.md) or [benchmarks](dev/benchmarks.md) |
+| Runtime ownership, sessions, panes or layout | [Architecture](dev/architecture.md) |
+| Session protocol, shared layout document or resurrection format | [Wire compatibility](dev/wire-compatibility.md) |
+| Platform, IPC, clipboard, shell integration or untrusted input | [Platform and security](.agents/instructions/platform-security.md) |
+| Actions, config, control, hooks or process environments | [External contracts](.agents/instructions/config-actions.md) |
+| Placed workers, extension state or logs | [Extension runtime](src/extension_runtime/AGENTS.md) |
+| Adding, changing or removing tests, fixtures or benchmarks | [Testing](.agents/instructions/testing.md) |
+| User docs, examples or website | [Documentation](.agents/instructions/documentation.md) |
+| Framework behavior, dependencies or either lockfile | [Framework and dependencies](.agents/instructions/framework.md) |
+| Breaking changes, commits, history, PRs, pushes or releases | [Git and contributions](.agents/instructions/git-contributions.md) |
+
+## Workflows
+
+Without native skill support, open the linked `.agents/skills/<name>/SKILL.md`.
+
+| When | Skill |
+| --- | --- |
+| Component wiring, focus, overlays, prompts, toasts or animation | [rozi-ui](.agents/skills/rozi-ui/SKILL.md) |
+| Headless sketches, component captures or invisible panes | [rozi-ui-snapshot](.agents/skills/rozi-ui-snapshot/SKILL.md) |
+| Live UI review, pane previews, PNGs or recordings | [rozi-visual](.agents/skills/rozi-visual/SKILL.md) |
+| Agent detection rules or real screen fixtures | [agent-screens](.agents/skills/agent-screens/SKILL.md) |
+| Authoring, testing or documenting an extension | [rozi-extension](.agents/skills/rozi-extension/SKILL.md) |
+
+## Handoff
+
+Report affected paths, checks and results, including failures and unverified platforms or behavior.
+These are project defaults. Flag a conflict with the task and ask before departing from them.

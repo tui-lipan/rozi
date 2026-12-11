@@ -318,7 +318,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // The flash waits for the reveal, as it waits for a dim.
     let content_fade = animation::layer_fade(
         content_dim,
-        theme.surface.backdrop,
+        animation::scrim(ctx),
         ui_flash.filter(|_| reveal.opacity.current >= 1.0),
     );
     let animations = ctx.state.config.animations;
@@ -441,7 +441,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
                 scratch_canvas.child_at(canvas_rect_to_root(rect, top_offset).to_rect(), element);
         }
         // Always wrapped, so the dim's own `Animated` is there to run the fade when a dialog opens.
-        let scratch_layer = animation::LayerFade::new(dialog_dim, theme.surface.backdrop).apply(
+        let scratch_layer = animation::LayerFade::new(dialog_dim, animation::scrim(ctx)).apply(
             Animated::new(Element::from(scratch_canvas).semantic_name("Scratchpad")),
         );
         root = root.child(scratch_layer);

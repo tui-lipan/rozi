@@ -1,0 +1,68 @@
+---
+name: rozi-ui
+description: >-
+  Build rozi components and wire state, messages, callbacks and focus. Use when changing
+  tui-lipan views, overlays, prompts, palettes, toasts or animation in rozi.
+---
+
+# Build a rozi view
+
+Use the [application layers](../../../src/AGENTS.md). Check the version and features in
+`Cargo.lock` and `Cargo.toml` before using framework APIs. For generic components, see
+`.agents/skills/tui-lipan-app-builder/SKILL.md` in the sibling tui-lipan checkout.
+Without that repository, use the pinned crate source and a nearby production view.
+
+## Component and focus wiring
+
+- Keep shared state in `AppRoot`. Extract a view helper returning `Element` for repeated chrome.
+  Introduce a child `Component` when it owns state, lifecycle or messages. Pass immutable props
+  and callbacks. Keep blocking work out of `view` and `update`. Use a keyed command with
+  `TaskPolicy::LatestOnly` when a newer query supersedes an older one.
+- Give dynamic children stable keys. Use `ctx.request_focus` and `ctx.has_focus_within_key` for
+  focus routing. Preserve keyboard and mouse activation. Let unhandled input bubble to the
+  parent. Editable widgets have first chance at paste.
+- Check sizing before changing the framework. Stacks and frames usually fill available space.
+  Reserve fixed space for bars, use a frame only for chrome or clipping and avoid wrapping a
+  scrolling widget in another scroller. Set foreground colors where needed.
+- Sketch unsettled views with [rozi-ui-snapshot](../rozi-ui-snapshot/SKILL.md). For behavior
+  tests render the real callbacks and focus targets per [testing](../../instructions/testing.md).
+
+## Add a picker
+
+1. Store open state and selection in `src/state/`. Route select and activate messages from
+   [msg.rs](../../../src/msg.rs) through [update](../../../src/update/mod.rs).
+2. Handle activation in [overlays.rs](../../../src/update/overlays.rs). Disabled rows do
+   nothing. After a settings change reopen the overlay, restore selection and reclaim focus.
+   Use [overlay_return](../../../src/ops/overlay_return.rs) for nested overlays.
+3. Register the [opening action](../../instructions/config-actions.md#bindings-and-settings).
+4. Use [shared_search_palette](../../../src/view/mod.rs) with `action_palette_modal` for
+   filtering, matching, scrolling, hover and navigation. Use `search_entries_with_groups`
+   for grouped rows and `ItemDescription` for right-aligned status.
+5. Use [OverlayPalette::tabs](../../../src/view/overlays/palette.rs) below the search divider
+   and above results. Keep overflow arrows and scroll the active tab into view.
+6. Build kill, remove, delete, forget and kick actions with `OverlayAction::destructive`. Keep
+   the shared `ctrl-k` binding and error-colored second-press cue. Preserve Esc behavior without
+   a footer hint. Call `hide_hint()` on an explicit Esc interceptor.
+
+For a text prompt wrap [prompt_overlay](../../../src/view/overlays/prompts.rs). Use
+`view::styled_modal` for a plain dialog.
+
+## Feedback and copy
+
+- Use rows, badges, terse labels and footer hints. Show `Enabled` or `Disabled` for booleans,
+  grey unavailable rows with `disabled_reason`, and avoid checkbox glyphs.
+- Add shared words, markers and separators to [vocabulary.rs](../../../src/view/vocabulary.rs).
+  Preserve the same meaning on every surface, hiding detail if space is tight. Capitalize
+  built-in statuses (`Running`, `Stale lock`). Use lowercase for actions, counts and provenance.
+  Preserve custom spelling. Join fields with ` · `, status first. Show remote sessions as
+  `session@host`. Short forms such as `ctrl`, `follow` and `ro` fit compact status rows.
+- Toast failures, rejections, destructive confirmations and useful off-screen results. Keep
+  visible successes and lossless config normalization silent. Wrap typeable names in backticks,
+  use `ToastBody::new(message).hint(...)` for the next action and `ToastBody::verbatim` for paths.
+
+## Motion
+
+Animate position and opacity while snapping terminal dimensions. Use paint-only effects for
+color, tint, opacity and cell masks. Reserve view transitions for layout changes. Prepare
+constant work once per frame and stop ticking at rest. Verify timing, curves, layering, images
+and terminal allocation with [live captures](../rozi-visual/SKILL.md) before lowering cadence.

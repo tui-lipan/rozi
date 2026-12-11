@@ -63,6 +63,14 @@ limitations under Verification. Keep the Checklist as a separate list with no bl
 items so GitHub renders it compactly. Wrap continuation lines within the same item; put detailed
 explanations under Verification.
 
+- Attach captures with `gh` itself: `gh pr create` and `gh pr comment` take
+  `--attach './shot.png#alt text'` (repeatable). A body reference like `![alt](./shot.png)` becomes
+  the uploaded file.
+- A PR that needs another project's unreleased change (a new tui-lipan version, for example) opens
+  as a draft (`gh pr create --draft`) with one line above `## Summary`:
+  `> **Blocked:** waits for <project> <version or PR link>.`
+  Once that release ships, update the dependency, delete the line and run `gh pr ready`.
+
 Release notes compare two releases, so a change that only repairs something broken since the last
 release, such as a build that stopped compiling, takes `build`, `test`, or `chore` as its type
 rather than `fix`. For a direct push, give a `feat`, `fix`, or `perf` commit a body that says what

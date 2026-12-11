@@ -3373,6 +3373,7 @@ mod pty_isolation_tests {
                         shares_filesystem: true,
                         expected_server_nonce: None,
                         handoff_token: None,
+                        window: None,
                     },
                 )
                 .is_ok()

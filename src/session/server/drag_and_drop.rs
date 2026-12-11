@@ -414,7 +414,7 @@ mod tests {
                     Some(7),
                     TerminalEvent::DragFinished {
                         canceled: true,
-                        operation: None,
+                        operation: None
                     }
                 ),
             ]

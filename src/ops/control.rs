@@ -882,6 +882,11 @@ fn locate_layout_pane(
                 .find(|pane| pane.id == target && !pane.closing)
                 .map(|pane| (index, pane.floating))
         });
+    if let Some((index, _)) = found
+        && !ctx.state.shows_workspace(index)
+    {
+        return Err(another_windows_workspace(index + 1));
+    }
     found.ok_or_else(|| {
         if ctx.state.scratch.panes.iter().any(|pane| pane.id == target) {
             ControlResponse::error_with(
@@ -1073,6 +1078,9 @@ fn pane_move(
         Err(response) => return response,
     };
     let destination = workspace - 1;
+    if !ctx.state.take_workspace(destination) {
+        return another_windows_workspace(workspace);
+    }
     let mut layout =
         crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
     let changed = match layout.move_pane(target, destination) {
@@ -4552,13 +4560,26 @@ mod tests {
     #[test]
     fn layout_get_names_the_window_that_shows_a_workspace() {
         crate::test_support::on_large_stack(|| {
-            let mut backend = TestBackend::new(crate::AppRoot::default());
+            let (mut backend, _) = three_tiled_panes();
             backend.state_mut().current_mut().workspaces[1].window = Some(9);
             let report = dispatch(&mut backend, ControlCommand::LayoutGet { workspace: None });
             let report: crate::control::LayoutReport =
                 serde_json::from_value(report.data.expect("layout data")).expect("a LayoutReport");
             let windows: Vec<_> = report.workspaces.iter().map(|w| w.window).collect();
             assert_eq!(windows[..3], [None, Some(9), None]);
+            let moved = dispatch(
+                &mut backend,
+                ControlCommand::PaneMove {
+                    target: 2,
+                    workspace: 2,
+                    if_revision: None,
+                },
+            );
+            assert!(
+                !moved.ok,
+                "the main window cannot edit a detached workspace"
+            );
+            assert!(backend.state().current().workspaces[1].panes.is_empty());
         });
     }
 

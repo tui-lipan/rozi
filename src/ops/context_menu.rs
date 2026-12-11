@@ -522,6 +522,11 @@ fn pane_entry(
         .and_then(|slot| slot.parse::<usize>().ok())
     {
         return admitted(ctx, Action::MoveToWorkspace(slot), |ctx| {
+            if off_workspace.is_some_and(|source| !ctx.state.shows_workspace(source))
+                || !ctx.state.take_workspace(slot)
+            {
+                return Update::full();
+            }
             if let Some(source) = off_workspace {
                 crate::ops::focus::move_off_workspace_pane(&mut ctx.state, id, source, slot);
             } else {

@@ -279,7 +279,7 @@ impl SessionServer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::layout::shared::{SHARED_LAYOUT_VERSION, SharedWorkspace};

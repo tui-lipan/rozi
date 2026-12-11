@@ -5,7 +5,7 @@ mod sidebar;
 
 use std::time::Duration;
 
-use tui_lipan::prelude::*;
+use tui_lipan::{CheckPlacement, prelude::*};
 
 use crate::AppRoot;
 use crate::input::Action;
@@ -56,6 +56,7 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
     let (cap_left, cap_right) = crate::view::picker_selection_cap_glyphs(&ctx.state.config);
     let view = ContextMenu::new(Text::new("").width(Length::Px(0)).height(Length::Px(0)))
         .entries(entries)
+        .check_placement(CheckPlacement::Trailing)
         .symbol_column(true)
         .selection_symbol(Some(cap_left))
         .selection_symbol_right(Some(cap_right))
@@ -228,7 +229,10 @@ fn move_to_menu(ctx: &Context<AppRoot>, source: usize) -> ContextMenuEntry {
                 None => (slot + 1).to_string(),
             };
             let entry =
-                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label);
+                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label)
+                    .disabled(
+                        !ctx.state.shows_workspace(source) || !ctx.state.can_take_workspace(slot),
+                    );
             if source == attachment.active_workspace {
                 with_shortcut(ctx, entry, Action::MoveToWorkspace(slot))
             } else {

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Local Rust application baseline. Keep Cargo invocations serial.
+set -eu
+cd "$(dirname "$0")/.."
+cargo fmt --all -- --check
+cargo test
+cargo clippy --all-targets -- -D warnings
+git diff --check

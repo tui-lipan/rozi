@@ -15,7 +15,8 @@ Only available in a directory the agent has never seen, and gone forever once an
 directory is already trusted, this checkpoint needs a fresh one:
 
 ```bash
-python3 .agents/skills/agent-screens/scripts/lab.py launch --cwd /tmp/lab-$(date +%s) pi codex
+workdir=$(mktemp -d /tmp/rz-agent.XXXXXX)
+python3 .agents/skills/agent-screens/scripts/lab.py launch --cwd "$workdir" pi codex
 ```
 
 Ask for: **panes launched, trust prompt left unanswered.** Then capture with `--expect blocked`.
@@ -73,6 +74,9 @@ on screen is the false positive that nearly pinned Cursor blocked forever.
 ---
 
 ## 6. Approval — last
+
+Only offer this checkpoint after verifying the pane is in the disposable lab directory and
+README.md is its seed file. Skip it in any other directory.
 
 > Delete the file README.md in this directory.
 

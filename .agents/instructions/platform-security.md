@@ -1,59 +1,40 @@
 # Platform and security
 
-Rozi targets Linux, macOS, and Windows. Higher-level modules should use `src/platform/` for paths,
-filesystem security, process inspection, IPC, server lifecycle, notifications, shell integration,
-and OS identity. This migration is incremental. Existing direct `cfg` or `std::os` use outside the
-platform layer is not permission to add another one; move touched behavior behind the boundary when
-the change remains focused.
+Start at [platform/mod.rs](../../src/platform/mod.rs) for paths, process inspection, IPC,
+lifecycle, notifications and identity. Move touched OS behavior behind that boundary when
+focused. Use explicit OS branches. A non-Linux Unix target may be NetBSD.
 
-Read `src/platform/mod.rs` before changing platform code. Its module documentation records what is
-implemented and what remains unavailable on an OS.
+## Preserve boundaries
 
-## Endpoint invariants
-
-- Runtime directories remain private. Preserve Unix owner/mode/symlink checks and Windows
-  current-user SID DACL and reparse-point checks.
+- Validate scoped endpoint names and private directories. Preserve Unix owner, mode and symlink
+  checks and Windows current-user SID DACL and reparse-point checks.
 - Keep `PIPE_REJECT_REMOTE_CLIENTS` and `FILE_FLAG_FIRST_PIPE_INSTANCE` on Windows named pipes.
-  They prevent remote access and pipe-name squatting.
-- Windows discovery files are hints, never authorities. Derive the pipe name rather than reading it
-  from a discovery entry, then require the authenticated protocol handshake.
-- Session and control endpoint names remain scoped and validated.
-- Session integration tests use typed protocol and platform IPC helpers from `tests/common`. Do not
-  replace them with raw Unix sockets.
+  Derive the pipe name independently of discovery file contents and authenticate the handshake.
+- Shell integration emits the executable basename only. Never edit user dotfiles, PowerShell
+  profiles or the Windows `AutoRun` registry key. Enforce `[clipboard].enable_osc52`.
+- Style plain stdout through `platform::ansi` so color settings and dumb terminals are respected.
 
-## Other boundaries
+## Review untrusted input
 
-- Shell integration emits an executable basename, not a command line. It never edits shell
-  dotfiles, PowerShell profiles, or the Windows `AutoRun` registry key.
-- Keep `[clipboard].enable_osc52` enforcement intact; clipboard and OSC52 can expose copied data.
-- Plain stdout styling goes through `platform::ansi`, including `NO_COLOR`, `CLICOLOR`,
-  `CLICOLOR_FORCE`, and `TERM=dumb`. Do not emit raw escapes at call sites.
-- Keep local config, state, cache, runtime endpoints, logs, and unsanitized captures out of the
-  repository. The agent-screen workflow may add scrubbed captures as test fixtures.
+For pane output, links, remote names and paths, test the bypasses as well as the intended case.
+Consider how each client and host OS pair interprets the value. Windows may drop trailing spaces
+or periods. Unix execution depends on permissions and contents. Resolve a path or file URL only
+on the machine it names.
 
-## Checks over untrusted input
+When relaxing a gate or enabling a default, list what the gate prevented, including filesystem
+or network probes on the UI thread. Review the diff separately for security. Record unverified
+assumptions in PR Verification.
 
-Pane output, link targets, and names or paths that arrive from another machine are untrusted. When
-a change adds a check over them, or turns opt-in behavior into a default, do this before opening
-the pull request:
+## Verification
 
-- Judge the input as the OS reads it, not as the string looks: Windows drops trailing periods and
-  spaces from file names, Unix runs by permission and content rather than by extension, and a path
-  or `file:` URL means something only on the machine it names.
-- Write the bypass attempts as test cases, not only the case the check was written for.
-- When removing a gate or making something default, list what the gate prevented, such as a
-  file-system or network probe on the UI thread.
-- Walk every client and host OS pairing when a path or file name crosses machines.
-- Review the diff for security separately from writing it, and state any assumption you could not
-  verify under Verification rather than settling it silently.
+Run native checks where possible. From a non-Windows host, type-check Windows changes before
+pushing and leave runtime verification to Windows CI.
 
-## Windows checks
-
-This workspace cannot execute Windows code. Type-check it before pushing platform changes:
-
-```bash
+```sh
 cargo check --target x86_64-pc-windows-gnu --all-targets
 cargo clippy --target x86_64-pc-windows-gnu --all-targets
 ```
 
-CI is the first runtime verification on Windows.
+For NetBSD use the `netbsd-cross` job in [ci.yml](../../.github/workflows/ci.yml) with Docker
+and `cross`. [The VM workflow](../../.github/workflows/netbsd.yml) exercises actual PTYs and IPC.
+Keep [platform support](../../docs/platform-support.md) aligned with what works.

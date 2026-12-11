@@ -81,29 +81,17 @@ Use `cargo check` for a quick compile check. Run `cargo build --release` when ch
 startup, platform integration, or other behavior that differs in a release build.
 
 Before opening a pull request for a Rust application change, run the repository baseline from the
-repository root:
+repository root with [`sh tools/check`](tools/check). It runs formatting, tests, Clippy and
+`git diff --check` in order. On Windows use Git Bash or run the commands in the script directly.
 
-```bash
-cargo fmt --all -- --check
-cargo test
-cargo clippy --all-targets -- -D warnings
-git diff --check
-```
-
-CI runs the same checks with the lockfile enforced, lints the Windows launcher, and checks the
-release profile on pull requests:
-
-```bash
-cargo clippy --locked --all-targets --features windows-launcher -- -D warnings
-cargo test --locked --no-fail-fast
-cargo check --locked --release
-```
+[CI](.github/workflows/ci.yml) enforces the lockfile, tests [both terminal engines](dev/terminal-engines.md),
+lints the Windows launcher and checks the release profile on pull requests.
 
 ## Tests and user-directory isolation
 
 Unit tests usually live beside their Rust modules. Integration and smoke tests live under `tests/`.
-Add a regression test for a bug fix, and test public behavior rather than copying implementation
-details.
+For a bug fix, identify the production defect and check whether an existing assertion catches it.
+Close any gap with the smallest assertion that exercises production behavior.
 
 Tests must not write to the developer's config, state, cache, or runtime directories:
 

@@ -860,7 +860,7 @@ pub(crate) fn begin_named_attach_parking(
         };
     // An empty server is seeded from the panes the client holds, so a session this attach creates
     // gets its panes here. Without a seed the server is joined as it is.
-    if let Some(attachment) = seed {
+    if let Some(attachment) = seed.or_else(|| separate.then(crate::state::Attachment::new)) {
         ctx.state.attachment = attachment;
         finish_session_install(ctx);
     }

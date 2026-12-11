@@ -360,7 +360,7 @@ pub struct State {
     pub settings_number_editor: Option<SettingsNumberEditor>,
     pub show_theme_picker: bool,
     pub theme_picker_preview: Option<ThemePickerPreview>,
-    /// The theme picker's highlighted row, index into `theme_choices()`. Drives the palette's
+    /// The theme picker's highlighted row, index into the choices for this slot. Drives the palette's
     /// `initial_selected_item_index` so filtering preserves the user's selection (or falls to the
     /// first match) instead of snapping back to the active theme. `None` when the picker is closed.
     pub theme_picker_selected: Option<usize>,

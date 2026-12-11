@@ -530,6 +530,14 @@ fn desktop_system_theme_shows_dark_and_light_rows() {
             "light pair should show the configured theme:\n{desktop}"
         );
 
+        backend
+            .dispatch(rozi::Msg::SettingsActivate(SettingsAction::ThemeDark))
+            .unwrap();
+        let picker = rendered_rows(&mut backend);
+        assert!(setting_row(&picker, "Rozi").contains("current"), "{picker}");
+        assert!(!picker.contains("System"), "{picker}");
+        backend.dispatch(rozi::Msg::CloseThemePicker).unwrap();
+
         backend.state_mut().config.theme.name = "rozi".to_string();
         let explicit = rendered_rows(&mut backend);
         assert!(

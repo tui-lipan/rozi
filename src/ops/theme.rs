@@ -241,7 +241,7 @@ pub(crate) fn open_theme_picker_for(ctx: &mut Context<AppRoot>, slot: ThemePairS
     // Open highlighting the configured theme for this slot; from here the highlight is user-owned
     // (see `theme_picker_selected`), so filtering no longer snaps back to this row.
     let current = theme_slot_name(&ctx.state.config.theme, slot);
-    ctx.state.theme_picker_selected = crate::config::theme_choices()
+    ctx.state.theme_picker_selected = picker_choices(ctx.state.theme_picker_slot)
         .iter()
         .position(|choice| choice.id() == current);
     ctx.state.show_theme_picker = true;
@@ -266,7 +266,7 @@ pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update 
     if !ctx.state.show_theme_picker {
         return Update::none();
     }
-    let choices = crate::config::theme_choices();
+    let choices = picker_choices(ctx.state.theme_picker_slot);
     let Some(choice) = choices.get(index) else {
         return Update::none();
     };
@@ -303,7 +303,7 @@ fn close_after_theme_pick(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(crate) fn select_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    let choices = crate::config::theme_choices();
+    let choices = picker_choices(ctx.state.theme_picker_slot);
     let Some(choice) = choices.get(index) else {
         ctx.state.theme_picker_slot = ThemePairSlot::Active;
         ctx.state.theme_picker_selected = None;
@@ -344,7 +344,16 @@ pub(crate) fn select_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     }
 }
 
-fn theme_slot_name(theme: &crate::config::ThemeConfig, slot: ThemePairSlot) -> &str {
+pub(crate) fn picker_choices(slot: ThemePairSlot) -> Vec<crate::config::ThemeChoice> {
+    let mut choices = crate::config::theme_choices();
+    // The automatic choice cannot be its own dark or light theme.
+    if slot != ThemePairSlot::Active {
+        choices.retain(|choice| !matches!(choice, crate::config::ThemeChoice::System));
+    }
+    choices
+}
+
+pub(crate) fn theme_slot_name(theme: &crate::config::ThemeConfig, slot: ThemePairSlot) -> &str {
     match slot {
         ThemePairSlot::Active => theme.name.as_str(),
         ThemePairSlot::Dark => theme.dark.as_str(),

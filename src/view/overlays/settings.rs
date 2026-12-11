@@ -439,7 +439,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         } else {
             0.0
         }))
-        .opacity_target(ctx.state.theme.surface.backdrop)
+        .opacity_target(crate::view::animation::scrim(ctx))
         .transition(crate::view::animation::scratch_transition_config(ctx))
         .into();
 
@@ -628,9 +628,10 @@ pub(super) fn action_search_palette(
 
 pub(crate) fn theme_picker_overlay(ctx: &Context<AppRoot>) -> Element {
     // Built-in presets plus every custom theme file, selected by index into the same list.
-    let choices = crate::config::theme_choices();
-    let current = &ctx.state.config.theme.name;
-    let current_index = choices.iter().position(|choice| &choice.id() == current);
+    let slot = ctx.state.theme_picker_slot;
+    let choices = crate::ops::theme::picker_choices(slot);
+    let current = crate::ops::theme::theme_slot_name(&ctx.state.config.theme, slot);
+    let current_index = choices.iter().position(|choice| choice.id() == current);
     // The highlight is user-owned once the picker opens: drive it from the remembered selection so
     // filtering preserves it (or falls to the first match) rather than snapping back to the active
     // theme. Fall back to the active theme only before the first selection is recorded.

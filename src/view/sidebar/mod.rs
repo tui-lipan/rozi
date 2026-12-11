@@ -299,7 +299,7 @@ pub(super) fn docking_shell(
             .into();
     }
     let deployed = ctx.state.dock_deployed_widths(viewport);
-    let fade = super::animation::layer_fade(dialog_dim, ctx.state.theme.surface.backdrop, ui_flash);
+    let fade = super::animation::layer_fade(dialog_dim, super::animation::scrim(ctx), ui_flash);
     let divider_target = fill(ctx).blend_toward(fade.color, 1.0 - fade.opacity);
     let divider_bg = ctx.animated_color_with_frame_rate(
         "rozi-sidebar-divider",

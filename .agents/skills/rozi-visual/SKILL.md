@@ -1,46 +1,38 @@
 ---
 name: rozi-visual
 description: >-
-  Perform live visual reviews while developing rozi: launch preview panes, inspect screenshots, record flows, and export videos. Use when behavior depends on a real PTY, subprocess timing, terminal behavior, rozi chrome, pane movement, or live interaction. Use tui-lipan-visual for deterministic/headless rendering and tui-lipan-app-builder for component state, messages, props, and wiring.
+  Launch isolated preview panes and capture or record rozi. Use for visible UI changes, real
+  PTYs, terminal behavior, pane motion, live interaction or playable exports.
 ---
 
-# rozi visual
+# Review a live rozi session
 
-This is a repository-local workflow skill for contributors developing rozi. It is not installed
-by `rozi skill install`; that command manages the single user-facing `rozi` control skill.
+For deterministic component captures use [rozi-ui-snapshot](../rozi-ui-snapshot/SKILL.md).
+For focus and component wiring use [rozi-ui](../rozi-ui/SKILL.md).
 
-Use `rozi-visual` when the question depends on a real PTY, subprocess timing, terminal behavior,
-rozi chrome, pane movement, or live interaction. Use `tui-lipan-visual` for deterministic or
-headless tui-lipan rendering. Use `tui-lipan-app-builder` for component state, messages, props,
-and application wiring.
+## Select the endpoint
 
-## Sized host windows and graphics checks
+Read `rozi skill print` and `rozi api describe` from the exact executable under review. Follow
+its targeting and ownership contract. Use an absolute path when changing directories.
 
-For a separate Ghostty test window or a controlled terminal benchmark, use the installed
-`ghostty-window-lab` skill at `~/.codex/skills/ghostty-window-lab/SKILL.md`. Its helper applies
-floating geometry before mapping, isolates XDG directories, verifies actual dimensions and
-closes only the owned process. Do not launch fullscreen and shrink afterward for a comparison.
-If the shared skill is unavailable, preserve those invariants in the local lab.
+For private checks use [the isolated run recipe](../../instructions/development.md#isolated-run).
+In the commands below replace `rozi` with the checkout binary and `--runtime-dir "$lab"`.
+Add `--session lab` before pane commands for the detached server. Read IDs from `list-panes`.
+For `capture-ui` and UI recordings, attach a client and address that UI from a second shell
+with the same runtime directory, omitting `--session`. Stop only the owned session when done.
 
-For Kitty patches, host image overlays, reconnects or native/composed comparisons, use
-`kitty-rendering-validation` at `~/.codex/skills/kitty-rendering-validation/SKILL.md`. It retains
-the fixture, outgoing-command checks, lifecycle negative controls and measurement methods.
-A Rozi PNG capture alone does not prove native forwarding. Verify actual host commands and a
-physical screenshot. Use a release binary for performance measurements and stop compilation
-before sampling. Stop an owned detached session before closing its Ghostty window.
+For a preview the user asked to see in their UI, use that UI's inherited routing instead.
+Inspect its current layout first. Only target panes you created or the user named.
 
-## Read the current control contract
+## Host graphics
 
-Read `rozi skill print` from the executable you are about to control. Its embedded contract is
-authoritative for that binary's endpoint, targeting, input, and ownership rules. This does not
-require the user-facing `rozi` skill to be installed or discovered by the agent. Use the same
-executable throughout the workflow. When testing the checkout, substitute `./target/debug/rozi`
-for every leading `rozi` command below, including `skill print` and `api describe`. Do not mix it
-with another `rozi` found on `PATH`. Use an absolute executable path if you change directories.
+For sized Ghostty windows use `ghostty-window-lab` if available. Set floating geometry before
+mapping, isolate XDG directories, verify dimensions and close only the owned process. Stop the
+detached session before closing its window.
 
-Check `rozi api describe` for capabilities, then select the target according to that contract.
-Inspect live pane IDs and layout before starting the review. The commands below illustrate the
-workflow; the printed contract determines which endpoint and flags the binary supports.
+For Kitty overlays, reconnects or native forwarding use `kitty-rendering-validation` if available.
+Check outgoing host commands and a physical screenshot. A rozi PNG alone cannot establish
+native forwarding. Measure release builds with compilation stopped.
 
 ## Show a running application
 
@@ -59,14 +51,9 @@ rozi capture-pane --target <ID> --wait-for 'Ready' --timeout 30s --format json
 rozi capture-pane --target <ID> --render png --output /absolute/scratch/preview.png
 ```
 
-When the user does not need to watch the preview, run it in a detached session of your own
-instead of the user's workspaces: `rozi sessions new <NAME> --detach --no-resurrect`, then add `--session <NAME>`
-to `split`, `capture-pane`, and `record`, and `rozi sessions kill <NAME>` when done. Whole-UI
-captures (`capture-ui`, `record start ui`) still need a UI.
-
-Inspect the saved PNG with the image viewer. Text is useful for readiness and output, but does
-not prove colors, borders, clipping, or layering. `capture-ui --render png --output ...` includes
-rozi's chrome and visible overlays; a pane capture shows just that terminal application.
+Inspect the saved PNG for colors, borders, clipping and layering. Check for private paths,
+hostnames and secrets before sharing it. Use `capture-ui --render png --output ...` for
+rozi's chrome and overlays or `capture-pane` for one terminal application.
 
 If the user wants to see the preview, use `pane reveal --target <ID>` in a Scrollable layout to
 show it without changing focus. Use `split --focus` only when activating the preview is within
@@ -94,8 +81,7 @@ rozi send-mouse --target <ID> click 10 5 --settle 500ms --timeout 10s --capture 
 run rozi as the application in a test pane and target that outer pane.
 
 An animation with a continuously updating clock may never settle. Use recognizable text for
-readiness and a recording for motion. A settled screenshot establishes the final screen, not
-whether opening or closing was smooth. Re-read IDs after a session or layout change.
+readiness and a recording for motion. Re-read IDs after a session or layout change.
 
 ## Record real motion
 

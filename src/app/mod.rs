@@ -69,6 +69,8 @@ pub struct AppRoot {
     /// mid-test arrives inside whatever `pump` happens to be running, which is what made
     /// assertions about panes, hosts, and in-flight polls flake under load.
     startup_tasks: bool,
+    /// Closing a window also retires its discovery and filesystem watchers.
+    window_lifetime: std::sync::Arc<()>,
     /// Whether this client may contact the public release host at all, for the check it runs at
     /// startup and for the periodic ones after it. Integration apps keep their session/control
     /// workers but must never reach GitHub, whatever `[updates]` says.
@@ -117,6 +119,7 @@ impl Default for AppRoot {
             sidebar_memory: None,
             watch_hangup: false,
             startup_tasks: false,
+            window_lifetime: Default::default(),
             update_checks: false,
             release_notes: None,
             welcome: false,
@@ -166,6 +169,7 @@ impl AppRoot {
             sidebar_memory,
             watch_hangup: true,
             startup_tasks: true,
+            window_lifetime: Default::default(),
             update_checks: true,
             release_notes,
             welcome,
@@ -468,6 +472,7 @@ impl Component for AppRoot {
         ops::drag_and_drop::sync(ctx);
         let tasks = StartupTasks {
             enabled: self.startup_tasks,
+            window: std::sync::Arc::downgrade(&self.window_lifetime),
             update_check_interval: self
                 .startup_tasks
                 .then(|| ctx.state.arm_update_check())

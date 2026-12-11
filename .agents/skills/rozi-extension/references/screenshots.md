@@ -26,9 +26,11 @@ A card crops from the top left when an image is not 16:10, so put what matters t
 
 ## Capture
 
+From the extension checkout, set `ROZI_REPO` to the absolute path of the rozi repository.
+
 ```bash
-ROZI_BIN=/path/to/rozi \
-  .agents/skills/rozi-extension/scripts/screenshot.sh \
+ROZI_BIN="$ROZI_REPO/target/debug/rozi" \
+  "$ROZI_REPO/.agents/skills/rozi-extension/scripts/screenshot.sh" \
     --extension . --scene docs/screenshot-scene.sh --output docs/screenshot.webp
 ```
 
@@ -48,7 +50,7 @@ screenshots = ["docs/screenshot.webp"]
 ```
 
 ```bash
-rozi extensions check .   # the Discover section names a missing, oversized, or misnamed image
+"$ROZI_REPO/target/debug/rozi" extensions check .
 ```
 
 ## Write the scene

@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 rozi = { path = ".." }
-tui-lipan-desktop = "0.5.0"
+tui-lipan-desktop = "0.6.0"
 
 [features]
 ghostty-engine = ["rozi/ghostty-engine"]

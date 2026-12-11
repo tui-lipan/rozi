@@ -45,7 +45,7 @@ exclude = [
 
 [dependencies]
 # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
-tui-lipan = { version = "0.54.0", features = [
+tui-lipan = { version = "0.55.0", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",
@@ -94,7 +94,7 @@ jsonschema = { version = "0.56", default-features = false }
 [features]
 # Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
 # for `capture-pane --render png`; this only turns those tests on. Rozi captures run the built
-# binary; see the `tui-lipan-visual` skill.
+# binary; see the `rozi-ui-snapshot` skill.
 # JSON export is omitted: it pulls a serde_json newer than this crate's pinned
 # lock. Add "tui-lipan/ui-snapshot-json" plus `cargo update -p serde_json` for it.
 ui-snapshot = ["tui-lipan/ui-snapshot-png"]

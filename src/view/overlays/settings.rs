@@ -430,7 +430,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         } else {
             0.0
         }))
-        .opacity_target(ctx.state.theme.surface.backdrop)
+        .opacity_target(crate::view::animation::scrim(ctx))
         .transition(crate::view::animation::scratch_transition_config(ctx))
         .into();
 

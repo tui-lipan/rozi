@@ -74,6 +74,10 @@ pub(crate) fn sync(ctx: &Context<AppRoot>) {
     });
 }
 
+pub(crate) fn has_multiple_windows() -> bool {
+    WINDOWS.with_borrow(|windows| windows.len() > 1)
+}
+
 /// How many windows of this process show session `session` on `remote`. Each is a client of the
 /// session, and none of them is somebody else sharing it.
 pub(crate) fn windows_showing(session: &str, remote: Option<&RemoteTarget>) -> u32 {
@@ -136,16 +140,23 @@ pub(crate) fn reveal_elsewhere(ctx: &mut Context<AppRoot>, index: usize, what: R
     {
         return false;
     }
-    let token = workspace.window;
-    let Some(mut wanted) = shows(ctx) else {
+    let attachment = ctx.state.current();
+    let Some(session) = attachment.session_name.as_ref() else {
         return false;
     };
-    wanted.token = token;
     let own = ctx.host().window_id();
     let target = WINDOWS.with_borrow(|windows| {
         windows
             .iter()
-            .find(|entry| Some(entry.host) != own && entry.shows.as_ref() == Some(&wanted))
+            // Each window attaches as a different client of the same session.
+            .find(|entry| {
+                Some(entry.host) != own
+                    && entry.shows.as_ref().is_some_and(|shows| {
+                        &shows.session == session
+                            && shows.remote == attachment.remote_target
+                            && shows.token == workspace.window
+                    })
+            })
             .map(|entry| (entry.host, entry.reveal.clone()))
     });
     let Some((host, reveal)) = target else {
@@ -215,7 +226,7 @@ mod tests {
                     session: "demo".into(),
                     remote: None,
                     token: Some(9),
-                    client: None,
+                    client: Some(5),
                 }),
                 reveal: Callback::new(move |what| sink.borrow_mut().push(what)),
             });

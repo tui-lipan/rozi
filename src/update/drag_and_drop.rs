@@ -873,7 +873,10 @@ mod tests {
             let _ = h.backend.take_host_calls();
 
             h.host(TerminalEvent::DragStarted);
-            h.host(TerminalEvent::DragFinished { canceled: true });
+            h.host(TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            });
 
             assert!(h.backend.state().current().workspaces[1].window.is_some());
             assert!(

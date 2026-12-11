@@ -229,7 +229,10 @@ fn move_to_menu(ctx: &Context<AppRoot>, source: usize) -> ContextMenuEntry {
                 None => (slot + 1).to_string(),
             };
             let entry =
-                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label);
+                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label)
+                    .disabled(
+                        !ctx.state.shows_workspace(source) || !ctx.state.can_take_workspace(slot),
+                    );
             if source == attachment.active_workspace {
                 with_shortcut(ctx, entry, Action::MoveToWorkspace(slot))
             } else {

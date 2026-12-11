@@ -34,6 +34,7 @@ pub(crate) fn spawn_config_watcher(link: &CommandLink<Msg>, window: std::sync::W
             return;
         }
 
+        let mut previous = std::fs::read_to_string(&path).ok();
         while window.strong_count() > 0 {
             let event = match event_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Ok(event)) => event,
@@ -52,7 +53,11 @@ pub(crate) fn spawn_config_watcher(link: &CommandLink<Msg>, window: std::sync::W
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
-            link.send(Msg::ConfigFileChanged);
+            let current = std::fs::read_to_string(&path).ok();
+            if previous != current {
+                previous = current;
+                link.send(Msg::ConfigFileChanged);
+            }
         }
     });
 }
@@ -154,7 +159,13 @@ fn event_touches_config(event: &notify::Event, target: &std::path::Path) -> bool
 /// what rozi last read or wrote, so self-persistence and no-op saves stay silent.
 pub(crate) fn config_file_changed(ctx: &mut Context<AppRoot>) -> Update {
     if !crate::config::config_text_changed_on_disk() {
-        return Update::none();
+        // A sibling may already have loaded or saved the edit. The watcher filters
+        // unchanged text per window, so apply that edit here without a second toast.
+        return if crate::ops::window_registry::has_multiple_windows() {
+            reload_config_quiet(ctx)
+        } else {
+            Update::none()
+        };
     }
     // A reload can change `[keys]` bindings and user commands; resync the palette.
     ctx.state.commands_dirty = true;

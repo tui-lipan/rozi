@@ -3,10 +3,11 @@
 Maintained tooling for working on rozi. None of it ships with rozi. Put a new tool in the folder
 for its purpose, with its tests beside it.
 
-| Folder | Holds |
+| Path | Purpose |
 | --- | --- |
+| [check](check) | Run the local Rust application baseline in order |
 | `bench/` | Graphics, memory, and CPU benchmark harnesses; see [Benchmarks and profiling](../dev/benchmarks.md) |
-| `conformance/` | Cross-checks against other rozi repositories |
+| `conformance/` | Agent guide checks and cross-checks against other rozi repositories |
 | `docs-captures/` | The sandbox and scenes behind the website's screenshots and clips |
 | `release/` | Release notes, third-party notices, and the pinned Zig install used by CI |
 | `ui-sketches/` | Headless renders of rozi chrome for visual review (`--example ui_sketches`) |

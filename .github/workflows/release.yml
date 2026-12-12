@@ -14,6 +14,7 @@ on:
       - "src/platform/desktop_identity.rs"
       - "src/app/desktop.rs"
       - "assets/logo.png"
+      - "assets/logo.ico"
       - "assets/logo-macos.png"
       - "install.sh"
       - "install.ps1"

@@ -14,6 +14,18 @@ use tui_lipan_desktop::{
 const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo-macos.png");
 #[cfg(not(target_os = "macos"))]
 const ROZI_ICON: &[u8] = include_bytes!("../../assets/logo.png");
+/// The icon `rozi.rc` embeds in rozi-desktop.exe.
+#[cfg(target_os = "windows")]
+const ROZI_ICON_RESOURCE: u16 = 1;
+
+/// Windows draws the executable's icon file at each icon size; elsewhere the PNG is the icon.
+fn rozi_icon() -> Result<WindowIcon, tui_lipan_desktop::WindowIconError> {
+    #[cfg(target_os = "windows")]
+    if let Ok(icon) = WindowIcon::from_resource(ROZI_ICON_RESOURCE) {
+        return Ok(icon);
+    }
+    WindowIcon::from_png(ROZI_ICON)
+}
 
 fn main() -> std::process::ExitCode {
     let token = tui_lipan_desktop::launch_activation_token();
@@ -35,7 +47,7 @@ fn main() -> std::process::ExitCode {
                 if rozi::app::desktop_bundle_supplies_icon() {
                     Ok(None)
                 } else {
-                    WindowIcon::from_png(ROZI_ICON).map(Some)
+                    rozi_icon().map(Some)
                 }
             };
             let icon = match window.icon {

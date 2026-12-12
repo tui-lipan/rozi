@@ -1,0 +1,2 @@
+// The icon Explorer shows for rozi-desktop.exe; rozi-desktop loads its window icon from it too.
+1 ICON "../assets/logo.ico"

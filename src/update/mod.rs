@@ -566,6 +566,30 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::AgentPickerQueryChanged(query) => crate::ops::agents::query_changed(ctx, query),
         Msg::AgentPickerSelect(location) => crate::ops::agents::select(ctx, location),
         Msg::AgentPickerActivate(location) => crate::ops::agents::activate(ctx, location, false),
+        Msg::NotificationClicked { session, pane } => {
+            // Pane ids are the session's own: another session may have one by the same number.
+            if ctx.state.current().session_instance != session {
+                return Update::none();
+            }
+            if ctx
+                .state
+                .scratch
+                .panes
+                .iter()
+                .any(|p| p.id == pane && !p.closing)
+            {
+                if !ctx.state.scratch_visible {
+                    let _ = crate::scratchpad::toggle(ctx);
+                }
+                crate::ops::focus::focus_pane(&mut ctx.state, pane);
+                crate::ops::focus::request_pane_focus(ctx, pane);
+                Update::full()
+            } else if crate::ops::focus::focus_pane_anywhere(ctx, pane) {
+                Update::full()
+            } else {
+                Update::none()
+            }
+        }
         Msg::AgentPickerActivateOther(location) => {
             crate::ops::agents::activate(ctx, location, true)
         }

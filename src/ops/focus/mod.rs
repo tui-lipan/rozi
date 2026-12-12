@@ -159,6 +159,10 @@ pub(crate) fn focus_pane_anywhere(ctx: &mut Context<AppRoot>, target: PaneId) ->
             crate::ops::window_registry::Reveal::Pane(target),
         );
     }
+    if ctx.state.scratch_visible {
+        // Workspace switching is suppressed while the scratchpad owns focus.
+        crate::scratchpad::hide_for_session_switch(ctx);
+    }
     let cross_workspace = workspace_index != ctx.state.current().active_workspace;
     if cross_workspace {
         switch_workspace(&mut ctx.state, workspace_index);

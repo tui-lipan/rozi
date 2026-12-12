@@ -348,7 +348,7 @@ pub(crate) fn pane_runtime_changed(
             .and_then(|pane| finished_rows_notice(pane, &finished_rows));
         if let Some(notice) = notice {
             if !ctx.state.do_not_disturb {
-                maybe_notify_rows_done(ctx, ctx.state.is_controller(), &notice);
+                maybe_notify_rows_done(ctx, ctx.state.is_controller(), pane_id, &notice);
             }
             if ctx.state.is_controller() {
                 crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Done);
@@ -362,7 +362,7 @@ pub(crate) fn pane_runtime_changed(
             .and_then(|pane| failed_rows_notice(pane, &failed_rows));
         if let Some(notice) = notice {
             if !ctx.state.do_not_disturb {
-                maybe_notify_rows_failed(ctx, ctx.state.is_controller(), &notice);
+                maybe_notify_rows_failed(ctx, ctx.state.is_controller(), pane_id, &notice);
             }
             if ctx.state.is_controller() {
                 crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Error);

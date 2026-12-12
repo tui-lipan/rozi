@@ -1497,18 +1497,22 @@ impl State {
 
     /// Whether this client may go to workspace `index`: one it shows, or, for a desktop window, an
     /// empty one of the main view, which becomes the window's own.
+    pub fn can_take_workspace(&self, index: usize) -> bool {
+        self.shows_workspace(index)
+            || self
+                .current()
+                .workspaces
+                .get(index)
+                .is_some_and(|workspace| {
+                    workspace.window.is_none() && workspace.visible_count() == 0
+                })
+    }
+
     pub fn take_workspace(&mut self, index: usize) -> bool {
-        if self.shows_workspace(index) {
-            return true;
-        }
-        let window = self.desktop_window;
-        let Some(workspace) = self.current_mut().workspaces.get_mut(index) else {
-            return false;
-        };
-        if window.is_none() || workspace.window.is_some() || workspace.visible_count() > 0 {
+        if !self.can_take_workspace(index) {
             return false;
         }
-        workspace.window = window;
+        self.current_mut().workspaces[index].window = self.desktop_window;
         true
     }
 

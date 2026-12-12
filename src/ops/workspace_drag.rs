@@ -248,7 +248,7 @@ fn source_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
         | TerminalEvent::DragDropped
         | TerminalEvent::DragDataRequested { .. } => Some(Update::none()),
         // Not canceled: a window read the workspace and asked the server for it.
-        TerminalEvent::DragFinished { canceled } => {
+        TerminalEvent::DragFinished { canceled, .. } => {
             let out = ctx.state.drag_and_drop.workspace_out.take()?;
             if *canceled && crate::ops::window::can_tear_off_workspace(&ctx.state, out.slot) {
                 return Some(crate::ops::window::tear_off_workspace(ctx, out.slot));

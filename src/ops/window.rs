@@ -446,6 +446,9 @@ pub(crate) fn leave_window_workspaces(ctx: &mut Context<AppRoot>) -> bool {
         return false;
     };
     ctx.state.window_showed_panes = false;
+    if std::mem::take(&mut ctx.state.window_workbar_hidden) {
+        ctx.state.config.pane.show_workbar = true;
+    }
     // Detaching gives the workspaces back on the server: the session's own layout says so.
     let returned: Vec<String> = ctx
         .state
@@ -753,6 +756,7 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             let (mut backend, rx) = detached_window_picking_a_session();
 
+            assert!(backend.state_mut().sync_window_workbar());
             // Without running the attach, which would fail here at once and leave nothing pending.
             backend
                 .update_level(Msg::SessionPickerActivate(0))
@@ -770,6 +774,14 @@ mod tests {
             let state = backend.state();
             assert_eq!(state.desktop_window, None, "the window is now a main view");
             assert!(state.background.is_empty());
+            assert!(state.config.pane.show_workbar);
+            assert!(
+                state
+                    .current()
+                    .workspaces
+                    .iter()
+                    .all(|ws| ws.panes.is_empty())
+            );
             let pending = state.current().pending_session_attach.as_ref().unwrap();
             assert_eq!(pending.request.name, "other");
             assert_eq!(pending.request.window, None);

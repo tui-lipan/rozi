@@ -280,8 +280,9 @@ when they move between windows.
 
 A detached window's workbar lists only its own workspaces, and hides while the window holds a
 single pane. The main window keeps a dimmed tab for each workspace a detached window shows.
-Choosing that tab, or a pane or workspace from the agent picker, the sidebar or a workspace key,
-brings its window to the front. On Hyprland, the window is marked urgent instead.
+Choosing that tab, selecting a pane in the agent picker or sidebar, or using a workspace key
+asks the desktop to focus the window that shows it. On Wayland the compositor can keep focus
+where it is. Hyprland marks the other window urgent.
 
 Closing a detached window, or its last pane, gives its workspaces back to the main window. One
 that goes away without closing, as in a crash, opens again the next time `rozi-desktop` shows the

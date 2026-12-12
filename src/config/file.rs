@@ -142,6 +142,10 @@ struct FileConfig {
 #[serde(default)]
 struct DesktopFileConfig {
     second_instance: Option<String>,
+    effects: Option<String>,
+    rounded_tiles: Option<bool>,
+    floating_active_opacity: Option<f32>,
+    floating_inactive_opacity: Option<f32>,
     macos_option_as_alt: Option<String>,
     macos_titlebar: Option<String>,
     icon: Option<String>,
@@ -833,6 +837,23 @@ pub(crate) fn load_config_candidate(text: &str, frontend: InputFrontend) -> Load
     )
 }
 
+/// Sets a `desktop.<key>` opacity, clamped to `0.0..=1.0` with a warning when it was outside.
+fn apply_opacity(key: &str, opacity: f32, slot: &mut f32, warnings: &mut Vec<String>) {
+    if !opacity.is_finite() {
+        warnings.push(format!(
+            "Ignored desktop.{key} (expected a number between 0.0 and 1.0)"
+        ));
+        return;
+    }
+    let clamped = opacity.clamp(0.0, 1.0);
+    if clamped.to_bits() != opacity.to_bits() {
+        warnings.push(format!(
+            "Clamped desktop.{key} {opacity} to {clamped} (expected 0.0..=1.0)"
+        ));
+    }
+    *slot = clamped;
+}
+
 /// Applies one config document over the defaults. `path` only names the source in warnings, so
 /// this is the whole load pipeline minus the filesystem.
 #[cfg(test)]
@@ -978,6 +999,18 @@ fn load_config_for_client(
             )),
         }
     }
+    if let Some(effects) = parsed.desktop.effects.as_deref() {
+        match effects {
+            "full" => config.desktop_effects = DesktopEffects::Full,
+            "plain" => config.desktop_effects = DesktopEffects::Plain,
+            _ => warnings.push(format!(
+                "Ignored desktop.effects {effects:?} (expected full or plain)"
+            )),
+        }
+    }
+    if let Some(rounded_tiles) = parsed.desktop.rounded_tiles {
+        config.desktop_rounded_tiles = rounded_tiles;
+    }
     if let Some(option_as_alt) = parsed.desktop.macos_option_as_alt.as_deref() {
         match option_as_alt {
             "none" => config.desktop_macos_option_as_alt = DesktopMacosOptionAsAlt::None,
@@ -1002,20 +1035,25 @@ fn load_config_for_client(
         let icon = expand_path(icon);
         path.parent().unwrap_or_else(|| Path::new("")).join(icon)
     });
-    if let Some(opacity) = parsed.desktop.background_opacity {
-        if opacity.is_finite() {
-            let clamped = opacity.clamp(0.0, 1.0);
-            if clamped.to_bits() != opacity.to_bits() {
-                warnings.push(format!(
-                    "Clamped desktop.background_opacity {opacity} to {clamped} (expected 0.0..=1.0)"
-                ));
-            }
-            config.desktop_background_opacity = clamped;
-        } else {
-            warnings.push(
-                "Ignored desktop.background_opacity (expected a number between 0.0 and 1.0)"
-                    .to_string(),
-            );
+    for (key, value, slot) in [
+        (
+            "background_opacity",
+            parsed.desktop.background_opacity,
+            &mut config.desktop_background_opacity,
+        ),
+        (
+            "floating_active_opacity",
+            parsed.desktop.floating_active_opacity,
+            &mut config.desktop_floating_active_opacity,
+        ),
+        (
+            "floating_inactive_opacity",
+            parsed.desktop.floating_inactive_opacity,
+            &mut config.desktop_floating_inactive_opacity,
+        ),
+    ] {
+        if let Some(opacity) = value {
+            apply_opacity(key, opacity, slot, &mut warnings);
         }
     }
     if let Some(opacity_cells) = parsed.desktop.background_opacity_cells {

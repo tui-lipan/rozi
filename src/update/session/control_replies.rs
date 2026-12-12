@@ -137,9 +137,16 @@ pub(crate) fn layout_committed(
         // Echo of our own commit: confirm the revision, never re-apply our own layout.
         if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
             shared.layout_rev = rev;
+            shared.assumed_rev = shared.assumed_rev.max(rev);
         }
         Update::none()
     } else {
+        // Base the next commit on this revision. With desktop windows other writers commit while
+        // this client writes, and the server judges a commit stale by what changed since its base.
+        if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
+            shared.assumed_rev = shared.assumed_rev.max(rev);
+        }
+        let layout = keep_own_workspaces(ctx, layout);
         let update = reconcile_with_pending_spawns(ctx, &layout, rev);
         // A step of the controller's gesture is drawn where it lands, as the controller draws it.
         // Only the default transition yields: a revision that closes panes keeps its exit motion.
@@ -148,6 +155,48 @@ pub(crate) fn layout_committed(
         }
         update
     }
+}
+
+/// Another writer's revision, with the workspaces this client arranges as this client has them.
+///
+/// With desktop windows several clients write the layout, each only its own workspaces, and the
+/// server keeps each writer's part from that writer. A revision another writer authored therefore
+/// holds this client's workspaces as of an earlier commit of its own, possibly older than what it
+/// has committed since. Taking them from the revision would undo that; keeping them local cannot
+/// lose anything, as nobody else changes them. A workspace this client did not arrange before, or
+/// that changed hands in this revision, comes from the revision.
+fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> SharedLayout {
+    let state = &ctx.state;
+    let Some(shared) = state.current().shared.as_ref() else {
+        return layout;
+    };
+    let local = &state.current().workspaces;
+    let windowed = shared.window.is_some()
+        || crate::layout::shared::has_window_workspaces(&layout)
+        || local.iter().any(|workspace| workspace.window.is_some());
+    if !windowed || !state.is_controller() {
+        return layout;
+    }
+    let bounds = state.canvas_bounds_from_terminal_viewport(ctx.viewport());
+    let canvas = (
+        bounds.w.round().max(1.0) as u16,
+        bounds.h.round().max(1.0) as u16,
+    );
+    let mine = crate::layout::shared::shared_layout_from_state(state, canvas);
+    let mut theirs = Vec::new();
+    for workspace in &mut layout.workspaces {
+        let kept = local
+            .get(workspace.index)
+            .filter(|own| shared.owns_workspace(own.window) && workspace.window == own.window)
+            .and_then(|_| crate::layout::shared::workspace_at(&mine, workspace.index));
+        match kept {
+            Some(kept) => *workspace = kept.clone(),
+            None => theirs.push(workspace.index),
+        }
+    }
+    // A pane another window took, by a drag into one of its workspaces, is no longer ours.
+    layout.release_moved_panes(&theirs);
+    layout
 }
 
 fn background_layout_committed(
@@ -181,7 +230,9 @@ fn confirm_shared_spawn(
     let Some(flight) = shared.spawn_in_flight else {
         return;
     };
-    if author != shared.client_id || rev != flight.base_rev.saturating_add(1) {
+    // Other writers (desktop windows, or the main view for one) may commit between the base and
+    // the spawn's revision, so the echo is recognized by its author and its pane, not its number.
+    if author != shared.client_id || rev <= flight.base_rev {
         return;
     }
     if !layout

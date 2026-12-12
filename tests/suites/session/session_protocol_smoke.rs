@@ -181,6 +181,9 @@ fn real_server_replays_pane_backlog_and_layout_after_reattach() {
                 rect: None,
                 scrollable_width: rozi::layout::model::DEFAULT_SCROLLABLE_WIDTH,
             }],
+            canvas: None,
+            window: None,
+            reopen: None,
         }],
     };
     first.write_control(&ClientMessage::CommitLayout {
@@ -287,5 +290,6 @@ fn attach_message(session: &str, label: &str) -> ClientMessage {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     }
 }

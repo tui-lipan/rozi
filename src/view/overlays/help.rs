@@ -692,29 +692,30 @@ pub(crate) fn help_overlay(
         .child(Spacer::new().height(Length::Px(1)))
         .child(list)
         .child(hints);
-    Modal::new()
-        .animation(crate::view::animation::picker_animation(
-            ctx.state.config.animations,
-        ))
-        .width(Length::Px(HELP_MODAL_WIDTH))
-        // Content-sized so filtering down to a handful of rows shrinks the modal, capped at 65% of
-        // the viewport. `reserve_height` pins the top edge, so the modal shrinks downward while you
-        // type rather than re-centering under the cursor.
-        .height(Length::Auto)
-        .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .border(false)
-        .padding(0)
-        .frame_style(Style::new().bg(theme.surface.element))
-        .dismiss_on_escape(false)
-        .on_close(ctx.link().callback(|_| Msg::CloseHelp))
-        .child(super::palette::tabbed_picker_panel(
-            ctx,
-            "Keybindings",
-            Length::Auto,
-            body.into(),
-        ))
-        .key("rozi-help-modal")
+    with_desktop_modal_backdrop(
+        ctx,
+        Modal::new()
+            .animation(crate::view::animation::picker_animation_for_ctx(ctx))
+            .width(Length::Px(HELP_MODAL_WIDTH))
+            // Content-sized so filtering down to a handful of rows shrinks the modal, capped at 65% of
+            // the viewport. `reserve_height` pins the top edge, so the modal shrinks downward while you
+            // type rather than re-centering under the cursor.
+            .height(Length::Auto)
+            .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .border(false)
+            .padding(0)
+            .frame_style(Style::new().bg(theme.surface.element))
+            .dismiss_on_escape(false)
+            .on_close(ctx.link().callback(|_| Msg::CloseHelp))
+            .child(super::palette::tabbed_picker_panel(
+                ctx,
+                "Keybindings",
+                Length::Auto,
+                body.into(),
+            )),
+    )
+    .key("rozi-help-modal")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1187,7 +1188,7 @@ fn keybinding_change_overlay(ctx: &Context<AppRoot>) -> Element {
             .child(keybinding_change_hints(ctx, &change));
     nested_action_palette_modal(ctx, heading.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(KEYBINDING_CARD_WIDTH))
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::KeybindingCancelCapture))
         .child(body)
@@ -1301,7 +1302,7 @@ fn keybinding_modifier_overlay(ctx: &Context<AppRoot>) -> Element {
         .child(hints);
     nested_action_palette_modal(ctx, "Change modifier", ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(KEYBINDING_CARD_WIDTH))
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::KeybindingCancelCapture))
         .child(body)

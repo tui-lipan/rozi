@@ -316,6 +316,7 @@ pub(crate) fn attached(
     shared.layout_rev = layout_rev;
     shared.assumed_rev = layout_rev;
     shared.controller = controller;
+    shared.window = ctx.state.desktop_window;
     shared.read_only = read_only;
     shared.sync_roster(clients, input_locked, allow_takeover);
     let effective_read_only = shared.read_only;
@@ -358,6 +359,31 @@ pub(crate) fn attached(
             reset_state_for_shared_seed(&mut ctx.state);
         }
         crate::layout::shared::apply_shared_layout(ctx, &layout, layout_rev);
+        let mut open_pane_in = None;
+        if let Some((workspace_index, pane_id)) = ctx.state.pending_initial_window_target.take()
+            && workspace_index < ctx.state.current().workspaces.len()
+        {
+            ctx.state.current_mut().active_workspace = workspace_index;
+            let has_pane = pane_id.filter(|&pane_id| {
+                ctx.state.current().workspaces[workspace_index]
+                    .panes
+                    .iter()
+                    .any(|pane| pane.id == pane_id && !pane.closing)
+            });
+            if pane_id.is_none()
+                && ctx.state.shows_workspace(workspace_index)
+                && ctx.state.current().workspaces[workspace_index].visible_count() == 0
+            {
+                open_pane_in = Some(workspace_index);
+            }
+            if let Some(pane_id) = has_pane {
+                ctx.state.current_mut().focused_pane = Some(pane_id);
+                ctx.state.current_mut().workspaces[workspace_index].focused_pane = Some(pane_id);
+                crate::ops::focus::request_pane_focus(ctx, pane_id);
+            } else {
+                crate::ops::focus::choose_fallback_focus(&mut ctx.state);
+            }
+        }
         // Attaching reveals an already-running session, so snap to its authoritative geometry
         // instead of interpolating from the previous session's pane rectangles.
         ctx.state.animation = GeometryAnimation::None;
@@ -369,7 +395,11 @@ pub(crate) fn attached(
         crate::pane::pty_events::resize::publish_controller_geometry(ctx);
         let generation = ctx.state.current().resize_flush_generation;
         crate::pane::pty_events::flush_pending_resizes(ctx, generation);
-        Update::full()
+        // A new window starts with a shell in the workspace it was given.
+        match open_pane_in {
+            Some(index) => crate::update::sidebar::spawn_new_pane(ctx, index).merge(Update::full()),
+            None => Update::full(),
+        }
     } else if had_panes {
         // Current peers cannot create this state. Refuse it rather than invent placements.
         if let Some(client) = ctx.state.current().session_client.as_ref() {

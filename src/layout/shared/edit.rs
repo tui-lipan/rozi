@@ -89,6 +89,9 @@ impl SharedLayout {
                 split_ratios: crate::layout::model::LayoutKind::default_split_ratios(),
                 tree: None,
                 panes: Vec::new(),
+                window: None,
+                reopen: None,
+                canvas: None,
             });
             self.workspaces.sort_by_key(|workspace| workspace.index);
         }
@@ -249,6 +252,30 @@ impl SharedLayout {
             .retain(|pane| pane.pane_id != pane_id);
         self.settle_tree(position);
         Some(self.workspaces[position].index)
+    }
+
+    /// Take out of every workspace whose index is not in `kept` the panes a `kept` workspace also
+    /// holds: a writer moved them into a workspace of its own, from one another writer arranges.
+    pub(crate) fn release_moved_panes(&mut self, kept: &[usize]) {
+        let moved: std::collections::HashSet<PaneId> = self
+            .workspaces
+            .iter()
+            .filter(|workspace| kept.contains(&workspace.index))
+            .flat_map(|workspace| workspace.panes.iter().map(|pane| pane.pane_id))
+            .collect();
+        for position in 0..self.workspaces.len() {
+            let workspace = &mut self.workspaces[position];
+            if kept.contains(&workspace.index) {
+                continue;
+            }
+            let count = workspace.panes.len();
+            workspace
+                .panes
+                .retain(|pane| !moved.contains(&pane.pane_id));
+            if count != workspace.panes.len() {
+                self.settle_tree(position);
+            }
+        }
     }
 
     /// Set an explicit float placement, or append a returning pane to the tiling. Geometry

@@ -151,6 +151,18 @@ pub(crate) fn focus_pane_anywhere(ctx: &mut Context<AppRoot>, target: PaneId) ->
     }) else {
         return false;
     };
+    // A pane another desktop window shows is focused there.
+    if !ctx.state.shows_workspace(workspace_index) {
+        return crate::ops::window_registry::reveal_elsewhere(
+            ctx,
+            workspace_index,
+            crate::ops::window_registry::Reveal::Pane(target),
+        );
+    }
+    if ctx.state.scratch_visible {
+        // Workspace switching is suppressed while the scratchpad owns focus.
+        crate::scratchpad::hide_for_session_switch(ctx);
+    }
     let cross_workspace = workspace_index != ctx.state.current().active_workspace;
     if cross_workspace {
         switch_workspace(&mut ctx.state, workspace_index);
@@ -836,7 +848,9 @@ fn focus_pane_with_reveal(state: &mut State, id: PaneId, reveal: bool) {
                 true,
             );
         } else {
-            state.active_workspace_mut().scrollable_anchor = Some(id);
+            let ws = state.active_workspace_mut();
+            ws.scrollable_anchor = Some(id);
+            ws.scrollable_pan_offset = None;
         }
     }
     if previous != state.focused_pane() && state.focused_pane() == Some(id) {
@@ -892,6 +906,7 @@ pub(crate) fn reveal_pane(state: &mut State, index: usize, id: PaneId) -> bool {
     }
     let prior_anchor = scrollable_viewport_anchor(workspace, &tiled);
     let prior_edge = workspace.scrollable_reveal_edge;
+    let prior_pan = workspace.scrollable_pan_offset;
     if on_screen {
         sync_scrollable_reveal(state, id, true);
     } else if prior_anchor != Some(id) {
@@ -901,6 +916,7 @@ pub(crate) fn reveal_pane(state: &mut State, index: usize, id: PaneId) -> bool {
     let workspace = &state.current().workspaces[index];
     scrollable_viewport_anchor(workspace, &tiled) != prior_anchor
         || workspace.scrollable_reveal_edge != prior_edge
+        || workspace.scrollable_pan_offset != prior_pan
 }
 
 fn apply_scrollable_reveal_decision(
@@ -915,7 +931,9 @@ fn apply_scrollable_reveal_decision(
         Some(ScrollableRevealDecision::Preserve) => {
             // Keep the strip put: materialize the pre-focus effective anchor so a
             // None/stale stored value cannot flip the fallback after focus mutates.
-            if let Some(anchor) = prior_scrollable_anchor {
+            if let Some(anchor) = prior_scrollable_anchor
+                && state.active_workspace_ref().scrollable_pan_offset.is_none()
+            {
                 state.active_workspace_mut().set_scrollable_viewport(
                     Some(anchor),
                     prior_reveal_edge.unwrap_or(ScrollableRevealEdge::Left),
@@ -2745,6 +2763,35 @@ mod tests {
         }
     }
 
+    /// Moving a workspace while another desktop window owns some slots moves only this window's
+    /// own: the other window's workspace stays put, and a step past it lands beyond it.
+    #[test]
+    fn moving_a_workspace_passes_over_another_windows_workspaces() {
+        let mut state = state_with_tiled(&[1, 2]);
+        for (slot, name) in ["one", "theirs", "three", "four"].iter().enumerate() {
+            state.current_mut().workspaces[slot].name = Some((*name).to_string());
+        }
+        state.current_mut().workspaces[1].window = Some(9);
+        state.current_mut().active_workspace = 0;
+
+        move_workspace(&mut state, 0, 1);
+
+        let names = |state: &State| -> Vec<String> {
+            state.current().workspaces[..4]
+                .iter()
+                .map(|workspace| workspace.name.clone().unwrap_or_default())
+                .collect()
+        };
+        assert_eq!(names(&state), ["three", "theirs", "one", "four"]);
+        assert_eq!(state.current().workspaces[1].window, Some(9));
+        assert_eq!(state.current().active_workspace, 2);
+
+        move_workspace(&mut state, 3, 0);
+        assert_eq!(names(&state), ["four", "theirs", "three", "one"]);
+        assert_eq!(state.current().workspaces[1].window, Some(9));
+        assert_eq!(state.current().active_workspace, 3);
+    }
+
     #[test]
     fn relocate_active_workspace_preserves_layout_on_empty_target() {
         let mut state = state_with_tiled(&[1, 2]);
@@ -3152,6 +3199,19 @@ mod tests {
                 None,
             );
             assert!(cfg.duration > std::time::Duration::ZERO);
+
+            // Pan to the far end and click the last column. It should stay under the pointer.
+            backend
+                .state_mut()
+                .active_workspace_mut()
+                .scrollable_pan_offset = Some(100.0);
+            backend.render();
+            let before = placement_x(backend.state(), 4);
+            backend
+                .dispatch(Msg::FocusPane(4))
+                .expect("focus panned column");
+            assert_eq!(backend.state().focused_pane(), Some(4));
+            assert_eq!(placement_x(backend.state(), 4), before);
         });
     }
 

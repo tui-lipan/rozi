@@ -229,7 +229,10 @@ fn move_to_menu(ctx: &Context<AppRoot>, source: usize) -> ContextMenuEntry {
                 None => (slot + 1).to_string(),
             };
             let entry =
-                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label);
+                ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label)
+                    .disabled(
+                        !ctx.state.shows_workspace(source) || !ctx.state.can_take_workspace(slot),
+                    );
             if source == attachment.active_workspace {
                 with_shortcut(ctx, entry, Action::MoveToWorkspace(slot))
             } else {
@@ -247,7 +250,25 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
         .panes
         .iter()
         .any(|pane| !pane.closing && !pane.pinned);
-    vec![
+    // Another window shows it: that window has the workspace's own menu.
+    if !ctx.state.shows_workspace(slot) {
+        return vec![ContextMenuEntry::action(SWITCH, "Show window")];
+    }
+    let mut windows = Vec::new();
+    if ctx.state.desktop_window.is_some() {
+        windows.push(
+            ContextMenuEntry::action(MAIN_WINDOW, "Move to main window")
+                .disabled(!crate::ops::window::can_return_workspace(&ctx.state, slot)),
+        );
+    }
+    if ctx.host().supports_windows() {
+        windows.push(
+            ContextMenuEntry::action(NEW_WINDOW, "Open in new window").disabled(
+                !crate::ops::window::can_tear_off_workspace(&ctx.state, slot),
+            ),
+        );
+    }
+    let mut entries = vec![
         with_shortcut(
             ctx,
             ContextMenuEntry::action(SWITCH, "Switch to"),
@@ -263,11 +284,15 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
         ContextMenuEntry::separator(),
         ContextMenuEntry::action(MOVE_LEFT, "Move left").disabled(slot == 0),
         ContextMenuEntry::action(MOVE_RIGHT, "Move right").disabled(slot >= last),
+    ];
+    entries.extend(windows);
+    entries.extend([
         ContextMenuEntry::separator(),
         ContextMenuEntry::action(KILL, "Kill panes")
             .destructive(true)
             .disabled(empty),
-    ]
+    ]);
+    entries
 }
 
 fn layout_menu(current: LayoutKind) -> ContextMenuEntry {

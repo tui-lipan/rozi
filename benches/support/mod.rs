@@ -264,6 +264,9 @@ fn large_layout() -> SharedLayout {
                         .collect(),
                     tree: Some(balanced_tree(first_id, 16)),
                     panes,
+                    canvas: None,
+                    window: None,
+                    reopen: None,
                 }
             })
             .collect(),

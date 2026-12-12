@@ -1112,6 +1112,11 @@ impl SessionClient {
             live,
         });
     }
+    /// Take workspace `index` from `from` into what this client arranges; see
+    /// [`ClientMessage::ClaimWorkspace`].
+    pub fn claim_workspace(&self, index: usize, from: Option<crate::layout::shared::WindowToken>) {
+        self.send_control(ClientMessage::ClaimWorkspace { index, from });
+    }
     /// Ask the current controller for the layout-control lease. The server auto-grants only when no
     /// controller holds it; otherwise it flags the request for the controller to grant or decline.
     pub fn request_control(&self) {

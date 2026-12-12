@@ -305,6 +305,19 @@ pub(crate) fn spawn_new_pane(ctx: &mut Context<AppRoot>, workspace: usize) -> Up
     if workspace >= ctx.state.current().workspaces.len() {
         return Update::none();
     }
+    // Another desktop window arranges that workspace, so it opens the pane there.
+    if !ctx.state.shows_workspace(workspace) {
+        if crate::ops::window_registry::reveal_elsewhere(
+            ctx,
+            workspace,
+            crate::ops::window_registry::Reveal::NewPane(workspace),
+        ) {
+            return Update::full();
+        }
+        if !ctx.state.take_workspace(workspace) {
+            return Update::none();
+        }
+    }
     if crate::ops::session::needs_session_for_pty(&ctx.state) {
         return crate::ops::session::start_launcher_shell(ctx);
     }

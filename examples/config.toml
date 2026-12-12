@@ -100,6 +100,13 @@
 #default = "dwindle"
 
 [desktop]
+# Use "plain" for the terminal appearance.
+#effects = "full"
+# Round tiled panes with separate borders under full effects.
+#rounded_tiles = false
+# Floating pane opacity under full effects. Dragging uses the inactive value.
+#floating_active_opacity = 1.0
+#floating_inactive_opacity = 0.9
 # Themed title bar follows the desktop app's background on macOS.
 #macos_titlebar = "themed"
 # Optional custom PNG. Relative paths start beside this config file.
@@ -238,7 +245,7 @@
 # over geometry_ms; "fade" crossfades into it in place over one and a half times geometry_ms; "off"
 # switches at once.
 #session = "portal"
-# Picker opening and closing: "off", "fade", "portal", or "scan".
+# Picker opening and closing: "off", "fade", "rise", "portal", or "scan".
 #picker = "fade"
 # Toast arrival and departure: "slide" in from the right edge, "fade" in place, or "off". Slide and
 # Fade also glide the other toasts out of the way.

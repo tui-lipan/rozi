@@ -4,6 +4,32 @@ use std::io;
 
 pub(crate) const APP_ID: &str = "dev.tui_lipan.rozi";
 
+/// Whether this process runs from a macOS app bundle, whose own icon the Dock should show: macOS
+/// draws a bundle's icon in every icon appearance, and an image set at launch would replace it.
+pub(crate) fn bundle_supplies_icon() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::current_exe().is_ok_and(|exe| in_app_bundle(&exe))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Whether `exe` is a bundle's executable: `<name>.app/Contents/MacOS/<exe>`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn in_app_bundle(exe: &std::path::Path) -> bool {
+    let macos = exe.parent();
+    let contents = macos.and_then(std::path::Path::parent);
+    let app = contents.and_then(std::path::Path::parent);
+    macos.and_then(std::path::Path::file_name) == Some("MacOS".as_ref())
+        && contents.and_then(std::path::Path::file_name) == Some("Contents".as_ref())
+        && app
+            .and_then(std::path::Path::extension)
+            .is_some_and(|extension| extension == "app")
+}
+
 pub(crate) fn report_startup_error(error: &dyn std::fmt::Display) {
     let message = format!("rozi-desktop: {error}");
     #[cfg(target_os = "windows")]
@@ -65,4 +91,22 @@ pub(crate) fn set() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn only_a_bundles_own_executable_runs_from_the_bundle() {
+        assert!(super::in_app_bundle(Path::new(
+            "/Applications/Rozi.app/Contents/MacOS/rozi-desktop"
+        )));
+        assert!(!super::in_app_bundle(Path::new(
+            "/Users/me/rozi/desktop/target/release/rozi-desktop"
+        )));
+        assert!(!super::in_app_bundle(Path::new(
+            "/Applications/Rozi.app/Contents/Resources/rozi-desktop"
+        )));
+    }
 }

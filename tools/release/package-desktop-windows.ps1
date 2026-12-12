@@ -17,8 +17,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not derive the Windows Installer product
 
 
 Copy-Item "$repository/LICENSE", "$repository/THIRD_PARTY_NOTICES.md" $payloadPath
-& magick "$repository/assets/logo.png" -define 'icon:auto-resize=256,128,64,48,32,16' "$payloadPath/rozi.ico"
-if ($LASTEXITCODE -ne 0) { throw 'Could not generate the Windows icon' }
+Copy-Item "$repository/assets/logo.ico" "$payloadPath/rozi.ico"
 
 & "$env:WIX/bin/candle.exe" -nologo -wx -arch x64 "-dVersion=$Version" "-dProductCode=$productCode" "-dPayload=$payloadPath" -out $object "$repository/packaging/desktop/windows/rozi.wxs"
 if ($LASTEXITCODE -ne 0) { throw 'WiX could not compile the installer' }

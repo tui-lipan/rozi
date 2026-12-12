@@ -1495,6 +1495,19 @@ pub enum DesktopSecondInstance {
     NewWindow,
 }
 
+/// Default `desktop.floating_inactive_opacity`.
+pub const DEFAULT_FLOATING_INACTIVE_OPACITY: f32 = 0.9;
+
+/// How rozi-desktop draws rozi: with its desktop effects, or like rozi in a terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopEffects {
+    /// Rounded corners, shadows, translucency and motion finer than a cell.
+    #[default]
+    Full,
+    /// Square, opaque chrome that moves in whole cells, as in a terminal.
+    Plain,
+}
+
 /// Which macOS Option keys the native frontend treats as Alt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DesktopMacosOptionAsAlt {
@@ -1547,6 +1560,15 @@ pub struct Config {
     /// (see `update::host_title`). Empty leaves the host title alone.
     pub window_title: String,
     pub desktop_second_instance: DesktopSecondInstance,
+    pub desktop_effects: DesktopEffects,
+    /// Under full desktop effects and separate borders, round tiled panes and give them a soft
+    /// shadow, as floating panes have.
+    pub desktop_rounded_tiles: bool,
+    /// Under full desktop effects, the opacity of the focused floating pane (`1.0` is opaque).
+    pub desktop_floating_active_opacity: f32,
+    /// Under full desktop effects, the opacity of floating panes without focus and of a pane
+    /// being dragged.
+    pub desktop_floating_inactive_opacity: f32,
     /// Which macOS Option keys act as Alt shortcuts in native windows.
     pub desktop_macos_option_as_alt: DesktopMacosOptionAsAlt,
     pub desktop_macos_titlebar: DesktopMacosTitlebar,
@@ -2847,6 +2869,10 @@ impl Default for Config {
             nerd_icons: true,
             window_title: DEFAULT_WINDOW_TITLE.to_string(),
             desktop_second_instance: DesktopSecondInstance::default(),
+            desktop_effects: DesktopEffects::default(),
+            desktop_rounded_tiles: false,
+            desktop_floating_active_opacity: 1.0,
+            desktop_floating_inactive_opacity: DEFAULT_FLOATING_INACTIVE_OPACITY,
             desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),
             desktop_macos_titlebar: DesktopMacosTitlebar::default(),
             desktop_icon: None,
@@ -2944,6 +2970,11 @@ impl Config {
     /// The dot that marks a recorded pane in its title, border corner, or workspace tab.
     pub fn recording_icon(&self) -> &'static str {
         self.chrome_icon("󰑊", "●")
+    }
+
+    /// Workspace tab mark for a workspace another desktop window shows.
+    pub fn other_window_icon(&self) -> &'static str {
+        self.chrome_icon("󰏌", "↗")
     }
 
     /// Workbar location / SSH host prefix, including the trailing space.

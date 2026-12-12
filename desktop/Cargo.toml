@@ -12,6 +12,9 @@ publish = false
 rozi = { path = ".." }
 tui-lipan-desktop = "0.6.0"
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [features]
 ghostty-engine = ["rozi/ghostty-engine"]
 

@@ -70,6 +70,9 @@ pub(super) fn layout_with_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                 })
                 .collect(),
+            canvas: None,
+            window: None,
+            reopen: None,
         }],
     }
 }

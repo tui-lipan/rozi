@@ -145,9 +145,15 @@ pub(crate) fn flush_pending_resizes(ctx: &mut Context<AppRoot>, generation: u64)
         return;
     };
     let publishes_shared_sizes = ctx.state.is_controller();
+    // Panes another desktop window arranges take their size from that window.
+    let arranged_elsewhere = panes_arranged_elsewhere(&ctx.state);
     let attachment = ctx.state.current_mut();
     attachment.resize_flush_scheduled = false;
     let pending: Vec<_> = attachment.pending_resizes.drain().collect();
+    let pending: Vec<_> = pending
+        .into_iter()
+        .filter(|((local, id), _)| *local || !arranged_elsewhere.contains(id))
+        .collect();
     let (pending, retained): (Vec<_>, Vec<_>) = pending
         .into_iter()
         .partition(|((local, _), _)| *local || publishes_shared_sizes);
@@ -161,6 +167,18 @@ pub(crate) fn flush_pending_resizes(ctx: &mut Context<AppRoot>, generation: u64)
     }
 }
 
+/// The shared panes on workspaces another desktop window arranges.
+fn panes_arranged_elsewhere(state: &crate::state::State) -> Vec<crate::pane::id::PaneId> {
+    state
+        .current()
+        .workspaces
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| !state.shows_workspace(index))
+        .flat_map(|(_, workspace)| workspace.panes.iter().map(|pane| pane.id))
+        .collect()
+}
+
 /// Publish every shared pane's current size, with this client's cell size, as the new controller.
 ///
 /// A follower never reports shared pane sizes, and the widget reports a viewport only when it
@@ -172,11 +190,16 @@ pub(crate) fn publish_controller_geometry(ctx: &mut Context<AppRoot>) {
     if !ctx.state.is_controller() {
         return;
     }
+    let shown: Vec<bool> = (0..ctx.state.current().workspaces.len())
+        .map(|index| ctx.state.shows_workspace(index))
+        .collect();
     let attachment = ctx.state.current_mut();
     let sizes: Vec<_> = attachment
         .workspaces
         .iter()
-        .flat_map(|workspace| workspace.panes.iter())
+        .zip(shown)
+        .filter(|(_, shown)| *shown)
+        .flat_map(|(workspace, _)| workspace.panes.iter())
         .map(|pane| (pane.id, (pane.terminal.cols, pane.terminal.rows)))
         .collect();
     for (id, size) in sizes {

@@ -265,6 +265,10 @@ pub struct State {
     /// Last [`Self::session_view_revision`] the view rendered, so the reveal starts exactly once.
     pub session_reveal_seen: Cell<Option<u64>>,
     pub(crate) session_reveal_started: Cell<Option<std::time::Duration>>,
+    /// Whether each pane was last drawn pinned, and where. Pinning moves a pane to another layer,
+    /// where its wrapper mounts afresh; it starts its motion from where it was drawn.
+    pub(crate) pinned_when_drawn:
+        RefCell<HashMap<crate::pane::id::PaneId, (bool, tui_lipan::FloatRect)>>,
     pub(crate) dialog_dim_snapshot: Cell<Option<crate::layout::anim::DimSnapshot>>,
     pub(crate) scratch_dim_snapshot: Cell<Option<crate::layout::anim::DimSnapshot>>,
     /// Whether the frame being rendered is the first to show a new session view. Focus chrome
@@ -355,6 +359,8 @@ pub struct State {
     pub settings_navigation: SettingsNavigation,
     pub settings_choice: Option<SettingsChoiceEditor>,
     pub(crate) desktop_font_families: Option<std::rc::Rc<dyn Fn() -> Vec<String>>>,
+    /// Workspace and pane a secondary desktop window should jump to once its session attaches.
+    pub(crate) pending_initial_window_target: Option<(usize, PaneId)>,
     pub do_not_disturb: bool,
     pub(crate) sound_cues: HashMap<crate::platform::sound::Cue, std::time::Instant>,
     pub settings_number_editor: Option<SettingsNumberEditor>,
@@ -791,6 +797,7 @@ impl State {
             session_layer_key: Cell::new((0, 0)),
             session_reveal_seen: Cell::new(None),
             session_reveal_started: Cell::new(None),
+            pinned_when_drawn: RefCell::default(),
             dialog_dim_snapshot: Cell::new(None),
             scratch_dim_snapshot: Cell::new(None),
             session_view_changed: Cell::new(false),
@@ -828,6 +835,7 @@ impl State {
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,
             desktop_font_families: None,
+            pending_initial_window_target: None,
             do_not_disturb: false,
             sound_cues: HashMap::new(),
             settings_number_editor: None,

@@ -1021,8 +1021,9 @@ mod tests {
             backend
                 .dispatch(Msg::MovePane(
                     1,
-                    (target_pointer.0 - start_pointer.0).round() as i16,
-                    (target_pointer.1 - start_pointer.1).round() as i16,
+                    target_pointer.0 - start_pointer.0,
+                    target_pointer.1 - start_pointer.1,
+                    false,
                 ))
                 .expect("move drag");
             // Focus-on-hover may briefly select the pane under the pointer. The mode action still
@@ -1052,7 +1053,7 @@ mod tests {
                 .clone();
 
             backend
-                .dispatch(Msg::MovePane(1, 5, 5))
+                .dispatch(Msg::MovePane(1, 5.0, 5.0, false))
                 .expect("stale drag event");
             assert_eq!(
                 backend.state_mut().current_mut().workspaces[0].tile_tree,
@@ -1093,7 +1094,7 @@ mod tests {
                 .dispatch(Msg::BeginMove(1, start_rect, 4, 3, 30, 10, true))
                 .expect("begin floating drag");
             backend
-                .dispatch(Msg::MovePane(1, 12, 4))
+                .dispatch(Msg::MovePane(1, 12.0, 4.0, false))
                 .expect("move floating pane");
             let dragged_rect = backend
                 .state_mut()

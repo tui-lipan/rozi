@@ -17,8 +17,8 @@ use self::geometry::{clamp_floating_rect, float_rect_contains_point, workspace_t
 pub use self::tiling::effective_tile_tree;
 use self::tiling::{
     DwindleTree, PanePlacement, allocate_columns, allocate_dwindle, allocate_grid, allocate_master,
-    allocate_monocle, allocate_rows, allocate_scrollable_with_visible, append_tiled_window,
-    collect_tree_leaves, insert_leaf_around_target, ratio_at,
+    allocate_monocle, allocate_rows, allocate_scrollable_with_visible_and_pan, append_tiled_window,
+    collect_tree_leaves, insert_leaf_around_target, ratio_at, scrollable_scroll_state,
 };
 use crate::layout::model::{
     EVEN_SPLIT_RATIO, LayoutKind, ScrollableRevealEdge, SplitAxis, TileGap,
@@ -46,6 +46,10 @@ pub trait TileSource {
     fn scrollable_width(&self, id: PaneId) -> f32;
     /// The pane a Scrollable strip scrolls to show, and which edge it is aligned to.
     fn scrollable_viewport(&self, tiled_ids: &[PaneId]) -> (Option<PaneId>, ScrollableRevealEdge);
+    /// Optional fractional-cell horizontal pan override for Scrollable trackpad panning.
+    fn scrollable_pan_offset(&self) -> Option<f32> {
+        None
+    }
     /// Every live floating pane with its stored rect in canvas cells, before clamping.
     fn for_each_floating(&self, visit: &mut dyn FnMut(PaneId, FloatRect));
 }
@@ -84,6 +88,10 @@ impl TileSource for Workspace {
             scrollable_viewport_anchor(self, tiled_ids),
             self.scrollable_reveal_edge,
         )
+    }
+
+    fn scrollable_pan_offset(&self) -> Option<f32> {
+        self.scrollable_pan_offset
     }
 
     fn for_each_floating(&self, visit: &mut dyn FnMut(PaneId, FloatRect)) {
@@ -258,13 +266,14 @@ pub fn workspace_target_rects_excluding_with_visible_and_float_bounds<W: TileSou
                 horizontal_tile_intersection(tile_bounds, workspace_tile_bounds(visible, top_gap))
                     .unwrap_or(tile_bounds)
             });
-            allocate_scrollable_with_visible(
+            allocate_scrollable_with_visible_and_pan(
                 &panes,
                 tile_bounds,
                 visible_tile,
                 tile_gap,
                 anchor,
                 reveal_edge,
+                workspace.scrollable_pan_offset(),
                 &mut placements,
             );
         }
@@ -289,6 +298,39 @@ pub fn workspace_target_rects_excluding_with_visible_and_float_bounds<W: TileSou
     });
 
     placements
+}
+
+/// Anchor-derived scroll offset and `[scroll_min, scroll_max]` range for a Scrollable workspace,
+/// or `None` when the workspace is not Scrollable or its strip fits inside the visible interval.
+pub fn workspace_scrollable_scroll_state(
+    workspace: &Workspace,
+    bounds: FloatRect,
+    visible_bounds: Option<FloatRect>,
+    top_gap: f32,
+    tile_gap: TileGap,
+) -> Option<(f32, f32, f32)> {
+    if workspace.layout_kind != LayoutKind::Scrollable {
+        return None;
+    }
+    let tile_bounds = workspace_tile_bounds(bounds, top_gap);
+    let ids = order_driven_ids(workspace, None);
+    let panes: Vec<(PaneId, f32)> = ids
+        .iter()
+        .map(|id| (*id, workspace.scrollable_width(*id)))
+        .collect();
+    let (anchor, reveal_edge) = workspace.scrollable_viewport(&ids);
+    let visible_tile = visible_bounds.map_or(tile_bounds, |visible| {
+        horizontal_tile_intersection(tile_bounds, workspace_tile_bounds(visible, top_gap))
+            .unwrap_or(tile_bounds)
+    });
+    scrollable_scroll_state(
+        &panes,
+        tile_bounds,
+        visible_tile,
+        tile_gap,
+        anchor,
+        reveal_edge,
+    )
 }
 
 /// Horizontal intersection of canonical/layout and local tile bounds used as the Scrollable

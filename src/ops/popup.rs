@@ -232,7 +232,7 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
     } else {
         pane.floating_rect
     };
-    let pane_surface = ctx.host_surface_limit() > 1;
+    let pane_surface = crate::view::animation::desktop_effects(ctx);
     let key = || format!("rozi-pane-rect-{}", pane.id);
     let config = crate::view::animation::transition_config_for(ctx, pane, false, target);
     let rect = if pane_surface {
@@ -268,7 +268,13 @@ pub(crate) fn placement(ctx: &Context<AppRoot>) -> Option<(FloatRect, Element)> 
         None,
     );
     let element = if pane_surface {
-        crate::view::animation::pane_surface(element, key(), config, true)
+        crate::view::animation::pane_surface(
+            element,
+            key(),
+            config,
+            true,
+            crate::view::animation::PaneSurfaceStyle::default(),
+        )
     } else {
         element
     };

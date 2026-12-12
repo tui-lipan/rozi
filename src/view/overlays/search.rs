@@ -24,18 +24,21 @@ pub(crate) fn search_overlay(ctx: &Context<AppRoot>) -> Element {
         .height(Length::Auto)
         .child(body)
         .into();
-    Modal::new()
-        .width(Length::Px(90))
-        .height(Length::Auto)
-        .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .border(false)
-        .padding(0)
-        .frame_style(Style::new().bg(ctx.state.theme.surface.element))
-        .on_close(ctx.link().callback(|_| Msg::CloseSearch))
-        .child(panel)
-        .key(search_input_key())
-        .semantic_name(title)
+    with_desktop_modal_backdrop(
+        ctx,
+        Modal::new()
+            .width(Length::Px(90))
+            .height(Length::Auto)
+            .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .border(false)
+            .padding(0)
+            .frame_style(Style::new().bg(ctx.state.theme.surface.element))
+            .on_close(ctx.link().callback(|_| Msg::CloseSearch))
+            .child(panel),
+    )
+    .key(search_input_key())
+    .semantic_name(title)
 }
 
 fn scrollback_search_hints(ctx: &Context<AppRoot>, search: &ScrollbackSearchState) -> Element {

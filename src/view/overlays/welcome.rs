@@ -93,9 +93,7 @@ pub(crate) fn welcome_overlay(ctx: &Context<AppRoot>) -> Element {
     let content = content.child(overlay_hints(ctx, &actions));
 
     styled_modal(ctx, "", if wide { WIDE_WIDTH } else { NARROW_WIDTH })
-        .animation(crate::view::animation::picker_animation(
-            ctx.state.config.animations,
-        ))
+        .animation(crate::view::animation::picker_animation_for_ctx(ctx))
         .height(Length::Auto)
         .on_close(ctx.link().callback(|_| Msg::CloseWelcome))
         .child(content)

@@ -431,6 +431,7 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             for style in [
                 crate::layout::anim::PickerAnimationStyle::Fade,
+                crate::layout::anim::PickerAnimationStyle::Rise,
                 crate::layout::anim::PickerAnimationStyle::Portal,
                 crate::layout::anim::PickerAnimationStyle::Scan,
             ] {
@@ -500,6 +501,7 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             for style in [
                 crate::layout::anim::PickerAnimationStyle::Fade,
+                crate::layout::anim::PickerAnimationStyle::Rise,
                 crate::layout::anim::PickerAnimationStyle::Portal,
                 crate::layout::anim::PickerAnimationStyle::Scan,
             ] {

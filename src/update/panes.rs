@@ -66,12 +66,24 @@ pub(super) fn begin_move(
     )
 }
 
-pub(super) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16) -> Update {
-    crate::ops::resize_move::move_pane(ctx, id, dx, dy)
+pub(super) fn move_pane(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    dx: f32,
+    dy: f32,
+    outside: bool,
+) -> Update {
+    crate::ops::resize_move::move_pane(ctx, id, dx, dy, outside)
 }
 
-pub(super) fn end_move(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) -> Update {
-    crate::ops::resize_move::end_move(ctx, id, x, y)
+pub(super) fn end_move(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    x: u16,
+    y: u16,
+    outside: bool,
+) -> Update {
+    crate::ops::resize_move::end_move(ctx, id, x, y, outside)
 }
 
 pub(super) fn begin_resize(
@@ -91,8 +103,8 @@ pub(super) fn resize_pane(
     corner: ResizeCorner,
     from_x: u16,
     from_y: u16,
-    x: u16,
-    y: u16,
+    x: f32,
+    y: f32,
 ) -> Update {
     crate::ops::resize_move::resize_pane(ctx, id, corner, (from_x, from_y), (x, y))
 }
@@ -106,6 +118,16 @@ pub(super) fn end_resize(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
         .is_some_and(|session| session.id == id)
     {
         ctx.state.resizing_pane = None;
+        if let Some(pane) = crate::ops::focus::active_pane_mut(&mut ctx.state, id)
+            && pane.floating
+        {
+            pane.floating_rect = FloatRect {
+                x: pane.floating_rect.x.round(),
+                y: pane.floating_rect.y.round(),
+                w: pane.floating_rect.w.round().max(1.0),
+                h: pane.floating_rect.h.round().max(1.0),
+            };
+        }
     }
     Update::full()
 }
@@ -126,8 +148,8 @@ pub(super) fn resize_split(
     ctx: &mut Context<AppRoot>,
     from_x: u16,
     from_y: u16,
-    x: u16,
-    y: u16,
+    x: f32,
+    y: f32,
 ) -> Update {
     crate::ops::resize_move::continue_split_drag(ctx, from_x, from_y, x, y)
 }

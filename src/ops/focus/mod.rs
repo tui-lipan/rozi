@@ -836,7 +836,9 @@ fn focus_pane_with_reveal(state: &mut State, id: PaneId, reveal: bool) {
                 true,
             );
         } else {
-            state.active_workspace_mut().scrollable_anchor = Some(id);
+            let ws = state.active_workspace_mut();
+            ws.scrollable_anchor = Some(id);
+            ws.scrollable_pan_offset = None;
         }
     }
     if previous != state.focused_pane() && state.focused_pane() == Some(id) {
@@ -892,6 +894,7 @@ pub(crate) fn reveal_pane(state: &mut State, index: usize, id: PaneId) -> bool {
     }
     let prior_anchor = scrollable_viewport_anchor(workspace, &tiled);
     let prior_edge = workspace.scrollable_reveal_edge;
+    let prior_pan = workspace.scrollable_pan_offset;
     if on_screen {
         sync_scrollable_reveal(state, id, true);
     } else if prior_anchor != Some(id) {
@@ -901,6 +904,7 @@ pub(crate) fn reveal_pane(state: &mut State, index: usize, id: PaneId) -> bool {
     let workspace = &state.current().workspaces[index];
     scrollable_viewport_anchor(workspace, &tiled) != prior_anchor
         || workspace.scrollable_reveal_edge != prior_edge
+        || workspace.scrollable_pan_offset != prior_pan
 }
 
 fn apply_scrollable_reveal_decision(
@@ -915,7 +919,9 @@ fn apply_scrollable_reveal_decision(
         Some(ScrollableRevealDecision::Preserve) => {
             // Keep the strip put: materialize the pre-focus effective anchor so a
             // None/stale stored value cannot flip the fallback after focus mutates.
-            if let Some(anchor) = prior_scrollable_anchor {
+            if let Some(anchor) = prior_scrollable_anchor
+                && state.active_workspace_ref().scrollable_pan_offset.is_none()
+            {
                 state.active_workspace_mut().set_scrollable_viewport(
                     Some(anchor),
                     prior_reveal_edge.unwrap_or(ScrollableRevealEdge::Left),
@@ -3152,6 +3158,19 @@ mod tests {
                 None,
             );
             assert!(cfg.duration > std::time::Duration::ZERO);
+
+            // Pan to the far end and click the last column. It should stay under the pointer.
+            backend
+                .state_mut()
+                .active_workspace_mut()
+                .scrollable_pan_offset = Some(100.0);
+            backend.render();
+            let before = placement_x(backend.state(), 4);
+            backend
+                .dispatch(Msg::FocusPane(4))
+                .expect("focus panned column");
+            assert_eq!(backend.state().focused_pane(), Some(4));
+            assert_eq!(placement_x(backend.state(), 4), before);
         });
     }
 

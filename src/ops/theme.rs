@@ -65,7 +65,12 @@ fn install_theme(ctx: &mut Context<AppRoot>, theme: Theme, retain: bool) {
     let host_bg = ctx.host_terminal_colors().map(|colors| colors.bg);
     let follow_terminal = ctx.state.config.pane.background_follows_terminal
         && ctx.state.config.input.frontend == crate::config::InputFrontend::Terminal;
-    ctx.state.theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
+    let theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
+    ctx.state.theme = if ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full {
+        apply_default_overlay_chrome(theme)
+    } else {
+        theme
+    };
     apply_terminal_palette_to_state(&mut ctx.state);
 }
 
@@ -118,6 +123,42 @@ pub(crate) fn apply_default_caret_palette(theme: Theme) -> Theme {
 /// set a concrete color - so it always resolves to the host terminal's background. When unset,
 /// the theme's own `backdrop` is left as authored (concrete, or a sentinel from a custom file);
 /// `Theme::concretize_backdrop` still resolves any sentinel so nothing collapses to black.
+/// Default desktop overlay chrome (rounded corners + soft/subtle shadows), under
+/// `desktop.effects = "full"`. Ignored on terminal frontends; leaves custom themes that set their
+/// own `overlay_chrome` intact.
+pub(crate) fn apply_default_overlay_chrome(mut theme: Theme) -> Theme {
+    if theme.overlay_chrome == tui_lipan::style::OverlayChromePalette::default() {
+        use tui_lipan::style::{OverlayChrome, OverlayShadow};
+        theme.overlay_chrome = tui_lipan::style::OverlayChromePalette {
+            modal: Some(
+                OverlayChrome::rounded(1.0).shadow(
+                    OverlayShadow::soft()
+                        .opacity(0.62)
+                        .blur(2.6)
+                        .offset(0.0, 0.75),
+                ),
+            ),
+            popover: Some(
+                OverlayChrome::rounded(0.8).shadow(
+                    OverlayShadow::soft()
+                        .opacity(0.58)
+                        .blur(2.0)
+                        .offset(0.0, 0.55),
+                ),
+            ),
+            toast: Some(
+                OverlayChrome::rounded(0.8).shadow(
+                    OverlayShadow::soft()
+                        .opacity(0.50)
+                        .blur(1.8)
+                        .offset(0.0, 0.45),
+                ),
+            ),
+        };
+    }
+    theme
+}
+
 pub(crate) fn apply_backdrop_policy(
     theme: Theme,
     host_bg: Option<Color>,
@@ -865,7 +906,11 @@ mod tests {
             assert_ne!(backend.state().theme, first_theme);
             assert_eq!(
                 backend.state().theme,
-                apply_backdrop_policy(Theme::from_host_colors(second), Some(second.bg), false)
+                apply_default_overlay_chrome(apply_backdrop_policy(
+                    Theme::from_host_colors(second),
+                    Some(second.bg),
+                    false
+                ))
             );
             assert_eq!(backend.theme().surface.backdrop, second.bg);
             assert_eq!(

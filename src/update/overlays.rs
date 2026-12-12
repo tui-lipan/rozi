@@ -422,7 +422,10 @@ fn settings_apply(ctx: &mut Context<AppRoot>, action: crate::state::SettingsActi
         SettingControl::Choice(_) => return open_settings_choice(ctx, action),
         SettingControl::Cycle(_) => return cycle_settings_choice(ctx, action),
         SettingControl::Desktop(
-            crate::state::DesktopSetting::Size | crate::state::DesktopSetting::BackgroundOpacity,
+            crate::state::DesktopSetting::Size
+            | crate::state::DesktopSetting::BackgroundOpacity
+            | crate::state::DesktopSetting::FloatingActiveOpacity
+            | crate::state::DesktopSetting::FloatingInactiveOpacity,
         ) => {
             return open_settings_number(ctx, action);
         }
@@ -624,7 +627,7 @@ fn persist_desktop_setting(
 ) -> std::result::Result<(), String> {
     let (section, key) = setting.path();
     crate::config::persist_section_values(section, &[(key, value)])?;
-    if section == "desktop" {
+    if setting.needs_relaunch() {
         crate::pane::pty_events::notify_info(ctx, "Applies on the next launch");
     }
     ctx.link().send(Msg::DesktopSettingsSaved);
@@ -828,6 +831,19 @@ fn apply_settings_number(
                 crate::state::DesktopSetting::BackgroundOpacity,
                 &opacity.to_string(),
             ) {
+                preference_error(ctx, error);
+            }
+        }
+        (DesktopFloatingActiveOpacity | DesktopFloatingInactiveOpacity, &[Whole(percent)]) => {
+            let opacity = f32::from(percent) / 100.0;
+            let setting = if action == DesktopFloatingActiveOpacity {
+                ctx.state.config.desktop_floating_active_opacity = opacity;
+                crate::state::DesktopSetting::FloatingActiveOpacity
+            } else {
+                ctx.state.config.desktop_floating_inactive_opacity = opacity;
+                crate::state::DesktopSetting::FloatingInactiveOpacity
+            };
+            if let Err(error) = persist_desktop_setting(ctx, setting, &opacity.to_string()) {
                 preference_error(ctx, error);
             }
         }
@@ -2067,6 +2083,14 @@ mod tests {
                 crate::layout::anim::PickerAnimationStyle::Off;
             let rendered = frame(&mut backend);
             assert!(rendered.contains("85%"), "{rendered}");
+            assert!(
+                backend
+                    .state()
+                    .replaceable_toasts
+                    .values()
+                    .all(|toast| !toast.content().contains("next launch")),
+                "background opacity applies live"
+            );
 
             // 2-option desktop rows toggle directly on Enter without opening a choice picker.
             backend
@@ -2090,6 +2114,29 @@ mod tests {
                 crate::config::load_config().config.desktop_second_instance,
                 crate::config::DesktopSecondInstance::NewWindow
             );
+
+            // Plain effects take the rounded, shadowed chrome off dialogs as soon as they save.
+            assert!(backend.state().theme.overlay_chrome.modal.is_some());
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopEffects))
+                .unwrap();
+            backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
+            assert_eq!(
+                crate::config::load_config().config.desktop_effects,
+                crate::config::DesktopEffects::Plain
+            );
+            assert!(backend.state().theme.overlay_chrome.modal.is_none());
+            for action in [
+                SettingsAction::DesktopFloatingActiveOpacity,
+                SettingsAction::DesktopFloatingInactiveOpacity,
+                SettingsAction::DesktopRoundedTiles,
+            ] {
+                assert_eq!(
+                    action.disabled_reason(&backend.state().config),
+                    Some("Needs full effects"),
+                    "plain effects draw no translucency, so its settings do nothing"
+                );
+            }
 
             let configured_families = r#"["Preferred", "Fallback"]"#;
             crate::config::persist_section_values(

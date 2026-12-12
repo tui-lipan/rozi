@@ -358,6 +358,22 @@ pub(crate) fn attached(
             reset_state_for_shared_seed(&mut ctx.state);
         }
         crate::layout::shared::apply_shared_layout(ctx, &layout, layout_rev);
+        if let Some((workspace_index, pane_id)) = ctx.state.pending_initial_window_target.take()
+            && workspace_index < ctx.state.current().workspaces.len()
+        {
+            ctx.state.current_mut().active_workspace = workspace_index;
+            let has_pane = ctx.state.current().workspaces[workspace_index]
+                .panes
+                .iter()
+                .any(|pane| pane.id == pane_id && !pane.closing);
+            if has_pane {
+                ctx.state.current_mut().focused_pane = Some(pane_id);
+                ctx.state.current_mut().workspaces[workspace_index].focused_pane = Some(pane_id);
+                crate::ops::focus::request_pane_focus(ctx, pane_id);
+            } else {
+                crate::ops::focus::choose_fallback_focus(&mut ctx.state);
+            }
+        }
         // Attaching reveals an already-running session, so snap to its authoritative geometry
         // instead of interpolating from the previous session's pane rectangles.
         ctx.state.animation = GeometryAnimation::None;

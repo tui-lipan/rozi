@@ -24,6 +24,7 @@ pub(in crate::view::overlays) use super::{
     ACTION_PALETTE_MAX_HEIGHT_PERCENT, action_palette_modal, action_palette_modal_with_width,
     fg_only, modal_scrollbar_config, nested_action_palette_modal, overlay_border_style,
     rozi_chrome, rozi_fg, search_entries_with_groups, shared_search_palette, styled_modal,
+    with_desktop_modal_backdrop,
 };
 
 mod agent_conversations;
@@ -96,7 +97,7 @@ pub(in crate::view::overlays) use pick::fit_description;
 pub(in crate::view::overlays) use profiles::render_ephemeral_session_item;
 pub(in crate::view::overlays) use prompts::{
     PromptCaption, PromptChrome, action_palette, prompt_caption_accent, prompt_detail_row,
-    prompt_highlight_row, prompt_overlay, receding_backdrop,
+    prompt_highlight_row, prompt_overlay, receding_backdrop, receding_tint,
 };
 pub(in crate::view::overlays) use settings::action_search_palette;
 

@@ -23,12 +23,26 @@ pub use desktop::{
     run_desktop,
 };
 pub use entry::run;
-pub(crate) use entry::{clipboard_config, clipboard_copy_feedback_duration, sync_cursor_trail};
+pub(crate) use entry::{
+    clipboard_config, clipboard_copy_feedback_duration, desktop_client_app, sync_cursor_trail,
+};
 use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
+
+/// How a secondary desktop OS window starts inside an already-running `rozi-desktop` process.
+pub(crate) enum SecondaryWindowStart {
+    Attach {
+        request: state::AttachRequest,
+        initial_target: Option<(usize, crate::pane::id::PaneId)>,
+    },
+    Picker {
+        last_session: Option<String>,
+    },
+}
 
 pub struct AppRoot {
     config: Config,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
+    initial_window_target: Option<(usize, crate::pane::id::PaneId)>,
     startup_profile: Option<StartupProfile>,
     /// The first pane's directory for a created session (`sessions new --cwd`, `worktrees open`).
     startup_cwd: Option<StartupCwd>,
@@ -58,6 +72,8 @@ pub struct AppRoot {
     /// mid-test arrives inside whatever `pump` happens to be running, which is what made
     /// assertions about panes, hosts, and in-flight polls flake under load.
     startup_tasks: bool,
+    /// Closing a window also retires its discovery and filesystem watchers.
+    window_lifetime: std::sync::Arc<()>,
     /// Whether this client may contact the public release host at all, for the check it runs at
     /// startup and for the periodic ones after it. Integration apps keep their session/control
     /// workers but must never reach GitHub, whatever `[updates]` says.
@@ -89,6 +105,7 @@ impl Default for AppRoot {
         Self {
             config,
             desktop_font_families: None,
+            initial_window_target: None,
             startup_profile: None,
             startup_cwd: None,
             startup_messages: Vec::new(),
@@ -105,6 +122,7 @@ impl Default for AppRoot {
             sidebar_memory: None,
             watch_hangup: false,
             startup_tasks: false,
+            window_lifetime: Default::default(),
             update_checks: false,
             release_notes: None,
             welcome: false,
@@ -143,6 +161,7 @@ impl AppRoot {
         Self {
             config,
             desktop_font_families: None,
+            initial_window_target: None,
             startup_profile,
             startup_cwd: None,
             startup_messages,
@@ -153,6 +172,7 @@ impl AppRoot {
             sidebar_memory,
             watch_hangup: true,
             startup_tasks: true,
+            window_lifetime: Default::default(),
             update_checks: true,
             release_notes,
             welcome,
@@ -183,6 +203,41 @@ impl AppRoot {
     ) -> Self {
         self.desktop_font_families = Some(Rc::new(families));
         self
+    }
+
+    /// Build a secondary OS window hosted inside the same `rozi-desktop` process.
+    pub(crate) fn secondary_desktop_window(
+        config: Config,
+        desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
+        start: SecondaryWindowStart,
+    ) -> Self {
+        let (startup_session, initial_window_target) = match start {
+            SecondaryWindowStart::Attach {
+                request,
+                initial_target,
+            } => (
+                StartupSession::Attach {
+                    request,
+                    auto_created: false,
+                },
+                initial_target,
+            ),
+            SecondaryWindowStart::Picker { last_session } => (
+                StartupSession::Picker {
+                    remote: None,
+                    last_session,
+                },
+                None,
+            ),
+        };
+        let mut root = Self::new(config, None, Vec::new(), None, None, startup_session);
+        root.desktop_font_families = desktop_font_families;
+        root.initial_window_target = initial_window_target;
+        root.watch_hangup = false;
+        root.update_checks = false;
+        root.welcome = false;
+        root.release_notes = None;
+        root
     }
 
     fn with_startup_cwd(mut self, cwd: Option<StartupCwd>) -> Self {
@@ -345,6 +400,7 @@ impl Component for AppRoot {
         state
             .desktop_font_families
             .clone_from(&self.desktop_font_families);
+        state.pending_initial_window_target = self.initial_window_target;
         state.relaunch.handover = self.handover.clone();
         state.relaunch.finds_binaries = self.finds_binaries;
         state.control_socket_path = self
@@ -419,6 +475,7 @@ impl Component for AppRoot {
         ops::drag_and_drop::sync(ctx);
         let tasks = StartupTasks {
             enabled: self.startup_tasks,
+            window: std::sync::Arc::downgrade(&self.window_lifetime),
             update_check_interval: self
                 .startup_tasks
                 .then(|| ctx.state.arm_update_check())
@@ -507,6 +564,49 @@ impl Component for AppRoot {
         let update = ops::theme::host_terminal_colors_changed(ctx);
         ops::theme::sync_app_theme(ctx);
         update
+    }
+
+    fn on_unhandled_scroll(
+        &mut self,
+        event: tui_lipan::UnhandledScrollEvent,
+        ctx: &mut Context<Self>,
+    ) -> Update {
+        if event.delta_x.abs() <= 1e-4
+            || ctx.state.has_modal_overlay()
+            || ctx.state.scratch_visible
+            || ctx.state.moving_pane.is_some()
+            || ctx.state.resizing_pane.is_some()
+            || ctx.state.split_drag.is_some()
+            || ctx.state.current().workspaces.is_empty()
+        {
+            return Update::none();
+        }
+        let boxes = crate::view::workspace_page_boxes(&ctx.state, ctx.viewport());
+        let top_gap = ctx.state.workspace_top_gap();
+        let tile_gap = ctx.state.tile_gap();
+        let ws = ctx.state.active_workspace_ref();
+        if ws.layout_kind != crate::layout::model::LayoutKind::Scrollable
+            || ws.panes.iter().any(|pane| pane.fullscreen && !pane.closing)
+        {
+            return Update::none();
+        }
+        let Some((anchor_scroll, lo, hi)) = crate::layout::workspace_scrollable_scroll_state(
+            ws,
+            boxes.bounds,
+            Some(boxes.local_bounds),
+            top_gap,
+            tile_gap,
+        ) else {
+            return Update::none();
+        };
+        let current = ws.scrollable_pan_offset.unwrap_or(anchor_scroll);
+        let next = (current - event.delta_x).clamp(lo, hi);
+        if (next - current).abs() <= 1e-4 {
+            return Update::none();
+        }
+        ctx.state.active_workspace_mut().scrollable_pan_offset = Some(next);
+        ctx.state.animation = crate::layout::anim::GeometryAnimation::None;
+        Update::full()
     }
 
     fn on_focus_changed(&mut self, change: &FocusChanged, ctx: &mut Context<Self>) -> Update {
@@ -636,11 +736,20 @@ mod tests {
     use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
 
     fn hosted_test_app(animations: bool, max_surfaces: usize) -> HostedApp<AppRoot> {
+        hosted_test_app_with(animations, max_surfaces, |_| {})
+    }
+
+    fn hosted_test_app_with(
+        animations: bool,
+        max_surfaces: usize,
+        configure: impl FnOnce(&mut crate::config::Config),
+    ) -> HostedApp<AppRoot> {
         let config = tui_lipan::App::new()
             .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
             .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
         let mut root = AppRoot::default();
         root.config.animations.enabled = animations;
+        configure(&mut root.config);
         root.startup_profile = Some(super::startup::StartupProfile {
             profile: Profile {
                 workspaces: vec![
@@ -825,6 +934,142 @@ mod tests {
                         .as_deref()
                         .is_some_and(|name| name.starts_with("2:"))
             }));
+        });
+    }
+
+    #[test]
+    fn hosted_fade_holds_a_picker_still_and_rise_lifts_it() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            use crate::layout::anim::PickerAnimationStyle;
+            // Where the palette's surface sits on each frame of its entry.
+            let entry = |style| {
+                let mut app = hosted_test_app_with(true, 16, |config| {
+                    config.animations.picker = style;
+                });
+                app.advance().expect("start");
+                present_hosted_frame(&mut app);
+                app.advance_clock(Duration::from_millis(600));
+                app.advance().expect("settle startup");
+                present_hosted_frame(&mut app);
+                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                app.dispatch(HostEvent::Key(KeyEvent::new(
+                    KeyCode::Char('p'),
+                    KeyMods::NONE,
+                )));
+                let mut origins = Vec::new();
+                for _ in 0..12 {
+                    app.advance().expect("animate");
+                    if let Some(frame) = app.frame().expect("draw") {
+                        if let Some(palette) = frame
+                            .surfaces
+                            .iter()
+                            .find(|surface| surface.backdrop.is_some())
+                        {
+                            origins.push(palette.origin.y);
+                        }
+                        let generation = frame.generation;
+                        drop(frame);
+                        app.presented(generation, PresentOutcome::Presented);
+                    }
+                    app.advance_clock(Duration::from_millis(20));
+                }
+                origins
+            };
+            let fade = entry(PickerAnimationStyle::Fade);
+            assert!(fade.len() > 2, "the fade is drawn: {fade:?}");
+            assert!(
+                fade.windows(2).all(|pair| pair[0] == pair[1]),
+                "fade stays put: {fade:?}"
+            );
+            let rise = entry(PickerAnimationStyle::Rise);
+            assert!(
+                rise[0] > *rise.last().unwrap(),
+                "rise lifts into place: {rise:?}"
+            );
+            assert_eq!(rise.last(), fade.last(), "and lands where fade does");
+        });
+    }
+
+    #[test]
+    fn hosted_stacked_settings_picker_darkens_like_the_dialog_under_it() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            use tui_lipan::host::BackdropTransform;
+            let mut app = hosted_test_app(false, 16);
+            present_hosted_frame(&mut app);
+            let type_text = |app: &mut HostedApp<AppRoot>, text: &str| {
+                for ch in text.chars() {
+                    send_hosted_key(app, KeyCode::Char(ch), KeyMods::NONE);
+                }
+                send_hosted_key(app, KeyCode::Enter, KeyMods::NONE);
+            };
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('p'), KeyMods::NONE);
+            type_text(&mut app, "Settings");
+            for ch in "titlebar layout".chars() {
+                send_hosted_key(&mut app, KeyCode::Char(ch), KeyMods::NONE);
+            }
+            app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE)));
+            app.advance().expect("open the choice");
+            let frame = app.frame().expect("draw").expect("the choice opens");
+            let backdrops: Vec<_> = frame
+                .surfaces
+                .iter()
+                .filter_map(|surface| surface.backdrop.as_ref())
+                .collect();
+            assert_eq!(backdrops.len(), 2, "Settings and its picker each dim");
+            for backdrop in backdrops {
+                assert!(
+                    matches!(backdrop, BackdropTransform::Dim(_)),
+                    "a stacked picker must darken, not tint toward the backdrop: {backdrop:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn hosted_rounded_tiles_need_separate_borders_and_room_for_every_tile() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            // The rounded surfaces of a settled frame, as (corner radius, shadow opacity).
+            let rounded = |max_surfaces: usize, border_mode| {
+                let mut app = hosted_test_app_with(false, max_surfaces, |config| {
+                    config.desktop_rounded_tiles = true;
+                    config.pane.border_mode = border_mode;
+                });
+                let frame = app.frame().expect("draw").expect("first frame");
+                frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .filter(|surface| surface.corner_radius > 0.0)
+                    .map(|surface| {
+                        assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
+                        let shadow = surface.shadow.expect("a rounded tile casts a shadow");
+                        let floating = crate::view::animation::floating_pane_chrome()
+                            .shadow
+                            .expect("floating shadow");
+                        assert!(
+                            shadow.opacity < floating.opacity,
+                            "floating panes must stand out above tiles"
+                        );
+                        surface.corner_radius
+                    })
+                    .count()
+            };
+            use crate::pane::chrome::PaneBorderMode;
+            assert_eq!(rounded(32, PaneBorderMode::Separate), 2, "both tiles round");
+            assert_eq!(
+                rounded(32, PaneBorderMode::Merged),
+                0,
+                "merged tiles share edges"
+            );
+            assert_eq!(
+                rounded(9, PaneBorderMode::Separate),
+                0,
+                "a host without room for every tile keeps them all square"
+            );
         });
     }
 
@@ -3099,6 +3344,720 @@ mod tests {
                 run_case(true, true, None, None),
                 (0, Vec::new()),
                 "do-not-disturb must suppress both host attention and bell sound"
+            );
+        });
+    }
+
+    #[test]
+    fn finished_session_wave_releases_its_backdrop_effect() {
+        // A reveal left running holds the wave's backdrop-reading effect over every pane, and a
+        // desktop host then cannot give a dragged pane its own surface after any session switch.
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut root = AppRoot::default();
+            root.config.animations.enabled = true;
+            root.config.animations.session = crate::layout::anim::SessionAnimationStyle::Wave;
+            let mut backend = TestBackend::new(root);
+            backend.render();
+            backend.state_mut().session_view_revision += 1;
+            backend.render();
+            assert!(backend.state().session_reveal_started.get().is_some());
+
+            backend.advance(std::time::Duration::from_secs(5));
+            backend.render();
+            assert!(backend.state().session_reveal_started.get().is_none());
+        });
+    }
+
+    #[test]
+    fn hosted_desktop_surfaces_cover_modals_popovers_drag_and_resize() {
+        use std::time::Duration;
+        use tui_lipan::core::event::MouseButton;
+        use tui_lipan::host::{BackdropChannels, BackdropTransform, HostPointer, HostPointerKind};
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let config = tui_lipan::App::new()
+                .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+                .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+            let mut root = AppRoot::default();
+            root.config.animations.enabled = true;
+            root.config.animations.picker = crate::layout::anim::PickerAnimationStyle::Fade;
+            root.config.animations.pane_open_style =
+                crate::layout::anim::PaneAnimationStyle::Portal;
+            root.config.animations.pane_close_style =
+                crate::layout::anim::PaneAnimationStyle::Particles;
+            root.config.animations.session = crate::layout::anim::SessionAnimationStyle::Wave;
+            root.config.animations.cursor_trail.mode = crate::layout::anim::CursorTrailMode::Jump;
+            root.config.animations.cursor_trail.style =
+                crate::layout::anim::CursorTrailStyle::Sparks;
+            root.config.animations.cursor_trail.settle = tui_lipan::CursorTrailSettle::DEFAULT;
+            root.config.pane.workbar_at_bottom = true;
+            root.config.theme.name = "gruvbox-light".into();
+            root.startup_profile = Some(super::startup::StartupProfile {
+                profile: Profile {
+                    workspaces: vec![WorkspaceProfile {
+                        index: 0,
+                        name: Some("Main".into()),
+                        focused_pane: Some(1),
+                        panes: vec![
+                            PaneProfile {
+                                id: 1,
+                                title: Some("Left".into()),
+                                ..Default::default()
+                            },
+                            PaneProfile {
+                                id: 2,
+                                title: Some("TopRight".into()),
+                                ..Default::default()
+                            },
+                            PaneProfile {
+                                id: 3,
+                                title: Some("BottomRight".into()),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                name: "test".into(),
+                path: std::path::PathBuf::new(),
+                records_origin: false,
+            });
+            let mut profile = HostProfile::new(
+                120,
+                35,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            profile.max_surfaces = 16;
+            profile.clock = tui_lipan::ClockMode::Controlled;
+            let mut app = HostedApp::new(config, root, (), profile, ()).expect("mount rozi");
+
+            // Settle initial startup frame.
+            app.advance().expect("initial advance");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(600));
+            app.advance().expect("settle startup");
+            present_hosted_frame(&mut app);
+
+            // 1. Open Command Palette with Fade: verify GPU surface, see-through fade opacity,
+            // rounded corners, soft shadow, and GPU backdrop dim.
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            app.dispatch(HostEvent::Key(KeyEvent::new(
+                KeyCode::Char('p'),
+                KeyMods::NONE,
+            )));
+            app.advance().expect("open palette");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(40));
+            app.advance().expect("mid-fade palette");
+            {
+                let frame = app.frame().expect("mid-fade frame").expect("frame");
+                assert!(
+                    frame.surfaces.len() >= 2,
+                    "palette modal must split into its own GPU surface even with cursor_trail enabled, got {} surfaces",
+                    frame.surfaces.len()
+                );
+                let modal = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.backdrop.is_some())
+                    .expect("modal surface with GPU backdrop");
+                assert!(
+                    modal.opacity > 0.0 && modal.opacity < 1.0,
+                    "fade modal must be GPU-translucent mid-enter, got opacity={}",
+                    modal.opacity
+                );
+                assert!(modal.corner_radius > 0.0, "modal must have rounded corners");
+                assert!(modal.shadow.is_some(), "modal must have a soft drop shadow");
+                assert!(
+                    matches!(modal.backdrop, Some(BackdropTransform::Dim(_))),
+                    "modal must use GPU backdrop dim, got {:?}",
+                    modal.backdrop
+                );
+                assert_eq!(
+                    modal.backdrop_channels,
+                    BackdropChannels::All,
+                    "the dim must reach terminal text and workbar glyphs, not just backgrounds"
+                );
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            // Close palette and settle.
+            send_hosted_key(&mut app, KeyCode::Esc, KeyMods::NONE);
+            app.advance_clock(Duration::from_millis(500));
+            app.advance().expect("close palette");
+            present_hosted_frame(&mut app);
+
+            // 2. Context Menu (Popover): right-click bottom workbar workspace tab 1 -> must split
+            // with shadow and rounded corners.
+            let mut rclick = HostPointer::new(HostPointerKind::Down(MouseButton::Right), 8, 34);
+            rclick.sub_cell = Some((4, 10));
+            app.dispatch(HostEvent::Pointer(rclick));
+            let mut rup = HostPointer::new(HostPointerKind::Up(MouseButton::Right), 8, 34);
+            rup.sub_cell = Some((4, 10));
+            app.dispatch(HostEvent::Pointer(rup));
+            app.advance().expect("open context menu");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(200));
+            app.advance().expect("settle context menu");
+            {
+                let frame = app.frame().expect("context menu frame").expect("frame");
+                assert!(
+                    frame.surfaces.len() >= 2,
+                    "context menu popover must split into its own GPU surface, got {} surfaces",
+                    frame.surfaces.len()
+                );
+                let pop = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.shadow.is_some())
+                    .expect("popover surface with drop shadow");
+                assert!(
+                    pop.corner_radius > 0.0,
+                    "context menu popover must have rounded corners"
+                );
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            send_hosted_key(&mut app, KeyCode::Esc, KeyMods::NONE);
+            app.advance_clock(Duration::from_millis(200));
+            app.advance().expect("close context menu");
+            present_hosted_frame(&mut app);
+
+            // 3. Tiled pane Alt+Left drag across 30 consecutive 1px steps in a 3-pane workspace
+            // (crossing multiple cell boundaries and the live split-resize strip between panes 2 &
+            // 3, with 16ms frame ticks): the dragged pane must stay promoted on EVERY single frame
+            // with exact 1px motion, shadow, rounded corners, and translucent opacity.
+            let ptr = |kind, col, row, sub, mods| {
+                let mut p = HostPointer::new(kind, col, row);
+                p.sub_cell = Some(sub);
+                p.modifiers = mods;
+                HostEvent::Pointer(p)
+            };
+            app.dispatch(ptr(
+                HostPointerKind::Down(MouseButton::Left),
+                15,
+                10,
+                (2, 4),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("drag down");
+            present_hosted_frame(&mut app);
+            // Cross 1-cell threshold to start drag.
+            app.dispatch(ptr(
+                HostPointerKind::Drag(MouseButton::Left),
+                17,
+                11,
+                (2, 4),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("drag start");
+            let mut prev_origin = {
+                let frame = app.frame().expect("drag1 frame").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.shadow.is_some())
+                    .expect("dragged tiled pane must promote with shadow on start");
+                assert!(dragged.corner_radius > 0.0);
+                assert!(dragged.opacity < 0.99);
+                let origin = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+                origin
+            };
+            let mut px = 17 * 10 + 2;
+            let mut py = 11 * 20 + 4;
+            for step in 1..=30 {
+                px += 1;
+                py += 1;
+                app.advance_clock(Duration::from_millis(16));
+                app.dispatch(ptr(
+                    HostPointerKind::Drag(MouseButton::Left),
+                    (px / 10) as u16,
+                    (py / 20) as u16,
+                    ((px % 10) as u16, (py % 20) as u16),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("drag subcell step");
+                let frame = app.frame().expect("drag frame").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|surface| surface.shadow.is_some())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "dragged tiled pane lost GPU surface/shadow on step {step} (surfaces={})",
+                            frame.surfaces.len()
+                        )
+                    });
+                assert_eq!(
+                    dragged.origin.x,
+                    prev_origin.x + 1,
+                    "tiled drag x must advance by exact +1px on step {step}"
+                );
+                assert_eq!(
+                    dragged.origin.y,
+                    prev_origin.y + 1,
+                    "tiled drag y must advance by exact +1px on step {step}"
+                );
+                assert!(
+                    dragged.corner_radius > 0.0,
+                    "tiled drag lost rounded corners on step {step}"
+                );
+                assert!(
+                    dragged.opacity < 0.99,
+                    "tiled drag lost translucency on step {step}, opacity={}",
+                    dragged.opacity
+                );
+                prev_origin = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            app.dispatch(ptr(
+                HostPointerKind::Up(MouseButton::Left),
+                (px / 10) as u16,
+                (py / 20) as u16,
+                ((px % 10) as u16, (py % 20) as u16),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("drag up");
+            present_hosted_frame(&mut app);
+            app.advance_clock(Duration::from_millis(500));
+            app.advance().expect("settle after drag");
+            present_hosted_frame(&mut app);
+
+            // 4. Toggle floating on pane 1 (`Ctrl+A t`), settle the lift-off animation, verify
+            // floating drag is pixel-smooth, then resize its UpperLeft corner pixel-by-pixel
+            // across a full cell height and verify the bottom edge pixel never flickers.
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('t'), KeyMods::NONE);
+            let mut resized_float_frames = 0;
+            for _ in 0..10 {
+                app.advance_clock(Duration::from_millis(80));
+                app.advance().expect("settle float");
+                let Some(frame) = app.frame().expect("float frame") else {
+                    continue;
+                };
+                // Shrinking into a float, the pane keeps its old cells under a narrowing clip;
+                // its shadow and corners must follow the visible box, edge strips included.
+                if let Some(body) = frame.surfaces.iter().find(|s| s.shadow.is_some()) {
+                    let chrome_box = body.chrome_box.expect("a shadowed pane names its box");
+                    let visible_right = frame
+                        .surfaces
+                        .iter()
+                        .filter(|s| s.chrome_box == Some(chrome_box))
+                        .map(|s| s.clip.x + s.clip.width as i32)
+                        .max();
+                    assert_eq!(
+                        Some(chrome_box.x + chrome_box.width as i32),
+                        visible_right,
+                        "the shadow is cast from where the pane is shown, not its old cells"
+                    );
+                    assert!(
+                        frame
+                            .surfaces
+                            .iter()
+                            .filter(|s| s.chrome_box == Some(chrome_box))
+                            .all(|s| s.corner_radius == body.corner_radius),
+                        "every piece of the pane rounds on the same box"
+                    );
+                    resized_float_frames +=
+                        u32::from(u32::from(body.cells.width()) * 10 > chrome_box.width);
+                }
+                let generation = frame.generation;
+                drop(frame);
+                app.presented(generation, PresentOutcome::Presented);
+            }
+            assert!(
+                resized_float_frames > 0,
+                "the pane never shrank under its old cells"
+            );
+
+            // Drag the floating pane across 30 consecutive 1px steps and verify exact 1px motion,
+            // shadow, rounded corners, and translucency on every single frame.
+            app.dispatch(ptr(
+                HostPointerKind::Down(MouseButton::Left),
+                25,
+                10,
+                (1, 2),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("float drag down");
+            present_hosted_frame(&mut app);
+            app.dispatch(ptr(
+                HostPointerKind::Drag(MouseButton::Left),
+                27,
+                11,
+                (1, 2),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("float drag start");
+            let mut float_prev = {
+                let frame = app.frame().expect("float drag1").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|s| s.shadow.is_some())
+                    .expect("dragged floating pane must promote to a shadowed GPU surface");
+                assert!(dragged.corner_radius > 0.0);
+                assert_eq!(
+                    dragged.opacity,
+                    crate::config::DEFAULT_FLOATING_INACTIVE_OPACITY,
+                    "a carried pane looks like one without focus"
+                );
+                let origin = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+                origin
+            };
+            let mut fpx = 27 * 10 + 1;
+            let mut fpy = 11 * 20 + 2;
+            for step in 1..=30 {
+                fpx += 1;
+                fpy += 1;
+                app.advance_clock(Duration::from_millis(16));
+                app.dispatch(ptr(
+                    HostPointerKind::Drag(MouseButton::Left),
+                    (fpx / 10) as u16,
+                    (fpy / 20) as u16,
+                    ((fpx % 10) as u16, (fpy % 20) as u16),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("float drag subcell");
+                let frame = app.frame().expect("float drag frame").expect("frame");
+                let dragged = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|s| s.shadow.is_some())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "dragged floating pane lost GPU surface/shadow on step {step} (surfaces={})",
+                            frame.surfaces.len()
+                        )
+                    });
+                assert_eq!(
+                    dragged.origin.x,
+                    float_prev.x + 1,
+                    "floating pane x must move +1px on step {step}"
+                );
+                assert_eq!(
+                    dragged.origin.y,
+                    float_prev.y + 1,
+                    "floating pane y must move +1px on step {step}"
+                );
+                assert!(
+                    dragged.corner_radius > 0.0,
+                    "floating drag lost rounded corners on step {step}"
+                );
+                assert_eq!(
+                    dragged.opacity,
+                    crate::config::DEFAULT_FLOATING_INACTIVE_OPACITY,
+                    "floating drag must stay as translucent as a pane without focus"
+                );
+                float_prev = dragged.origin;
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            app.dispatch(ptr(
+                HostPointerKind::Up(MouseButton::Left),
+                (fpx / 10) as u16,
+                (fpy / 20) as u16,
+                ((fpx % 10) as u16, (fpy % 20) as u16),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("float drag up");
+            // The drop eases the pane onto its cell from where the pointer left it.
+            struct FloatSurface {
+                origin: tui_lipan::host::PixelPoint,
+                corner_radius: f32,
+                opacity: f32,
+                shadow_clip: Option<tui_lipan::host::PixelRect>,
+            }
+            let float_surface = |frame: &tui_lipan::host::PresentationFrame<'_>, what: &str| {
+                let surface = frame
+                    .surfaces
+                    .iter()
+                    .skip(1)
+                    .find(|s| s.shadow.is_some())
+                    .unwrap_or_else(|| panic!("floating pane lost its shadowed surface {what}"));
+                FloatSurface {
+                    origin: surface.origin,
+                    corner_radius: surface.corner_radius,
+                    opacity: surface.opacity,
+                    shadow_clip: surface.shadow_clip,
+                }
+            };
+            {
+                let frame = app.frame().expect("drop frame").expect("frame");
+                let dropped = float_surface(&frame, "on drop");
+                assert_eq!(
+                    dropped.origin, float_prev,
+                    "a dropped pane must start its settle where the pointer left it"
+                );
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            let settle_frames = |app: &mut HostedApp<AppRoot>, what: &str| {
+                let mut last = None;
+                for _ in 0..10 {
+                    app.advance_clock(Duration::from_millis(30));
+                    app.advance().expect("settle");
+                    if let Some(frame) = app.frame().expect("settle frame") {
+                        last = Some(float_surface(&frame, what));
+                        let gen_id = frame.generation;
+                        drop(frame);
+                        app.presented(gen_id, PresentOutcome::Presented);
+                    }
+                }
+                last.expect("a settling frame")
+            };
+            {
+                let settled = settle_frames(&mut app, "at rest");
+                assert_ne!(settled.origin, float_prev, "the drop never settled");
+                assert_eq!(
+                    (settled.origin.x % 10, settled.origin.y % 20),
+                    (0, 0),
+                    "a settled pane sits on the cell grid, got {:?}",
+                    settled.origin
+                );
+                assert!(
+                    settled.corner_radius > 0.0,
+                    "a floating pane at rest keeps rounded corners"
+                );
+                assert_eq!(settled.opacity, 1.0, "the focused floating pane is opaque");
+                let clip = settled
+                    .shadow_clip
+                    .expect("a pane shadow is clipped to the workspace");
+                assert!(
+                    clip.y + clip.height as i32 <= 34 * 20,
+                    "the floating pane's shadow must stay off the workbar on row 34, clip {clip:?}"
+                );
+            }
+
+            // Focus leaves the floating pane: it turns translucent.
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('l'), KeyMods::NONE);
+            {
+                let unfocused = settle_frames(&mut app, "without focus");
+                assert!(
+                    (unfocused.opacity - crate::config::DEFAULT_FLOATING_INACTIVE_OPACITY).abs()
+                        < 1e-3,
+                    "a floating pane without focus is translucent, got {}",
+                    unfocused.opacity
+                );
+            }
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('h'), KeyMods::NONE);
+            app.advance_clock(Duration::from_millis(300));
+            app.advance().expect("refocus float");
+            present_hosted_frame(&mut app);
+
+            // A workspace slide moves the whole page on one surface; the floating pane on it
+            // keeps its own surface, shadow and all, for the whole slide.
+            for (digit, settle) in [('2', false), ('1', true)] {
+                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                send_hosted_key(&mut app, KeyCode::Char(digit), KeyMods::NONE);
+                let mut sliding_frames = 0;
+                for _ in 0..12 {
+                    app.advance_clock(Duration::from_millis(16));
+                    app.advance().expect("workspace slide");
+                    let Some(frame) = app.frame().expect("slide frame") else {
+                        continue;
+                    };
+                    let page_moving = frame
+                        .surfaces
+                        .iter()
+                        .skip(1)
+                        .any(|s| s.shadow.is_none() && s.cells.width() >= 100);
+                    if page_moving {
+                        sliding_frames += 1;
+                        assert!(
+                            frame.surfaces.iter().any(|s| s.shadow.is_some()),
+                            "the floating pane lost its shadow mid-slide"
+                        );
+                    }
+                    let generation = frame.generation;
+                    drop(frame);
+                    app.presented(generation, PresentOutcome::Presented);
+                }
+                if settle {
+                    assert!(sliding_frames > 0, "the workspace never slid on a surface");
+                }
+                app.advance_clock(Duration::from_millis(600));
+                app.advance().expect("settle slide");
+                present_hosted_frame(&mut app);
+            }
+
+            // Press near the upper-left corner of the floating pane (using its actual origin) and
+            // resize diagonally pixel-by-pixel across more than a full cell height and width.
+            let ul_col = (float_prev.x / 10 + 3).clamp(1, 118) as u16;
+            let ul_row = (float_prev.y / 20 + 3).clamp(2, 33) as u16;
+            app.dispatch(ptr(
+                HostPointerKind::Down(MouseButton::Right),
+                ul_col,
+                ul_row,
+                (0, 0),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("resize down");
+            present_hosted_frame(&mut app);
+            // Cross 1-cell threshold to start resize.
+            app.dispatch(ptr(
+                HostPointerKind::Drag(MouseButton::Right),
+                ul_col + 1,
+                ul_row + 1,
+                (0, 0),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("resize start");
+            present_hosted_frame(&mut app);
+
+            let mut expected_bottom: Option<i32> = None;
+            let mut expected_right: Option<i32> = None;
+            let mut prev_top: Option<i32> = None;
+            for (dcol, sub_x, drow, sub_y) in [
+                (1u16, 2u16, 1u16, 2u16),
+                (1, 4, 1, 6),
+                (1, 6, 1, 10),
+                (1, 8, 1, 14),
+                (2, 1, 1, 18),
+                (2, 3, 2, 2),
+                (2, 5, 2, 8),
+                (2, 7, 2, 16),
+            ] {
+                let col = ul_col + dcol;
+                let row = ul_row + drow;
+                app.dispatch(ptr(
+                    HostPointerKind::Drag(MouseButton::Right),
+                    col,
+                    row,
+                    (sub_x, sub_y),
+                    KeyMods::ALT,
+                ));
+                app.advance().expect("resize subcell");
+                let frame = app.frame().expect("resize frame").expect("frame");
+                assert!(
+                    frame.surfaces.len() >= 2,
+                    "resizing floating pane must promote to GPU surfaces at ({row}, {sub_y}), got {}",
+                    frame.surfaces.len()
+                );
+                let top_px = frame.surfaces[1..]
+                    .iter()
+                    .map(|s| s.clip.y)
+                    .min()
+                    .expect("surface top");
+                let bottom_px = frame.surfaces[1..]
+                    .iter()
+                    .map(|s| s.clip.y + s.clip.height as i32)
+                    .max()
+                    .expect("surface bottom");
+                let right_px = frame.surfaces[1..]
+                    .iter()
+                    .map(|s| s.clip.x + s.clip.width as i32)
+                    .max()
+                    .expect("surface right");
+                if let Some(prev) = prev_top {
+                    assert!(
+                        top_px > prev,
+                        "top edge must move smoothly downward: prev={prev}, cur={top_px}"
+                    );
+                }
+                prev_top = Some(top_px);
+                if let Some(prev) = expected_bottom {
+                    assert_eq!(
+                        bottom_px, prev,
+                        "bottom edge flickered at ({drow}, {sub_y}): expected {prev}, got {bottom_px}"
+                    );
+                } else {
+                    expected_bottom = Some(bottom_px);
+                }
+                if let Some(prev) = expected_right {
+                    assert_eq!(
+                        right_px, prev,
+                        "right edge flickered at ({dcol}, {sub_x}): expected {prev}, got {right_px}"
+                    );
+                } else {
+                    expected_right = Some(right_px);
+                }
+                let gen_id = frame.generation;
+                drop(frame);
+                app.presented(gen_id, PresentOutcome::Presented);
+            }
+            app.advance_clock(Duration::from_millis(600));
+            app.advance().expect("settle resize");
+            present_hosted_frame(&mut app);
+
+            // Pinning a tiled pane moves it to the pinned layer. Its surface starts afresh there,
+            // and must glide over from the tile rather than jump.
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('l'), KeyMods::NONE);
+            app.advance_clock(Duration::from_millis(300));
+            app.advance().expect("focus tile");
+            present_hosted_frame(&mut app);
+            // The floating pane already on screen stays where it is; collect where it sits.
+            let mut settled_floats = Vec::new();
+            for _ in 0..4 {
+                app.advance_clock(Duration::from_millis(16));
+                app.advance().expect("before pin");
+                let Some(frame) = app.frame().expect("before pin frame") else {
+                    continue;
+                };
+                settled_floats.extend(
+                    frame
+                        .surfaces
+                        .iter()
+                        .filter(|s| s.shadow.is_some())
+                        .map(|s| s.origin),
+                );
+                let generation = frame.generation;
+                drop(frame);
+                app.presented(generation, PresentOutcome::Presented);
+            }
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('T'), KeyMods::SHIFT);
+            let mut pinned_origins = Vec::new();
+            for _ in 0..20 {
+                app.advance_clock(Duration::from_millis(16));
+                app.advance().expect("pin glide");
+                let Some(frame) = app.frame().expect("pin frame") else {
+                    continue;
+                };
+                for surface in frame.surfaces.iter().skip(1) {
+                    // The newly pinned pane has focus, so it is the opaque one.
+                    if surface.shadow.is_some()
+                        && surface.opacity > 0.95
+                        && !settled_floats.contains(&surface.origin)
+                        && !pinned_origins.contains(&surface.origin)
+                    {
+                        pinned_origins.push(surface.origin);
+                    }
+                }
+                let generation = frame.generation;
+                drop(frame);
+                app.presented(generation, PresentOutcome::Presented);
+            }
+            assert!(
+                pinned_origins.len() >= 3,
+                "a newly pinned pane must glide into place, got origins {pinned_origins:?}"
             );
         });
     }

@@ -1990,6 +1990,9 @@ fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes_bod
             pointer_y: 0,
             drop_rect: None,
             drop_jump: 0.0,
+            pointer_exact_x: 0.0,
+            pointer_exact_y: 0.0,
+            outside_window: false,
         });
     }
     backend

@@ -9,8 +9,46 @@ use crate::state::{ChromeSlot, Mode, Pane, WorkspaceSlide};
 
 /// Modal lifecycle is owned by the renderer: no view/layout work on animation ticks.
 /// Keyed portals retain closing content, disable its input, and reverse safely on reopening.
+/// On multi-surface desktop hosts, `Fade` and `Rise` run on the GPU (0 cell repaints on the host).
+#[cfg(test)]
 pub(crate) fn picker_animation(
     animations: anim::WindowAnimationConfig,
+) -> Option<VisibilityAnimation> {
+    picker_animation_for_host(animations, false)
+}
+
+pub(crate) fn picker_animation_for_ctx(ctx: &Context<AppRoot>) -> Option<VisibilityAnimation> {
+    picker_animation_for_host(ctx.state.config.animations, desktop_effects(ctx))
+}
+
+/// Whether rozi draws its desktop effects: rounded corners, shadows, translucency and motion finer
+/// than a cell. It takes a host that composites surfaces and `desktop.effects = "full"`; under
+/// `plain` the host still composites, but rozi looks as it does in a terminal.
+pub(crate) fn desktop_effects(ctx: &Context<AppRoot>) -> bool {
+    ctx.host_surface_limit() > 1
+        && ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full
+}
+
+/// Whether the host can composite modal backdrop dimming on the GPU without repainting surface 0.
+pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
+    let animations = ctx.state.config.animations;
+    let compositable_picker = !animations.enabled
+        || matches!(
+            animations.picker,
+            anim::PickerAnimationStyle::Off
+                | anim::PickerAnimationStyle::Fade
+                | anim::PickerAnimationStyle::Rise
+        );
+    ctx.host_surface_limit() > 1
+        && compositable_picker
+        && ctx.state.unfocused_dim_preview().is_none()
+        && !ctx.state.dialog_owns_backdrop()
+        && !crate::scratchpad::backdrop_shown(&ctx.state)
+}
+
+pub(crate) fn picker_animation_for_host(
+    animations: anim::WindowAnimationConfig,
+    sub_cell: bool,
 ) -> Option<VisibilityAnimation> {
     let style = animations.picker;
     if !animations.enabled || style == anim::PickerAnimationStyle::Off {
@@ -32,6 +70,8 @@ pub(crate) fn picker_animation(
                 )
             })
         }
+        // A desktop host moves the picker a fraction of a cell; a terminal moves whole rows.
+        anim::PickerAnimationStyle::Rise => animation.slide(0.0, if sub_cell { 0.35 } else { 1.0 }),
         anim::PickerAnimationStyle::Fade => animation,
         anim::PickerAnimationStyle::Off => unreachable!(),
     })
@@ -137,17 +177,132 @@ pub(crate) fn transition_config_for(
     anim::geometry_transition_for_pane(&ctx.state, pane, viewport_changed, Some(target_rect))
 }
 
+/// How long a floating pane takes to fade as focus moves to or from it.
+const FOCUS_FADE: TransitionConfig = TransitionConfig {
+    duration: std::time::Duration::from_millis(140),
+    easing: tui_lipan::animation::Easing::EaseOutQuad,
+};
+
+/// How long a dropped floating pane takes to glide onto the cell grid.
+pub(crate) const FLOAT_SETTLE: TransitionConfig = TransitionConfig {
+    duration: std::time::Duration::from_millis(100),
+    easing: tui_lipan::animation::Easing::EaseOutQuad,
+};
+
+/// The transition that carries a dropped floating pane from where the pointer left it onto the
+/// cell its session rect names.
+pub(crate) fn float_settle_key(pane: crate::pane::id::PaneId) -> String {
+    format!("rozi-float-settle-{pane}")
+}
+
+/// Rounded corners and a shadow for a floating pane at rest.
+pub(crate) fn floating_pane_chrome() -> tui_lipan::style::OverlayChrome {
+    tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
+        tui_lipan::style::OverlayShadow::soft()
+            .opacity(0.5)
+            .blur(2.0)
+            .offset(0.0, 0.5),
+    )
+}
+
+/// Rounded corners and a shadow lighter than a floating pane's, so floats still sit above tiles.
+pub(crate) fn tile_chrome() -> tui_lipan::style::OverlayChrome {
+    tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
+        tui_lipan::style::OverlayShadow::soft()
+            .opacity(0.3)
+            .blur(1.5)
+            .offset(0.0, 0.35),
+    )
+}
+
+/// Whether rounded tiles are asked for and can apply: the setting is on, under full effects and
+/// separate borders.
+fn tiles_are_cards(
+    ctx: &Context<AppRoot>,
+    border_mode: crate::pane::chrome::PaneBorderMode,
+) -> bool {
+    desktop_effects(ctx)
+        && ctx.state.config.desktop_rounded_tiles
+        && border_mode == crate::pane::chrome::PaneBorderMode::Separate
+}
+
+/// Whether a workspace with `panes` panes rounds its tiles. Each rounded tile is a surface of its
+/// own, and a workspace switch shows two workspaces at once: a workspace too full for both to fit
+/// keeps square tiles, rather than rounding some of them and not others.
+pub(crate) fn rounds_tiles(
+    ctx: &Context<AppRoot>,
+    border_mode: crate::pane::chrome::PaneBorderMode,
+    panes: usize,
+) -> bool {
+    // Surface 0, plus a slide's page and a few overlays and resize strips, per workspace.
+    const RESERVED: usize = 3;
+    tiles_are_cards(ctx, border_mode)
+        && panes + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
+}
+
+/// A deeper shadow for a pane the pointer is carrying.
+pub(crate) fn lifted_pane_chrome() -> tui_lipan::style::OverlayChrome {
+    tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
+        tui_lipan::style::OverlayShadow::soft()
+            .opacity(0.62)
+            .blur(2.4)
+            .offset(0.0, 0.7),
+    )
+}
+
+/// Explicit GPU surface overrides for a pane on multi-surface hosts (`max_surfaces > 1`).
+#[derive(Clone, Copy)]
+pub(crate) struct PaneSurfaceStyle {
+    pub(crate) promote: bool,
+    pub(crate) offset: (f32, f32),
+    pub(crate) size_delta: (f32, f32),
+    pub(crate) opacity: f32,
+    /// Ease opacity changes, as focus moves or a carried pane is set down. Off, they apply at
+    /// once, so a pane turns translucent the moment it is picked up.
+    pub(crate) fade: bool,
+    pub(crate) chrome: Option<tui_lipan::style::OverlayChrome>,
+    /// Where the pane was last drawn, when it has just moved to another layer and its wrapper
+    /// mounts afresh there.
+    pub(crate) motion_from: Option<Rect>,
+}
+
+impl Default for PaneSurfaceStyle {
+    fn default() -> Self {
+        Self {
+            promote: false,
+            offset: (0.0, 0.0),
+            size_delta: (0.0, 0.0),
+            opacity: 1.0,
+            fade: false,
+            chrome: None,
+            motion_from: None,
+        }
+    }
+}
+
 /// A keyed wrapper keeps pane geometry in the host renderer across layout changes.
 pub(crate) fn pane_surface(
     element: Element,
     key: String,
     config: TransitionConfig,
     motion: bool,
+    style: PaneSurfaceStyle,
 ) -> Element {
     Animated::new(element)
         .position_transition(motion)
         .size_transition(motion)
         .transition(config)
+        .opacity_transition(if style.fade {
+            FOCUS_FADE
+        } else {
+            anim::instant_transition()
+        })
+        .motion_from(style.motion_from)
+        .promote_surface(style.promote)
+        .surface_offset(style.offset.0, style.offset.1)
+        .surface_size_delta(style.size_delta.0, style.size_delta.1)
+        .opacity(style.opacity)
+        .surface_chrome(style.chrome)
         .key(key)
 }
 
@@ -559,16 +714,23 @@ pub(crate) fn session_reveal(ctx: &Context<AppRoot>) -> SessionReveal {
     let animations = ctx.state.config.animations;
     let config =
         anim::session_reveal_transition(animations).unwrap_or_else(anim::instant_transition);
-    let motion = if let Some(started_at) = ctx.state.session_reveal_started.get() {
-        anim::PanePaintMotion::Timed {
+    let motion = ctx
+        .state
+        .session_reveal_started
+        .get()
+        .map(|started_at| anim::PanePaintMotion::Timed {
             started_at,
             transition: config,
             closing: false,
             interval: paint_frame_interval(ctx),
-        }
-    } else {
-        anim::PanePaintMotion::Fixed(1.0)
-    };
+        })
+        // A finished reveal settles for good. Left timed, the portal or wave scope keeps a
+        // backdrop-reading effect mounted, and no pane under it can get its own host surface.
+        .filter(|motion| !motion.sample(ctx.elapsed()).1);
+    if motion.is_none() {
+        ctx.state.session_reveal_started.set(None);
+    }
+    let motion = motion.unwrap_or(anim::PanePaintMotion::Fixed(1.0));
     let progress = motion.sample(ctx.elapsed()).0;
     match animations.session {
         anim::SessionAnimationStyle::Off | anim::SessionAnimationStyle::Fade => SessionReveal {
@@ -943,6 +1105,7 @@ mod tests {
         use anim::PickerAnimationStyle;
         for style in [
             PickerAnimationStyle::Fade,
+            PickerAnimationStyle::Rise,
             PickerAnimationStyle::Portal,
             PickerAnimationStyle::Scan,
         ] {

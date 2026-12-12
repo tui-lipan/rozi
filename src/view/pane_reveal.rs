@@ -17,7 +17,9 @@ pub(super) fn picker_reveal_effect(
     let (pattern, pane_style) = match style {
         PickerAnimationStyle::Portal => (PaneRevealPattern::Portal, PaneAnimationStyle::Portal),
         PickerAnimationStyle::Scan => (PaneRevealPattern::Scan, PaneAnimationStyle::Scan),
-        PickerAnimationStyle::Off | PickerAnimationStyle::Fade => unreachable!(),
+        PickerAnimationStyle::Off | PickerAnimationStyle::Fade | PickerAnimationStyle::Rise => {
+            unreachable!()
+        }
     };
     tui_lipan::VisualEffect::Custom(std::sync::Arc::new(TimedRevealEffect::new(
         RevealRecipe::Pane(

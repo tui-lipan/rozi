@@ -232,7 +232,7 @@ pub(super) fn dialog_overlay(
     .on_close(ctx.link().callback(move |_| close.clone()))
     .child(body);
     if dim_behind {
-        modal = modal.backdrop_style(receding_backdrop(theme));
+        modal = modal.backdrop_style(receding_backdrop(ctx));
     }
     if caption.is_some_and(PromptCaption::arms_chrome) {
         modal = crate::view::error_modal_chrome(theme, modal);

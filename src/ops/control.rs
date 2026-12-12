@@ -4407,7 +4407,7 @@ mod tests {
             .dispatch(crate::Msg::BeginResizeSplit(1, true, 50, 10))
             .expect("grab the split");
         backend
-            .dispatch(crate::Msg::ResizeSplit(1, true, 50, 10, 60, 10))
+            .dispatch(crate::Msg::ResizeSplit(1, true, 50, 10, 60.0, 10.0))
             .expect("drag before the commit goes out");
     }
 

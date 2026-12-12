@@ -161,6 +161,15 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
         Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
+        Msg::WindowOpened(result) => match result {
+            Ok(_) => Update::none(),
+            Err(error) => crate::pane::pty_events::notify_error(
+                ctx,
+                "Could not open window",
+                error.to_string(),
+            )
+            .update(),
+        },
         Msg::ClosePalette => overlays::close_palette(ctx),
         Msg::CommandPaletteHandoffFinished { epoch } => {
             overlays::command_palette_handoff_finished(ctx, epoch)
@@ -601,8 +610,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::BeginMove(id, rect, x, y, width, height, modified) => {
             panes::begin_move(ctx, id, rect, x, y, width, height, modified)
         }
-        Msg::MovePane(id, dx, dy) => panes::move_pane(ctx, id, dx, dy),
-        Msg::EndMove(id, x, y) => panes::end_move(ctx, id, x, y),
+        Msg::MovePane(id, dx, dy, outside) => panes::move_pane(ctx, id, dx, dy, outside),
+        Msg::EndMove(id, x, y, outside) => panes::end_move(ctx, id, x, y, outside),
         Msg::BeginResize(id, corner, x, y, modified) => {
             panes::begin_resize(ctx, id, corner, x, y, modified)
         }

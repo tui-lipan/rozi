@@ -4,6 +4,12 @@ fn main() {
         return;
     }
 
+    println!("cargo:rerun-if-changed=rozi.rc");
+    println!("cargo:rerun-if-changed=../assets/logo.ico");
+    embed_resource::compile("rozi.rc", embed_resource::NONE)
+        .manifest_required()
+        .expect("embed the rozi icon in rozi-desktop.exe");
+
     // The native event loop starts on the main thread. Match the terminal UI's
     // stack reserve so that deeply nested views can render on Windows.
     const UI_STACK_BYTES: usize = 32 * 1024 * 1024;

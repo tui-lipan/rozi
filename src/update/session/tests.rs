@@ -4704,3 +4704,89 @@ fn a_receiver_ripples_after_its_sender_only_when_both_are_on_screen() {
         );
     });
 }
+
+/// A run finishing in a pane on another workspace notifies the user. Clicking the notification
+/// shows the pane, unless another session has come on screen since: its pane ids are its own.
+#[test]
+fn clicking_a_finished_pane_s_notification_shows_that_pane() {
+    crate::test_support::on_large_stack(|| {
+        let app = tui_lipan::App::new().pane_policy(tui_lipan::host::PanePolicy {
+            notifications: true,
+            ..Default::default()
+        });
+        let mut backend = TestBackend::new_with_app(app, crate::AppRoot::default(), ());
+        backend.state_mut().config.notifications.enabled = true;
+        backend.state_mut().config.notifications.pane_done = true;
+        let epoch = backend.state().runtime_epoch;
+        let (pane_id, generation) = (9, 42);
+        let session = crate::session::protocol::SessionInstanceId::for_test("demo");
+        {
+            let attachment = backend.state_mut().current_mut();
+            attachment.session_instance = Some(session.clone());
+            let mut pane = crate::state::Pane::new(pane_id, 100, tui_lipan::FloatRect::default());
+            pane.pty_generation = generation;
+            pane.terminal = agent_pane(crate::session::protocol::pane_status::WORKING);
+            pane.terminal.bind_session(pane_id, generation);
+            pane.agents = vec![finished_record(pane_id, generation, 0)];
+            attachment.workspaces[1].panes.push(pane);
+            attachment.workspaces[1].focused_pane = Some(pane_id);
+        }
+        let agents = vec![finished_record(pane_id, generation, 0)];
+        backend
+            .state_mut()
+            .agent_attention
+            .observe_records(&agents, crate::state::FirstSighting::Baseline);
+        backend
+            .set_window_focused(false)
+            .expect("lose host-window focus");
+        let _ = backend.take_host_calls();
+
+        backend
+            .dispatch(Msg::SessionPaneRuntimeChanged {
+                epoch,
+                pane_id,
+                local: false,
+                generation,
+                agents: vec![finished_record(pane_id, generation, 1)],
+                state: PaneRuntimeState {
+                    sequence: 1,
+                    status: Some(crate::session::protocol::PaneStatus {
+                        value: crate::session::protocol::pane_status::IDLE.into(),
+                        reason: None,
+                        set_at: 2,
+                    }),
+                    detected_agent: agent_pane("idle").detected_agent,
+                    ..PaneRuntimeState::default()
+                },
+            })
+            .expect("deliver the finished run");
+        assert!(
+            backend
+                .take_host_calls()
+                .iter()
+                .any(|call| matches!(call, tui_lipan::host::HostCall::Notify(_))),
+            "the finished run is a desktop notification"
+        );
+        assert_eq!(backend.state().current().active_workspace, 0);
+
+        backend.state_mut().scratch_visible = true;
+        assert!(backend.click_notification(0));
+        backend
+            .dispatch(Msg::WorkbarTick)
+            .expect("hear of the click");
+        assert!(!backend.state().scratch_visible);
+        assert_eq!(backend.state().current().active_workspace, 1);
+        assert_eq!(backend.state().current().focused_pane, Some(pane_id));
+
+        crate::ops::focus::switch_workspace(backend.state_mut(), 0);
+        backend
+            .dispatch(Msg::NotificationClicked {
+                session: Some(crate::session::protocol::SessionInstanceId::for_test(
+                    "other",
+                )),
+                pane: pane_id,
+            })
+            .expect("a click from another session");
+        assert_eq!(backend.state().current().active_workspace, 0);
+    });
+}

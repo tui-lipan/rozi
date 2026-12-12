@@ -18,7 +18,10 @@ pub(crate) mod exit_report;
 mod relaunch;
 mod startup;
 
-pub use desktop::{DESKTOP_APP_ID, DesktopWindowOptions, report_startup_error, run_desktop};
+pub use desktop::{
+    DESKTOP_APP_ID, DesktopWindowOptions, desktop_bundle_supplies_icon, report_startup_error,
+    run_desktop,
+};
 pub use entry::run;
 pub(crate) use entry::{
     clipboard_config, clipboard_copy_feedback_duration, desktop_client_app, sync_cursor_trail,

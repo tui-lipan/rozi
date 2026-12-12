@@ -18,6 +18,11 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 /// Application ID shared by the desktop window and shell shortcuts.
 pub const DESKTOP_APP_ID: &str = platform::desktop_identity::APP_ID;
 
+/// Whether rozi-desktop runs from a macOS app bundle, whose own icon the Dock should keep.
+pub fn desktop_bundle_supplies_icon() -> bool {
+    platform::desktop_identity::bundle_supplies_icon()
+}
+
 /// Report a fatal desktop startup error through stderr or a native dialog when stderr is absent.
 pub fn report_startup_error(error: &dyn std::fmt::Display) {
     platform::desktop_identity::report_startup_error(error);

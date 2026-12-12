@@ -4769,10 +4769,12 @@ fn clicking_a_finished_pane_s_notification_shows_that_pane() {
         );
         assert_eq!(backend.state().current().active_workspace, 0);
 
+        backend.state_mut().scratch_visible = true;
         assert!(backend.click_notification(0));
         backend
             .dispatch(Msg::WorkbarTick)
             .expect("hear of the click");
+        assert!(!backend.state().scratch_visible);
         assert_eq!(backend.state().current().active_workspace, 1);
         assert_eq!(backend.state().current().focused_pane, Some(pane_id));
 

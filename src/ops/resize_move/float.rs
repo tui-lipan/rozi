@@ -25,7 +25,7 @@ use crate::ops::focus::{
     step_scrollable_strip, sync_scrollable_reveal,
 };
 use crate::pane::id::PaneId;
-use crate::state::{MoveSession, ResizeSession, State, Workspace};
+use crate::state::{MoveSession, Pane, ResizeSession, State, Workspace};
 
 use super::tiling::{
     master_available_width, resize_master_split_by_pixels, resize_scrollable_width_by_pixels,
@@ -260,6 +260,9 @@ pub(crate) fn move_pane(
     arm_drag_edge_scroll(ctx);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     publish_tiled_drag(ctx, session);
+    if outside && session.is_some() {
+        crate::ops::window_drag::start(ctx, id);
+    }
     Update::full()
 }
 
@@ -271,6 +274,7 @@ pub(crate) fn end_move(
     outside: bool,
 ) -> Update {
     crate::ops::session::flush_live_layout_gesture(ctx);
+    crate::ops::window_drag::released(&mut ctx.state);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     if session.is_some() {
         ctx.state.moving_pane = None;
@@ -309,6 +313,29 @@ pub(crate) fn end_move(
         }
     }
     Update::full()
+}
+
+/// The platform took over a pane drag that left the window, to carry the pane to another one. The
+/// pane goes back to where it was; the window it is dropped on decides where it goes next.
+pub(crate) fn hand_move_to_platform(ctx: &mut Context<AppRoot>) {
+    crate::ops::session::flush_live_layout_gesture(ctx);
+    let Some(session) = ctx.state.moving_pane.take() else {
+        return;
+    };
+    if !session.was_floating {
+        ctx.state.animation = GeometryAnimation::TileFloat;
+        crate::ops::session::finish_published_drag(ctx);
+    }
+}
+
+/// Place pane `id`, just brought into the active workspace, where it was dropped: root cell
+/// `(x, y)`. A floating pane keeps its own place.
+pub(crate) fn place_dropped_pane(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) {
+    let floating = active_pane_mut(&mut ctx.state, id).is_none_or(|pane| pane.floating);
+    if !floating {
+        let viewport = ctx.viewport();
+        drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
+    }
 }
 
 /// End any pointer gesture on the shared workspace before a discrete change to the shared layout.
@@ -719,6 +746,59 @@ fn tiled_drop_preview(
         workspace.scrollable_reveal_edge,
     ) = saved;
     rect
+}
+
+/// The canvas rect a pane coming from another window would take if dropped at root point `(x, y)`.
+///
+/// The drop runs on `stand_in`, a pane put into the active workspace for the measurement and taken
+/// out again, through the same path as the drop itself, so the outline and the landing agree.
+pub(crate) fn incoming_drop_preview(
+    state: &mut State,
+    stand_in: Pane,
+    x: u16,
+    y: u16,
+    viewport: Rect,
+) -> (Option<FloatRect>, Pane) {
+    let id = stand_in.id;
+    let workspace = state.active_workspace_mut();
+    let saved = (
+        workspace.tile_tree.clone(),
+        workspace.last_move_swap,
+        workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
+    );
+    workspace.panes.push(stand_in);
+    crate::layout::tiling::append_tiled_window(workspace, id);
+    let rect = tiled_drop_preview(state, id, x, y, viewport);
+    let workspace = state.active_workspace_mut();
+    let at = workspace
+        .panes
+        .iter()
+        .rposition(|pane| pane.id == id)
+        .expect("the stand-in was put in above");
+    let stand_in = workspace.panes.remove(at);
+    (
+        workspace.tile_tree,
+        workspace.last_move_swap,
+        workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
+    ) = saved;
+    (rect, stand_in)
+}
+
+/// The canvas rect tiled pane `id` of the active workspace, away in a drag to another window, would
+/// take if dropped back at root point `(x, y)`. Measured with the pane itself left out, as it is
+/// drawn while away.
+pub(crate) fn returning_drop_preview(
+    state: &mut State,
+    id: PaneId,
+    x: u16,
+    y: u16,
+    viewport: Rect,
+) -> Option<FloatRect> {
+    tiled_drop_preview(state, id, x, y, viewport)
 }
 
 /// How close to the strip's visible edge, in cells, a dragged pane's pointer scrolls it. Wider than

@@ -154,14 +154,15 @@ pub(crate) fn open_named_target(
         }
     };
     let epoch = ctx.state.mint_attachment_id();
+    let separate = crate::ops::window::leave_window_workspaces(ctx);
     let (parked_epoch, left) =
-        if explicit_create {
+        if explicit_create && !separate {
             // Creating a session parks the current one, like switching to a session or creating one on
             // a remote host: it stays live in the background, instant to return to.
             crate::ops::session::park_current_and_install(ctx, attachment, epoch)
         } else {
-            // Resolving a profile *replaces* the current session — a deliberate, confirmed action (see
-            // `[confirm].load_profile`) — so release it rather than park.
+            // A detached window gives its workspaces back when it leaves. Resolving a
+            // profile also replaces the current session after confirmation.
             let left = ctx.state.current().session_name.clone().map(|left_name| {
                 crate::state::LeftSession {
                     name: left_name,

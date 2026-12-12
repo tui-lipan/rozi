@@ -1640,6 +1640,10 @@ pub struct WorkspaceLayout {
     /// The master pane's share of the width. Present only for a Master workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_ratio: Option<f64>,
+    /// The desktop window that shows the workspace when it is not the session's main view. Every
+    /// workspace one window shows carries the same id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
     /// Tiled panes in tiling order, then floating panes.
     pub panes: Vec<PaneLayout>,
 }
@@ -1763,6 +1767,7 @@ impl WorkspaceLayout {
                     master_ratio: (kind == crate::layout::model::LayoutKind::Master).then(|| {
                         report_ratio(crate::layout::tiling::ratio_at(&shared.split_ratios, 0))
                     }),
+                    window: shared.window,
                     panes,
                 }
             })
@@ -3845,6 +3850,7 @@ mod tests {
                 crate::session::protocol::Capability::GitDiff
                 | crate::session::protocol::Capability::SplitDirection => "0.2.2",
                 crate::session::protocol::Capability::AgentHookSessionReports => "0.3.0",
+                crate::session::protocol::Capability::WindowWorkspaces => "0.3.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

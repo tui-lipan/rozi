@@ -161,6 +161,15 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
         Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
+        Msg::RevealFromWindow(what) => crate::ops::window_registry::revealed(ctx, what),
+        Msg::WorkspaceTabOutside(slot) => {
+            crate::ops::workspace_drag::start(ctx, slot);
+            Update::none()
+        }
+        Msg::WorkspaceTabDragEnded => {
+            crate::ops::workspace_drag::tab_drag_ended(&mut ctx.state);
+            Update::none()
+        }
         Msg::WindowOpened(result) => match result {
             Ok(_) => Update::none(),
             Err(error) => crate::pane::pty_events::notify_error(
@@ -514,6 +523,13 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SessionPickerQueryChanged(query) => prompts::session_picker_query_changed(ctx, query),
         Msg::SessionPickerSelect(index) => prompts::session_picker_select(ctx, index),
         Msg::SessionPickerActivate(index) => prompts::session_picker_activate(ctx, index),
+        Msg::SessionPickerActivateInNewWindow(index) => {
+            crate::ops::session::activate_selected_session_in(
+                ctx,
+                index,
+                crate::ops::session::SessionDestination::NewWindow,
+            )
+        }
         Msg::SessionPickerTab(index) => crate::ops::session::select_session_picker_tab(ctx, index),
         Msg::SessionPickerEphemeral => crate::ops::session::open_ephemeral_session(ctx),
         Msg::SessionPickerConnectHost => crate::ops::session::connect_session_picker_host(ctx),
@@ -1366,6 +1382,12 @@ fn post_update_sync(
     // Repairs: which panes the session is told this client is showing, after focus, workspace,
     // layout or attachment changes.
     session::presentation::sync_interest(ctx);
+    // Repairs: a desktop window's workbar, after its workspaces or their panes change.
+    if ctx.state.sync_window_workbar() {
+        update = update.merge(Update::full());
+    }
+    // Repairs: what this desktop window tells the others it shows.
+    crate::ops::window_registry::sync(ctx);
     // Repairs: closed panes whose retention window has ended.
     ctx.state.current_mut().retired_panes.expire();
     for attachment in ctx.state.background.values_mut() {
@@ -1476,6 +1498,12 @@ fn post_update_sync(
     }
     // Repairs: each workspace's own remembered focus, which a pinned pane must not overwrite.
     crate::ops::focus::note_unpinned_focus(&mut ctx.state);
+
+    // Repairs: a torn-off desktop window left without panes closes, and windows that went away
+    // without closing open again.
+    crate::ops::window::close_if_emptied(ctx);
+    crate::ops::window::reopen_windows(ctx);
+    crate::ops::workspace_drag::follow_workspaces(ctx);
 
     // Layout commit chokepoint: after every message, schedule a bounded trailing-edge diff. The
     // flush message itself is excluded so an idle client does not perpetually re-arm the timer.

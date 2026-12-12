@@ -373,6 +373,8 @@ pub(crate) fn start_attach(
     pending: crate::state::PendingSessionAttach,
 ) -> Update {
     let epoch = pending.epoch;
+    let mut pending = pending;
+    pending.request.window = ctx.state.desktop_window;
     let request = pending.request.clone();
     install_pending_attach(ctx, pending);
     let remote_config = ctx.state.config.remote.clone();
@@ -829,14 +831,18 @@ pub(crate) fn begin_named_attach_parking(
     lease: ParkLease,
 ) -> Update {
     ctx.state.remote.startup_resume = None;
+    // A detached desktop window leaves its session rather than keeping it in the background: the
+    // session's workspaces go back to its main window and this window becomes the new session's.
+    let separate = crate::ops::window::leave_window_workspaces(ctx);
     // Attach-elsewhere. Retain both live and offline sessions in the background so their screens
     // stay scoped to their own identity. Reusing an offline attachment here would seed its panes
     // into the new target's empty server. Only a session still mid-connect is released.
     let epoch = ctx.state.mint_attachment_id();
     let mut parked_epoch = None;
-    let retain_current = ctx.state.current().session_attached
-        || (ctx.state.current().session_name.is_some()
-            && ctx.state.current().pending_session_attach.is_none());
+    let retain_current = !separate
+        && (ctx.state.current().session_attached
+            || (ctx.state.current().session_name.is_some()
+                && ctx.state.current().pending_session_attach.is_none()));
     let left =
         if retain_current {
             parked_epoch = Some(ctx.state.runtime_epoch);
@@ -854,7 +860,7 @@ pub(crate) fn begin_named_attach_parking(
         };
     // An empty server is seeded from the panes the client holds, so a session this attach creates
     // gets its panes here. Without a seed the server is joined as it is.
-    if let Some(attachment) = seed {
+    if let Some(attachment) = seed.or_else(|| separate.then(crate::state::Attachment::new)) {
         ctx.state.attachment = attachment;
         finish_session_install(ctx);
     }
@@ -890,6 +896,49 @@ pub(crate) fn attach_session_by_name(
     discovered_target: Option<crate::session::remote::RemoteTarget>,
     autostart: bool,
 ) -> Update {
+    attach_session_by_name_in(
+        ctx,
+        name,
+        remote_host,
+        discovered_target,
+        autostart,
+        SessionDestination::Here,
+    )
+}
+
+/// Where a session the user opens is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionDestination {
+    /// In this window, in place of the session it shows.
+    Here,
+    /// In a new desktop window, leaving this one as it is.
+    NewWindow,
+}
+
+/// [`attach_session_by_name`] shown at `destination`.
+pub(crate) fn attach_session_by_name_in(
+    ctx: &mut Context<AppRoot>,
+    name: String,
+    remote_host: Option<String>,
+    discovered_target: Option<crate::session::remote::RemoteTarget>,
+    autostart: bool,
+    destination: SessionDestination,
+) -> Update {
+    if destination == SessionDestination::NewWindow {
+        let remote_target =
+            match parse_attach_remote(ctx, discovered_target, remote_host.as_deref()) {
+                Ok(target) => target,
+                Err(update) => return update,
+            };
+        let mode = if autostart {
+            crate::state::AttachMode::JoinOrStart
+        } else {
+            crate::state::AttachMode::Join
+        };
+        let request = crate::state::AttachRequest::new(name, mode).on_host(remote_target);
+        dismiss_session_pickers(ctx);
+        return crate::ops::window::open_session_in_new_window(ctx, request);
+    }
     attach_or_create_by_name(ctx, name, remote_host, discovered_target, autostart, false)
 }
 

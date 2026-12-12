@@ -32,7 +32,9 @@ use startup::{StartupCwd, StartupProfile, StartupSession, StartupTasks};
 pub(crate) enum SecondaryWindowStart {
     Attach {
         request: state::AttachRequest,
-        initial_target: Option<(usize, crate::pane::id::PaneId)>,
+        /// The workspace to show once attached, and the pane to focus there; `None` opens a new
+        /// one.
+        initial_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     },
     Picker {
         last_session: Option<String>,
@@ -42,7 +44,9 @@ pub(crate) enum SecondaryWindowStart {
 pub struct AppRoot {
     config: Config,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
-    initial_window_target: Option<(usize, crate::pane::id::PaneId)>,
+    initial_window_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
+    /// The desktop window this root draws, when it owns workspaces apart from the main view.
+    desktop_window: Option<crate::layout::shared::WindowToken>,
     startup_profile: Option<StartupProfile>,
     /// The first pane's directory for a created session (`sessions new --cwd`, `worktrees open`).
     startup_cwd: Option<StartupCwd>,
@@ -106,6 +110,7 @@ impl Default for AppRoot {
             config,
             desktop_font_families: None,
             initial_window_target: None,
+            desktop_window: None,
             startup_profile: None,
             startup_cwd: None,
             startup_messages: Vec::new(),
@@ -162,6 +167,7 @@ impl AppRoot {
             config,
             desktop_font_families: None,
             initial_window_target: None,
+            desktop_window: None,
             startup_profile,
             startup_cwd: None,
             startup_messages,
@@ -211,6 +217,10 @@ impl AppRoot {
         desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
         start: SecondaryWindowStart,
     ) -> Self {
+        let desktop_window = match &start {
+            SecondaryWindowStart::Attach { request, .. } => request.window,
+            SecondaryWindowStart::Picker { .. } => None,
+        };
         let (startup_session, initial_window_target) = match start {
             SecondaryWindowStart::Attach {
                 request,
@@ -233,6 +243,7 @@ impl AppRoot {
         let mut root = Self::new(config, None, Vec::new(), None, None, startup_session);
         root.desktop_font_families = desktop_font_families;
         root.initial_window_target = initial_window_target;
+        root.desktop_window = desktop_window;
         root.watch_hangup = false;
         root.update_checks = false;
         root.welcome = false;
@@ -401,6 +412,7 @@ impl Component for AppRoot {
             .desktop_font_families
             .clone_from(&self.desktop_font_families);
         state.pending_initial_window_target = self.initial_window_target;
+        state.desktop_window = self.desktop_window;
         state.relaunch.handover = self.handover.clone();
         state.relaunch.finds_binaries = self.finds_binaries;
         state.control_socket_path = self
@@ -541,6 +553,7 @@ impl Component for AppRoot {
     }
 
     fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
+        ops::window_registry::forget(ctx);
         ops::exit::detach_window(ctx)
     }
 

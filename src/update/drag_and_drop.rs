@@ -40,6 +40,12 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: Msg) -> Update {
 }
 
 fn host_event(ctx: &mut Context<AppRoot>, event: HostEvent) -> Update {
+    if let Some(update) = crate::ops::window_drag::host_event(ctx, &event) {
+        return update;
+    }
+    if let Some(update) = crate::ops::workspace_drag::host_event(ctx, &event) {
+        return update;
+    }
     if !ctx.state.config.clipboard.drag_and_drop {
         return Update::none();
     }
@@ -148,6 +154,7 @@ fn pane_commands(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::mpsc::Receiver;
 
     use tui_lipan::TestBackend;
@@ -655,14 +662,262 @@ mod tests {
         });
     }
 
+    /// A pane dragged in from another desktop window lands on the outline drawn while it hovered,
+    /// and measuring that outline leaves the workspace as it was. So does a pane of this window's
+    /// own workspace brought back after it left: it is measured without itself, not split.
+    #[test]
+    fn a_pane_from_another_window_lands_on_its_outline() {
+        for returning in [false, true] {
+            pane_lands_on_its_outline(returning);
+        }
+    }
+
+    fn pane_lands_on_its_outline(returning: bool) {
+        crate::test_support::on_large_stack(move || {
+            let mut h = harness();
+            let session = crate::session::protocol::SessionInstanceId::generate();
+            let moved: PaneId = 9;
+            {
+                let state = h.backend.state_mut();
+                state.config.pane.drop_preview = true;
+                let attachment = state.current_mut();
+                attachment.session_attached = true;
+                attachment.session_instance = Some(session.clone());
+                let mut pane = crate::state::Pane::new(moved, 100, FloatRect::default());
+                pane.opening = false;
+                pane.pty_generation = 4;
+                let other = &mut attachment.workspaces[usize::from(!returning)];
+                other.panes.push(pane);
+                crate::layout::tiling::append_tiled_window(other, moved);
+                if returning {
+                    state.drag_and_drop.pane_out = Some(crate::state::PaneOut {
+                        pane_id: moved,
+                        started: true,
+                        away: true,
+                        picture: None,
+                        leave_to: None,
+                        failed: false,
+                    });
+                }
+            }
+            h.backend.render();
+            let layout_of = |state: &crate::state::State| {
+                let workspace = state.active_workspace_ref();
+                let ids: Vec<PaneId> = workspace.panes.iter().map(|pane| pane.id).collect();
+                (ids, workspace.tile_tree.clone())
+            };
+            let before = layout_of(h.backend.state());
+            let mimes = vec![Arc::from("application/x-rozi-pane")];
+            // Over the right half of the one pane this window shows.
+            let point = h.at(h.rect.w * 3 / 4, h.rect.h / 2);
+            h.host(TerminalEvent::DragOver {
+                position: point,
+                operations: DropOperations::MOVE,
+                mimes: Some(mimes.clone()),
+            });
+            let outline = h
+                .backend
+                .state()
+                .drag_and_drop
+                .pane_in
+                .as_ref()
+                .and_then(|pane_in| pane_in.drop_rect)
+                .expect("an outline while the pane hovers");
+            assert_eq!(
+                layout_of(h.backend.state()),
+                before,
+                "measuring the outline leaves the workspace alone"
+            );
+            h.host(TerminalEvent::Drop {
+                position: point,
+                operations: DropOperations::MOVE,
+                mimes,
+            });
+            assert!(
+                h.sent_to_host()
+                    .contains(&ProgramCommand::RequestData(DataTarget::Mime { index: 1 }))
+            );
+            let payload = format!(
+                r#"{{"session":{},"pane":{moved},"generation":4}}"#,
+                serde_json::to_string(&session).unwrap()
+            );
+            for (bytes, end) in [(payload.into_bytes(), false), (Vec::new(), true)] {
+                h.host(TerminalEvent::Data {
+                    target: DataTarget::Mime { index: 1 },
+                    kind: None,
+                    remote: false,
+                    bytes,
+                    end,
+                });
+            }
+            assert!(h.sent_to_host().contains(&ProgramCommand::FinishDrop {
+                operation: DropOperation::Move
+            }));
+            let state = h.backend.state();
+            assert!(state.current().workspaces[1].panes.is_empty());
+            assert!(
+                !state.drag_and_drop.is_away(moved),
+                "back, it is drawn again"
+            );
+            let viewport = h.backend.viewport();
+            let landed = crate::layout::placement_for(
+                &crate::layout::workspace_target_rects(
+                    state.active_workspace_ref(),
+                    state.layout_bounds(viewport),
+                    state.layout_top_gap(),
+                    state.tile_gap(),
+                ),
+                moved,
+            );
+            assert_eq!(landed, Some(outline), "returning: {returning}");
+        });
+    }
+
+    /// A workspace tab dropped here from another window: this window asks the session server for
+    /// the workspace and goes to it once it arrives.
+    #[test]
+    fn a_workspace_dropped_from_another_window_is_claimed_and_shown() {
+        crate::test_support::on_large_stack(|| {
+            let mut h = harness();
+            let session = crate::session::protocol::SessionInstanceId::generate();
+            {
+                let attachment = h.backend.state_mut().current_mut();
+                attachment.session_attached = true;
+                attachment.session_instance = Some(session.clone());
+                attachment.workspaces[2].panes.push(crate::state::Pane::new(
+                    9,
+                    100,
+                    FloatRect::default(),
+                ));
+                attachment.workspaces[2].window = Some(7);
+            }
+            let mimes = vec![Arc::from(crate::ops::workspace_drag::WORKSPACE_MIME)];
+            let point = h.at(1, 1);
+            h.host(TerminalEvent::DragOver {
+                position: point,
+                operations: DropOperations::MOVE,
+                mimes: Some(mimes.clone()),
+            });
+            h.host(TerminalEvent::Drop {
+                position: point,
+                operations: DropOperations::MOVE,
+                mimes,
+            });
+            assert!(
+                h.sent_to_host()
+                    .contains(&ProgramCommand::RequestData(DataTarget::Mime { index: 1 }))
+            );
+            let payload = format!(
+                r#"{{"session":{},"slot":2,"window":7}}"#,
+                serde_json::to_string(&session).unwrap()
+            );
+            h.host(TerminalEvent::Data {
+                target: DataTarget::Mime { index: 1 },
+                kind: None,
+                remote: false,
+                bytes: payload.into_bytes(),
+                end: true,
+            });
+            assert!(h.sent_to_host().contains(&ProgramCommand::FinishDrop {
+                operation: DropOperation::Move
+            }));
+            let claimed = h.outbound.try_iter().any(|message| {
+                matches!(
+                    message,
+                    ClientOutbound::Control(ClientMessage::ClaimWorkspace {
+                        index: 2,
+                        from: Some(7)
+                    })
+                )
+            });
+            assert!(claimed, "the window asks the server for the workspace");
+            assert_eq!(h.backend.state().current().active_workspace, 0);
+
+            // The server gives it to the main view.
+            h.backend.state_mut().current_mut().workspaces[2].window = None;
+            h.backend.dispatch(crate::Msg::RefreshPaintLayers).unwrap();
+            assert_eq!(h.backend.state().current().active_workspace, 2);
+        });
+    }
+
+    /// A workspace tab dragged out of the window and dropped where no window takes it opens in a
+    /// window of its own.
+    #[test]
+    fn a_workspace_tab_dropped_outside_every_window_opens_in_a_new_one() {
+        crate::test_support::on_large_stack(|| {
+            let mut h = harness();
+            {
+                let state = h.backend.state_mut();
+                state.config.input.frontend = crate::config::InputFrontend::Desktop;
+                let attachment = state.current_mut();
+                attachment.session_name = Some("demo".into());
+                attachment.session_attached = true;
+                attachment.session_instance =
+                    Some(crate::session::protocol::SessionInstanceId::generate());
+                attachment.workspaces[1].panes.push(crate::state::Pane::new(
+                    9,
+                    100,
+                    FloatRect::default(),
+                ));
+            }
+            h.backend
+                .dispatch(crate::Msg::WorkspaceTabOutside(1))
+                .unwrap();
+            let sent = h.sent_to_host();
+            assert!(sent.iter().any(|command| matches!(
+                command,
+                ProgramCommand::Offer { mimes, .. }
+                    if mimes[..] == [Arc::from(crate::ops::workspace_drag::WORKSPACE_MIME)]
+            )));
+            assert!(sent.contains(&ProgramCommand::StartDrag));
+            let _ = h.backend.take_host_calls();
+
+            h.host(TerminalEvent::DragStarted);
+            h.host(TerminalEvent::DragFinished {
+                canceled: true,
+                operation: None,
+            });
+
+            assert!(h.backend.state().current().workspaces[1].window.is_some());
+            assert!(
+                h.backend
+                    .take_host_calls()
+                    .iter()
+                    .any(|call| matches!(call, tui_lipan::host::HostCall::OpenWindow { .. }))
+            );
+        });
+    }
+
+    /// The main window's only workspace with panes stays: its tab does not leave the window.
+    #[test]
+    fn the_main_windows_last_workspace_does_not_drag_out() {
+        crate::test_support::on_large_stack(|| {
+            let mut h = harness();
+            {
+                let attachment = h.backend.state_mut().current_mut();
+                attachment.session_attached = true;
+                attachment.session_instance =
+                    Some(crate::session::protocol::SessionInstanceId::generate());
+            }
+            h.backend
+                .dispatch(crate::Msg::WorkspaceTabOutside(0))
+                .unwrap();
+            assert!(
+                !h.sent_to_host().contains(&ProgramCommand::StartDrag),
+                "nothing would be left here"
+            );
+        });
+    }
+
     #[test]
     fn rozi_registers_with_the_host_and_offers_drags_while_a_pane_does() {
         crate::test_support::on_large_stack(|| {
             let mut h = harness();
             h.backend.dispatch(crate::Msg::RefreshPaintLayers).unwrap();
             let registered = h.sent_to_host();
+            // The recording host has windows, so panes dragged between them arrive as drops.
             assert!(
-                matches!(&registered[..], [ProgramCommand::AcceptDrops { mimes }, ..] if mimes.is_empty()),
+                matches!(&registered[..], [ProgramCommand::AcceptDrops { mimes }, ..] if mimes[..] == [Arc::from("application/x-rozi-pane"), Arc::from("application/x-rozi-workspace")]),
                 "{registered:?}"
             );
             assert!(
@@ -687,10 +942,8 @@ mod tests {
             h.backend.dispatch(crate::Msg::RefreshPaintLayers).unwrap();
             assert_eq!(
                 h.sent_to_host(),
-                [
-                    ProgramCommand::StopAcceptingDrops,
-                    ProgramCommand::StopOfferingDrags
-                ]
+                [ProgramCommand::StopOfferingDrags],
+                "turning drag and drop off for programs still lets panes move between windows"
             );
         });
     }

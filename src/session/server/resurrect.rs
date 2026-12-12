@@ -2777,6 +2777,7 @@ mod tests {
                     shares_filesystem: true,
                     expected_server_nonce: None,
                     handoff_token: None,
+                    window: None,
                 },
             );
             let messages =

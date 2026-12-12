@@ -140,7 +140,11 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     for command in BUILTIN_COMMANDS {
         if matches!(
             command.action,
-            Action::Zoom(_) | Action::NewWindow | Action::TearOffPane
+            Action::Zoom(_)
+                | Action::NewWindow
+                | Action::TearOffPane
+                | Action::TearOffWorkspace
+                | Action::ReturnWorkspace
         ) && config.input.frontend == crate::config::InputFrontend::Terminal
         {
             continue;
@@ -432,6 +436,16 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
                 && state
                     .focused_pane()
                     .is_some_and(|id| crate::ops::window::can_tear_off_pane(state, id))
+        }
+        Action::TearOffWorkspace => {
+            state.config.input.frontend != crate::config::InputFrontend::Terminal
+                && crate::ops::window::can_tear_off_workspace(
+                    state,
+                    state.current().active_workspace,
+                )
+        }
+        Action::ReturnWorkspace => {
+            crate::ops::window::can_return_workspace(state, state.current().active_workspace)
         }
         Action::RespawnPane => state.focused_pane().is_some_and(|focused| {
             state

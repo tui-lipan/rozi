@@ -276,6 +276,7 @@ pub(super) fn attach_client(server: &mut SessionServer) -> (ClientId, UnixStream
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     assert!(matches!(
@@ -317,6 +318,7 @@ fn attach_read_only_client(server: &mut SessionServer) -> (ClientId, UnixStream)
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     (id, stream)
@@ -413,6 +415,7 @@ fn a_client_that_cannot_reach_the_filesystem_switches_panes_to_inline_relay() {
             shares_filesystem: false,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     assert_eq!(
@@ -446,6 +449,7 @@ fn inline_relay_sends_edits_only_while_every_client_applies_them() {
                 shares_filesystem: false,
                 expected_server_nonce: None,
                 handoff_token: None,
+                window: None,
             },
         );
         (client, stream)
@@ -476,6 +480,7 @@ fn attach_remote_client(server: &mut SessionServer) -> (ClientId, UnixStream) {
             shares_filesystem: false,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     (remote, stream)
@@ -1696,6 +1701,7 @@ fn attach_offering(
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     assert!(server.client_attached(id));
@@ -1733,6 +1739,7 @@ fn runtime_metrics_request_serves_peers_that_negotiated_it() {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     assert!(
@@ -1874,6 +1881,7 @@ fn attach_negotiates_capabilities_and_serves_only_the_agreed_ones() {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     };
     let agreed =
         |server: &SessionServer, client_id: ClientId| match attached_reply(server, client_id) {
@@ -2701,6 +2709,7 @@ fn attach_reports_protocol_mismatch() {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     assert!(
@@ -2730,6 +2739,7 @@ fn attach_requires_the_just_started_servers_nonce() {
             shares_filesystem: true,
             expected_server_nonce: Some("proxy-b".to_string()),
             handoff_token: None,
+            window: None,
         },
     );
     assert!(matches!(
@@ -2751,6 +2761,7 @@ fn attach_requires_the_just_started_servers_nonce() {
             shares_filesystem: true,
             expected_server_nonce: Some("proxy-a".to_string()),
             handoff_token: None,
+            window: None,
         },
     );
     assert!(matches!(
@@ -3423,6 +3434,9 @@ pub(super) fn shared_layout_for_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                 })
                 .collect(),
+            canvas: None,
+            window: None,
+            reopen: None,
         }],
     }
 }
@@ -5145,6 +5159,7 @@ fn attach_streams_full_osc_stores_under_frame_and_backlog_limits() {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         }),
     );
     let controls = decode_outbox_controls(server.client_mut(client).unwrap());
@@ -5286,6 +5301,7 @@ fn attach_reports_layout_and_panes() {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     let ServerMessage::Attached {
@@ -8936,6 +8952,9 @@ impl EventParityHarness {
                     rect: None,
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                 }],
+                canvas: None,
+                window: None,
+                reopen: None,
             }],
         });
 
@@ -8992,6 +9011,7 @@ impl EventParityHarness {
                 shares_filesystem: true,
                 expected_server_nonce: None,
                 handoff_token: None,
+                window: None,
             }),
         );
         self.deliver();
@@ -9302,6 +9322,7 @@ fn run_session_event_parity_mutations(harness: &mut EventParityHarness) {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         }),
     );
     harness.deliver();

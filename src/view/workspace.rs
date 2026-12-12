@@ -140,6 +140,85 @@ struct PaneDrag {
 /// the workspace layer alone - the scratchpad is client-local, so no other client can be dragging
 /// inside it - and only while the pane is really in this workspace, because the follower chooses
 /// its own active workspace and may not be watching the one the controller is rearranging.
+/// The picture of pane `id`, which a drag is carrying out of the window, on its way from where the
+/// lifted pane was into the picture beside the pointer: its root rect and element. `None` once it
+/// has got there, or when there is no picture.
+fn leaving_picture(
+    ctx: &Context<AppRoot>,
+    id: PaneId,
+    bounds: FloatRect,
+    floating_bounds: FloatRect,
+    top_offset: u16,
+) -> Option<(FloatRect, Element)> {
+    let to = ctx.state.drag_and_drop.leave_to(id)?;
+    let leaving = ctx
+        .state
+        .drag_and_drop
+        .leaving
+        .as_ref()
+        .filter(|leaving| leaving.pane_id == id)?;
+    let progress = ctx.transition(
+        crate::ops::window_drag::leave_key(id),
+        1.0_f32,
+        crate::ops::window_drag::LEAVE,
+    );
+    if progress >= 1.0 {
+        return None;
+    }
+    let lifted = canvas_rect_to_root(
+        clamp_floating_rect(
+            leaving.drag_rect,
+            if leaving.floating {
+                floating_bounds
+            } else {
+                bounds
+            },
+        ),
+        top_offset,
+    );
+    // The picture's shape, centred in the lifted pane, so it fills its box all the way.
+    let aspect = to.w / to.h.max(f32::EPSILON);
+    let from = if lifted.w / lifted.h.max(f32::EPSILON) > aspect {
+        let w = lifted.h * aspect;
+        FloatRect {
+            x: lifted.x + (lifted.w - w) / 2.0,
+            w,
+            ..lifted
+        }
+    } else {
+        let h = lifted.w / aspect;
+        FloatRect {
+            y: lifted.y + (lifted.h - h) / 2.0,
+            h,
+            ..lifted
+        }
+    };
+    let lerp = |a: f32, b: f32| a + (b - a) * progress;
+    let rect = FloatRect {
+        x: lerp(from.x, to.x),
+        y: lerp(from.y, to.y),
+        w: lerp(from.w, to.w).max(1.0),
+        h: lerp(from.h, to.h).max(1.0),
+    };
+    let cell = FloatRect {
+        x: rect.x.floor(),
+        y: rect.y.floor(),
+        w: rect.w.round().max(1.0),
+        h: rect.h.round().max(1.0),
+    };
+    let picture = Image::from_bytes(std::sync::Arc::clone(&leaving.png))
+        .fit(ImageFit::Scale)
+        .width(Length::Percent(100))
+        .height(Length::Percent(100));
+    let element = Animated::new(picture)
+        .promote_surface(true)
+        .surface_offset(rect.x - cell.x, rect.y - cell.y)
+        .surface_chrome(Some(animation::lifted_pane_chrome()))
+        .opacity(ctx.state.config.desktop_floating_inactive_opacity)
+        .key(format!("rozi-pane-leaving-{id}"));
+    Some((cell, element))
+}
+
 fn layer_drag(
     ctx: &Context<AppRoot>,
     layer: &WorkspaceLayer<'_>,
@@ -226,7 +305,17 @@ fn drop_outline(
         .state
         .moving_pane
         .filter(|session| !session.was_floating && here(session.id));
-    let drop = session.and_then(|session| session.drop_rect);
+    // A pane from another desktop window lands in the workspace this window shows.
+    let incoming = ctx
+        .state
+        .drag_and_drop
+        .pane_in
+        .as_ref()
+        .and_then(|pane_in| pane_in.drop_rect)
+        .filter(|_| {
+            !layer.scratch && std::ptr::eq(layer.workspace, ctx.state.active_workspace_ref())
+        });
+    let drop = session.and_then(|session| session.drop_rect).or(incoming);
     let (fade, glide) = if animations.enabled {
         // The ordinary geometry glide, trimmed for long jumps: 30% shorter by 60 cells, so
         // sweeping a pane across the screen does not leave the outline trailing the pointer.
@@ -321,9 +410,18 @@ pub(crate) fn render_workspace_panes(
     // dropdown does not exclude a workspace pane, nor the workspace a scratch pane.
     let moving_here = |id: PaneId| workspace.panes.iter().any(|pane| pane.id == id);
     let dragged = layer_drag(ctx, layer, &moving_here);
+    // A tile away in a drag to another window has left: the others close the gap.
+    let away_tiled = ctx.state.drag_and_drop.away().filter(|id| {
+        !layer.scratch
+            && workspace
+                .panes
+                .iter()
+                .any(|pane| pane.id == *id && !pane.floating)
+    });
     let moving_tiled = dragged
         .filter(|drag| !drag.floating)
-        .map(|drag| drag.pane_id);
+        .map(|drag| drag.pane_id)
+        .or(away_tiled);
     let placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
         workspace,
         bounds,
@@ -369,6 +467,17 @@ pub(crate) fn render_workspace_panes(
         .is_some()
     }) {
         if !layer.panes.includes(pane) {
+            continue;
+        }
+        // A pane away in a drag to another window shows only beside the pointer, once it has
+        // shrunk into the picture of it there.
+        if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
+            if pane_surfaces
+                && let Some((rect, element)) =
+                    leaving_picture(ctx, pane.id, bounds, layer.floating_bounds, top_offset)
+            {
+                floating_panes.push((rect, element, false));
+            }
             continue;
         }
         // Floating geometry is stored in canvas-origin coordinates; translate it by the (possibly
@@ -812,12 +921,20 @@ pub(crate) fn render_workspace_panes(
             let motion_from = if layer.scratch {
                 None
             } else {
-                ctx.state
+                let pinned = ctx
+                    .state
                     .pinned_when_drawn
                     .borrow_mut()
                     .insert(pane.id, (pane.pinned, layout_rect))
                     .filter(|(was_pinned, _)| *was_pinned != pane.pinned)
-                    .map(|(_, rect)| rect.to_rect())
+                    .map(|(_, rect)| rect.to_rect());
+                // A pane dropped from another window starts where its picture was.
+                let arrival = &ctx.state.drag_and_drop.arrival;
+                let arrived = arrival.get().filter(|(id, _)| *id == pane.id);
+                if arrived.is_some() {
+                    arrival.set(None);
+                }
+                arrived.map(|(_, rect)| rect.to_rect()).or(pinned)
             };
             animation::pane_surface(
                 element,

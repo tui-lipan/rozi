@@ -88,6 +88,7 @@ fn restart_restores_layout_and_pane_replay(migrate_v2: bool) {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     });
     read_until(&mut client, |frame| {
         matches!(frame, Frame::Control(ServerMessage::Attached { .. }))
@@ -340,6 +341,9 @@ fn pane_layout() -> SharedLayout {
                 rect: None,
                 scrollable_width: rozi::layout::model::DEFAULT_SCROLLABLE_WIDTH,
             }],
+            canvas: None,
+            window: None,
+            reopen: None,
         }],
     }
 }

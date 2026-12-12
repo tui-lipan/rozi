@@ -401,6 +401,7 @@ pub(crate) fn attach_message(session: &str, label: &str) -> ClientMessage {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     }
 }
 
@@ -601,6 +602,9 @@ pub(crate) fn spawn_placement(
                         scrollable_width: 0.5,
                     })
                     .collect(),
+                canvas: None,
+                window: None,
+                reopen: None,
             }],
         },
     }

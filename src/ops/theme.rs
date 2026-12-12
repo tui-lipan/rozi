@@ -5,7 +5,7 @@ use tui_lipan::{CaretPalette, CaretShape, TerminalColorPalette, ThemeWatcher};
 
 use crate::config::BadgeColor;
 use crate::ops::focus::request_theme_picker_focus;
-use crate::state::{AlertPaint, Mode, State, ThemePickerPreview, ensure_rozi_color};
+use crate::state::{AlertPaint, Mode, State, ThemePairSlot, ThemePickerPreview, ensure_rozi_color};
 use crate::{AppRoot, Msg, schedule_theme_tick};
 
 /// Resolve the client cursor preference onto a caret palette without mutating the stored theme.
@@ -180,10 +180,45 @@ pub(crate) fn apply_backdrop_policy(
 /// that theme, so an invalid edit does not fall through to Lipan.
 pub(crate) fn reapply_active_theme(ctx: &mut Context<AppRoot>) -> Update {
     let configured_name = ctx.state.config.theme.name.clone();
-    let resolved = crate::config::resolve_theme(&configured_name, ctx.host_terminal_colors());
+    let resolved = resolve_configured(ctx, &configured_name);
     let theme = theme_to_install(ctx, &resolved, &configured_name);
+    let start_tick = sync_theme_watcher(ctx, resolved.watch_path.as_deref());
     apply_resolved_theme(ctx, theme);
-    Update::full()
+    if start_tick {
+        Update::full_with_command(schedule_theme_tick(ctx.link()))
+    } else {
+        Update::full()
+    }
+}
+
+pub(crate) fn resolve_configured(
+    ctx: &Context<AppRoot>,
+    name: &str,
+) -> crate::config::ResolvedTheme {
+    let theme = &ctx.state.config.theme;
+    let desktop = matches!(
+        ctx.state.config.input.frontend,
+        crate::config::InputFrontend::Desktop | crate::config::InputFrontend::MacosDesktop
+    )
+    .then_some(crate::config::DesktopSystemTheme {
+        scheme: ctx.host_color_scheme(),
+        dark: theme.dark.as_str(),
+        light: theme.light.as_str(),
+    });
+    crate::config::resolve_theme_with(name, ctx.host_terminal_colors(), desktop)
+}
+
+fn sync_theme_watcher(ctx: &mut Context<AppRoot>, watch_path: Option<&std::path::Path>) -> bool {
+    let unchanged = match (&ctx.state.theme_watcher, watch_path) {
+        (Some(watcher), Some(path)) => watcher.path() == path,
+        (None, None) => true,
+        _ => false,
+    };
+    if unchanged {
+        false
+    } else {
+        install_theme_watcher(ctx, watch_path)
+    }
 }
 
 /// The theme a resolve should paint. A file that no longer parses keeps the cached theme when
@@ -234,17 +269,22 @@ pub(crate) fn theme_tick(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(crate) fn open_theme_picker(ctx: &mut Context<AppRoot>) -> Update {
+    open_theme_picker_for(ctx, ThemePairSlot::Active)
+}
+
+pub(crate) fn open_theme_picker_for(ctx: &mut Context<AppRoot>, slot: ThemePairSlot) -> Update {
     if ctx.state.theme_picker_preview.is_none() {
         ctx.state.theme_picker_preview = Some(ThemePickerPreview {
             theme: ctx.state.theme.clone(),
         });
     }
-    // Open highlighting the active theme; from here the highlight is user-owned (see
-    // `theme_picker_selected`), so filtering no longer snaps back to this row.
-    let current = &ctx.state.config.theme.name;
-    ctx.state.theme_picker_selected = crate::config::theme_choices()
+    ctx.state.theme_picker_slot = slot;
+    // Open highlighting the configured theme for this slot; from here the highlight is user-owned
+    // (see `theme_picker_selected`), so filtering no longer snaps back to this row.
+    let current = theme_slot_name(&ctx.state.config.theme, slot);
+    ctx.state.theme_picker_selected = picker_choices(ctx.state.theme_picker_slot)
         .iter()
-        .position(|choice| &choice.id() == current);
+        .position(|choice| choice.id() == current);
     ctx.state.show_theme_picker = true;
     // Opened from Settings' `Theme` row, cancelling or picking a theme returns
     // there; opened standalone (keybinding, palette) it leads back to the pane.
@@ -267,7 +307,7 @@ pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update 
     if !ctx.state.show_theme_picker {
         return Update::none();
     }
-    let choices = crate::config::theme_choices();
+    let choices = picker_choices(ctx.state.theme_picker_slot);
     let Some(choice) = choices.get(index) else {
         return Update::none();
     };
@@ -278,12 +318,13 @@ pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update 
             theme: ctx.state.theme.clone(),
         });
     }
-    let resolved = crate::config::resolve_theme(&choice.id(), ctx.host_terminal_colors()).theme;
+    let resolved = resolve_configured(ctx, &choice.id()).theme;
     install_theme(ctx, resolved, false);
     Update::full()
 }
 
 pub(crate) fn cancel_theme_picker(ctx: &mut Context<AppRoot>) {
+    ctx.state.theme_picker_slot = ThemePairSlot::Active;
     if let Some(preview) = ctx.state.theme_picker_preview.take() {
         ctx.state.theme = preview.theme;
         apply_terminal_palette_to_state(&mut ctx.state);
@@ -303,15 +344,21 @@ fn close_after_theme_pick(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(crate) fn select_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    let choices = crate::config::theme_choices();
+    let choices = picker_choices(ctx.state.theme_picker_slot);
     let Some(choice) = choices.get(index) else {
+        ctx.state.theme_picker_slot = ThemePairSlot::Active;
         ctx.state.theme_picker_selected = None;
         ctx.state.show_theme_picker = false;
         ctx.state.commands_dirty = true;
         return close_after_theme_pick(ctx);
     };
     let name = choice.id();
-    let resolved = crate::config::resolve_theme(&name, ctx.host_terminal_colors());
+    let slot = ctx.state.theme_picker_slot;
+    ctx.state.theme_picker_slot = ThemePairSlot::Active;
+    if slot != ThemePairSlot::Active {
+        return select_paired_theme(ctx, slot, name);
+    }
+    let resolved = resolve_configured(ctx, &name);
     for warning in &resolved.warnings {
         crate::pane::pty_events::notify_error(ctx, "Theme warning", warning.clone());
     }
@@ -335,6 +382,62 @@ pub(crate) fn select_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
         Update::full_with_command(schedule_theme_tick(ctx.link()))
     } else {
         closed
+    }
+}
+
+pub(crate) fn picker_choices(slot: ThemePairSlot) -> Vec<crate::config::ThemeChoice> {
+    let mut choices = crate::config::theme_choices();
+    // The automatic choice cannot be its own dark or light theme.
+    if slot != ThemePairSlot::Active {
+        choices.retain(|choice| !matches!(choice, crate::config::ThemeChoice::System));
+    }
+    choices
+}
+
+pub(crate) fn theme_slot_name(theme: &crate::config::ThemeConfig, slot: ThemePairSlot) -> &str {
+    match slot {
+        ThemePairSlot::Active => theme.name.as_str(),
+        ThemePairSlot::Dark => theme.dark.as_str(),
+        ThemePairSlot::Light => theme.light.as_str(),
+    }
+}
+
+fn select_paired_theme(ctx: &mut Context<AppRoot>, slot: ThemePairSlot, name: String) -> Update {
+    match slot {
+        ThemePairSlot::Dark => ctx.state.config.theme.dark.clone_from(&name),
+        ThemePairSlot::Light => ctx.state.config.theme.light.clone_from(&name),
+        ThemePairSlot::Active => {}
+    }
+    ctx.state.theme_picker_preview = None;
+    ctx.state.theme_picker_selected = None;
+    ctx.state.show_theme_picker = false;
+    ctx.state.commands_dirty = true;
+    ctx.state.settings_selected = Some(match slot {
+        ThemePairSlot::Dark => crate::state::SettingsAction::ThemeDark,
+        ThemePairSlot::Light => crate::state::SettingsAction::ThemeLight,
+        ThemePairSlot::Active => crate::state::SettingsAction::Theme,
+    });
+    let configured_name = ctx.state.config.theme.name.clone();
+    let resolved = resolve_configured(ctx, &configured_name);
+    let theme = theme_to_install(ctx, &resolved, &configured_name);
+    let start_tick = sync_theme_watcher(ctx, resolved.watch_path.as_deref());
+    apply_resolved_theme(ctx, theme);
+    for warning in &resolved.warnings {
+        crate::pane::pty_events::notify_error(ctx, "Theme warning", warning.clone());
+    }
+    let key = match slot {
+        ThemePairSlot::Dark => "dark",
+        ThemePairSlot::Light => "light",
+        ThemePairSlot::Active => "name",
+    };
+    if let Err(err) = crate::config::persist_theme_key(key, &name) {
+        crate::pane::pty_events::notify_error(ctx, "Theme not saved", err);
+    }
+    let restored = crate::ops::overlay_return::finish(ctx);
+    if start_tick {
+        Update::full_with_command(schedule_theme_tick(ctx.link()))
+    } else {
+        restored
     }
 }
 

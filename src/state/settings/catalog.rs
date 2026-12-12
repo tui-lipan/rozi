@@ -413,6 +413,20 @@ pub static SETTINGS: &[SettingSpec] = {
             Custom,
         ),
         row(
+            ThemeDark,
+            G::Appearance,
+            "Dark theme",
+            &["system", "appearance"],
+            Custom,
+        ),
+        row(
+            ThemeLight,
+            G::Appearance,
+            "Light theme",
+            &["system", "appearance"],
+            Custom,
+        ),
+        row(
             ToggleNerdIcons,
             G::Appearance,
             "Nerd icons",

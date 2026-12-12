@@ -12,6 +12,10 @@ use tui_lipan::{Color, ScrollbarPalette, Style, SurfacePalette, Theme, ThemePale
 /// split does not change what is on screen.
 pub const ROZI_ROSE: u32 = 0xFD4A80;
 
+/// Rose used by [`ThemePreset::ROZI_LIGHT`]. Darker than [`ROZI_ROSE`] so it stays readable on
+/// the light backdrop.
+pub const ROZI_ROSE_LIGHT: u32 = 0xE2186A;
+
 /// Chrome colors specific to the multiplexer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RoziChrome {
@@ -483,18 +487,33 @@ pub(crate) fn next_badge_cap_style(style: CapStyle) -> CapStyle {
     step_ring(BADGE_CAP_STYLES, style, false)
 }
 
+/// Which `[theme]` key the theme picker writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemePairSlot {
+    /// `[theme].name`, the theme on screen.
+    #[default]
+    Active,
+    /// `[theme].dark`, used when rozi-desktop follows a dark OS appearance.
+    Dark,
+    /// `[theme].light`, used when rozi-desktop follows a light OS appearance.
+    Light,
+}
+
 /// A built-in theme: Rozi's own palette or any preset shipped by `tui-lipan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemePreset(&'static str);
 
 impl ThemePreset {
     pub const ROZI: Self = Self("rozi");
+    pub const ROZI_LIGHT: Self = Self("rozi-light");
     pub const LIPAN: Self = Self("lipan");
     pub const ANSI: Self = Self("ansi");
 
-    /// Every built-in theme: Rozi first, then every preset `tui-lipan` ships.
+    /// Every built-in theme: Rozi's dark and light presets first, then every preset `tui-lipan`
+    /// ships.
     pub fn all() -> Vec<Self> {
-        std::iter::once(Self::ROZI)
+        [Self::ROZI, Self::ROZI_LIGHT]
+            .into_iter()
             .chain(
                 tui_lipan::style::presets::PRESET_NAMES
                     .iter()
@@ -534,7 +553,7 @@ impl ThemePreset {
     }
 
     pub const fn is_signature(self) -> bool {
-        matches!(self.0.as_bytes(), b"rozi" | b"lipan")
+        matches!(self.0.as_bytes(), b"rozi" | b"rozi-light" | b"lipan")
     }
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -542,6 +561,7 @@ impl ThemePreset {
         match normalized.as_str() {
             // `default` follows the default rather than naming a palette, so it moved with it.
             "rozi" | "default" => Some(Self::ROZI),
+            "rozilight" => Some(Self::ROZI_LIGHT),
             "tuilipan" => Some(Self::LIPAN),
             "gruvbox" => Self::from_framework_name("gruvbox-dark"),
             "catppuccin" => Self::from_framework_name("catppuccin-mocha"),
@@ -565,6 +585,8 @@ impl ThemePreset {
     pub fn theme(self) -> Theme {
         let theme = if self == Self::ROZI {
             rozi_theme()
+        } else if self == Self::ROZI_LIGHT {
+            rozi_light_theme()
         } else {
             tui_lipan::style::presets::preset_by_name(self.0)
                 .expect("ThemePreset only wraps tui_lipan::style::presets::PRESET_NAMES")
@@ -625,6 +647,49 @@ fn rozi_theme() -> Theme {
     // Chrome is the same rose as `accent`. Call sites that mean headers and persistent styling
     // read this extension; focus and active state keep reading `accent`.
     theme.with_extension(RoziColor::rose())
+}
+
+fn rozi_light_theme() -> Theme {
+    let background = Color::hex_u24(0xF6F5FB);
+    let text = Color::hex_u24(0x1B1830);
+    let rose = Color::hex_u24(ROZI_ROSE_LIGHT);
+    let violet = Color::hex_u24(0x7C3AED);
+    let mut theme = ThemePalette::new(text, background, rose)
+        .selection(violet)
+        .text_selection(rose)
+        .border(Color::hex_u24(0xD4D1E4))
+        .muted(Color::hex_u24(0x5E5A78))
+        .scrollbar(Color::hex_u24(0xC4C0D6))
+        .success(Color::hex_u24(0x178A45))
+        .warning(Color::hex_u24(0xA16207))
+        .error(Color::hex_u24(0xDC2626))
+        .info(Color::hex_u24(0x3B6FD6))
+        .into_theme();
+
+    theme.surface = SurfacePalette {
+        backdrop: background,
+        panel: Color::hex_u24(0xEEEDF6),
+        element: Color::hex_u24(0xEEEDF6),
+        menu: Color::hex_u24(0xE4E2F0),
+    };
+    theme.selection = Style::new().fg(Color::hex_u24(0xF8F6FF)).bg(violet);
+    theme.text_selection = Style::new()
+        .fg(text)
+        .bg(background.blend_toward(rose, 0.18));
+    theme.border_active = rose;
+    theme.focus = Style::new().fg(rose);
+    theme.scrollbar = ScrollbarPalette {
+        track: Some(Color::hex_u24(0xEEEDF6)),
+        thumb: Color::hex_u24(0xC4C0D6),
+        thumb_focus: Some(rose),
+    };
+    theme.splitter = SplitterPalette {
+        hover: violet,
+        active: Color::hex_u24(0x1F8A62),
+    };
+    theme.with_extension(RoziColor {
+        style: Style::new().fg(rose),
+    })
 }
 
 pub struct ThemePickerPreview {
@@ -776,6 +841,34 @@ mod tests {
         assert_eq!(theme.border_active, Color::hex_u24(ROZI_ROSE));
         assert_eq!(theme.selection.bg, Some(Color::hex_u24(0x982BF2).into()));
         assert_eq!(theme.primary.fg, Some(Color::hex_u24(0xCCD0E6).into()));
+    }
+
+    #[test]
+    fn rozi_light_is_the_light_counterpart_of_rozi() {
+        let theme = ThemePreset::ROZI_LIGHT.theme();
+
+        assert!(ThemePreset::ROZI_LIGHT.is_light());
+        assert!(ThemePreset::ROZI_LIGHT.is_signature());
+        assert!(!theme.surface.backdrop.is_dark());
+        assert_eq!(theme.surface.backdrop, Color::hex_u24(0xF6F5FB));
+        assert_eq!(theme.surface.panel, Color::hex_u24(0xEEEDF6));
+        assert_eq!(
+            theme.accent.fg,
+            Some(Color::hex_u24(ROZI_ROSE_LIGHT).into())
+        );
+        assert_eq!(
+            rozi_style(&theme).fg,
+            Some(Color::hex_u24(ROZI_ROSE_LIGHT).into())
+        );
+        assert_eq!(theme.primary.fg, Some(Color::hex_u24(0x1B1830).into()));
+        assert_eq!(
+            ThemePreset::parse("rozi-light"),
+            Some(ThemePreset::ROZI_LIGHT)
+        );
+        assert_eq!(
+            ThemePreset::parse("Rozi Light"),
+            Some(ThemePreset::ROZI_LIGHT)
+        );
     }
 
     #[test]

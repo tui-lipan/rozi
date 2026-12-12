@@ -191,17 +191,22 @@ pub fn scheme_shortcuts(input: &InputConfig, key: &str) -> Vec<KeyBinding> {
 
 #[derive(Clone, Debug)]
 pub struct ThemeConfig {
-    /// Name of the active theme: a built-in preset id, the reserved name `system` (derive
-    /// colors from the host terminal), or the file stem of a custom theme in
-    /// [`crate::config::themes_dir`].
+    /// Name of the active theme: a built-in preset id, the reserved name `system` (adapt to the
+    /// environment), or the file stem of a custom theme in [`crate::config::themes_dir`].
     /// A custom file shadows a built-in of the same name.
     pub name: String,
+    /// Theme used when `name` is `system` and rozi-desktop reports a dark appearance.
+    pub dark: String,
+    /// Theme used when `name` is `system` and rozi-desktop reports a light appearance.
+    pub light: String,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
             name: ThemePreset::ROZI.id().to_string(),
+            dark: ThemePreset::ROZI.id().to_string(),
+            light: ThemePreset::ROZI_LIGHT.id().to_string(),
         }
     }
 }

@@ -278,6 +278,9 @@ when they move between windows.
   workspace to main window** (`return-workspace`) are on the tab's menu and in the palette.
 - **New window** (`new-window`) opens a detached window with a shell in a workspace of its own.
 
+A dragged pane or tab opens its new window at the pointer on macOS and Windows. Press Esc during
+the drag to leave it where it was.
+
 A detached window's workbar lists only its own workspaces, and hides while the window holds a
 single pane. The main window keeps a dimmed tab for each workspace a detached window shows.
 Choosing that tab, selecting a pane in the agent picker or sidebar, or using a workspace key

@@ -3,7 +3,8 @@
 //! A tiled or floating pane dragged past the edge of its window becomes a drag the platform carries,
 //! so it can cross into another window, which the pointer could not reach otherwise. A window of
 //! the same session that it is dropped on takes it in at the drop point. Dropped anywhere else, it
-//! tears off into a window of its own, as releasing it outside the window always has.
+//! tears off into a window of its own at the pointer, as releasing it outside the window always
+//! has. Esc puts it back.
 
 use std::sync::Arc;
 
@@ -346,10 +347,11 @@ fn source_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
         | TerminalEvent::DragActionChanged { .. }
         | TerminalEvent::DragDropped
         | TerminalEvent::DragDataRequested { .. } => Some(Update::none()),
-        // A drag that was not canceled ended in a window that read the pane and took it.
-        TerminalEvent::DragFinished { canceled, .. } => {
+        // Dropped where nothing took it, the pane tears off; Esc puts it back. Otherwise a window
+        // read the pane and took it.
+        TerminalEvent::DragFinished { operation, .. } => {
             let out = ctx.state.drag_and_drop.pane_out.take()?;
-            if *canceled {
+            if *operation == Some(DropOperation::None) {
                 return Some(tear_off(ctx, out.pane_id));
             }
             Some(Update::full())
@@ -410,7 +412,7 @@ fn leave(ctx: &mut Context<AppRoot>, id: PaneId, picture: Option<(u32, u32)>) {
 /// Nothing took the pane: it opens in a window of its own, when it can.
 fn tear_off(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
     if crate::ops::window::can_tear_off_pane(&ctx.state, id) {
-        crate::ops::window::tear_off_pane_to_new_window(ctx, id)
+        crate::ops::window::tear_off_pane_to_new_window(ctx, id, true)
     } else {
         Update::full()
     }

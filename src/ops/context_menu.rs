@@ -658,7 +658,7 @@ fn workspace_entry(ctx: &mut Context<AppRoot>, slot: usize, entry: &str) -> Upda
             crate::actions::execute_action(ctx, Action::MoveWorkspace(slot, slot - 1))
         }
         MOVE_RIGHT => crate::actions::execute_action(ctx, Action::MoveWorkspace(slot, slot + 1)),
-        NEW_WINDOW => crate::ops::window::tear_off_workspace(ctx, slot),
+        NEW_WINDOW => crate::ops::window::tear_off_workspace(ctx, slot, false),
         MAIN_WINDOW => crate::ops::window::return_workspace_to_main(ctx, slot),
         KILL => admitted(ctx, Action::KillWorkspace, |ctx| {
             crate::ops::exit::kill_workspace(ctx, slot)

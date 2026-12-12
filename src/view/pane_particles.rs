@@ -493,8 +493,8 @@ impl PreparedCellEffect for ParticleFrame {
         }
         if let Some(spark) = self.sparks[y as usize * usize::from(self.bounds.w) + x as usize] {
             cell.set_symbol(spark.glyph.symbol());
-            cell.modifier = Default::default();
-            cell.set_fg(match (self.color, backdrop.bg) {
+            cell.set_modifiers(Default::default());
+            cell.set_fg(match (self.color, backdrop.bg()) {
                 (TerminalColor::Rgb(r, g, b), TerminalColor::Rgb(br, bg, bb)) => {
                     let mix = |a: u8, b: u8| {
                         let hot = f32::from(a) + (255.0 - f32::from(a)) * spark.heat;

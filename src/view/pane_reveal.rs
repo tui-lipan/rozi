@@ -419,7 +419,7 @@ impl CellEffect for SessionPortalEffect {
         }
         let ring = portal_ring_width(maximum, self.progress);
         let hash = pane_spatial_hash(position.x, position.y, Self::SEED);
-        let glyph_fg = self.ring.color_for(hash).unwrap_or(cell.fg);
+        let glyph_fg = self.ring.color_for(hash).unwrap_or(cell.fg());
         *cell = backdrop.clone();
         if self.progress > 0.0 && distance <= radius + ring && hash & 1 == 0 {
             cell.set_symbol(portal_symbol(hash));
@@ -585,7 +585,7 @@ impl RevealCell {
             Self::Content => {}
             Self::Backdrop => *cell = backdrop.clone(),
             Self::Frontier(symbol) => {
-                let foreground = cell.fg;
+                let foreground = cell.fg();
                 *cell = backdrop.clone();
                 cell.set_symbol(symbol);
                 cell.set_fg(foreground);
@@ -876,10 +876,11 @@ mod tests {
             assert_eq!(cell, content);
         } else {
             assert_eq!(
-                cell.bg, backdrop.bg,
+                cell.bg(),
+                backdrop.bg(),
                 "the frontier must not leave a pane-colored box"
             );
-            assert_eq!(cell.fg, content.fg);
+            assert_eq!(cell.fg(), content.fg());
         }
     }
 
@@ -964,7 +965,11 @@ mod tests {
                 effect.apply_with_backdrop(&mut cell, &old, &ctx);
                 if !matches!(cell.symbol(), "n" | "o") {
                     glyphs += 1;
-                    assert!(palette.contains(&cell.fg), "ring glyph in {:?}", cell.fg);
+                    assert!(
+                        palette.contains(&cell.fg()),
+                        "ring glyph in {:?}",
+                        cell.fg()
+                    );
                 }
             }
         }

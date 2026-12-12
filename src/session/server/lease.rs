@@ -75,10 +75,24 @@ impl SessionServer {
         if !self.may_spawn_shared(author) || request.owner.is_some() {
             return refused("not controller or read-only");
         }
-        let Some(placement) = placement else {
+        let Some(mut placement) = placement else {
             return refused("shared spawn requires an atomic layout placement");
         };
-        if placement.base_rev != self.layout_rev
+        let writer = self.layout_writer(author);
+        let stale = match writer {
+            Some(writer) => {
+                self.layout_commit_is_stale(author, writer, placement.base_rev, &placement.layout)
+            }
+            None => placement.base_rev != self.layout_rev,
+        };
+        if let (Some(writer), Some(current)) = (writer, self.layout.as_ref()) {
+            placement.layout = self.merge_layout_commit(
+                current,
+                std::mem::replace(&mut placement.layout, current.clone()),
+                writer,
+            );
+        }
+        if stale
             || placement.layout.validate().is_err()
             || !self.validate_spawn_placement(&placement.layout, &request)
         {
@@ -129,7 +143,7 @@ impl SessionServer {
         if author == 0 {
             self.controller.is_none()
         } else {
-            self.is_controller(author) && !self.client_read_only(author)
+            self.layout_writer(author).is_some()
         }
     }
 
@@ -165,12 +179,19 @@ impl SessionServer {
         layout: SharedLayout,
         live: bool,
     ) -> Vec<(Target, ServerMessage)> {
-        // Non-controller commits are silently dropped (client-side gating already blocks them;
-        // this is defense in depth). The follower resyncs its base rev from ControllerChanged.
-        if !self.is_controller(client_id) || self.client_read_only(client_id) {
+        // Commits from a client that arranges nothing are silently dropped (client-side gating
+        // already blocks them; this is defense in depth). A follower resyncs its base rev from
+        // ControllerChanged.
+        let Some(writer) = self.layout_writer(client_id) else {
             return Vec::new();
-        }
-        if base_rev != self.layout_rev
+        };
+        let stale = self.layout_commit_is_stale(client_id, writer, base_rev, &layout);
+        let layout = match self.layout.as_ref() {
+            Some(current) => self.merge_layout_commit(current, layout, writer),
+            None if writer == crate::layout::shared::LayoutWriter::Controller => layout,
+            None => return Vec::new(),
+        };
+        if stale
             || layout.validate().is_err()
             || !self.validate_shared_layout_against_panes(&layout)
         {
@@ -179,6 +200,23 @@ impl SessionServer {
                 ServerMessage::LayoutRejected {
                     current_rev: self.layout_rev,
                     layout: self.layout.clone(),
+                },
+            )];
+        }
+        // With desktop windows a commit lands only on its writer's workspaces, so one that leaves
+        // them as they are changes nothing. Publishing it anyway would hand every other writer a
+        // revision to answer, and writers that each answer the other's never stop. The writer
+        // alone hears that its commit stands, at the revision it already is.
+        let windowed = matches!(writer, crate::layout::shared::LayoutWriter::Window(_))
+            || crate::layout::shared::has_window_workspaces(&layout);
+        if windowed && self.layout.as_ref() == Some(&layout) {
+            return vec![(
+                Target::Sender,
+                ServerMessage::LayoutCommitted {
+                    rev: self.layout_rev,
+                    author: client_id,
+                    layout,
+                    live,
                 },
             )];
         }
@@ -193,6 +231,8 @@ impl SessionServer {
     ) -> Vec<(Target, ServerMessage)> {
         let status = self.program_status_for_new_layout_panes(&layout);
         self.layout_rev += 1;
+        let previous = self.layout.take();
+        self.record_layout_authorship(previous.as_ref(), &layout, author, self.layout_rev);
         self.layout = Some(layout.clone());
         self.mark_dirty();
         self.record_session_event(
@@ -354,6 +394,7 @@ impl SessionServer {
                 client.attached
                     && client.access.allows(protocol::Permission::Layout)
                     && !client.parked
+                    && client.window.is_none()
             })
             .map(|client| client.id)
             .min()
@@ -523,7 +564,9 @@ impl SessionServer {
     }
 
     pub(super) fn client_may_hold_lease(&self, id: ClientId) -> bool {
+        // A desktop window arranges its own workspaces; the main view's lease is not for it.
         self.client_allows(id, protocol::Permission::Layout)
+            && self.client(id).is_none_or(|client| client.window.is_none())
     }
 
     pub(super) fn client_is_owner(&self, id: ClientId) -> bool {
@@ -836,6 +879,7 @@ impl SessionServer {
         }
         self.expire_shared_connections(now);
         self.expire_handoffs();
+        self.expire_absent_windows();
     }
 
     pub(super) fn flush_clients(&mut self) -> bool {

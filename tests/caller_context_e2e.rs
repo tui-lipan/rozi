@@ -1518,6 +1518,7 @@ fn a_pane_with_no_ui_publishes_to_its_session_and_hears_activations() {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     });
     common::read_until(&mut client, |frame| {
         matches!(frame, Frame::Control(ServerMessage::Attached { .. }))

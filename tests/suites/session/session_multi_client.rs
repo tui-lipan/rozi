@@ -456,6 +456,9 @@ fn pane_layout() -> SharedLayout {
                 rect: None,
                 scrollable_width: rozi::layout::model::DEFAULT_SCROLLABLE_WIDTH,
             }],
+            canvas: None,
+            window: None,
+            reopen: None,
         }],
     }
 }

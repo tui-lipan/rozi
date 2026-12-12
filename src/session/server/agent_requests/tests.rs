@@ -2078,6 +2078,7 @@ fn attached_clients_hear_of_each_change_and_a_new_one_gets_the_list() {
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         },
     );
     assert_eq!(request_lists(&rig.server, second), [vec![asked.id]]);

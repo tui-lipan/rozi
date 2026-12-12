@@ -109,8 +109,8 @@ pub(crate) fn continue_split_drag(
     ctx: &mut Context<AppRoot>,
     from_x: u16,
     from_y: u16,
-    x: u16,
-    y: u16,
+    x: f32,
+    y: f32,
 ) -> Update {
     let Some(kind) = resolve_split_drag(ctx, from_x, from_y) else {
         return Update::none();
@@ -123,11 +123,11 @@ fn apply_split_drag(
     kind: SplitDragKind,
     from_x: u16,
     from_y: u16,
-    x: u16,
-    y: u16,
+    x: f32,
+    y: f32,
 ) -> Update {
-    let dx = (x as i32 - from_x as i32) as f32;
-    let dy = (y as i32 - from_y as i32) as f32;
+    let dx = x - f32::from(from_x);
+    let dy = y - f32::from(from_y);
     match kind {
         SplitDragKind::Single {
             pane_id,
@@ -292,7 +292,7 @@ mod tests {
                 .dispatch(Msg::BeginResizeSplit(1, true, 50, 25))
                 .expect("begin split drag");
             backend
-                .dispatch(Msg::ResizeSplit(1, true, 50, 25, 60, 25))
+                .dispatch(Msg::ResizeSplit(1, true, 50, 25, 60.0, 25.0))
                 .expect("drag split");
 
             let available = {
@@ -362,7 +362,7 @@ mod tests {
                 .dispatch(Msg::BeginResizeSplitJunction(vec![1, 2], vec![1], 50, 15))
                 .expect("begin junction drag");
             backend
-                .dispatch(Msg::ResizeSplitJunction(50, 15, 60, 18))
+                .dispatch(Msg::ResizeSplitJunction(50, 15, 60.0, 18.0))
                 .expect("resize junction");
 
             let ratios = balanced_grid_ratios(
@@ -381,7 +381,7 @@ mod tests {
             assert_ratio_close(ratios.2, 0.5);
 
             backend
-                .dispatch(Msg::ResizeSplitJunction(50, 15, 61, 19))
+                .dispatch(Msg::ResizeSplitJunction(50, 15, 61.0, 19.0))
                 .expect("continue junction drag");
             let ratios = balanced_grid_ratios(
                 backend.state_mut().current_mut().workspaces[0]

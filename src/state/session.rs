@@ -74,6 +74,8 @@ pub struct AttachRequest {
     /// The claim on the slot the previous client process reserved for this one, carried by a
     /// [`AttachMode::Resume`] attach after a relaunch.
     pub handoff_token: Option<String>,
+    /// The desktop window this client draws, which owns workspaces of the session.
+    pub window: Option<crate::layout::shared::WindowToken>,
 }
 
 impl AttachRequest {
@@ -87,6 +89,7 @@ impl AttachRequest {
             intent: AttachIntent::Plain,
             prompting: AttachPrompting::Allowed,
             handoff_token: None,
+            window: None,
         }
     }
 
@@ -529,6 +532,8 @@ pub struct SharedSessionState {
     pub layout_commit_scheduled: bool,
     pub pane_scrollback: HashMap<(PaneId, u64), usize>,
     pub(crate) spawn_in_flight: Option<SharedSpawnInFlight>,
+    /// The desktop window this client draws, when it owns workspaces apart from the main view.
+    pub window: Option<crate::layout::shared::WindowToken>,
 }
 
 impl SharedSessionState {
@@ -551,12 +556,23 @@ impl SharedSessionState {
             layout_commit_scheduled: false,
             pane_scrollback: HashMap::new(),
             spawn_in_flight: None,
+            window: None,
         }
     }
 
-    /// True when this client currently holds the layout-control lease.
+    /// True when this client arranges the layout it shows: it holds the layout-control lease, or
+    /// it draws a desktop window, which arranges the workspaces it owns whoever holds the lease.
     pub fn is_controller(&self) -> bool {
-        self.controller == Some(self.client_id)
+        self.controller == Some(self.client_id) || self.window.is_some()
+    }
+
+    /// Whether this client arranges workspace `window_of` belongs to: a window its own
+    /// workspaces, the lease holder those of the main view.
+    pub fn owns_workspace(&self, window_of: Option<crate::layout::shared::WindowToken>) -> bool {
+        match self.window {
+            Some(own) => window_of == Some(own),
+            None => window_of.is_none() && self.controller == Some(self.client_id),
+        }
     }
 
     /// This client's own entry in the session roster, when the server included it.

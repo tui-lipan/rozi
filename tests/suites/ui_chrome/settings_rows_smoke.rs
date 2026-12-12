@@ -215,6 +215,13 @@ fn settings_all_keeps_every_control_available() {
         let frame = rendered_rows(&mut backend);
         let rows = SettingsAction::all()
             .filter(|action| action.spec().group.tab() != SettingsTab::Desktop)
+            // A terminal lists neither the desktop tab nor the desktop appearance pair.
+            .filter(|action| {
+                !matches!(
+                    action,
+                    SettingsAction::ThemeDark | SettingsAction::ThemeLight
+                )
+            })
             .count();
         assert!(frame.contains(&format!("{rows}/{rows}")), "{frame}");
         assert!(!frame.contains("Font family"), "{frame}");
@@ -496,6 +503,46 @@ fn settings_search_does_not_leave_a_double_gap_under_the_tabs() {
             list_gap_after_tabs(&first),
             1,
             "first-group search gap drifted:\n{first}"
+        );
+    });
+}
+
+#[test]
+fn desktop_system_theme_shows_dark_and_light_rows() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = settings_backend(100, 40);
+        backend.state_mut().settings_navigation.tab = SettingsTab::Appearance;
+        backend.state_mut().config.theme.name = "system".to_string();
+        let terminal = rendered_rows(&mut backend);
+        assert!(
+            !terminal.contains("Dark theme") && !terminal.contains("Light theme"),
+            "a terminal keeps pairing rows hidden:\n{terminal}"
+        );
+
+        backend.state_mut().config.input.frontend = rozi::config::InputFrontend::Desktop;
+        let desktop = rendered_rows(&mut backend);
+        assert!(
+            setting_row(&desktop, "Dark theme").contains("Rozi"),
+            "dark pair should show the configured theme:\n{desktop}"
+        );
+        assert!(
+            setting_row(&desktop, "Light theme").contains("Rozi Light"),
+            "light pair should show the configured theme:\n{desktop}"
+        );
+
+        backend
+            .dispatch(rozi::Msg::SettingsActivate(SettingsAction::ThemeDark))
+            .unwrap();
+        let picker = rendered_rows(&mut backend);
+        assert!(setting_row(&picker, "Rozi").contains("current"), "{picker}");
+        assert!(!picker.contains("System"), "{picker}");
+        backend.dispatch(rozi::Msg::CloseThemePicker).unwrap();
+
+        backend.state_mut().config.theme.name = "rozi".to_string();
+        let explicit = rendered_rows(&mut backend);
+        assert!(
+            !explicit.contains("Dark theme") && !explicit.contains("Light theme"),
+            "an explicit theme ignores the OS pair:\n{explicit}"
         );
     });
 }

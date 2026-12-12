@@ -441,6 +441,12 @@ fn push_session_activation(
             )
             .hint_only(),
         );
+        actions.push(OverlayAction::new(
+            "ctrl-enter",
+            "new window",
+            Msg::SessionPickerActivateInNewWindow(picker.selected),
+            readable && ctx.host().supports_windows(),
+        ));
         actions.push(session_forget_action(ctx, picker));
     } else if !crate::ops::session::session_row_is_current(&ctx.state, entry) {
         let label =
@@ -457,6 +463,12 @@ fn push_session_activation(
             )
             .hint_only(),
         );
+        actions.push(OverlayAction::new(
+            "ctrl-enter",
+            "new window",
+            Msg::SessionPickerActivateInNewWindow(picker.selected),
+            ctx.host().supports_windows(),
+        ));
         if last_seen {
             actions.push(session_forget_action(ctx, picker));
         }

@@ -41,6 +41,10 @@ pub struct Workspace {
     /// How the Scrollable allocator aligns [`Self::scrollable_anchor`] into the visible interval.
     /// Local view state only — never persisted in profiles or SharedLayout.
     pub scrollable_reveal_edge: ScrollableRevealEdge,
+    /// Optional free-pan horizontal scroll offset in fractional cells (driven by trackpad
+    /// horizontal scrolling). Cleared whenever keyboard focus or layout commands snap back to an
+    /// anchor pane. Local view state only — never persisted in profiles or SharedLayout.
+    pub scrollable_pan_offset: Option<f32>,
     /// Last pane of this workspace's own that held focus, as opposed to a pinned pane passing
     /// through. Focus returns here when a focused pinned pane is carried away. Local view state
     /// only — never persisted in profiles or SharedLayout.
@@ -48,6 +52,13 @@ pub struct Workspace {
     /// User-assigned label shown in the workbar in place of (or alongside) the workspace
     /// number. `None` keeps the default numeric display.
     pub name: Option<String>,
+    /// The desktop window that owns this workspace in the shared layout, or `None` for the main
+    /// view. Only the owner shows and arranges it.
+    pub window: Option<crate::layout::shared::WindowToken>,
+    /// See [`crate::layout::shared::SharedWorkspace::reopen`].
+    pub reopen: Option<crate::layout::shared::WindowToken>,
+    /// The pane canvas `(cols, rows)` the owning window gave this workspace, when it has its own.
+    pub canvas: Option<(u16, u16)>,
 }
 
 impl Workspace {
@@ -65,8 +76,12 @@ impl Workspace {
             last_directional_focus: None,
             scrollable_anchor: None,
             scrollable_reveal_edge: ScrollableRevealEdge::Left,
+            scrollable_pan_offset: None,
             unpinned_focus: None,
             name: None,
+            window: None,
+            reopen: None,
+            canvas: None,
         }
     }
 
@@ -78,6 +93,7 @@ impl Workspace {
         } else {
             ScrollableRevealEdge::Left
         };
+        self.scrollable_pan_offset = None;
     }
 
     pub fn visible_count(&self) -> usize {

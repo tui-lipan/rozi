@@ -325,12 +325,16 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, and window padding changes apply immediately.
+height adjustment. Font, background opacity, window padding, effects, rounded tiles, and floating opacity changes apply immediately.
 Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
+| `effects` | `"full"`, `"plain"` | `"full"` | `"full"` gives dialogs and floating panes rounded corners and shadows, fades floating panes without focus, and moves panes smoothly between cells. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
+| `rounded_tiles` | bool | `false` | Rounds tiled panes and gives them a soft shadow under full effects with separate borders. A workspace with more panes than the window can give a surface each keeps square tiles. |
+| `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane under full effects. |
+| `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
@@ -377,7 +381,8 @@ Saving the config applies font changes in an open window. The window keeps
 its pixel dimensions and its panes reflow. On macOS, use Cmd+Plus, Cmd+Minus,
 and Cmd+0 to zoom in, out, or reset. On Linux and Windows, use Ctrl with the
 same keys. Equals and Shift+Equals also zoom in. Each step is one point.
-Zoom belongs to the current window and resets when its base font changes.
+Zoom belongs to the current window and resets when its base font changes. A new window starts at
+the zoom of the window you open it from.
 
 Rebind `zoom-in`, `zoom-out`, and `zoom-reset` in `[keys]`. Set an entry to
 `"none"` to pass its default keys through to the pane. If you have enabled
@@ -401,7 +406,7 @@ split-resize actions. Cmd+Plus still zooms in.
 | `focus_chrome` | bool | `true` | Animates focus color changes and enables alert pulses. |
 | `agent_handoff` | bool | `true` | Runs light along the borders of panes whose agents send or receive a request or an answer; see [Watch agents talk](agents.md#watch-agents-talk). In Settings: Motion › Animations › Agent handoffs. |
 | `cursor_trail` | table | | A smear that follows the cursor when it jumps. See [Cursor trail](#cursor-trail). |
-| `picker` | string | `"fade"` | `"off"`, `"fade"`, `"portal"`, or `"scan"`, case-insensitive. Applies to searchable pickers, Settings, and their nested cards. Context menus always fade in briefly, unless this is `"off"`. A picker that opens in place of another appears at once. In Settings: Motion › Animations › Picker transitions. |
+| `picker` | string | `"fade"` | `"off"`, `"fade"`, `"rise"` (a fade that lifts the picker into place), `"portal"`, or `"scan"`, case-insensitive. Applies to searchable pickers, Settings, and their nested cards. Context menus always fade in briefly, unless this is `"off"`. A picker that opens in place of another appears at once. In Settings: Motion › Animations › Picker transitions. |
 | `toast` | string | `"slide"` | `"off"`, `"fade"`, or `"slide"`, case-insensitive. Slide brings a toast in from the right edge; Fade fades it in place. In Settings: Motion › Animations › Toasts. |
 | `pane_open_style` | string | `"scale"` | `"off"`, `"scale"`, `"slide"`, `"portal"`, `"scan"`, or `"particles"`, case-insensitive. |
 | `pane_close_style` | string | `"scale"` | `"off"`, `"scale"`, `"slide"`, `"portal"`, `"scan"`, or `"particles"`, case-insensitive. |
@@ -533,7 +538,9 @@ If your editor or terminal draws its own cursor trail, such as smear-cursor.nvim
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `name` | string | `"rozi"` | A built-in theme ID, `"system"`, or a file name (without extension) from the themes directory. An active custom theme reloads when its file changes. |
+| `name` | string | `"rozi"` | A built-in theme ID, `"system"`, or a file name (without extension) from the themes directory. An active custom theme reloads when its file changes. In a terminal, `"system"` follows the host terminal. In rozi-desktop, it follows `dark` and `light`. |
+| `dark` | string | `"rozi"` | Theme rozi-desktop uses for `"system"` when the OS appearance is dark, or has not been reported. |
+| `light` | string | `"rozi-light"` | Theme rozi-desktop uses for `"system"` when the OS appearance is light. |
 
 See [Themes](themes.md).
 
@@ -689,7 +696,8 @@ with `cargo install rozi`, has none, so it shows neither the dialog nor the comm
 | `pane_error` | bool | `true` | Notifies when an agent, one of its conversations, or a pane's own status fails in a pane you are not looking at. |
 | `bell` | bool | `true` | Marks an unattended pane urgent when it rings the terminal bell (BEL), unless it is running an agent. Works even when `enabled` is off. |
 
-Desktop notifications go through the platform's notification service and are best effort.
+Desktop notifications go through the platform's notification service and are best effort. In
+`rozi-desktop`, clicking a notification about a pane brings its window forward and shows the pane.
 
 `pane_blocked`, `pane_done`, and `pane_error` also cover agents in other local sessions and in sessions on a
 [connected remote host](remote.md#agents-on-a-machine-you-are-not-in) that this client is not

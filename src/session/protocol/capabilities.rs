@@ -94,11 +94,14 @@ pub enum Capability {
     GitDiff,
     /// The server honors `new-pane` with `direction`, splitting that way whatever the tile's shape.
     SplitDirection,
+    /// Desktop windows own workspaces: an attach may name its window, and the server lets each
+    /// window arrange the workspaces the shared layout gives it, beside the layout controller.
+    WindowWorkspaces,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 22] = [
+    pub const ALL: [Capability; 23] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -121,6 +124,7 @@ impl Capability {
         Capability::SessionSharing,
         Capability::SpawnAgentResume,
         Capability::SplitDirection,
+        Capability::WindowWorkspaces,
     ];
 
     /// The name this capability travels under.
@@ -148,6 +152,7 @@ impl Capability {
             Capability::SendMouse => "send-mouse",
             Capability::GitDiff => "git-diff",
             Capability::SplitDirection => "split-direction",
+            Capability::WindowWorkspaces => "window-workspaces",
         }
     }
 
@@ -173,6 +178,7 @@ impl Capability {
             | Self::SendMouse => "0.1.2",
             Self::GitDiff | Self::SplitDirection => "0.2.2",
             Self::AgentHookSessionReports => "0.3.0",
+            Self::WindowWorkspaces => "0.3.2",
         }
     }
 

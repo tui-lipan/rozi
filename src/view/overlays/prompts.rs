@@ -6,8 +6,17 @@ use super::*;
 const BACKDROP_RECESSION: f32 = 0.5;
 
 /// The backdrop of a dialog stacked on another one: everything already on screen beneath it fades
-/// by [`BACKDROP_RECESSION`] once more, toward the theme's scrim.
-pub(super) fn receding_backdrop(theme: &Theme) -> Style {
+/// once more. Desktop hosts can composite the dim directly.
+pub(super) fn receding_backdrop(ctx: &Context<AppRoot>) -> Style {
+    if crate::view::animation::host_composited_modal_backdrop(ctx) {
+        crate::view::desktop_modal_backdrop()
+    } else {
+        receding_tint(&ctx.state.theme)
+    }
+}
+
+/// Everything beneath faded by [`BACKDROP_RECESSION`] toward the theme's scrim.
+pub(super) fn receding_tint(theme: &Theme) -> Style {
     Style::new().tint_by(theme.scrim(None), BACKDROP_RECESSION)
 }
 
@@ -337,7 +346,7 @@ pub(super) fn prompt_overlay(
     if dim_behind {
         // The same recession the workspace makes for any dialog, applied by the overlay stack, so
         // every layer already on screen fades together rather than one panel at a time.
-        modal = modal.backdrop_style(receding_backdrop(theme));
+        modal = modal.backdrop_style(receding_backdrop(ctx));
     }
     if caption.is_some_and(PromptCaption::arms_chrome) {
         // Recolor the shared modal chrome so the whole dialog reads as "armed", matching the

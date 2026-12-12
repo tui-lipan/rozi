@@ -126,6 +126,8 @@ macro_rules! settings_actions {
 
 settings_actions! {
     Theme,
+    ThemeDark,
+    ThemeLight,
     EditPadding,
     ToggleAnimations,
     ToggleWorkspaceAnimation,
@@ -230,6 +232,10 @@ settings_actions! {
     DesktopTitlebar,
     DesktopOptionAsAlt,
     DesktopSecondInstance,
+    DesktopEffects,
+    DesktopRoundedTiles,
+    DesktopFloatingActiveOpacity,
+    DesktopFloatingInactiveOpacity,
 }
 
 impl SettingsAction {
@@ -363,6 +369,16 @@ impl SettingsAction {
         }
         let pane = &config.pane;
         match self {
+            Self::DesktopFloatingActiveOpacity
+            | Self::DesktopFloatingInactiveOpacity
+            | Self::DesktopRoundedTiles
+                if config.desktop_effects == crate::config::DesktopEffects::Plain =>
+            {
+                Some("Needs full effects")
+            }
+            Self::DesktopRoundedTiles if pane.border_mode != PaneBorderMode::Separate => {
+                Some("Needs separate borders")
+            }
             Self::CycleTitleStyle if !pane.show_titles => Some("Needs titlebar"),
             Self::CycleTitleStyle if !pane.titlebar.fills_strip() => {
                 Some("Unsupported in this layout")
@@ -868,6 +884,28 @@ impl SettingsNumberEditor {
                 asymmetric_padding: None,
                 describe: Some(describe_background_opacity),
             }),
+            SettingsAction::DesktopFloatingActiveOpacity
+            | SettingsAction::DesktopFloatingInactiveOpacity => {
+                let opacity = if action == SettingsAction::DesktopFloatingActiveOpacity {
+                    config.desktop_floating_active_opacity
+                } else {
+                    config.desktop_floating_inactive_opacity
+                };
+                Some(Self {
+                    action,
+                    title: action.spec().label,
+                    fields: vec![SettingsNumberField::new(
+                        "Opacity",
+                        "%",
+                        Some((opacity * 100.0).round() as u16),
+                        30,
+                        100,
+                    )],
+                    invalid_field: None,
+                    asymmetric_padding: None,
+                    describe: Some(describe_background_opacity),
+                })
+            }
             _ => None,
         }
     }
@@ -947,7 +985,10 @@ impl SettingsNumberEditor {
     pub fn uses_slider(&self) -> bool {
         matches!(
             self.action,
-            SettingsAction::DesktopBackgroundOpacity | SettingsAction::EditUnfocusedDim
+            SettingsAction::DesktopBackgroundOpacity
+                | SettingsAction::DesktopFloatingActiveOpacity
+                | SettingsAction::DesktopFloatingInactiveOpacity
+                | SettingsAction::EditUnfocusedDim
         )
     }
 

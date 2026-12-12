@@ -74,6 +74,9 @@ fn golden_layout_commit_json_shape() {
                 rect: None,
                 scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
             }],
+            canvas: None,
+            window: None,
+            reopen: None,
         }],
     };
 
@@ -469,6 +472,7 @@ fn golden_client_attach_json_shape() {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     })
     .unwrap();
     assert_eq!(
@@ -622,6 +626,7 @@ fn frame_decoder_decodes_interleaved_control_and_binary_frames() {
         shares_filesystem: true,
         expected_server_nonce: None,
         handoff_token: None,
+        window: None,
     };
     let mut encoded = Vec::new();
     write_frame(&mut encoded, &attach).unwrap();
@@ -908,6 +913,7 @@ fn attach_without_min_protocol_deserializes_as_legacy_exact() {
             shares_filesystem: false,
             expected_server_nonce: None,
             handoff_token: None,
+            window: None,
         }
     );
 }

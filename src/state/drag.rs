@@ -39,6 +39,11 @@ pub struct MoveSession {
     /// How far, in cells, the outline's last change of target moved its farthest edge. The view
     /// glides a long jump faster, so a quick sweep across the screen does not trail behind.
     pub drop_jump: f32,
+    /// Exact fractional pointer coordinates in root cells so sub-cell drags do not lose precision.
+    pub pointer_exact_x: f32,
+    pub pointer_exact_y: f32,
+    /// Whether the pointer is currently outside the desktop host window bounds (tear-off cue).
+    pub outside_window: bool,
 }
 
 /// A split-boundary drag in flight. The session is the authority for the whole gesture: it records

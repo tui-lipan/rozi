@@ -13,6 +13,7 @@ pub(super) struct AttachRequest {
     pub shares_filesystem: bool,
     pub expected_server_nonce: Option<String>,
     pub handoff_token: Option<String>,
+    pub window: Option<crate::layout::shared::WindowToken>,
 }
 
 fn valid_origin(origin: &SessionOrigin) -> bool {
@@ -432,7 +433,11 @@ impl SessionServer {
             // A client that says it is leaving is leaving, whatever it reserved: only a connection
             // that ends after a commit is a client in transit.
             self.handoffs.forget_client(id);
+            let window = self.client(id).and_then(|client| client.window);
             self.remove_client(id);
+            if let Some(window) = window {
+                self.window_detached(window);
+            }
         }
     }
 
@@ -557,7 +562,7 @@ impl SessionServer {
             cell_height,
         } = request;
         let owner = local.then_some(client_id);
-        if owner.is_none() && !self.is_controller(client_id) {
+        if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
             return Vec::new();
         }
         if self.defer_history_resize(client_id, request) {
@@ -669,6 +674,7 @@ impl SessionServer {
                 shares_filesystem,
                 expected_server_nonce,
                 handoff_token,
+                window,
             } => self.handle_attach(
                 client_id,
                 AttachRequest {
@@ -681,6 +687,7 @@ impl SessionServer {
                     shares_filesystem,
                     expected_server_nonce,
                     handoff_token,
+                    window,
                 },
             ),
             ClientMessage::PrepareHandoff {
@@ -1174,7 +1181,7 @@ impl SessionServer {
                 generation,
             } => {
                 let owner = local.then_some(client_id);
-                if owner.is_none() && !self.is_controller(client_id) {
+                if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
                     return Vec::new();
                 }
                 if self
@@ -1203,7 +1210,7 @@ impl SessionServer {
                 palette,
             } => {
                 let owner = local.then_some(client_id);
-                if owner.is_none() && !self.is_controller(client_id) {
+                if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
                     return Vec::new();
                 }
                 if let Some(pane) = self.live_pane_mut(owner, pane_id, generation) {
@@ -1220,7 +1227,7 @@ impl SessionServer {
                 cwd,
             } => {
                 let owner = local.then_some(client_id);
-                if owner.is_none() && !self.is_controller(client_id) {
+                if owner.is_none() && !self.may_drive_shared_pane(client_id, pane_id) {
                     return Vec::new();
                 }
                 if let Some(pane) = self.live_pane_mut(owner, pane_id, generation) {
@@ -1255,12 +1262,15 @@ impl SessionServer {
                 }
                 responses
             }
+            ClientMessage::ClaimWorkspace { index, from } => {
+                self.claim_workspace(client_id, index, from)
+            }
             // Pure relay: a drag is presence, not state. Keeping none of it here is what makes a
             // controller that vanishes mid-gesture self-healing - there is no stale lift for a new
             // controller to inherit, and the `ControllerChanged` every disconnect already
             // broadcasts is what tells followers to stop lifting.
             ClientMessage::DragUpdate { pane_id, rect } => {
-                if !self.is_controller(client_id) || self.client_read_only(client_id) {
+                if self.layout_writer(client_id).is_none() {
                     return Vec::new();
                 }
                 vec![(
@@ -1272,7 +1282,7 @@ impl SessionServer {
                 )]
             }
             ClientMessage::DragEnd => {
-                if !self.is_controller(client_id) || self.client_read_only(client_id) {
+                if self.layout_writer(client_id).is_none() {
                     return Vec::new();
                 }
                 vec![(
@@ -1697,6 +1707,7 @@ impl SessionServer {
             shares_filesystem,
             expected_server_nonce,
             handoff_token,
+            window,
         } = request;
         let effective = match protocol::negotiate_protocol(
             protocol_version,
@@ -1795,6 +1806,8 @@ impl SessionServer {
             }
             client.last_pong = Instant::now();
             client.effective_protocol = effective;
+            client.window =
+                window.filter(|_| capabilities.supports(protocol::Capability::WindowWorkspaces));
             if !was_attached {
                 joined_label = client.label.clone();
             }

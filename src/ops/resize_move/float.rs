@@ -25,7 +25,7 @@ use crate::ops::focus::{
     step_scrollable_strip, sync_scrollable_reveal,
 };
 use crate::pane::id::PaneId;
-use crate::state::{MoveSession, ResizeSession, State, Workspace};
+use crate::state::{MoveSession, Pane, ResizeSession, State, Workspace};
 
 use super::tiling::{
     master_available_width, resize_master_split_by_pixels, resize_scrollable_width_by_pixels,
@@ -158,16 +158,21 @@ pub(crate) fn begin_move(
             if was_floating {
                 pane.floating_rect = drag_rect;
             }
+            let pointer_x = i32::from(content_left)
+                + drag_rect.x.round() as i32
+                + i32::from(from_local_x.min(target_w.saturating_sub(1)));
+            let pointer_y = i32::from(content_top)
+                + drag_rect.y.round() as i32
+                + i32::from(from_local_y.min(target_h.saturating_sub(1)));
             session = Some(MoveSession {
                 id,
                 was_floating,
                 drag_rect,
-                pointer_x: i32::from(content_left)
-                    + drag_rect.x.round() as i32
-                    + i32::from(from_local_x.min(target_w.saturating_sub(1))),
-                pointer_y: i32::from(content_top)
-                    + drag_rect.y.round() as i32
-                    + i32::from(from_local_y.min(target_h.saturating_sub(1))),
+                pointer_x,
+                pointer_y,
+                pointer_exact_x: pointer_x as f32,
+                pointer_exact_y: pointer_y as f32,
+                outside_window: false,
                 drop_rect: None,
                 drop_jump: 0.0,
             });
@@ -201,7 +206,13 @@ fn publish_tiled_drag(ctx: &mut Context<AppRoot>, session: Option<MoveSession>) 
     }
 }
 
-pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16) -> Update {
+pub(crate) fn move_pane(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    dx: f32,
+    dy: f32,
+    outside: bool,
+) -> Update {
     // The modifier or prefix authorizes pickup. The captured mouse button owns the move
     // until release, even if later pointer reports omit the modifier.
     let layout_bounds = ctx.state.layout_bounds(ctx.viewport());
@@ -214,8 +225,8 @@ pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16
         .as_mut()
         .filter(|session| session.id == id)
     {
-        session.drag_rect.x += f32::from(dx);
-        session.drag_rect.y += f32::from(dy);
+        session.drag_rect.x += dx;
+        session.drag_rect.y += dy;
         let bounds = if session.was_floating {
             floating_bounds
         } else {
@@ -226,8 +237,11 @@ pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16
         } else {
             clamp_floating_rect(session.drag_rect, bounds)
         };
-        session.pointer_x += i32::from(dx);
-        session.pointer_y += i32::from(dy);
+        session.pointer_exact_x += dx;
+        session.pointer_exact_y += dy;
+        session.pointer_x = session.pointer_exact_x.round() as i32;
+        session.pointer_y = session.pointer_exact_y.round() as i32;
+        session.outside_window = outside;
         if session.was_floating {
             persisted_floating_rect = Some(session.drag_rect);
         }
@@ -246,20 +260,49 @@ pub(crate) fn move_pane(ctx: &mut Context<AppRoot>, id: PaneId, dx: i16, dy: i16
     arm_drag_edge_scroll(ctx);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     publish_tiled_drag(ctx, session);
+    if outside && session.is_some() {
+        crate::ops::window_drag::start(ctx, id);
+    }
     Update::full()
 }
 
-pub(crate) fn end_move(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) -> Update {
+pub(crate) fn end_move(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    x: u16,
+    y: u16,
+    outside: bool,
+) -> Update {
     crate::ops::session::flush_live_layout_gesture(ctx);
+    crate::ops::window_drag::released(&mut ctx.state);
     let session = ctx.state.moving_pane.filter(|session| session.id == id);
     if session.is_some() {
         ctx.state.moving_pane = None;
     }
     if let Some(session) = session {
+        let should_tear_off = (outside || session.outside_window)
+            && !ctx.state.scratch_visible
+            && ctx.host().supports_windows()
+            && crate::ops::window::can_tear_off_pane(&ctx.state, id);
+        if should_tear_off {
+            return crate::ops::window::tear_off_pane_to_new_window(ctx, id, true);
+        }
         if session.was_floating {
+            let snapped = FloatRect {
+                x: session.drag_rect.x.round(),
+                y: session.drag_rect.y.round(),
+                w: session.drag_rect.w.round().max(1.0),
+                h: session.drag_rect.h.round().max(1.0),
+            };
             if let Some(pane) = active_pane_mut(&mut ctx.state, id) {
-                pane.floating_rect = session.drag_rect;
+                pane.floating_rect = snapped;
             }
+            ctx.restart_transition_from(
+                crate::view::animation::float_settle_key(id),
+                session.drag_rect,
+                snapped,
+                crate::view::animation::FLOAT_SETTLE,
+            );
         } else {
             let viewport = ctx.viewport();
             drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
@@ -270,6 +313,29 @@ pub(crate) fn end_move(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) -
         }
     }
     Update::full()
+}
+
+/// The platform took over a pane drag that left the window, to carry the pane to another one. The
+/// pane goes back to where it was; the window it is dropped on decides where it goes next.
+pub(crate) fn hand_move_to_platform(ctx: &mut Context<AppRoot>) {
+    crate::ops::session::flush_live_layout_gesture(ctx);
+    let Some(session) = ctx.state.moving_pane.take() else {
+        return;
+    };
+    if !session.was_floating {
+        ctx.state.animation = GeometryAnimation::TileFloat;
+        crate::ops::session::finish_published_drag(ctx);
+    }
+}
+
+/// Place pane `id`, just brought into the active workspace, where it was dropped: root cell
+/// `(x, y)`. A floating pane keeps its own place.
+pub(crate) fn place_dropped_pane(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) {
+    let floating = active_pane_mut(&mut ctx.state, id).is_none_or(|pane| pane.floating);
+    if !floating {
+        let viewport = ctx.viewport();
+        drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
+    }
 }
 
 /// End any pointer gesture on the shared workspace before a discrete change to the shared layout.
@@ -296,7 +362,7 @@ pub(crate) fn finish_pointer_layout_interaction(ctx: &mut Context<AppRoot>) {
         request_pane_focus(ctx, session.id);
         let x = session.pointer_x.clamp(0, i32::from(u16::MAX)) as u16;
         let y = session.pointer_y.clamp(0, i32::from(u16::MAX)) as u16;
-        end_move(ctx, session.id, x, y);
+        end_move(ctx, session.id, x, y, false);
     }
     ctx.state.resizing_pane = None;
     ctx.state.split_drag = None;
@@ -370,7 +436,7 @@ pub(crate) fn resize_pane(
     // of the session's stored corner so a jittery pointer near a border does not flip axes mid-drag.
     _corner: ResizeCorner,
     from: (u16, u16),
-    current: (u16, u16),
+    current: (f32, f32),
 ) -> Update {
     // The modifier or prefix authorizes pickup. The captured mouse button owns the resize
     // until release, even if later pointer reports omit the modifier.
@@ -414,17 +480,15 @@ pub(crate) fn resize_pane(
     {
         pane.scrollable_width = width;
     }
-    // Keep signed deltas in i32: casting through i16 wraps for |delta| > 32767 and can flip
-    // grow/shrink direction on extreme pointer coordinates.
-    let dx = i32::from(current.0) - i32::from(from.0);
-    let dy = i32::from(current.1) - i32::from(from.1);
+    let dx = current.0 - f32::from(from.0);
+    let dy = current.1 - f32::from(from.1);
     let viewport = ctx.viewport();
     // Dragging the grabbed top edge up (negative dy) grows the bottom-anchored dropdown. The
     // vertical delta is spent here, so `resize_pane_state` only applies the horizontal one and
     // does not also hunt for a vertical split that the outer border has no room for.
     let dy = if let Some(start) = start_scratch_height {
-        crate::scratchpad::set_height_from(&mut ctx.state, start, -dy as f32, viewport);
-        0
+        crate::scratchpad::set_height_from(&mut ctx.state, start, -dy, viewport);
+        0.0
     } else {
         dy
     };
@@ -436,8 +500,8 @@ fn resize_pane_state(
     state: &mut State,
     id: PaneId,
     corner: ResizeCorner,
-    dx: i32,
-    dy: i32,
+    dx: f32,
+    dy: f32,
     viewport: Rect,
 ) {
     focus_pane(state, id);
@@ -461,7 +525,7 @@ fn resize_pane_state(
 
     if pane.floating {
         pane.floating_rect =
-            resize_float_rect_from_corner(pane.floating_rect, corner, dx as f32, dy as f32, bounds);
+            resize_float_rect_from_corner(pane.floating_rect, corner, dx, dy, bounds);
         return;
     }
 
@@ -500,7 +564,7 @@ fn resize_pane_state(
         resize_master_split_by_pixels(
             state.active_workspace_mut(),
             id,
-            effective_dx as f32,
+            effective_dx,
             master_available_width(tile_bounds, tile_gap),
         );
         state.animation = GeometryAnimation::None;
@@ -512,7 +576,7 @@ fn resize_pane_state(
         let resized = resize_scrollable_width_by_pixels(
             state.active_workspace_mut(),
             id,
-            effective_dx as f32,
+            effective_dx,
             tile_bounds.w.max(1.0),
         );
         if resized {
@@ -541,14 +605,8 @@ fn resize_pane_state(
     };
 
     for (axis, pixels) in [
-        (
-            crate::layout::model::SplitAxis::Horizontal,
-            effective_dx as f32,
-        ),
-        (
-            crate::layout::model::SplitAxis::Vertical,
-            effective_dy as f32,
-        ),
+        (crate::layout::model::SplitAxis::Horizontal, effective_dx),
+        (crate::layout::model::SplitAxis::Vertical, effective_dy),
     ] {
         if pixels == 0.0 {
             continue;
@@ -688,6 +746,59 @@ fn tiled_drop_preview(
         workspace.scrollable_reveal_edge,
     ) = saved;
     rect
+}
+
+/// The canvas rect a pane coming from another window would take if dropped at root point `(x, y)`.
+///
+/// The drop runs on `stand_in`, a pane put into the active workspace for the measurement and taken
+/// out again, through the same path as the drop itself, so the outline and the landing agree.
+pub(crate) fn incoming_drop_preview(
+    state: &mut State,
+    stand_in: Pane,
+    x: u16,
+    y: u16,
+    viewport: Rect,
+) -> (Option<FloatRect>, Pane) {
+    let id = stand_in.id;
+    let workspace = state.active_workspace_mut();
+    let saved = (
+        workspace.tile_tree.clone(),
+        workspace.last_move_swap,
+        workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
+    );
+    workspace.panes.push(stand_in);
+    crate::layout::tiling::append_tiled_window(workspace, id);
+    let rect = tiled_drop_preview(state, id, x, y, viewport);
+    let workspace = state.active_workspace_mut();
+    let at = workspace
+        .panes
+        .iter()
+        .rposition(|pane| pane.id == id)
+        .expect("the stand-in was put in above");
+    let stand_in = workspace.panes.remove(at);
+    (
+        workspace.tile_tree,
+        workspace.last_move_swap,
+        workspace.last_directional_focus,
+        workspace.scrollable_anchor,
+        workspace.scrollable_reveal_edge,
+    ) = saved;
+    (rect, stand_in)
+}
+
+/// The canvas rect tiled pane `id` of the active workspace, away in a drag to another window, would
+/// take if dropped back at root point `(x, y)`. Measured with the pane itself left out, as it is
+/// drawn while away.
+pub(crate) fn returning_drop_preview(
+    state: &mut State,
+    id: PaneId,
+    x: u16,
+    y: u16,
+    viewport: Rect,
+) -> Option<FloatRect> {
+    tiled_drop_preview(state, id, x, y, viewport)
 }
 
 /// How close to the strip's visible edge, in cells, a dragged pane's pointer scrolls it. Wider than
@@ -1079,8 +1190,8 @@ mod tests {
                         ResizeCorner::LowerRight,
                         10,
                         10,
-                        10 + step,
-                        10,
+                        f32::from(10 + step),
+                        10.0,
                     ))
                     .expect("dispatch follower resize");
             }
@@ -1150,7 +1261,14 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerRight, 10, 10, true))
                 .expect("begin");
             backend
-                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerRight, 10, 10, 20, 40))
+                .dispatch(Msg::ResizePane(
+                    1,
+                    ResizeCorner::LowerRight,
+                    10,
+                    10,
+                    20.0,
+                    40.0,
+                ))
                 .expect("resize right");
             let after_right = backend.state().current().workspaces[0].panes[0].scrollable_width;
             assert!(after_right > before, "right corner grows with +dx");
@@ -1160,7 +1278,14 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerLeft, 50, 10, true))
                 .expect("begin left");
             backend
-                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerLeft, 50, 10, 60, 40))
+                .dispatch(Msg::ResizePane(
+                    1,
+                    ResizeCorner::LowerLeft,
+                    50,
+                    10,
+                    60.0,
+                    40.0,
+                ))
                 .expect("resize left");
             let after_left = backend.state().current().workspaces[0].panes[0].scrollable_width;
             assert!(
@@ -1186,8 +1311,8 @@ mod tests {
                     ResizeCorner::LowerRight,
                     0,
                     0,
-                    EXTREME,
-                    0,
+                    f32::from(EXTREME),
+                    0.0,
                 ))
                 .expect("extreme scrollable resize");
             let after = scrollable.state().current().workspaces[0].panes[0].scrollable_width;
@@ -1213,8 +1338,8 @@ mod tests {
                     ResizeCorner::LowerRight,
                     0,
                     0,
-                    EXTREME,
-                    EXTREME,
+                    f32::from(EXTREME),
+                    f32::from(EXTREME),
                 ))
                 .expect("extreme float resize");
             let grown = floating_rect(&mut floating);
@@ -1239,8 +1364,8 @@ mod tests {
                         ResizeCorner::LowerRight,
                         10,
                         10,
-                        10 + step,
-                        10,
+                        f32::from(10 + step),
+                        10.0,
                     ))
                     .expect("resize step");
             }
@@ -1321,7 +1446,14 @@ mod tests {
             }
 
             backend
-                .dispatch(Msg::ResizePane(4, ResizeCorner::LowerRight, 10, 10, 18, 10))
+                .dispatch(Msg::ResizePane(
+                    4,
+                    ResizeCorner::LowerRight,
+                    10,
+                    10,
+                    18.0,
+                    10.0,
+                ))
                 .expect("drag");
             assert_eq!(
                 backend.state().animation,
@@ -1363,7 +1495,14 @@ mod tests {
             // Once the anchor change has played, further drag steps must not re-arm it.
             backend.state_mut().animation = GeometryAnimation::None;
             backend
-                .dispatch(Msg::ResizePane(4, ResizeCorner::LowerRight, 10, 10, 20, 10))
+                .dispatch(Msg::ResizePane(
+                    4,
+                    ResizeCorner::LowerRight,
+                    10,
+                    10,
+                    20.0,
+                    10.0,
+                ))
                 .expect("drag again");
             assert_eq!(
                 backend.state().animation,
@@ -1397,7 +1536,14 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerRight, 10, 10, true))
                 .expect("begin");
             backend
-                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerRight, 10, 10, 30, 10))
+                .dispatch(Msg::ResizePane(
+                    1,
+                    ResizeCorner::LowerRight,
+                    10,
+                    10,
+                    30.0,
+                    10.0,
+                ))
                 .expect("resize");
             assert_eq!(
                 backend.state().animation,
@@ -1678,7 +1824,9 @@ mod tests {
                 .terminal_content_left_offset(backend.state().last_viewport.get().unwrap());
             let x = left + (target.x + target.w * 0.9) as u16;
             let y = content_top + (target.y + target.h * 0.5) as u16;
-            backend.dispatch(Msg::EndMove(2, x, y)).expect("drop");
+            backend
+                .dispatch(Msg::EndMove(2, x, y, false))
+                .expect("drop");
             backend.render();
 
             assert_eq!(
@@ -1737,8 +1885,9 @@ mod tests {
             backend
                 .dispatch(Msg::MovePane(
                     1,
-                    (target.x + target.w * 0.9 - start.x).round() as i16,
-                    (target.y + target.h * 0.5 - start.y).round() as i16,
+                    (target.x + target.w * 0.9 - start.x).round(),
+                    (target.y + target.h * 0.5 - start.y).round(),
+                    false,
                 ))
                 .expect("drag onto column 3");
             let session = backend.state().moving_pane.expect("drag session");
@@ -1749,6 +1898,7 @@ mod tests {
                     1,
                     session.pointer_x as u16,
                     session.pointer_y as u16,
+                    false,
                 ))
                 .expect("drop");
             backend.render();
@@ -1784,7 +1934,7 @@ mod tests {
                 .expect("lift column 1");
             backend.render();
             backend
-                .dispatch(Msg::MovePane(1, 500, 0))
+                .dispatch(Msg::MovePane(1, 500.0, 0.0, false))
                 .expect("drag to the right edge");
             backend.render();
             backend
@@ -1890,7 +2040,9 @@ mod tests {
             backend
                 .dispatch(Msg::BeginMove(1, start, 0, 0, 20, 5, true))
                 .expect("begin move");
-            backend.dispatch(Msg::MovePane(1, 6, -20)).expect("drag");
+            backend
+                .dispatch(Msg::MovePane(1, 6.0, -20.0, false))
+                .expect("drag");
 
             let session = backend.state().moving_pane.expect("drag session");
             assert_eq!(session.drag_rect.x, start.x + 6.0, "tracks the pointer");
@@ -1944,7 +2096,7 @@ mod tests {
                 .dispatch(Msg::BeginMove(1, rendered, 0, 0, 30, 8, true))
                 .expect("begin floating scratch move");
             backend
-                .dispatch(Msg::MovePane(1, 0, -10))
+                .dispatch(Msg::MovePane(1, 0.0, -10.0, false))
                 .expect("drag above dock");
             let moved = backend.state().scratch.panes[0].floating_rect;
             let canvas = backend
@@ -2040,7 +2192,14 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::LowerRight, 20, 5, true))
                 .expect("begin floating scratch resize");
             backend
-                .dispatch(Msg::ResizePane(1, ResizeCorner::LowerRight, 20, 5, 26, 8))
+                .dispatch(Msg::ResizePane(
+                    1,
+                    ResizeCorner::LowerRight,
+                    20,
+                    5,
+                    26.0,
+                    8.0,
+                ))
                 .expect("resize floating scratch pane");
 
             assert_ne!(backend.state().scratch.panes[0].floating_rect, start);
@@ -2086,7 +2245,14 @@ mod tests {
                 .dispatch(Msg::BeginResize(1, ResizeCorner::UpperLeft, 10, 20, true))
                 .expect("begin resize");
             backend
-                .dispatch(Msg::ResizePane(1, ResizeCorner::UpperLeft, 10, 20, 10, 16))
+                .dispatch(Msg::ResizePane(
+                    1,
+                    ResizeCorner::UpperLeft,
+                    10,
+                    20,
+                    10.0,
+                    16.0,
+                ))
                 .expect("drag up");
             let grown = crate::scratchpad::scratch_height_fraction(backend.state());
             assert!(
@@ -2101,7 +2267,14 @@ mod tests {
 
             // Absolute from the drag origin, so reversing past the start shrinks it again.
             backend
-                .dispatch(Msg::ResizePane(1, ResizeCorner::UpperLeft, 10, 20, 10, 24))
+                .dispatch(Msg::ResizePane(
+                    1,
+                    ResizeCorner::UpperLeft,
+                    10,
+                    20,
+                    10.0,
+                    24.0,
+                ))
                 .expect("drag back down");
             assert!(crate::scratchpad::scratch_height_fraction(backend.state()) < start);
 
@@ -2112,7 +2285,14 @@ mod tests {
                 .dispatch(Msg::BeginResize(2, ResizeCorner::UpperLeft, 10, 25, true))
                 .expect("begin resize");
             backend
-                .dispatch(Msg::ResizePane(2, ResizeCorner::UpperLeft, 10, 25, 10, 22))
+                .dispatch(Msg::ResizePane(
+                    2,
+                    ResizeCorner::UpperLeft,
+                    10,
+                    25,
+                    10.0,
+                    22.0,
+                ))
                 .expect("drag");
             assert_eq!(
                 crate::scratchpad::scratch_height_fraction(backend.state()),
@@ -2238,8 +2418,9 @@ mod tests {
             backend
                 .dispatch(Msg::MovePane(
                     1,
-                    (right.x + right.w * 0.5 - start.x).round() as i16,
-                    (right.y + right.h * 0.85 - start.y).round() as i16,
+                    (right.x + right.w * 0.5 - start.x).round(),
+                    (right.y + right.h * 0.85 - start.y).round(),
+                    false,
                 ))
                 .expect("drag onto pane 2");
             backend.render();
@@ -2256,6 +2437,7 @@ mod tests {
                     1,
                     session.pointer_x as u16,
                     session.pointer_y as u16,
+                    false,
                 ))
                 .expect("drop");
             assert_eq!(placement_of(backend.state(), 1), outline);
@@ -2342,8 +2524,12 @@ mod tests {
             in_test_stack(|| {
                 let (mut backend, rx) = shared_backend(true);
                 let start = pickup(&mut backend);
-                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
-                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
+                backend
+                    .dispatch(Msg::MovePane(1, 6.0, 2.0, false))
+                    .expect("drag");
+                backend
+                    .dispatch(Msg::MovePane(1, 6.0, 2.0, false))
+                    .expect("drag");
 
                 let lifted: Vec<_> = control_messages(&rx)
                     .into_iter()
@@ -2380,7 +2566,9 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend.dispatch(Msg::MovePane(1, 4, 0)).expect("drag");
+                backend
+                    .dispatch(Msg::MovePane(1, 4.0, 0.0, false))
+                    .expect("drag");
 
                 assert!(
                     !control_messages(&rx)
@@ -2422,12 +2610,12 @@ mod tests {
                     .dispatch(Msg::BeginResizeSplit(1, true, 50, 10))
                     .expect("grab the split");
                 backend
-                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 60, 10))
+                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 60.0, 10.0))
                     .expect("drag the split");
                 assert_eq!(flushed_liveness(&mut backend, &rx), vec![true]);
 
                 backend
-                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 64, 10))
+                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 64.0, 10.0))
                     .expect("drag the split further");
                 backend
                     .dispatch(Msg::EndResizeSplit)
@@ -2456,9 +2644,13 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend.dispatch(Msg::MovePane(1, 4, 0)).expect("move");
+                backend
+                    .dispatch(Msg::MovePane(1, 4.0, 0.0, false))
+                    .expect("move");
                 assert_eq!(flushed_liveness(&mut backend, &rx), vec![true]);
-                backend.dispatch(Msg::EndMove(1, 50, 10)).expect("drop");
+                backend
+                    .dispatch(Msg::EndMove(1, 50, 10, false))
+                    .expect("drop");
 
                 let rect = backend.state().active_workspace_ref().panes[0].floating_rect;
                 let (x, y) = (rect.x as u16 + 2, rect.y as u16 + 2);
@@ -2471,8 +2663,8 @@ mod tests {
                         ResizeCorner::LowerRight,
                         x,
                         y,
-                        x + 4,
-                        y + 2,
+                        f32::from(x + 4),
+                        f32::from(y + 2),
                     ))
                     .expect("resize");
                 assert_eq!(flushed_liveness(&mut backend, &rx), vec![true]);
@@ -2488,10 +2680,10 @@ mod tests {
                 flushed_liveness(&mut backend, &rx);
                 pickup(&mut backend);
                 backend
-                    .dispatch(Msg::MovePane(1, 40, 0))
+                    .dispatch(Msg::MovePane(1, 40.0, 0.0, false))
                     .expect("drag across");
                 backend
-                    .dispatch(Msg::EndMove(1, 80, 15))
+                    .dispatch(Msg::EndMove(1, 80, 15, false))
                     .expect("drop the pane");
                 let live = flushed_liveness(&mut backend, &rx);
                 assert!(
@@ -2652,7 +2844,7 @@ mod tests {
                     .dispatch(Msg::BeginResizeSplit(1, true, 50, 10))
                     .expect("grab the split");
                 backend
-                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 60, 10))
+                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 60.0, 10.0))
                     .expect("drag before the commit goes out");
 
                 let epoch = backend.state().runtime_epoch;
@@ -2685,7 +2877,7 @@ mod tests {
                     .dispatch(Msg::BeginResizeSplit(1, true, 50, 10))
                     .expect("grab the split");
                 backend
-                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 60, 10))
+                    .dispatch(Msg::ResizeSplit(1, true, 50, 10, 60.0, 10.0))
                     .expect("drag before the commit goes out");
                 backend
                     .dispatch(Msg::RunAction(crate::input::Action::FlipSplit))
@@ -2719,9 +2911,11 @@ mod tests {
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
                 backend
-                    .dispatch(Msg::MovePane(1, 4, 0))
+                    .dispatch(Msg::MovePane(1, 4.0, 0.0, false))
                     .expect("move before the commit goes out");
-                backend.dispatch(Msg::EndMove(1, 50, 10)).expect("drop");
+                backend
+                    .dispatch(Msg::EndMove(1, 50, 10, false))
+                    .expect("drop");
                 backend
                     .dispatch(Msg::RunAction(crate::input::Action::ToggleFloat))
                     .expect("tile the pane before the debounce fires");
@@ -2744,12 +2938,12 @@ mod tests {
                 let (mut backend, rx) = shared_backend(true);
                 pickup(&mut backend);
                 backend
-                    .dispatch(Msg::MovePane(1, 40, 0))
+                    .dispatch(Msg::MovePane(1, 40.0, 0.0, false))
                     .expect("drag across");
                 let _ = control_messages(&rx);
 
                 backend
-                    .dispatch(Msg::EndMove(1, 80, 15))
+                    .dispatch(Msg::EndMove(1, 80, 15, false))
                     .expect("drop the pane");
 
                 let messages = control_messages(&rx);
@@ -2778,8 +2972,12 @@ mod tests {
                 backend
                     .dispatch(Msg::BeginMove(1, start, 0, 0, 10, 5, true))
                     .expect("begin move");
-                backend.dispatch(Msg::MovePane(1, 6, 2)).expect("drag");
-                backend.dispatch(Msg::EndMove(1, 40, 10)).expect("drop");
+                backend
+                    .dispatch(Msg::MovePane(1, 6.0, 2.0, false))
+                    .expect("drag");
+                backend
+                    .dispatch(Msg::EndMove(1, 40, 10, false))
+                    .expect("drop");
 
                 assert!(backend.state().moving_pane.is_none());
                 assert!(
@@ -2899,5 +3097,49 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[test]
+    fn subcell_float_drag_tracks_fractional_position_and_snaps_on_drop() {
+        in_test_stack(|| {
+            let start = FloatRect {
+                x: 10.0,
+                y: 5.0,
+                w: 30.0,
+                h: 10.0,
+            };
+            let mut backend = floating_backend(start);
+            let top = f32::from(backend.state().content_top_offset());
+            let start_root = FloatRect {
+                y: start.y + top,
+                ..start
+            };
+            backend
+                .dispatch(Msg::BeginMove(1, start_root, 4, 2, 30, 10, true))
+                .expect("begin drag");
+            backend
+                .dispatch(Msg::MovePane(1, 0.25, 0.5, false))
+                .expect("first sub-cell step");
+            backend
+                .dispatch(Msg::MovePane(1, 0.5, 0.25, true))
+                .expect("second sub-cell step outside window");
+
+            let session = backend.state().moving_pane.expect("move session active");
+            assert!((session.drag_rect.x - 10.75).abs() < 1e-4);
+            assert!((session.drag_rect.y - 5.75).abs() < 1e-4);
+            assert!(session.outside_window);
+
+            // Dropping back inside snaps the floating pane rect to integer cells.
+            backend
+                .dispatch(Msg::MovePane(1, 0.0, 0.0, false))
+                .expect("re-enter window");
+            backend
+                .dispatch(Msg::EndMove(1, 15, 8, false))
+                .expect("drop inside");
+
+            let settled = floating_rect(&mut backend);
+            assert_eq!(settled.x, 11.0);
+            assert_eq!(settled.y, 6.0);
+        });
     }
 }

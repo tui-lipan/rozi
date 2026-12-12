@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use tui_lipan::prelude::*;
 use tui_lipan::style::{expand_theme_colors, parse_theme_color, resolve_theme_table};
-use tui_lipan::{ColorGradient, HostTerminalColors};
+use tui_lipan::{ColorGradient, ColorScheme, HostTerminalColors};
 
 use crate::state::{RoziChrome, RoziColor, ThemePreset, ensure_rozi_color};
 
@@ -45,7 +45,14 @@ pub fn theme_choices() -> Vec<ThemeChoice> {
 }
 
 fn build_theme_choices(custom: Vec<(String, PathBuf)>) -> Vec<ThemeChoice> {
-    let mut choices = vec![ThemeChoice::System];
+    let shadows_system = custom
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("system"));
+    let mut choices = if shadows_system {
+        Vec::new()
+    } else {
+        vec![ThemeChoice::System]
+    };
     for light in [false, true] {
         let mut presets = ThemePreset::all()
             .into_iter()
@@ -155,9 +162,14 @@ fn parse_custom_theme(source: &str) -> tui_lipan::Result<Theme> {
         .map_err(|error| theme_error(format!("[rozi]: {error}")))?
         .unwrap_or_default();
 
-    let mut theme = resolve_theme_table(table, custom_theme_base(), |name| {
-        (ThemePreset::parse(name) == Some(ThemePreset::ROZI)).then(|| ThemePreset::ROZI.theme())
-    })?;
+    let mut theme = resolve_theme_table(
+        table,
+        custom_theme_base(),
+        |name| match ThemePreset::parse(name) {
+            Some(preset @ (ThemePreset::ROZI | ThemePreset::ROZI_LIGHT)) => Some(preset.theme()),
+            _ => None,
+        },
+    )?;
     let color = |value: Option<String>| value.as_deref().map(parse_theme_color).transpose();
     if let Some(header) = color(chrome.header)? {
         theme = theme.with_extension(RoziColor {
@@ -175,11 +187,28 @@ fn parse_custom_theme(source: &str) -> tui_lipan::Result<Theme> {
     }))
 }
 
+/// How rozi-desktop resolves `name = "system"` from the OS appearance.
+pub struct DesktopSystemTheme<'a> {
+    pub scheme: Option<ColorScheme>,
+    pub dark: &'a str,
+    pub light: &'a str,
+}
+
 /// Resolve a `[theme].name` to a concrete theme. `host_colors` supplies the probed terminal
 /// palette for the reserved `system` name; an unknown name falls back to the default theme and a
 /// custom file that fails to load falls back to Lipan, the base its `extends` defaults to, both
 /// with a warning.
 pub fn resolve_theme(name: &str, host_colors: Option<HostTerminalColors>) -> ResolvedTheme {
+    resolve_theme_with(name, host_colors, None)
+}
+
+/// Resolve a theme, using `desktop` when `system` should follow the OS appearance instead of the
+/// host terminal palette.
+pub fn resolve_theme_with(
+    name: &str,
+    host_colors: Option<HostTerminalColors>,
+    desktop: Option<DesktopSystemTheme<'_>>,
+) -> ResolvedTheme {
     let fallback = custom_theme_base();
     let mut warnings = Vec::new();
     let choice = match resolve_choice(name) {
@@ -191,6 +220,9 @@ pub fn resolve_theme(name: &str, host_colors: Option<HostTerminalColors>) -> Res
     };
     match choice {
         ThemeChoice::System => {
+            if let Some(desktop) = desktop {
+                return resolve_desktop_system(desktop, host_colors, warnings);
+            }
             let theme = ensure_rozi_color(
                 host_colors.map(Theme::from_host_colors).unwrap_or_else(|| {
                     warnings.push(
@@ -229,6 +261,47 @@ pub fn resolve_theme(name: &str, host_colors: Option<HostTerminalColors>) -> Res
             }
         }
     }
+}
+
+fn resolve_desktop_system(
+    desktop: DesktopSystemTheme<'_>,
+    host_colors: Option<HostTerminalColors>,
+    mut warnings: Vec<String>,
+) -> ResolvedTheme {
+    let paired_name = match desktop.scheme {
+        Some(ColorScheme::Light) => desktop.light,
+        _ => desktop.dark,
+    };
+    let paired_name = paired_name.trim();
+    let fallback = match desktop.scheme {
+        Some(ColorScheme::Light) => ThemePreset::ROZI_LIGHT,
+        _ => ThemePreset::ROZI,
+    };
+    // `system.toml` still shadows the name. Only the reserved system choice is circular.
+    if matches!(resolve_choice(paired_name), Some(ThemeChoice::System)) {
+        warnings.push(format!(
+            "System theme cannot pair with itself; using {}",
+            fallback.id()
+        ));
+        return ResolvedTheme {
+            theme: fallback.theme(),
+            watch_path: None,
+            warnings,
+            load_failed: false,
+        };
+    }
+    let mut resolved = resolve_theme(paired_name, host_colors);
+    if let Some(warning) = resolved
+        .warnings
+        .iter_mut()
+        .find(|warning| warning.starts_with("Unknown theme"))
+    {
+        *warning = format!("Unknown theme `{paired_name}`; using {}", fallback.id());
+        resolved.theme = fallback.theme();
+    }
+    warnings.append(&mut resolved.warnings);
+    resolved.warnings = warnings;
+    resolved
 }
 
 #[cfg(test)]
@@ -321,6 +394,128 @@ mod tests {
             })
         );
         assert_eq!(choices.iter().filter(|c| c.label() == "dracula").count(), 1);
+    }
+
+    #[test]
+    fn custom_system_file_replaces_the_system_row() {
+        let custom = vec![("system".to_string(), PathBuf::from("/themes/system.toml"))];
+        let choices = build_theme_choices(custom);
+        assert!(!choices.contains(&ThemeChoice::System));
+        assert_eq!(
+            choices
+                .iter()
+                .filter(|choice| choice.id() == "system")
+                .count(),
+            1
+        );
+        assert!(matches!(
+            choices.iter().find(|choice| choice.id() == "system"),
+            Some(ThemeChoice::Custom { .. })
+        ));
+    }
+
+    #[test]
+    fn desktop_system_theme_follows_the_paired_presets() {
+        let dark = resolve_theme_with(
+            "system",
+            None,
+            Some(DesktopSystemTheme {
+                scheme: Some(ColorScheme::Dark),
+                dark: "nord",
+                light: "rozi-light",
+            }),
+        );
+        assert_eq!(
+            dark.theme.surface.backdrop,
+            ThemePreset::parse("nord").unwrap().theme().surface.backdrop
+        );
+        assert!(dark.warnings.is_empty());
+
+        let light = resolve_theme_with(
+            "system",
+            None,
+            Some(DesktopSystemTheme {
+                scheme: Some(ColorScheme::Light),
+                dark: "nord",
+                light: "rozi-light",
+            }),
+        );
+        assert_eq!(light.theme, ThemePreset::ROZI_LIGHT.theme());
+
+        let unknown = resolve_theme_with(
+            "system",
+            None,
+            Some(DesktopSystemTheme {
+                scheme: None,
+                dark: "not-a-theme",
+                light: "rozi-light",
+            }),
+        );
+        assert_eq!(unknown.theme, ThemePreset::ROZI.theme());
+        assert!(
+            unknown
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("not-a-theme"))
+        );
+        assert!(
+            unknown
+                .warnings
+                .iter()
+                .any(|warning| warning.ends_with("using rozi"))
+        );
+
+        let unknown_light = resolve_theme_with(
+            "system",
+            None,
+            Some(DesktopSystemTheme {
+                scheme: Some(ColorScheme::Light),
+                dark: "rozi",
+                light: "not-a-theme",
+            }),
+        );
+        assert_eq!(unknown_light.theme, ThemePreset::ROZI_LIGHT.theme());
+        assert!(
+            unknown_light
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("using rozi-light"))
+        );
+
+        let recursive = resolve_theme_with(
+            "system",
+            None,
+            Some(DesktopSystemTheme {
+                scheme: Some(ColorScheme::Light),
+                dark: "rozi",
+                light: "system",
+            }),
+        );
+        assert_eq!(recursive.theme, ThemePreset::ROZI_LIGHT.theme());
+        assert!(
+            recursive
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("pair with itself"))
+        );
+    }
+
+    #[test]
+    fn an_explicit_theme_ignores_desktop_appearance() {
+        let resolved = resolve_theme_with(
+            "tokyo-night",
+            None,
+            Some(DesktopSystemTheme {
+                scheme: Some(ColorScheme::Light),
+                dark: "rozi",
+                light: "rozi-light",
+            }),
+        );
+        assert_eq!(
+            resolved.theme,
+            ThemePreset::parse("tokyo-night").unwrap().theme()
+        );
+        assert!(resolved.warnings.is_empty());
     }
 
     #[test]

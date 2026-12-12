@@ -328,6 +328,15 @@ pub(crate) fn refresh_session_picker(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(crate) fn activate_selected_session(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    activate_selected_session_in(ctx, index, super::SessionDestination::Here)
+}
+
+/// [`activate_selected_session`] shown at `destination`.
+pub(crate) fn activate_selected_session_in(
+    ctx: &mut Context<AppRoot>,
+    index: usize,
+    destination: super::SessionDestination,
+) -> Update {
     // A kill can never be armed on the same press that resolves an open, so drop any kill arm; the
     // open arm is handled explicitly below.
     clear_pending_kill(ctx);
@@ -339,7 +348,7 @@ pub(crate) fn activate_selected_session(ctx: &mut Context<AppRoot>, index: usize
     else {
         return Update::full();
     };
-    activate_discovered_session(ctx, entry)
+    activate_discovered_session_in(ctx, entry, destination)
 }
 
 /// Say that `name` cannot be restored because of `reason`, from
@@ -374,6 +383,15 @@ pub(crate) fn notify_unreadable_snapshot(
 pub(crate) fn activate_discovered_session(
     ctx: &mut Context<AppRoot>,
     entry: DiscoveredSession,
+) -> Update {
+    activate_discovered_session_in(ctx, entry, super::SessionDestination::Here)
+}
+
+/// [`activate_discovered_session`] shown at `destination`.
+fn activate_discovered_session_in(
+    ctx: &mut Context<AppRoot>,
+    entry: DiscoveredSession,
+    destination: super::SessionDestination,
 ) -> Update {
     if ctx.state.remote.session_is_killing(&entry) {
         return Update::none();
@@ -427,7 +445,14 @@ pub(crate) fn activate_discovered_session(
         entry.status,
         crate::session::discovery::DiscoveredSessionStatus::Restorable
     );
-    attach_session_by_name(ctx, entry.name, entry.host, entry.remote_target, autostart)
+    super::attach::attach_session_by_name_in(
+        ctx,
+        entry.name,
+        entry.host,
+        entry.remote_target,
+        autostart,
+        destination,
+    )
 }
 
 /// All keeps creation on the foreground/launcher host; a host page chooses its own destination.

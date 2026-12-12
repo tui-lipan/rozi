@@ -50,6 +50,10 @@ pub(crate) struct WorkspaceLayer<'a> {
     pub float_origin: (f32, f32),
     /// Distinguishes the two layers' transition keys and pane index badges.
     pub scratch: bool,
+    /// Sub-cell vertical slide remainder for the docked scratchpad dropdown on desktop hosts.
+    pub scratch_sub_y: f32,
+    /// Rows the docked scratchpad dropdown still has to rise before it is deployed.
+    pub scratch_rest_dy: i16,
     pub viewport_changed: bool,
     /// Which of the workspace's panes this layer draws.
     pub panes: LayerPanes,
@@ -136,6 +140,85 @@ struct PaneDrag {
 /// the workspace layer alone - the scratchpad is client-local, so no other client can be dragging
 /// inside it - and only while the pane is really in this workspace, because the follower chooses
 /// its own active workspace and may not be watching the one the controller is rearranging.
+/// The picture of pane `id`, which a drag is carrying out of the window, on its way from where the
+/// lifted pane was into the picture beside the pointer: its root rect and element. `None` once it
+/// has got there, or when there is no picture.
+fn leaving_picture(
+    ctx: &Context<AppRoot>,
+    id: PaneId,
+    bounds: FloatRect,
+    floating_bounds: FloatRect,
+    top_offset: u16,
+) -> Option<(FloatRect, Element)> {
+    let to = ctx.state.drag_and_drop.leave_to(id)?;
+    let leaving = ctx
+        .state
+        .drag_and_drop
+        .leaving
+        .as_ref()
+        .filter(|leaving| leaving.pane_id == id)?;
+    let progress = ctx.transition(
+        crate::ops::window_drag::leave_key(id),
+        1.0_f32,
+        crate::ops::window_drag::LEAVE,
+    );
+    if progress >= 1.0 {
+        return None;
+    }
+    let lifted = canvas_rect_to_root(
+        clamp_floating_rect(
+            leaving.drag_rect,
+            if leaving.floating {
+                floating_bounds
+            } else {
+                bounds
+            },
+        ),
+        top_offset,
+    );
+    // The picture's shape, centred in the lifted pane, so it fills its box all the way.
+    let aspect = to.w / to.h.max(f32::EPSILON);
+    let from = if lifted.w / lifted.h.max(f32::EPSILON) > aspect {
+        let w = lifted.h * aspect;
+        FloatRect {
+            x: lifted.x + (lifted.w - w) / 2.0,
+            w,
+            ..lifted
+        }
+    } else {
+        let h = lifted.w / aspect;
+        FloatRect {
+            y: lifted.y + (lifted.h - h) / 2.0,
+            h,
+            ..lifted
+        }
+    };
+    let lerp = |a: f32, b: f32| a + (b - a) * progress;
+    let rect = FloatRect {
+        x: lerp(from.x, to.x),
+        y: lerp(from.y, to.y),
+        w: lerp(from.w, to.w).max(1.0),
+        h: lerp(from.h, to.h).max(1.0),
+    };
+    let cell = FloatRect {
+        x: rect.x.floor(),
+        y: rect.y.floor(),
+        w: rect.w.round().max(1.0),
+        h: rect.h.round().max(1.0),
+    };
+    let picture = Image::from_bytes(std::sync::Arc::clone(&leaving.png))
+        .fit(ImageFit::Scale)
+        .width(Length::Percent(100))
+        .height(Length::Percent(100));
+    let element = Animated::new(picture)
+        .promote_surface(true)
+        .surface_offset(rect.x - cell.x, rect.y - cell.y)
+        .surface_chrome(Some(animation::lifted_pane_chrome()))
+        .opacity(ctx.state.config.desktop_floating_inactive_opacity)
+        .key(format!("rozi-pane-leaving-{id}"));
+    Some((cell, element))
+}
+
 fn layer_drag(
     ctx: &Context<AppRoot>,
     layer: &WorkspaceLayer<'_>,
@@ -222,7 +305,17 @@ fn drop_outline(
         .state
         .moving_pane
         .filter(|session| !session.was_floating && here(session.id));
-    let drop = session.and_then(|session| session.drop_rect);
+    // A pane from another desktop window lands in the workspace this window shows.
+    let incoming = ctx
+        .state
+        .drag_and_drop
+        .pane_in
+        .as_ref()
+        .and_then(|pane_in| pane_in.drop_rect)
+        .filter(|_| {
+            !layer.scratch && std::ptr::eq(layer.workspace, ctx.state.active_workspace_ref())
+        });
+    let drop = session.and_then(|session| session.drop_rect).or(incoming);
     let (fade, glide) = if animations.enabled {
         // The ordinary geometry glide, trimmed for long jumps: 30% shorter by 60 cells, so
         // sweeping a pane across the screen does not leave the outline trailing the pointer.
@@ -317,9 +410,18 @@ pub(crate) fn render_workspace_panes(
     // dropdown does not exclude a workspace pane, nor the workspace a scratch pane.
     let moving_here = |id: PaneId| workspace.panes.iter().any(|pane| pane.id == id);
     let dragged = layer_drag(ctx, layer, &moving_here);
+    // A tile away in a drag to another window has left: the others close the gap.
+    let away_tiled = ctx.state.drag_and_drop.away().filter(|id| {
+        !layer.scratch
+            && workspace
+                .panes
+                .iter()
+                .any(|pane| pane.id == *id && !pane.floating)
+    });
     let moving_tiled = dragged
         .filter(|drag| !drag.floating)
-        .map(|drag| drag.pane_id);
+        .map(|drag| drag.pane_id)
+        .or(away_tiled);
     let placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
         workspace,
         bounds,
@@ -352,7 +454,9 @@ pub(crate) fn render_workspace_panes(
     canvas = canvas.passthrough(true);
     let mut floating_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
-    let pane_surfaces = ctx.host_surface_limit() > 1;
+    let pane_surfaces = animation::desktop_effects(ctx);
+    let rounded_tiles =
+        animation::rounds_tiles(ctx, pane_config.border_mode, workspace.panes.len());
     for pane in ordered_panes(workspace, focused_pane, |pane| {
         pane_border_alert(
             pane,
@@ -363,6 +467,17 @@ pub(crate) fn render_workspace_panes(
         .is_some()
     }) {
         if !layer.panes.includes(pane) {
+            continue;
+        }
+        // A pane away in a drag to another window shows only beside the pointer, once it has
+        // shrunk into the picture of it there.
+        if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
+            if pane_surfaces
+                && let Some((rect, element)) =
+                    leaving_picture(ctx, pane.id, bounds, layer.floating_bounds, top_offset)
+            {
+                floating_panes.push((rect, element, false));
+            }
             continue;
         }
         // Floating geometry is stored in canvas-origin coordinates; translate it by the (possibly
@@ -566,10 +681,177 @@ pub(crate) fn render_workspace_panes(
             PaneKind::Tiled
         };
         let fade = animation::pane_fade(ctx, pane);
+        let (layout_rect, surface_style, surface_motion) = if pane_surfaces && !scales {
+            let local_moving = ctx
+                .state
+                .moving_pane
+                .filter(|session| session.id == pane.id);
+            let resizing_this = ctx
+                .state
+                .resizing_pane
+                .as_ref()
+                .is_some_and(|session| session.id == pane.id);
+            let split_dragging = !pane.floating && ctx.state.split_drag.is_some();
+            if let Some(session) = local_moving {
+                let cell = render_rect.to_rect();
+                let sub_dx = render_rect.x - f32::from(cell.x);
+                let sub_dy = render_rect.y - f32::from(cell.y);
+                let tear_off = session.outside_window
+                    && !layer.scratch
+                    && ctx.host().supports_windows()
+                    && crate::ops::window::can_tear_off_pane(&ctx.state, pane.id);
+                (
+                    FloatRect {
+                        x: f32::from(cell.x),
+                        y: f32::from(cell.y),
+                        w: f32::from(cell.w),
+                        h: f32::from(cell.h),
+                    },
+                    animation::PaneSurfaceStyle {
+                        promote: true,
+                        offset: (sub_dx, sub_dy),
+                        size_delta: (0.0, 0.0),
+                        // A carried pane looks like one without focus; leaving the window, fainter.
+                        opacity: ctx.state.config.desktop_floating_inactive_opacity
+                            * if tear_off { 0.75 } else { 1.0 },
+                        fade: false,
+                        motion_from: None,
+                        chrome: Some(animation::lifted_pane_chrome()),
+                    },
+                    false,
+                )
+            } else if resizing_this || split_dragging {
+                let bx = render_rect.x.floor();
+                let by = render_rect.y.floor();
+                let bw = render_rect.w.ceil().max(1.0);
+                let bh = render_rect.h.ceil().max(1.0);
+                let sub_dx = render_rect.x - bx;
+                let sub_dy = render_rect.y - by;
+                let sub_dw = render_rect.w - bw;
+                let sub_dh = render_rect.h - bh;
+                let has_subcell = sub_dx.abs() > 1e-4
+                    || sub_dy.abs() > 1e-4
+                    || sub_dw.abs() > 1e-4
+                    || sub_dh.abs() > 1e-4;
+                if has_subcell {
+                    (
+                        FloatRect {
+                            x: bx,
+                            y: by,
+                            w: bw,
+                            h: bh,
+                        },
+                        animation::PaneSurfaceStyle {
+                            promote: true,
+                            offset: (sub_dx, sub_dy),
+                            size_delta: (sub_dw, sub_dh),
+                            opacity: 1.0,
+                            fade: false,
+                            motion_from: None,
+                            chrome: None,
+                        },
+                        false,
+                    )
+                } else {
+                    (render_rect, animation::PaneSurfaceStyle::default(), !scales)
+                }
+            } else if !pane.floating
+                && workspace.layout_kind == crate::layout::model::LayoutKind::Scrollable
+                && workspace.scrollable_pan_offset.is_some()
+            {
+                let cell = render_rect.to_rect();
+                let sub_dx = render_rect.x - f32::from(cell.x);
+                if sub_dx.abs() > 1e-4 {
+                    (
+                        FloatRect {
+                            x: f32::from(cell.x),
+                            y: f32::from(cell.y),
+                            w: f32::from(cell.w),
+                            h: f32::from(cell.h),
+                        },
+                        animation::PaneSurfaceStyle {
+                            promote: true,
+                            offset: (sub_dx, 0.0),
+                            size_delta: (0.0, 0.0),
+                            opacity: 1.0,
+                            fade: false,
+                            motion_from: None,
+                            chrome: None,
+                        },
+                        false,
+                    )
+                } else {
+                    (render_rect, animation::PaneSurfaceStyle::default(), !scales)
+                }
+            } else if pane.floating && !pane.fullscreen && !pane.opening && !pane.closing {
+                // A dropped pane glides the last fraction of a cell into place; the session
+                // already holds the snapped rect, so other clients see it there at once.
+                let settled = ctx.transition(
+                    animation::float_settle_key(pane.id),
+                    pane.floating_rect,
+                    crate::layout::anim::instant_transition(),
+                );
+                let shown = FloatRect {
+                    x: render_rect.x + settled.x - pane.floating_rect.x,
+                    y: render_rect.y + settled.y - pane.floating_rect.y,
+                    ..render_rect
+                };
+                let cell = shown.to_rect();
+                let offset = (shown.x - f32::from(cell.x), shown.y - f32::from(cell.y));
+                let settling = settled != pane.floating_rect;
+                (
+                    if settling {
+                        FloatRect {
+                            x: f32::from(cell.x),
+                            y: f32::from(cell.y),
+                            w: f32::from(cell.w),
+                            h: f32::from(cell.h),
+                        }
+                    } else {
+                        render_rect
+                    },
+                    animation::PaneSurfaceStyle {
+                        promote: true,
+                        offset,
+                        size_delta: (0.0, 0.0),
+                        opacity: if focused_pane == Some(pane.id) {
+                            ctx.state.config.desktop_floating_active_opacity
+                        } else {
+                            ctx.state.config.desktop_floating_inactive_opacity
+                        },
+                        fade: true,
+                        motion_from: None,
+                        chrome: Some(animation::floating_pane_chrome()),
+                    },
+                    !settling,
+                )
+            } else {
+                (render_rect, animation::PaneSurfaceStyle::default(), !scales)
+            }
+        } else {
+            (render_rect, animation::PaneSurfaceStyle::default(), !scales)
+        };
+        // A tile keeps its rounded surface at rest and through every move, so it never flips
+        // square. Paint effects and Scale draw the pane themselves until it settles.
+        let surface_style = if rounded_tiles
+            && !pane.floating
+            && !pane.fullscreen
+            && !scales
+            && !revealing_now
+            && surface_style.chrome.is_none()
+        {
+            animation::PaneSurfaceStyle {
+                promote: true,
+                chrome: Some(animation::tile_chrome()),
+                ..surface_style
+            }
+        } else {
+            surface_style
+        };
         let element = pane_element(
             ctx,
             pane,
-            render_rect,
+            layout_rect,
             focused_pane,
             layer.badge(),
             kind,
@@ -581,7 +863,7 @@ pub(crate) fn render_workspace_panes(
         // clip dimensions and the effect change, so mixed open/close styles cannot remount
         // the terminal when the lifecycle switches recipes.
         let offset = if slides {
-            crate::layout::anim::slide_offset(render_rect, pane.slide_edge, slide_progress)
+            crate::layout::anim::slide_offset(layout_rect, pane.slide_edge, slide_progress)
         } else {
             (0.0, 0.0)
         };
@@ -589,7 +871,7 @@ pub(crate) fn render_workspace_panes(
         chrome.show_border &= scales;
         let element = clipped_pane_element(
             element,
-            render_rect,
+            layout_rect,
             animation_spec.scale_from,
             if scales { scale_progress } else { 1.0 },
             offset,
@@ -598,9 +880,9 @@ pub(crate) fn render_workspace_panes(
             pane_surfaces && !scales,
         );
         let element_rect = if scales {
-            scale_clip_rect(render_rect, animation_spec.scale_from, scale_progress)
+            scale_clip_rect(layout_rect, animation_spec.scale_from, scale_progress)
         } else {
-            render_rect
+            layout_rect
         };
         let motion = if animation_spec.kind == crate::layout::anim::PaneAnimationStyle::Particles {
             animation::pane_paint_motion(ctx, pane)
@@ -634,7 +916,36 @@ pub(crate) fn render_workspace_panes(
                 ),
         );
         let element = if pane_surfaces {
-            animation::pane_surface(element, layer.pane_rect_key(pane.id), config, !scales)
+            // Pinning moves the pane to another layer, where its wrapper mounts afresh and would
+            // appear in place: start it from where the pane was last drawn.
+            let motion_from = if layer.scratch {
+                None
+            } else {
+                let pinned = ctx
+                    .state
+                    .pinned_when_drawn
+                    .borrow_mut()
+                    .insert(pane.id, (pane.pinned, layout_rect))
+                    .filter(|(was_pinned, _)| *was_pinned != pane.pinned)
+                    .map(|(_, rect)| rect.to_rect());
+                // A pane dropped from another window starts where its picture was.
+                let arrival = &ctx.state.drag_and_drop.arrival;
+                let arrived = arrival.get().filter(|(id, _)| *id == pane.id);
+                if arrived.is_some() {
+                    arrival.set(None);
+                }
+                arrived.map(|(_, rect)| rect.to_rect()).or(pinned)
+            };
+            animation::pane_surface(
+                element,
+                layer.pane_rect_key(pane.id),
+                config,
+                surface_motion,
+                animation::PaneSurfaceStyle {
+                    motion_from,
+                    ..surface_style
+                },
+            )
         } else {
             element
         };
@@ -796,7 +1107,12 @@ pub(crate) fn render_workspace_panes(
     }
     let canvas = paint_only_pane_layer(canvas, closing_tiles);
     let canvas = if layer.scratch {
-        crate::scratchpad::clip_docked_panes(ctx, canvas)
+        crate::scratchpad::clip_docked_panes(
+            ctx,
+            canvas,
+            layer.scratch_sub_y,
+            layer.scratch_rest_dy,
+        )
     } else {
         canvas
     };
@@ -1079,7 +1395,7 @@ fn clipped_pane_element(
     let clipped = PanView::new()
         .width(width)
         .height(height)
-        .fill_content(fill_viewport)
+        .fit_content(fill_viewport)
         .offset((
             (visible.x - rect.x - slide_offset.0).round() as i32,
             (visible.y - rect.y - slide_offset.1).round() as i32,
@@ -1283,6 +1599,8 @@ pub(crate) fn workspace_pages(
                 fullscreen_bounds: root_bounds,
                 float_origin: (bounds.x, bounds.y),
                 scratch: false,
+                scratch_sub_y: 0.0,
+                scratch_rest_dy: 0,
                 viewport_changed,
                 panes: LayerPanes::Unpinned,
             },
@@ -1293,7 +1611,19 @@ pub(crate) fn workspace_pages(
             // destination; terminal clicks and resize handles become available once it settles.
             page = page.child(MouseRegion::new().capture_click(true).child(Spacer::new()));
         }
-        let shift = (offset * f32::from(content_viewport.w)).round() as i32;
+        let exact_shift = offset * f32::from(content_viewport.w);
+        let multi_surface = animation::desktop_effects(ctx);
+        let smooth_slide = multi_surface && offset.abs() > 1e-4;
+        let shift = if smooth_slide {
+            exact_shift.trunc() as i32
+        } else {
+            exact_shift.round() as i32
+        };
+        let sub_dx = if smooth_slide {
+            exact_shift - shift as f32
+        } else {
+            0.0
+        };
         let left = shift.max(0) as u16;
         let width = content_viewport
             .w
@@ -1328,6 +1658,19 @@ pub(crate) fn workspace_pages(
         } else {
             page.semantic_hidden()
         };
+        let page: Element = if multi_surface {
+            Animated::new(page)
+                .height(Length::Px(height))
+                .transition(crate::layout::anim::instant_transition())
+                .promote_surface(smooth_slide && sub_dx.abs() > 1e-4)
+                .surface_offset(sub_dx, 0.0)
+                .key(format!(
+                    "rozi-workspace-surface-{}-{index}-{}",
+                    ctx.state.runtime_epoch, ctx.state.pane_canvas_epoch
+                ))
+        } else {
+            page
+        };
         pages = pages.child_at(
             Rect {
                 x: left as i16,
@@ -1355,6 +1698,8 @@ pub(crate) fn workspace_pages(
                 fullscreen_bounds: root_bounds,
                 float_origin: (bounds.x, bounds.y),
                 scratch: false,
+                scratch_sub_y: 0.0,
+                scratch_rest_dy: 0,
                 viewport_changed,
                 panes: LayerPanes::Pinned,
             },

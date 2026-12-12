@@ -882,6 +882,11 @@ fn locate_layout_pane(
                 .find(|pane| pane.id == target && !pane.closing)
                 .map(|pane| (index, pane.floating))
         });
+    if let Some((index, _)) = found
+        && !ctx.state.shows_workspace(index)
+    {
+        return Err(another_windows_workspace(index + 1));
+    }
     found.ok_or_else(|| {
         if ctx.state.scratch.panes.iter().any(|pane| pane.id == target) {
             ControlResponse::error_with(
@@ -1073,6 +1078,9 @@ fn pane_move(
         Err(response) => return response,
     };
     let destination = workspace - 1;
+    if !ctx.state.take_workspace(destination) {
+        return another_windows_workspace(workspace);
+    }
     let mut layout =
         crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
     let changed = match layout.move_pane(target, destination) {
@@ -2341,11 +2349,24 @@ fn switch_workspace_command(ctx: &mut Context<AppRoot>, index: usize) -> Control
         return ControlResponse::error("scratchpad is open");
     }
     let Some(response) = validate_workspace_index(index) else {
-        switch_workspace(&mut ctx.state, index - 1);
+        // A workspace another desktop window shows is brought forward there, as its key does.
+        let slot = index - 1;
+        let what = crate::ops::window_registry::Reveal::Workspace(slot);
+        if crate::ops::window_registry::reveal_elsewhere(ctx, slot, what) {
+            return ControlResponse::empty();
+        }
+        switch_workspace(&mut ctx.state, slot);
+        if ctx.state.current().active_workspace != slot {
+            return another_windows_workspace(index);
+        }
         request_current_pane_focus(ctx);
         return ControlResponse::empty();
     };
     response
+}
+
+fn another_windows_workspace(index: usize) -> ControlResponse {
+    ControlResponse::error(format!("workspace {index} is in another window"))
 }
 
 fn move_to_workspace_command(ctx: &mut Context<AppRoot>, index: usize) -> ControlResponse {
@@ -2356,6 +2377,9 @@ fn move_to_workspace_command(ctx: &mut Context<AppRoot>, index: usize) -> Contro
         return ControlResponse::error_with(ControlErrorCode::NotController, "not controller");
     }
     let Some(response) = validate_workspace_index(index) else {
+        if !ctx.state.take_workspace(index - 1) {
+            return another_windows_workspace(index);
+        }
         move_focused_to_workspace(&mut ctx.state, index - 1);
         request_current_pane_focus(ctx);
         return ControlResponse::empty();
@@ -4407,7 +4431,7 @@ mod tests {
             .dispatch(crate::Msg::BeginResizeSplit(1, true, 50, 10))
             .expect("grab the split");
         backend
-            .dispatch(crate::Msg::ResizeSplit(1, true, 50, 10, 60, 10))
+            .dispatch(crate::Msg::ResizeSplit(1, true, 50, 10, 60.0, 10.0))
             .expect("drag before the commit goes out");
     }
 
@@ -4530,6 +4554,33 @@ mod tests {
         .canvas
         .expect("canvas");
         (backend, (canvas.cols, canvas.rows))
+    }
+
+    /// A script must be able to tell which workspaces a detached desktop window shows.
+    #[test]
+    fn layout_get_names_the_window_that_shows_a_workspace() {
+        crate::test_support::on_large_stack(|| {
+            let (mut backend, _) = three_tiled_panes();
+            backend.state_mut().current_mut().workspaces[1].window = Some(9);
+            let report = dispatch(&mut backend, ControlCommand::LayoutGet { workspace: None });
+            let report: crate::control::LayoutReport =
+                serde_json::from_value(report.data.expect("layout data")).expect("a LayoutReport");
+            let windows: Vec<_> = report.workspaces.iter().map(|w| w.window).collect();
+            assert_eq!(windows[..3], [None, Some(9), None]);
+            let moved = dispatch(
+                &mut backend,
+                ControlCommand::PaneMove {
+                    target: 2,
+                    workspace: 2,
+                    if_revision: None,
+                },
+            );
+            assert!(
+                !moved.ok,
+                "the main window cannot edit a detached workspace"
+            );
+            assert!(backend.state().current().workspaces[1].panes.is_empty());
+        });
     }
 
     /// Moves and swaps, like `pane set`, must commit the document a session server would write.

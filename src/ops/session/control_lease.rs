@@ -556,6 +556,18 @@ pub(crate) fn commit_layout_document(
     let Some(shared) = state.current_mut().shared.as_mut() else {
         return;
     };
+    // A desktop window arranges its own workspaces at its own size, but the document's canvas and
+    // pane geometry are the main view's: the server keeps those whatever a window sends. Compare
+    // and send them as the document has them, or every revision from another writer would look
+    // like a change here and two windows would commit in answer to each other without end.
+    let mut layout = layout;
+    if shared.window.is_some()
+        && let Some(document) = shared.last_committed_layout.as_ref()
+    {
+        layout.canvas_cols = document.canvas_cols;
+        layout.canvas_rows = document.canvas_rows;
+        layout.pane_geometry = document.pane_geometry;
+    }
     if shared.last_committed_layout.as_ref() == Some(&layout) {
         return;
     }

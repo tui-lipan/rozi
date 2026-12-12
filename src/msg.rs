@@ -15,6 +15,13 @@ pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdate
 #[derive(Clone)]
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
+    WindowOpened(tui_lipan::host::ServiceResult<tui_lipan::host::HostWindowId>),
+    /// Another desktop window of this process chose a pane or workspace that this window shows.
+    RevealFromWindow(crate::ops::window_registry::Reveal),
+    /// A workspace tab drag has the pointer outside the window: the slot of the dragged tab.
+    WorkspaceTabOutside(usize),
+    /// A workspace tab drag ended in the window.
+    WorkspaceTabDragEnded,
     GitDiff(crate::ops::git_diff::Message),
     #[cfg(feature = "ghostty-engine")]
     IdleCompressionTick,
@@ -536,6 +543,8 @@ pub enum Msg {
     SessionPickerQueryChanged(String),
     SessionPickerSelect(usize),
     SessionPickerActivate(usize),
+    /// Open the Sessions picker row at this index in a new desktop window.
+    SessionPickerActivateInNewWindow(usize),
     /// Show the Sessions picker tab at this index of [`crate::ops::session::session_picker_tabs`].
     SessionPickerTab(usize),
     /// Go to this client's scratch session from the picker (`Ctrl+T`, or `Enter` with nothing to
@@ -576,6 +585,11 @@ pub enum Msg {
     /// can point at a different agent by the time it is used.
     AgentPickerSelect(crate::state::AgentLocation),
     AgentPickerActivate(crate::state::AgentLocation),
+    /// The user clicked a desktop notification about `pane` of the session `session` was then.
+    NotificationClicked {
+        session: Option<crate::session::protocol::SessionInstanceId>,
+        pane: crate::pane::id::PaneId,
+    },
     /// Ctrl+Enter in the Agents view: switch to a background conversation, or reopen it in a new
     /// pane, whichever Enter does not.
     AgentPickerActivateOther(crate::state::AgentLocation),
@@ -691,19 +705,22 @@ pub enum Msg {
     },
     HoverPane(PaneId, KeyMods),
     BeginMove(PaneId, FloatRect, u16, u16, u16, u16, bool),
-    MovePane(PaneId, i16, i16),
-    EndMove(PaneId, u16, u16),
+    /// Move a dragged pane by fractional cell deltas `(dx, dy)` and report whether the pointer is
+    /// currently outside the host window bounds.
+    MovePane(PaneId, f32, f32, bool),
+    /// Finish a pane drag at `(x, y)` and report whether the release occurred outside the window.
+    EndMove(PaneId, u16, u16, bool),
     BeginResize(PaneId, ResizeCorner, u16, u16, bool),
-    ResizePane(PaneId, ResizeCorner, u16, u16, u16, u16),
+    ResizePane(PaneId, ResizeCorner, u16, u16, f32, f32),
     EndResize(PaneId),
     BeginResizeSplit(PaneId, bool, u16, u16),
-    /// Drag a tiled split boundary: (left/top pane, horizontal_split, from_x, from_y, x, y).
-    ResizeSplit(PaneId, bool, u16, u16, u16, u16),
+    /// Drag a tiled split boundary: (left/top pane, horizontal_split, from_x, from_y, exact_x, exact_y).
+    ResizeSplit(PaneId, bool, u16, u16, f32, f32),
     /// Grab a tiled split junction: pane representatives for horizontal/vertical tree splits,
     /// followed by the drag origin (x, y).
     BeginResizeSplitJunction(Vec<PaneId>, Vec<PaneId>, u16, u16),
-    /// Drag a tiled split junction: (from_x, from_y, x, y).
-    ResizeSplitJunction(u16, u16, u16, u16),
+    /// Drag a tiled split junction: (from_x, from_y, exact_x, exact_y).
+    ResizeSplitJunction(u16, u16, f32, f32),
     EndResizeSplit,
     /// Grab the scratchpad's top edge to resize its height: drag origin y (root coordinates).
     BeginScratchResize(u16),

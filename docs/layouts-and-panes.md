@@ -112,6 +112,8 @@ focused pane.
   a time.
 - A script can scroll the strip to a pane without focusing it with
   [`rozi pane reveal`](control.md#changing-the-layout).
+- In `rozi-desktop`, horizontal trackpad scrolling pans the strip pixel-smoothly; keyboard focus
+  commands snap back to the focused column.
 
 A column's default width is `0.45` of the view, and widths are limited to `0.20` through `0.80`.
 To change the focused column's width, use `=` and `-`, the horizontal resize-mode keys, or drag
@@ -261,6 +263,34 @@ the slide.
 To turn the slide off, use **Motion › Animations › Workspace switching** in Settings, or set
 `[animations] workspace = false`. `workspace_ms` sets the duration (default 220 ms). The master
 `[animations] enabled` switch also turns it off.
+
+## Detached windows
+
+In `rozi-desktop`, a session can spread over several windows: the main window and any number of
+detached windows. Each detached window shows workspaces of its own, and its panes keep running
+when they move between windows.
+
+- **Drag a pane** out of the window to give it a workspace in a new detached window, or onto
+  another window of the session to put it where you drop it. **Move pane to new window**
+  (`tear-off-pane`) does the same from the keyboard.
+- **Drag a workspace tab** out of the window to move the whole workspace to the window you drop it
+  on, or to a new window. **Move workspace to new window** (`tear-off-workspace`) and **Move
+  workspace to main window** (`return-workspace`) are on the tab's menu and in the palette.
+- **New window** (`new-window`) opens a detached window with a shell in a workspace of its own.
+
+A dragged pane or tab opens its new window at the pointer on macOS and Windows. Press Esc during
+the drag to leave it where it was.
+
+A detached window's workbar lists only its own workspaces, and hides while the window holds a
+single pane. The main window keeps a dimmed tab for each workspace a detached window shows.
+Choosing that tab, selecting a pane in the agent picker or sidebar, or using a workspace key
+asks the desktop to focus the window that shows it. On Wayland the compositor can keep focus
+where it is. Hyprland marks the other window urgent.
+
+Closing a detached window, or its last pane, gives its workspaces back to the main window. One
+that goes away without closing, as in a crash, opens again the next time `rozi-desktop` shows the
+session. Opening another session in a detached window also gives its workspaces back first; in
+the Sessions picker, `Ctrl+Enter` opens the session in a new window instead.
 
 ## Popups and scratch panes
 

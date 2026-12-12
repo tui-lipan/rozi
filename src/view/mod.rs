@@ -15,7 +15,7 @@ pub(crate) mod sidebar;
 pub(crate) mod vocabulary;
 mod which_key;
 mod widget_keys;
-mod workbar;
+pub(crate) mod workbar;
 mod workspace;
 
 pub(crate) use pane::{
@@ -45,6 +45,7 @@ pub(crate) use workbar::{
 pub(crate) use workbar::{has_inactive_marked_workspace, workspace_marker, workspace_marker_color};
 pub(crate) use workspace::{
     LayerPanes, WorkspaceLayer, render_workspace_panes, settled_active_pane_rects,
+    workspace_page_boxes,
 };
 
 use tui_lipan::prelude::*;
@@ -233,8 +234,11 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         animation::scratch_transition_config(ctx)
     };
     // Keep the panes visible while Settings previews their individual dim levels.
-    // A dialog with a backdrop of its own dims the screen itself.
+    // A dialog with a backdrop of its own (or GPU-composited modal backdrop on multi-surface
+    // desktop hosts) dims the screen itself without repainting surface 0.
+    let gpu_modal_backdrop = dialog_open && animation::host_composited_modal_backdrop(ctx);
     let dialog_backdrop = dialog_open
+        && !gpu_modal_backdrop
         && ctx.state.unfocused_dim_preview().is_none()
         && !ctx.state.dialog_owns_backdrop();
     let previous_dim = ctx.state.dialog_dim_snapshot.get();
@@ -465,6 +469,15 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // Above the panes so it is never covered, below the modal overlays so it never competes with
     // one - and passthrough, because it is chrome that must not eat a click meant for a pane.
     if let Some((rect, element)) = which_key::layer(ctx, content_viewport) {
+        let element: Element = if ctx.host_surface_limit() > 1 {
+            Animated::new(element)
+                .transition(crate::layout::anim::instant_transition())
+                .promote_surface(true)
+                .surface_chrome(theme.overlay_chrome.popover)
+                .key("rozi-which-key-surface")
+        } else {
+            element
+        };
         root = root.child(
             Canvas::new()
                 .height(Length::Flex(1))
@@ -1203,15 +1216,32 @@ pub(crate) fn overlay_border_style(ctx: &Context<AppRoot>) -> BorderStyle {
     ctx.state.config.pane.picker_border_style.to_border_style()
 }
 
+/// Attach the GPU-composited backdrop dim to a modal on multi-surface desktop hosts so surface 0
+/// does not repaint cells when opening or closing the dialog. It dims text as well as
+/// backgrounds, as a terminal host's merged dim does.
+pub(crate) fn with_desktop_modal_backdrop(ctx: &Context<AppRoot>, modal: Modal) -> Modal {
+    if animation::host_composited_modal_backdrop(ctx) {
+        modal.backdrop_style(desktop_modal_backdrop())
+    } else {
+        modal
+    }
+}
+
+/// How a desktop host darkens everything behind a dialog.
+pub(crate) fn desktop_modal_backdrop() -> Style {
+    Style::new().dim_by(0.35)
+}
+
 pub(crate) fn styled_modal(ctx: &Context<AppRoot>, title: &str, width: u16) -> Modal {
     let theme = &ctx.state.theme;
-    Modal::new()
+    let modal = Modal::new()
         .title(title.to_string())
         .title_style(rozi_chrome(theme).bold())
         .width(Length::Px(width))
         .border_style(overlay_border_style(ctx))
         .frame_style(Style::new().bg(theme.surface.element))
-        .padding(0)
+        .padding(0);
+    with_desktop_modal_backdrop(ctx, modal)
 }
 
 /// Recolor a modal's chrome (border and title) to the error accent so the whole dialog reads as a
@@ -1273,7 +1303,7 @@ pub(crate) fn action_palette_modal_with_width(
     width: u16,
 ) -> Modal {
     styled_modal(ctx, title, width)
-        .animation(animation::picker_animation(ctx.state.config.animations))
+        .animation(animation::picker_animation_for_ctx(ctx))
         .height(Length::Auto)
         .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
         .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))

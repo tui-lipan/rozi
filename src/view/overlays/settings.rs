@@ -29,6 +29,13 @@ fn settings_groups(ctx: &Context<AppRoot>) -> Vec<SettingGroup> {
         if spec.action == SettingsAction::SidebarLayoutPreset && config.sidebar.presets.is_empty() {
             continue;
         }
+        if matches!(
+            spec.action,
+            SettingsAction::ThemeDark | SettingsAction::ThemeLight
+        ) && !system_pairing_visible(config)
+        {
+            continue;
+        }
         let status = match &spec.control {
             SettingControl::Toggle { field, .. } => enabled_status((field.get)(config)),
             SettingControl::ActionToggle { value, .. } => enabled_status(value(config)),
@@ -54,6 +61,8 @@ fn custom_status(ctx: &Context<AppRoot>, action: SettingsAction) -> String {
     let config = &ctx.state.config;
     match action {
         SettingsAction::Theme => current_theme_label(ctx),
+        SettingsAction::ThemeDark => theme_label(&config.theme.dark),
+        SettingsAction::ThemeLight => theme_label(&config.theme.light),
         SettingsAction::EditScrollMultiplier => {
             crate::state::scroll_multiplier_label(config.input.scroll_multiplier)
         }
@@ -434,22 +443,23 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .transition(crate::view::animation::scratch_transition_config(ctx))
         .into();
 
-    Modal::new()
-        .animation(crate::view::animation::picker_animation(
-            ctx.state.config.animations,
-        ))
-        .width(Length::Px(modal_width))
-        .height(Length::Auto)
-        .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .border(false)
-        .padding(0)
-        .frame_style(Style::new().bg(ctx.state.theme.surface.element))
-        .dismiss_on_escape(false)
-        .on_close(ctx.link().callback(|_| Msg::CloseSettings))
-        .child(panel)
-        .key("rozi-settings-modal")
-        .semantic_name("Settings")
+    with_desktop_modal_backdrop(
+        ctx,
+        Modal::new()
+            .animation(crate::view::animation::picker_animation_for_ctx(ctx))
+            .width(Length::Px(modal_width))
+            .height(Length::Auto)
+            .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+            .border(false)
+            .padding(0)
+            .frame_style(Style::new().bg(ctx.state.theme.surface.element))
+            .dismiss_on_escape(false)
+            .on_close(ctx.link().callback(|_| Msg::CloseSettings))
+            .child(panel),
+    )
+    .key("rozi-settings-modal")
+    .semantic_name("Settings")
 }
 
 fn settings_actions(
@@ -528,7 +538,6 @@ pub(crate) fn settings_choice_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(editor) = ctx.state.settings_choice.as_ref() else {
         return Text::new("").into();
     };
-    let theme = &ctx.state.theme;
     let entries: Vec<SearchEntry<usize>> = editor
         .options
         .iter()
@@ -561,7 +570,7 @@ pub(crate) fn settings_choice_overlay(ctx: &Context<AppRoot>) -> Element {
         );
     nested_action_palette_modal(ctx, editor.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(SETTINGS_CHOICE_WIDTH))
-        .backdrop_style(receding_backdrop(theme))
+        .backdrop_style(receding_backdrop(ctx))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::SettingsChoiceCancel))
         .child(palette)
@@ -580,12 +589,23 @@ fn enabled_status(enabled: bool) -> String {
 }
 
 fn current_theme_label(ctx: &Context<AppRoot>) -> String {
-    let current = &ctx.state.config.theme.name;
+    theme_label(&ctx.state.config.theme.name)
+}
+
+fn theme_label(name: &str) -> String {
     crate::config::theme_choices()
         .into_iter()
-        .find(|choice| &choice.id() == current)
+        .find(|choice| choice.id() == name)
         .map(|choice| choice.label())
-        .unwrap_or_else(|| current.clone())
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn system_pairing_visible(config: &crate::config::Config) -> bool {
+    matches!(
+        config.input.frontend,
+        crate::config::InputFrontend::Desktop | crate::config::InputFrontend::MacosDesktop
+    ) && config.theme.name.eq_ignore_ascii_case("system")
+        && !crate::config::custom_theme_path("system").is_file()
 }
 
 pub(super) fn action_search_palette(
@@ -608,9 +628,10 @@ pub(super) fn action_search_palette(
 
 pub(crate) fn theme_picker_overlay(ctx: &Context<AppRoot>) -> Element {
     // Built-in presets plus every custom theme file, selected by index into the same list.
-    let choices = crate::config::theme_choices();
-    let current = &ctx.state.config.theme.name;
-    let current_index = choices.iter().position(|choice| &choice.id() == current);
+    let slot = ctx.state.theme_picker_slot;
+    let choices = crate::ops::theme::picker_choices(slot);
+    let current = crate::ops::theme::theme_slot_name(&ctx.state.config.theme, slot);
+    let current_index = choices.iter().position(|choice| choice.id() == current);
     // The highlight is user-owned once the picker opens: drive it from the remembered selection so
     // filtering preserves it (or falls to the first match) rather than snapping back to the active
     // theme. Fall back to the active theme only before the first selection is recorded.

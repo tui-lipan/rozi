@@ -522,6 +522,11 @@ fn pane_entry(
         .and_then(|slot| slot.parse::<usize>().ok())
     {
         return admitted(ctx, Action::MoveToWorkspace(slot), |ctx| {
+            if off_workspace.is_some_and(|source| !ctx.state.shows_workspace(source))
+                || !ctx.state.take_workspace(slot)
+            {
+                return Update::full();
+            }
             if let Some(source) = off_workspace {
                 crate::ops::focus::move_off_workspace_pane(&mut ctx.state, id, source, slot);
             } else {
@@ -610,6 +615,8 @@ pub(crate) mod workspace_entries {
     pub(crate) const RENAME: &str = "rename";
     pub(crate) const MOVE_LEFT: &str = "move-left";
     pub(crate) const MOVE_RIGHT: &str = "move-right";
+    pub(crate) const NEW_WINDOW: &str = "new-window";
+    pub(crate) const MAIN_WINDOW: &str = "main-window";
     pub(crate) const KILL: &str = "kill";
 }
 
@@ -651,6 +658,8 @@ fn workspace_entry(ctx: &mut Context<AppRoot>, slot: usize, entry: &str) -> Upda
             crate::actions::execute_action(ctx, Action::MoveWorkspace(slot, slot - 1))
         }
         MOVE_RIGHT => crate::actions::execute_action(ctx, Action::MoveWorkspace(slot, slot + 1)),
+        NEW_WINDOW => crate::ops::window::tear_off_workspace(ctx, slot, false),
+        MAIN_WINDOW => crate::ops::window::return_workspace_to_main(ctx, slot),
         KILL => admitted(ctx, Action::KillWorkspace, |ctx| {
             crate::ops::exit::kill_workspace(ctx, slot)
         }),

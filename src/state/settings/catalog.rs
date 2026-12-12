@@ -413,6 +413,20 @@ pub static SETTINGS: &[SettingSpec] = {
             Custom,
         ),
         row(
+            ThemeDark,
+            G::Appearance,
+            "Dark theme",
+            &["system", "appearance"],
+            Custom,
+        ),
+        row(
+            ThemeLight,
+            G::Appearance,
+            "Light theme",
+            &["system", "appearance"],
+            Custom,
+        ),
+        row(
             ToggleNerdIcons,
             G::Appearance,
             "Nerd icons",
@@ -1586,6 +1600,40 @@ pub static SETTINGS: &[SettingSpec] = {
             "Second instance",
             &["launch", "new window"],
             SettingControl::Desktop(DesktopSetting::SecondInstance),
+        ),
+        row(
+            DesktopEffects,
+            G::Desktop,
+            "Effects",
+            &[
+                "rounded corners",
+                "shadow",
+                "translucent",
+                "smooth",
+                "plain terminal look",
+            ],
+            SettingControl::Desktop(DesktopSetting::Effects),
+        ),
+        row(
+            DesktopRoundedTiles,
+            G::Desktop,
+            "Rounded tiles",
+            &["rounded corners", "shadow", "tiled", "windows"],
+            SettingControl::Desktop(DesktopSetting::RoundedTiles),
+        ),
+        row(
+            DesktopFloatingActiveOpacity,
+            G::Desktop,
+            "Focused floating opacity",
+            &["transparency", "translucent", "active", "float"],
+            SettingControl::Desktop(DesktopSetting::FloatingActiveOpacity),
+        ),
+        row(
+            DesktopFloatingInactiveOpacity,
+            G::Desktop,
+            "Unfocused floating opacity",
+            &["transparency", "translucent", "inactive", "drag", "float"],
+            SettingControl::Desktop(DesktopSetting::FloatingInactiveOpacity),
         ),
     ]
 };

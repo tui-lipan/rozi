@@ -227,9 +227,9 @@ directory of a selected file.
 A shell-less launch reads your Unix login environment and uses your home directory if the
 launcher started in the filesystem root. Explicit session directories take precedence.
 
-- `theme.name = "system"` uses the desktop palette and light or dark preference. Symbolic ANSI
-  colors use the window palette. Terminal palette probes and UTF-8 capability checks are
-  unnecessary in the native window.
+- `theme.name = "system"` follows `theme.dark` and `theme.light` as the OS switches appearance.
+  Symbolic ANSI colors use the active theme. Terminal palette probes and UTF-8 capability checks
+  are unnecessary in the native window.
 - `rozi-desktop doctor` identifies the native window host. Use `rozi doctor` to inspect a
   terminal.
 - `$EDITOR` for config and scrollback still opens inside a pane. Use the window manager to

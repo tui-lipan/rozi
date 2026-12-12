@@ -640,18 +640,32 @@ impl From<&String> for ToastBody {
     }
 }
 
-fn notify_pane(ctx: &Context<AppRoot>, body: &str) {
-    let _ = ctx
-        .host()
-        .for_pane()
-        .notify(&tui_lipan::host::Notification::new("rozi", body));
+/// Notify the user of `body`. Where the host can tell of clicks, clicking it shows the pane it is
+/// about.
+fn notify_pane(ctx: &Context<AppRoot>, body: &str, about: Option<PaneId>) {
+    let notification = tui_lipan::host::Notification::new("rozi", body);
+    let host = ctx.host().for_pane();
+    let _ = match about {
+        Some(pane) => {
+            let session = ctx.state.current().session_instance.clone();
+            host.notify_clickable(
+                &notification,
+                ctx.link()
+                    .callback(move |()| crate::Msg::NotificationClicked {
+                        session: session.clone(),
+                        pane,
+                    }),
+            )
+        }
+        None => host.notify(&notification),
+    };
 }
 
 pub(crate) fn maybe_notify_pane_exit(ctx: &Context<AppRoot>, id: PaneId, code: i32) {
     if !should_notify_pane_exit(&ctx.state.config, code) {
         return;
     }
-    notify_pane(ctx, &format!("Pane {id} exited with code {code}"));
+    notify_pane(ctx, &format!("Pane {id} exited with code {code}"), None);
 }
 
 pub(crate) fn should_notify_pane_exit(config: &crate::config::Config, code: i32) -> bool {
@@ -712,7 +726,7 @@ pub(crate) fn maybe_notify_pane_status(
             )
         },
     );
-    notify_pane(ctx, &body);
+    notify_pane(ctx, &body, Some(id));
 }
 
 /// What to say when rows a publisher is not showing finish a run, or `None` when none of `finished`
@@ -790,17 +804,27 @@ fn background_row_names(
 
 /// Raise [`finished_rows_notice`]'s text, under the same settings as a pane finishing. The rows
 /// were not on screen, so attending the pane does not silence it.
-pub(crate) fn maybe_notify_rows_done(ctx: &Context<AppRoot>, is_controller: bool, notice: &str) {
+pub(crate) fn maybe_notify_rows_done(
+    ctx: &Context<AppRoot>,
+    is_controller: bool,
+    pane: PaneId,
+    notice: &str,
+) {
     if should_notify_pane_status(&ctx.state.config, is_controller, false, false, true) {
-        notify_pane(ctx, notice);
+        notify_pane(ctx, notice, Some(pane));
     }
 }
 
 /// Raise [`failed_rows_notice`]'s text, under the same settings as a pane failing. The rows were
 /// not on screen, so attending the pane does not silence it.
-pub(crate) fn maybe_notify_rows_failed(ctx: &Context<AppRoot>, is_controller: bool, notice: &str) {
+pub(crate) fn maybe_notify_rows_failed(
+    ctx: &Context<AppRoot>,
+    is_controller: bool,
+    pane: PaneId,
+    notice: &str,
+) {
     if should_notify_pane_failure(&ctx.state.config, is_controller, false) {
-        notify_pane(ctx, notice);
+        notify_pane(ctx, notice, Some(pane));
     }
 }
 
@@ -829,7 +853,7 @@ pub(crate) fn maybe_notify_pane_failure(
         Some(reason) => format!("Pane {id} ({title}) failed: {reason}"),
         None => format!("Pane {id} ({title}) failed"),
     };
-    notify_pane(ctx, &body);
+    notify_pane(ctx, &body, Some(id));
 }
 
 pub(crate) fn should_notify_pane_failure(
@@ -869,7 +893,7 @@ pub(crate) fn maybe_notify_session_agent(
         return;
     };
     let location = host.map_or_else(|| session.to_string(), |host| format!("{host}/{session}"));
-    notify_pane(ctx, &format!("{label} in {location} {state}"));
+    notify_pane(ctx, &format!("{label} in {location} {state}"), None);
 }
 
 /// What a host-monitor alert would announce, or `None` when the user has not asked for one.
@@ -925,7 +949,7 @@ pub(crate) fn maybe_notify_program_status(
         state.as_str(),
         detail.map_or(String::new(), |text| format!(": {text}"))
     );
-    notify_pane(ctx, &body);
+    notify_pane(ctx, &body, Some(id));
     true
 }
 

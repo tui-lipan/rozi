@@ -265,6 +265,10 @@ pub struct State {
     /// Last [`Self::session_view_revision`] the view rendered, so the reveal starts exactly once.
     pub session_reveal_seen: Cell<Option<u64>>,
     pub(crate) session_reveal_started: Cell<Option<std::time::Duration>>,
+    /// Whether each pane was last drawn pinned, and where. Pinning moves a pane to another layer,
+    /// where its wrapper mounts afresh; it starts its motion from where it was drawn.
+    pub(crate) pinned_when_drawn:
+        RefCell<HashMap<crate::pane::id::PaneId, (bool, tui_lipan::FloatRect)>>,
     pub(crate) dialog_dim_snapshot: Cell<Option<crate::layout::anim::DimSnapshot>>,
     pub(crate) scratch_dim_snapshot: Cell<Option<crate::layout::anim::DimSnapshot>>,
     /// Whether the frame being rendered is the first to show a new session view. Focus chrome
@@ -355,15 +359,20 @@ pub struct State {
     pub settings_navigation: SettingsNavigation,
     pub settings_choice: Option<SettingsChoiceEditor>,
     pub(crate) desktop_font_families: Option<std::rc::Rc<dyn Fn() -> Vec<String>>>,
+    /// Workspace a secondary desktop window should show once its session attaches, and the pane
+    /// to focus there; `None` opens a new one.
+    pub(crate) pending_initial_window_target: Option<(usize, Option<PaneId>)>,
     pub do_not_disturb: bool,
     pub(crate) sound_cues: HashMap<crate::platform::sound::Cue, std::time::Instant>,
     pub settings_number_editor: Option<SettingsNumberEditor>,
     pub show_theme_picker: bool,
     pub theme_picker_preview: Option<ThemePickerPreview>,
-    /// The theme picker's highlighted row, index into `theme_choices()`. Drives the palette's
+    /// The theme picker's highlighted row, index into the choices for this slot. Drives the palette's
     /// `initial_selected_item_index` so filtering preserves the user's selection (or falls to the
     /// first match) instead of snapping back to the active theme. `None` when the picker is closed.
     pub theme_picker_selected: Option<usize>,
+    /// Which theme config key the open picker writes. Active writes `[theme].name`.
+    pub theme_picker_slot: ThemePairSlot,
     pub show_layout_picker: bool,
     pub layout_picker: Option<LayoutPickerState>,
     pub show_pick: bool,
@@ -479,6 +488,14 @@ pub struct State {
     /// identity must never come round again in another session.
     pub(crate) next_local_pty_generation: u64,
     pub scratch_visible: bool,
+    /// The desktop window this client draws when it owns workspaces of its session apart from the
+    /// main view: a pane torn off into its own window. `None` for the main window and terminals.
+    pub desktop_window: Option<crate::layout::shared::WindowToken>,
+    /// Whether this desktop window has put its workbar away while it holds one workspace with one
+    /// pane; see [`State::sync_window_workbar`].
+    pub(crate) window_workbar_hidden: bool,
+    /// Whether this desktop window has shown a pane yet; one that has and shows none now closes.
+    pub(crate) window_showed_panes: bool,
     /// Focus to restore when the scratchpad is hidden again.
     pub scratch_return_focus: Option<PaneId>,
     /// Runtime height override for the scratchpad as a fraction of the tile height, set by
@@ -791,6 +808,7 @@ impl State {
             session_layer_key: Cell::new((0, 0)),
             session_reveal_seen: Cell::new(None),
             session_reveal_started: Cell::new(None),
+            pinned_when_drawn: RefCell::default(),
             dialog_dim_snapshot: Cell::new(None),
             scratch_dim_snapshot: Cell::new(None),
             session_view_changed: Cell::new(false),
@@ -828,12 +846,16 @@ impl State {
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,
             desktop_font_families: None,
+            pending_initial_window_target: None,
+            window_workbar_hidden: false,
+            window_showed_panes: false,
             do_not_disturb: false,
             sound_cues: HashMap::new(),
             settings_number_editor: None,
             show_theme_picker: false,
             theme_picker_preview: None,
             theme_picker_selected: None,
+            theme_picker_slot: ThemePairSlot::Active,
             show_layout_picker: false,
             layout_picker: None,
             show_pick: false,
@@ -897,6 +919,7 @@ impl State {
             next_scratch_pane_id: 1 << 31,
             next_local_pty_generation: 1,
             scratch_visible: false,
+            desktop_window: None,
             scratch_return_focus: None,
             scratch_height: None,
             scratch_resize_start: None,
@@ -1421,6 +1444,79 @@ impl State {
     /// session), otherwise true only while it holds the layout-control lease.
     pub fn is_controller(&self) -> bool {
         self.current().is_controller()
+    }
+
+    /// Whether this client shows workspace `index`. A workspace a desktop window owns shows in
+    /// that window alone; every other one shows in the main view, which every client but a window
+    /// draws.
+    pub fn shows_workspace(&self, index: usize) -> bool {
+        self.current()
+            .workspaces
+            .get(index)
+            .is_some_and(|workspace| workspace.window == self.desktop_window)
+    }
+
+    /// The configuration as the user set it, without the workbar this window put away; see
+    /// [`State::sync_window_workbar`]. A window opened from this one starts from it.
+    pub(crate) fn configured(&self) -> crate::config::Config {
+        let mut config = self.config.clone();
+        if self.window_workbar_hidden {
+            config.pane.show_workbar = true;
+        }
+        config
+    }
+
+    /// Put a desktop window's workbar away while the window holds a single workspace with a single
+    /// pane, which leaves it nothing to switch between, and bring it back once there is. Returns
+    /// whether the workbar changed. The main view, and a window whose workbar is turned off, keep
+    /// the configured workbar.
+    pub(crate) fn sync_window_workbar(&mut self) -> bool {
+        if self.desktop_window.is_none() {
+            return false;
+        }
+        let mut owned =
+            (0..self.current().workspaces.len()).filter(|&index| self.shows_workspace(index));
+        let single = match (owned.next(), owned.next()) {
+            (Some(index), None) => self.current().workspaces[index].visible_count() <= 1,
+            _ => false,
+        };
+        if single && !self.window_workbar_hidden && self.config.pane.show_workbar {
+            self.config.pane.show_workbar = false;
+            self.window_workbar_hidden = true;
+            true
+        } else if !single && self.window_workbar_hidden {
+            self.config.pane.show_workbar = true;
+            self.window_workbar_hidden = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Whether some workspace of the session shows in another window than this one.
+    pub fn hides_workspaces(&self) -> bool {
+        (0..self.current().workspaces.len()).any(|index| !self.shows_workspace(index))
+    }
+
+    /// Whether this client may go to workspace `index`: one it shows, or, for a desktop window, an
+    /// empty one of the main view, which becomes the window's own.
+    pub fn can_take_workspace(&self, index: usize) -> bool {
+        self.shows_workspace(index)
+            || self
+                .current()
+                .workspaces
+                .get(index)
+                .is_some_and(|workspace| {
+                    workspace.window.is_none() && workspace.visible_count() == 0
+                })
+    }
+
+    pub fn take_workspace(&mut self, index: usize) -> bool {
+        if !self.can_take_workspace(index) {
+            return false;
+        }
+        self.current_mut().workspaces[index].window = self.desktop_window;
+        true
     }
 
     /// The number of clients attached to the shared session (1 when local/unshared).

@@ -20,6 +20,10 @@ use crate::pane::id::PaneId;
 /// Stable identity for an attached client, assigned by the server on attach.
 pub type ClientId = u64;
 
+/// Identifies one desktop window that owns workspaces of a session. The client that opens the
+/// window picks it, so a workspace can be handed to the window before the window has attached.
+pub type WindowToken = u64;
+
 /// Oldest [`SharedLayout`] document generation this build accepts in [`SharedLayout::validate`].
 ///
 /// Follows the session wire support window: documents in
@@ -94,6 +98,18 @@ pub struct SharedWorkspace {
     pub split_ratios: Vec<f32>,
     pub tree: Option<SharedTree>,
     pub panes: Vec<SharedPane>,
+    /// The desktop window that owns this workspace, which alone arranges it and shows it. `None`
+    /// is the session's main view, arranged by the layout controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowToken>,
+    /// The window this workspace was in when that window went away without being closed, such as
+    /// in a crash or a logout. A desktop client reopens a window for each, holding them again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopen: Option<WindowToken>,
+    /// The pane canvas `(cols, rows)` this workspace's fractions are relative to, when it differs
+    /// from the document's: a window sizes its own workspaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<(u16, u16)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -166,12 +182,14 @@ pub type SharedSplitAxis = SerializedSplitAxis;
 pub(super) mod test_support;
 
 mod edit;
+mod ownership;
 mod placement;
 mod project;
 mod reconcile;
 mod validate;
 
 pub(crate) use edit::*;
+pub use ownership::*;
 pub(crate) use placement::*;
 pub use project::*;
 pub(crate) use reconcile::*;

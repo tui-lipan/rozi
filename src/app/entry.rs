@@ -602,6 +602,10 @@ pub fn run() -> Result<()> {
     outcome
 }
 
+pub(crate) fn desktop_client_app(config: &Config) -> App {
+    client_app(config).background(tui_lipan::ScreenBackground::Theme)
+}
+
 pub(super) fn client_app(config: &Config) -> App {
     App::new()
         .pane_policy(tui_lipan::host::PanePolicy {

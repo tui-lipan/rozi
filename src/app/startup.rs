@@ -50,6 +50,7 @@ impl StartupCwd {
 
 pub(super) struct StartupTasks {
     pub(super) enabled: bool,
+    pub(super) window: std::sync::Weak<()>,
     /// How long after the startup check the first re-check fires, or `None` when this client does
     /// no release checks at all.
     pub(super) update_check_interval: Option<Duration>,
@@ -74,9 +75,10 @@ impl StartupTasks {
         // Keep the global Agents view informed about other local sessions without attaching to
         // them. Discovery probes their semantic summaries; it never requests terminal frames.
         let local_link = link.clone();
+        let window = self.window.clone();
         std::thread::spawn(move || {
             let mut previous = None;
-            loop {
+            while window.strong_count() > 0 {
                 let snapshot = crate::session::discovery::discover_host_metadata()
                     .ok()
                     .map(|metadata| crate::session::discovery::LocalAgentSnapshot {
@@ -100,8 +102,8 @@ impl StartupTasks {
             let count_usage = self.count_usage;
             std::thread::spawn(move || check_for_update(update_link, interval, count_usage));
         }
-        ops::config::spawn_config_watcher(&link);
-        ops::config::spawn_extension_store_watcher(&link);
+        ops::config::spawn_config_watcher(&link, self.window.clone());
+        ops::config::spawn_extension_store_watcher(&link, self.window.clone());
         if self.watch_hangup {
             let hangup_link = link.clone();
             if let Err(err) = platform::server_lifecycle::on_hangup(move || {

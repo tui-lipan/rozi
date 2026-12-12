@@ -297,9 +297,12 @@ fn rebuild_shared_workspaces(
             next_pane_id = next_pane_id.max(shared_pane.pane_id.saturating_add(1));
             next_generation = next_generation.max(shared_pane.generation.saturating_add(1));
 
+            let (cols, rows) = shared_workspace
+                .canvas
+                .unwrap_or((canvas_cols, canvas_rows));
             let float_rect = shared_pane
                 .rect
-                .map(|rect| frac_rect_to_float(rect, canvas_cols, canvas_rows))
+                .map(|rect| frac_rect_to_float(rect, cols, rows))
                 .unwrap_or_else(|| {
                     crate::layout::geometry::default_floating_rect(bounds, shared_pane.pane_id)
                 });
@@ -368,6 +371,9 @@ fn rebuild_shared_workspaces(
             .filter(|name| !name.is_empty())
             .map(str::to_string);
         workspace.synchronized = shared_workspace.synchronized;
+        workspace.window = shared_workspace.window;
+        workspace.reopen = shared_workspace.reopen;
+        workspace.canvas = shared_workspace.canvas;
         workspace.layout_kind = shared_workspace.layout.into();
         workspace.start_axis = shared_workspace.start_axis.into();
         if !shared_workspace.split_ratios.is_empty() {
@@ -937,6 +943,188 @@ mod reconciler_tests {
         });
     }
 
+    /// A desktop window writes the layout while the main view does too. Its next commit has to
+    /// say it saw the main view's revision, or the server finds it stale and drops it.
+    #[test]
+    fn a_window_bases_its_next_commit_on_another_writers_revision() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .window = Some(7);
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 5,
+                    author: 2,
+                    layout: layout_with_panes(&[]),
+                    live: false,
+                })
+                .expect("dispatch commit");
+            let bases: Vec<u64> = rx
+                .try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::CommitLayout { base_rev, .. }) => {
+                        Some(base_rev)
+                    }
+                    _ => None,
+                })
+                .collect();
+            // The last commit is the one made after the revision arrived.
+            assert!(
+                bases.last().is_some_and(|&base| base >= 5),
+                "bases {bases:?}"
+            );
+        });
+    }
+
+    /// The document's canvas is the main view's, not a window's own. A window that took that
+    /// difference for a change of its own answered every other writer's revision with a commit,
+    /// and two windows then committed in answer to each other without end.
+    #[test]
+    fn a_window_does_not_answer_another_writers_revision_with_a_commit() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .window = Some(7);
+            // The main view's document: every workspace, at the main view's size.
+            let mut document = shared_layout_from_state(backend.state(), (211, 104));
+            for workspace in &mut document.workspaces {
+                workspace.panes.clear();
+                workspace.tree = None;
+            }
+            for rev in [5, 6] {
+                rx.try_iter().for_each(drop);
+                backend
+                    .dispatch_server(Msg::SessionLayoutCommitted {
+                        epoch: 0,
+                        rev,
+                        author: 2,
+                        layout: document.clone(),
+                        live: false,
+                    })
+                    .expect("dispatch commit");
+                backend
+                    .dispatch(Msg::FlushLayoutCommit { epoch: 0 })
+                    .expect("flush");
+            }
+            let commits = rx
+                .try_iter()
+                .filter(|message| {
+                    matches!(
+                        message,
+                        ClientOutbound::Control(ClientMessage::CommitLayout { .. })
+                    )
+                })
+                .count();
+            assert_eq!(commits, 0, "nothing changed here, so nothing is sent");
+        });
+    }
+
+    /// A pane dragged from this window into another leaves this window by the other's revision. A
+    /// window that kept it in its own workspace would show it twice and take it back by its next
+    /// commit.
+    #[test]
+    fn a_pane_another_window_took_leaves_this_one() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .window = Some(7);
+            let document = |ours: &[(PaneId, u64)], theirs: &[(PaneId, u64)]| {
+                let mut layout = layout_with_panes(ours);
+                layout.workspaces[0].window = Some(7);
+                let mut other = layout_with_panes(theirs).workspaces.remove(0);
+                other.index = 1;
+                other.window = Some(8);
+                layout.workspaces.push(other);
+                layout
+            };
+            for (rev, layout) in [
+                (5, document(&[(9, 1), (10, 1)], &[(11, 1)])),
+                // Window 8 took pane 9 by a drag.
+                (6, document(&[(10, 1)], &[(11, 1), (9, 1)])),
+            ] {
+                backend
+                    .dispatch_server(Msg::SessionLayoutCommitted {
+                        epoch: 0,
+                        rev,
+                        author: 3,
+                        layout,
+                        live: false,
+                    })
+                    .expect("dispatch commit");
+            }
+            let shows = |index: usize| -> Vec<PaneId> {
+                backend.state().current().workspaces[index]
+                    .panes
+                    .iter()
+                    .filter(|pane| !pane.closing)
+                    .map(|pane| pane.id)
+                    .collect()
+            };
+            assert_eq!(shows(0), [10]);
+            assert_eq!(shows(1), [11, 9]);
+        });
+    }
+
+    /// With several writers the server places a spawn at whatever revision is next, not one past
+    /// the spawn's base. A spawn left in flight holds back every later commit of the client.
+    #[test]
+    fn a_spawn_is_confirmed_by_its_echo_at_any_later_revision() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            backend.state_mut().desktop_window = Some(7);
+            let shared = backend.state_mut().current_mut().shared.as_mut().unwrap();
+            shared.window = Some(7);
+            shared.spawn_in_flight = Some(crate::state::SharedSpawnInFlight {
+                pane_id: 9,
+                generation: 1,
+                base_rev: 3,
+                failed: false,
+            });
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 6,
+                    author: 1,
+                    layout: layout_with_panes(&[(9, 1)]),
+                    live: false,
+                })
+                .expect("dispatch commit");
+            let shared = backend.state().current().shared.as_ref().unwrap();
+            assert!(shared.spawn_in_flight.is_none());
+        });
+    }
+
     #[test]
     fn remote_removal_drops_pane_without_sending_kill() {
         in_stack(|| {
@@ -1482,6 +1670,9 @@ mod reconciler_tests {
                             rect: None,
                             scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                         }],
+                        canvas: None,
+                        window: None,
+                        reopen: None,
                     },
                     SharedWorkspace {
                         index: 1,
@@ -1509,6 +1700,9 @@ mod reconciler_tests {
                                 scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
                             })
                             .collect(),
+                        canvas: None,
+                        window: None,
+                        reopen: None,
                     },
                 ],
             };
@@ -2051,6 +2245,45 @@ mod reconciler_tests {
             .into_iter()
             .map(|cell| (cell.fg, cell.bg))
             .collect()
+    }
+
+    /// A new desktop window is given an empty workspace of the session; it opens a shell there.
+    #[test]
+    fn a_new_window_opens_a_shell_in_the_workspace_it_was_given() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            {
+                let state = backend.state_mut();
+                state.desktop_window = Some(7);
+                state.pending_initial_window_target = Some((1, None));
+                state.current_mut().pending_session_attach =
+                    Some(crate::state::PendingSessionAttach {
+                        epoch: 0,
+                        request: crate::state::AttachRequest::new(
+                            "demo",
+                            crate::state::AttachMode::Join,
+                        ),
+                        client: Some(client),
+                        left: None,
+                        parked_epoch: None,
+                    });
+                state.current_mut().connection = crate::state::ConnectionState::Connecting;
+            }
+            let mut message = attach_message(0, "demo", &[(4, 1)]);
+            if let Msg::SessionAttached { layout, .. } = &mut message {
+                let layout = layout.as_mut().unwrap();
+                let mut given = layout_with_panes(&[]).workspaces.remove(0);
+                given.index = 1;
+                given.window = Some(7);
+                layout.workspaces.push(given);
+            }
+            backend.dispatch_server(message).expect("attach");
+            assert_eq!(backend.state().current().active_workspace, 1);
+            let opened = backend.state().current().workspaces[1].visible_count();
+            assert_eq!(opened, 1, "a shell opens in workspace 2");
+        });
     }
 
     /// A cold attach goes session -> Connecting -> session. The session that lands reuses the

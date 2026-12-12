@@ -98,6 +98,7 @@ fn claim_with(
             shares_filesystem: true,
             expected_server_nonce: None,
             handoff_token: Some(token.to_string()),
+            window: None,
         },
     );
     let ServerMessage::Attached {

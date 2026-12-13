@@ -1007,8 +1007,12 @@
       "type": "object"
     },
     "AskerAddress": {
-      "description": "An agent in another session on the same machine, by that session's name and the agent's\nhandle there: `rozi --session <SESSION> agents ask --target <HANDLE>` reaches it.",
+      "description": "An agent in another session on the same machine: that session's name, the agent's handle\nthere, and the exact agent, which `rozi --session <SESSION> agents ask --ref <AGENT>` reaches.\nA session recreated under the same name numbers its handles afresh, so only `agent`, whose\nsession instance and incarnation no later agent shares, keeps a reply from reaching another.",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentRef",
+          "description": "The asking agent, without the published row it was listed in, which does not change who\nit is."
+        },
         "handle": {
           "type": "string"
         },
@@ -1018,7 +1022,8 @@
       },
       "required": [
         "session",
-        "handle"
+        "handle",
+        "agent"
       ],
       "type": "object"
     },

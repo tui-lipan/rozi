@@ -888,11 +888,17 @@ enum AskerPlace {
 }
 
 /// Where the calling agent can be reached from another session of its account: its own session's
-/// name and its handle there. `None` for a caller that is not an agent, or not in a session.
+/// name, its handle there, and the exact agent. `None` for a caller that is not an agent, or not in
+/// a session.
 fn outside_asker_address(context: &control::CallerContext) -> Option<control::AskerAddress> {
+    let agent = context.agent.as_ref()?;
     Some(control::AskerAddress {
         session: context.session.as_ref()?.name.clone(),
-        handle: context.agent.as_ref()?.handle.clone()?,
+        handle: agent.handle.clone()?,
+        agent: crate::session::protocol::AgentRef {
+            slot: None,
+            ..agent.reference.clone()
+        },
     })
 }
 
@@ -1720,6 +1726,7 @@ mod tests {
         let reference = serde_json::from_value(serde_json::json!({
             "incarnation": 1,
             "pane": {"generation": 2, "pane_id": 7, "session_instance": "t3-instance"},
+            "slot": {"publisher": "939/codex-rozi-sessions", "id": "019b'; rm -rf ~"},
         }))
         .unwrap();
         let mut context = control::CallerContext {
@@ -1747,11 +1754,17 @@ mod tests {
             }),
             ui: control::CallerUi::default(),
         };
+        let address = outside_asker_address(&context).expect("an addressable agent");
         assert_eq!(
-            outside_asker_address(&context),
-            Some(control::AskerAddress {
-                session: "t3".into(),
-                handle: "codex-1".into(),
+            (address.session.as_str(), address.handle.as_str()),
+            ("t3", "codex-1")
+        );
+        // The exact agent, without the row it is listed in.
+        assert_eq!(
+            serde_json::to_value(&address.agent).unwrap(),
+            serde_json::json!({
+                "incarnation": 1,
+                "pane": {"generation": 2, "pane_id": 7, "session_instance": "t3-instance"},
             })
         );
         context.agent.as_mut().unwrap().handle = None;

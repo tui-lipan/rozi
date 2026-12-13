@@ -224,28 +224,47 @@ fn shown_in_asker_label(c: char) -> bool {
     c.is_alphanumeric() || " -_.,:;()[]/@#+'&·".contains(c)
 }
 
-/// Where an asker that is not an agent of this session says it can be reached: an agent handle in
-/// another session of this machine's user. Like the label it is only shown, so it is kept only
-/// when both parts are names a command can carry as they are, and never when it names this
-/// session, where the asker would be an agent of its own.
+/// Where an asker that is not an agent of this session says it can be reached: an exact agent in
+/// another session of this machine's user. Like the label it is only shown, so it is kept only when
+/// every part is something a command can carry as it is, and never when it names this session,
+/// where the asker would be an agent of its own. The published row the agent was listed in is
+/// dropped: it does not change who the agent is, and its text is the publisher's.
 fn outside_asker_address(
     address: Option<crate::control::AskerAddress>,
     own_session: &str,
+    own_instance: &protocol::SessionInstanceId,
 ) -> Option<crate::control::AskerAddress> {
     let address = address?;
     let handle = crate::session::protocol::parse_agent_handle(&address.handle)?.to_string();
-    (crate::session::naming::valid_bare_name(&address.session) && address.session != own_session)
-        .then_some(crate::control::AskerAddress {
+    let instance = address.agent.pane.session_instance.as_str();
+    let opaque = !instance.is_empty()
+        && instance.len() <= MAX_SESSION_INSTANCE_CHARS
+        && instance.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let elsewhere =
+        address.session != own_session && address.agent.pane.session_instance != *own_instance;
+    (crate::session::naming::valid_bare_name(&address.session) && opaque && elsewhere).then_some(
+        crate::control::AskerAddress {
             session: address.session,
             handle,
-        })
+            agent: protocol::AgentRef {
+                slot: None,
+                ..address.agent
+            },
+        },
+    )
 }
 
-/// How the agent a request reached can write back to an asker outside its session.
+/// Longer than any session instance rozi generates, which is 32 hex digits.
+const MAX_SESSION_INSTANCE_CHARS: usize = 64;
+
+/// How the agent a request reached can write back to an asker outside its session. It names the
+/// exact agent, so a session recreated under the same name refuses the reply instead of handing it
+/// to a later agent with the same handle.
 fn write_back(address: &crate::control::AskerAddress) -> String {
+    let agent = serde_json::to_string(&address.agent).unwrap_or_default();
     format!(
-        "To write back, run `rozi --session {} agents ask --no-reply --target {} -- <TEXT>`.",
-        address.session, address.handle
+        "To write back to {}, run `rozi --session {} agents ask --no-reply --ref '{agent}' -- <TEXT>`.",
+        address.handle, address.session
     )
 }
 
@@ -1103,7 +1122,7 @@ impl SessionServer {
         };
         let from_address = from
             .is_none()
-            .then(|| outside_asker_address(asker_address, &self.session_name))
+            .then(|| outside_asker_address(asker_address, &self.session_name, &self.instance_id))
             .flatten();
         let target_agent = match self.current_agent_runtime(&to) {
             Ok(runtime) => runtime,

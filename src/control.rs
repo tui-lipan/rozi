@@ -3092,13 +3092,18 @@ impl AgentRequestState {
 /// restart from naming a new request.
 pub(crate) const AGENT_REQUEST_ID_HEX_LEN: usize = 6;
 
-/// An agent in another session on the same machine, by that session's name and the agent's
-/// handle there: `rozi --session <SESSION> agents ask --target <HANDLE>` reaches it.
+/// An agent in another session on the same machine: that session's name, the agent's handle
+/// there, and the exact agent, which `rozi --session <SESSION> agents ask --ref <AGENT>` reaches.
+/// A session recreated under the same name numbers its handles afresh, so only `agent`, whose
+/// session instance and incarnation no later agent shares, keeps a reply from reaching another.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct AskerAddress {
     pub session: String,
     pub handle: String,
+    /// The asking agent, without the published row it was listed in, which does not change who
+    /// it is.
+    pub agent: crate::session::protocol::AgentRef,
 }
 
 /// One request from an agent, or from a script, to another agent of the same session.

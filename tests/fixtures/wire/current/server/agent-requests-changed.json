@@ -29,6 +29,14 @@
       "created_at_unix_ms": 1794675451372,
       "delivered_at_unix_ms": 1794675452372,
       "from_address": {
+        "agent": {
+          "incarnation": 1,
+          "pane": {
+            "generation": 2,
+            "pane_id": 7,
+            "session_instance": "a2b9c4d5e6f708192a3b4c5d6e7f8091"
+          }
+        },
         "handle": "codex-1",
         "session": "t3"
       },

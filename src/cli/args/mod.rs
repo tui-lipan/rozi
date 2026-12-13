@@ -539,6 +539,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
         match arg.as_str() {
             "--version" | "-V" => return Ok(ParsedCli::Version),
             "api" => {
+                reject_peer(&cli, "api")?;
                 let subcommand = require_value(
                     &mut iter,
                     "api requires a subcommand (expected `describe`, `schema`, `commands`, or `command`)",
@@ -589,6 +590,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 return Ok(ParsedCli::Doctor { config_path });
             }
             "install" => {
+                reject_peer(&cli, "install")?;
                 if iter.peek().is_some_and(|argument| argument == "--desktop") {
                     iter.next();
                     reject_trailing_control_args(&mut iter, "install --desktop")?;
@@ -598,6 +600,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 return Ok(ParsedCli::Install);
             }
             "update" => {
+                reject_peer(&cli, "update")?;
                 let command = match iter.next().as_deref() {
                     None => UpdateCommand::Apply,
                     Some("--check") => {
@@ -615,6 +618,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 return Ok(ParsedCli::Update(command));
             }
             "sessions" => {
+                reject_peer(&cli, "sessions")?;
                 if socket_flag_seen {
                     return Err("--socket requires a control command".to_string());
                 }
@@ -624,10 +628,22 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 return sessions::parse(&mut iter, cli);
             }
             "--here" => cli.here = true,
-            "context" => return context::parse(&mut iter, cli, socket),
-            "worktrees" => return worktrees::parse(&mut iter, &mut cli),
-            "ports" => return ports::parse(&mut iter, &mut cli, socket),
-            "extensions" => return extensions::parse(&mut iter, cli),
+            "context" => {
+                reject_peer(&cli, "context")?;
+                return context::parse(&mut iter, cli, socket);
+            }
+            "worktrees" => {
+                reject_peer(&cli, "worktrees")?;
+                return worktrees::parse(&mut iter, &mut cli);
+            }
+            "ports" => {
+                reject_peer(&cli, "ports")?;
+                return ports::parse(&mut iter, &mut cli, socket);
+            }
+            "extensions" => {
+                reject_peer(&cli, "extensions")?;
+                return extensions::parse(&mut iter, cli);
+            }
             "--server" => {
                 if cli.remote.is_some() || cli.peer.is_some() {
                     return Err("--remote/--peer cannot be combined with --server".to_string());
@@ -680,6 +696,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 });
             }
             flag @ ("--server-start" | "--fresh-server-start") => {
+                reject_peer(&cli, flag)?;
                 let name = require_value(&mut iter, &format!("{flag} requires a session name"))?;
                 let nonce = require_value(&mut iter, &format!("{flag} requires a nonce"))?;
                 if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -704,11 +721,13 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 });
             }
             "--print-environment" => {
+                reject_peer(&cli, "--print-environment")?;
                 let nonce = require_value(&mut iter, "--print-environment requires a nonce")?;
                 reject_trailing_control_args(&mut iter, "--print-environment")?;
                 return Ok(ParsedCli::PrintEnvironment { nonce });
             }
             "--remote-serve" => {
+                reject_peer(&cli, "--remote-serve")?;
                 let name = require_value(&mut iter, "--remote-serve requires a session name")?;
                 reject_trailing_control_args(&mut iter, "--remote-serve")?;
                 return Ok(ParsedCli::RemoteServe {
@@ -717,30 +736,36 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 });
             }
             "--remote-call" => {
+                reject_peer(&cli, "--remote-call")?;
                 let name = require_value(&mut iter, "--remote-call requires a session name")?;
                 reject_trailing_control_args(&mut iter, "--remote-call")?;
                 return Ok(ParsedCli::RemoteCall { name });
             }
             "--remote-control" => {
+                reject_peer(&cli, "--remote-control")?;
                 let name = require_value(&mut iter, "--remote-control requires a session name")?;
                 reject_trailing_control_args(&mut iter, "--remote-control")?;
                 return Ok(ParsedCli::RemoteControl { name });
             }
             "--remote-peer-bridge" => {
+                reject_peer(&cli, "--remote-peer-bridge")?;
                 let peer =
                     require_value(&mut iter, "--remote-peer-bridge requires a peer identity")?;
                 reject_trailing_control_args(&mut iter, "--remote-peer-bridge")?;
                 return Ok(ParsedCli::RemotePeerBridge { peer });
             }
             "--remote-worktrees" => {
+                reject_peer(&cli, "--remote-worktrees")?;
                 reject_trailing_control_args(&mut iter, "--remote-worktrees")?;
                 return Ok(ParsedCli::RemoteWorktrees);
             }
             "--remote-read-file" => {
+                reject_peer(&cli, "--remote-read-file")?;
                 reject_trailing_control_args(&mut iter, "--remote-read-file")?;
                 return Ok(ParsedCli::RemoteReadFile);
             }
             "--remote-serve-existing" => {
+                reject_peer(&cli, "--remote-serve-existing")?;
                 let name =
                     require_value(&mut iter, "--remote-serve-existing requires a session name")?;
                 reject_trailing_control_args(&mut iter, "--remote-serve-existing")?;
@@ -1975,6 +2000,17 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
         return Err("--peer requires --session <NAME> and a control command".into());
     }
     Ok(ParsedCli::Run(cli))
+}
+
+/// Reject `--peer` on command namespaces that do not route through a peer, so a flag before a
+/// subcommand like `rozi --peer workstation sessions kill dev` can never silently run locally.
+fn reject_peer(cli: &CliArgs, command: &str) -> std::result::Result<(), String> {
+    if cli.peer.is_some() {
+        return Err(format!(
+            "--peer does not apply to `{command}`; use --remote <HOST> or a control command with --session <NAME>"
+        ));
+    }
+    Ok(())
 }
 
 /// Read `arg` if it is an option that qualifies any launch, wherever it appears: before the
@@ -4784,6 +4820,22 @@ mod tests {
                 "list",
             ],
             vec!["--peer", "workstation"],
+            // Non-control namespaces must reject `--peer` explicitly rather than running locally.
+            vec!["--peer", "workstation", "sessions", "kill", "dev"],
+            vec!["--peer", "workstation", "sessions", "restart", "dev"],
+            vec!["--peer", "workstation", "sessions", "upgrade", "dev"],
+            vec!["--peer", "workstation", "sessions", "list"],
+            vec!["--peer", "workstation", "sessions", "new", "dev"],
+            vec!["--peer", "workstation", "sessions", "attach", "dev"],
+            vec!["--peer", "workstation", "worktrees", "remove", "dev"],
+            vec!["--peer", "workstation", "worktrees", "list"],
+            vec!["--peer", "workstation", "extensions", "remove", "ext"],
+            vec!["--peer", "workstation", "extensions", "list"],
+            vec!["--peer", "workstation", "ports", "list"],
+            vec!["--peer", "workstation", "context"],
+            vec!["--peer", "workstation", "api", "describe"],
+            vec!["--peer", "workstation", "install"],
+            vec!["--peer", "workstation", "update", "--check"],
         ] {
             assert!(
                 parse_cli_args(bad.iter().map(|s| (*s).to_string()).collect()).is_err(),

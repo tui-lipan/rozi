@@ -658,6 +658,12 @@ where
     result
 }
 
+#[derive(Default)]
+struct BridgeControl {
+    cancelled: bool,
+    connection: Option<IpcConnection>,
+}
+
 /// Client-owned reverse peer bridge handle. Dropping it stops reconnects and closes the SSH
 /// channel, which immediately cleans up the bridge endpoint on the remote host.
 pub(crate) struct PeerBridge {
@@ -665,8 +671,10 @@ pub(crate) struct PeerBridge {
     pub peer_id: String,
     pub local_identity: String,
     stop: mpsc::Sender<()>,
-    connection: Arc<Mutex<Option<IpcConnection>>>,
+    control: Arc<Mutex<BridgeControl>>,
 }
+
+type ChannelSpawnResult = io::Result<(IpcConnection, std::thread::JoinHandle<String>)>;
 
 impl PeerBridge {
     /// Start supervising a reverse peer bridge to `target` (configured as trusted peer `peer_id`),
@@ -677,37 +685,69 @@ impl PeerBridge {
         local_identity: String,
         config: RemoteConfig,
     ) -> Self {
+        let connect_target = target.clone();
+        let connect_identity = local_identity.clone();
+        Self::start_with(
+            target,
+            peer_id,
+            local_identity,
+            move || {
+                super::spawn_rozi_channel(
+                    &connect_target,
+                    &config,
+                    &["--remote-peer-bridge", &connect_identity],
+                )
+            },
+            Arc::new(dispatch_bridged_request),
+        )
+    }
+
+    fn start_with<C, F>(
+        target: RemoteTarget,
+        peer_id: String,
+        local_identity: String,
+        connect: C,
+        dispatch: Arc<F>,
+    ) -> Self
+    where
+        C: Fn() -> ChannelSpawnResult + Send + 'static,
+        F: Fn(&str, &str, ControlRequest) -> ControlResponse + Send + Sync + 'static,
+    {
         let (stop, stopped) = mpsc::channel();
-        let shared = Arc::new(Mutex::new(None));
+        let control = Arc::new(Mutex::new(BridgeControl::default()));
         let bridge = Self {
-            target: target.clone(),
+            target,
             peer_id: peer_id.clone(),
             local_identity: local_identity.clone(),
             stop,
-            connection: Arc::clone(&shared),
+            control: Arc::clone(&control),
         };
         std::thread::spawn(move || {
             let mut attempt: u32 = 0;
-            let dispatch = Arc::new(dispatch_bridged_request);
             loop {
-                if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
+                if control.lock().unwrap().cancelled
+                    || stopped.try_recv() != Err(mpsc::TryRecvError::Empty)
+                {
                     break;
                 }
                 let started = Instant::now();
                 let outcome = run_once(
-                    &target,
+                    &connect,
                     &peer_id,
                     &local_identity,
-                    &config,
-                    &shared,
+                    &control,
                     Arc::clone(&dispatch),
                 );
-                shared.lock().unwrap().take();
-                if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
+                if let Some(connection) = control.lock().unwrap().connection.take() {
+                    let _ = connection.shutdown(std::net::Shutdown::Both);
+                }
+                if control.lock().unwrap().cancelled
+                    || stopped.try_recv() != Err(mpsc::TryRecvError::Empty)
+                {
                     break;
                 }
                 match outcome {
-                    RunOutcome::Unsupported => break,
+                    RunOutcome::Unsupported | RunOutcome::Cancelled => break,
                     RunOutcome::Disconnected => {
                         if started.elapsed() >= Duration::from_secs(10) {
                             attempt = 0;
@@ -728,7 +768,12 @@ impl PeerBridge {
 impl Drop for PeerBridge {
     fn drop(&mut self) {
         let _ = self.stop.send(());
-        if let Some(connection) = self.connection.lock().unwrap().as_ref() {
+        let connection = {
+            let mut guard = self.control.lock().unwrap();
+            guard.cancelled = true;
+            guard.connection.take()
+        };
+        if let Some(connection) = connection {
             let _ = connection.shutdown(std::net::Shutdown::Both);
         }
     }
@@ -736,34 +781,49 @@ impl Drop for PeerBridge {
 
 enum RunOutcome {
     Disconnected,
+    /// Bridge handle was dropped before or during connection setup.
+    Cancelled,
     /// Remote binary does not recognize `--remote-peer-bridge`; retrying will not help.
     Unsupported,
 }
 
-fn run_once<F>(
-    target: &RemoteTarget,
+fn run_once<C, F>(
+    connect: &C,
     peer_id: &str,
     local_identity: &str,
-    config: &RemoteConfig,
-    shared: &Arc<Mutex<Option<IpcConnection>>>,
+    control: &Arc<Mutex<BridgeControl>>,
     dispatch: Arc<F>,
 ) -> RunOutcome
 where
+    C: Fn() -> ChannelSpawnResult,
     F: Fn(&str, &str, ControlRequest) -> ControlResponse + Send + Sync + 'static,
 {
-    let Ok((connection, stderr)) =
-        super::spawn_rozi_channel(target, config, &["--remote-peer-bridge", local_identity])
-    else {
+    let Ok((connection, stderr)) = connect() else {
         return RunOutcome::Disconnected;
     };
     let _ = connection.set_read_timeout(Some(HEARTBEAT_TIMEOUT));
     let Ok(writer) = connection.try_clone() else {
+        let _ = connection.shutdown(std::net::Shutdown::Both);
+        let _ = stderr.join();
         return RunOutcome::Disconnected;
     };
     let Ok(reader) = connection.try_clone() else {
+        let _ = connection.shutdown(std::net::Shutdown::Both);
+        let _ = stderr.join();
         return RunOutcome::Disconnected;
     };
-    *shared.lock().unwrap() = Some(connection);
+    {
+        let mut guard = control.lock().unwrap();
+        if guard.cancelled {
+            drop(guard);
+            let _ = connection.shutdown(std::net::Shutdown::Both);
+            drop(writer);
+            drop(reader);
+            let _ = stderr.join();
+            return RunOutcome::Cancelled;
+        }
+        guard.connection = Some(connection);
+    }
     let _ = run_client_session(
         reader,
         writer,
@@ -773,7 +833,7 @@ where
         HEARTBEAT_TIMEOUT,
         dispatch,
     );
-    if let Some(connection) = shared.lock().unwrap().take() {
+    if let Some(connection) = control.lock().unwrap().connection.take() {
         let _ = connection.shutdown(std::net::Shutdown::Both);
     }
     let stderr_text = stderr.join().unwrap_or_default();
@@ -1060,6 +1120,56 @@ mod tests {
             remaining.is_empty(),
             "bridge socket must be unlinked on exit"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_bridge_during_connect_shuts_down_late_channel_without_serving() {
+        let dir = std::env::temp_dir().join(format!("rozi-peer-bridge-cancel-{}", bridge_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let endpoint = EndpointRegistry::peer_bridge_endpoint(&dir, "test", "late");
+        let listener = endpoint.bind().unwrap().into_listener();
+        let _cleanup = RemoveOnDrop(endpoint.path().to_path_buf());
+
+        let (connecting_tx, connecting_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let endpoint_for_connect = endpoint.clone();
+
+        let bridge = PeerBridge::start_with(
+            RemoteTarget::Alias("workstation".into()),
+            "workstation".into(),
+            "laptop".into(),
+            move || {
+                let _ = connecting_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+                let conn = endpoint_for_connect.connect()?;
+                let stderr = std::thread::spawn(String::new);
+                Ok((conn, stderr))
+            },
+            Arc::new(|_: &str, _: &str, _: ControlRequest| {
+                panic!("cancelled bridge must never dispatch requests")
+            }),
+        );
+
+        // Wait until `connect()` is in flight, then drop the handle (user disconnected the host).
+        connecting_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("connect started");
+        drop(bridge);
+        release_tx.send(()).unwrap();
+
+        // The late-returning connection must be shut down immediately without sending `Hello`.
+        let mut peer_end = listener.accept().expect("late connect accepted");
+        peer_end
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut buf = [0u8; 16];
+        let n = peer_end
+            .read(&mut buf)
+            .expect("peer end should observe immediate EOF");
+        assert_eq!(n, 0, "cancelled bridge must not send Hello or stay open");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

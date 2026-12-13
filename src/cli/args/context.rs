@@ -22,9 +22,14 @@ pub(super) fn parse(
     }
     let command = control::ControlCommand::Context;
     control_endpoint(&cli, socket.clone(), &command)?;
-    if cli.attach_session.is_some() || cli.remote.is_some() || socket.is_some() {
+    if cli.attach_session.is_some()
+        || cli.remote.is_some()
+        || cli.peer.is_some()
+        || socket.is_some()
+    {
         return Err(
-            "context describes the caller; --session, --remote and --socket do not apply".into(),
+            "context describes the caller; --session, --remote, --peer and --socket do not apply"
+                .into(),
         );
     }
     Ok(ParsedCli::Control(ControlCli {

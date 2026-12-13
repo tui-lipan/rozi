@@ -24,6 +24,29 @@
       },
       "to_label": "Codex",
       "updated_at_unix_ms": 1794675452372
+    },
+    {
+      "created_at_unix_ms": 1794675451372,
+      "delivered_at_unix_ms": 1794675452372,
+      "from_address": {
+        "handle": "codex-1",
+        "session": "t3"
+      },
+      "from_label": "Codex (7 · t3)",
+      "id": "rq_c4d5e6",
+      "no_reply": true,
+      "root": "rq_c4d5e6",
+      "state": "delivered",
+      "to": {
+        "incarnation": 1,
+        "pane": {
+          "generation": 3,
+          "pane_id": 3,
+          "session_instance": "51a198212655ff1cf65c80f51fa51c49"
+        }
+      },
+      "to_label": "Codex",
+      "updated_at_unix_ms": 1794675452372
     }
   ],
   "server_now_unix_ms": 1794675453372,

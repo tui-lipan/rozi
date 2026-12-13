@@ -563,6 +563,13 @@ These commands always go to the session server of the pane they run in; from out
 `--session`, or `--remote <HOST> --session <NAME>` for another host. Such a request has no asker in
 that session. It names the caller's agent and pane, its session unless that is temporary, and this
 machine's hostname when it goes to another host, such as `Claude Code (30 · dev@laptop), outside`.
+An agent asking another session of its own account on the same machine also gives its session and
+handle (`from_address` in JSON). The typed message then tells the agent that receives it how to
+write back, such as ``To write back, run `rozi --session dev agents ask --no-reply --target
+claude-1 -- <TEXT>`.`` A reply to a request stays in the session that was asked, where the asker
+collects it with `rozi --session <NAME> agents await <ID>`. The address is the asker's own
+claim: rozi shows it but never routes by it, and drops one that names the receiving session or
+does not fit in a command as it is.
 It starts its own conversation unless `--follows <ID>` continues the one an earlier request of the
 caller's is in. A prompt is limited to 64 KiB, an agent to 16 queued requests, a chain to 8 levels
 and 64 requests, and a session to 1024 live requests. A request counts as live until it is resolved

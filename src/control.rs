@@ -1023,6 +1023,10 @@ pub enum ControlCommand {
         /// session. Shown only, and always marked as coming from outside the session.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asker_label: Option<String>,
+        /// Where an asker outside this session can be reached on the same machine, as the caller
+        /// describes itself. Shown only, so an agent can write back; never used to route.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asker_address: Option<Box<AskerAddress>>,
         /// Files uploaded with `agent-attach`, by transfer id, that go with this request. The
         /// session lists their paths after the prompt and keeps them once the request exists; a
         /// refused ask leaves them unclaimed.
@@ -3088,6 +3092,15 @@ impl AgentRequestState {
 /// restart from naming a new request.
 pub(crate) const AGENT_REQUEST_ID_HEX_LEN: usize = 6;
 
+/// An agent in another session on the same machine, by that session's name and the agent's
+/// handle there: `rozi --session <SESSION> agents ask --target <HANDLE>` reaches it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AskerAddress {
+    pub session: String,
+    pub handle: String,
+}
+
 /// One request from an agent, or from a script, to another agent of the same session.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -3123,6 +3136,10 @@ pub struct AgentRequestInfo {
     pub from_handle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_handle: Option<String>,
+    /// Where an asker outside the session said it can be reached on this machine. It is the
+    /// asker's own claim: shown, never used to route. Absent for an agent of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_address: Option<AskerAddress>,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reply: bool,
@@ -3161,6 +3178,8 @@ pub struct AgentRequestSummary {
     pub from_handle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_address: Option<AskerAddress>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reply: bool,
     pub state: AgentRequestState,
@@ -3223,6 +3242,7 @@ impl From<&AgentRequestInfo> for AgentRequestSummary {
             to_label: request.to_label.clone(),
             from_handle: request.from_handle.clone(),
             to_handle: request.to_handle.clone(),
+            from_address: request.from_address.clone(),
             state: request.state,
             no_reply: request.no_reply,
             reason: request.reason.clone(),
@@ -3795,6 +3815,7 @@ mod tests {
             parent: parent.map(Into::into),
             follows: None,
             asker_label: None,
+            asker_address: None,
             attachments: Vec::new(),
             now: false,
             no_reply: false,

@@ -830,20 +830,30 @@ pub(super) fn drop_caller_pane(request: &mut control::ControlRequest) {
 
 /// An ask sent to a session the caller is not addressed in reaches it with no asker, so it says
 /// who is asking: the caller's agent, pane, and session when it runs in one, and this host when
-/// the ask goes to another. The receiving session shows this as coming from outside it, and never
-/// acts on it.
-fn label_outside_asker(request: &mut control::ControlRequest, remote: bool) {
+/// the ask goes to another. An agent asking a session of its own account on this machine also
+/// says where it can be reached, so the agent it asks can write back. The receiving session shows
+/// both as coming from outside it, and never acts on them.
+fn label_outside_asker(request: &mut control::ControlRequest, place: AskerPlace) {
     if !matches!(
         request.command,
         control::ControlCommand::AgentAsk {
             asker_label: None,
+            asker_address: None,
             ..
         }
     ) {
         return;
     }
     let context = super::context::verified_caller_context(request).ok();
-    let host = remote.then(crate::platform::user::hostname).flatten();
+    let address = (place == AskerPlace::SameAccount)
+        .then(|| outside_asker_address(context.as_ref()?))
+        .flatten();
+    if let control::ControlCommand::AgentAsk { asker_address, .. } = &mut request.command {
+        *asker_address = address.map(Box::new);
+    }
+    let host = (place == AskerPlace::OtherHost)
+        .then(crate::platform::user::hostname)
+        .flatten();
     let Some(label) = outside_asker_label(
         context
             .as_ref()
@@ -864,6 +874,26 @@ fn label_outside_asker(request: &mut control::ControlRequest, remote: bool) {
     if let control::ControlCommand::AgentAsk { asker_label, .. } = &mut request.command {
         *asker_label = Some(label);
     }
+}
+
+/// Where an ask goes, seen from the caller, which decides what it can say about itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AskerPlace {
+    /// A session of the caller's own account on this machine, which can reach the caller's.
+    SameAccount,
+    /// Another account's shared session on this machine, which cannot.
+    OtherAccount,
+    /// A session on another host, which cannot either.
+    OtherHost,
+}
+
+/// Where the calling agent can be reached from another session of its account: its own session's
+/// name and its handle there. `None` for a caller that is not an agent, or not in a session.
+fn outside_asker_address(context: &control::CallerContext) -> Option<control::AskerAddress> {
+    Some(control::AskerAddress {
+        session: context.session.as_ref()?.name.clone(),
+        handle: context.agent.as_ref()?.handle.clone()?,
+    })
 }
 
 /// How an outside asker names itself, the way a pane's agent is named here: its agent and pane,
@@ -902,7 +932,14 @@ fn ask_session_endpoint(
     session: &str,
     mut request: control::ControlRequest,
 ) -> std::result::Result<serde_json::Value, SendFailure> {
-    label_outside_asker(&mut request, false);
+    let shared = crate::session::naming::SessionAddress::parse(session)
+        .is_some_and(|address| address.is_shared());
+    let place = if shared {
+        AskerPlace::OtherAccount
+    } else {
+        AskerPlace::SameAccount
+    };
+    label_outside_asker(&mut request, place);
     drop_caller_pane(&mut request);
     crate::session::headless::run_session_control(session, request)
         .map(|response| serde_json::to_value(response).unwrap_or_default())
@@ -971,7 +1008,7 @@ fn ask_remote_endpoint(
     // Same reason as the local session endpoint: `ROZI_PANE` names a pane in the namespace the
     // caller is sitting in, which is not the one being addressed - and here it is not even the
     // same machine.
-    label_outside_asker(&mut request, true);
+    label_outside_asker(&mut request, AskerPlace::OtherHost);
     drop_caller_pane(&mut request);
     let parsed = match crate::session::remote::parse_remote_target(target) {
         Ok(parsed) => parsed,
@@ -1675,6 +1712,54 @@ mod tests {
         assert_eq!(label(None, None, None, None), None);
     }
 
+    /// An agent writes back to an asker from another session by that session's name and the
+    /// asker's handle there, so a caller that lacks either gives no address.
+    #[test]
+    fn an_outside_asker_is_addressed_by_its_session_and_handle() {
+        use crate::session::protocol::{AgentAuthority, AgentIdentity, AgentRuntime, AgentState};
+        let reference = serde_json::from_value(serde_json::json!({
+            "incarnation": 1,
+            "pane": {"generation": 2, "pane_id": 7, "session_instance": "t3-instance"},
+        }))
+        .unwrap();
+        let mut context = control::CallerContext {
+            inside_rozi: true,
+            status: "verified".into(),
+            session: Some(control::CallerSession {
+                name: "t3".into(),
+                instance: crate::session::protocol::SessionInstanceId::for_test("t3-instance"),
+                terminal_engine: None,
+            }),
+            pane: None,
+            agent: Some(AgentRuntime {
+                reference,
+                identity: AgentIdentity::new("codex", "Codex"),
+                label: "Codex".into(),
+                state: AgentState::Working,
+                reason: None,
+                blocker: None,
+                task: None,
+                task_updated_at_unix_ms: None,
+                completions: 0,
+                answered: 0,
+                source: AgentAuthority::Published,
+                handle: Some("codex-1".into()),
+            }),
+            ui: control::CallerUi::default(),
+        };
+        assert_eq!(
+            outside_asker_address(&context),
+            Some(control::AskerAddress {
+                session: "t3".into(),
+                handle: "codex-1".into(),
+            })
+        );
+        context.agent.as_mut().unwrap().handle = None;
+        assert_eq!(outside_asker_address(&context), None);
+        context.agent = None;
+        assert_eq!(outside_asker_address(&context), None);
+    }
+
     /// An ask goes to the asking pane's own session server, even with no UI or one showing another
     /// session, so the handle it names is looked up there too, and the lookup stays there.
     #[test]
@@ -1690,6 +1775,7 @@ mod tests {
                     parent: None,
                     follows: None,
                     asker_label: None,
+                    asker_address: None,
                     attachments: Vec::new(),
                     now: false,
                     no_reply: false,

@@ -291,6 +291,16 @@
             }
           ]
         },
+        "from_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskerAddress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from_handle": {
           "type": [
             "string",
@@ -595,6 +605,22 @@
           "type": "string"
         }
       ]
+    },
+    "AskerAddress": {
+      "description": "An agent in another session on the same machine, by that session's name and the agent's\nhandle there: `rozi --session <SESSION> agents ask --target <HANDLE>` reaches it.",
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "handle"
+      ],
+      "type": "object"
     },
     "AttachSeedMetrics": {
       "properties": {
@@ -4160,6 +4186,17 @@
         {
           "description": "Ask another agent of the caller's session, without waiting: the session delivers the prompt\nwhen the agent is ready and keeps the answer. The caller is derived from the request's\n`source_session` and `source_pane`. `parent` names the request the caller asks on behalf\nof; without it, the session infers it when the caller owes exactly one.",
           "properties": {
+            "asker_address": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskerAddress"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Where an asker outside this session can be reached on the same machine, as the caller\ndescribes itself. Shown only, so an agent can write back; never used to route."
+            },
             "asker_label": {
               "description": "Who is asking, as the caller describes itself, when it is not an agent of this\nsession. Shown only, and always marked as coming from outside the session.",
               "type": [

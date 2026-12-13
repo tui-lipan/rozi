@@ -90,6 +90,7 @@ impl Rig {
                 parent: None,
                 follows: None,
                 asker_label: None,
+                asker_address: None,
                 now: false,
                 no_reply: false,
             },
@@ -132,6 +133,7 @@ impl Rig {
                 parent: None,
                 follows: None,
                 asker_label: None,
+                asker_address: None,
                 now: false,
                 no_reply: false,
             },
@@ -700,6 +702,7 @@ fn a_message_exits_the_queue_as_delivered_and_keeps_no_answer() {
             parent: None,
             follows: None,
             asker_label: None,
+            asker_address: None,
             now: false,
             no_reply: true,
         },
@@ -737,6 +740,7 @@ fn a_queued_message_names_its_sender_after_that_agent_leaves() {
             parent: None,
             follows: None,
             asker_label: None,
+            asker_address: None,
             now: false,
             no_reply: true,
         },
@@ -753,6 +757,116 @@ fn a_queued_message_names_its_sender_after_that_agent_leaves() {
             "Message for rozi:claude-2 from rozi:claude-1 (Claude Code in pane 2) (no reply needed)"
         ),
         "a departed sender is still named from the request"
+    );
+}
+
+impl Rig {
+    /// A message from an agent in another session, which names itself and says where it is.
+    fn message_from_outside(
+        &mut self,
+        session: &str,
+        handle: &str,
+        text: &str,
+    ) -> AgentRequestInfo {
+        info(self.server.ask_agent(
+            None,
+            AgentTarget::Pane(3),
+            text.into(),
+            AskOptions {
+                asker_label: Some("Codex (7 · t3)".into()),
+                asker_address: Some(crate::control::AskerAddress {
+                    session: session.into(),
+                    handle: handle.into(),
+                }),
+                no_reply: true,
+                ..AskOptions::default()
+            },
+        ))
+    }
+}
+
+#[test]
+fn a_message_from_another_session_says_how_to_write_back() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let message = rig.message_from_outside("t3", "rozi:codex-1", "PR #617 is open.");
+    assert_eq!(message.from_label.as_deref(), Some("Codex (7 · t3)"));
+    let address = message.from_address.expect("a reachable asker");
+    assert_eq!(
+        (address.session.as_str(), address.handle.as_str()),
+        ("t3", "codex-1")
+    );
+    rig.set_state(3, DetectedAgentState::Idle);
+    let typed = typed_until(&rig.typed[&3], "-- <TEXT>`.").replace('\r', "\n");
+    assert!(
+        typed.contains(
+            "Message for rozi:claude-2 from \"Codex (7 · t3)\", outside this session \
+             (no reply needed)\n\n\
+             PR #617 is open.\n\n\
+             To write back, run `rozi --session t3 agents ask --no-reply --target codex-1 -- <TEXT>`."
+        ),
+        "{typed}"
+    );
+}
+
+#[test]
+fn an_outside_address_is_kept_only_when_a_command_can_carry_it_as_it_is() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let own = rig.server.session_name.clone();
+    for (session, handle) in [
+        ("t3; rm -rf ~", "codex-1"),
+        ("t3", "codex-1 --now"),
+        ("alice/t3", "codex-1"),
+        ("t3", "Codex"),
+        (own.as_str(), "codex-1"),
+    ] {
+        let message = rig.message_from_outside(session, handle, "Lint is clean.");
+        assert_eq!(message.from_address, None, "{session} {handle}");
+    }
+    // An agent of this session is reached here, never at an address it claims elsewhere.
+    let from_agent = info(rig.server.ask_agent(
+        Some(rig.agent(2)),
+        AgentTarget::Pane(3),
+        "Tests pass.".into(),
+        AskOptions {
+            asker_address: Some(crate::control::AskerAddress {
+                session: "t3".into(),
+                handle: "codex-1".into(),
+            }),
+            no_reply: true,
+            ..AskOptions::default()
+        },
+    ));
+    assert_eq!(from_agent.from_address, None);
+    let reachable = rig.message_from_outside("t3", "codex-1", "PR #617 is open.");
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    assert_eq!(
+        rig.request(&reachable.id).state,
+        AgentRequestState::Delivered
+    );
+    let digest = typed_until(&rig.typed[&3], "-- <TEXT>`.").replace('\r', "\n");
+    assert!(
+        digest.starts_with("7 messages (no reply needed)\n\n"),
+        "{digest}"
+    );
+    assert!(
+        digest.contains("From \"Codex (7 · t3)\", outside this session:\nLint is clean.\n\n"),
+        "{digest}"
+    );
+    assert!(
+        digest.contains("From rozi:claude-1 (Claude Code in pane 2):\nTests pass.\n\n"),
+        "{digest}"
+    );
+    assert_eq!(digest.matches("To write back").count(), 1, "{digest}");
+    assert!(
+        digest.ends_with(
+            "From \"Codex (7 · t3)\", outside this session:\nPR #617 is open.\n\
+             To write back, run `rozi --session t3 agents ask --no-reply --target codex-1 -- <TEXT>`."
+        ),
+        "{digest}"
     );
 }
 
@@ -1155,6 +1269,7 @@ fn reply_later_keeps_pointer_digests_protected_from_pruning_until_the_agent_stop
                 to_label: None,
                 from_handle: None,
                 to_handle: None,
+                from_address: None,
                 prompt: String::new(),
                 state: AgentRequestState::Delivered,
                 reason: None,
@@ -1735,6 +1850,7 @@ fn an_agent_owing_several_requests_names_the_one_it_asks_for() {
                 parent,
                 follows: None,
                 asker_label: None,
+                asker_address: None,
                 now: false,
                 no_reply: false,
             },
@@ -2217,6 +2333,7 @@ fn an_ask_keeps_its_uploads_only_when_the_request_is_created() {
         parent: None,
         follows: None,
         asker_label: None,
+        asker_address: None,
         attachments,
         now: false,
         no_reply: false,
@@ -2286,6 +2403,7 @@ fn exchanges_between_the_same_two_agents_make_one_conversation() {
             parent: None,
             follows: Some(&delegated.id),
             asker_label: None,
+            asker_address: None,
             now: false,
             no_reply: false,
         },
@@ -2317,6 +2435,7 @@ fn exchanges_between_the_same_two_agents_make_one_conversation() {
                 parent: None,
                 follows: Some(&outside.id),
                 asker_label: Some("Claude \"Code\"\u{1b}[31m on\nfar-host\u{202e}\u{e0041}".into()),
+                asker_address: None,
                 now: false,
                 no_reply: false,
             },
@@ -2341,6 +2460,7 @@ fn exchanges_between_the_same_two_agents_make_one_conversation() {
             parent: None,
             follows: Some(&first.id),
             asker_label: None,
+            asker_address: None,
             now: false,
             no_reply: false,
         },
@@ -2361,6 +2481,7 @@ fn a_new_native_conversation_ends_the_conversation_for_good() {
                 parent: None,
                 follows: Some(id),
                 asker_label: None,
+                asker_address: None,
                 now: false,
                 no_reply: false,
             },
@@ -2414,6 +2535,7 @@ fn following_a_delegated_request_respects_a_new_native_conversation() {
             parent: None,
             follows: Some(&delegated.id),
             asker_label: None,
+            asker_address: None,
             now: false,
             no_reply: false,
         },
@@ -2882,6 +3004,7 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
                 to_label: None,
                 from_handle: None,
                 to_handle: None,
+                from_address: None,
                 prompt: String::new(),
                 state: AgentRequestState::Answered,
                 reason: None,
@@ -3310,6 +3433,7 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
                 to_label: Some("Codex".into()),
                 from_handle: Some("claude-1".into()),
                 to_handle: Some("codex-1".into()),
+                from_address: None,
                 prompt: format!("prompt {id}"),
                 no_reply: false,
                 state: AgentRequestState::Answered,
@@ -3351,6 +3475,7 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
             to_label: Some("Codex".into()),
             from_handle: Some("claude-1".into()),
             to_handle: Some("codex-1".into()),
+            from_address: None,
             prompt: "live follow-up".into(),
             no_reply: false,
             state: AgentRequestState::Active,
@@ -3458,6 +3583,7 @@ fn attached_control_lists_retained_requests_but_refuses_caller_relative_directio
                 to_label: Some("Codex".into()),
                 from_handle: Some("claude-1".into()),
                 to_handle: Some("codex-1".into()),
+                from_address: None,
                 prompt: format!("prompt {id}"),
                 no_reply: false,
                 state: AgentRequestState::Answered,

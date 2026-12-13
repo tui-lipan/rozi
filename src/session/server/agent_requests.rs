@@ -78,6 +78,8 @@ pub(super) struct AskOptions<'a> {
     pub follows: Option<&'a str>,
     /// How an asker that is not an agent of this session names itself.
     pub asker_label: Option<String>,
+    /// Where an asker that is not an agent of this session says it can be reached.
+    pub asker_address: Option<crate::control::AskerAddress>,
     /// Type the request in at once, or refuse it.
     pub now: bool,
     pub no_reply: bool,
@@ -218,7 +220,33 @@ fn outside_asker_label(label: Option<String>) -> Option<String> {
 const MAX_ASKER_LABEL_CHARS: usize = 80;
 
 fn shown_in_asker_label(c: char) -> bool {
-    c.is_alphanumeric() || " -_.,:;()[]/@#+'&".contains(c)
+    // `·` separates the pane, session and host an outside caller names itself with.
+    c.is_alphanumeric() || " -_.,:;()[]/@#+'&·".contains(c)
+}
+
+/// Where an asker that is not an agent of this session says it can be reached: an agent handle in
+/// another session of this machine's user. Like the label it is only shown, so it is kept only
+/// when both parts are names a command can carry as they are, and never when it names this
+/// session, where the asker would be an agent of its own.
+fn outside_asker_address(
+    address: Option<crate::control::AskerAddress>,
+    own_session: &str,
+) -> Option<crate::control::AskerAddress> {
+    let address = address?;
+    let handle = crate::session::protocol::parse_agent_handle(&address.handle)?.to_string();
+    (crate::session::naming::valid_bare_name(&address.session) && address.session != own_session)
+        .then_some(crate::control::AskerAddress {
+            session: address.session,
+            handle,
+        })
+}
+
+/// How the agent a request reached can write back to an asker outside its session.
+fn write_back(address: &crate::control::AskerAddress) -> String {
+    format!(
+        "To write back, run `rozi --session {} agents ask --no-reply --target {} -- <TEXT>`.",
+        address.session, address.handle
+    )
 }
 
 /// One follow-up typed into an active delivery slot, in delivery order.
@@ -1007,6 +1035,7 @@ impl SessionServer {
             parent,
             follows,
             asker_label,
+            asker_address,
             now,
             no_reply,
         } = options;
@@ -1072,6 +1101,10 @@ impl SessionServer {
             Some(_) => asker.map(|runtime| runtime.label),
             None => outside_asker_label(asker_label),
         };
+        let from_address = from
+            .is_none()
+            .then(|| outside_asker_address(asker_address, &self.session_name))
+            .flatten();
         let target_agent = match self.current_agent_runtime(&to) {
             Ok(runtime) => runtime,
             Err(response) => return response,
@@ -1087,6 +1120,7 @@ impl SessionServer {
             to_label,
             from_handle,
             to_handle,
+            from_address,
             from_native_session,
             from,
             to_native_session: to_native_session.clone(),
@@ -2866,7 +2900,10 @@ impl SessionServer {
                 } else {
                     pointer(info)
                 };
-                format!("From {asker}:\n{text}")
+                match &info.from_address {
+                    Some(address) => format!("From {asker}:\n{text}\n{}", write_back(address)),
+                    None => format!("From {asker}:\n{text}"),
+                }
             })
             .collect();
         format!(
@@ -2893,7 +2930,12 @@ impl SessionServer {
             request.prompt.clone()
         };
         if request.no_reply {
-            return format!("Message{asker} (no reply needed)\n\n{prompt}");
+            let back = request
+                .from_address
+                .as_ref()
+                .map(|address| format!("\n\n{}", write_back(address)))
+                .unwrap_or_default();
+            return format!("Message{asker} (no reply needed)\n\n{prompt}{back}");
         }
         // Only name a request that has already reached the conversation. Order is
         // the order they were typed, not `delivered_at_unix_ms`: that clock is what

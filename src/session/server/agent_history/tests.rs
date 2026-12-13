@@ -899,6 +899,7 @@ fn an_explicit_reply_during_a_requests_history_read_wins_and_restores() {
             parent: None,
             follows: None,
             asker_label: None,
+            asker_address: None,
             now: false,
             no_reply: false,
         },

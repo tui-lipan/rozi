@@ -4629,6 +4629,7 @@ fn a_receiver_ripples_after_its_sender_only_when_both_are_on_screen() {
             to: AgentRef::for_test(to, 1, None),
             to_label: None,
             to_handle: None,
+            from_address: None,
             no_reply: false,
             state,
             reason: None,

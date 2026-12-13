@@ -402,6 +402,7 @@ mod tests {
             to_label: None,
             from_handle: Some("claude-1".into()),
             to_handle: Some("codex-1".into()),
+            from_address: None,
             state,
             reason: None,
             created_at_unix_ms: at,

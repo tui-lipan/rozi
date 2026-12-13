@@ -1785,10 +1785,19 @@ fn format_agent_request_line(data: Option<&serde_json::Value>, styles: OutputSty
             .and_then(|pane| value_u64(pane, "pane_id"))
             .map(|id| format!("pane {id}"))
     };
-    // An asker outside the session has no pane here; it may have said who it is.
+    // An asker outside the session has no pane here; it may have said who it is, and where it
+    // can be reached from this machine.
     let asker = pane("from").unwrap_or_else(|| {
-        value_string(data, "from_label")
-            .map_or_else(|| "-".to_string(), |label| format!("{label}, outside"))
+        let label = value_string(data, "from_label")
+            .map_or_else(|| "-".to_string(), |label| format!("{label}, outside"));
+        let reachable = data.get("from_address").and_then(|address| {
+            Some(format!(
+                ", reachable as {} in session {}",
+                value_string(address, "handle")?,
+                value_string(address, "session")?
+            ))
+        });
+        label + reachable.as_deref().unwrap_or_default()
     });
     let state = value_string(data, "state").unwrap_or("unknown");
     let tone = match state {

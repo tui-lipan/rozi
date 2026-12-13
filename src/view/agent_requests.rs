@@ -424,6 +424,7 @@ mod tests {
             to_label: None,
             from_handle: None,
             to_handle: None,
+            from_address: None,
             state,
             reason: None,
             created_at_unix_ms: 0,

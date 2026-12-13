@@ -607,7 +607,7 @@
       ]
     },
     "AskerAddress": {
-      "description": "An agent in another session on the same machine: that session's name, the agent's handle\nthere, and the exact agent, which `rozi --session <SESSION> agents ask --ref <AGENT>` reaches.\nA session recreated under the same name numbers its handles afresh, so only `agent`, whose\nsession instance and incarnation no later agent shares, keeps a reply from reaching another.",
+      "description": "An agent in another session, on this machine or on a trusted remote peer: optional peer\nidentity (absent for this machine), that session's name, the agent's handle there, and the\nexact agent, which `rozi [--peer <PEER>] --session <SESSION> agents ask --ref <AGENT>` reaches.\nA session recreated under the same name numbers its handles afresh, so only `agent`, whose\nsession instance and incarnation no later agent shares, keeps a reply from reaching another.",
       "properties": {
         "agent": {
           "$ref": "#/$defs/AgentRef",
@@ -615,6 +615,13 @@
         },
         "handle": {
           "type": "string"
+        },
+        "peer": {
+          "description": "Trusted peer identity of the machine the asking agent runs on. Absent when the asker is on\nthe same machine as the receiving session.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "session": {
           "type": "string"
@@ -10210,6 +10217,7 @@
     "graphics-root-frame-edits",
     "pane-program-title",
     "project-summaries",
+    "remote-asker-address",
     "runtime-metrics",
     "send-mouse",
     "session-publish",

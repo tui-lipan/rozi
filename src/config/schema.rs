@@ -651,6 +651,16 @@ pub struct RemoteHostConfig {
     pub binary_path: Option<String>,
 }
 
+/// Per-peer `[remote.peers.<id>]` settings for trusted cross-machine agent messaging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemotePeerConfig {
+    /// Local `--remote` alias or endpoint (matching `~/.ssh/config` or `[remote.hosts.*]`).
+    pub remote: String,
+    /// Open a reverse peer bridge over this UI's SSH connection so agents on the peer can write
+    /// back to local sessions even when this machine cannot accept inbound SSH. Defaults to `true`.
+    pub bridge: bool,
+}
+
 /// `[remote.ports]` configuration for client-owned SSH port forwarding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemotePortsConfig {
@@ -675,7 +685,13 @@ pub struct RemoteConfig {
     /// Reconnect deliberately connected hosts when the next client starts.
     pub reconnect_on_launch: bool,
     pub default_host: Option<String>,
+    /// Local peer identity announced in cross-machine agent write-back addresses and reverse peer
+    /// bridges. Opt-in: `None` disables advertising this machine as a peer.
+    pub identity: Option<String>,
     pub hosts: HashMap<String, RemoteHostConfig>,
+    /// Trusted peer identities mapped to their local `--remote` destination and reverse-bridge
+    /// preference.
+    pub peers: std::collections::BTreeMap<String, RemotePeerConfig>,
     pub connection_timeout_secs: u64,
     pub server_alive_interval_secs: u64,
     pub server_alive_count_max: u64,
@@ -706,7 +722,9 @@ impl Default for RemoteConfig {
         Self {
             reconnect_on_launch: true,
             default_host: None,
+            identity: None,
             hosts: HashMap::new(),
+            peers: std::collections::BTreeMap::new(),
             connection_timeout_secs: 15,
             server_alive_interval_secs: 15,
             server_alive_count_max: 3,

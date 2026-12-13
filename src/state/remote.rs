@@ -25,6 +25,9 @@ pub struct RemoteRuntimeState {
     pub hosts: HostRegistry,
     pub(crate) monitors: Vec<crate::session::remote::monitor::Monitor>,
     pub(crate) monitor_generation: u64,
+    /// Client-owned reverse peer bridges to connected hosts configured under `[remote.peers.*]`.
+    /// Dropping an entry closes its SSH channel and unlinks its bridge endpoint on the far host.
+    pub(crate) peer_bridges: Vec<crate::session::remote::peer_bridge::PeerBridge>,
     /// The last agent snapshot each connected host's monitor reported, keyed the way every other
     /// runtime map on a host is. Absent for a host that is disconnected, unreachable, or forgotten.
     pub(crate) agents:

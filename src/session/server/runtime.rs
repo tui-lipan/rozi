@@ -2082,6 +2082,17 @@ impl SessionServer {
         }
     }
 
+    /// Re-read `[remote]` peer trust (`identity` and `peers`) before validating a cross-machine
+    /// asker address, so a long-lived session picks up newly configured peers without restarting.
+    pub(super) fn reload_remote_peers(&mut self) {
+        let loaded = crate::config::load_config();
+        crate::config::log_config_warnings(&loaded.warnings);
+        if !loaded.rejected {
+            self.settings.remote_identity = loaded.config.remote.identity;
+            self.settings.remote_peers = loaded.config.remote.peers;
+        }
+    }
+
     /// Adopt resolved spawn policy.
     ///
     /// Split from the config read for the same reason

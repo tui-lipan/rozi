@@ -499,6 +499,16 @@
 # Set true to refuse SSH prompts. By default, prompts use the app dialog or CLI terminal.
 # Unattended CLI commands always refuse prompts.
 #batch_mode = false
+# This machine's peer identity for cross-machine agent write-back and reverse peer bridges.
+# Opt-in; no default.
+#identity = "laptop"
+
+#[remote.peers.workstation]
+# Trusted peer identity mapped to a local --remote alias or endpoint.
+#remote = "workstation"
+# Open a reverse peer bridge over this UI's SSH connection so agents on the peer can write
+# back even when this machine cannot accept inbound SSH.
+#bridge = true
 
 [remote.ports]
 # Automatically forward http/https loopback links opened from a remote pane.

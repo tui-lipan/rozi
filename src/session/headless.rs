@@ -257,6 +257,25 @@ fn query_capabilities(
     }
 }
 
+/// Query a remote session's negotiated capabilities and release version over an existing-session
+/// byte proxy. The probe never attaches or starts a session.
+pub fn session_capabilities_over(
+    name: &str,
+    stream: &mut IpcConnection,
+) -> Result<(protocol::Capabilities, Option<String>), SessionControlError> {
+    query_capabilities(name, stream, &protocol::Capabilities::current())
+}
+
+/// Check that a previously queried capability set offers `capability`.
+pub fn check_session_capability(
+    name: &str,
+    capabilities: &protocol::Capabilities,
+    version: Option<&str>,
+    capability: protocol::Capability,
+) -> Result<(), SessionControlError> {
+    capability_requirement(name, capabilities, version, capability)
+}
+
 /// Check an optional command through a remote session's existing-session byte proxy.
 /// The probe never attaches or starts a session.
 pub fn require_session_capability_over(
@@ -264,9 +283,8 @@ pub fn require_session_capability_over(
     stream: &mut IpcConnection,
     capability: protocol::Capability,
 ) -> Result<(), SessionControlError> {
-    let (capabilities, version) =
-        query_capabilities(name, stream, &protocol::Capabilities::current())?;
-    capability_requirement(name, &capabilities, version.as_deref(), capability)
+    let (capabilities, version) = session_capabilities_over(name, stream)?;
+    check_session_capability(name, &capabilities, version.as_deref(), capability)
 }
 
 fn capability_requirement(

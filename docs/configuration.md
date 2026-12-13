@@ -774,6 +774,7 @@ See [Sessions](sessions.md).
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `default_host` | string | none | Host used by `--remote` without a value. |
+| `identity` | string | none | This machine's peer identity for cross-machine agent write-back and reverse peer bridges. Letters, digits, `_`, `-`, and `.`, up to 58 bytes, not starting with `.` or `-`. |
 | `reconnect_on_launch` | bool | `true` | Reconnect hosts you deliberately connected, without SSH prompts or installation. Disconnecting a host removes it from future launches. |
 | `connection_timeout_secs` | integer | `15` | SSH `ConnectTimeout`. Also sets how long each probe, install step, and remote `sessions` command may run before rozi stops it. `0` turns off `ConnectTimeout` and uses the default command limit. |
 | `server_alive_interval_secs` | integer | `15` | Minimum `1`. |
@@ -791,6 +792,13 @@ See [Sessions](sessions.md).
 | `identity_file` | path string | none | SSH identity file. |
 | `ssh_args` | array of strings | `[]` | Extra SSH arguments. |
 | `binary_path` | string | none | Absolute path to rozi on the remote host. Skips probing and installation. |
+
+### `[remote.peers.<id>]`
+
+| Key | Type | Default | Constraints and behavior |
+| --- | --- | --- | --- |
+| `remote` | string | required | Local `--remote` alias or SSH endpoint used to reach peer `<id>`. Must be a single command-safe target without whitespace or shell metacharacters. |
+| `bridge` | bool | `true` | When `remote.identity` is set and a UI connects to `remote`, open a reverse peer bridge over that SSH connection so agents on `<id>` can write back without inbound SSH to this machine. |
 
 ### `[remote.ports]`
 

@@ -2226,6 +2226,15 @@ mod tests {
             ssh_control <= RUNTIME_DIR_HEADROOM,
             "an ssh control socket no longer fits the reservation: {ssh_control} > {RUNTIME_DIR_HEADROOM}"
         );
+        let longest_peer_bridge = format!(
+            "/peer-{}@12345678.sock",
+            "a".repeat(crate::session::remote::MAX_PEER_IDENTITY_LEN)
+        );
+        assert!(
+            longest_peer_bridge.len() <= RUNTIME_DIR_HEADROOM,
+            "a peer bridge endpoint no longer fits the reservation: {} > {RUNTIME_DIR_HEADROOM}",
+            longest_peer_bridge.len()
+        );
     }
 
     #[cfg(not(windows))]

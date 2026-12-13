@@ -1791,11 +1791,14 @@ fn format_agent_request_line(data: Option<&serde_json::Value>, styles: OutputSty
         let label = value_string(data, "from_label")
             .map_or_else(|| "-".to_string(), |label| format!("{label}, outside"));
         let reachable = data.get("from_address").and_then(|address| {
-            Some(format!(
-                ", reachable as {} in session {}",
-                value_string(address, "handle")?,
-                value_string(address, "session")?
-            ))
+            let handle = value_string(address, "handle")?;
+            let session = value_string(address, "session")?;
+            match value_string(address, "peer") {
+                Some(peer) => Some(format!(
+                    ", reachable as {handle} in session {session} on peer {peer}"
+                )),
+                None => Some(format!(", reachable as {handle} in session {session}")),
+            }
         });
         label + reachable.as_deref().unwrap_or_default()
     });
@@ -2449,6 +2452,52 @@ mod tests {
         assert!(
             table.contains("Usage limit reached · resets 2pm"),
             "{table}"
+        );
+    }
+
+    #[test]
+    fn agent_request_text_shows_remote_peer_reachability() {
+        let payload = serde_json::json!({
+            "ok": true,
+            "data": {
+                "id": "rq_123456",
+                "from_label": "Codex (7 · dev@laptop)",
+                "from_address": {
+                    "peer": "laptop",
+                    "session": "dev",
+                    "handle": "codex-1",
+                    "agent": {
+                        "pane": {
+                            "session_instance": "a2b9c4d5e6f708192a3b4c5d6e7f8091",
+                            "pane_id": 7,
+                            "generation": 1
+                        },
+                        "incarnation": 1
+                    }
+                },
+                "to": {
+                    "pane": {
+                        "session_instance": "11111111111111111111111111111111",
+                        "pane_id": 3,
+                        "generation": 1
+                    },
+                    "incarnation": 1
+                },
+                "prompt": "Check this",
+                "state": "delivered",
+                "created_at_unix_ms": 0
+            }
+        });
+        let text = format_control_text(
+            &control::ControlCommand::AgentRequest {
+                id: "rq_123456".into(),
+            },
+            &payload,
+            OutputStyles::plain(),
+        );
+        assert!(
+            text.contains("reachable as codex-1 in session dev on peer laptop"),
+            "{text}"
         );
     }
 }

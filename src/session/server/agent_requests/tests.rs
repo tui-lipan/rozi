@@ -795,6 +795,7 @@ impl Rig {
             AskOptions {
                 asker_label: Some("Codex (7 · t3)".into()),
                 asker_address: Some(crate::control::AskerAddress {
+                    peer: None,
                     session: session.into(),
                     handle: handle.into(),
                     agent,
@@ -886,6 +887,7 @@ fn an_outside_address_is_kept_only_when_a_command_can_carry_it_as_it_is() {
         "Tests pass.".into(),
         AskOptions {
             asker_address: Some(crate::control::AskerAddress {
+                peer: None,
                 session: "t3".into(),
                 handle: "codex-1".into(),
                 agent: t3_agent(T3),
@@ -926,6 +928,85 @@ fn an_outside_address_is_kept_only_when_a_command_can_carry_it_as_it_is() {
             "From \"Codex (7 · t3)\", outside this session:\nPR #617 is open.\n{WRITE_BACK}"
         )),
         "{digest}"
+    );
+}
+
+#[test]
+fn a_remote_peer_address_is_kept_only_when_the_peer_is_trusted_or_bridged() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.server.settings.remote_identity = Some("workstation".into());
+    rig.server.settings.remote_peers.insert(
+        "laptop".into(),
+        crate::config::RemotePeerConfig {
+            remote: "laptop-ssh".into(),
+            bridge: true,
+        },
+    );
+    rig.set_state(3, DetectedAgentState::Working);
+
+    let ask_from_peer = |rig: &mut Rig, peer: &str, session: &str| {
+        info(rig.server.ask_agent(
+            None,
+            AgentTarget::Pane(3),
+            "Please review.".into(),
+            AskOptions {
+                asker_label: Some(format!("Codex (7 · {session}@{peer})")),
+                asker_address: Some(crate::control::AskerAddress {
+                    peer: Some(peer.into()),
+                    session: session.into(),
+                    handle: "codex-1".into(),
+                    agent: t3_agent(T3),
+                }),
+                no_reply: true,
+                ..AskOptions::default()
+            },
+        ))
+    };
+
+    // Untrusted peer, self-identity claim, and hostile peer token are all dropped.
+    for bad_peer in ["stranger", "workstation", "laptop; rm -rf ~", "-flag"] {
+        let dropped = ask_from_peer(&mut rig, bad_peer, "dev");
+        assert_eq!(dropped.from_address, None, "should drop peer `{bad_peer}`");
+    }
+
+    // Trusted peer is kept even when its session happens to share this session's name.
+    let own_name = rig.server.session_name.clone();
+    let accepted = ask_from_peer(&mut rig, "laptop", &own_name);
+    let address = accepted.from_address.expect("trusted peer kept");
+    assert_eq!(address.peer.as_deref(), Some("laptop"));
+    assert_eq!(address.session, own_name);
+
+    // An unconfigured peer with a live reverse bridge is also accepted by `outside_asker_address`.
+    let bridged = outside_asker_address(
+        Some(crate::control::AskerAddress {
+            peer: Some("macbook".into()),
+            session: own_name.clone(),
+            handle: "claude-1".into(),
+            agent: t3_agent(T3),
+        }),
+        &own_name,
+        &rig.server.instance_id,
+        rig.server.settings.remote_identity.as_deref(),
+        &rig.server.settings.remote_peers,
+        |peer| peer == "macbook",
+    )
+    .expect("bridged peer accepted without local config entry");
+    assert_eq!(bridged.peer.as_deref(), Some("macbook"));
+    assert!(
+        write_back(&bridged).starts_with(&format!(
+            "To write back to claude-1, run `rozi --peer macbook --session {own_name} agents ask --no-reply --ref '"
+        )),
+        "{}",
+        write_back(&bridged)
+    );
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    let typed = typed_until(&rig.typed[&3], "-- <TEXT>`.").replace('\r', "\n");
+    assert!(
+        typed.contains(&format!(
+            "To write back to codex-1, run `rozi --peer laptop --session {own_name} agents ask --no-reply --ref "
+        )),
+        "{typed}"
     );
 }
 

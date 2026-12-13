@@ -13,6 +13,7 @@ pub mod files;
 pub mod forward;
 pub(crate) mod json_transport;
 pub(crate) mod monitor;
+pub(crate) mod peer_bridge;
 mod preamble;
 mod proxy;
 pub(crate) use proxy::fresh_server_nonce;
@@ -35,7 +36,10 @@ pub use connect::{
 };
 pub use preamble::{RemotePreamble, read_preamble};
 pub use proxy::run_remote_serve;
-pub use target::{RemoteTarget, parse_remote_target};
+pub use target::{
+    MAX_PEER_IDENTITY_LEN, RemoteTarget, parse_remote_target, valid_peer_identity,
+    valid_peer_remote,
+};
 pub(crate) use target::{validate_remote_executable_token, validate_remote_target};
 
 use crate::config::{RemoteConfig, RemoteHostConfig};

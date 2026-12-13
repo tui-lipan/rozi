@@ -120,6 +120,57 @@ impl EndpointRegistry {
         IpcEndpoint::at_path(runtime_dir.join(format!("extension-bridge-{id}.sock")))
     }
 
+    /// A reverse peer bridge's local IPC endpoint for `peer`, uniquely identified by `id` so
+    /// several connected UI windows on the same peer can coexist and tear down independently.
+    /// Deliberately not `control-*` or `session-*`.
+    pub fn peer_bridge_endpoint(runtime_dir: &Path, peer: &str, id: &str) -> IpcEndpoint {
+        IpcEndpoint::at_path(runtime_dir.join(format!("peer-{peer}@{id}.sock")))
+    }
+
+    /// Live peer bridge endpoints in `runtime_dir` serving `peer`, newest modified first.
+    ///
+    /// Stale entries whose listeners are gone are skipped without modifying the directory.
+    pub fn list_live_peer_bridge_endpoints(
+        runtime_dir: &Path,
+        peer: &str,
+    ) -> io::Result<Vec<IpcEndpoint>> {
+        let entries = match std::fs::read_dir(runtime_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let mut candidates = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Some(stem) = file_name
+                .strip_prefix("peer-")
+                .and_then(|rest| rest.strip_suffix(".sock"))
+            else {
+                continue;
+            };
+            let Some((entry_peer, id)) = stem.rsplit_once('@') else {
+                continue;
+            };
+            if entry_peer != peer || id.is_empty() {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            candidates.push((modified, IpcEndpoint::at_path(path)));
+        }
+        candidates.sort_by_key(|right| std::cmp::Reverse(right.0));
+        Ok(candidates
+            .into_iter()
+            .map(|(_, endpoint)| endpoint)
+            .filter(IpcEndpoint::is_live)
+            .collect())
+    }
+
     /// The named/ephemeral session endpoint for `name`.
     pub fn session_endpoint(runtime_dir: &Path, name: &str) -> IpcEndpoint {
         IpcEndpoint::at_path(runtime_dir.join(format!("session-{name}.sock")))

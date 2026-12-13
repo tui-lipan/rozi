@@ -94,6 +94,41 @@ impl RemoteTarget {
     }
 }
 
+/// The longest peer identity name accepted in config and wire addresses.
+///
+/// Bounded so `/peer-<peer>@<8 hex>.sock` fits within `RUNTIME_DIR_HEADROOM` (78 bytes) on macOS
+/// and NetBSD where `sun_path` is 104 bytes.
+pub const MAX_PEER_IDENTITY_LEN: usize = 58;
+
+/// The longest `--remote` target string accepted in `[remote.peers.<id>]`.
+const MAX_PEER_REMOTE_LEN: usize = 128;
+
+/// Whether `name` is a valid peer identity: non-empty, bounded, ASCII alphanumeric plus `_`, `-`,
+/// and `.`, never starting with `.` or `-`. Such a token can be carried directly in a command and
+/// in a private bridge endpoint filename on every supported OS.
+pub fn valid_peer_identity(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_PEER_IDENTITY_LEN
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        && !name.starts_with(['.', '-'])
+}
+
+/// Whether `raw` is a valid `--remote` destination for a `[remote.peers.<id>]` entry.
+///
+/// Must parse as a [`RemoteTarget`] and stay free of whitespace, quotes, shell metacharacters, and
+/// leading `-` so it is always unambiguous as a single argument.
+pub fn valid_peer_remote(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= MAX_PEER_REMOTE_LEN
+        && !raw.starts_with('-')
+        && raw.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':' | b'@' | b'/')
+        })
+        && parse_remote_target(raw).is_ok()
+}
+
 /// Parse a `--remote` value. Rejects empty strings and malformed `ssh://` URLs.
 pub fn parse_remote_target(raw: &str) -> Result<RemoteTarget, String> {
     if raw.chars().any(char::is_control) {

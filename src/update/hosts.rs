@@ -58,6 +58,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         .agent_pull_requests
         .hosts
         .retain(|host, _| host.as_ref().is_none_or(|target| targets.contains(target)));
+    sync_peer_bridges(ctx, &targets);
     for target in targets {
         if ctx
             .state
@@ -98,6 +99,52 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
             },
         );
         ctx.state.remote.monitors.push(monitor);
+    }
+}
+
+/// Reconcile reverse peer bridges against currently connected hosts and `[remote]` peer config.
+///
+/// A bridge is opened only when `[remote] identity` is set AND a connected host explicitly matches
+/// a `[remote.peers.<id>]` entry with `bridge = true`. Disconnecting the host, editing or clearing
+/// the peer entry, or quitting tears down the bridge immediately.
+fn sync_peer_bridges(ctx: &mut Context<AppRoot>, connected_targets: &[RemoteTarget]) {
+    let desired: Vec<(RemoteTarget, String, String)> =
+        match ctx.state.config.remote.identity.as_ref() {
+            Some(local_identity) => connected_targets
+                .iter()
+                .filter_map(|target| {
+                    let (peer_id, _) = ctx.state.config.remote.peers.iter().find(|(_, peer)| {
+                        peer.bridge
+                            && crate::session::remote::parse_remote_target(&peer.remote)
+                                .is_ok_and(|parsed| parsed == *target)
+                    })?;
+                    Some((target.clone(), peer_id.clone(), local_identity.clone()))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+    ctx.state.remote.peer_bridges.retain(|bridge| {
+        desired.iter().any(|(target, peer_id, local_identity)| {
+            bridge.target == *target
+                && bridge.peer_id == *peer_id
+                && bridge.local_identity == *local_identity
+        })
+    });
+    for (target, peer_id, local_identity) in desired {
+        if ctx.state.remote.peer_bridges.iter().any(|bridge| {
+            bridge.target == target
+                && bridge.peer_id == peer_id
+                && bridge.local_identity == local_identity
+        }) {
+            continue;
+        }
+        let bridge = crate::session::remote::peer_bridge::PeerBridge::start(
+            target,
+            peer_id,
+            local_identity,
+            ctx.state.config.remote.clone(),
+        );
+        ctx.state.remote.peer_bridges.push(bridge);
     }
 }
 

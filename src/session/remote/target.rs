@@ -95,7 +95,10 @@ impl RemoteTarget {
 }
 
 /// The longest peer identity name accepted in config and wire addresses.
-pub const MAX_PEER_IDENTITY_LEN: usize = 64;
+///
+/// Bounded so `/peer-<peer>@<8 hex>.sock` fits within `RUNTIME_DIR_HEADROOM` (78 bytes) on macOS
+/// and NetBSD where `sun_path` is 104 bytes.
+pub const MAX_PEER_IDENTITY_LEN: usize = 58;
 
 /// The longest `--remote` target string accepted in `[remote.peers.<id>]`.
 const MAX_PEER_REMOTE_LEN: usize = 128;

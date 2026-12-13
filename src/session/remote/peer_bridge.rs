@@ -862,6 +862,16 @@ mod tests {
         std::os::unix::net::UnixStream::pair().expect("unix socket pair")
     }
 
+    /// A short directory for the bridge endpoint: a Unix socket path has to fit in `sun_path`
+    /// (104 bytes on macOS/NetBSD), so not under a deep macOS `/var/folders/.../T` temp dir.
+    #[cfg(unix)]
+    fn short_dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("rozi-pb")
+            .tempdir_in("/tmp")
+            .expect("short temp dir")
+    }
+
     #[test]
     fn sanitize_allows_agent_messaging_and_pins_peer_identity() {
         let req = ControlRequest {
@@ -992,8 +1002,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn bridge_relays_request_and_cleans_up_socket_on_close() {
-        let dir = std::env::temp_dir().join(format!("rozi-peer-bridge-test-{}", bridge_id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = short_dir();
+        let dir = temp.path().to_path_buf();
         let (client_end, host_end) = socket_pair();
         let host_in = host_end.try_clone().unwrap();
         let host_out = host_end;
@@ -1120,15 +1130,13 @@ mod tests {
             remaining.is_empty(),
             "bridge socket must be unlinked on exit"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
     #[test]
     fn dropping_bridge_during_connect_shuts_down_late_channel_without_serving() {
-        let dir = std::env::temp_dir().join(format!("rozi-peer-bridge-cancel-{}", bridge_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let endpoint = EndpointRegistry::peer_bridge_endpoint(&dir, "test", "late");
+        let temp = short_dir();
+        let endpoint = EndpointRegistry::peer_bridge_endpoint(temp.path(), "test", "late");
         let listener = endpoint.bind().unwrap().into_listener();
         let _cleanup = RemoveOnDrop(endpoint.path().to_path_buf());
 
@@ -1170,6 +1178,5 @@ mod tests {
             .read(&mut buf)
             .expect("peer end should observe immediate EOF");
         assert_eq!(n, 0, "cancelled bridge must not send Hello or stay open");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

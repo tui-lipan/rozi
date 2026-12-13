@@ -27,16 +27,17 @@ pub(crate) use sidebar::body_focus_key as sidebar_focus_key;
 #[cfg(test)]
 pub use widget_keys::pane_window_key;
 pub use widget_keys::{
-    agent_conversations_key, agent_conversations_transcript_key, agent_picker_key,
+    agent_conversations_key, agent_conversations_transcript_key, agent_peers_key, agent_picker_key,
     askpass_input_key, collaboration_key, dialog_answer_key, extension_detail_key,
     extension_install_input_key, extensions_key, follow_prompt_key, help_filter_key,
     host_form_input_key, keybinding_capture_key, layout_picker_key, palette_key, pane_body_key,
-    pane_id_from_window_key, pane_terminal_key, pick_key, pick_prompt_input_key,
-    port_form_input_key, ports_overlay_key, profile_picker_key, recording_mark_input_key,
-    release_notes_key, remote_picker_key, rename_input_key, rename_session_input_key,
-    save_profile_key, search_input_key, session_picker_key, settings_choice_key,
-    settings_number_field_key, settings_number_slider_key, settings_palette_key, sharing_key,
-    sidebar_body_key, sidebar_region_key, theme_picker_key, welcome_key, worktree_form_input_key,
+    pane_id_from_window_key, pane_terminal_key, peer_form_bridge_key, peer_form_input_key,
+    peer_identity_input_key, pick_key, pick_prompt_input_key, port_form_input_key,
+    ports_overlay_key, profile_picker_key, recording_mark_input_key, release_notes_key,
+    remote_picker_key, rename_input_key, rename_session_input_key, save_profile_key,
+    search_input_key, session_picker_key, settings_choice_key, settings_number_field_key,
+    settings_number_slider_key, settings_palette_key, sharing_key, sidebar_body_key,
+    sidebar_region_key, theme_picker_key, welcome_key, worktree_form_input_key,
     worktree_picker_key,
 };
 pub(crate) use workbar::{
@@ -60,14 +61,14 @@ pub(crate) use overlays::{
 };
 
 use overlays::{
-    agent_picker_overlay, askpass_overlay, collaboration_overlay, extension_detail_overlay,
-    extension_install_progress_overlay, extension_install_prompt_overlay, extensions_overlay,
-    follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay, layout_picker_overlay,
-    palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay, profile_picker_overlay,
-    reconnecting_overlay, recording_mark_overlay, remote_picker_overlay, rename_overlay,
-    rename_session_overlay, save_profile_overlay, search_overlay, session_picker_overlay,
-    settings_choice_overlay, settings_number_overlay, settings_overlay, sharing_overlay,
-    theme_picker_overlay, worktree_overlay,
+    agent_peers_overlay, agent_picker_overlay, askpass_overlay, collaboration_overlay,
+    extension_detail_overlay, extension_install_progress_overlay, extension_install_prompt_overlay,
+    extensions_overlay, follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay,
+    layout_picker_overlay, palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay,
+    profile_picker_overlay, reconnecting_overlay, recording_mark_overlay, remote_picker_overlay,
+    rename_overlay, rename_session_overlay, save_profile_overlay, search_overlay,
+    session_picker_overlay, settings_choice_overlay, settings_number_overlay, settings_overlay,
+    sharing_overlay, theme_picker_overlay, worktree_overlay,
 };
 pub(crate) use workbar::{
     connecting_workspace_panel, empty_workspace_panel, launcher_panel, workbar,
@@ -659,6 +660,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.agent_conversations.is_some() {
         root = root.child(overlays::agent_conversations_overlay(ctx));
+    }
+    if ctx.state.agent_peers_overlay.is_some() {
+        root = root.child(agent_peers_overlay(ctx));
     }
     if ctx.state.collaboration.is_some() {
         root = root.child(collaboration_overlay(ctx));

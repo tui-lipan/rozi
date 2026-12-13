@@ -482,6 +482,65 @@ fn apply_section_values(text: &str, section: &str, values: &[(&str, &str)]) -> S
         })
 }
 
+/// Set or clear `[remote] identity` in `config.toml`, preserving surrounding comments and sections.
+pub fn persist_remote_identity(identity: Option<&str>) -> std::result::Result<PathBuf, String> {
+    let _edit = config_edit_lock();
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
+    };
+    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    let updated = match identity {
+        Some(value) => upsert_value_in_section(&text, "remote", "identity", &toml_string(value)),
+        None => remove_value_in_section(&text, "remote", "identity"),
+    };
+    write_config_text(&path, updated)?;
+    Ok(path)
+}
+
+/// Insert or update `[remote.peers.<id>]` (`remote` and `bridge`) in `config.toml`.
+pub fn persist_remote_peer(
+    id: &str,
+    peer: &super::RemotePeerConfig,
+) -> std::result::Result<PathBuf, String> {
+    let _edit = config_edit_lock();
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
+    };
+    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    let target = ["remote", "peers", id];
+    let updated = upsert_value_in_path(&text, &target, "remote", &toml_string(&peer.remote));
+    let updated = upsert_value_in_path(
+        &updated,
+        &target,
+        "bridge",
+        if peer.bridge { "true" } else { "false" },
+    );
+    write_config_text(&path, updated)?;
+    Ok(path)
+}
+
+/// Remove `[remote.peers.<id>]` from `config.toml`, preserving all other sections and comments.
+pub fn remove_remote_peer(id: &str) -> std::result::Result<PathBuf, String> {
+    let _edit = config_edit_lock();
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(path),
+        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
+    };
+    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    let target = ["remote", "peers", id];
+    let updated = remove_section_by_path(&text, &target);
+    write_config_text(&path, updated)?;
+    Ok(path)
+}
+
 pub fn persist_pane_string(key: &str, value: &str) -> std::result::Result<PathBuf, String> {
     let _edit = config_edit_lock();
     let path = config_path();
@@ -737,9 +796,26 @@ fn upsert_top_level_value(text: &str, key: &str, line_value: &str) -> String {
 /// strings, bare for bools/numbers). Replacing a multiline TOML value consumes its complete source
 /// assignment rather than leaving continuation lines behind.
 fn upsert_value_in_section(text: &str, section: &str, key: &str, line_value: &str) -> String {
-    let section_header = format!("[{section}]");
+    let segments: Vec<&str> = section.split('.').collect();
+    upsert_value_in_path(text, &segments, key, line_value)
+}
+
+/// Insert or replace `key = <line_value>` inside the table addressed by exact path `target`
+/// (quoting any segment that contains `.` or other TOML-special characters).
+fn upsert_value_in_path(text: &str, target: &[&str], key: &str, line_value: &str) -> String {
+    let section_header = format!(
+        "[{}]",
+        target
+            .iter()
+            .map(|segment| toml_key_name(segment))
+            .collect::<Vec<_>>()
+            .join(".")
+    );
     let key_source = toml_key_name(key);
-    let target = section.split('.').map(str::to_string).collect::<Vec<_>>();
+    let target = target
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect::<Vec<_>>();
     let mut output = String::new();
     let mut in_section = false;
     let mut saw_section = false;
@@ -815,6 +891,40 @@ fn upsert_value_in_section(text: &str, section: &str, key: &str, line_value: &st
         output.push_str(&format!("{key_source} = {line_value}\n"));
     }
 
+    output
+}
+
+fn remove_section_by_path(text: &str, target: &[&str]) -> String {
+    let target = target
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect::<Vec<_>>();
+    let mut output = String::new();
+    let mut skipping = false;
+    let mut multiline = None;
+
+    for line in text.lines() {
+        if multiline.is_some() {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            if !skipping {
+                output.push_str(line);
+                output.push('\n');
+            }
+            continue;
+        }
+        let trimmed = line.trim();
+        if let Some(current) = table_header_path(trimmed) {
+            skipping = current == target || current.starts_with(&target);
+            if skipping {
+                continue;
+            }
+        }
+        let _ = toml_comment_with_multiline_state(line, &mut multiline);
+        if !skipping {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
     output
 }
 
@@ -1869,5 +1979,116 @@ name = "nord"
         let saved: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["sidebar"]["gap"].as_bool(), Some(false));
         assert!(saved["sidebar"].get("layout").is_some());
+    }
+}
+
+#[cfg(test)]
+mod peer_persistence_tests {
+    use super::*;
+    use crate::config::{InputFrontend, RemotePeerConfig, load_config_candidate};
+
+    #[test]
+    fn peer_and_identity_round_trip_preserves_comments_and_handles_dotted_ids() {
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let initial = "# keep top comment\n[remote]\n# keep remote comment\ndefault_host = \"workbox\"\n\n[theme]\nname = \"nord\"\n";
+        fs::write(&path, initial).unwrap();
+
+        persist_remote_identity(Some("laptop")).unwrap();
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+        )
+        .unwrap();
+        persist_remote_peer(
+            "dev.box",
+            &RemotePeerConfig {
+                remote: "ssh://dev@dev.example.com:2222".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep top comment"), "{text}");
+        assert!(text.contains("# keep remote comment"), "{text}");
+        let loaded = load_config_candidate(&text, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity.as_deref(), Some("laptop"));
+        assert_eq!(
+            loaded.config.remote.default_host.as_deref(),
+            Some("workbox")
+        );
+        assert_eq!(
+            loaded.config.remote.peers.get("workstation"),
+            Some(&RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            })
+        );
+        assert_eq!(
+            loaded.config.remote.peers.get("dev.box"),
+            Some(&RemotePeerConfig {
+                remote: "ssh://dev@dev.example.com:2222".into(),
+                bridge: false,
+            })
+        );
+
+        // Updating in place flips bridge without duplicating tables.
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+        let updated = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            updated.matches("[remote.peers.workstation]").count(),
+            1,
+            "{updated}"
+        );
+        let loaded = load_config_candidate(&updated, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(!loaded.config.remote.peers["workstation"].bridge);
+
+        // Removing the dotted peer leaves workstation and comments intact.
+        remove_remote_peer("dev.box").unwrap();
+        persist_remote_identity(None).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        let loaded = load_config_candidate(&after, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity, None);
+        assert!(!loaded.config.remote.peers.contains_key("dev.box"));
+        assert!(loaded.config.remote.peers.contains_key("workstation"));
+        assert!(after.contains("# keep top comment"), "{after}");
+    }
+
+    #[test]
+    fn peer_persistence_refuses_to_overwrite_invalid_config() {
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let broken = "[remote\nidentity = \"broken";
+        fs::write(&path, broken).unwrap();
+
+        assert!(persist_remote_identity(Some("laptop")).is_err());
+        assert!(
+            persist_remote_peer(
+                "workstation",
+                &RemotePeerConfig {
+                    remote: "workbox".into(),
+                    bridge: true,
+                },
+            )
+            .is_err()
+        );
+        assert!(remove_remote_peer("workstation").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
     }
 }

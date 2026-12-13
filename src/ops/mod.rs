@@ -24,6 +24,7 @@ pub(crate) mod layout_picker;
 pub(crate) mod links;
 pub(crate) mod menu_streams;
 pub(crate) mod overlay_return;
+pub(crate) mod peers;
 pub(crate) mod pick;
 pub(crate) mod placement;
 pub(crate) mod popup;

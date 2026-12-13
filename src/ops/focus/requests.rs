@@ -75,6 +75,22 @@ pub(crate) fn request_port_form_focus(ctx: &mut Context<AppRoot>) {
     focus_key(ctx, view::port_form_input_key());
 }
 
+pub(crate) fn request_agent_peers_focus(ctx: &mut Context<AppRoot>) {
+    focus_key(ctx, view::agent_peers_key());
+}
+
+pub(crate) fn request_peer_form_focus(ctx: &mut Context<AppRoot>) {
+    focus_key(ctx, view::peer_form_input_key());
+}
+
+pub(crate) fn request_peer_form_bridge_focus(ctx: &mut Context<AppRoot>) {
+    focus_key(ctx, view::peer_form_bridge_key());
+}
+
+pub(crate) fn request_peer_identity_focus(ctx: &mut Context<AppRoot>) {
+    focus_key(ctx, view::peer_identity_input_key());
+}
+
 pub(crate) fn request_theme_picker_focus(ctx: &mut Context<AppRoot>) {
     focus_key(ctx, view::theme_picker_key());
 }

@@ -68,6 +68,16 @@ pub(crate) fn handle_key_routing(
         return (true, crate::ops::ports::port_form_cycle_focus(ctx, forward));
     }
 
+    if crate::ops::peers::peer_form_is_open(&ctx.state) {
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            let forward = key.code == KeyCode::Tab && !key.mods.shift;
+            return (true, crate::ops::peers::peer_form_cycle_focus(ctx, forward));
+        }
+        if let Some(update) = crate::ops::peers::peer_form_handle_bridge_key(ctx, &key) {
+            return (true, update);
+        }
+    }
+
     // The sidebar's row list and file tree are ordinary focusable widgets, so they consume their
     // own movement keys and only what they ignore reaches here. `FileTree` has no key-handler prop,
     // so claiming these at the root is also the one place that covers both widgets identically.

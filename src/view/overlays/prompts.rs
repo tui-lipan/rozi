@@ -183,6 +183,11 @@ impl<'a> PromptChrome<'a> {
         }
     }
 
+    pub(super) fn detail(mut self, detail: &'a str) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
     pub(super) fn mask(mut self, glyph: char) -> Self {
         self.mask = Some(glyph);
         self

@@ -529,6 +529,32 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
         crate::ops::focus::request_port_form_focus(ctx);
     } else if ctx.state.ports_overlay.is_some() {
         crate::ops::focus::request_ports_overlay_focus(ctx);
+    } else if ctx
+        .state
+        .agent_peers_overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.identity_prompt.is_some())
+    {
+        crate::ops::focus::request_peer_identity_focus(ctx);
+    } else if ctx
+        .state
+        .agent_peers_overlay
+        .as_ref()
+        .is_some_and(|overlay| overlay.form.is_some())
+    {
+        if ctx
+            .state
+            .agent_peers_overlay
+            .as_ref()
+            .and_then(|overlay| overlay.form.as_ref())
+            .is_some_and(|form| form.focus.is_text())
+        {
+            crate::ops::focus::request_peer_form_focus(ctx);
+        } else {
+            crate::ops::focus::request_peer_form_bridge_focus(ctx);
+        }
+    } else if ctx.state.agent_peers_overlay.is_some() {
+        crate::ops::focus::request_agent_peers_focus(ctx);
     } else if ctx.state.show_session_picker {
         crate::ops::focus::request_session_picker_focus(ctx);
     } else if ctx.state.agent_picker.is_some() {

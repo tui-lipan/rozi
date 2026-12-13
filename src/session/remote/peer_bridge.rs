@@ -380,6 +380,23 @@ pub(crate) fn has_live_bridge(peer: &str) -> bool {
     has_live_bridge_in(&runtime_dir, peer)
 }
 
+/// Distinct peer identities currently bridged *into* `runtime_dir` from other machines' UIs.
+pub(crate) fn list_live_incoming_peers_in(runtime_dir: &Path) -> Vec<String> {
+    EndpointRegistry::list_live_peer_bridges(runtime_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|peer| valid_peer_identity(peer))
+        .collect()
+}
+
+/// Distinct peer identities currently bridged *into* this host's default runtime dir.
+pub(crate) fn list_live_incoming_peers() -> Vec<String> {
+    let Ok(runtime_dir) = crate::control::runtime_dir() else {
+        return Vec::new();
+    };
+    list_live_incoming_peers_in(&runtime_dir)
+}
+
 /// Send one control request over a live reverse peer bridge for `peer` in `runtime_dir`.
 ///
 /// Returns `None` when no live bridge exists for `peer` (so the caller can fall back to configured
@@ -541,7 +558,17 @@ fn dispatch_bridged_request(
     }
 }
 
+/// Live connection state of one client-owned reverse peer bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PeerBridgeStatus {
+    Connecting,
+    Connected,
+    Unsupported,
+    Disconnected,
+}
+
 /// Run the client half of one already-connected peer bridge channel until EOF, timeout, or stop.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_client_session<S, F>(
     mut reader: S,
     writer: S,
@@ -549,6 +576,7 @@ pub(crate) fn run_client_session<S, F>(
     local_identity: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    on_ready: impl FnOnce(),
     dispatch: Arc<F>,
 ) -> io::Result<()>
 where
@@ -569,7 +597,9 @@ where
     }
 
     match read_frame::<HostToClient>(&mut reader)? {
-        HostToClient::Ready { protocol_version } if protocol_version == PROTOCOL_VERSION => {}
+        HostToClient::Ready { protocol_version } if protocol_version == PROTOCOL_VERSION => {
+            on_ready();
+        }
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -658,10 +688,20 @@ where
     result
 }
 
-#[derive(Default)]
 struct BridgeControl {
     cancelled: bool,
+    status: PeerBridgeStatus,
     connection: Option<IpcConnection>,
+}
+
+impl Default for BridgeControl {
+    fn default() -> Self {
+        Self {
+            cancelled: false,
+            status: PeerBridgeStatus::Connecting,
+            connection: None,
+        }
+    }
 }
 
 /// Client-owned reverse peer bridge handle. Dropping it stops reconnects and closes the SSH
@@ -677,6 +717,32 @@ pub(crate) struct PeerBridge {
 type ChannelSpawnResult = io::Result<(IpcConnection, std::thread::JoinHandle<String>)>;
 
 impl PeerBridge {
+    /// Current connection status of this reverse peer bridge.
+    pub(crate) fn status(&self) -> PeerBridgeStatus {
+        self.control.lock().unwrap().status
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dormant(
+        target: RemoteTarget,
+        peer_id: String,
+        local_identity: String,
+        status: PeerBridgeStatus,
+    ) -> Self {
+        let (stop, _) = mpsc::channel();
+        Self {
+            target,
+            peer_id,
+            local_identity,
+            stop,
+            control: Arc::new(Mutex::new(BridgeControl {
+                cancelled: false,
+                status,
+                connection: None,
+            })),
+        }
+    }
+
     /// Start supervising a reverse peer bridge to `target` (configured as trusted peer `peer_id`),
     /// announcing this machine as `local_identity`.
     pub(crate) fn start(
@@ -684,6 +750,7 @@ impl PeerBridge {
         peer_id: String,
         local_identity: String,
         config: RemoteConfig,
+        on_status: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let connect_target = target.clone();
         let connect_identity = local_identity.clone();
@@ -698,19 +765,22 @@ impl PeerBridge {
                     &["--remote-peer-bridge", &connect_identity],
                 )
             },
+            Arc::new(on_status),
             Arc::new(dispatch_bridged_request),
         )
     }
 
-    fn start_with<C, F>(
+    fn start_with<C, N, F>(
         target: RemoteTarget,
         peer_id: String,
         local_identity: String,
         connect: C,
+        on_status: Arc<N>,
         dispatch: Arc<F>,
     ) -> Self
     where
         C: Fn() -> ChannelSpawnResult + Send + 'static,
+        N: Fn() + Send + Sync + 'static,
         F: Fn(&str, &str, ControlRequest) -> ControlResponse + Send + Sync + 'static,
     {
         let (stop, stopped) = mpsc::channel();
@@ -730,12 +800,14 @@ impl PeerBridge {
                 {
                     break;
                 }
+                set_bridge_status(&control, PeerBridgeStatus::Connecting, on_status.as_ref());
                 let started = Instant::now();
                 let outcome = run_once(
                     &connect,
                     &peer_id,
                     &local_identity,
                     &control,
+                    &on_status,
                     Arc::clone(&dispatch),
                 );
                 if let Some(connection) = control.lock().unwrap().connection.take() {
@@ -747,8 +819,21 @@ impl PeerBridge {
                     break;
                 }
                 match outcome {
-                    RunOutcome::Unsupported | RunOutcome::Cancelled => break,
+                    RunOutcome::Unsupported => {
+                        set_bridge_status(
+                            &control,
+                            PeerBridgeStatus::Unsupported,
+                            on_status.as_ref(),
+                        );
+                        break;
+                    }
+                    RunOutcome::Cancelled => break,
                     RunOutcome::Disconnected => {
+                        set_bridge_status(
+                            &control,
+                            PeerBridgeStatus::Disconnected,
+                            on_status.as_ref(),
+                        );
                         if started.elapsed() >= Duration::from_secs(10) {
                             attempt = 0;
                         }
@@ -762,6 +847,25 @@ impl PeerBridge {
             }
         });
         bridge
+    }
+}
+
+fn set_bridge_status<N: Fn()>(
+    control: &Mutex<BridgeControl>,
+    status: PeerBridgeStatus,
+    on_status: &N,
+) {
+    let changed = {
+        let mut guard = control.lock().unwrap();
+        if guard.cancelled || guard.status == status {
+            false
+        } else {
+            guard.status = status;
+            true
+        }
+    };
+    if changed {
+        on_status();
     }
 }
 
@@ -787,15 +891,17 @@ enum RunOutcome {
     Unsupported,
 }
 
-fn run_once<C, F>(
+fn run_once<C, N, F>(
     connect: &C,
     peer_id: &str,
     local_identity: &str,
     control: &Arc<Mutex<BridgeControl>>,
+    on_status: &Arc<N>,
     dispatch: Arc<F>,
 ) -> RunOutcome
 where
     C: Fn() -> ChannelSpawnResult,
+    N: Fn() + Send + Sync + 'static,
     F: Fn(&str, &str, ControlRequest) -> ControlResponse + Send + Sync + 'static,
 {
     let Ok((connection, stderr)) = connect() else {
@@ -831,6 +937,7 @@ where
         local_identity,
         HEARTBEAT_INTERVAL,
         HEARTBEAT_TIMEOUT,
+        || set_bridge_status(control, PeerBridgeStatus::Connected, on_status.as_ref()),
         dispatch,
     );
     if let Some(connection) = control.lock().unwrap().connection.take() {
@@ -1046,6 +1153,7 @@ mod tests {
                 "laptop",
                 Duration::from_secs(1),
                 Duration::from_secs(5),
+                || {},
                 dispatch,
             );
         });
@@ -1156,6 +1264,7 @@ mod tests {
                 let stderr = std::thread::spawn(String::new);
                 Ok((conn, stderr))
             },
+            Arc::new(|| {}),
             Arc::new(|_: &str, _: &str, _: ControlRequest| {
                 panic!("cancelled bridge must never dispatch requests")
             }),

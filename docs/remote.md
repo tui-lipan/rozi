@@ -514,6 +514,12 @@ remote = "workstation"
   asks are stamped with the SSH connection's configured peer identity. Set `bridge = false` on a
   `[remote.peers.<id>]` entry to use direct SSH only.
 
+Run **Agent peers…** from the command palette (`agent-peers`) to manage this machine's peer
+identity, add or edit trusted peers, toggle reverse bridges, remove peers, and inspect live
+bridge status (including incoming reverse bridges connected from other machines); see
+[Agent peers](keybindings.md#agent-peers). Changes save directly to `config.toml` and reconcile
+live bridges immediately.
+
 ## Disconnect from a host
 
 `Ctrl+W` disconnects one session attachment. `Ctrl+X` disconnects this client from the whole host:

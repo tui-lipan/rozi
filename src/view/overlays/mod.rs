@@ -38,6 +38,7 @@ pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;
 mod layout;
 mod palette;
+mod peers;
 mod pick;
 mod ports;
 mod profiles;
@@ -62,6 +63,7 @@ pub(crate) use extensions::{
 };
 pub(crate) use help::{help_overlay, keybinding_editor_dialog_overlay, neighbor_keybinding_id};
 pub(crate) use layout::layout_picker_overlay;
+pub(crate) use peers::agent_peers_overlay;
 pub(crate) use pick::{pick_overlay, pick_prompt_overlay};
 pub(crate) use ports::ports_overlay;
 pub(crate) use profiles::profile_picker_overlay;

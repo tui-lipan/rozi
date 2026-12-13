@@ -142,6 +142,7 @@ These actions are available in the command palette, and you can bind them under 
 - `focus-next-agent-needing-attention`, which goes to the next agent waiting for you, failed, or
   finished unseen, in any session or on any connected host; see [Agents](sidebar.md#agents)
 - `agent-conversations`; see [Watch agents talk](agents.md#watch-agents-talk)
+- `agent-peers`; see [Cross-machine agent peers](remote.md#cross-machine-agent-peers)
 - `smart-focus-left`, `smart-focus-down`, `smart-focus-up`, `smart-focus-right`
 - `settings`
 - `extensions`
@@ -312,6 +313,20 @@ host. `Esc` goes back to **Remote hosts**, then to **Sessions**.
 
 In the add-forward dialog, `Tab` and `Shift+Tab` move between **Remote host**, **Remote port**,
 and **Local port**.
+
+### Agent peers
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Enable or disable the reverse bridge for the selected trusted peer |
+| `Ctrl+N` | Add a trusted peer |
+| `Ctrl+E` | Edit the selected trusted peer |
+| `Ctrl+D` | Set or clear this machine's peer identity |
+| `Ctrl+K` twice | Remove the selected trusted peer |
+| `Esc` | Close the form, prompt, or overlay |
+
+In the add/edit peer dialog, `Tab` and `Shift+Tab` move between **Peer ID**, **Remote**, and
+**Bridge**. When **Bridge** is focused, `Space`, `←`, or `→` toggles it, and `Enter` saves.
 
 ### Agents
 

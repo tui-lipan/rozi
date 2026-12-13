@@ -625,6 +625,7 @@ fn dispatch_action(
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
         Action::OpenAgentConversations => crate::ops::agent_conversations::open(ctx),
+        Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
         Action::OpenCollaborators => crate::ops::session::open_collaborators(ctx),
         Action::OpenSharing => crate::ops::sharing::open(ctx),
         Action::RenameSession => crate::ops::session::open_rename_session(ctx),
@@ -807,6 +808,7 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenPorts
             | Action::OpenAgentPicker
             | Action::OpenAgentConversations
+            | Action::OpenAgentPeers
             | Action::OpenCollaborators
             | Action::OpenSharing
             | Action::OpenExtensions
@@ -848,6 +850,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.profile_picker = None;
     ctx.state.worktree_picker = None;
     ctx.state.ports_overlay = None;
+    ctx.state.agent_peers_overlay = None;
     ctx.state.profile_picker_epoch = ctx.state.profile_picker_epoch.wrapping_add(1);
     ctx.state.show_session_picker = false;
     ctx.state.session_picker = None;

@@ -80,6 +80,8 @@ pub enum Action {
     OpenAgentPicker,
     /// The requests between the session's agents, and each chain of them as a sequence diagram.
     OpenAgentConversations,
+    /// Manage trusted cross-machine agent peers, local identity, and live reverse bridges.
+    OpenAgentPeers,
     OpenCollaborators,
     OpenSharing,
     RenameSession,
@@ -243,6 +245,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::OpenPorts,
     Action::OpenAgentPicker,
     Action::OpenAgentConversations,
+    Action::OpenAgentPeers,
     Action::OpenCollaborators,
     Action::OpenSharing,
     Action::RenameSession,
@@ -391,6 +394,7 @@ impl Action {
             Action::OpenPorts => "ports",
             Action::OpenAgentPicker => "agents",
             Action::OpenAgentConversations => "agent-conversations",
+            Action::OpenAgentPeers => "agent-peers",
             Action::OpenCollaborators => "collaborators",
             Action::OpenSharing => "open-sharing",
             Action::RenameSession => "rename-session",
@@ -544,6 +548,7 @@ impl Action {
             | Action::OpenSessionPicker
             | Action::OpenPorts
             | Action::OpenAgentPicker
+            | Action::OpenAgentPeers
             | Action::FocusNextAgentNeedingAttention
             | Action::OpenCollaborators
             | Action::RenameSession

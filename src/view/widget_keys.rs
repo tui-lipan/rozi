@@ -66,6 +66,22 @@ pub fn port_form_input_key() -> &'static str {
     "rozi-port-form-input"
 }
 
+pub fn agent_peers_key() -> &'static str {
+    "rozi-agent-peers"
+}
+
+pub fn peer_form_input_key() -> &'static str {
+    "rozi-peer-form-input"
+}
+
+pub fn peer_form_bridge_key() -> &'static str {
+    "rozi-peer-form-bridge"
+}
+
+pub fn peer_identity_input_key() -> &'static str {
+    "rozi-peer-identity-input"
+}
+
 pub fn agent_conversations_key() -> &'static str {
     "rozi-agent-conversations"
 }

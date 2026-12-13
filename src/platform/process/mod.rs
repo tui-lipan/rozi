@@ -204,16 +204,61 @@ pub fn identity(pid: u32) -> Option<ProcessIdentity> {
 /// A [`ProcessScan`] captured on first use and then reused, so a poll cycle walks at most once and
 /// only when some pane actually needs it.
 #[derive(Debug, Default)]
-pub struct LazyProcessScan(Option<ProcessScan>);
+pub struct LazyProcessScan {
+    table: Option<ProcessScan>,
+    refresh: Refresh,
+}
+
+#[derive(Debug, Default)]
+enum Refresh {
+    #[default]
+    Inline,
+    Deferred,
+    Requested,
+    Completed,
+}
 
 impl LazyProcessScan {
     pub fn get(&mut self) -> &ProcessScan {
-        self.0.get_or_insert_with(ProcessScan::capture)
+        self.table.get_or_insert_with(ProcessScan::capture)
     }
 
     /// Whether the walk actually happened, for tests and diagnostics.
     pub fn captured(&self) -> bool {
-        self.0.is_some()
+        self.table.is_some()
+    }
+
+    /// The caller can keep using cached evidence while a Linux /proc walk runs.
+    pub(crate) fn for_poll() -> Self {
+        let mut scan = Self::default();
+        if cfg!(target_os = "linux") {
+            scan.refresh = Refresh::Deferred;
+        }
+        scan
+    }
+
+    /// Mark a refresh as needed, unless this cycle already has a table or needs it inline.
+    pub(crate) fn defer_refresh(&mut self, changed: bool) -> bool {
+        if changed {
+            // The new foreground group may have formed after the background walk.
+            if matches!(self.refresh, Refresh::Completed) {
+                *self = Self::default();
+            }
+            return false;
+        }
+        if self.captured() || matches!(self.refresh, Refresh::Inline) {
+            return false;
+        }
+        self.refresh = Refresh::Requested;
+        true
+    }
+
+    /// A later pane may already have forced a capture. Reuse that table in the follow-up.
+    pub(crate) fn requested(self) -> Option<Self> {
+        matches!(self.refresh, Refresh::Requested).then_some(Self {
+            table: self.table,
+            refresh: Refresh::Completed,
+        })
     }
 }
 

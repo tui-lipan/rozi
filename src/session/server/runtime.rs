@@ -2173,32 +2173,68 @@ impl SessionServer {
 
     pub(super) fn poll_pane_runtime(&mut self) {
         self.flush_program_status();
-        if self.last_runtime_poll.elapsed() < RUNTIME_POLL_INTERVAL {
+        let completed = self.pending_process_scan.as_ref().and_then(|pending| {
+            match pending.try_recv() {
+                Ok(scan) => Some(scan),
+                Err(mpsc::TryRecvError::Empty) => None,
+                // A failed spawn or worker falls back to the synchronous path.
+                Err(mpsc::TryRecvError::Disconnected) => Some(LazyProcessScan::default()),
+            }
+        });
+        if completed.is_some() {
+            self.pending_process_scan = None;
+        }
+        let due = self.last_runtime_poll.elapsed() >= RUNTIME_POLL_INTERVAL;
+        if due {
+            self.last_runtime_poll = Instant::now();
+            self.flush_pane_titles();
+        } else if completed.is_none() {
             return;
         }
-        self.last_runtime_poll = Instant::now();
-        self.flush_pane_titles();
+        // Only the process table crosses threads. Recheck the live panes, their foreground
+        // groups and candidate PIDs on the server when the table arrives.
+        let mut scan = completed.unwrap_or_else(LazyProcessScan::for_poll);
+        let needs_poll = |pane: &ServerPane| {
+            pane.pty.is_some()
+                && (due
+                    || pane
+                        .agent
+                        .probe
+                        .as_ref()
+                        .is_some_and(|probe| process_probe_is_stale(pane, probe)))
+        };
         let panes: Vec<_> = self
             .panes
             .iter()
-            .filter(|(_, pane)| pane.pty.is_some())
+            .filter(|(_, pane)| needs_poll(pane))
             .map(|(&id, pane)| (id, pane.generation))
             .collect();
-        // One process-table walk serves every pane in this cycle, and is captured only if some
-        // pane's detection is actually stale (see `LazyProcessScan`). Without this each pane
-        // walked the whole host separately, so idle cost scaled with pane count.
-        let mut scan = LazyProcessScan::default();
         for (id, generation) in panes {
             self.sync_pane_runtime_inner(None, id, generation, true, &mut scan);
         }
         let local_panes: Vec<_> = self
             .local_panes
             .iter()
-            .filter(|(_, pane)| pane.pty.is_some())
+            .filter(|(_, pane)| needs_poll(pane))
             .map(|(&(owner, id), pane)| (owner, id, pane.generation))
             .collect();
         for (owner, id, generation) in local_panes {
             self.sync_pane_runtime_inner(Some(owner), id, generation, true, &mut scan);
+        }
+        if self.pending_process_scan.is_none()
+            && let Some(mut work) = scan.requested()
+        {
+            let (send, receive) = mpsc::channel();
+            self.pending_process_scan = Some(receive);
+            let wake = self.loop_wake();
+            let _ = std::thread::Builder::new()
+                .name("rozi-process-scan".into())
+                .spawn(move || {
+                    work.get();
+                    if send.send(work).is_ok() {
+                        wake.wake();
+                    }
+                });
         }
         self.reconcile_sleep_policy();
     }
@@ -2937,7 +2973,8 @@ fn foreground_job_evidence(
         remember_process_probe(pane, probe, None);
         return evidence(None, None, changed);
     }
-    if !process_probe_is_stale(pane, &probe) {
+    // A changed program or phase still gets immediate, complete evidence.
+    if !process_probe_is_stale(pane, &probe) || scan.defer_refresh(changed) {
         return evidence(pane.agent.foreground_job.clone().or(leader), None, false);
     }
 
@@ -6078,6 +6115,48 @@ mod tests {
         assert!(
             !next_scan.captured(),
             "the cached process group must serve unchanged fast polls"
+        );
+
+        // An ordinary stale refresh must leave the session pump free to forward input.
+        let mut server = SessionServer::new_named("process-scan");
+        let stale = Instant::now() - AGENT_DETECT_REFRESH;
+        pane.agent.detected_at = Some(stale);
+        server.panes.insert(1, pane);
+        server.last_runtime_poll = Instant::now() - RUNTIME_POLL_INTERVAL;
+        server.poll_pane_runtime();
+        assert_eq!(server.panes[&1].agent.detected_at, Some(stale));
+        let table = server
+            .pending_process_scan
+            .take()
+            .expect("deferred refresh")
+            .recv_timeout(Duration::from_secs(3))
+            .expect("process table");
+        assert!(table.captured());
+
+        // Hold the result across another poll. It must not queue a second scan or block.
+        let (send, receive) = mpsc::channel();
+        server.pending_process_scan = Some(receive);
+        server.last_runtime_poll = Instant::now() - RUNTIME_POLL_INTERVAL;
+        server.poll_pane_runtime();
+        assert_eq!(server.panes[&1].agent.detected_at, Some(stale));
+        send.send(table).unwrap();
+        server.last_runtime_poll = Instant::now();
+        server.poll_pane_runtime();
+        assert!(server.pending_process_scan.is_none());
+        let pane = &server.panes[&1];
+        assert!(pane.agent.detected_at.is_some_and(|at| at > stale));
+        assert_eq!(pane.runtime.foreground_program.as_deref(), Some("sleep"));
+
+        // A failed worker (or thread creation) cannot strand discovery indefinitely.
+        server.panes.get_mut(&1).unwrap().agent.detected_at = Some(stale);
+        server.pending_process_scan = Some(mpsc::channel().1);
+        server.poll_pane_runtime();
+        assert!(server.pending_process_scan.is_none());
+        assert!(
+            server.panes[&1]
+                .agent
+                .detected_at
+                .is_some_and(|at| at > stale)
         );
     }
 

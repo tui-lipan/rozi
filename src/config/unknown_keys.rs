@@ -104,6 +104,7 @@ const SESSION_KEYS: &[&str] = &[
 
 const REMOTE_KEYS: &[&str] = &[
     "default_host",
+    "identity",
     "connection_timeout_secs",
     "server_alive_interval_secs",
     "server_alive_count_max",
@@ -111,10 +112,13 @@ const REMOTE_KEYS: &[&str] = &[
     "install",
     "batch_mode",
     "hosts",
+    "peers",
     "ports",
 ];
 
 const REMOTE_PORTS_KEYS: &[&str] = &["auto_forward_links", "prefer_same_port"];
+
+const REMOTE_PEER_KEYS: &[&str] = &["remote", "bridge"];
 
 const REMOTE_HOST_KEYS: &[&str] = &[
     "host",
@@ -560,19 +564,31 @@ fn collect_remote(table: &Table, unknown: &mut Vec<String>) {
         return;
     };
     collect_named_table(remote, "remote", "ports", REMOTE_PORTS_KEYS, unknown);
-    let Some(hosts) = named_table(remote, "hosts") else {
-        return;
-    };
-    for (name, host) in hosts {
-        let Some(host_table) = host.as_table() else {
-            continue;
-        };
-        report_unknown(
-            host_table,
-            &format!("remote.hosts.{name}"),
-            REMOTE_HOST_KEYS,
-            unknown,
-        );
+    if let Some(hosts) = named_table(remote, "hosts") {
+        for (name, host) in hosts {
+            let Some(host_table) = host.as_table() else {
+                continue;
+            };
+            report_unknown(
+                host_table,
+                &format!("remote.hosts.{name}"),
+                REMOTE_HOST_KEYS,
+                unknown,
+            );
+        }
+    }
+    if let Some(peers) = named_table(remote, "peers") {
+        for (name, peer) in peers {
+            let Some(peer_table) = peer.as_table() else {
+                continue;
+            };
+            report_unknown(
+                peer_table,
+                &format!("remote.peers.{name}"),
+                REMOTE_PEER_KEYS,
+                unknown,
+            );
+        }
     }
 }
 

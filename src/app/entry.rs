@@ -435,6 +435,9 @@ pub fn run() -> Result<()> {
         cli::ParsedCli::RemoteControl { name } => {
             return cli::run_remote_control_cli(&name);
         }
+        cli::ParsedCli::RemotePeerBridge { peer } => {
+            return cli::run_remote_peer_bridge_cli(&peer);
+        }
         cli::ParsedCli::RemoteWorktrees => return cli::run_remote_worktrees_cli(),
         cli::ParsedCli::RemoteReadFile => return cli::run_remote_read_file_cli(),
         cli::ParsedCli::Worktrees(command) => {

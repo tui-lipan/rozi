@@ -469,6 +469,7 @@ struct SessionFileConfig {
 struct RemoteFileConfig {
     reconnect_on_launch: Option<bool>,
     default_host: Option<String>,
+    identity: Option<String>,
     connection_timeout_secs: Option<u64>,
     server_alive_interval_secs: Option<u64>,
     server_alive_count_max: Option<u64>,
@@ -477,7 +478,16 @@ struct RemoteFileConfig {
     #[serde(default)]
     hosts: HashMap<String, RemoteHostFileConfig>,
     #[serde(default)]
+    peers: HashMap<String, RemotePeerFileConfig>,
+    #[serde(default)]
     ports: RemotePortsFileConfig,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct RemotePeerFileConfig {
+    remote: Option<String>,
+    bridge: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1291,6 +1301,15 @@ fn load_config_for_client(
     if let Some(default_host) = non_empty(parsed.remote.default_host) {
         config.remote.default_host = Some(default_host);
     }
+    if let Some(identity) = non_empty(parsed.remote.identity) {
+        if crate::session::remote::valid_peer_identity(&identity) {
+            config.remote.identity = Some(identity);
+        } else {
+            warnings.push(format!(
+                "Ignored invalid remote.identity \"{identity}\" (expected letters, digits, `_`, `-`, or `.`, not starting with `.` or `-`)"
+            ));
+        }
+    }
     if let Some(enabled) = parsed.remote.reconnect_on_launch {
         config.remote.reconnect_on_launch = enabled;
     }
@@ -1324,6 +1343,35 @@ fn load_config_for_client(
                 identity_file: non_empty(host.identity_file),
                 ssh_args: host.ssh_args,
                 binary_path: non_empty(host.binary_path),
+            },
+        );
+    }
+    let mut parsed_peers: Vec<_> = parsed.remote.peers.into_iter().collect();
+    parsed_peers.sort_by(|left, right| left.0.cmp(&right.0));
+    for (peer_id, peer) in parsed_peers {
+        if !crate::session::remote::valid_peer_identity(&peer_id) {
+            warnings.push(format!(
+                "Ignored invalid remote.peers.{peer_id} (peer id must use letters, digits, `_`, `-`, or `.`, not starting with `.` or `-`)"
+            ));
+            continue;
+        }
+        let Some(remote) = non_empty(peer.remote) else {
+            warnings.push(format!(
+                "Ignored remote.peers.{peer_id} (missing required `remote` target)"
+            ));
+            continue;
+        };
+        if !crate::session::remote::valid_peer_remote(&remote) {
+            warnings.push(format!(
+                "Ignored invalid remote.peers.{peer_id}.remote \"{remote}\""
+            ));
+            continue;
+        }
+        config.remote.peers.insert(
+            peer_id,
+            RemotePeerConfig {
+                remote,
+                bridge: peer.bridge.unwrap_or(true),
             },
         );
     }
@@ -3742,6 +3790,58 @@ on_open = { send = "danger\n" }
         let loaded = load_config_from_text(&text, Path::new("examples/config.toml"));
 
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    }
+
+    #[test]
+    fn remote_peers_validate_identities_remotes_and_bridge_defaults() {
+        let valid = r#"
+[remote]
+identity = "laptop"
+
+[remote.peers.workstation]
+remote = "workstation"
+
+[remote.peers.server]
+remote = "deploy@prod.example.com:2222"
+bridge = false
+"#;
+        let loaded = load_config_from_text(valid, Path::new("config.toml"));
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity.as_deref(), Some("laptop"));
+        assert_eq!(
+            loaded.config.remote.peers.get("workstation"),
+            Some(&RemotePeerConfig {
+                remote: "workstation".into(),
+                bridge: true,
+            })
+        );
+        assert_eq!(
+            loaded.config.remote.peers.get("server"),
+            Some(&RemotePeerConfig {
+                remote: "deploy@prod.example.com:2222".into(),
+                bridge: false,
+            })
+        );
+
+        let invalid = r#"
+[remote]
+identity = "-bad-flag"
+
+[remote.peers.missing_remote]
+bridge = true
+
+[remote.peers.hostile]
+remote = "workstation; rm -rf /"
+extra_key = 1
+"#;
+        let loaded = load_config_from_text(invalid, Path::new("config.toml"));
+        assert_eq!(loaded.config.remote.identity, None);
+        assert!(loaded.config.remote.peers.is_empty());
+        assert!(
+            loaded.warnings.len() >= 4,
+            "expected warnings for invalid identity, missing remote, hostile remote, and unknown key: {:?}",
+            loaded.warnings
+        );
     }
 
     fn scan_with(temp: &Path, manifest: &str) -> super::super::extensions::ExtensionScan {

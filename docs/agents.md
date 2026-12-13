@@ -560,12 +560,18 @@ the requests to or from you without their text, which `agents request <ID>` show
 `agents cancel <ID>` cancels one you asked.
 
 These commands always go to the session server of the pane they run in; from outside rozi, pass
-`--session`, or `--remote <HOST> --session <NAME>` for another host. Such a request has no asker in
+`--session`, or `--remote <HOST> --session <NAME>` (or `--peer <PEER> --session <NAME>` for a
+trusted peer) for another host. Such a request has no asker in
 that session. It names the caller's agent and pane, its session unless that is temporary, and this
 machine's hostname when it goes to another host, such as `Claude Code (30 · dev@laptop), outside`.
 An agent asking another session of its own account on the same machine also gives its session,
 its handle and its exact agent reference (`from_address` in JSON). The typed message then tells
 the agent that receives it how to write back, with `rozi --session <NAME> agents ask --no-reply
+--ref '<AGENT>' -- <TEXT>`. When `[remote] identity` is set and the receiving host supports it,
+a cross-machine ask carries `from_address.peer` as well; the receiving session keeps it only if
+that peer is configured locally under [`[remote.peers.*]`](configuration.md#remotepeersid) or
+connected through a [reverse peer bridge](remote.md#cross-machine-agent-peers), and then tells
+the receiving agent to write back with `rozi --peer <PEER> --session <NAME> agents ask --no-reply
 --ref '<AGENT>' -- <TEXT>`. The reference reaches only that agent: if its session was recreated
 under the same name or its pane runs another agent, the reply is refused rather than delivered to
 whichever agent has the same handle now, and if the session was renamed, the old name is not

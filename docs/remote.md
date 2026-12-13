@@ -485,6 +485,35 @@ terminal with `rozi ports list`, `rozi ports forward <PORT>`, and `rozi ports cl
 configure automatic link forwarding and port selection under
 [`[remote.ports]`](configuration.md#remoteports).
 
+## Cross-machine agent peers
+
+Configure a peer identity and trusted peers under `[remote]` when agents on different machines need
+to write back to each other with [`rozi agents ask`](agents.md#ask-another-agent):
+
+```toml
+[remote]
+identity = "laptop"
+
+[remote.peers.workstation]
+remote = "workstation"
+```
+
+- **Direct SSH:** `rozi --peer workstation --session backend agents ask ...` resolves `workstation`
+  through `[remote.peers.workstation].remote` and uses the normal `--remote` SSH path. Peer
+  identities are resolved only from local configuration — rozi never connects to an SSH destination
+  supplied by a remote sender.
+- **Reverse peer bridge (behind NAT):** When `[remote] identity` is set and your rozi UI connects
+  to a host listed under `[remote.peers.*]` with `bridge = true` (the default), rozi opens a
+  reverse channel over that SSH connection. On the remote host it binds a private per-user endpoint
+  that stays open only while your UI stays connected. Agents on the remote host can then run
+  `rozi --peer laptop --session dev agents ask ...` without inbound SSH to your laptop and without
+  peer config on the remote host.
+- **Bridge scope:** A reverse peer bridge permits only agent discovery and `agents ask` lifecycle
+  commands (`agents list`, `ask`, `await`, `request`, `cancel`, and file attachments) against your
+  own bare sessions. Terminal reads, raw input, layout edits, and actions are refused, and incoming
+  asks are stamped with the SSH connection's configured peer identity. Set `bridge = false` on a
+  `[remote.peers.<id>]` entry to use direct SSH only.
+
 ## Disconnect from a host
 
 `Ctrl+W` disconnects one session attachment. `Ctrl+X` disconnects this client from the whole host:
@@ -545,3 +574,6 @@ See also [Troubleshooting](troubleshooting.md).
 - An extension process placed on a remote host acts on your client only through rozi, which checks
   each request against the host and session it was placed for and never lets it start a process on
   your client; see [Run on the session host](writing-extensions.md#run-on-the-session-host).
+- Reverse peer bridges are opened only to hosts explicitly listed in `[remote.peers.*]` when
+  `[remote] identity` is set, accept only agent-messaging commands against your own bare sessions,
+  and close automatically when you disconnect the host or quit rozi.

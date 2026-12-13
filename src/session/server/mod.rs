@@ -418,6 +418,12 @@ pub struct ServerSettings {
     /// `[recording]`: what a recording uses when its request leaves something out. Re-read when
     /// each recording starts; see [`SessionServer::reload_recording_defaults`].
     pub recording: crate::config::RecordingConfig,
+    /// `[remote] identity`: this machine's declared peer identity, used to reject self-addressed
+    /// remote write-back claims. Re-read when a remote `AgentAsk` carries a peer address.
+    pub remote_identity: Option<String>,
+    /// `[remote.peers.*]`: locally trusted peers this machine can reach back to via `--peer`.
+    /// Re-read when a remote `AgentAsk` carries a peer address.
+    pub remote_peers: std::collections::BTreeMap<String, crate::config::RemotePeerConfig>,
 }
 
 impl Default for ServerSettings {
@@ -445,6 +451,8 @@ impl Default for ServerSettings {
             agents: crate::agent_detection::AgentCatalog::shared_builtin(),
             worktree_directory: None,
             recording: crate::config::RecordingConfig::default(),
+            remote_identity: None,
+            remote_peers: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -3075,6 +3083,8 @@ pub fn run_named_session_mode_with_nonce(
                 .directory
                 .map(crate::config::expand_path),
             recording: loaded.config.recording,
+            remote_identity: loaded.config.remote.identity,
+            remote_peers: loaded.config.remote.peers,
             ..ServerSettings::default()
         },
     );

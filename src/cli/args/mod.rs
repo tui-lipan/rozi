@@ -60,6 +60,9 @@ pub(crate) struct CliArgs {
     pub(crate) pick: bool,
     /// SSH remote host alias or `ssh://` URL (`--remote`).
     pub(crate) remote: Option<String>,
+    /// Trusted peer identity (`--peer`), resolved via a live reverse peer bridge or
+    /// `[remote.peers.<id>]`.
+    pub(crate) peer: Option<String>,
 }
 
 impl CliArgs {
@@ -160,6 +163,9 @@ pub(crate) enum ControlEndpoint {
     /// A named session server on another host, reached over the SSH transport `--remote` attach
     /// already uses (`--remote <HOST> --session <NAME>`).
     Remote { target: String, session: String },
+    /// A named session server on a trusted peer, reached over a live reverse peer bridge when one
+    /// is open or else over the SSH target configured in `[remote.peers.<PEER>]`.
+    Peer { peer: String, session: String },
     /// The session server the calling pane runs in, found by the pane's `ROZI_SESSION_INSTANCE`.
     ///
     /// Only `agents report` and `agents release` land here, and only when no UI endpoint was named.
@@ -178,7 +184,11 @@ impl ControlEndpoint {
     pub(crate) fn is_session(&self) -> bool {
         matches!(
             self,
-            Self::Session(_) | Self::Remote { .. } | Self::OwnSession(_) | Self::Here
+            Self::Session(_)
+                | Self::Remote { .. }
+                | Self::Peer { .. }
+                | Self::OwnSession(_)
+                | Self::Here
         )
     }
 }
@@ -306,6 +316,11 @@ pub(crate) enum ParsedCli {
     /// Hidden remote-side control runner: one JSON request in, one JSON response out.
     RemoteControl {
         name: String,
+    },
+    /// Hidden remote-side reverse peer bridge: exposes a client-owned private IPC endpoint on the
+    /// remote host so agents there can reach back over the UI's existing outbound SSH channel.
+    RemotePeerBridge {
+        peer: String,
     },
     /// Hidden remote-side worktree runner: one JSON call in, one JSON reply out.
     RemoteWorktrees,
@@ -448,7 +463,9 @@ fn help_option_values(option: &str, next: Option<&str>) -> usize {
         | "--print-environment"
         | "--remote-control"
         | "--remote-call"
-        | "--remote-serve-existing" => 1,
+        | "--remote-peer-bridge"
+        | "--remote-serve-existing"
+        | "--peer" => 1,
         "--server-start" | "--fresh-server-start" => 2,
         "--remote" => usize::from(next.is_some_and(|value| {
             !value.starts_with('-') && !matches!(value, "sessions" | "worktrees" | "ports")
@@ -612,8 +629,8 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
             "ports" => return ports::parse(&mut iter, &mut cli, socket),
             "extensions" => return extensions::parse(&mut iter, cli),
             "--server" => {
-                if cli.remote.is_some() {
-                    return Err("--remote cannot be combined with --server".to_string());
+                if cli.remote.is_some() || cli.peer.is_some() {
+                    return Err("--remote/--peer cannot be combined with --server".to_string());
                 }
                 if cli.read_only() {
                     return Err("--read-only cannot be combined with --server".to_string());
@@ -644,8 +661,10 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 if !cli.session_flag_target {
                     return Err("--fresh-server must follow --session <NAME>".to_string());
                 }
-                if cli.remote.is_some() {
-                    return Err("--remote cannot be combined with --fresh-server".to_string());
+                if cli.remote.is_some() || cli.peer.is_some() {
+                    return Err(
+                        "--remote/--peer cannot be combined with --fresh-server".to_string()
+                    );
                 }
                 if cli.read_only() {
                     return Err("--read-only cannot be combined with --fresh-server".to_string());
@@ -707,6 +726,12 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 reject_trailing_control_args(&mut iter, "--remote-control")?;
                 return Ok(ParsedCli::RemoteControl { name });
             }
+            "--remote-peer-bridge" => {
+                let peer =
+                    require_value(&mut iter, "--remote-peer-bridge requires a peer identity")?;
+                reject_trailing_control_args(&mut iter, "--remote-peer-bridge")?;
+                return Ok(ParsedCli::RemotePeerBridge { peer });
+            }
             "--remote-worktrees" => {
                 reject_trailing_control_args(&mut iter, "--remote-worktrees")?;
                 return Ok(ParsedCli::RemoteWorktrees);
@@ -725,6 +750,15 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 });
             }
             _ if take_launch_option(&arg, &mut iter, &mut cli)? => {}
+            "--peer" => {
+                let peer = require_value(&mut iter, "--peer requires a peer identity")?;
+                if !session::remote::valid_peer_identity(&peer) {
+                    return Err(format!("invalid peer identity `{peer}`"));
+                }
+                if cli.peer.replace(peer).is_some() {
+                    return Err("--peer specified more than once".to_string());
+                }
+            }
             "--session" => {
                 let name = require_value(&mut iter, "--session requires a session name")?;
                 if cli.attach_session.is_some() {
@@ -762,7 +796,9 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 let command = &request.command;
                 if matches!(
                     endpoint,
-                    ControlEndpoint::Session(_) | ControlEndpoint::Remote { .. }
+                    ControlEndpoint::Session(_)
+                        | ControlEndpoint::Remote { .. }
+                        | ControlEndpoint::Peer { .. }
                 ) && matches!(
                     command,
                     control::ControlCommand::AgentReport { target: None, .. }
@@ -803,7 +839,10 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 }
                 return match record::parse(args)? {
                     record::RecordArgs::Offline(command) => {
-                        if cli.attach_session.is_some() || cli.remote.is_some() || socket.is_some()
+                        if cli.attach_session.is_some()
+                            || cli.remote.is_some()
+                            || cli.peer.is_some()
+                            || socket.is_some()
                         {
                             return Err(
                                 "record export and play read a file here; they take no session"
@@ -1308,9 +1347,13 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 let command = control::ControlCommand::Publish { kind, name };
                 // A publisher speaks for the pane it runs in, and reaches that pane's UI or session
                 // on its own; naming another session would publish into a pane it is not in.
-                if cli.here || cli.attach_session.is_some() || cli.remote.is_some() {
+                if cli.here
+                    || cli.attach_session.is_some()
+                    || cli.remote.is_some()
+                    || cli.peer.is_some()
+                {
                     return Err(
-                        "publish runs inside the pane it publishes for and finds its UI or session itself; drop --here, --session, and --remote"
+                        "publish runs inside the pane it publishes for and finds its UI or session itself; drop --here, --session, --remote, and --peer"
                             .to_string(),
                     );
                 }
@@ -1928,6 +1971,9 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
     if cli.here {
         return Err("--here requires a control command".into());
     }
+    if cli.peer.is_some() {
+        return Err("--peer requires --session <NAME> and a control command".into());
+    }
     Ok(ParsedCli::Run(cli))
 }
 
@@ -2308,8 +2354,14 @@ pub(super) fn control_endpoint(
         return Err(format!("{offender} does not apply to control commands"));
     }
     if cli.here {
-        if cli.attach_session.is_some() || cli.remote.is_some() || socket.is_some() {
-            return Err("--here cannot be combined with --session, --remote or --socket".into());
+        if cli.attach_session.is_some()
+            || cli.remote.is_some()
+            || cli.peer.is_some()
+            || socket.is_some()
+        {
+            return Err(
+                "--here cannot be combined with --session, --remote, --peer or --socket".into(),
+            );
         }
         // A UI-only command goes to the UI showing the caller's session, when one does.
         if let Some(reason) = crate::session::server::session_control_unsupported(command)
@@ -2319,10 +2371,19 @@ pub(super) fn control_endpoint(
         }
         return Ok(ControlEndpoint::Here);
     }
+    if cli.remote.is_some() && cli.peer.is_some() {
+        return Err("--peer and --remote cannot be combined".to_string());
+    }
     let Some(session) = cli.attach_session.as_deref() else {
         if cli.remote.is_some() {
             return Err(
                 "--remote needs --session <NAME>: a control command reaches a named session on that host, not its UI"
+                    .to_string(),
+            );
+        }
+        if cli.peer.is_some() {
+            return Err(
+                "--peer needs --session <NAME>: a control command reaches a named session on that peer"
                     .to_string(),
             );
         }
@@ -2339,12 +2400,17 @@ pub(super) fn control_endpoint(
     if let Some(reason) = crate::session::server::session_control_unsupported(command) {
         return Err(reason.to_string());
     }
-    Ok(match cli.remote.clone() {
-        Some(target) => ControlEndpoint::Remote {
+    Ok(match (cli.remote.clone(), cli.peer.clone()) {
+        (Some(target), None) => ControlEndpoint::Remote {
             target,
             session: session.to_string(),
         },
-        None => ControlEndpoint::Session(session.to_string()),
+        (None, Some(peer)) => ControlEndpoint::Peer {
+            peer,
+            session: session.to_string(),
+        },
+        (None, None) => ControlEndpoint::Session(session.to_string()),
+        (Some(_), Some(_)) => unreachable!("checked above"),
     })
 }
 
@@ -4660,6 +4726,70 @@ mod tests {
             .contains("--session"),
             "the remote rejection should say what it was missing"
         );
+
+        // `--peer` addresses a trusted peer's session, and is rejected without `--session`,
+        // alongside `--remote` or `--here`, with an invalid identity, or on a bare launch.
+        let ParsedCli::Control(peer_cmd) = parse_cli_args(
+            [
+                "--peer",
+                "workstation",
+                "--session",
+                "backend",
+                "agents",
+                "ask",
+                "--no-reply",
+                "--target",
+                "codex-1",
+                "--",
+                "Review it",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        )
+        .expect("peer ask parses") else {
+            panic!("expected control command");
+        };
+        assert_eq!(
+            peer_cmd.endpoint,
+            ControlEndpoint::Peer {
+                peer: "workstation".into(),
+                session: "backend".into(),
+            }
+        );
+        assert!(matches!(
+            parse_cli_args(vec!["--remote-peer-bridge".into(), "laptop".into()]).unwrap(),
+            ParsedCli::RemotePeerBridge { ref peer } if peer == "laptop"
+        ));
+        for bad in [
+            vec!["--peer", "workstation", "agents", "list"],
+            vec![
+                "--peer",
+                "workstation",
+                "--remote",
+                "box",
+                "--session",
+                "dev",
+                "agents",
+                "list",
+            ],
+            vec!["--peer", "workstation", "--here", "agents", "list"],
+            vec!["--peer", "../evil", "--session", "dev", "agents", "list"],
+            vec![
+                "--peer",
+                "-oProxyCommand=x",
+                "--session",
+                "dev",
+                "agents",
+                "list",
+            ],
+            vec!["--peer", "workstation"],
+        ] {
+            assert!(
+                parse_cli_args(bad.iter().map(|s| (*s).to_string()).collect()).is_err(),
+                "should reject {bad:?}"
+            );
+        }
 
         // The launch-only options stay rejected alongside a session target, so
         // `rozi --remote box --session dev list-panes` cannot look like it reached another host.

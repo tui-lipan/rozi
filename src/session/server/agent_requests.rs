@@ -225,14 +225,19 @@ fn shown_in_asker_label(c: char) -> bool {
 }
 
 /// Where an asker that is not an agent of this session says it can be reached: an exact agent in
-/// another session of this machine's user. Like the label it is only shown, so it is kept only when
-/// every part is something a command can carry as it is, and never when it names this session,
-/// where the asker would be an agent of its own. The published row the agent was listed in is
-/// dropped: it does not change who the agent is, and its text is the publisher's.
+/// another session of this machine's user, or on a trusted remote peer (configured under
+/// `[remote.peers.*]` or connected through a live reverse peer bridge). Like the label it is only
+/// shown, so it is kept only when every part is something a command can carry as it is, and never
+/// when it names this session (or this machine as a peer), where the asker would be local. The
+/// published row the agent was listed in is dropped: it does not change who the agent is, and its
+/// text is the publisher's.
 fn outside_asker_address(
     address: Option<crate::control::AskerAddress>,
     own_session: &str,
     own_instance: &protocol::SessionInstanceId,
+    own_identity: Option<&str>,
+    trusted_peers: &std::collections::BTreeMap<String, crate::config::RemotePeerConfig>,
+    has_live_bridge: impl FnOnce(&str) -> bool,
 ) -> Option<crate::control::AskerAddress> {
     let address = address?;
     let handle = crate::session::protocol::parse_agent_handle(&address.handle)?.to_string();
@@ -240,18 +245,41 @@ fn outside_asker_address(
     let opaque = !instance.is_empty()
         && instance.len() <= MAX_SESSION_INSTANCE_CHARS
         && instance.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let elsewhere =
-        address.session != own_session && address.agent.pane.session_instance != *own_instance;
-    (crate::session::naming::valid_bare_name(&address.session) && opaque && elsewhere).then_some(
-        crate::control::AskerAddress {
-            session: address.session,
-            handle,
-            agent: protocol::AgentRef {
-                slot: None,
-                ..address.agent
-            },
+    if !crate::session::naming::valid_bare_name(&address.session)
+        || !opaque
+        || address.agent.pane.session_instance == *own_instance
+    {
+        return None;
+    }
+    let peer = match address.peer {
+        None => {
+            if address.session == own_session {
+                return None;
+            }
+            None
+        }
+        Some(peer) => {
+            if !crate::session::remote::valid_peer_identity(&peer)
+                || own_identity == Some(peer.as_str())
+            {
+                return None;
+            }
+            let reachable = trusted_peers.contains_key(&peer) || has_live_bridge(&peer);
+            if !reachable {
+                return None;
+            }
+            Some(peer)
+        }
+    };
+    Some(crate::control::AskerAddress {
+        peer,
+        session: address.session,
+        handle,
+        agent: protocol::AgentRef {
+            slot: None,
+            ..address.agent
         },
-    )
+    })
 }
 
 /// Longer than any session instance rozi generates, which is 32 hex digits.
@@ -262,10 +290,16 @@ const MAX_SESSION_INSTANCE_CHARS: usize = 64;
 /// to a later agent with the same handle.
 fn write_back(address: &crate::control::AskerAddress) -> String {
     let agent = serde_json::to_string(&address.agent).unwrap_or_default();
-    format!(
-        "To write back to {}, run `rozi --session {} agents ask --no-reply --ref '{agent}' -- <TEXT>`.",
-        address.handle, address.session
-    )
+    match address.peer.as_deref() {
+        Some(peer) => format!(
+            "To write back to {}, run `rozi --peer {peer} --session {} agents ask --no-reply --ref '{agent}' -- <TEXT>`.",
+            address.handle, address.session
+        ),
+        None => format!(
+            "To write back to {}, run `rozi --session {} agents ask --no-reply --ref '{agent}' -- <TEXT>`.",
+            address.handle, address.session
+        ),
+    }
 }
 
 /// One follow-up typed into an active delivery slot, in delivery order.
@@ -1122,7 +1156,16 @@ impl SessionServer {
         };
         let from_address = from
             .is_none()
-            .then(|| outside_asker_address(asker_address, &self.session_name, &self.instance_id))
+            .then(|| {
+                outside_asker_address(
+                    asker_address,
+                    &self.session_name,
+                    &self.instance_id,
+                    self.settings.remote_identity.as_deref(),
+                    &self.settings.remote_peers,
+                    crate::session::remote::peer_bridge::has_live_bridge,
+                )
+            })
             .flatten();
         let target_agent = match self.current_agent_runtime(&to) {
             Ok(runtime) => runtime,

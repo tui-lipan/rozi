@@ -540,6 +540,10 @@ impl SessionServer {
         match command {
             control::ControlCommand::NewPane { .. } => self.reload_spawn_policy(),
             control::ControlCommand::RecordStart { .. } => self.reload_recording_defaults(),
+            control::ControlCommand::AgentAsk {
+                asker_address: Some(address),
+                ..
+            } if address.peer.is_some() => self.reload_remote_peers(),
             _ => {}
         }
     }

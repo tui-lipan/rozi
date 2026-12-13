@@ -263,6 +263,12 @@ impl ControlCommand {
             Self::NewPane {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
+            Self::AgentAsk {
+                asker_address: Some(address),
+                ..
+            } if address.peer.is_some() => {
+                Some(crate::session::protocol::Capability::RemoteAskerAddress)
+            }
             Self::AgentAsk { no_reply: true, .. } => {
                 Some(crate::session::protocol::Capability::AgentAskNoReply)
             }
@@ -3092,13 +3098,18 @@ impl AgentRequestState {
 /// restart from naming a new request.
 pub(crate) const AGENT_REQUEST_ID_HEX_LEN: usize = 6;
 
-/// An agent in another session on the same machine: that session's name, the agent's handle
-/// there, and the exact agent, which `rozi --session <SESSION> agents ask --ref <AGENT>` reaches.
+/// An agent in another session, on this machine or on a trusted remote peer: optional peer
+/// identity (absent for this machine), that session's name, the agent's handle there, and the
+/// exact agent, which `rozi [--peer <PEER>] --session <SESSION> agents ask --ref <AGENT>` reaches.
 /// A session recreated under the same name numbers its handles afresh, so only `agent`, whose
 /// session instance and incarnation no later agent shares, keeps a reply from reaching another.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct AskerAddress {
+    /// Trusted peer identity of the machine the asking agent runs on. Absent when the asker is on
+    /// the same machine as the receiving session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
     pub session: String,
     pub handle: String,
     /// The asking agent, without the published row it was listed in, which does not change who
@@ -3857,6 +3868,14 @@ mod tests {
             hook.required_session_capability(),
             Some(crate::session::protocol::Capability::AgentHookSessionReports)
         );
+        let remote_ask: ControlCommand = serde_json::from_str(
+            r#"{"cmd":"agent-ask","target":3,"prompt":"hi","asker_address":{"peer":"laptop","session":"dev","handle":"codex-1","agent":{"pane":{"session_instance":"a2b9c4d5e6f708192a3b4c5d6e7f8091","pane_id":7,"generation":1},"incarnation":1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            remote_ask.required_session_capability(),
+            Some(crate::session::protocol::Capability::RemoteAskerAddress)
+        );
         for cap in crate::session::protocol::Capability::ALL {
             let expected = match cap {
                 crate::session::protocol::Capability::DragAndDrop => "0.0.46",
@@ -3876,7 +3895,8 @@ mod tests {
                 crate::session::protocol::Capability::GitDiff
                 | crate::session::protocol::Capability::SplitDirection => "0.2.2",
                 crate::session::protocol::Capability::AgentHookSessionReports => "0.3.0",
-                crate::session::protocol::Capability::WindowWorkspaces => "0.3.2",
+                crate::session::protocol::Capability::WindowWorkspaces
+                | crate::session::protocol::Capability::RemoteAskerAddress => "0.3.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

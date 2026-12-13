@@ -49,6 +49,12 @@ pub(crate) fn run_remote_call_cli(name: &str) -> Result<()> {
     print_remote_answer(session::remote::control::run_remote_call(name).map(Some))
 }
 
+/// `--remote-peer-bridge <PEER>`: expose a client-owned reverse bridge for `PEER` over SSH stdio.
+pub(crate) fn run_remote_peer_bridge_cli(peer: &str) -> Result<()> {
+    session::remote::peer_bridge::run_remote_peer_bridge(peer)
+        .map_err(|err| std::io::Error::other(err).into())
+}
+
 fn print_remote_answer(
     answer: std::result::Result<Option<crate::control::ControlResponse>, String>,
 ) -> Result<()> {

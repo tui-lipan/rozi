@@ -97,11 +97,15 @@ pub enum Capability {
     /// Desktop windows own workspaces: an attach may name its window, and the server lets each
     /// window arrange the workspaces the shared layout gives it, beside the layout controller.
     WindowWorkspaces,
+    /// `AskerAddress::peer` identifies an asking agent on another machine. An older server would
+    /// ignore the unknown `peer` field and present the address as a local session on its own host,
+    /// so senders attach a remote `AskerAddress` only when the server offers this capability.
+    RemoteAskerAddress,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 23] = [
+    pub const ALL: [Capability; 24] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -118,6 +122,7 @@ impl Capability {
         Capability::GraphicsRootFrameEdits,
         Capability::PaneProgramTitle,
         Capability::ProjectSummaries,
+        Capability::RemoteAskerAddress,
         Capability::RuntimeMetrics,
         Capability::SendMouse,
         Capability::SessionPublish,
@@ -153,6 +158,7 @@ impl Capability {
             Capability::GitDiff => "git-diff",
             Capability::SplitDirection => "split-direction",
             Capability::WindowWorkspaces => "window-workspaces",
+            Capability::RemoteAskerAddress => "remote-asker-address",
         }
     }
 
@@ -178,7 +184,7 @@ impl Capability {
             | Self::SendMouse => "0.1.2",
             Self::GitDiff | Self::SplitDirection => "0.2.2",
             Self::AgentHookSessionReports => "0.3.0",
-            Self::WindowWorkspaces => "0.3.2",
+            Self::WindowWorkspaces | Self::RemoteAskerAddress => "0.3.2",
         }
     }
 

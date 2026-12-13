@@ -468,6 +468,11 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
             row("", "URL; omit HOST for `[remote] default_host`."),
             row("", "With --session, runs a control command on"),
             row("", "that host instead"),
+            row(
+                "    --peer <PEER>",
+                "With --session, run a control command on a",
+            ),
+            row("", "trusted peer via its live bridge or SSH"),
             row("    --config <PATH>", "Load an alternate config.toml"),
             row("    --runtime-dir <DIR>", "Isolate rozi before the command"),
             advanced_row(

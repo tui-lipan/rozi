@@ -353,10 +353,16 @@ pub(crate) fn resized(
             Update::none()
         };
     }
-    if apply_or_hold_geometry(ctx.state.current_mut(), pane_id, generation, geometry)
-        && ctx.state.pane_is_rendered(pane_id)
-    {
-        return Update::full();
+    if apply_or_hold_geometry(ctx.state.current_mut(), pane_id, generation, geometry) {
+        if let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, pane_id, false)
+            && pane.terminal.take_history_hydration_failed()
+            && let Some(client) = &ctx.state.current().session_client
+        {
+            client.request_pane_replay(pane_id, generation);
+        }
+        if ctx.state.pane_is_rendered(pane_id) {
+            return Update::full();
+        }
     }
     Update::none()
 }
@@ -637,6 +643,188 @@ pub(crate) fn flush_pane_resizes(
     }
     crate::pane::pty_events::flush_pending_resizes(ctx, generation);
     Update::none()
+}
+
+/// Work units of binary scrollback history applied per UI tick so large snapshots never stall
+/// keyboard input or live PTY echo.
+const HISTORY_HYDRATION_WORK_BUDGET: usize = 4_096;
+
+fn schedule_history_hydration(ctx: &mut Context<AppRoot>, epoch: u64) -> Update {
+    let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) else {
+        return Update::none();
+    };
+    if attachment.history_hydration_scheduled {
+        return Update::none();
+    }
+    attachment.history_hydration_scheduled = true;
+    let command = ctx.link().command_after(
+        std::time::Duration::from_millis(1),
+        move |link: CommandLink<crate::Msg>| {
+            link.send(crate::Msg::HistoryHydrationTick { epoch });
+        },
+    );
+    Update::command_only(command)
+}
+
+fn request_single_pane_replay(
+    ctx: &crate::state::State,
+    epoch: u64,
+    pane_id: PaneId,
+    generation: u64,
+) {
+    if let Some(client) = ctx
+        .attachment_for_epoch(epoch)
+        .and_then(|attachment| attachment.session_client.as_ref())
+    {
+        client.request_pane_replay(pane_id, generation);
+    }
+}
+
+/// Queue a reader-thread-decoded binary scrollback history snapshot onto `pane_id` and apply one
+/// bounded slice immediately, scheduling incremental hydration ticks if rows remain.
+pub(crate) fn pane_history_snapshot(
+    ctx: &mut Context<AppRoot>,
+    epoch: u64,
+    pane_id: PaneId,
+    generation: u64,
+    snapshot: std::sync::Arc<std::sync::Mutex<Option<tui_lipan::TerminalHistorySnapshot>>>,
+) -> Update {
+    let Some(snapshot) = snapshot.lock().ok().and_then(|mut guard| guard.take()) else {
+        return Update::none();
+    };
+    enum StepOutcome {
+        Ignore,
+        Fallback,
+        Done { paint: bool },
+        More { paint: bool },
+    }
+    let is_current = epoch == ctx.state.runtime_epoch;
+    let outcome = match ctx
+        .state
+        .attachment_for_epoch_mut(epoch)
+        .and_then(|attachment| attachment.find_pane_mut(pane_id))
+    {
+        Some(pane) if pane.pty_generation == generation => {
+            pane.terminal.queue_history_snapshot(snapshot);
+            match pane
+                .terminal
+                .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
+            {
+                Ok(true) => StepOutcome::More { paint: is_current },
+                Ok(false) => StepOutcome::Done { paint: is_current },
+                Err(_) => StepOutcome::Fallback,
+            }
+        }
+        Some(pane) if pane.pty_generation < generation => StepOutcome::Fallback,
+        _ => StepOutcome::Ignore,
+    };
+    match outcome {
+        StepOutcome::Ignore => Update::none(),
+        StepOutcome::Fallback => {
+            request_single_pane_replay(&ctx.state, epoch, pane_id, generation);
+            Update::none()
+        }
+        StepOutcome::Done { paint } => {
+            if paint && ctx.state.pane_is_rendered(pane_id) {
+                Update::terminal_paint()
+            } else {
+                Update::none()
+            }
+        }
+        StepOutcome::More { paint } => {
+            let tick = schedule_history_hydration(ctx, epoch);
+            if paint && ctx.state.pane_is_rendered(pane_id) {
+                Update::terminal_paint().merge(tick)
+            } else {
+                tick
+            }
+        }
+    }
+}
+
+/// Reader-thread binary history reassembly or decode failed: request a single-pane full VT replay
+/// without disconnecting the session.
+pub(crate) fn pane_history_fallback(
+    ctx: &mut Context<AppRoot>,
+    epoch: u64,
+    pane_id: PaneId,
+    generation: u64,
+) -> Update {
+    request_single_pane_replay(&ctx.state, epoch, pane_id, generation);
+    Update::none()
+}
+
+/// Apply one bounded slice of pending binary scrollback history on `epoch`, then reschedule only if
+/// additional rows remain.
+pub(crate) fn history_hydration_tick(ctx: &mut Context<AppRoot>, epoch: u64) -> Update {
+    let is_current = epoch == ctx.state.runtime_epoch;
+    let mut painted_pane: Option<PaneId> = None;
+    let mut fallbacks: Vec<(PaneId, u64)> = Vec::new();
+    let mut more_pending = false;
+
+    if let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) {
+        attachment.history_hydration_scheduled = false;
+        let active_ws = attachment.active_workspace;
+        let ws_len = attachment.workspaces.len();
+        let mut stepped = false;
+        for offset in 0..ws_len {
+            let ws_idx = if offset == 0 && active_ws < ws_len {
+                active_ws
+            } else {
+                let candidate = if active_ws < ws_len && offset <= active_ws {
+                    offset - 1
+                } else {
+                    offset
+                };
+                if candidate >= ws_len {
+                    continue;
+                }
+                candidate
+            };
+            for pane in &mut attachment.workspaces[ws_idx].panes {
+                if pane.terminal.take_history_hydration_failed() {
+                    fallbacks.push((pane.id, pane.pty_generation));
+                }
+                if !pane.terminal.has_pending_history() {
+                    continue;
+                }
+                if !stepped {
+                    stepped = true;
+                    match pane
+                        .terminal
+                        .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
+                    {
+                        Ok(true) => {
+                            more_pending = true;
+                            painted_pane = Some(pane.id);
+                        }
+                        Ok(false) => {
+                            painted_pane = Some(pane.id);
+                        }
+                        Err(_) => {
+                            fallbacks.push((pane.id, pane.pty_generation));
+                        }
+                    }
+                } else {
+                    more_pending = true;
+                }
+            }
+        }
+    }
+
+    for (pane_id, generation) in fallbacks {
+        request_single_pane_replay(&ctx.state, epoch, pane_id, generation);
+    }
+    let mut update =
+        if is_current && painted_pane.is_some_and(|pane_id| ctx.state.pane_is_rendered(pane_id)) {
+            Update::terminal_paint()
+        } else {
+            Update::none()
+        };
+    if more_pending {
+        update = update.merge(schedule_history_hydration(ctx, epoch));
+    }
+    update
 }
 
 /// A pane the user already closed is expected to exit, so `hold_on_exit` must not keep its shell

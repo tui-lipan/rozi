@@ -37,6 +37,11 @@ impl TerminalEngine {
             Self::Native => "native",
         }
     }
+
+    /// Whether this engine supports native binary history snapshots (`TLNH`).
+    pub(crate) const fn supports_native_history_snapshot(self) -> bool {
+        cfg!(feature = "native-engine") && matches!(self, Self::Native)
+    }
 }
 
 static ACTIVE: OnceLock<TerminalEngine> = OnceLock::new();

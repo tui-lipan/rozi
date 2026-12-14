@@ -1006,9 +1006,29 @@ enum AttachSeedWork {
     FinishReplay,
     ReplayChunk,
     BeginPane(PaneSeedKey),
+    FinishHistory,
+    HistoryChunk,
+    BeginHistory(PaneSeedKey),
     CatchUp,
     Complete,
     Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ViewportSeedAnchor {
+    total_lines_scrolled: u64,
+    history_epoch: u64,
+    cols: u16,
+    rows: u16,
+    alt_screen: bool,
+}
+
+struct PaneHistoryReplay {
+    key: PaneSeedKey,
+    spool: PaneReplayStorage,
+    remaining: u64,
+    started: bool,
+    mark_catching_up_on_finish: bool,
 }
 
 /// Serialized output owns every immutable path it names through staging and coalescing.
@@ -1053,6 +1073,9 @@ struct PaneSeedReplay {
     reset_frame: Option<Arc<EncodedOutput>>,
     spool: PaneReplayStorage,
     remaining: u64,
+    /// Optional binary history snapshot captured atomically with this viewport replay (used when a
+    /// Phase 1 -> Phase 2 resize/clear/scroll race triggers an atomic fallback).
+    atomic_history: Option<PaneHistoryReplay>,
 }
 
 enum PaneReplayStorage {
@@ -1135,12 +1158,17 @@ impl Write for ReplaySpoolWriter {
 /// outbox as long as that pane has no queued catch-up frame or pending resync.
 struct AttachSeedState {
     kind: SeedKind,
+    binary_history: bool,
     manifest: HashMap<PaneSeedKey, PaneSeedState>,
     pending: VecDeque<PaneSeedKey>,
+    /// Panes whose Phase 1 viewport replay completed and now wait for Phase 2 binary history
+    /// export, paired with their Phase 1 lineage/geometry anchor.
+    pending_history: VecDeque<(PaneSeedKey, ViewportSeedAnchor)>,
     /// OSC baselines use the replay send window rather than one aggregate attach frame.
     pending_program_status: VecDeque<PaneSeedKey>,
     program_status_frame: Option<Arc<EncodedOutput>>,
     replay: Option<PaneSeedReplay>,
+    history_snapshot: Option<PaneHistoryReplay>,
     catch_up: VecDeque<CatchUpFrame>,
     catch_up_base: u64,
     catch_up_replacements: HashMap<ReplacementKey, u64>,
@@ -1165,11 +1193,14 @@ impl AttachSeedState {
             .collect();
         Self {
             kind: SeedKind::Attach,
+            binary_history: false,
             manifest,
             pending: panes.into(),
+            pending_history: VecDeque::new(),
             pending_program_status: VecDeque::new(),
             program_status_frame: None,
             replay: None,
+            history_snapshot: None,
             catch_up: VecDeque::new(),
             catch_up_base: 0,
             catch_up_replacements: HashMap::new(),
@@ -1180,6 +1211,28 @@ impl AttachSeedState {
             started: Instant::now(),
             disconnect_reason: None,
         }
+    }
+
+    /// Drop any buffered `catch_up` frames belonging to `key` (used when shedding `key` or before
+    /// installing an atomic Phase 1 -> Phase 2 fallback snapshot). Returns bytes freed.
+    fn drop_catch_up_pane(&mut self, key: PaneSeedKey) -> usize {
+        let mut freed = 0;
+        self.catch_up.retain(|frame| {
+            let drop_it = frame.delta.pane() == Some(key);
+            if drop_it {
+                freed += frame.bytes.len();
+            }
+            !drop_it
+        });
+        self.catch_up_replacements.clear();
+        for (index, frame) in self.catch_up.iter().enumerate() {
+            if let Some(rkey) = frame.replacement {
+                self.catch_up_replacements
+                    .insert(rkey, self.catch_up_base + index as u64);
+            }
+        }
+        self.catch_up_bytes -= freed;
+        freed
     }
 
     /// Replay only `stale`. Every other live pane is already on the client, so its changes wait
@@ -1205,6 +1258,7 @@ impl AttachSeedState {
     fn pane_ready_for_live_output(&self, key: PaneSeedKey) -> bool {
         self.manifest.get(&key) == Some(&PaneSeedState::CatchingUp)
             && !self.outdated.contains(&key)
+            && self.history_snapshot.as_ref().is_none_or(|h| h.key != key)
             && !self
                 .catch_up
                 .iter()
@@ -1759,22 +1813,7 @@ impl ClientConn {
             self.resync_pending.insert(key);
             return;
         };
-        let mut freed_catch_up = 0;
-        seed.catch_up.retain(|frame| {
-            let shed = frame.delta.pane() == Some(key);
-            if shed {
-                freed_catch_up += frame.bytes.len();
-            }
-            !shed
-        });
-        seed.catch_up_replacements.clear();
-        for (index, frame) in seed.catch_up.iter().enumerate() {
-            if let Some(key) = frame.replacement {
-                seed.catch_up_replacements
-                    .insert(key, seed.catch_up_base + index as u64);
-            }
-        }
-        seed.catch_up_bytes -= freed_catch_up;
+        let freed_catch_up = seed.drop_catch_up_pane(key);
         // A pane still waiting for its export will be current without anything further. One already
         // exported finishes that replay, because restarting it under a steady flood never finishes
         // and every other pane waits behind this barrier.
@@ -2713,6 +2752,24 @@ fn encode_pane_output(
         .map(|()| {
             Arc::new(EncodedOutput {
                 bytes: buf,
+                ..Default::default()
+            })
+        })
+}
+
+fn encode_pane_history_snapshot(
+    pane_id: PaneId,
+    generation: u64,
+    flags: u8,
+    bytes: &[u8],
+) -> Option<Arc<EncodedOutput>> {
+    let mut buf = Vec::new();
+    protocol::write_pane_history_snapshot_frame(&mut buf, pane_id, generation, flags, bytes)
+        .ok()
+        .map(|()| {
+            Arc::new(EncodedOutput {
+                bytes: buf,
+                required: Some(protocol::Capability::NativePaneSnapshot1),
                 ..Default::default()
             })
         })

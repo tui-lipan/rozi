@@ -2563,6 +2563,31 @@
           "type": "object"
         },
         {
+          "description": "Request a full VT replay for a single shared pane after a binary history snapshot fails to\nreassemble, decode, or apply (avoids disconnecting and reconnecting the whole session).",
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "request-pane-replay",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pane_id",
+            "generation"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "type": {
               "const": "detach",
@@ -10215,6 +10240,7 @@
     "drag-and-drop",
     "git-diff",
     "graphics-root-frame-edits",
+    "native-pane-snapshot-1",
     "pane-program-title",
     "project-summaries",
     "remote-asker-address",

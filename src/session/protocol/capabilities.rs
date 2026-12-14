@@ -101,11 +101,15 @@ pub enum Capability {
     /// ignore the unknown `peer` field and present the address as a local session on its own host,
     /// so senders attach a remote `AskerAddress` only when the server offers this capability.
     RemoteAskerAddress,
+    /// Two-phase viewport-first attach with version-1 native binary scrollback history snapshots
+    /// (`TLNH` v1) and per-pane VT replay fallback (`ClientMessage::RequestPaneReplay`). Advertised
+    /// and negotiated only when the peer runs the `native` terminal engine.
+    NativePaneSnapshot1,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 24] = [
+    pub const ALL: [Capability; 25] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -120,6 +124,7 @@ impl Capability {
         Capability::DragAndDrop,
         Capability::GitDiff,
         Capability::GraphicsRootFrameEdits,
+        Capability::NativePaneSnapshot1,
         Capability::PaneProgramTitle,
         Capability::ProjectSummaries,
         Capability::RemoteAskerAddress,
@@ -159,6 +164,7 @@ impl Capability {
             Capability::SplitDirection => "split-direction",
             Capability::WindowWorkspaces => "window-workspaces",
             Capability::RemoteAskerAddress => "remote-asker-address",
+            Capability::NativePaneSnapshot1 => "native-pane-snapshot-1",
         }
     }
 
@@ -184,7 +190,9 @@ impl Capability {
             | Self::SendMouse => "0.1.2",
             Self::GitDiff | Self::SplitDirection => "0.2.2",
             Self::AgentHookSessionReports => "0.3.0",
-            Self::WindowWorkspaces | Self::RemoteAskerAddress => "0.3.2",
+            Self::WindowWorkspaces | Self::RemoteAskerAddress | Self::NativePaneSnapshot1 => {
+                "0.3.2"
+            }
         }
     }
 
@@ -211,6 +219,36 @@ impl Capabilities {
     /// Everything this build can do.
     pub fn current() -> Self {
         Self::from_iter(Capability::ALL)
+    }
+
+    /// Capabilities this process should advertise for its active terminal engine.
+    ///
+    /// [`Capability::NativePaneSnapshot1`] is advertised only when this process runs the `native`
+    /// terminal engine (`TerminalEngine::Native` with the `native-engine` feature).
+    pub fn for_active_engine() -> Self {
+        if crate::pane::engine::active().supports_native_history_snapshot() {
+            Self::current()
+        } else {
+            Self::current().without(Capability::NativePaneSnapshot1)
+        }
+    }
+
+    /// Intersect `local` capabilities with what `peer` offered.
+    pub fn negotiated_with(local: &Self, peer: Option<&Self>) -> Self {
+        let Some(peer) = peer else {
+            return Self::default();
+        };
+        Self::from_iter(
+            Capability::ALL
+                .into_iter()
+                .filter(|cap| local.supports(*cap) && peer.0.contains(cap.as_str())),
+        )
+    }
+
+    /// Negotiate against [`Self::for_active_engine`], so engine-specific capabilities such as
+    /// [`Capability::NativePaneSnapshot1`] are agreed only when both peers run a compatible engine.
+    pub fn negotiated_for_active_engine(peer: Option<&Self>) -> Self {
+        Self::negotiated_with(&Self::for_active_engine(), peer)
     }
 
     /// What both ends agreed to: the intersection of this build's set with the peer's.

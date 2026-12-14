@@ -818,6 +818,7 @@ fn is_handshake_rejected(err: &std::io::Error) -> bool {
 pub(crate) fn server_message_to_msg(epoch: u64, frame: Frame<ServerMessage>) -> Msg {
     match frame {
         Frame::PaneBytes { .. }
+        | Frame::PaneHistorySnapshot { .. }
         | Frame::AcquisitionAcks(_)
         | Frame::PresentationAcks(_)
         | Frame::PresentationInterest(_) => Msg::SessionError {

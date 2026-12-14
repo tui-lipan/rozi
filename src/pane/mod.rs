@@ -374,6 +374,11 @@ pub struct TerminalPane {
     /// Shared rather than owned so the view can hand the widget a [`TerminalScreenHandle`] instead
     /// of a snapshot: with the screen out of the element tree, output repaints instead of rebuilding.
     screen: Rc<RefCell<TerminalScreen>>,
+    /// Decoded binary scrollback history awaiting incremental hydration onto `screen`.
+    pending_history: RefCell<Option<tui_lipan::TerminalHistorySnapshot>>,
+    /// Set if an on-demand synchronous hydration failed (e.g., width mismatch), signaling the UI
+    /// to request a single-pane VT replay fallback.
+    history_hydration_failed: std::cell::Cell<bool>,
 }
 
 /// What a chunk of pane output needs from the next frame.
@@ -551,7 +556,71 @@ impl TerminalPane {
             #[cfg(feature = "ghostty-engine")]
             idle_compression: Default::default(),
             screen: Rc::new(RefCell::new(screen)),
+            pending_history: RefCell::new(None),
+            history_hydration_failed: std::cell::Cell::new(false),
         }
+    }
+
+    /// Install a decoded binary history snapshot to hydrate incrementally in bounded slices.
+    pub(crate) fn queue_history_snapshot(&self, snapshot: tui_lipan::TerminalHistorySnapshot) {
+        self.history_hydration_failed.set(false);
+        *self.pending_history.borrow_mut() = Some(snapshot);
+    }
+
+    /// Whether a decoded binary history snapshot still has rows left to prepend.
+    pub(crate) fn has_pending_history(&self) -> bool {
+        self.pending_history.borrow().is_some()
+    }
+
+    /// Prepend up to `max_work` work units of pending scrollback history. Returns `Ok(true)` if
+    /// rows still remain, `Ok(false)` when finished, or `Err` on width/engine mismatch (dropping
+    /// the snapshot so the caller can fall back to a per-pane VT replay).
+    pub(crate) fn step_history_hydration(&self, max_work: usize) -> std::io::Result<bool> {
+        let mut pending = self.pending_history.borrow_mut();
+        let Some(snapshot) = pending.as_mut() else {
+            return Ok(false);
+        };
+        let result = self
+            .screen
+            .borrow_mut()
+            .prepend_history_snapshot(snapshot, Some(max_work));
+        match result {
+            Ok(_) => {
+                let remaining = !snapshot.is_empty();
+                if !remaining {
+                    *pending = None;
+                }
+                Ok(remaining)
+            }
+            Err(err) => {
+                *pending = None;
+                self.history_hydration_failed.set(false);
+                Err(err)
+            }
+        }
+    }
+
+    /// Synchronously drain any remaining pending binary history snapshot before reading or
+    /// resizing scrollback. On error, drops the snapshot and records the fallback flag.
+    pub(crate) fn finish_history_hydration(&self) -> std::io::Result<()> {
+        let mut pending = self.pending_history.borrow_mut();
+        let Some(mut snapshot) = pending.take() else {
+            return Ok(());
+        };
+        if let Err(err) = self
+            .screen
+            .borrow_mut()
+            .prepend_history_snapshot(&mut snapshot, None)
+        {
+            self.history_hydration_failed.set(true);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Consume whether a synchronous read/resize hydration failed and needs a single-pane replay.
+    pub(crate) fn take_history_hydration_failed(&self) -> bool {
+        self.history_hydration_failed.replace(false)
     }
 
     /// The current render snapshot, rebuilt on demand.
@@ -693,6 +762,8 @@ impl TerminalPane {
     }
 
     fn reset_screen(&mut self) {
+        *self.pending_history.borrow_mut() = None;
+        self.history_hydration_failed.set(false);
         let mut screen = self.screen.borrow_mut();
         *screen = new_terminal_screen(self.rows, self.cols, self.scrollback_limit);
         screen.set_cell_size(self.cell);
@@ -864,6 +935,7 @@ impl TerminalPane {
         if cols == self.cols && rows == self.rows {
             return false;
         }
+        let _ = self.finish_history_hydration();
         self.cols = cols;
         self.rows = rows;
         if self.output_seen {
@@ -886,6 +958,9 @@ impl TerminalPane {
     }
 
     pub fn set_scrollback(&mut self, offset: usize) -> bool {
+        if offset > 0 {
+            let _ = self.finish_history_hydration();
+        }
         if self.screen.borrow().scrollback_offset() == offset {
             return false;
         }
@@ -894,12 +969,14 @@ impl TerminalPane {
     }
 
     pub fn search_scrollback(&self, query: &str) -> Vec<TerminalSearchMatch> {
+        let _ = self.finish_history_hydration();
         self.search_scrollback_range(query, 0, usize::MAX, usize::MAX)
             .matches
     }
 
     /// Number of retained text lines available to a range-bounded search.
     pub fn search_line_count(&self) -> usize {
+        let _ = self.finish_history_hydration();
         self.screen.borrow().total_text_lines()
     }
 
@@ -957,6 +1034,7 @@ impl TerminalPane {
         end: usize,
         max_matches: usize,
     ) -> TerminalSearchResults {
+        let _ = self.finish_history_hydration();
         let query = query.trim();
         if query.is_empty() {
             return TerminalSearchResults {
@@ -1042,6 +1120,7 @@ impl TerminalPane {
     }
 
     pub fn total_scrollback_rows(&self) -> usize {
+        let _ = self.finish_history_hydration();
         self.screen.borrow_mut().total_scrollback_rows()
     }
 
@@ -1052,6 +1131,7 @@ impl TerminalPane {
     /// `capture-pane`, which both endpoints answer - can be written once against
     /// [`TerminalScreen`] instead of twice.
     pub(crate) fn with_screen_mut<R>(&self, read: impl FnOnce(&mut TerminalScreen) -> R) -> R {
+        let _ = self.finish_history_hydration();
         read(&mut self.screen.borrow_mut())
     }
 
@@ -1066,6 +1146,7 @@ impl TerminalPane {
     /// `lines = None` exports the full retained grid (history + live). `Some(n)` exports the
     /// trailing `n` lines. Does not mutate the pane's scrollback offset.
     pub fn capture_scrollback_text(&self, lines: Option<usize>) -> String {
+        let _ = self.finish_history_hydration();
         let total = self.screen.borrow().total_text_lines();
         let start = match lines {
             None => 0,

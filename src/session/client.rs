@@ -548,7 +548,7 @@ impl SessionClient {
                 protocol_min,
                 ..
             } => (
-                protocol::Capabilities::negotiated(capabilities.as_ref()),
+                protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref()),
                 rozi_version.clone(),
                 protocol_min
                     .filter(|min| min <= protocol_version)
@@ -1198,6 +1198,15 @@ impl SessionClient {
     pub fn rename(&self, name: String) {
         self.send_control(ClientMessage::Rename { name });
     }
+    /// Ask the server for a single-pane full VT replay (fallback when a binary history snapshot
+    /// fails to reassemble, decode, or apply without tearing down the session connection).
+    pub(crate) fn request_pane_replay(&self, pane_id: PaneId, generation: u64) {
+        self.send_control(ClientMessage::RequestPaneReplay {
+            pane_id,
+            generation,
+        });
+    }
+
     /// End this transport so reconnect obtains a complete retained replay.
     pub(crate) fn end_for_replay(&self) {
         if let Some(transport) = &self.transport {
@@ -1337,6 +1346,13 @@ impl InboundTarget {
         }
     }
 
+    fn send_event(&self, event: InboundEvent) -> std::result::Result<(), ()> {
+        match self {
+            Self::Channel(_) => Ok(()),
+            Self::Mailbox(mailbox) => mailbox.push_event(event),
+        }
+    }
+
     fn disconnected(&self) {
         if let Self::Mailbox(mailbox) = self {
             mailbox.disconnected();
@@ -1344,11 +1360,57 @@ impl InboundTarget {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum InboundEvent {
     Frame(Box<Frame<ServerMessage>>),
+    /// A validated binary scrollback history snapshot decoded off the UI thread.
+    HistorySnapshot {
+        pane_id: PaneId,
+        generation: u64,
+        snapshot: Box<tui_lipan::TerminalHistorySnapshot>,
+    },
+    /// Binary history snapshot reassembly or decode failed; the UI should request a single-pane
+    /// full VT replay instead of disconnecting.
+    HistorySnapshotFallback {
+        pane_id: PaneId,
+        generation: u64,
+    },
     Disconnected,
     Failed(String),
+}
+
+#[cfg(test)]
+impl PartialEq for InboundEvent {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Frame(a), Self::Frame(b)) => a == b,
+            (
+                Self::HistorySnapshot {
+                    pane_id: p1,
+                    generation: g1,
+                    snapshot: s1,
+                },
+                Self::HistorySnapshot {
+                    pane_id: p2,
+                    generation: g2,
+                    snapshot: s2,
+                },
+            ) => p1 == p2 && g1 == g2 && s1.remaining_rows() == s2.remaining_rows(),
+            (
+                Self::HistorySnapshotFallback {
+                    pane_id: p1,
+                    generation: g1,
+                },
+                Self::HistorySnapshotFallback {
+                    pane_id: p2,
+                    generation: g2,
+                },
+            ) => p1 == p2 && g1 == g2,
+            (Self::Disconnected, Self::Disconnected) => true,
+            (Self::Failed(a), Self::Failed(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 pub struct InboundMailbox {
@@ -1451,6 +1513,24 @@ impl InboundMailbox {
             self.fail(inbound_push_error_message(
                 &error,
                 bytes,
+                self.queue.stats().capacity,
+            ));
+            return Err(());
+        }
+        self.schedule();
+        Ok(())
+    }
+
+    fn push_event(self: &Arc<Self>, event: InboundEvent) -> std::result::Result<(), ()> {
+        if self.ended.load(Ordering::Acquire) {
+            return Err(());
+        }
+        // Decoded snapshots carry minimal wire-byte weight in the mailbox (their raw chunks were
+        // already bounded and freed on the reader thread); blocking push preserves ordering.
+        if let Err(error) = self.queue.push_blocking_with(event, 0, |_, _| false) {
+            self.fail(inbound_push_error_message(
+                &error,
+                0,
                 self.queue.stats().capacity,
             ));
             return Err(());
@@ -1639,6 +1719,9 @@ fn inbound_frame_bytes(frame: &Frame<ServerMessage>) -> usize {
         Frame::PaneOutput { bytes, .. } => bytes
             .len()
             .saturating_add(protocol::PANE_OUTPUT_FRAME_OVERHEAD),
+        Frame::PaneHistorySnapshot { bytes, .. } => bytes
+            .len()
+            .saturating_add(protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD),
         Frame::PresentationAcks(acks) => 5 + acks.len() * 21,
         Frame::AcquisitionAcks(acks) => 5 + acks.len() * 21,
         Frame::PresentationInterest(interest) => 5 + interest.len() * 15,
@@ -1981,6 +2064,99 @@ fn enqueue_acquisition_acks(
         .is_ok()
 }
 
+/// Maximum concurrent incomplete `PaneHistorySnapshot` streams retained off-thread before
+/// rejecting new incomplete streams into per-pane VT fallback.
+const MAX_PENDING_HISTORY_SNAPSHOTS: usize = 64;
+
+/// Bounded off-UI-thread reassembler and decoder for chunked `PaneHistorySnapshot` frames.
+#[derive(Default)]
+struct HistorySnapshotReassembler {
+    pending: std::collections::HashMap<(PaneId, u64), Vec<u8>>,
+    total_bytes: usize,
+}
+
+enum ReassembledHistory {
+    Incomplete,
+    Ready(tui_lipan::TerminalHistorySnapshot),
+    Fallback,
+}
+
+impl HistorySnapshotReassembler {
+    fn clear_pane(&mut self, pane_id: PaneId, _generation: u64) {
+        let mut removed_bytes = 0usize;
+        self.pending.retain(|&(id, _), buf| {
+            if id == pane_id {
+                removed_bytes = removed_bytes.saturating_add(buf.len());
+                false
+            } else {
+                true
+            }
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(removed_bytes);
+    }
+
+    fn push(
+        &mut self,
+        pane_id: PaneId,
+        generation: u64,
+        flags: u8,
+        chunk: Vec<u8>,
+    ) -> ReassembledHistory {
+        let valid_flags =
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_START | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END;
+        let key = (pane_id, generation);
+        if flags & !valid_flags != 0 {
+            self.clear_pane(pane_id, generation);
+            return ReassembledHistory::Fallback;
+        }
+        let start = flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_START != 0;
+        let end = flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_END != 0;
+
+        if start {
+            self.clear_pane(pane_id, generation);
+            if self.total_bytes.saturating_add(chunk.len()) > protocol::MAX_HISTORY_SNAPSHOT_BYTES {
+                return ReassembledHistory::Fallback;
+            }
+            if end {
+                return match tui_lipan::TerminalHistorySnapshot::decode(&chunk) {
+                    Ok(snapshot) => ReassembledHistory::Ready(snapshot),
+                    Err(_) => ReassembledHistory::Fallback,
+                };
+            }
+            if self.pending.len() >= MAX_PENDING_HISTORY_SNAPSHOTS {
+                return ReassembledHistory::Fallback;
+            }
+            self.total_bytes += chunk.len();
+            self.pending.insert(key, chunk);
+            return ReassembledHistory::Incomplete;
+        }
+
+        // Non-START chunk without an active buffer is rejected cleanly.
+        let Some(existing_len) = self.pending.get(&key).map(Vec::len) else {
+            return ReassembledHistory::Fallback;
+        };
+        if self.total_bytes.saturating_add(chunk.len()) > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+            || existing_len.saturating_add(chunk.len()) > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+        {
+            self.clear_pane(pane_id, generation);
+            return ReassembledHistory::Fallback;
+        }
+        if let Some(buf) = self.pending.get_mut(&key) {
+            buf.extend_from_slice(&chunk);
+            self.total_bytes += chunk.len();
+        }
+        if !end {
+            return ReassembledHistory::Incomplete;
+        }
+        let raw = self.pending.remove(&key).unwrap_or_default();
+        self.total_bytes = self.total_bytes.saturating_sub(raw.len());
+        match tui_lipan::TerminalHistorySnapshot::decode(&raw) {
+            Ok(snapshot) => ReassembledHistory::Ready(snapshot),
+            Err(_) => ReassembledHistory::Fallback,
+        }
+    }
+}
+
 fn forward_inbound_trusted<R: std::io::Read>(
     trusted_local: bool,
     reader: &mut R,
@@ -1994,6 +2170,7 @@ fn forward_inbound_trusted<R: std::io::Read>(
     attachment_replies: Option<&attachments::Replies>,
 ) {
     let mut decoder = protocol::FrameDecoder::default();
+    let mut history_reassembler = HistorySnapshotReassembler::default();
     let mut watchdog = SilenceWatchdog::new(
         heartbeat_timeout,
         WAKE_GAP.min(heartbeat_timeout),
@@ -2030,6 +2207,57 @@ fn forward_inbound_trusted<R: std::io::Read>(
                     {
                         if let Some(replies) = attachment_replies {
                             replies.acknowledge(*transfer_id, error.clone());
+                        }
+                        continue;
+                    }
+                    if let Frame::Control(
+                        ServerMessage::PaneReset {
+                            pane_id,
+                            generation,
+                            ..
+                        }
+                        | ServerMessage::Exited {
+                            pane_id,
+                            local: false,
+                            generation,
+                            ..
+                        },
+                    ) = &frame
+                    {
+                        history_reassembler.clear_pane(*pane_id, *generation);
+                    }
+                    if let Frame::PaneHistorySnapshot {
+                        pane_id,
+                        generation,
+                        flags,
+                        bytes,
+                    } = frame
+                    {
+                        match history_reassembler.push(pane_id, generation, flags, bytes) {
+                            ReassembledHistory::Incomplete => {}
+                            ReassembledHistory::Ready(snapshot) => {
+                                if inbound
+                                    .send_event(InboundEvent::HistorySnapshot {
+                                        pane_id,
+                                        generation,
+                                        snapshot: Box::new(snapshot),
+                                    })
+                                    .is_err()
+                                {
+                                    break 'read;
+                                }
+                            }
+                            ReassembledHistory::Fallback => {
+                                if inbound
+                                    .send_event(InboundEvent::HistorySnapshotFallback {
+                                        pane_id,
+                                        generation,
+                                    })
+                                    .is_err()
+                                {
+                                    break 'read;
+                                }
+                            }
                         }
                         continue;
                     }
@@ -3467,5 +3695,144 @@ mod acquisition_tests {
                 false,
             ))
         );
+    }
+
+    #[test]
+    fn history_snapshot_reassembler_rejects_orphan_oversized_and_corrupt_chunks_with_fallback() {
+        let mut wire = Vec::new();
+        // 1. Chunk without START must trigger per-pane fallback, never disconnect.
+        protocol::write_pane_history_snapshot_frame(&mut wire, 7, 1, 0, b"orphan").unwrap();
+        // 2. Corrupt single-chunk TLNH triggers per-pane fallback, never disconnect.
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            8,
+            2,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_START | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+            b"TLNH\x01\x00corrupt",
+        )
+        .unwrap();
+        // 3. Intervening PaneReset clears a partial START buffer so a stale continuation falls back.
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            9,
+            3,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+            b"TLNH",
+        )
+        .unwrap();
+        protocol::write_frame(
+            &mut wire,
+            &ServerMessage::PaneReset {
+                pane_id: 9,
+                generation: 3,
+                cols: 40,
+                rows: 10,
+                cell_width: 0,
+                cell_height: 0,
+            },
+        )
+        .unwrap();
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            9,
+            3,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+            b"stale-tail",
+        )
+        .unwrap();
+
+        let mailbox = InboundMailbox::for_test_with_limits(
+            MAX_CLIENT_INBOUND_BYTES,
+            MAX_CLIENT_INBOUND_MEDIA_BYTES,
+            MAX_CLIENT_INBOUND_MEDIA_FILES,
+        );
+        forward_inbound_trusted(
+            true,
+            &mut std::io::Cursor::new(wire),
+            &InboundTarget::Mailbox(Arc::clone(&mailbox)),
+            None,
+            None,
+            None,
+            false,
+            None,
+            HEARTBEAT_TIMEOUT,
+            None,
+        );
+
+        let mut events = Vec::new();
+        while let Some((event, _, _)) = mailbox.pop() {
+            events.push(event);
+        }
+        assert!(matches!(
+            events.as_slice(),
+            [
+                InboundEvent::HistorySnapshotFallback {
+                    pane_id: 7,
+                    generation: 1
+                },
+                InboundEvent::HistorySnapshotFallback {
+                    pane_id: 8,
+                    generation: 2
+                },
+                InboundEvent::Frame(_),
+                InboundEvent::HistorySnapshotFallback {
+                    pane_id: 9,
+                    generation: 3
+                },
+                InboundEvent::Disconnected,
+            ]
+        ));
+
+        // 4. Direct cap test: exceeding MAX_HISTORY_SNAPSHOT_BYTES clears state and falls back.
+        let mut reassembler = HistorySnapshotReassembler::default();
+        assert!(matches!(
+            reassembler.push(
+                10,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                vec![0u8; 1024],
+            ),
+            ReassembledHistory::Incomplete
+        ));
+        assert!(matches!(
+            reassembler.push(10, 1, 0, vec![0u8; protocol::MAX_HISTORY_SNAPSHOT_BYTES],),
+            ReassembledHistory::Fallback
+        ));
+        assert_eq!(reassembler.total_bytes, 0);
+        assert!(reassembler.pending.is_empty());
+
+        // 5. Unknown flag bits trigger fallback without retaining bytes.
+        assert!(matches!(
+            reassembler.push(
+                11,
+                1,
+                0x80 | protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                vec![0u8; 16],
+            ),
+            ReassembledHistory::Fallback
+        ));
+        assert_eq!(reassembler.total_bytes, 0);
+
+        // 6. Concurrent incomplete stream count is capped at MAX_PENDING_HISTORY_SNAPSHOTS.
+        for pane_id in 100..100 + MAX_PENDING_HISTORY_SNAPSHOTS as u32 {
+            assert!(matches!(
+                reassembler.push(
+                    pane_id,
+                    1,
+                    protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                    Vec::new(),
+                ),
+                ReassembledHistory::Incomplete
+            ));
+        }
+        assert!(matches!(
+            reassembler.push(
+                100 + MAX_PENDING_HISTORY_SNAPSHOTS as u32,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                Vec::new(),
+            ),
+            ReassembledHistory::Fallback
+        ));
     }
 }

@@ -1929,7 +1929,10 @@ fn handle_transport_frame(
         if outbound.try_push(pong, bytes).is_err() {
             return TransportFrameDisposition::Disconnect;
         }
-        if request_metrics_on_heartbeat && let Some(pending) = metrics_request_pending {
+        if request_metrics_on_heartbeat
+            && (seq & protocol::HISTORY_PACE_PING_FLAG) == 0
+            && let Some(pending) = metrics_request_pending
+        {
             try_enqueue_runtime_metrics_request(outbound, pending);
         }
         return TransportFrameDisposition::Consumed;
@@ -2936,6 +2939,39 @@ mod tests {
             outbound.try_pop().unwrap(),
             ClientOutbound::Control(ClientMessage::Pong { seq: 42 })
         );
+        assert!(inbound_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn history_pace_ping_replies_pong_without_requesting_metrics() {
+        let seq = protocol::HISTORY_PACE_PING_FLAG | 7;
+        let mut bytes = Vec::new();
+        protocol::write_frame(&mut bytes, &ServerMessage::Ping { seq }).unwrap();
+        let (inbound_tx, inbound_rx) = mpsc::channel();
+        let outbound = Arc::new(ByteQueue::new(MAX_CLIENT_OUTBOUND_BYTES));
+        let metrics_pending = Arc::new(AtomicBool::new(false));
+
+        forward_inbound(
+            &mut std::io::Cursor::new(bytes),
+            &InboundTarget::Channel(inbound_tx),
+            Some(&outbound),
+            None,
+            Some(&metrics_pending),
+            true,
+            None,
+            HEARTBEAT_TIMEOUT,
+            None,
+        );
+
+        assert_eq!(
+            outbound.try_pop().unwrap(),
+            ClientOutbound::Control(ClientMessage::Pong { seq })
+        );
+        assert!(
+            outbound.try_pop().is_none(),
+            "history-pace Ping must not trigger an extra RequestRuntimeMetrics frame"
+        );
+        assert!(!metrics_pending.load(Ordering::Acquire));
         assert!(inbound_rx.try_recv().is_err());
     }
 

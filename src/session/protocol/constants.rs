@@ -96,6 +96,12 @@ pub const PANE_HISTORY_SNAPSHOT_FLAG_END: u8 = 0x02;
 pub const PANE_HISTORY_SNAPSHOT_OVERHEAD: usize = PANE_FRAME_OVERHEAD + 1;
 /// Hard ceiling on total buffered binary history snapshot bytes on a client connection.
 pub const MAX_HISTORY_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+/// High-bit tag on [`super::ServerMessage::Ping::seq`] / [`super::ClientMessage::Pong::seq`]
+/// used to pace Phase 2 scrollback history over links without a shared filesystem (such as SSH).
+///
+/// The client's transport reader echoes `Pong { seq }` immediately without waking the UI thread
+/// and skips optional heartbeat-triggered metrics queries for tagged probes.
+pub const HISTORY_PACE_PING_FLAG: u64 = 1 << 63;
 
 /// The high bit of a frame's kind byte: a receiver that does not know the kind may skip the frame.
 ///

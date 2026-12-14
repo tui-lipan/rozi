@@ -847,6 +847,16 @@ impl SessionServer {
                 .as_ref()
                 .is_some_and(|seed| seed.kind == SeedKind::Resync);
             if client.seed.is_some() && !resyncing {
+                if client
+                    .history_pace_probes
+                    .front()
+                    .is_some_and(|&(_, _, sent_at)| {
+                        now.duration_since(sent_at) >= self.settings.heartbeat_timeout
+                    })
+                {
+                    timed_out.push(client.id);
+                    continue;
+                }
                 client.last_pong = now;
                 client.last_ping = now;
                 continue;
@@ -1366,10 +1376,18 @@ impl SessionServer {
                 }),
                 AttachSeedWork::HistoryChunk => {
                     seed.history_snapshot.as_ref().is_some_and(|hist| {
+                        let paced = client.paces_history();
+                        let chunk_cap = if paced {
+                            HISTORY_PACE_CHUNK
+                        } else {
+                            SEED_CHUNK
+                        };
                         let min_payload =
-                            SEED_CHUNK.min(usize::try_from(hist.remaining).unwrap_or(usize::MAX));
-                        available
-                            >= min_payload.saturating_add(protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD)
+                            chunk_cap.min(usize::try_from(hist.remaining).unwrap_or(usize::MAX));
+                        let extra = protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD
+                            + usize::from(paced) * HISTORY_PACE_PING_RESERVE;
+                        available >= min_payload.saturating_add(extra)
+                            && client.history_pace_available() >= min_payload
                     })
                 }
                 AttachSeedWork::CatchUp => seed.catch_up.front().is_some_and(|frame| {
@@ -1733,6 +1751,7 @@ impl SessionServer {
             key,
             payload_len,
             available,
+            paced,
             started,
             is_last,
             mark_catching_up,
@@ -1741,16 +1760,33 @@ impl SessionServer {
             anchor_rows,
         )) = self.seeding_client(id).and_then(|client| {
             let hist = client.seed.as_ref()?.history_snapshot.as_ref()?;
+            let paced = client.paces_history();
+            let chunk_cap = if paced {
+                HISTORY_PACE_CHUNK
+            } else {
+                SEED_CHUNK
+            };
+            let overhead = protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD
+                + usize::from(paced) * HISTORY_PACE_PING_RESERVE;
             let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
-            let payload_budget = available
-                .min(*remaining)
-                .saturating_sub(protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD);
+            let payload_budget = available.min(*remaining).saturating_sub(overhead);
             let rem_usize = usize::try_from(hist.remaining).unwrap_or(usize::MAX);
-            let payload_len = SEED_CHUNK.min(payload_budget).min(rem_usize);
+            let min_payload = chunk_cap.min(rem_usize);
+            let pace_budget = client.history_pace_available();
+            let payload_len = if paced {
+                if pace_budget < min_payload || payload_budget < min_payload {
+                    0
+                } else {
+                    min_payload
+                }
+            } else {
+                chunk_cap.min(payload_budget).min(rem_usize)
+            };
             Some((
                 hist.key,
                 payload_len,
                 available,
+                paced,
                 hist.started,
                 payload_len as u64 == hist.remaining,
                 hist.mark_catching_up_on_finish,
@@ -1842,6 +1878,23 @@ impl SessionServer {
         ) {
             return true;
         }
+        let mut ping_len = 0usize;
+        if paced
+            && let Some(seq) = self.client_mut(id).map(ClientConn::next_history_pace_seq)
+            && let Some(ping) = encode_control(&ServerMessage::Ping { seq })
+        {
+            ping_len = ping.len();
+            if !self.queue_attach_frame(id, ping, outbox_class, None, "attach-seed-outbox-overflow")
+            {
+                return true;
+            }
+            if let Some(client) = self.client_mut(id) {
+                client.history_in_flight_bytes += payload_len;
+                client
+                    .history_pace_probes
+                    .push_back((seq, payload_len, Instant::now()));
+            }
+        }
         let hist = self
             .client_mut(id)
             .and_then(|client| client.seed.as_mut())
@@ -1849,7 +1902,7 @@ impl SessionServer {
             .expect("history snapshot was present");
         hist.started = true;
         hist.remaining -= payload_len as u64;
-        *remaining = remaining.saturating_sub(frame_len);
+        *remaining = remaining.saturating_sub(frame_len + ping_len);
         true
     }
 

@@ -11396,3 +11396,130 @@ fn rows_only_resize_aborts_in_flight_phase2_history_and_resyncs() {
         "aborted pane must be scheduled in resync_pending for clean post-baseline resync"
     );
 }
+
+#[cfg(all(unix, feature = "native-engine"))]
+#[test]
+fn remote_phase2_history_is_paced_by_ping_pong_and_preempted_by_live_output() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = test_pane(1);
+    pane1.cols = 80;
+    pane1.rows = 6;
+    pane1.terminal = tui_lipan::TerminalScreen::with_engine(
+        tui_lipan::TerminalEngineKind::Native,
+        6,
+        80,
+        10_000,
+    );
+    for i in 0..8_000u32 {
+        pane1.screen_mut().process_bytes(
+            format!(
+                "r{i:05} {:08x}{:08x}{:08x}{:08x}{:08x}\r\n",
+                i.wrapping_mul(2_654_435_761),
+                i.wrapping_mul(1_103_515_245),
+                i.wrapping_mul(224_682_251),
+                i.wrapping_mul(3_266_489_917),
+                i.wrapping_mul(668_265_263),
+            )
+            .as_bytes(),
+        );
+    }
+    server.panes.insert(1, pane1);
+
+    let (client_id, _stream) = attach_remote_client(&mut server);
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // Phase 1 completes the viewport replay; Phase 2 begins streaming history over the remote link
+    // and MUST pause after `HISTORY_PACE_INITIAL_WINDOW` (2 x 64 KiB) awaiting client `Pong`.
+    assert!(server.pump_attach_seeds());
+    assert!(server.pump_attach_seeds());
+    {
+        let client = server.client(client_id).unwrap();
+        assert!(!client.shares_filesystem);
+        assert_eq!(client.history_in_flight_bytes, HISTORY_PACE_INITIAL_WINDOW);
+        assert_eq!(client.history_pace_probes.len(), 2);
+        assert!(
+            client
+                .history_pace_probes
+                .iter()
+                .all(|&(seq, _, _)| seq & protocol::HISTORY_PACE_PING_FLAG != 0)
+        );
+        assert!(
+            !server.has_runnable_seed_work(),
+            "remote Phase 2 must stop pumping while the pacing window is full"
+        );
+    }
+    assert!(
+        !server.pump_attach_seeds(),
+        "subsequent pump must not queue more history before Pong arrives"
+    );
+
+    // A live echo for pane 1 must jump ahead of queued SeedHistory chunks (and their pace Pings).
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    server.broadcast_outbound(&ServerOutbound::PaneOutput {
+        media: Vec::new(),
+        metadata: protocol::OutputMetadata::default(),
+        pane_id: 1,
+        local: false,
+        generation: 1,
+        bytes: b"echo!".to_vec(),
+    });
+    {
+        let client = server.client(client_id).unwrap();
+        let live_pos = client
+            .outbox
+            .iter()
+            .position(|f| f.class == OutboxClass::Normal && f.pane == Some(key))
+            .expect("live echo queued");
+        let first_hist_pos = client
+            .outbox
+            .iter()
+            .position(|f| f.class == OutboxClass::SeedHistory)
+            .expect("history chunk queued");
+        assert!(
+            live_pos < first_hist_pos,
+            "live echo (idx {live_pos}) must preempt queued SeedHistory (idx {first_hist_pos})"
+        );
+    }
+
+    // Acknowledge the first pacing probe: window opens to `HISTORY_PACE_WINDOW` (320 KiB) and the
+    // remaining history streams to completion as probes are acknowledged.
+    let first_seq = server.client(client_id).unwrap().history_pace_probes[0].0;
+    server.process_client_frame(
+        client_id,
+        Frame::Control(ClientMessage::Pong { seq: first_seq }),
+    );
+    assert!(server.client(client_id).unwrap().history_pace_acked);
+    assert!(server.has_runnable_seed_work());
+
+    let mut iterations = 0;
+    while server
+        .client(client_id)
+        .unwrap()
+        .seed
+        .as_ref()
+        .is_some_and(|s| !s.baseline_queued)
+    {
+        iterations += 1;
+        assert!(iterations < 32, "paced history stream did not finish");
+        let _ = server.pump_attach_seeds();
+        let pending: Vec<u64> = server
+            .client(client_id)
+            .unwrap()
+            .history_pace_probes
+            .iter()
+            .map(|&(seq, _, _)| seq)
+            .collect();
+        for seq in pending {
+            server.process_client_frame(client_id, Frame::Control(ClientMessage::Pong { seq }));
+        }
+    }
+    assert_eq!(server.client(client_id).unwrap().history_in_flight_bytes, 0);
+}

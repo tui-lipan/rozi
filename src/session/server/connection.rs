@@ -1351,9 +1351,10 @@ impl SessionServer {
             } => self.handle_send_mouse(
                 client_id, request_id, pane_id, local, generation, &action, mark,
             ),
-            ClientMessage::Pong { seq: _ } => {
+            ClientMessage::Pong { seq } => {
                 if let Some(client) = self.client_mut(client_id) {
                     client.last_pong = Instant::now();
+                    client.acknowledge_history_pace(seq);
                 }
                 Vec::new()
             }

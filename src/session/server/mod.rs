@@ -163,6 +163,17 @@ const RESYNC_START_BACKLOG: usize = SEED_SEND_WINDOW;
 /// fast local reader cannot make one attach monopolize the session pump.
 const SEED_PUMP_BYTES_PER_TICK: usize = 1024 * 1024;
 const SEED_CHUNK: usize = 256 * 1024;
+/// Chunk size for Phase 2 history frames over remote/unshared-filesystem links, paced by
+/// `Ping`/`Pong` so interactive echo never queues behind megabytes of history on the link.
+const HISTORY_PACE_CHUNK: usize = 64 * 1024;
+/// Initial unacknowledged Phase 2 history payload bytes allowed on a remote link before the first
+/// pacing `Pong` arrives, keeping the first post-attach keystroke free of link queuing delay.
+const HISTORY_PACE_INITIAL_WINDOW: usize = 128 * 1024;
+/// Steady-state unacknowledged Phase 2 history payload bytes allowed on a remote link once pacing
+/// `Pong`s are flowing (sustains ~50 Mbit/s × 40 ms RTT while bounding live-echo queuing delay).
+const HISTORY_PACE_WINDOW: usize = 320 * 1024;
+/// Conservative wire-byte reserve for one pacing `ServerMessage::Ping` JSON frame (~46 bytes).
+const HISTORY_PACE_PING_RESERVE: usize = 64;
 /// Small replays stay in memory; crossing this threshold spills the stream into a private,
 /// unnamed cache file. This keeps the common empty-pane path off disk while bounding the complete
 /// replay allocation.
@@ -1354,6 +1365,16 @@ struct ClientConn {
     last_pong: Instant,
     last_ping: Instant,
     ping_seq: u64,
+    /// Monotonic sequence counter for Phase 2 remote history pacing probes (tagged with
+    /// [`protocol::HISTORY_PACE_PING_FLAG`]).
+    history_pace_seq: u64,
+    /// Unacknowledged Phase 2 history payload bytes currently in flight toward a remote client.
+    history_in_flight_bytes: usize,
+    /// FIFO of `(ping_seq, payload_bytes, sent_at)` probes awaiting `Pong` from a remote client.
+    history_pace_probes: VecDeque<(u64, usize, Instant)>,
+    /// True once the client has acknowledged at least one pacing probe, opening the window from
+    /// [`HISTORY_PACE_INITIAL_WINDOW`] to [`HISTORY_PACE_WINDOW`].
+    history_pace_acked: bool,
     /// Negotiated wire protocol for this attached client. Zero until attach succeeds.
     effective_protocol: u32,
     capabilities: protocol::Capabilities,
@@ -1420,6 +1441,10 @@ impl ClientConn {
             last_pong: now,
             last_ping: now,
             ping_seq: 0,
+            history_pace_seq: 0,
+            history_in_flight_bytes: 0,
+            history_pace_probes: VecDeque::new(),
+            history_pace_acked: false,
             effective_protocol: 0,
             capabilities: protocol::Capabilities::default(),
             requesting_control: false,
@@ -1444,6 +1469,50 @@ impl ClientConn {
                 .outbox
                 .front()
                 .is_some_and(|f| f.bytes.scope.is_some() && f.bytes.media.is_empty())
+    }
+
+    fn paces_history(&self) -> bool {
+        !self.shares_filesystem
+    }
+
+    fn history_pace_window(&self) -> usize {
+        if self.history_pace_acked {
+            HISTORY_PACE_WINDOW
+        } else {
+            HISTORY_PACE_INITIAL_WINDOW
+        }
+    }
+
+    fn history_pace_available(&self) -> usize {
+        if !self.paces_history() {
+            return usize::MAX;
+        }
+        self.history_pace_window()
+            .saturating_sub(self.history_in_flight_bytes)
+    }
+
+    fn next_history_pace_seq(&mut self) -> u64 {
+        self.history_pace_seq = self.history_pace_seq.wrapping_add(1);
+        protocol::HISTORY_PACE_PING_FLAG
+            | (self.history_pace_seq & !protocol::HISTORY_PACE_PING_FLAG)
+    }
+
+    fn acknowledge_history_pace(&mut self, seq: u64) -> bool {
+        if seq & protocol::HISTORY_PACE_PING_FLAG == 0 {
+            return false;
+        }
+        let mut matched = false;
+        while let Some(&(front_seq, bytes, _)) = self.history_pace_probes.front() {
+            if front_seq <= seq {
+                self.history_pace_probes.pop_front();
+                self.history_in_flight_bytes = self.history_in_flight_bytes.saturating_sub(bytes);
+                self.history_pace_acked = true;
+                matched = true;
+            } else {
+                break;
+            }
+        }
+        matched
     }
 
     fn replace_outbox(

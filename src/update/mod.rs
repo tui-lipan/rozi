@@ -1094,7 +1094,17 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             cols,
             rows,
             cell,
-        } => session::pane_reset(ctx, epoch, pane_id, generation, cols, rows, cell),
+            history_pending,
+        } => session::pane_reset(
+            ctx,
+            epoch,
+            pane_id,
+            generation,
+            cols,
+            rows,
+            cell,
+            history_pending,
+        ),
         Msg::SessionPaneHistorySnapshot {
             epoch,
             pane_id,

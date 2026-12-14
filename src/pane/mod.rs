@@ -376,6 +376,10 @@ pub struct TerminalPane {
     screen: Rc<RefCell<TerminalScreen>>,
     /// Decoded binary scrollback history awaiting incremental hydration onto `screen`.
     pending_history: RefCell<Option<tui_lipan::TerminalHistorySnapshot>>,
+    /// True from a viewport-only `PaneReset { history_pending: true }` until Phase 2 history
+    /// finishes hydrating (or a full VT `PaneReset` supersedes it), so search/copy UI know
+    /// scrollback is still loading.
+    history_loading: std::cell::Cell<bool>,
     /// Set if an on-demand synchronous hydration failed (e.g., width mismatch), signaling the UI
     /// to request a single-pane VT replay fallback.
     history_hydration_failed: std::cell::Cell<bool>,
@@ -557,13 +561,25 @@ impl TerminalPane {
             idle_compression: Default::default(),
             screen: Rc::new(RefCell::new(screen)),
             pending_history: RefCell::new(None),
+            history_loading: std::cell::Cell::new(false),
             history_hydration_failed: std::cell::Cell::new(false),
         }
+    }
+
+    /// Record whether Phase 2 binary scrollback history is expected after a viewport-only reset.
+    pub(crate) fn set_history_loading(&self, loading: bool) {
+        self.history_loading.set(loading);
+    }
+
+    /// Whether scrollback history is still arriving or hydrating for this pane.
+    pub(crate) fn is_history_loading(&self) -> bool {
+        self.history_loading.get() || self.has_pending_history()
     }
 
     /// Install a decoded binary history snapshot to hydrate incrementally in bounded slices.
     pub(crate) fn queue_history_snapshot(&self, snapshot: tui_lipan::TerminalHistorySnapshot) {
         self.history_hydration_failed.set(false);
+        self.history_loading.set(true);
         *self.pending_history.borrow_mut() = Some(snapshot);
     }
 
@@ -578,6 +594,7 @@ impl TerminalPane {
     pub(crate) fn step_history_hydration(&self, max_work: usize) -> std::io::Result<bool> {
         let mut pending = self.pending_history.borrow_mut();
         let Some(snapshot) = pending.as_mut() else {
+            self.history_loading.set(false);
             return Ok(false);
         };
         let result = self
@@ -589,12 +606,12 @@ impl TerminalPane {
                 let remaining = !snapshot.is_empty();
                 if !remaining {
                     *pending = None;
+                    self.history_loading.set(false);
                 }
                 Ok(remaining)
             }
             Err(err) => {
                 *pending = None;
-                self.history_hydration_failed.set(false);
                 Err(err)
             }
         }
@@ -615,6 +632,7 @@ impl TerminalPane {
             self.history_hydration_failed.set(true);
             return Err(err);
         }
+        self.history_loading.set(false);
         Ok(())
     }
 
@@ -763,6 +781,7 @@ impl TerminalPane {
 
     fn reset_screen(&mut self) {
         *self.pending_history.borrow_mut() = None;
+        self.history_loading.set(false);
         self.history_hydration_failed.set(false);
         let mut screen = self.screen.borrow_mut();
         *screen = new_terminal_screen(self.rows, self.cols, self.scrollback_limit);

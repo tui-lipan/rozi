@@ -956,6 +956,10 @@ enum PaneSeedState {
 enum OutboxClass {
     Normal,
     SeedReplay,
+    /// Phase 2 binary scrollback history (`PaneHistorySnapshot`). Live output for any already-seeded
+    /// pane — including the pane whose history is streaming — may preempt queued `SeedHistory`
+    /// chunks so interactive echo is never stuck behind history transfer.
+    SeedHistory,
     SeedCatchUp,
 }
 
@@ -1029,6 +1033,11 @@ struct PaneHistoryReplay {
     remaining: u64,
     started: bool,
     mark_catching_up_on_finish: bool,
+    /// History epoch and column width captured when `write_history_snapshot` ran. If a live
+    /// `CSI 3 J`, `RIS`, or column reflow changes either while a direct Phase 2 stream is in
+    /// flight, the server aborts the stale stream and schedules a clean resync.
+    anchor_epoch: u64,
+    anchor_cols: u16,
 }
 
 /// Serialized output owns every immutable path it names through staging and coalescing.
@@ -1159,6 +1168,9 @@ impl Write for ReplaySpoolWriter {
 struct AttachSeedState {
     kind: SeedKind,
     binary_history: bool,
+    /// Panes that explicitly requested a full VT fallback (`ClientMessage::RequestPaneReplay`)
+    /// and must bypass two-phase binary history even when `binary_history` is enabled.
+    force_full_vt: HashSet<PaneSeedKey>,
     manifest: HashMap<PaneSeedKey, PaneSeedState>,
     pending: VecDeque<PaneSeedKey>,
     /// Panes whose Phase 1 viewport replay completed and now wait for Phase 2 binary history
@@ -1194,6 +1206,7 @@ impl AttachSeedState {
         Self {
             kind: SeedKind::Attach,
             binary_history: false,
+            force_full_vt: HashSet::new(),
             manifest,
             pending: panes.into(),
             pending_history: VecDeque::new(),
@@ -1255,10 +1268,13 @@ impl AttachSeedState {
     /// Whether `key`'s baseline replay is already queued and no earlier per-pane catch-up frame
     /// waits behind the barrier, so live output can go straight to the outbox without breaking
     /// per-pane byte or resize order.
+    ///
+    /// Note that a direct Phase 2 `history_snapshot` does NOT block live output for `key`: live
+    /// output chronologically follows the snapshot and preempts queued `SeedHistory` chunks, while
+    /// `AtomicViewportAndHistory` keeps `manifest[key] == Replaying` until its matched pair ends.
     fn pane_ready_for_live_output(&self, key: PaneSeedKey) -> bool {
         self.manifest.get(&key) == Some(&PaneSeedState::CatchingUp)
             && !self.outdated.contains(&key)
-            && self.history_snapshot.as_ref().is_none_or(|h| h.key != key)
             && !self
                 .catch_up
                 .iter()
@@ -1356,6 +1372,9 @@ struct ClientConn {
     /// Shared panes whose output was shed while no replay barrier was up. They are replayed once
     /// the outbox drains to [`RESYNC_START_BACKLOG`]; until then their output is dropped.
     resync_pending: BTreeSet<PaneSeedKey>,
+    /// Subset of `resync_pending` / `outdated` panes that requested an explicit full-VT fallback
+    /// via `ClientMessage::RequestPaneReplay` (so resync never loops back into `TLNH`).
+    force_full_vt_resync: HashSet<PaneSeedKey>,
     /// These panes still have a control string open after the attach deadline. Do not schedule
     /// another replay or forward a fragment until the parser reaches a clean boundary.
     deferred_replays: BTreeSet<PaneSeedKey>,
@@ -1407,6 +1426,7 @@ impl ClientConn {
             parked: false,
             last_request_notify: None,
             resync_pending: BTreeSet::new(),
+            force_full_vt_resync: HashSet::new(),
             deferred_replays: BTreeSet::new(),
             shed_bytes: 0,
             requeued_panes: 0,
@@ -1453,7 +1473,7 @@ impl ClientConn {
         let frame = &mut self.outbox[index];
         match frame.class {
             OutboxClass::Normal => {}
-            OutboxClass::SeedReplay => {
+            OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
                 self.seed_queued_bytes = self.seed_queued_bytes - previous + bytes.len()
             }
             OutboxClass::SeedCatchUp => {
@@ -1525,7 +1545,9 @@ impl ClientConn {
         self.outbox_bytes += bytes.len();
         match class {
             OutboxClass::Normal => {}
-            OutboxClass::SeedReplay => self.seed_queued_bytes += bytes.len(),
+            OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
+                self.seed_queued_bytes += bytes.len()
+            }
             OutboxClass::SeedCatchUp => self.seed_catch_up_queued_bytes += bytes.len(),
         }
         self.outbox.push_back(OutboxFrame {
@@ -1635,15 +1657,16 @@ impl ClientConn {
         replacement: Option<ReplacementKey>,
     ) {
         if let Some(key) = pane
-            && self.replay_barrier_up()
+            && self.seed_queued_bytes > 0
             && bytes.media.is_empty()
         {
             let min_index = usize::from(self.front_started());
             let mut insert_at = self.outbox.len();
             while insert_at > min_index {
                 let prev = &self.outbox[insert_at - 1];
-                if prev.class == OutboxClass::SeedReplay
-                    && prev.pane.is_some_and(|other| other != key)
+                if (prev.class == OutboxClass::SeedReplay
+                    && prev.pane.is_some_and(|other| other != key))
+                    || prev.class == OutboxClass::SeedHistory
                 {
                     insert_at -= 1;
                 } else {
@@ -1767,7 +1790,11 @@ impl ClientConn {
         let mut totals: HashMap<PaneSeedKey, usize> = HashMap::new();
         for frame in self.sheddable_outbox() {
             if let Some(key) = frame.pane
-                && !(keep_replay && frame.class == OutboxClass::SeedReplay)
+                && !(keep_replay
+                    && matches!(
+                        frame.class,
+                        OutboxClass::SeedReplay | OutboxClass::SeedHistory
+                    ))
             {
                 *totals.entry(key).or_default() += frame.bytes.len();
             }
@@ -1835,14 +1862,20 @@ impl ClientConn {
             index += 1;
             if pinned
                 || frame.pane != Some(key)
-                || (keep_replay && frame.class == OutboxClass::SeedReplay)
+                || (keep_replay
+                    && matches!(
+                        frame.class,
+                        OutboxClass::SeedReplay | OutboxClass::SeedHistory
+                    ))
             {
                 return true;
             }
             freed += frame.bytes.len();
             match frame.class {
                 OutboxClass::Normal => {}
-                OutboxClass::SeedReplay => seed_freed += frame.bytes.len(),
+                OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
+                    seed_freed += frame.bytes.len()
+                }
                 OutboxClass::SeedCatchUp => catch_up_freed += frame.bytes.len(),
             }
             false

@@ -1358,8 +1358,15 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
     pane.rows = 32;
     pane.terminal = crate::pane::engine::screen(pane.rows, pane.cols, 5_000);
     let mut input = Vec::new();
-    for _ in 0..3_000 {
-        input.extend(std::iter::repeat_n(b'x', usize::from(pane.cols) - 1));
+    // Use distinct lines so engines that deduplicate repeated rows (such as Native's patch-row
+    // compression) still export more than `SEED_MEMORY_SPOOL_LIMIT`.
+    for row in 0..3_000u32 {
+        let prefix = format!("{row:06}-");
+        input.extend_from_slice(prefix.as_bytes());
+        input.extend(std::iter::repeat_n(
+            b'a' + (row % 26) as u8,
+            usize::from(pane.cols) - 1 - prefix.len(),
+        ));
         input.extend_from_slice(b"\r\n");
     }
     pane.screen_mut().process_bytes(&input);
@@ -1369,6 +1376,13 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
     let mut server = SessionServer::new_named("dev");
     server.panes.insert(1, pane);
     let (client_id, _stream) = attach_client(&mut server);
+    // Exercise the full-VT replay spool path even when running tests under the Native engine.
+    server
+        .client_mut(client_id)
+        .unwrap()
+        .capabilities
+        .0
+        .remove(protocol::Capability::NativePaneSnapshot1.as_str());
     server.enqueue_attach_seeds(client_id);
     let key = PaneSeedKey {
         pane_id: 1,
@@ -9501,7 +9515,7 @@ impl EventParityHarness {
                         conn.outbox_bytes = conn.outbox_bytes.saturating_sub(len);
                         match class {
                             OutboxClass::Normal => {}
-                            OutboxClass::SeedReplay => {
+                            OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
                                 conn.seed_queued_bytes = conn.seed_queued_bytes.saturating_sub(len);
                             }
                             OutboxClass::SeedCatchUp => {
@@ -11149,5 +11163,148 @@ fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_a
     assert!(
         p4_text.contains("p4-pri-000") && p4_text.contains("p4-pri-029"),
         "alt-screen primary scrollback must survive two-phase attach: {p4_text:?}"
+    );
+}
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn live_output_preempts_own_phase2_history_and_shed_resync_reuses_binary_history() {
+    let make_native_pane = |generation: u64, rows: u16, cols: u16| {
+        let mut pane = test_pane(generation);
+        pane.cols = cols;
+        pane.rows = rows;
+        pane.terminal = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            rows,
+            cols,
+            5_000,
+        );
+        pane
+    };
+
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = make_native_pane(1, 6, 80);
+    // Generate enough non-repetitive history to span multiple 64 KiB TLNH chunks.
+    for i in 0..2_500u32 {
+        pane1.screen_mut().process_bytes(
+            format!(
+                "row-{i:05}-{} \x1b[3{}mval\x1b[m\r\n",
+                i.wrapping_mul(2_654_435_761),
+                i % 7
+            )
+            .as_bytes(),
+        );
+    }
+    server.panes.insert(1, pane1);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // Phase 1 completes pane 1's viewport replay and marks history_pending = true.
+    assert!(server.pump_attach_seeds());
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    assert!(
+        server
+            .client(client_id)
+            .unwrap()
+            .seed
+            .as_ref()
+            .unwrap()
+            .pane_ready_for_live_output(key)
+    );
+
+    // Start Phase 2 history streaming for pane 1 so SeedHistory chunks sit in the outbox.
+    assert!(server.pump_attach_seeds());
+    assert!(
+        server
+            .client(client_id)
+            .unwrap()
+            .outbox
+            .iter()
+            .any(|f| f.class == OutboxClass::SeedHistory),
+        "Phase 2 must queue SeedHistory chunks"
+    );
+
+    // Deliver live keystroke echo on pane 1 WHILE pane 1's own TLNH history is queued/streaming.
+    server.broadcast_outbound(&ServerOutbound::PaneOutput {
+        pane_id: 1,
+        generation: 1,
+        local: false,
+        metadata: protocol::OutputMetadata::default(),
+        media: Vec::new(),
+        bytes: b"ECHO-KEY".to_vec(),
+    });
+
+    let outbox_classes: Vec<(OutboxClass, Option<PaneSeedKey>)> = server
+        .client(client_id)
+        .unwrap()
+        .outbox
+        .iter()
+        .map(|f| (f.class, f.pane))
+        .collect();
+    let live_idx = outbox_classes
+        .iter()
+        .position(|&(class, pane)| class == OutboxClass::Normal && pane == Some(key))
+        .expect("live output for pane 1 must bypass catch_up directly onto outbox");
+    let last_history_idx = outbox_classes
+        .iter()
+        .rposition(|&(class, _)| class == OutboxClass::SeedHistory)
+        .expect("SeedHistory chunk present");
+    assert!(
+        live_idx < last_history_idx,
+        "live output ({live_idx}) must preempt pane 1's own queued SeedHistory ({last_history_idx}): {outbox_classes:?}"
+    );
+
+    while server.pump_attach_seeds() {}
+    // Drain outbox and simulate a backpressure shed -> resync must reuse TLNH (S3).
+    {
+        let client = server.client_mut(client_id).unwrap();
+        client.outbox.clear();
+        client.outbox_bytes = 0;
+        client.seed_queued_bytes = 0;
+        client.seed_catch_up_queued_bytes = 0;
+        client.seed = None;
+        client.resync_pending.insert(key);
+    }
+    while server.pump_attach_seeds() {}
+    let shed_frames = decode_outbox_frames(server.client(client_id).unwrap());
+    assert!(
+        shed_frames
+            .iter()
+            .any(|f| matches!(f, DecodedOutboxFrame::HistorySnapshot { pane_id: 1, .. })),
+        "backpressure-shed resync on Native client must reuse compact two-phase TLNH"
+    );
+
+    // Explicit RequestPaneReplay fallback must still force full VT (no HistorySnapshot).
+    {
+        let client = server.client_mut(client_id).unwrap();
+        client.outbox.clear();
+        client.outbox_bytes = 0;
+        client.seed_queued_bytes = 0;
+        client.seed_catch_up_queued_bytes = 0;
+        client.seed = None;
+    }
+    server.handle_message(
+        client_id,
+        ClientMessage::RequestPaneReplay {
+            pane_id: 1,
+            generation: 1,
+        },
+    );
+    while server.pump_attach_seeds() {}
+    let fallback_frames = decode_outbox_frames(server.client(client_id).unwrap());
+    assert!(
+        !fallback_frames
+            .iter()
+            .any(|f| matches!(f, DecodedOutboxFrame::HistorySnapshot { .. })),
+        "explicit RequestPaneReplay must always stream full VT replay"
     );
 }

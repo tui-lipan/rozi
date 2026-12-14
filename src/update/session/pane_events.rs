@@ -399,6 +399,7 @@ pub(super) fn apply_or_hold_geometry(
 /// The server is about to replay a shared pane from its own screen: after an attach, or after this
 /// client fell far enough behind that its output was shed. Start the pane over so the replay lands
 /// on an empty parser.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pane_reset(
     ctx: &mut Context<AppRoot>,
     epoch: u64,
@@ -407,10 +408,18 @@ pub(crate) fn pane_reset(
     cols: u16,
     rows: u16,
     cell: Option<tui_lipan::TerminalCellSize>,
+    history_pending: bool,
 ) -> Update {
     if epoch != ctx.state.runtime_epoch {
         if let Some(attachment) = ctx.state.background.get_mut(&epoch) {
-            reset_attachment_pane(attachment, pane_id, generation, (cols, rows), cell);
+            reset_attachment_pane(
+                attachment,
+                pane_id,
+                generation,
+                (cols, rows),
+                cell,
+                history_pending,
+            );
         }
         return Update::none();
     }
@@ -420,6 +429,7 @@ pub(crate) fn pane_reset(
         generation,
         (cols, rows),
         cell,
+        history_pending,
     ) {
         return Update::none();
     }
@@ -439,6 +449,7 @@ fn reset_attachment_pane(
     generation: u64,
     (cols, rows): (u16, u16),
     cell: Option<tui_lipan::TerminalCellSize>,
+    history_pending: bool,
 ) -> bool {
     match attachment.find_pane_mut(pane_id) {
         Some(pane) if pane.pty_generation == generation => {
@@ -447,6 +458,7 @@ fn reset_attachment_pane(
                 pane.terminal.apply_session_cell(cell);
             }
             pane.terminal.reset_for_replay(cols, rows);
+            pane.terminal.set_history_loading(history_pending);
             true
         }
         Some(pane) if pane.pty_generation > generation => false,
@@ -725,13 +737,53 @@ pub(crate) fn pane_history_snapshot(
             Update::none()
         }
         StepOutcome::Done { paint } => {
-            if paint && ctx.state.pane_is_rendered(pane_id) {
+            let mut update = if paint && ctx.state.pane_is_rendered(pane_id) {
                 Update::terminal_paint()
             } else {
                 Update::none()
+            };
+            if paint
+                && let Some(search_update) =
+                    crate::ops::search::restart_search_after_pane_output(ctx, pane_id)
+            {
+                update = update.merge(search_update);
             }
+            update
         }
         StepOutcome::More { paint } => {
+            // If scrollback search is already open with a query, finish hydrating immediately and
+            // rescan so the user sees results right away instead of waiting for tick slices.
+            if paint
+                && ctx
+                    .state
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| !search.input.text().trim().is_empty())
+                && let Some(search_update) =
+                    crate::ops::search::restart_search_after_pane_output(ctx, pane_id)
+            {
+                let mut update = if ctx.state.pane_is_rendered(pane_id) {
+                    Update::terminal_paint().merge(search_update)
+                } else {
+                    search_update
+                };
+                if ctx
+                    .state
+                    .attachment_for_epoch_mut(epoch)
+                    .and_then(|attachment| attachment.find_pane_mut(pane_id))
+                    .is_some_and(|pane| pane.terminal.take_history_hydration_failed())
+                {
+                    request_single_pane_replay(&ctx.state, epoch, pane_id, generation);
+                } else if ctx
+                    .state
+                    .attachment_for_epoch_mut(epoch)
+                    .and_then(|attachment| attachment.find_pane_mut(pane_id))
+                    .is_some_and(|pane| pane.terminal.has_pending_history())
+                {
+                    update = update.merge(schedule_history_hydration(ctx, epoch));
+                }
+                return update;
+            }
             let tick = schedule_history_hydration(ctx, epoch);
             if paint && ctx.state.pane_is_rendered(pane_id) {
                 Update::terminal_paint().merge(tick)
@@ -759,6 +811,7 @@ pub(crate) fn pane_history_fallback(
 pub(crate) fn history_hydration_tick(ctx: &mut Context<AppRoot>, epoch: u64) -> Update {
     let is_current = epoch == ctx.state.runtime_epoch;
     let mut painted_pane: Option<PaneId> = None;
+    let mut finished_pane: Option<PaneId> = None;
     let mut fallbacks: Vec<(PaneId, u64)> = Vec::new();
     let mut more_pending = false;
 
@@ -800,6 +853,7 @@ pub(crate) fn history_hydration_tick(ctx: &mut Context<AppRoot>, epoch: u64) -> 
                         }
                         Ok(false) => {
                             painted_pane = Some(pane.id);
+                            finished_pane = Some(pane.id);
                         }
                         Err(_) => {
                             fallbacks.push((pane.id, pane.pty_generation));
@@ -821,6 +875,13 @@ pub(crate) fn history_hydration_tick(ctx: &mut Context<AppRoot>, epoch: u64) -> 
         } else {
             Update::none()
         };
+    if is_current
+        && let Some(pane_id) = finished_pane
+        && let Some(search_update) =
+            crate::ops::search::restart_search_after_pane_output(ctx, pane_id)
+    {
+        update = update.merge(search_update);
+    }
     if more_pending {
         update = update.merge(schedule_history_hydration(ctx, epoch));
     }

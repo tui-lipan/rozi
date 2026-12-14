@@ -7809,6 +7809,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "history_pending": {
+              "description": "When true, Phase 2 binary scrollback history (`PaneHistorySnapshot`) will follow this\nviewport-only reset so search and copy UI know history is still loading.",
+              "type": "boolean"
+            },
             "pane_id": {
               "format": "uint32",
               "minimum": 0,

@@ -949,7 +949,9 @@ impl SessionServer {
                     client.outbox_bytes -= n;
                     match class {
                         OutboxClass::Normal => {}
-                        OutboxClass::SeedReplay => client.seed_queued_bytes -= n,
+                        OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
+                            client.seed_queued_bytes -= n
+                        }
                         OutboxClass::SeedCatchUp => client.seed_catch_up_queued_bytes -= n,
                     }
                     if client.front_offset >= front.bytes.len() {
@@ -1291,9 +1293,16 @@ impl SessionServer {
         let Some(client) = self.client_mut(id).filter(|c| c.attached) else {
             return;
         };
+        client.force_full_vt_resync.insert(key);
         if let Some(seed) = client.seed.as_mut().filter(|seed| !seed.baseline_queued) {
             // Defer to post-baseline full VT resync and drop any remaining binary history entry.
             seed.pending_history.retain(|(k, _)| *k != key);
+            if seed.history_snapshot.as_ref().is_some_and(|h| h.key == key)
+                && let Some(hist) = seed.history_snapshot.take()
+                && hist.mark_catching_up_on_finish
+            {
+                seed.manifest.insert(key, PaneSeedState::CatchingUp);
+            }
             if seed.outdated.insert(key) {
                 client.requeued_panes += 1;
             }
@@ -1462,10 +1471,23 @@ impl SessionServer {
                 .filter(|key| live.contains(key))
                 .collect();
             if stale.is_empty() {
+                client.force_full_vt_resync.clear();
                 continue;
             }
             self.resync_totals.started += 1;
-            client.seed = Some(AttachSeedState::resync(&live, stale));
+            let mut seed = AttachSeedState::resync(&live, stale.clone());
+            // Shed panes on Native clients reuse the compact two-phase TLNH path instead of
+            // blasting full VT; panes explicitly requested via `RequestPaneReplay` stay forced to
+            // full VT so a decode or width fallback can never loop.
+            seed.binary_history = client
+                .capabilities
+                .supports(protocol::Capability::NativePaneSnapshot1);
+            seed.force_full_vt = stale
+                .iter()
+                .copied()
+                .filter(|key| client.force_full_vt_resync.remove(key))
+                .collect();
+            client.seed = Some(seed);
         }
     }
 
@@ -1707,26 +1729,63 @@ impl SessionServer {
     }
 
     fn pump_history_chunk(&mut self, id: ClientId, remaining: &mut usize) -> bool {
-        let Some((key, payload_len, available, started, is_last)) =
-            self.seeding_client(id).and_then(|client| {
-                let hist = client.seed.as_ref()?.history_snapshot.as_ref()?;
-                let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
-                let payload_budget = available
-                    .min(*remaining)
-                    .saturating_sub(protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD);
-                let rem_usize = usize::try_from(hist.remaining).unwrap_or(usize::MAX);
-                let payload_len = SEED_CHUNK.min(payload_budget).min(rem_usize);
-                Some((
-                    hist.key,
-                    payload_len,
-                    available,
-                    hist.started,
-                    payload_len as u64 == hist.remaining,
-                ))
-            })
+        let Some((
+            key,
+            payload_len,
+            available,
+            started,
+            is_last,
+            mark_catching_up,
+            anchor_epoch,
+            anchor_cols,
+        )) = self.seeding_client(id).and_then(|client| {
+            let hist = client.seed.as_ref()?.history_snapshot.as_ref()?;
+            let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
+            let payload_budget = available
+                .min(*remaining)
+                .saturating_sub(protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD);
+            let rem_usize = usize::try_from(hist.remaining).unwrap_or(usize::MAX);
+            let payload_len = SEED_CHUNK.min(payload_budget).min(rem_usize);
+            Some((
+                hist.key,
+                payload_len,
+                available,
+                hist.started,
+                payload_len as u64 == hist.remaining,
+                hist.mark_catching_up_on_finish,
+                hist.anchor_epoch,
+                hist.anchor_cols,
+            ))
+        })
         else {
             return true;
         };
+        // If live output cleared scrollback (`CSI 3 J` / `RIS`) or resized columns while a direct
+        // Phase 2 stream was in flight, abort the stale TLNH stream without sending END and
+        // schedule a clean post-baseline resync so cleared history is never resurrected.
+        if !mark_catching_up {
+            let diverged = self.panes.get_mut(&key.pane_id).is_none_or(|pane| {
+                pane.exited.is_some()
+                    || pane.generation != key.generation
+                    || pane.cols != anchor_cols
+                    || pane
+                        .screen_without_change()
+                        .scrollback_lineage()
+                        .history_epoch
+                        != anchor_epoch
+            });
+            if diverged {
+                if let Some(client) = self.client_mut(id)
+                    && let Some(seed) = client.seed.as_mut()
+                {
+                    seed.history_snapshot = None;
+                    if seed.outdated.insert(key) {
+                        client.requeued_panes += 1;
+                    }
+                }
+                return true;
+            }
+        }
         if available <= protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD || payload_len == 0 {
             return false;
         }
@@ -1762,10 +1821,15 @@ impl SessionServer {
             return true;
         };
         let frame_len = frame.len();
+        let outbox_class = if mark_catching_up {
+            OutboxClass::SeedReplay
+        } else {
+            OutboxClass::SeedHistory
+        };
         if !self.queue_attach_frame(
             id,
             frame,
-            OutboxClass::SeedReplay,
+            outbox_class,
             Some(key),
             "attach-seed-outbox-overflow",
         ) {
@@ -1853,7 +1917,7 @@ impl SessionServer {
                 .and_then(|client| client.seed.as_mut())
                 .expect("active seed");
             seed.pending.pop_front();
-            seed.binary_history
+            seed.binary_history && !seed.force_full_vt.contains(&key)
         };
         let export_started = Instant::now();
         let snapshot = self
@@ -1912,6 +1976,7 @@ impl SessionServer {
         let resync_export = snapshot.is_some() && seed.kind == SeedKind::Resync;
         if let Some((spool, remaining, cols, rows, cell, pending_anchor)) = snapshot {
             seed.manifest.insert(key, PaneSeedState::Replaying);
+            let history_pending = pending_anchor.is_some();
             if let Some(anchor) = pending_anchor {
                 seed.pending_history.push_back((key, anchor));
             }
@@ -1924,6 +1989,7 @@ impl SessionServer {
                     rows,
                     cell_width: cell.width,
                     cell_height: cell.height,
+                    history_pending,
                 }),
                 spool,
                 remaining,
@@ -1960,13 +2026,19 @@ impl SessionServer {
         }
 
         enum HistoryPlan {
-            Direct(PaneReplayStorage, u64),
+            Direct {
+                spool: PaneReplayStorage,
+                len: u64,
+                epoch: u64,
+                cols: u16,
+            },
             AtomicViewportAndHistory {
                 cols: u16,
                 rows: u16,
                 cell: tui_lipan::TerminalCellSize,
                 vp_spool: PaneReplayStorage,
                 vp_len: u64,
+                epoch: u64,
                 hist: Option<(PaneReplayStorage, u64)>,
             },
             AtomicFullVt {
@@ -2005,7 +2077,12 @@ impl SessionServer {
                         && let Ok((spool, len)) = writer.finish()
                         && len > 0
                     {
-                        return HistoryPlan::Direct(spool, len);
+                        return HistoryPlan::Direct {
+                            spool,
+                            len,
+                            epoch: lineage.history_epoch,
+                            cols,
+                        };
                     }
                 }
                 // Lineage, geometry, or image state changed between Phase 1 and Phase 2: capture a
@@ -2021,6 +2098,7 @@ impl SessionServer {
                             cell,
                             vp_spool,
                             vp_len,
+                            epoch: lineage.history_epoch,
                             hist: None,
                         };
                     }
@@ -2035,6 +2113,7 @@ impl SessionServer {
                             cell,
                             vp_spool,
                             vp_len,
+                            epoch: lineage.history_epoch,
                             hist: Some((hist_spool, hist_len)),
                         };
                     }
@@ -2063,7 +2142,12 @@ impl SessionServer {
         let mut added_bytes = 0u64;
         if let Some(client) = self.client_mut(id) {
             match plan {
-                HistoryPlan::Direct(spool, len) => {
+                HistoryPlan::Direct {
+                    spool,
+                    len,
+                    epoch,
+                    cols,
+                } => {
                     added_bytes = len;
                     if let Some(seed) = client.seed.as_mut() {
                         seed.history_snapshot = Some(PaneHistoryReplay {
@@ -2072,6 +2156,8 @@ impl SessionServer {
                             remaining: len,
                             started: false,
                             mark_catching_up_on_finish: false,
+                            anchor_epoch: epoch,
+                            anchor_cols: cols,
                         });
                     }
                 }
@@ -2081,9 +2167,11 @@ impl SessionServer {
                     cell,
                     vp_spool,
                     vp_len,
+                    epoch,
                     hist,
                 } => {
                     let hist_len = hist.as_ref().map_or(0, |(_, l)| *l);
+                    let history_pending = hist.is_some();
                     added_bytes = vp_len + hist_len;
                     let _ = client.purge_outbox_pane(key);
                     if let Some(seed) = client.seed.as_mut() {
@@ -2098,6 +2186,7 @@ impl SessionServer {
                                 rows,
                                 cell_width: cell.width,
                                 cell_height: cell.height,
+                                history_pending,
                             }),
                             spool: vp_spool,
                             remaining: vp_len,
@@ -2107,6 +2196,8 @@ impl SessionServer {
                                 remaining,
                                 started: false,
                                 mark_catching_up_on_finish: true,
+                                anchor_epoch: epoch,
+                                anchor_cols: cols,
                             }),
                         });
                     }
@@ -2132,6 +2223,7 @@ impl SessionServer {
                                 rows,
                                 cell_width: cell.width,
                                 cell_height: cell.height,
+                                history_pending: false,
                             }),
                             spool,
                             remaining: len,

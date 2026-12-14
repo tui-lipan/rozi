@@ -751,10 +751,9 @@ fn decode_history_snapshot_frame<T>(payload: &[u8]) -> std::io::Result<Frame<T>>
     if payload[12] != 0 {
         return Err(invalid_frame("pane history snapshot must be shared"));
     }
+    // Pass raw flags through so unknown future flag bits trigger per-pane VT fallback in
+    // `HistorySnapshotReassembler` instead of dropping the whole session connection.
     let flags = payload[PANE_FRAME_HEADER_LEN];
-    if flags & !VALID_HISTORY_SNAPSHOT_FLAGS != 0 {
-        return Err(invalid_frame("invalid pane history snapshot flags"));
-    }
     let pane_id = u32::from_be_bytes(payload[..4].try_into().expect("slice length"));
     let generation = u64::from_be_bytes(payload[4..12].try_into().expect("slice length"));
     Ok(Frame::PaneHistorySnapshot {

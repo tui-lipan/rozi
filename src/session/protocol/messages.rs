@@ -846,6 +846,10 @@ pub enum ServerMessage {
         cell_width: u16,
         /// See `cell_width`.
         cell_height: u16,
+        /// When true, Phase 2 binary scrollback history (`PaneHistorySnapshot`) will follow this
+        /// viewport-only reset so search and copy UI know history is still loading.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        history_pending: bool,
     },
     Exited {
         pane_id: PaneId,

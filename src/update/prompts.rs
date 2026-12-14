@@ -51,12 +51,9 @@ pub(super) fn search_select(ctx: &mut Context<AppRoot>, index: usize) -> Update 
 
 pub(super) fn search_activate(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     select_search_match(ctx, index);
-    if ctx
-        .state
-        .search
-        .as_ref()
-        .is_some_and(|search| search.refresh_matches.is_some())
-    {
+    if ctx.state.search.as_ref().is_some_and(|search| {
+        search.refresh_matches.is_some() || (search.matches.is_empty() && search.history_loading)
+    }) {
         request_search_focus(ctx);
         return Update::full();
     }

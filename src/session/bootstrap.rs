@@ -1061,6 +1061,7 @@ pub(crate) fn server_message_to_msg(epoch: u64, frame: Frame<ServerMessage>) -> 
                 rows,
                 cell_width,
                 cell_height,
+                history_pending,
             } => Msg::SessionPaneReset {
                 epoch,
                 pane_id,
@@ -1068,6 +1069,7 @@ pub(crate) fn server_message_to_msg(epoch: u64, frame: Frame<ServerMessage>) -> 
                 cols,
                 rows,
                 cell: protocol::wire_cell(cell_width, cell_height),
+                history_pending,
             },
             ServerMessage::Exited {
                 pane_id,

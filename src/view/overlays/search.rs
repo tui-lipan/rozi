@@ -224,6 +224,8 @@ fn scrollback_search_empty_text(search: &ScrollbackSearchState, query: &str) -> 
         "Type to search scrollback".to_string()
     } else if search.scan.is_some() {
         "Scanning…".to_string()
+    } else if search.history_loading {
+        "Loading history…".to_string()
     } else {
         format!("No matches for `{query}`")
     }

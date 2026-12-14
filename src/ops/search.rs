@@ -26,12 +26,21 @@ pub(crate) fn open_search(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 /// Open scrollback search scoped to pane `target`.
+/// Whether any pane in the active search scope is still awaiting Phase 2 scrollback history.
+fn scope_history_loading(state: &State, target: PaneId, scope: SearchScope) -> bool {
+    panes_in_scope(state, target, scope)
+        .into_iter()
+        .any(|id| find_pane(state, id).is_some_and(|pane| pane.terminal.is_history_loading()))
+}
+
 pub(crate) fn open_search_in(
     ctx: &mut Context<AppRoot>,
     target: crate::pane::id::PaneId,
 ) -> Update {
     invalidate_search_scan(&mut ctx.state);
-    ctx.state.search = Some(ScrollbackSearchState::new(target));
+    let mut search = ScrollbackSearchState::new(target);
+    search.history_loading = scope_history_loading(&ctx.state, target, search.scope);
+    ctx.state.search = Some(search);
     ctx.state.keybindings = None;
     ctx.state.show_palette = false;
     ctx.state.mode = crate::state::Mode::Normal;
@@ -52,7 +61,9 @@ pub(crate) fn open_search_from_copy_mode(ctx: &mut Context<AppRoot>) -> Update {
         return Update::full();
     };
     invalidate_search_scan(&mut ctx.state);
-    ctx.state.search = Some(ScrollbackSearchState::from_copy_mode(target));
+    let mut search = ScrollbackSearchState::from_copy_mode(target);
+    search.history_loading = scope_history_loading(&ctx.state, target, search.scope);
+    ctx.state.search = Some(search);
     ctx.state.keybindings = None;
     ctx.state.show_palette = false;
     // Keep Mode::Copy so confirm/cancel can restore the copy-mode cursor path.
@@ -180,7 +191,9 @@ fn recompute_search_inner(ctx: &mut Context<AppRoot>, refresh_after_output: bool
             .collect::<Vec<_>>();
         (panes, pane_ends)
     });
+    let history_loading = scope_history_loading(&ctx.state, target, scope);
     if let Some(search) = ctx.state.search.as_mut() {
+        search.history_loading = history_loading;
         if refresh_after_output {
             search.refresh_matches = Some(Vec::new());
         } else {
@@ -240,10 +253,32 @@ pub(crate) fn restart_search_after_pane_output(
     }
 
     let affected = ctx.state.search.as_ref().is_some_and(|search| {
-        !search.input.text().trim().is_empty()
-            && panes_in_scope(&ctx.state, search.target, search.scope).contains(&pane_id)
+        panes_in_scope(&ctx.state, search.target, search.scope).contains(&pane_id)
     });
-    affected.then(|| recompute_search_inner(ctx, true))
+    if !affected {
+        return None;
+    }
+    let has_query = ctx
+        .state
+        .search
+        .as_ref()
+        .is_some_and(|search| !search.input.text().trim().is_empty());
+    if has_query {
+        return Some(recompute_search_inner(ctx, true));
+    }
+    let (target, scope) = ctx
+        .state
+        .search
+        .as_ref()
+        .map(|search| (search.target, search.scope))?;
+    let loading = scope_history_loading(&ctx.state, target, scope);
+    if let Some(search) = ctx.state.search.as_mut()
+        && search.history_loading != loading
+    {
+        search.history_loading = loading;
+        return Some(Update::full());
+    }
+    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,10 +378,15 @@ fn finish_search_scan(
     purged: bool,
 ) -> SearchScanAdvance {
     let complete = chunk.truncated || scan.pane_index >= scan.panes.len();
+    let history_loading = state
+        .search
+        .as_ref()
+        .is_some_and(|search| scope_history_loading(state, search.target, search.scope));
     let search = state
         .search
         .as_mut()
         .expect("search survived synchronous scan");
+    search.history_loading = history_loading;
     if let Some(refresh_matches) = search.refresh_matches.as_mut() {
         refresh_matches.extend(chunk.matches);
     } else {

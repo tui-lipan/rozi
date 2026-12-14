@@ -1110,6 +1110,8 @@ pub enum Msg {
         rows: u16,
         /// See [`Msg::SessionResized`]'s `cell`.
         cell: Option<tui_lipan::TerminalCellSize>,
+        /// True when Phase 2 binary scrollback history will follow this viewport-only reset.
+        history_pending: bool,
     },
     /// Validated binary scrollback history snapshot decoded off the UI thread.
     SessionPaneHistorySnapshot {

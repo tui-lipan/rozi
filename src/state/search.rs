@@ -73,6 +73,8 @@ pub struct ScrollbackSearchState {
     pub current: usize,
     pub truncated: bool,
     pub scan: Option<ScrollbackSearchScan>,
+    /// True while any pane in the search scope is still awaiting Phase 2 binary scrollback history.
+    pub history_loading: bool,
     pub status: String,
     /// When true, confirm/cancel returns to copy mode and Enter parks the copy cursor on the match.
     pub from_copy_mode: bool,
@@ -91,6 +93,7 @@ impl ScrollbackSearchState {
             current: 0,
             truncated: false,
             scan: None,
+            history_loading: false,
             status: "Type to search scrollback".to_string(),
             from_copy_mode: false,
         }
@@ -104,9 +107,17 @@ impl ScrollbackSearchState {
     }
 
     pub fn refresh_match_status(&mut self) {
-        let progress = if self.scan.is_some() { "…" } else { "" };
+        let progress = if self.scan.is_some() || self.history_loading {
+            "…"
+        } else {
+            ""
+        };
         if self.matches.is_empty() {
-            self.status = format!("0 matches{progress} ({})", self.scope.label());
+            if self.history_loading && self.scan.is_none() {
+                self.status = format!("Loading history… ({})", self.scope.label());
+            } else {
+                self.status = format!("0 matches{progress} ({})", self.scope.label());
+            }
             return;
         }
         let suffix = if self.truncated { "+" } else { "" };

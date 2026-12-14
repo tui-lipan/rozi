@@ -445,13 +445,20 @@ struct PickReport {
 
 /// Buffer size for streaming newline-delimited control responses directly to the IPC socket,
 /// avoiding a whole-response `String` allocation for multi-megabyte captures.
-const CONTROL_RESPONSE_BUF_CAPACITY: usize = 128 * 1024;
+const CONTROL_RESPONSE_BUF_CAPACITY: usize = 64 * 1024;
 
 fn write_control_response_to<W: Write>(writer: W, response: &ControlResponse) -> io::Result<()> {
     let mut writer = io::BufWriter::with_capacity(CONTROL_RESPONSE_BUF_CAPACITY, writer);
-    serde_json::to_writer(&mut writer, response).map_err(io::Error::other)?;
-    writer.write_all(b"\n")?;
-    writer.flush()
+    let result = serde_json::to_writer(&mut writer, response)
+        .map_err(io::Error::from)
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush());
+    if result.is_err() {
+        // Drop buffered bytes without letting `BufWriter::drop` attempt a second blocking flush
+        // against a stalled reader (which would burn another `SO_SNDTIMEO` interval).
+        let _ = writer.into_parts();
+    }
+    result
 }
 
 fn write_control_response(stream: &mut IpcConnection, response: &ControlResponse) {
@@ -1042,5 +1049,36 @@ mod tests {
         let mut streamed = Vec::new();
         write_control_response_to(&mut streamed, &response).unwrap();
         assert_eq!(streamed, expected.as_bytes());
+    }
+
+    #[test]
+    fn streamed_control_response_does_not_retry_flush_on_write_error() {
+        struct CountingFailWriter {
+            writes: usize,
+        }
+        impl Write for CountingFailWriter {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                Err(io::Error::new(io::ErrorKind::TimedOut, "stalled reader"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let response = ControlResponse::ok_pane_capture(PaneCapture {
+            id: 1,
+            title: None,
+            content: CaptureContent::Text {
+                text: "x".repeat(CONTROL_RESPONSE_BUF_CAPACITY * 2),
+            },
+        });
+        let mut sink = CountingFailWriter { writes: 0 };
+        let err = write_control_response_to(&mut sink, &response).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            sink.writes, 1,
+            "BufWriter::drop must not attempt a second blocking write after an error"
+        );
     }
 }

@@ -313,6 +313,7 @@ pub struct SessionServer {
     media: media::MediaPipeline,
     last_snapshot: Instant,
     last_runtime_poll: Instant,
+    pending_process_scan: Option<mpsc::Receiver<crate::platform::process::LazyProcessScan>>,
     #[cfg(feature = "ghostty-engine")]
     idle_compression: idle_compression::IdleCompression,
     last_attached_count: u32,
@@ -2212,6 +2213,7 @@ impl SessionServer {
             media: media::MediaPipeline::default(),
             last_snapshot: Instant::now(),
             last_runtime_poll: Instant::now(),
+            pending_process_scan: None,
             #[cfg(feature = "ghostty-engine")]
             idle_compression: Default::default(),
             last_attached_count: 0,

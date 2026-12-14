@@ -1167,6 +1167,75 @@ impl SessionServer {
         self.note_outbox_high_water();
     }
 
+    /// Order live panes deterministically for an attaching client, putting the client's initial
+    /// visible workspace ahead of hidden workspaces and other windows so visible panes paint first.
+    fn ordered_attach_seed_panes(&self, id: ClientId) -> Vec<PaneSeedKey> {
+        let mut ordered = Vec::with_capacity(self.panes.len());
+        let mut seen = std::collections::HashSet::with_capacity(self.panes.len());
+        let mut push_live = |pane_id: PaneId| {
+            let Some(pane) = self.panes.get(&pane_id) else {
+                return;
+            };
+            if pane.exited.is_some() || !seen.insert(pane_id) {
+                return;
+            }
+            ordered.push(PaneSeedKey {
+                pane_id,
+                generation: pane.generation,
+            });
+        };
+
+        if let Some(layout) = self.layout.as_ref() {
+            let client_window = self.client(id).and_then(|client| client.window);
+            let mut workspaces: Vec<_> = layout.workspaces.iter().collect();
+            workspaces.sort_by_key(|ws| ws.index);
+
+            let primary_index = workspaces
+                .iter()
+                .find(|ws| ws.window == client_window)
+                .or_else(|| workspaces.iter().find(|ws| ws.window.is_none()))
+                .or_else(|| workspaces.first())
+                .map(|ws| ws.index);
+
+            // 1. Client's initial visible workspace in layout order.
+            if let Some(primary) = primary_index {
+                for ws in workspaces.iter().filter(|ws| ws.index == primary) {
+                    for pane in &ws.panes {
+                        push_live(pane.pane_id);
+                    }
+                }
+            }
+            // 2. Remaining workspaces belonging to this client's window, then other windows.
+            for same_window in [true, false] {
+                for ws in &workspaces {
+                    if Some(ws.index) == primary_index {
+                        continue;
+                    }
+                    if (ws.window == client_window) != same_window {
+                        continue;
+                    }
+                    for pane in &ws.panes {
+                        push_live(pane.pane_id);
+                    }
+                }
+            }
+        }
+
+        // 3. Any live panes not placed in the layout (or when no layout is committed yet).
+        let mut rest: Vec<_> = self
+            .panes
+            .iter()
+            .filter(|(pane_id, pane)| pane.exited.is_none() && !seen.contains(pane_id))
+            .map(|(pane_id, pane)| PaneSeedKey {
+                pane_id: *pane_id,
+                generation: pane.generation,
+            })
+            .collect();
+        rest.sort_unstable();
+        ordered.extend(rest);
+        ordered
+    }
+
     /// Establish the pane manifest for a freshly attached client.
     ///
     /// No replay bytes are exported here. [`Self::pump_attach_seeds`] exports at most one pane per
@@ -1174,15 +1243,7 @@ impl SessionServer {
     /// still pending export is already represented by that future snapshot and is suppressed;
     /// output after export is retained behind the complete baseline.
     pub(super) fn enqueue_attach_seeds(&mut self, id: ClientId) {
-        let panes: Vec<_> = self
-            .panes
-            .iter()
-            .filter(|(_, pane)| pane.exited.is_none())
-            .map(|(pane_id, pane)| PaneSeedKey {
-                pane_id: *pane_id,
-                generation: pane.generation,
-            })
-            .collect();
+        let panes = self.ordered_attach_seed_panes(id);
         let mut statuses: Vec<_> = self
             .panes
             .iter()
@@ -1199,6 +1260,63 @@ impl SessionServer {
             client.seed = Some(seed);
         }
         self.note_attach_seed_high_water();
+    }
+
+    /// Whether any attached client has attach-seed or resync work that can advance immediately on
+    /// the next server iteration without waiting for socket writability or in-flight media.
+    ///
+    /// Keeps the server pumping multi-pane and multi-chunk seeds back to back instead of sleeping
+    /// [`SERVER_ACTIVE_WAIT`] between ticks while still sleeping normally under backpressure.
+    pub(super) fn has_runnable_seed_work(&self) -> bool {
+        for client in &self.clients {
+            if !client.attached || client.transport_closed || client.revoked_at.is_some() {
+                continue;
+            }
+            if client.seed.is_none() {
+                if !client.resync_pending.is_empty()
+                    && client.outbox_bytes <= RESYNC_START_BACKLOG
+                    && client.resync_pending.iter().any(|key| {
+                        self.panes.get(&key.pane_id).is_some_and(|pane| {
+                            pane.exited.is_none() && pane.generation == key.generation
+                        })
+                    })
+                {
+                    return true;
+                }
+                continue;
+            }
+            let Some(seed) = client.seed.as_ref() else {
+                continue;
+            };
+            if seed.baseline_queued {
+                continue;
+            }
+            let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
+            let runnable = match self.next_attach_seed_work(client.id) {
+                AttachSeedWork::Done => false,
+                AttachSeedWork::Complete | AttachSeedWork::FinishReplay => true,
+                AttachSeedWork::BeginPane(key) => !self.media.blocks_replay(key),
+                AttachSeedWork::ProgramStatus(_) => seed
+                    .program_status_frame
+                    .as_ref()
+                    .is_none_or(|frame| frame.len() <= available),
+                AttachSeedWork::ReplayReset => seed
+                    .replay
+                    .as_ref()
+                    .and_then(|replay| replay.reset_frame.as_ref())
+                    .is_some_and(|frame| {
+                        frame.len() <= available && frame.len() <= SEED_PUMP_BYTES_PER_TICK
+                    }),
+                AttachSeedWork::ReplayChunk => available > protocol::PANE_OUTPUT_FRAME_OVERHEAD,
+                AttachSeedWork::CatchUp => seed.catch_up.front().is_some_and(|frame| {
+                    frame.bytes.len() <= available && frame.bytes.len() <= SEED_PUMP_BYTES_PER_TICK
+                }),
+            };
+            if runnable {
+                return true;
+            }
+        }
+        false
     }
 
     /// Advance all active attach streams under one byte budget and one export budget.

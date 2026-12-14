@@ -907,6 +907,165 @@ fn attach_timeout_reseeds_an_unfinished_string_without_forwarding_its_tail() {
 }
 
 #[test]
+fn attach_seeds_prioritize_visible_workspace_panes_deterministically() {
+    use crate::layout::shared::{
+        SHARED_LAYOUT_VERSION, SharedLayout, SharedLayoutKind, SharedPane, SharedPaneGeometry,
+        SharedSplitAxis, SharedWorkspace,
+    };
+
+    let shared_pane = |pane_id: PaneId| SharedPane {
+        pane_id,
+        generation: 1,
+        title: None,
+        profile_name: None,
+        cwd: None,
+        launch: None,
+        replay: false,
+        keep_open: false,
+        floating: false,
+        pinned: false,
+        fullscreen: false,
+        rect: None,
+        scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
+    };
+    let workspace = |index: usize, window: Option<u64>, panes: &[PaneId]| SharedWorkspace {
+        index,
+        name: None,
+        synchronized: false,
+        layout: SharedLayoutKind::Dwindle,
+        start_axis: SharedSplitAxis::Horizontal,
+        split_ratios: Vec::new(),
+        tree: None,
+        panes: panes.iter().copied().map(shared_pane).collect(),
+        window,
+        reopen: None,
+        canvas: None,
+    };
+
+    let mut server = SessionServer::new_named("dev");
+    for pane_id in [10, 20, 30, 40, 50, 60, 70] {
+        server.panes.insert(pane_id, test_pane(1));
+    }
+    let mut exited = test_pane(1);
+    exited.exited = Some(0);
+    server.panes.insert(99, exited);
+
+    // Intentionally insert workspaces out of index order to verify deterministic index ordering.
+    server.layout = Some(SharedLayout {
+        version: SHARED_LAYOUT_VERSION,
+        canvas_cols: 80,
+        canvas_rows: 24,
+        pane_geometry: SharedPaneGeometry::default(),
+        workspaces: vec![
+            workspace(1, None, &[30, 10]),
+            workspace(2, Some(77), &[60, 50]),
+            workspace(0, None, &[40, 20]),
+        ],
+    });
+
+    let (main_client, _main_stream) = attach_client(&mut server);
+    server.enqueue_attach_seeds(main_client);
+    let main_order: Vec<PaneId> = server
+        .client(main_client)
+        .unwrap()
+        .seed
+        .as_ref()
+        .unwrap()
+        .pending
+        .iter()
+        .map(|key| key.pane_id)
+        .collect();
+    assert_eq!(
+        main_order,
+        vec![40, 20, 30, 10, 60, 50, 70],
+        "main client must seed its initial workspace first, then other workspaces, then unplaced"
+    );
+
+    let (win_client, _win_stream) = attach_client(&mut server);
+    server.client_mut(win_client).unwrap().window = Some(77);
+    server.enqueue_attach_seeds(win_client);
+    let win_order: Vec<PaneId> = server
+        .client(win_client)
+        .unwrap()
+        .seed
+        .as_ref()
+        .unwrap()
+        .pending
+        .iter()
+        .map(|key| key.pane_id)
+        .collect();
+    assert_eq!(
+        win_order,
+        vec![60, 50, 40, 20, 30, 10, 70],
+        "window client must seed its own window's initial workspace first"
+    );
+}
+
+#[test]
+fn runnable_seed_work_tracks_send_window_and_completion() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = test_pane(1);
+    pane1.screen_mut().process_bytes(b"pane-1 content\r\n");
+    let mut pane2 = test_pane(1);
+    pane2.screen_mut().process_bytes(b"pane-2 content\r\n");
+    server.panes.insert(1, pane1);
+    server.panes.insert(2, pane2);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    assert!(
+        !server.has_runnable_seed_work(),
+        "idle client with no seed has no runnable seed work"
+    );
+
+    server.enqueue_attach_seeds(client_id);
+    assert!(
+        server.has_runnable_seed_work(),
+        "pending attach seed panes are immediately runnable"
+    );
+
+    // One pump tick exports pane 1 and leaves pane 2 pending.
+    assert!(server.pump_attach_seeds());
+    assert!(
+        server.has_runnable_seed_work(),
+        "second pending pane remains runnable without sleeping"
+    );
+
+    // Simulate a backpressured socket with a full send window while replay chunks are queued.
+    let saved_outbox_bytes = server.client(client_id).unwrap().outbox_bytes;
+    let first_key = PaneSeedKey {
+        pane_id: 2,
+        generation: 1,
+    };
+    server.begin_pane_replay(client_id, first_key);
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW;
+    assert!(
+        !server.has_runnable_seed_work(),
+        "full send window must not spin the server loop"
+    );
+
+    server.client_mut(client_id).unwrap().outbox_bytes = saved_outbox_bytes;
+    assert!(
+        server.has_runnable_seed_work(),
+        "draining the outbox makes queued replay runnable again"
+    );
+
+    server.client_mut(client_id).unwrap().transport_closed = true;
+    assert!(
+        !server.has_runnable_seed_work(),
+        "closed client transport must not spin the server loop"
+    );
+
+    server.client_mut(client_id).unwrap().transport_closed = false;
+    while server.pump_attach_seeds() {
+        clear_outboxes(&mut server, &[client_id]);
+    }
+    assert!(
+        !server.has_runnable_seed_work(),
+        "completed attach baseline has no runnable seed work"
+    );
+}
+
+#[test]
 fn attach_replay_restores_retained_kitty_images() {
     let mut pane = test_pane(3);
     pane.screen_mut()

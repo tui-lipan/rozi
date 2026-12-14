@@ -1155,8 +1155,8 @@ struct AttachSeedState {
 }
 
 impl AttachSeedState {
-    fn new(mut panes: Vec<PaneSeedKey>) -> Self {
-        panes.sort_by_key(|pane| (pane.pane_id, pane.generation));
+    /// Create attach-seed state preserving the caller's deterministic pane priority order.
+    fn new(panes: Vec<PaneSeedKey>) -> Self {
         let manifest = panes
             .iter()
             .copied()
@@ -2287,6 +2287,10 @@ impl SessionServer {
             // following wait instead of being lost behind it.
             let seen = self.events.wakes();
             let activity = self.pump_iteration(&mut listener, &mut no_client_since)?;
+            if self.has_runnable_seed_work() {
+                idle_wait.quiet_rounds = 0;
+                continue;
+            }
             let wake = self.idle_wake(readiness.as_ref(), &mut readiness_set, &listener);
             let timeout = idle_wait.next_timeout(!self.clients.is_empty(), activity, wake);
             let timeout = self.graphics_pacing_timeout(timeout);

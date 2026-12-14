@@ -672,6 +672,33 @@ fn server_panes_never_inherit_the_starting_panes_rozi_environment() {
     }
 }
 
+/// Codex runs each tool command with colour off, `cat` pagers and a pinned locale. A server started
+/// from one must not pass them on, or agents in its panes draw without colour. A user's own
+/// `NO_COLOR` still reaches every pane.
+#[cfg(unix)]
+#[test]
+fn server_panes_drop_a_codex_tool_calls_overrides_but_keep_a_users_no_color() {
+    rozi::test_support::isolate_user_dirs();
+    let codex = [
+        ("CODEX_CI", "1"),
+        ("CODEX_THREAD_ID", "planted-thread"),
+        ("NO_COLOR", "1"),
+        ("PAGER", "cat"),
+        ("LC_ALL", "C.UTF-8"),
+    ];
+    let mut command = cli();
+    command.envs(codex);
+    let env = headless_pane_environment("codex-env", command);
+    for (key, _) in codex {
+        assert!(!env.contains_key(key), "{key} leaked into the pane");
+    }
+
+    let mut command = cli();
+    command.env_remove("CODEX_CI").env("NO_COLOR", "1");
+    let env = headless_pane_environment("user-no-color", command);
+    assert_eq!(env.get("NO_COLOR").map(String::as_str), Some("1"));
+}
+
 /// A server can outlive the desktop it started from, so a pane gets the desktop running on the host
 /// now, never the server's copy, and a display whose socket is gone does not count.
 #[cfg(target_os = "linux")]

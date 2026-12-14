@@ -30,6 +30,40 @@ pub const DESKTOP_SESSION_VARIABLES: &[&str] = &[
     "XDG_SESSION_TYPE",
 ];
 
+/// What a Codex tool call sets for its own shell, overwriting the user's values.
+///
+/// Codex runs each command non-interactively, so it turns colour and paging off and pins the
+/// locale. A session server started from such a command would hand all of it to every pane, where
+/// programs then draw without colour. `CODEX_CI` marks that shell; the rest name the call itself.
+const CODEX_TOOL_CALL_VARIABLES: &[&str] = &[
+    "NO_COLOR",
+    "PAGER",
+    "GIT_PAGER",
+    "GH_PAGER",
+    "LC_ALL",
+    "LC_CTYPE",
+    "CODEX_CI",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_TOOL_CALL_ID",
+    "CODEX_VERSION",
+    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+];
+
+/// The variables a new pane must not inherit from the process that started this server because
+/// they describe an agent's tool call rather than a terminal.
+pub fn agent_tool_call_variables() -> &'static [&'static str] {
+    agent_tool_call_variables_with(|name| std::env::var_os(name).is_some())
+}
+
+fn agent_tool_call_variables_with(set: impl Fn(&str) -> bool) -> &'static [&'static str] {
+    if set("CODEX_CI") {
+        CODEX_TOOL_CALL_VARIABLES
+    } else {
+        &[]
+    }
+}
+
 /// How long a pane spawn waits for the host's service manager before going without a desktop.
 #[cfg(target_os = "linux")]
 const USER_MANAGER_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
@@ -211,6 +245,14 @@ fn forwarded_client_environment_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_codex_tool_call_shell_loses_its_colour_and_pager_overrides() {
+        let removed = agent_tool_call_variables_with(|name| name == "CODEX_CI");
+        assert!(removed.contains(&"NO_COLOR") && removed.contains(&"PAGER"));
+        // A user's own `NO_COLOR` is a preference every pane honours.
+        assert!(agent_tool_call_variables_with(|name| name == "NO_COLOR").is_empty());
+    }
 
     #[test]
     fn configured_variables_extend_desktop_allowlist_without_duplicates() {

@@ -2907,6 +2907,7 @@ fn pty_config(
     let mut config = INHERITED_ENV_REMOVED
         .iter()
         .chain(crate::platform::environment::DESKTOP_SESSION_VARIABLES)
+        .chain(crate::platform::environment::agent_tool_call_variables())
         .fold(config, |config, key| config.env_remove(*key))
         .env("TERM_PROGRAM", crate::pane::TERMINAL_PROGRAM)
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))

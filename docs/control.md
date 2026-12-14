@@ -630,6 +630,9 @@ A pane opened this way receives `ROZI`, `ROZI_PANE`, `ROZI_SESSION_INSTANCE`, `R
 `--here` gets the calling pane's `SSH_CONNECTION`. On Linux with a systemd user session,
 it gets the desktop variables, such as `DISPLAY` and `WAYLAND_DISPLAY`, of the desktop running on that
 machine at that moment. With no running desktop, it has none.
+When a Codex tool command started the session, a pane does not inherit the colour, pager and locale
+overrides Codex sets for that command, such as `NO_COLOR=1` and `PAGER=cat`, or its `CODEX_*` call
+variables. A `NO_COLOR` you set yourself still reaches every pane.
 
 ## Layout
 

@@ -317,6 +317,38 @@ pub(super) enum ReplyTo {
     },
 }
 
+/// Measure the exact serialized JSON byte length of `value` without allocating an intermediate
+/// buffer, so large control replies (such as full-scrollback captures) are not materialized twice
+/// before frame encoding.
+fn serialized_json_len(value: &impl serde::Serialize) -> usize {
+    struct CountingWriter(usize);
+
+    impl std::io::Write for CountingWriter {
+        #[inline]
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+
+        #[inline]
+        fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(())
+        }
+
+        #[inline]
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut counter = CountingWriter(0);
+    match serde_json::to_writer(&mut counter, value) {
+        Ok(()) => counter.0,
+        Err(_) => usize::MAX,
+    }
+}
+
 impl ReplyTo {
     /// The reply carrying `response`, as long as it fits the one protocol frame it travels in.
     ///
@@ -327,7 +359,7 @@ impl ReplyTo {
     /// reply gains later.
     pub(super) fn message(&self, response: ControlResponse) -> ServerMessage {
         let reply = self.wrap(response);
-        let encoded = serde_json::to_vec(&reply).map_or(usize::MAX, |body| body.len());
+        let encoded = serialized_json_len(&reply);
         // A frame carries its kind byte alongside the body.
         if encoded < MAX_FRAME_SIZE {
             return reply;
@@ -1932,7 +1964,7 @@ impl SessionServer {
             Err(response) => return response,
         };
         let title = pane.screen().title();
-        ControlResponse::ok(PaneCapture { id, title, content })
+        ControlResponse::ok_pane_capture(PaneCapture { id, title, content })
     }
 
     fn session_send_bytes(&mut self, target: Option<PaneId>, bytes: Vec<u8>) -> ControlResponse {

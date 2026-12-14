@@ -3545,6 +3545,44 @@ impl ControlResponse {
             error: None,
         }
     }
+
+    /// Build a successful response for a [`PaneCapture`] by moving its owned text or PNG payload
+    /// directly into the response object instead of cloning it through `serde_json::to_value`.
+    pub fn ok_pane_capture(capture: PaneCapture) -> Self {
+        let mut map = serde_json::Map::with_capacity(4);
+        map.insert("id".to_string(), serde_json::Value::from(capture.id));
+        map.insert(
+            "title".to_string(),
+            capture
+                .title
+                .map_or(serde_json::Value::Null, serde_json::Value::String),
+        );
+        insert_capture_content(&mut map, capture.content);
+        Self {
+            ok: true,
+            code: None,
+            data: Some(serde_json::Value::Object(map)),
+            error: None,
+        }
+    }
+
+    /// Build a successful response for a [`UiCapture`] by moving its owned text or PNG payload
+    /// directly into the response object instead of cloning it through `serde_json::to_value`.
+    pub fn ok_ui_capture(capture: UiCapture) -> Self {
+        let mut map = serde_json::Map::with_capacity(4);
+        map.insert("width".to_string(), serde_json::Value::from(capture.width));
+        map.insert(
+            "height".to_string(),
+            serde_json::Value::from(capture.height),
+        );
+        insert_capture_content(&mut map, capture.content);
+        Self {
+            ok: true,
+            code: None,
+            data: Some(serde_json::Value::Object(map)),
+            error: None,
+        }
+    }
     pub fn empty() -> Self {
         Self {
             ok: true,
@@ -3573,6 +3611,48 @@ impl ControlResponse {
             code: Some(code),
             data: None,
             error: Some(message.into()),
+        }
+    }
+}
+
+fn insert_capture_content(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    content: CaptureContent,
+) {
+    match content {
+        CaptureContent::Text { text } => {
+            map.insert(
+                "render".to_string(),
+                serde_json::Value::String("text".to_string()),
+            );
+            map.insert("text".to_string(), serde_json::Value::String(text));
+        }
+        CaptureContent::Ansi { text } => {
+            map.insert(
+                "render".to_string(),
+                serde_json::Value::String("ansi".to_string()),
+            );
+            map.insert("text".to_string(), serde_json::Value::String(text));
+        }
+        CaptureContent::Png { png_base64 } => {
+            map.insert(
+                "render".to_string(),
+                serde_json::Value::String("png".to_string()),
+            );
+            map.insert(
+                "png_base64".to_string(),
+                serde_json::Value::String(png_base64),
+            );
+        }
+        CaptureContent::Spans { frame } => {
+            map.insert(
+                "render".to_string(),
+                serde_json::Value::String("spans".to_string()),
+            );
+            map.insert(
+                "frame".to_string(),
+                serde_json::to_value(frame).unwrap_or(serde_json::Value::Null),
+            );
         }
     }
 }
@@ -4715,5 +4795,58 @@ mod tests {
             value["data"]["text"].as_str().unwrap().len(),
             MAX_CONTROL_MESSAGE
         );
+    }
+
+    #[test]
+    fn zero_clone_capture_responses_match_serde_serialization_exactly() {
+        let frame = SpanFrame {
+            format: SPAN_FRAME_FORMAT.to_string(),
+            version: SPAN_FRAME_VERSION,
+            width: 80,
+            height: 24,
+            cursor: None,
+            palette: SpanPalette {
+                foreground: "#ffffff".to_string(),
+                background: "#000000".to_string(),
+                ansi: Vec::new(),
+            },
+            rows: Vec::new(),
+            images: Vec::new(),
+        };
+        let contents = [
+            CaptureContent::Text {
+                text: "hello\nworld".to_string(),
+            },
+            CaptureContent::Ansi {
+                text: "\x1b[31mred\x1b[0m".to_string(),
+            },
+            CaptureContent::Png {
+                png_base64: "iVBORw0KGgo=".to_string(),
+            },
+            CaptureContent::Spans { frame },
+        ];
+        for title in [None, Some("shell".to_string())] {
+            for content in &contents {
+                let capture = PaneCapture {
+                    id: 7,
+                    title: title.clone(),
+                    content: content.clone(),
+                };
+                let via_serde = serde_json::to_string(&ControlResponse::ok(&capture)).unwrap();
+                let direct =
+                    serde_json::to_string(&ControlResponse::ok_pane_capture(capture)).unwrap();
+                assert_eq!(direct, via_serde);
+            }
+        }
+        for content in contents {
+            let capture = UiCapture {
+                width: 120,
+                height: 40,
+                content,
+            };
+            let via_serde = serde_json::to_string(&ControlResponse::ok(&capture)).unwrap();
+            let direct = serde_json::to_string(&ControlResponse::ok_ui_capture(capture)).unwrap();
+            assert_eq!(direct, via_serde);
+        }
     }
 }

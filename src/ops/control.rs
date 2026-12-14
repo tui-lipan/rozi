@@ -2110,7 +2110,7 @@ fn capture_pane(
         Err(response) => return response,
     };
     let title = pane.terminal.title();
-    PaneCapture { id, title, content }.into_response()
+    ControlResponse::ok_pane_capture(PaneCapture { id, title, content })
 }
 
 /// What a `capture-ui` request asks the frame to be encoded as: its render, checked PNG scale, and
@@ -2301,7 +2301,7 @@ fn encode_ui_capture(
     palette: TerminalColorPalette,
 ) -> ControlResponse {
     match crate::pane::capture_ui_frame(frame, render, scale, image_pixels, palette) {
-        Ok(content) => ControlResponse::ok(UiCapture {
+        Ok(content) => ControlResponse::ok_ui_capture(UiCapture {
             width: frame.width,
             height: frame.height,
             content,

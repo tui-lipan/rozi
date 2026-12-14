@@ -443,16 +443,19 @@ struct PickReport {
     query_seq: Option<u64>,
 }
 
-/// Write `response` as one line, serialized straight into the connection.
-///
-/// A full-scrollback capture is megabytes of JSON. Encoding it into a `String` first would make
-/// another buffer that size on each connection thread. Bound the scratch space per reply.
-fn write_control_response(stream: &mut impl Write, response: &ControlResponse) {
-    let mut writer = io::BufWriter::new(stream);
-    if serde_json::to_writer(&mut writer, response).is_ok() {
-        let _ = writer.write_all(b"\n");
-        let _ = writer.flush();
-    }
+/// Buffer size for streaming newline-delimited control responses directly to the IPC socket,
+/// avoiding a whole-response `String` allocation for multi-megabyte captures.
+const CONTROL_RESPONSE_BUF_CAPACITY: usize = 128 * 1024;
+
+fn write_control_response_to<W: Write>(writer: W, response: &ControlResponse) -> io::Result<()> {
+    let mut writer = io::BufWriter::with_capacity(CONTROL_RESPONSE_BUF_CAPACITY, writer);
+    serde_json::to_writer(&mut writer, response).map_err(io::Error::other)?;
+    writer.write_all(b"\n")?;
+    writer.flush()
+}
+
+fn write_control_response(stream: &mut IpcConnection, response: &ControlResponse) {
+    let _ = write_control_response_to(stream, response);
 }
 
 /// Establish who sent `request`, or answer it with the reason it is refused.
@@ -1023,5 +1026,21 @@ mod tests {
             }))),
             Duration::from_secs(70)
         );
+    }
+
+    #[test]
+    fn streamed_control_response_matches_buffered_json_line_across_buffer_boundaries() {
+        let large_text = "line-content-0123456789\n".repeat(20_000);
+        assert!(large_text.len() > CONTROL_RESPONSE_BUF_CAPACITY * 3);
+        let response = ControlResponse::ok_pane_capture(PaneCapture {
+            id: 4,
+            title: Some("bench".to_string()),
+            content: CaptureContent::Text { text: large_text },
+        });
+
+        let expected = format!("{}\n", serde_json::to_string(&response).unwrap());
+        let mut streamed = Vec::new();
+        write_control_response_to(&mut streamed, &response).unwrap();
+        assert_eq!(streamed, expected.as_bytes());
     }
 }

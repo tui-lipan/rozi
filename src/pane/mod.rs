@@ -380,6 +380,11 @@ pub struct TerminalPane {
     /// finishes hydrating (or a full VT `PaneReset` supersedes it), so search/copy UI know
     /// scrollback is still loading.
     history_loading: std::cell::Cell<bool>,
+    /// `TerminalScreen::history_clear_epoch()` captured at `PaneReset { history_pending: true }`.
+    /// Phase 1's leading `RIS` advances this counter by 1; any subsequent primary `CSI 3 J`
+    /// (`clear`) or `RIS` advances it to `base + 2` or higher, invalidating pending Phase 2
+    /// history so cleared scrollback is never resurrected.
+    history_reset_clear_epoch: std::cell::Cell<Option<u64>>,
     /// Set if an on-demand synchronous hydration failed (e.g., width mismatch), signaling the UI
     /// to request a single-pane VT replay fallback.
     history_hydration_failed: std::cell::Cell<bool>,
@@ -562,13 +567,26 @@ impl TerminalPane {
             screen: Rc::new(RefCell::new(screen)),
             pending_history: RefCell::new(None),
             history_loading: std::cell::Cell::new(false),
+            history_reset_clear_epoch: std::cell::Cell::new(None),
             history_hydration_failed: std::cell::Cell::new(false),
         }
+    }
+
+    fn history_clear_invalidated(&self, current_clear_epoch: u64) -> bool {
+        self.history_reset_clear_epoch
+            .get()
+            .is_some_and(|base| current_clear_epoch.wrapping_sub(base) >= 2)
     }
 
     /// Record whether Phase 2 binary scrollback history is expected after a viewport-only reset.
     pub(crate) fn set_history_loading(&self, loading: bool) {
         self.history_loading.set(loading);
+        if loading {
+            let base = self.screen.borrow().history_clear_epoch();
+            self.history_reset_clear_epoch.set(Some(base));
+        } else {
+            self.history_reset_clear_epoch.set(None);
+        }
     }
 
     /// Whether scrollback history is still arriving or hydrating for this pane.
@@ -577,10 +595,23 @@ impl TerminalPane {
     }
 
     /// Install a decoded binary history snapshot to hydrate incrementally in bounded slices.
-    pub(crate) fn queue_history_snapshot(&self, snapshot: tui_lipan::TerminalHistorySnapshot) {
+    ///
+    /// Returns `false` and drops the snapshot if live output (`CSI 3 J` / `RIS`) already cleared
+    /// scrollback after the viewport reset so cleared history is never resurrected.
+    pub(crate) fn queue_history_snapshot(
+        &self,
+        snapshot: tui_lipan::TerminalHistorySnapshot,
+    ) -> bool {
+        let current = self.screen.borrow().history_clear_epoch();
+        if self.history_clear_invalidated(current) {
+            *self.pending_history.borrow_mut() = None;
+            self.history_loading.set(false);
+            return false;
+        }
         self.history_hydration_failed.set(false);
         self.history_loading.set(true);
         *self.pending_history.borrow_mut() = Some(snapshot);
+        true
     }
 
     /// Whether a decoded binary history snapshot still has rows left to prepend.
@@ -597,10 +628,13 @@ impl TerminalPane {
             self.history_loading.set(false);
             return Ok(false);
         };
-        let result = self
-            .screen
-            .borrow_mut()
-            .prepend_history_snapshot(snapshot, Some(max_work));
+        let mut screen = self.screen.borrow_mut();
+        if self.history_clear_invalidated(screen.history_clear_epoch()) {
+            *pending = None;
+            self.history_loading.set(false);
+            return Ok(false);
+        }
+        let result = screen.prepend_history_snapshot(snapshot, Some(max_work));
         match result {
             Ok(_) => {
                 let remaining = !snapshot.is_empty();
@@ -624,11 +658,12 @@ impl TerminalPane {
         let Some(mut snapshot) = pending.take() else {
             return Ok(());
         };
-        if let Err(err) = self
-            .screen
-            .borrow_mut()
-            .prepend_history_snapshot(&mut snapshot, None)
-        {
+        let mut screen = self.screen.borrow_mut();
+        if self.history_clear_invalidated(screen.history_clear_epoch()) {
+            self.history_loading.set(false);
+            return Ok(());
+        }
+        if let Err(err) = screen.prepend_history_snapshot(&mut snapshot, None) {
             self.history_hydration_failed.set(true);
             return Err(err);
         }
@@ -782,6 +817,7 @@ impl TerminalPane {
     fn reset_screen(&mut self) {
         *self.pending_history.borrow_mut() = None;
         self.history_loading.set(false);
+        self.history_reset_clear_epoch.set(None);
         self.history_hydration_failed.set(false);
         let mut screen = self.screen.borrow_mut();
         *screen = new_terminal_screen(self.rows, self.cols, self.scrollback_limit);
@@ -827,6 +863,10 @@ impl TerminalPane {
                 .map_err(|_| std::io::Error::other("stale immutable media input"))?
         };
         self.output_seen = true;
+        if self.history_clear_invalidated(screen.history_clear_epoch()) {
+            *self.pending_history.borrow_mut() = None;
+            self.history_loading.set(false);
+        }
         #[cfg(feature = "ghostty-engine")]
         self.idle_compression.note_output();
         let _ = screen.drain_responses();

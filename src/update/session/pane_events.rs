@@ -527,6 +527,9 @@ pub(crate) fn exited(
     }
     pane.terminal.status = ManagedTerminalStatus::Exited(code);
     pane.terminal.clear_held_keys();
+    let was_history_loading = pane.terminal.is_history_loading();
+    let _ = pane.terminal.finish_history_hydration();
+    pane.terminal.set_history_loading(false);
     let already_closing = pane.closing;
     if !local && !already_closing {
         ctx.state
@@ -582,6 +585,9 @@ pub(crate) fn exited(
         crate::ops::sound::cue(ctx, crate::platform::sound::Cue::Error);
     }
     if !should_close {
+        if !local && was_history_loading {
+            let _ = crate::ops::search::restart_search_after_pane_output(ctx, pane_id);
+        }
         return Update::full();
     }
     // A clean exit closes the pane on its own; only a failure code is worth surfacing.
@@ -717,14 +723,17 @@ pub(crate) fn pane_history_snapshot(
         .and_then(|attachment| attachment.find_pane_mut(pane_id))
     {
         Some(pane) if pane.pty_generation == generation => {
-            pane.terminal.queue_history_snapshot(snapshot);
-            match pane
-                .terminal
-                .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
-            {
-                Ok(true) => StepOutcome::More { paint: is_current },
-                Ok(false) => StepOutcome::Done { paint: is_current },
-                Err(_) => StepOutcome::Fallback,
+            if !pane.terminal.queue_history_snapshot(snapshot) {
+                StepOutcome::Done { paint: is_current }
+            } else {
+                match pane
+                    .terminal
+                    .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
+                {
+                    Ok(true) => StepOutcome::More { paint: is_current },
+                    Ok(false) => StepOutcome::Done { paint: is_current },
+                    Err(_) => StepOutcome::Fallback,
+                }
             }
         }
         Some(pane) if pane.pty_generation < generation => StepOutcome::Fallback,

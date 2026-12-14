@@ -1526,38 +1526,61 @@ impl InboundMailbox {
         Ok(())
     }
 
-    fn push_event_weighted(
+    fn push_event_weighted_if(
         self: &Arc<Self>,
         event: InboundEvent,
         bytes: usize,
+        worker_stop: Option<&AtomicBool>,
         shutdown: Option<&AtomicBool>,
+        keep: impl FnOnce() -> bool,
     ) -> std::result::Result<(), ()> {
         if self.ended.load(Ordering::Acquire) {
             return Err(());
         }
         let capacity = self.queue.stats().capacity;
         // Charge real byte weight for decoded snapshots so a slow UI backpressures the decoder
-        // worker, while clamping to half the mailbox capacity so live echo and control frames
-        // always retain headroom on the transport reader thread.
-        let max_weight = (capacity / 2).max(1).min(capacity);
+        // worker, while clamping each snapshot and reserving headroom so live echo and control
+        // frames never block behind decoded snapshots on the transport reader thread.
+        let max_weight = (capacity / 4).max(1).min(capacity);
         let weight = bytes.min(max_weight);
-        if weight > 0
-            && let Err(error) =
-                self.queue
-                    .wait_for_capacity(weight, MediaWeight::default(), None, shutdown)
-        {
-            if shutdown.is_some_and(|sig| sig.load(Ordering::Relaxed)) {
-                return Err(());
+        let reserve_headroom = if weight > 0 {
+            (capacity / 4).min(capacity.saturating_sub(weight))
+        } else {
+            0
+        };
+        match self.queue.push_blocking_if(
+            event,
+            weight,
+            reserve_headroom,
+            worker_stop,
+            shutdown,
+            keep,
+        ) {
+            Ok(true) => {
+                self.schedule();
+                Ok(())
             }
-            self.fail(inbound_push_error_message(&error, weight, capacity));
-            return Err(());
+            Ok(false) => Ok(()),
+            Err(error) => {
+                if worker_stop.is_some_and(|sig| sig.load(Ordering::Acquire))
+                    || shutdown.is_some_and(|sig| sig.load(Ordering::Relaxed))
+                    || self.ended.load(Ordering::Acquire)
+                {
+                    return Err(());
+                }
+                self.fail(inbound_push_error_message(&error, weight, capacity));
+                Err(())
+            }
         }
-        if let Err(error) = self.queue.push_blocking_with(event, weight, |_, _| false) {
-            self.fail(inbound_push_error_message(&error, weight, capacity));
-            return Err(());
-        }
-        self.schedule();
-        Ok(())
+    }
+
+    fn push_event_weighted(
+        self: &Arc<Self>,
+        event: InboundEvent,
+        bytes: usize,
+        shutdown: Option<&AtomicBool>,
+    ) -> std::result::Result<(), ()> {
+        self.push_event_weighted_if(event, bytes, None, shutdown, || true)
     }
 
     pub(crate) fn activate(self: &Arc<Self>) {
@@ -2088,6 +2111,10 @@ fn enqueue_acquisition_acks(
 /// Maximum concurrent incomplete `PaneHistorySnapshot` streams retained off-thread before
 /// rejecting new incomplete streams into per-pane VT fallback.
 const MAX_PENDING_HISTORY_SNAPSHOTS: usize = 64;
+/// Maximum total raw bytes buffered across pending reassembly buffers plus queued worker decode
+/// jobs on a single connection. Keeps multi-pane large histories (e.g. 8 panes × ~10 MiB Han)
+/// from tripping spurious full-VT fallbacks while still bounding total client memory.
+const MAX_TOTAL_HISTORY_SNAPSHOT_BYTES: usize = 128 * 1024 * 1024;
 /// Bound for per-stream failure deduplication entries so a misbehaving peer cannot grow the set.
 const MAX_FAILED_HISTORY_STREAMS: usize = 256;
 
@@ -2155,11 +2182,12 @@ impl HistorySnapshotReassembler {
 
         if start {
             self.clear_pane(pane_id, generation);
-            if self
-                .total_bytes
-                .saturating_add(queued_decode_bytes)
-                .saturating_add(chunk.len())
-                > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+            if chunk.len() > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+                || self
+                    .total_bytes
+                    .saturating_add(queued_decode_bytes)
+                    .saturating_add(chunk.len())
+                    > MAX_TOTAL_HISTORY_SNAPSHOT_BYTES
             {
                 return self.record_failure(key);
             }
@@ -2182,7 +2210,7 @@ impl HistorySnapshotReassembler {
             .total_bytes
             .saturating_add(queued_decode_bytes)
             .saturating_add(chunk.len())
-            > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+            > MAX_TOTAL_HISTORY_SNAPSHOT_BYTES
             || existing_len.saturating_add(chunk.len()) > protocol::MAX_HISTORY_SNAPSHOT_BYTES
         {
             self.clear_pane(pane_id, generation);
@@ -2215,6 +2243,7 @@ struct HistoryDecodeWorker {
     handle: Option<thread::JoinHandle<()>>,
     in_flight_bytes: Arc<AtomicUsize>,
     reset_epochs: Arc<Mutex<std::collections::HashMap<PaneId, u64>>>,
+    worker_stop: Arc<AtomicBool>,
 }
 
 impl HistoryDecodeWorker {
@@ -2224,6 +2253,7 @@ impl HistoryDecodeWorker {
             handle: None,
             in_flight_bytes: Arc::new(AtomicUsize::new(0)),
             reset_epochs: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            worker_stop: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -2263,6 +2293,7 @@ impl HistoryDecodeWorker {
             let (tx, rx) = mpsc::channel::<HistoryDecodeJob>();
             let in_flight = Arc::clone(&self.in_flight_bytes);
             let epochs = Arc::clone(&self.reset_epochs);
+            let worker_stop = Arc::clone(&self.worker_stop);
             let shutdown_flag = shutdown.cloned();
             let mailbox_worker = Arc::clone(&mailbox);
             let spawned = thread::Builder::new()
@@ -2270,9 +2301,10 @@ impl HistoryDecodeWorker {
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
                         let len = job.raw.len();
-                        if shutdown_flag
-                            .as_ref()
-                            .is_some_and(|sig| sig.load(Ordering::Relaxed))
+                        if worker_stop.load(Ordering::Acquire)
+                            || shutdown_flag
+                                .as_ref()
+                                .is_some_and(|sig| sig.load(Ordering::Relaxed))
                         {
                             in_flight.fetch_sub(len, Ordering::AcqRel);
                             break;
@@ -2313,8 +2345,17 @@ impl HistoryDecodeWorker {
                                 0,
                             ),
                         };
+                        // Re-check `still_current` atomically under the mailbox lock after waiting
+                        // for capacity so a decoded snapshot can never be queued after a newer
+                        // same-generation `PaneReset` or `Exited`.
                         if mailbox_worker
-                            .push_event_weighted(event, weight, shutdown_flag.as_deref())
+                            .push_event_weighted_if(
+                                event,
+                                weight,
+                                Some(&worker_stop),
+                                shutdown_flag.as_deref(),
+                                still_current,
+                            )
                             .is_err()
                         {
                             break;
@@ -2367,8 +2408,11 @@ impl HistoryDecodeWorker {
         }
     }
 
-    fn finish(mut self, mailbox: Option<&Arc<InboundMailbox>>) {
+    fn finish(mut self, mailbox: Option<&Arc<InboundMailbox>>, abort: bool) {
         self.tx = None;
+        if abort {
+            self.worker_stop.store(true, Ordering::Release);
+        }
         if let Some(mailbox) = mailbox {
             mailbox.wake();
         }
@@ -2393,6 +2437,7 @@ fn forward_inbound_trusted<R: std::io::Read>(
     let mut decoder = protocol::FrameDecoder::default();
     let mut history_reassembler = HistorySnapshotReassembler::default();
     let mut history_decoder = HistoryDecodeWorker::new();
+    let mut read_aborted = false;
     let mut watchdog = SilenceWatchdog::new(
         heartbeat_timeout,
         WAKE_GAP.min(heartbeat_timeout),
@@ -2467,6 +2512,7 @@ fn forward_inbound_trusted<R: std::io::Read>(
                                     inbound.mailbox(),
                                     shutdown_signal,
                                 ) {
+                                    read_aborted = true;
                                     break 'read;
                                 }
                             }
@@ -2482,6 +2528,7 @@ fn forward_inbound_trusted<R: std::io::Read>(
                                     )
                                     .is_err()
                                 {
+                                    read_aborted = true;
                                     break 'read;
                                 }
                             }
@@ -2498,7 +2545,10 @@ fn forward_inbound_trusted<R: std::io::Read>(
                     ) {
                         TransportFrameDisposition::Forward => {}
                         TransportFrameDisposition::Consumed => continue,
-                        TransportFrameDisposition::Disconnect => break 'read,
+                        TransportFrameDisposition::Disconnect => {
+                            read_aborted = true;
+                            break 'read;
+                        }
                     }
                     // Wait for client retention capacity before importing or acknowledging a file:
                     // the server keeps its obligation pinned until the ACK arrives, so a lagging
@@ -2508,21 +2558,28 @@ fn forward_inbound_trusted<R: std::io::Read>(
                         .wait_for_capacity(&frame, shutdown_signal.map(Arc::as_ref))
                         .is_err()
                     {
+                        read_aborted = true;
                         break 'read;
                     }
                     let mut acks = Vec::new();
                     if acquire_frame_media(&mut frame, trusted_local, &mut acks).is_err() {
+                        read_aborted = true;
                         break 'read;
                     }
                     if !enqueue_acquisition_acks(outbound, acks) {
+                        read_aborted = true;
                         break 'read;
                     }
                     if inbound.send(frame).is_err() {
+                        read_aborted = true;
                         break 'read;
                     }
                 }
                 Ok(None) => break,
-                Err(_) => break 'read,
+                Err(_) => {
+                    read_aborted = true;
+                    break 'read;
+                }
             }
         }
         if would_block {
@@ -2530,7 +2587,12 @@ fn forward_inbound_trusted<R: std::io::Read>(
         }
     }
     let mailbox_ref = inbound.mailbox();
-    history_decoder.finish(mailbox_ref.as_ref());
+    let abort_worker = read_aborted
+        || shutdown_signal.is_some_and(|sig| sig.load(Ordering::Relaxed))
+        || mailbox_ref
+            .as_ref()
+            .is_some_and(|m| m.ended.load(Ordering::Acquire));
+    history_decoder.finish(mailbox_ref.as_ref(), abort_worker);
     if let Some(replies) = attachment_replies {
         replies.disconnect();
     }
@@ -4147,5 +4209,129 @@ mod acquisition_tests {
             ));
             assert_eq!(weight, snap_bytes.len());
         }
+    }
+
+    #[cfg(feature = "native-engine")]
+    #[test]
+    fn decoded_snapshot_never_lands_after_later_pane_reset() {
+        let mut src = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            4,
+            80,
+            5000,
+        );
+        for i in 0..3000 {
+            src.process_bytes(
+                format!("stale history row {i:05} lorem ipsum dolor sit amet\r\n").as_bytes(),
+            );
+        }
+        let mut snap = Vec::new();
+        assert!(src.write_history_snapshot(&mut snap).unwrap());
+        let mut stale_after_reset = 0;
+        for _round in 0..10 {
+            let mut wire = Vec::new();
+            protocol::write_pane_history_snapshot_frame(
+                &mut wire,
+                20,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START
+                    | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+                &snap,
+            )
+            .unwrap();
+            for _ in 0..400 {
+                protocol::write_frame(
+                    &mut wire,
+                    &ServerMessage::PaneReset {
+                        pane_id: 21,
+                        generation: 1,
+                        cols: 80,
+                        rows: 4,
+                        cell_width: 0,
+                        cell_height: 0,
+                        history_pending: false,
+                    },
+                )
+                .unwrap();
+            }
+            protocol::write_frame(
+                &mut wire,
+                &ServerMessage::PaneReset {
+                    pane_id: 20,
+                    generation: 1,
+                    cols: 80,
+                    rows: 4,
+                    cell_width: 0,
+                    cell_height: 0,
+                    history_pending: false,
+                },
+            )
+            .unwrap();
+            for _ in 0..50 {
+                protocol::write_frame(
+                    &mut wire,
+                    &ServerMessage::PaneReset {
+                        pane_id: 21,
+                        generation: 1,
+                        cols: 80,
+                        rows: 4,
+                        cell_width: 0,
+                        cell_height: 0,
+                        history_pending: false,
+                    },
+                )
+                .unwrap();
+            }
+            let mailbox = InboundMailbox::for_test_with_limits(
+                8 * 1024,
+                MAX_CLIENT_INBOUND_MEDIA_BYTES,
+                MAX_CLIENT_INBOUND_MEDIA_FILES,
+            );
+            let drain_box = Arc::clone(&mailbox);
+            let drainer = thread::spawn(move || {
+                let mut order = Vec::new();
+                loop {
+                    thread::sleep(Duration::from_micros(200));
+                    match drain_box.pop() {
+                        Some((InboundEvent::Disconnected, _, _))
+                        | Some((InboundEvent::Failed(_), _, _)) => break,
+                        Some((InboundEvent::HistorySnapshot { pane_id: 20, .. }, _, _)) => {
+                            order.push("snapshot")
+                        }
+                        Some((InboundEvent::Frame(f), _, _)) => {
+                            if matches!(
+                                *f,
+                                Frame::Control(ServerMessage::PaneReset { pane_id: 20, .. })
+                            ) {
+                                order.push("reset");
+                            }
+                        }
+                        Some(_) => {}
+                        None => thread::sleep(Duration::from_micros(300)),
+                    }
+                }
+                order
+            });
+            forward_inbound_trusted(
+                true,
+                &mut std::io::Cursor::new(wire),
+                &InboundTarget::Mailbox(Arc::clone(&mailbox)),
+                None,
+                None,
+                None,
+                false,
+                None,
+                HEARTBEAT_TIMEOUT,
+                None,
+            );
+            let order = drainer.join().unwrap();
+            if order.as_slice() == ["reset", "snapshot"] {
+                stale_after_reset += 1;
+            }
+        }
+        assert_eq!(
+            stale_after_reset, 0,
+            "stale snapshot must never be delivered after a later same-generation PaneReset"
+        );
     }
 }

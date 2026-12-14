@@ -1760,28 +1760,32 @@ impl SessionServer {
         else {
             return true;
         };
-        // If live output cleared scrollback (`CSI 3 J` / `RIS`) or resized columns while a direct
-        // Phase 2 stream was in flight, abort the stale TLNH stream without sending END and
-        // schedule a clean post-baseline resync so cleared history is never resurrected.
+        // If live output cleared scrollback (`CSI 3 J` / `RIS`), resized columns, or exited the
+        // pane while a direct Phase 2 stream was in flight, abort the stale TLNH stream without
+        // sending END and schedule a clean post-baseline resync if the pane is still live.
         if !mark_catching_up {
-            let diverged = self.panes.get_mut(&key.pane_id).is_none_or(|pane| {
-                pane.exited.is_some()
-                    || pane.generation != key.generation
-                    || pane.cols != anchor_cols
-                    || pane
-                        .screen_without_change()
-                        .scrollback_lineage()
-                        .history_epoch
-                        != anchor_epoch
-            });
+            let (diverged, still_live) = match self.panes.get_mut(&key.pane_id) {
+                Some(pane) if pane.exited.is_none() && pane.generation == key.generation => {
+                    let changed = pane.cols != anchor_cols
+                        || pane.screen_without_change().history_clear_epoch() != anchor_epoch;
+                    (changed, true)
+                }
+                _ => (true, false),
+            };
             if diverged {
-                if let Some(client) = self.client_mut(id)
+                let unsent = self
+                    .client_mut(id)
+                    .and_then(|client| client.seed.as_mut())
+                    .and_then(|seed| seed.history_snapshot.take())
+                    .map_or(0, |hist| hist.remaining);
+                self.attach_seed_totals.replay_bytes =
+                    self.attach_seed_totals.replay_bytes.saturating_sub(unsent);
+                if still_live
+                    && let Some(client) = self.client_mut(id)
                     && let Some(seed) = client.seed.as_mut()
+                    && seed.outdated.insert(key)
                 {
-                    seed.history_snapshot = None;
-                    if seed.outdated.insert(key) {
-                        client.requeued_panes += 1;
-                    }
+                    client.requeued_panes += 1;
                 }
                 return true;
             }
@@ -1935,6 +1939,7 @@ impl SessionServer {
                         && let Ok((spool, len)) = writer.finish()
                     {
                         let lineage = screen.scrollback_lineage();
+                        let clear_epoch = screen.history_clear_epoch();
                         let scrollback_rows = screen.total_scrollback_rows();
                         let alt_screen = screen.is_alternate_screen();
                         let pending_anchor =
@@ -1942,7 +1947,7 @@ impl SessionServer {
                                 total_lines_scrolled: lineage
                                     .evicted_lines
                                     .saturating_add(scrollback_rows as u64),
-                                history_epoch: lineage.history_epoch,
+                                history_epoch: clear_epoch,
                                 cols,
                                 rows,
                                 alt_screen,
@@ -2060,13 +2065,14 @@ impl SessionServer {
                 let cell = pane.cell;
                 let screen = pane.screen_without_change();
                 let lineage = screen.scrollback_lineage();
+                let clear_epoch = screen.history_clear_epoch();
                 let scrollback_rows = screen.total_scrollback_rows();
                 let alt_screen = screen.is_alternate_screen();
                 let now_anchor = ViewportSeedAnchor {
                     total_lines_scrolled: lineage
                         .evicted_lines
                         .saturating_add(scrollback_rows as u64),
-                    history_epoch: lineage.history_epoch,
+                    history_epoch: clear_epoch,
                     cols,
                     rows,
                     alt_screen,
@@ -2080,7 +2086,7 @@ impl SessionServer {
                         return HistoryPlan::Direct {
                             spool,
                             len,
-                            epoch: lineage.history_epoch,
+                            epoch: clear_epoch,
                             cols,
                         };
                     }
@@ -2098,7 +2104,7 @@ impl SessionServer {
                             cell,
                             vp_spool,
                             vp_len,
-                            epoch: lineage.history_epoch,
+                            epoch: clear_epoch,
                             hist: None,
                         };
                     }
@@ -2113,7 +2119,7 @@ impl SessionServer {
                             cell,
                             vp_spool,
                             vp_len,
-                            epoch: lineage.history_epoch,
+                            epoch: clear_epoch,
                             hist: Some((hist_spool, hist_len)),
                         };
                     }

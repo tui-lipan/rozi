@@ -1033,11 +1033,12 @@ struct PaneHistoryReplay {
     remaining: u64,
     started: bool,
     mark_catching_up_on_finish: bool,
-    /// History epoch and column width captured when `write_history_snapshot` ran. If a live
-    /// `CSI 3 J`, `RIS`, or column reflow changes either while a direct Phase 2 stream is in
-    /// flight, the server aborts the stale stream and schedules a clean resync.
+    /// History clear epoch and geometry captured when `write_history_snapshot` ran. If a live
+    /// `CSI 3 J`, `RIS`, or any resize (cols or rows) changes them while a direct Phase 2 stream
+    /// is in flight, the server aborts the stale stream and schedules a clean resync.
     anchor_epoch: u64,
     anchor_cols: u16,
+    anchor_rows: u16,
 }
 
 /// Serialized output owns every immutable path it names through staging and coalescing.

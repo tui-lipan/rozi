@@ -385,9 +385,27 @@ pub struct TerminalPane {
     /// (`clear`) or `RIS` advances it to `base + 2` or higher, invalidating pending Phase 2
     /// history so cleared scrollback is never resurrected.
     history_reset_clear_epoch: std::cell::Cell<Option<u64>>,
+    /// Set if the pane's geometry (`cols` or `rows`) changed while Phase 2 history was still
+    /// streaming or decoding (before a snapshot was queued). Prepending the older-geometry
+    /// snapshot after a rows-only grow would diverge from the server (which pulled real history
+    /// rows into its viewport), so the client drops the snapshot and requests a full VT replay.
+    history_geometry_changed: std::cell::Cell<bool>,
     /// Set if an on-demand synchronous hydration failed (e.g., width mismatch), signaling the UI
     /// to request a single-pane VT replay fallback.
     history_hydration_failed: std::cell::Cell<bool>,
+}
+
+/// Outcome of attempting to install a decoded Phase 2 binary history snapshot onto a pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryQueueOutcome {
+    /// Snapshot installed and ready for incremental hydration.
+    Queued,
+    /// Dropped because live output (`CSI 3 J` / `RIS`) cleared history after the viewport reset;
+    /// no replay fallback is needed.
+    ClearInvalidated,
+    /// Dropped because the pane was resized while the snapshot was still in flight or decoding;
+    /// the caller should request a single-pane full VT replay.
+    Fallback,
 }
 
 /// What a chunk of pane output needs from the next frame.
@@ -568,6 +586,7 @@ impl TerminalPane {
             pending_history: RefCell::new(None),
             history_loading: std::cell::Cell::new(false),
             history_reset_clear_epoch: std::cell::Cell::new(None),
+            history_geometry_changed: std::cell::Cell::new(false),
             history_hydration_failed: std::cell::Cell::new(false),
         }
     }
@@ -581,6 +600,7 @@ impl TerminalPane {
     /// Record whether Phase 2 binary scrollback history is expected after a viewport-only reset.
     pub(crate) fn set_history_loading(&self, loading: bool) {
         self.history_loading.set(loading);
+        self.history_geometry_changed.set(false);
         if loading {
             let base = self.screen.borrow().history_clear_epoch();
             self.history_reset_clear_epoch.set(Some(base));
@@ -595,23 +615,26 @@ impl TerminalPane {
     }
 
     /// Install a decoded binary history snapshot to hydrate incrementally in bounded slices.
-    ///
-    /// Returns `false` and drops the snapshot if live output (`CSI 3 J` / `RIS`) already cleared
-    /// scrollback after the viewport reset so cleared history is never resurrected.
     pub(crate) fn queue_history_snapshot(
         &self,
         snapshot: tui_lipan::TerminalHistorySnapshot,
-    ) -> bool {
+    ) -> HistoryQueueOutcome {
         let current = self.screen.borrow().history_clear_epoch();
         if self.history_clear_invalidated(current) {
             *self.pending_history.borrow_mut() = None;
             self.history_loading.set(false);
-            return false;
+            self.history_geometry_changed.set(false);
+            return HistoryQueueOutcome::ClearInvalidated;
+        }
+        if self.history_geometry_changed.replace(false) {
+            *self.pending_history.borrow_mut() = None;
+            self.history_loading.set(false);
+            return HistoryQueueOutcome::Fallback;
         }
         self.history_hydration_failed.set(false);
         self.history_loading.set(true);
         *self.pending_history.borrow_mut() = Some(snapshot);
-        true
+        HistoryQueueOutcome::Queued
     }
 
     /// Whether a decoded binary history snapshot still has rows left to prepend.
@@ -818,6 +841,7 @@ impl TerminalPane {
         *self.pending_history.borrow_mut() = None;
         self.history_loading.set(false);
         self.history_reset_clear_epoch.set(None);
+        self.history_geometry_changed.set(false);
         self.history_hydration_failed.set(false);
         let mut screen = self.screen.borrow_mut();
         *screen = new_terminal_screen(self.rows, self.cols, self.scrollback_limit);
@@ -993,6 +1017,12 @@ impl TerminalPane {
         let rows = rows.max(1);
         if cols == self.cols && rows == self.rows {
             return false;
+        }
+        if self.history_loading.get() && self.pending_history.borrow().is_none() {
+            // A resize (including rows-only grow/shrink) ran before Phase 2 history arrived.
+            // Prepending the older-geometry snapshot later would diverge from the server, so mark
+            // it stale and fall back to a clean full VT replay when it lands.
+            self.history_geometry_changed.set(true);
         }
         let _ = self.finish_history_hydration();
         self.cols = cols;

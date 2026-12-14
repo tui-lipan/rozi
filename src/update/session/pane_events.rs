@@ -723,16 +723,21 @@ pub(crate) fn pane_history_snapshot(
         .and_then(|attachment| attachment.find_pane_mut(pane_id))
     {
         Some(pane) if pane.pty_generation == generation => {
-            if !pane.terminal.queue_history_snapshot(snapshot) {
-                StepOutcome::Done { paint: is_current }
-            } else {
-                match pane
-                    .terminal
-                    .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
-                {
-                    Ok(true) => StepOutcome::More { paint: is_current },
-                    Ok(false) => StepOutcome::Done { paint: is_current },
-                    Err(_) => StepOutcome::Fallback,
+            match pane.terminal.queue_history_snapshot(snapshot) {
+                crate::pane::HistoryQueueOutcome::ClearInvalidated => {
+                    StepOutcome::Done { paint: is_current }
+                }
+                crate::pane::HistoryQueueOutcome::Fallback => StepOutcome::Fallback,
+                crate::pane::HistoryQueueOutcome::Queued => {
+                    pane.mouse_selection = None;
+                    match pane
+                        .terminal
+                        .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
+                    {
+                        Ok(true) => StepOutcome::More { paint: is_current },
+                        Ok(false) => StepOutcome::Done { paint: is_current },
+                        Err(_) => StepOutcome::Fallback,
+                    }
                 }
             }
         }
@@ -746,6 +751,13 @@ pub(crate) fn pane_history_snapshot(
             Update::none()
         }
         StepOutcome::Done { paint } => {
+            if paint
+                && let Some(copy) = ctx.state.copy_mode.as_mut()
+                && copy.target == pane_id
+            {
+                copy.search_matches.clear();
+                copy.search_current = 0;
+            }
             let mut update = if paint && ctx.state.pane_is_rendered(pane_id) {
                 Update::terminal_paint()
             } else {
@@ -852,6 +864,7 @@ pub(crate) fn history_hydration_tick(ctx: &mut Context<AppRoot>, epoch: u64) -> 
                 }
                 if !stepped {
                     stepped = true;
+                    pane.mouse_selection = None;
                     match pane
                         .terminal
                         .step_history_hydration(HISTORY_HYDRATION_WORK_BUDGET)
@@ -884,12 +897,18 @@ pub(crate) fn history_hydration_tick(ctx: &mut Context<AppRoot>, epoch: u64) -> 
         } else {
             Update::none()
         };
-    if is_current
-        && let Some(pane_id) = finished_pane
-        && let Some(search_update) =
+    if is_current && let Some(pane_id) = finished_pane {
+        if let Some(copy) = ctx.state.copy_mode.as_mut()
+            && copy.target == pane_id
+        {
+            copy.search_matches.clear();
+            copy.search_current = 0;
+        }
+        if let Some(search_update) =
             crate::ops::search::restart_search_after_pane_output(ctx, pane_id)
-    {
-        update = update.merge(search_update);
+        {
+            update = update.merge(search_update);
+        }
     }
     if more_pending {
         update = update.merge(schedule_history_hydration(ctx, epoch));

@@ -1738,6 +1738,7 @@ impl SessionServer {
             mark_catching_up,
             anchor_epoch,
             anchor_cols,
+            anchor_rows,
         )) = self.seeding_client(id).and_then(|client| {
             let hist = client.seed.as_ref()?.history_snapshot.as_ref()?;
             let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
@@ -1755,18 +1756,20 @@ impl SessionServer {
                 hist.mark_catching_up_on_finish,
                 hist.anchor_epoch,
                 hist.anchor_cols,
+                hist.anchor_rows,
             ))
         })
         else {
             return true;
         };
-        // If live output cleared scrollback (`CSI 3 J` / `RIS`), resized columns, or exited the
-        // pane while a direct Phase 2 stream was in flight, abort the stale TLNH stream without
-        // sending END and schedule a clean post-baseline resync if the pane is still live.
+        // If live output cleared scrollback (`CSI 3 J` / `RIS`), resized columns or rows, or
+        // exited the pane while a direct Phase 2 stream was in flight, abort the stale TLNH stream
+        // without sending END and schedule a clean post-baseline resync if the pane is still live.
         if !mark_catching_up {
             let (diverged, still_live) = match self.panes.get_mut(&key.pane_id) {
                 Some(pane) if pane.exited.is_none() && pane.generation == key.generation => {
                     let changed = pane.cols != anchor_cols
+                        || pane.rows != anchor_rows
                         || pane.screen_without_change().history_clear_epoch() != anchor_epoch;
                     (changed, true)
                 }
@@ -2036,6 +2039,7 @@ impl SessionServer {
                 len: u64,
                 epoch: u64,
                 cols: u16,
+                rows: u16,
             },
             AtomicViewportAndHistory {
                 cols: u16,
@@ -2088,6 +2092,7 @@ impl SessionServer {
                             len,
                             epoch: clear_epoch,
                             cols,
+                            rows,
                         };
                     }
                 }
@@ -2153,6 +2158,7 @@ impl SessionServer {
                     len,
                     epoch,
                     cols,
+                    rows,
                 } => {
                     added_bytes = len;
                     if let Some(seed) = client.seed.as_mut() {
@@ -2164,6 +2170,7 @@ impl SessionServer {
                             mark_catching_up_on_finish: false,
                             anchor_epoch: epoch,
                             anchor_cols: cols,
+                            anchor_rows: rows,
                         });
                     }
                 }
@@ -2204,6 +2211,7 @@ impl SessionServer {
                                 mark_catching_up_on_finish: true,
                                 anchor_epoch: epoch,
                                 anchor_cols: cols,
+                                anchor_rows: rows,
                             }),
                         });
                     }

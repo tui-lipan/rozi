@@ -11308,3 +11308,91 @@ fn live_output_preempts_own_phase2_history_and_shed_resync_reuses_binary_history
         "explicit RequestPaneReplay must always stream full VT replay"
     );
 }
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn rows_only_resize_aborts_in_flight_phase2_history_and_resyncs() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = test_pane(1);
+    pane1.cols = 80;
+    pane1.rows = 6;
+    pane1.terminal = tui_lipan::TerminalScreen::with_engine(
+        tui_lipan::TerminalEngineKind::Native,
+        6,
+        80,
+        10_000,
+    );
+    for i in 0..8_000u32 {
+        // Distinct 50-byte rows (~400 KiB > SEED_TICK_BUDGET) so Phase 2 spans multiple pump ticks.
+        pane1.screen_mut().process_bytes(
+            format!(
+                "r{i:05} {:08x}{:08x}{:08x}{:08x}{:08x}\r\n",
+                i.wrapping_mul(2_654_435_761),
+                i.wrapping_mul(1_103_515_245),
+                i.wrapping_mul(224_682_251),
+                i.wrapping_mul(3_266_489_917),
+                i.wrapping_mul(668_265_263),
+            )
+            .as_bytes(),
+        );
+    }
+    server.panes.insert(1, pane1);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // First pump completes Phase 1 viewport replay; constrain outbox window to one SEED_CHUNK
+    // (256 KiB) so the second pump begins streaming our ~400 KiB TLNH payload and leaves
+    // remaining chunks in flight.
+    assert!(server.pump_attach_seeds());
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW - SEED_CHUNK - 64;
+    assert!(server.pump_attach_seeds());
+    assert!(
+        server
+            .client(client_id)
+            .unwrap()
+            .seed
+            .as_ref()
+            .unwrap()
+            .history_snapshot
+            .is_some(),
+        "expected multi-chunk Phase 2 history stream still in flight"
+    );
+
+    // Rows-only grow (cols unchanged: 80x6 -> 80x10) pulls rows from history into viewport.
+    {
+        let pane = server.panes.get_mut(&1).unwrap();
+        pane.rows = 10;
+        pane.screen_mut().resize(10, 80);
+    }
+
+    // Free outbox space; next pump must abort the stale Phase 2 stream, finish the attach
+    // baseline, and schedule pane 1 in `resync_pending` (requeued_panes == 1).
+    server.client_mut(client_id).unwrap().outbox_bytes = 0;
+    assert!(server.pump_attach_seeds());
+    let client = server.client(client_id).unwrap();
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    assert!(
+        client
+            .seed
+            .as_ref()
+            .is_none_or(|seed| seed.history_snapshot.is_none()),
+        "rows-only resize must abort in-flight Phase 2 history stream"
+    );
+    assert_eq!(
+        client.requeued_panes, 1,
+        "rows-only resize must requeue the aborted pane"
+    );
+    assert!(
+        client.resync_pending.contains(&key),
+        "aborted pane must be scheduled in resync_pending for clean post-baseline resync"
+    );
+}

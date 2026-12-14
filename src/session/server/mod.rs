@@ -1130,8 +1130,9 @@ impl Write for ReplaySpoolWriter {
 /// Per-client replay barrier, for an attach or a resync.
 ///
 /// A `Pending` pane's output predates its baseline export and must not be forwarded separately.
-/// Once it becomes `Replaying`, subsequent output and every post-attach control frame enter
-/// `catch_up`, behind all baseline replay.
+/// While a pane is `Replaying`, subsequent output and resizes enter `catch_up` behind the baseline.
+/// Once a pane finishes replay (`CatchingUp`), live output can bypass `catch_up` directly onto the
+/// outbox as long as that pane has no queued catch-up frame or pending resync.
 struct AttachSeedState {
     kind: SeedKind,
     manifest: HashMap<PaneSeedKey, PaneSeedState>,
@@ -1196,6 +1197,18 @@ impl AttachSeedState {
 
     fn output_precedes_snapshot(&self, key: PaneSeedKey) -> bool {
         self.manifest.get(&key) == Some(&PaneSeedState::Pending)
+    }
+
+    /// Whether `key`'s baseline replay is already queued and no earlier per-pane catch-up frame
+    /// waits behind the barrier, so live output can go straight to the outbox without breaking
+    /// per-pane byte or resize order.
+    fn pane_ready_for_live_output(&self, key: PaneSeedKey) -> bool {
+        self.manifest.get(&key) == Some(&PaneSeedState::CatchingUp)
+            && !self.outdated.contains(&key)
+            && !self
+                .catch_up
+                .iter()
+                .any(|frame| frame.delta.pane() == Some(key))
     }
 
     fn panes_remaining(&self) -> usize {
@@ -1497,6 +1510,9 @@ impl ClientConn {
             SeedDelta::PaneOutput(key) if seed.output_precedes_snapshot(key) => {
                 ClientFrameResult::Ignored
             }
+            SeedDelta::PaneOutput(key) if seed.pane_ready_for_live_output(key) => {
+                self.push_live(bytes, delta, default_cap, replacement)
+            }
             SeedDelta::PaneResize(key) if seed.output_precedes_snapshot(key) => {
                 self.push_live(bytes, delta, default_cap, replacement)
             }
@@ -1528,7 +1544,13 @@ impl ClientConn {
         while self.outbox_bytes.saturating_add(bytes.len()) > cap {
             let Some(victim) = self.largest_outbox_pane() else {
                 if let Some(key) = pane {
-                    self.resync_pending.insert(key);
+                    if let Some(seed) = self.seed.as_mut().filter(|seed| !seed.baseline_queued) {
+                        if seed.outdated.insert(key) {
+                            self.requeued_panes += 1;
+                        }
+                    } else {
+                        self.resync_pending.insert(key);
+                    }
                     self.shed_bytes += bytes.len() as u64;
                     return ClientFrameResult::Ignored;
                 }
@@ -1543,9 +1565,61 @@ impl ClientConn {
                 return ClientFrameResult::Ignored;
             }
         }
+        self.push_live_normal_frame(bytes, cap, pane, replacement);
+        ClientFrameResult::Queued
+    }
+
+    /// Push a normal live frame onto the outbox. While a replay barrier is up, live output for an
+    /// already-seeded pane jumps ahead of trailing `SeedReplay` chunks belonging to other panes so
+    /// interactive traffic on visible panes is not stuck behind up to [`SEED_SEND_WINDOW`] of
+    /// hidden-pane replay.
+    fn push_live_normal_frame(
+        &mut self,
+        bytes: Arc<EncodedOutput>,
+        cap: usize,
+        pane: Option<PaneSeedKey>,
+        replacement: Option<ReplacementKey>,
+    ) {
+        if let Some(key) = pane
+            && self.replay_barrier_up()
+            && bytes.media.is_empty()
+        {
+            let min_index = usize::from(self.front_started());
+            let mut insert_at = self.outbox.len();
+            while insert_at > min_index {
+                let prev = &self.outbox[insert_at - 1];
+                if prev.class == OutboxClass::SeedReplay
+                    && prev.pane.is_some_and(|other| other != key)
+                {
+                    insert_at -= 1;
+                } else {
+                    break;
+                }
+            }
+            if insert_at < self.outbox.len() {
+                if self.transport_closed
+                    || self.revoked_at.is_some()
+                    || !self.admits(&bytes)
+                    || self.outbox_bytes.saturating_add(bytes.len()) > cap
+                {
+                    return;
+                }
+                self.outbox_bytes += bytes.len();
+                self.outbox.insert(
+                    insert_at,
+                    OutboxFrame {
+                        bytes,
+                        class: OutboxClass::Normal,
+                        pane,
+                        replacement,
+                    },
+                );
+                self.rebuild_outbox_replacements();
+                return;
+            }
+        }
         self.try_push_class(bytes, cap, OutboxClass::Normal, pane);
         self.index_outbox_back(replacement);
-        ClientFrameResult::Queued
     }
 
     /// Retain a change behind replay, shedding the pane holding the most catch-up until it fits.

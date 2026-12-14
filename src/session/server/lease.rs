@@ -1167,8 +1167,12 @@ impl SessionServer {
         self.note_outbox_high_water();
     }
 
-    /// Order live panes deterministically for an attaching client, putting the client's initial
-    /// visible workspace ahead of hidden workspaces and other windows so visible panes paint first.
+    /// Order live panes deterministically for an attaching client, putting the lowest-index
+    /// workspace for the client's window ahead of other workspaces so the default visible panes
+    /// paint first.
+    ///
+    /// [`SharedLayout`] does not track per-client active workspace state, so a client restoring a
+    /// non-default workspace from its local profile falls back to workspace-index order.
     fn ordered_attach_seed_panes(&self, id: ClientId) -> Vec<PaneSeedKey> {
         let mut ordered = Vec::with_capacity(self.panes.len());
         let mut seen = std::collections::HashSet::with_capacity(self.panes.len());
@@ -1307,7 +1311,11 @@ impl SessionServer {
                     .is_some_and(|frame| {
                         frame.len() <= available && frame.len() <= SEED_PUMP_BYTES_PER_TICK
                     }),
-                AttachSeedWork::ReplayChunk => available > protocol::PANE_OUTPUT_FRAME_OVERHEAD,
+                AttachSeedWork::ReplayChunk => seed.replay.as_ref().is_some_and(|replay| {
+                    let min_payload =
+                        SEED_CHUNK.min(usize::try_from(replay.remaining).unwrap_or(usize::MAX));
+                    available >= min_payload.saturating_add(protocol::PANE_OUTPUT_FRAME_OVERHEAD)
+                }),
                 AttachSeedWork::CatchUp => seed.catch_up.front().is_some_and(|frame| {
                     frame.bytes.len() <= available && frame.bytes.len() <= SEED_PUMP_BYTES_PER_TICK
                 }),

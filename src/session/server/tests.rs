@@ -1066,6 +1066,138 @@ fn runnable_seed_work_tracks_send_window_and_completion() {
 }
 
 #[test]
+fn runnable_seed_work_applies_low_water_hysteresis_under_backpressure() {
+    let mut server = SessionServer::new_named("dev");
+    let (client_id, _stream) = attach_client(&mut server);
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    install_manual_replay(&mut server, client_id, key, vec![b'x'; SEED_CHUNK * 4]);
+
+    // Nearly-full window (only 1 KiB free) must sleep for socket writability rather than
+    // busy-polling small fragments while a full SEED_CHUNK remains.
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW - 1024;
+    assert!(
+        !server.has_runnable_seed_work(),
+        "nearly-full send window must not spin emitting tiny replay chunks"
+    );
+
+    // One byte short of a full chunk + frame overhead still waits.
+    let needed = SEED_CHUNK + protocol::PANE_OUTPUT_FRAME_OVERHEAD;
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW - (needed - 1);
+    assert!(
+        !server.has_runnable_seed_work(),
+        "window below full chunk + frame overhead stays asleep"
+    );
+
+    // Once a full chunk + overhead fits, pumping resumes immediately.
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW - needed;
+    assert!(
+        server.has_runnable_seed_work(),
+        "window at full chunk + frame overhead is immediately runnable"
+    );
+
+    // A short final tail (< SEED_CHUNK) only requires room for the remaining bytes + overhead.
+    let tail_key = PaneSeedKey {
+        pane_id: 2,
+        generation: 1,
+    };
+    install_manual_replay(&mut server, client_id, tail_key, vec![b't'; 512]);
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW - 1024;
+    assert!(
+        server.has_runnable_seed_work(),
+        "final replay tail smaller than SEED_CHUNK remains runnable when it fits"
+    );
+}
+
+#[test]
+fn live_output_for_seeded_pane_bypasses_catch_up_and_preempts_other_pane_replay() {
+    let mut server = SessionServer::new_named("dev");
+    let (client_id, _stream) = attach_client(&mut server);
+    let visible = PaneSeedKey {
+        pane_id: 5,
+        generation: 1,
+    };
+    let hidden = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    install_manual_replay(&mut server, client_id, hidden, vec![b'h'; SEED_CHUNK * 4]);
+    server
+        .client_mut(client_id)
+        .unwrap()
+        .seed
+        .as_mut()
+        .unwrap()
+        .manifest
+        .insert(visible, PaneSeedState::CatchingUp);
+
+    // Pump several hidden-pane replay chunks into the outbox and mark the front chunk partially
+    // written so preemption must stay behind it.
+    assert!(server.pump_attach_seeds());
+    {
+        let client = server.client_mut(client_id).unwrap();
+        assert!(client.outbox.len() >= 3);
+        client.front_offset = 1;
+    }
+
+    // Live output for the already-seeded visible pane bypasses catch_up and jumps ahead of
+    // unstarted hidden-pane replay chunks while keeping FIFO order.
+    broadcast_pane_output(&mut server, visible.pane_id, visible.generation, b"echo1");
+    broadcast_pane_output(&mut server, visible.pane_id, visible.generation, b"echo2");
+    {
+        let client = server.client(client_id).unwrap();
+        assert_eq!(
+            client.seed.as_ref().unwrap().catch_up_bytes,
+            0,
+            "already-seeded pane output must not wait behind hidden-pane catch-up"
+        );
+        let panes: Vec<_> = client
+            .outbox
+            .iter()
+            .map(|frame| (frame.class, frame.pane))
+            .collect();
+        assert_eq!(panes[0], (OutboxClass::SeedReplay, Some(hidden)));
+        assert_eq!(panes[1], (OutboxClass::Normal, Some(visible)));
+        assert_eq!(panes[2], (OutboxClass::Normal, Some(visible)));
+        assert_eq!(panes[3], (OutboxClass::SeedReplay, Some(hidden)));
+        assert!(client.outbox[1].bytes.ends_with(b"echo1"));
+        assert!(client.outbox[2].bytes.ends_with(b"echo2"));
+    }
+
+    // Once a per-pane resize enters catch_up, later output for that pane stays behind it in
+    // catch_up so geometry and byte order never invert.
+    server.broadcast_control(&ServerMessage::Resized {
+        pane_id: visible.pane_id,
+        local: false,
+        generation: visible.generation,
+        cols: 90,
+        rows: 30,
+        cell_width: 0,
+        cell_height: 0,
+    });
+    broadcast_pane_output(&mut server, visible.pane_id, visible.generation, b"after");
+    let catch_up_deltas: Vec<_> = server
+        .client(client_id)
+        .unwrap()
+        .seed
+        .as_ref()
+        .unwrap()
+        .catch_up
+        .iter()
+        .map(|frame| frame.delta)
+        .collect();
+    assert_eq!(
+        catch_up_deltas,
+        vec![
+            SeedDelta::PaneResize(visible),
+            SeedDelta::PaneOutput(visible),
+        ]
+    );
+}
+
+#[test]
 fn attach_replay_restores_retained_kitty_images() {
     let mut pane = test_pane(3);
     pane.screen_mut()

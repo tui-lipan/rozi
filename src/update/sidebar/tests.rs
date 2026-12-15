@@ -3561,7 +3561,7 @@ fn project_label_clicks_toggle_the_clicked_panel_when_another_panel_is_active() 
             state.sidebar.panels[0].active_tab = Some(SidebarTab::Projects.id());
             state.sidebar.panels[1].tabs = vec![SidebarTab::Sessions.id()];
             state.sidebar.panels[1].active_tab = Some(SidebarTab::Sessions.id());
-            state.sidebar.select_panel(1);
+            state.sidebar.panels[0].cursor = 1;
             state.local_agent_snapshot = Some(crate::session::discovery::LocalAgentSnapshot {
                 sessions: Vec::new(),
                 agents: Vec::new(),
@@ -3569,6 +3569,10 @@ fn project_label_clicks_toggle_the_clicked_panel_when_another_panel_is_active() 
             });
         }
         backend.render();
+        // Move widget focus as well as the active panel. Changing the state alone
+        // leaves Tree drawing the keyboard cursor in Projects.
+        send_sidebar_key(&mut backend, KeyCode::Char('j'), KeyMods::CTRL);
+        assert!(backend.state().sidebar.panel_has_keyboard_focus(1));
         let y = backend
             .capture_frame()
             .to_fixed_grid_lines()
@@ -3629,12 +3633,22 @@ fn project_label_clicks_toggle_the_clicked_panel_when_another_panel_is_active() 
             })
             .unwrap();
         backend.render();
-        assert_ne!(
+        assert_eq!(backend.state().sidebar.panels[0].hovered_row, None);
+        assert!(backend.state().sidebar.panel_has_keyboard_focus(1));
+        assert_eq!(
             backend.capture_frame().cell(8, y).bg,
             resting_bg,
-            "the clicked row retains its keyboard selection after the pointer leaves"
+            "the inactive panel loses its hover when the pointer leaves"
         );
-        assert_eq!(backend.state().sidebar.panels[0].hovered_row, None);
+        assert_eq!(backend.state().sidebar.panels[0].cursor, 0);
+        send_sidebar_key(&mut backend, KeyCode::Char('k'), KeyMods::CTRL);
+        assert!(backend.state().sidebar.panel_has_keyboard_focus(0));
+        let selected_bg = backend.capture_frame().cell(8, y).bg;
+        assert_ne!(selected_bg, resting_bg, "the clicked row retains selection");
+        assert_ne!(
+            selected_bg, hovered_bg,
+            "keyboard selection differs from hover"
+        );
     });
 }
 

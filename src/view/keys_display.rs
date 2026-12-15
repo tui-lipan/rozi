@@ -53,6 +53,13 @@ fn format_handwritten_step(step: &str) -> String {
     if !is_standalone_letter(step)
         && let Ok(label) = format_binding(&normalized)
     {
+        // Handwritten legends can already name the shifted glyph (`shift+?`).
+        // Keep the glyph alone, just as for its physical spelling (`shift+/`).
+        if let Some(glyph) = label.strip_prefix("Shift+")
+            && matches!(glyph.as_bytes(), [c] if c.is_ascii_punctuation())
+        {
+            return glyph.to_string();
+        }
         return label;
     }
     let mut rest = normalized.as_str();
@@ -138,6 +145,8 @@ mod tests {
     #[test]
     fn handwritten_keys_keep_ranges_and_descriptions() {
         assert_eq!(format_keys("shift+?"), "?");
+        assert_eq!(format_keys("shift+/ / shift+!"), "? / !");
+        assert_eq!(format_keys("ctrl+shift+/"), "Ctrl+Shift+/");
         assert_eq!(format_keys("1-9"), "1-9");
         assert_eq!(format_keys("shift+1-9"), "Shift+1-9");
         assert_eq!(format_keys("ctrl+shift+1-9"), "Ctrl+Shift+1-9");

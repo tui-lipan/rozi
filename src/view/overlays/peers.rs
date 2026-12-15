@@ -827,7 +827,7 @@ mod tests {
             }
         }
 
-        let runtime_dir = crate::test_support::private_temp_dir("peers-incoming-refresh");
+        let runtime_dir = crate::test_support::private_temp_dir("peers");
         let _cleanup_runtime = RemoveDir(runtime_dir.clone());
         let listener = EndpointRegistry::peer_bridge_endpoint(&runtime_dir, "studio-mac", "11")
             .bind()

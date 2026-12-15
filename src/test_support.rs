@@ -306,7 +306,7 @@ where
 /// compiled into normal builds for integration tests to link against; this has no such caller.
 #[cfg(test)]
 pub(crate) fn private_temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rozi-{label}-{}", std::process::id()));
+    let dir = socket_safe_temp_dir().join(format!("rozi-{label}-{}", std::process::id()));
     crate::platform::fs_security::ensure_private_dir(&dir)
         .expect("private scratch directory for a test endpoint");
     dir

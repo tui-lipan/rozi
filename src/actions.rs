@@ -851,6 +851,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.worktree_picker = None;
     ctx.state.ports_overlay = None;
     ctx.state.agent_peers_overlay = None;
+    ctx.state.agent_peers_overlay_epoch = ctx.state.agent_peers_overlay_epoch.wrapping_add(1);
     ctx.state.profile_picker_epoch = ctx.state.profile_picker_epoch.wrapping_add(1);
     ctx.state.show_session_picker = false;
     ctx.state.session_picker = None;

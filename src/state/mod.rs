@@ -467,6 +467,7 @@ pub struct State {
     /// stale ticks from a previous opening (or after close) are ignored.
     pub session_picker_epoch: u64,
     pub profile_picker_epoch: u64,
+    pub agent_peers_overlay_epoch: u64,
     pub copy_mode: Option<CopyModeState>,
     /// Pane whose historical viewport is retained until range-based copy feedback finishes.
     pub copy_feedback_target: Option<(AttachmentId, PaneId)>,
@@ -912,6 +913,7 @@ impl State {
             newest_toast: None,
             session_picker_epoch: 0,
             profile_picker_epoch: 0,
+            agent_peers_overlay_epoch: 0,
             copy_mode: None,
             copy_feedback_target: None,
             copy_feedback_epoch: 0,

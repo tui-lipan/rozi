@@ -13,6 +13,8 @@ use crate::state::{
 };
 use crate::view::vocabulary::{SEPARATOR, fields};
 
+const INCOMING_PEERS_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// UI events and actions routed through [`crate::Msg::Peers`].
 #[derive(Clone)]
 pub enum PeerMsg {
@@ -32,6 +34,7 @@ pub enum PeerMsg {
     SubmitIdentity,
     RemoveSelected,
     BridgeStatusChanged,
+    IncomingRefreshed { epoch: u64, peers: Vec<String> },
 }
 
 /// Visual status for a configured peer row in `Agent peers…`.
@@ -51,12 +54,15 @@ pub(crate) fn open_overlay(ctx: &mut Context<AppRoot>) -> Update {
     let incoming = discover_incoming_peers(&ctx.state);
     let selected = first_row_key(&ctx.state, &incoming);
     ctx.state.agent_peers_overlay = Some(AgentPeersOverlayState::new(selected, incoming));
+    ctx.state.agent_peers_overlay_epoch = ctx.state.agent_peers_overlay_epoch.wrapping_add(1);
+    let epoch = ctx.state.agent_peers_overlay_epoch;
     crate::ops::focus::request_agent_peers_focus(ctx);
-    Update::full()
+    Update::full_with_command(incoming_watch_command(ctx.link(), epoch))
 }
 
 pub(crate) fn close_overlay(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.agent_peers_overlay = None;
+    ctx.state.agent_peers_overlay_epoch = ctx.state.agent_peers_overlay_epoch.wrapping_add(1);
     crate::ops::focus::request_current_pane_focus(ctx);
     Update::full()
 }
@@ -138,6 +144,35 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PeerMsg) -> Update {
                 Update::none()
             }
         }
+        PeerMsg::IncomingRefreshed { epoch, peers } => {
+            if ctx.state.agent_peers_overlay.is_none()
+                || epoch != ctx.state.agent_peers_overlay_epoch
+            {
+                return Update::none();
+            }
+            let configured = &ctx.state.config.remote.peers;
+            let incoming: Vec<String> = peers
+                .into_iter()
+                .filter(|peer| !configured.contains_key(peer))
+                .collect();
+            let changed = ctx
+                .state
+                .agent_peers_overlay
+                .as_mut()
+                .is_some_and(|overlay| {
+                    let changed = overlay.incoming_peers != incoming;
+                    if changed {
+                        overlay.incoming_peers = incoming;
+                    }
+                    changed
+                });
+            let watch = incoming_watch_command(ctx.link(), epoch);
+            if changed {
+                Update::full_with_command(watch)
+            } else {
+                Update::command_only(watch)
+            }
+        }
     }
 }
 
@@ -193,6 +228,19 @@ pub(crate) fn peer_form_handle_bridge_key(
         return Some(handle(ctx, PeerMsg::FormToggleBridge));
     }
     None
+}
+
+fn incoming_watch_command(link: &tui_lipan::Link<crate::Msg>, epoch: u64) -> Command {
+    link.command_after(
+        INCOMING_PEERS_REFRESH_INTERVAL,
+        move |link: CommandLink<crate::Msg>| {
+            let peers = crate::session::remote::peer_bridge::list_live_incoming_peers();
+            link.send(crate::Msg::Peers(PeerMsg::IncomingRefreshed {
+                epoch,
+                peers,
+            }));
+        },
+    )
 }
 
 fn discover_incoming_peers(state: &State) -> Vec<String> {
@@ -422,17 +470,15 @@ fn submit_form(ctx: &mut Context<AppRoot>) -> Update {
     {
         return reject_form(ctx, format!("Peer `{id}` already exists"));
     }
-    if let Err(error) = crate::config::persist_remote_peer(&id, &peer) {
+    let old_id = editing_id.as_deref().filter(|old| *old != id.as_str());
+    let persist_result = match old_id {
+        Some(old_id) => crate::config::rename_remote_peer(old_id, &id, &peer),
+        None => crate::config::persist_remote_peer(&id, &peer),
+    };
+    if let Err(error) = persist_result {
         return reject_form(ctx, error);
     }
-    if let Some(old_id) = editing_id.as_deref().filter(|old| *old != id.as_str()) {
-        if let Err(error) = crate::config::remove_remote_peer(old_id) {
-            crate::pane::pty_events::notify_warning(
-                ctx,
-                "Previous peer entry left in config",
-                error,
-            );
-        }
+    if let Some(old_id) = old_id {
         ctx.state.config.remote.peers.remove(old_id);
     }
     ctx.state.config.remote.peers.insert(id.clone(), peer);

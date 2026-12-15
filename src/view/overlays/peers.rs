@@ -384,11 +384,40 @@ mod tests {
     use crate::config::{InputFrontend, RemotePeerConfig, config_path, load_config_candidate};
     use crate::input::Action;
     use crate::ops::peers::PeerMsg;
+    use crate::platform::ipc::EndpointRegistry;
     use crate::session::remote::RemoteTarget;
-    use crate::session::remote::peer_bridge::{PeerBridge, PeerBridgeStatus};
+    use crate::session::remote::peer_bridge::{
+        PeerBridge, PeerBridgeStatus, list_live_incoming_peers_in,
+    };
     use tui_lipan::TestBackend;
 
+    struct RestoreConfigFile {
+        path: std::path::PathBuf,
+        previous: Option<Vec<u8>>,
+    }
+
+    impl RestoreConfigFile {
+        fn capture(path: std::path::PathBuf) -> Self {
+            let previous = std::fs::read(&path).ok();
+            Self { path, previous }
+        }
+    }
+
+    impl Drop for RestoreConfigFile {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(bytes) => {
+                    let _ = std::fs::write(&self.path, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&self.path);
+                }
+            }
+        }
+    }
+
     fn test_backend() -> TestBackend<AppRoot> {
+        crate::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(AppRoot::default());
         backend.state_mut().config.animations.picker =
             crate::layout::anim::PickerAnimationStyle::Off;
@@ -398,9 +427,11 @@ mod tests {
 
     #[test]
     fn agent_peers_overlay_renders_statuses_groups_filtering_and_forms() {
+        crate::test_support::isolate_user_dirs();
         let _config = crate::test_support::lock_config_file();
         let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
         std::fs::write(
             &path,
             "[remote]\nidentity = \"laptop\"\n\n[remote.peers.workstation]\nremote = \"workbox\"\nbridge = true\n\n[remote.peers.builder]\nremote = \"build-host\"\nbridge = false\n\n[remote.peers.legacy]\nremote = \"old-box\"\nbridge = true\n",
@@ -679,9 +710,11 @@ mod tests {
 
     #[test]
     fn agent_peers_edit_rename_and_keyboard_form_navigation() {
+        crate::test_support::isolate_user_dirs();
         let _config = crate::test_support::lock_config_file();
         let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
         std::fs::write(
             &path,
             "[remote]\nidentity = \"laptop\"\n\n[remote.peers.workstation]\nremote = \"workbox\"\nbridge = true\n",
@@ -773,5 +806,145 @@ mod tests {
                 bridge: false,
             })
         );
+    }
+
+    #[test]
+    fn agent_peers_overlay_removes_inline_peer_and_refreshes_incoming_bridges() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+        std::fs::write(
+            &path,
+            "remote.identity = \"laptop\"\n\n[remote.peers]\nworkstation = { remote = \"workbox\", bridge = true }\n",
+        )
+        .unwrap();
+
+        struct RemoveDir(std::path::PathBuf);
+        impl Drop for RemoveDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let runtime_dir = crate::test_support::private_temp_dir("peers-incoming-refresh");
+        let _cleanup_runtime = RemoveDir(runtime_dir.clone());
+        let listener = EndpointRegistry::peer_bridge_endpoint(&runtime_dir, "studio-mac", "11")
+            .bind()
+            .unwrap()
+            .into_listener();
+        assert_eq!(
+            list_live_incoming_peers_in(&runtime_dir),
+            vec!["studio-mac".to_string()]
+        );
+
+        let mut backend = test_backend();
+        backend.state_mut().config.remote.identity = Some("laptop".into());
+        backend.state_mut().config.remote.peers.insert(
+            "workstation".into(),
+            RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+        );
+        let open_update = backend
+            .update_level(Msg::RunAction(Action::OpenAgentPeers))
+            .unwrap();
+        assert_eq!(open_update, tui_lipan::UpdateLevel::Full);
+        let epoch = backend.state().agent_peers_overlay_epoch;
+        assert_ne!(epoch, 0);
+
+        // Stale epoch refreshes are ignored.
+        let stale_update = backend
+            .update_level(Msg::Peers(PeerMsg::IncomingRefreshed {
+                epoch: epoch.wrapping_sub(1),
+                peers: vec!["stale-host".into()],
+            }))
+            .unwrap();
+        assert_eq!(stale_update, tui_lipan::UpdateLevel::None);
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .incoming_peers
+                .is_empty()
+        );
+
+        // Removing the inline-table peer removes it from disk too.
+        backend
+            .dispatch(Msg::Peers(PeerMsg::Select(PeerRowKey::Configured(
+                "workstation".into(),
+            ))))
+            .unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::RemoveSelected))
+            .unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::RemoveSelected))
+            .unwrap();
+        let saved = load_config_candidate(
+            &std::fs::read_to_string(&path).unwrap(),
+            InputFrontend::Terminal,
+        );
+        assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
+        assert!(!saved.config.remote.peers.contains_key("workstation"));
+
+        // Live incoming refresh surfaces newly connected incoming peers (and skips configured ones).
+        backend.state_mut().config.remote.peers.insert(
+            "configured-live".into(),
+            RemotePeerConfig {
+                remote: "cfg-host".into(),
+                bridge: true,
+            },
+        );
+        let live_peers = list_live_incoming_peers_in(&runtime_dir);
+        let refresh_update = backend
+            .update_level(Msg::Peers(PeerMsg::IncomingRefreshed {
+                epoch,
+                peers: vec!["configured-live".into(), live_peers[0].clone()],
+            }))
+            .unwrap();
+        assert_eq!(refresh_update, tui_lipan::UpdateLevel::Full);
+        backend.render();
+        let text = backend.capture_frame().plain_text();
+        assert!(text.contains("studio-mac"), "{text}");
+        assert!(text.contains("Incoming · reverse bridge"), "{text}");
+
+        // Dropping the incoming bridge endpoint causes the next refresh to drop it from the UI.
+        drop(listener);
+        let after_drop = list_live_incoming_peers_in(&runtime_dir);
+        assert!(after_drop.is_empty(), "{after_drop:?}");
+        let drop_update = backend
+            .update_level(Msg::Peers(PeerMsg::IncomingRefreshed {
+                epoch,
+                peers: after_drop,
+            }))
+            .unwrap();
+        assert_eq!(drop_update, tui_lipan::UpdateLevel::Full);
+        backend.render();
+        let text = backend.capture_frame().plain_text();
+        assert!(!text.contains("studio-mac"), "{text}");
+
+        // Unchanged refresh keeps watching without forcing a full redraw.
+        let idle_update = backend
+            .update_level(Msg::Peers(PeerMsg::IncomingRefreshed {
+                epoch,
+                peers: Vec::new(),
+            }))
+            .unwrap();
+        assert_eq!(idle_update, tui_lipan::UpdateLevel::None);
+
+        // Closing stops further refreshes for the prior epoch.
+        backend.dispatch(Msg::Peers(PeerMsg::CloseOverlay)).unwrap();
+        let closed_update = backend
+            .update_level(Msg::Peers(PeerMsg::IncomingRefreshed {
+                epoch,
+                peers: vec!["studio-mac".into()],
+            }))
+            .unwrap();
+        assert_eq!(closed_update, tui_lipan::UpdateLevel::None);
     }
 }

@@ -20,7 +20,7 @@ without an attachment.
   endpoint as applicable. Check local and SSH attachments, controller and follower, reconnect
   and restore. Preserve [wire compatibility](dev/wire-compatibility.md) across releases.
 - Put new OS-specific behavior behind `src/platform/`. Consider Linux, macOS, Windows and NetBSD.
-  Check both terminal engines when output or replay changes.
+  Check every supported terminal engine when output or replay changes.
 - Update user docs with changed behavior, CLI, configuration and workflows. A fix that matches
   existing docs needs no new prose. For a visible UI change, use `rozi-visual` and attach an
   isolated PNG to the PR or handoff. Keep hostnames and personal paths out of it.

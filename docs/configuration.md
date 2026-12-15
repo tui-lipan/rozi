@@ -765,7 +765,12 @@ Each switch controls whether rozi asks before a destructive action. They apply t
 | `path` | path string | `session.toml` in the state directory | Autosave file. `~` expands. The default file is private (mode `0600`); a path you choose gets ordinary permissions. |
 | `allow_takeover` | bool | `true` | Lets a writable follower take layout control immediately. |
 | `on_attach` | string | `"ask"` | When another client controls the session: `"ask"` offers Follow, control, or Cancel; `"follow"` and `"take"` choose without prompting. `sessions attach --follow` or `--take-control` overrides it for one attach. |
-| `terminal_engine` | string | `"ghostty"` | The terminal emulator behind every pane: `"ghostty"` or `"alacritty"`. Read when rozi or a session starts, so a running session keeps its engine; `rozi context` and `rozi sessions` show the engine in use. A build without Ghostty ([Build from source](installation.md#build-from-source)) uses `"alacritty"`. |
+| `terminal_engine` | string | `"ghostty"` when compiled in, otherwise `"alacritty"` | Select `"ghostty"`, `"alacritty"` or experimental `"native"` for all panes. Native requires a [source build](installation.md#build-from-source) with `native-engine`. Selecting an engine missing from the build uses Alacritty. |
+
+Each session server and client reads the engine setting at startup. Check `rozi --version`
+for available engines and `rozi context` or `rozi sessions` for the one in use. To switch
+back to the default, remove the setting and start a new client and session. Running sessions
+keep their engine.
 
 See [Sessions](sessions.md).
 

@@ -478,8 +478,8 @@
 #allow_takeover = true
 # Autosave file location. Defaults under $XDG_STATE_HOME/rozi.
 #path = "~/.local/state/rozi/session.toml"
-# The terminal emulator behind every pane: "ghostty" or "alacritty". A build without Ghostty uses
-# "alacritty". Read when rozi or a session starts; a running session keeps its engine.
+# Choose "ghostty", "alacritty" or experimental "native" (requires the native-engine feature).
+# Missing engines fall back to "alacritty". Running sessions keep their startup engine.
 #terminal_engine = "ghostty"
 
 [remote]

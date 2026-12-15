@@ -111,6 +111,10 @@ windows-launcher = []
 # build does not and runs on Alacritty.
 ghostty-engine = ["tui-lipan/terminal-ghostty"]
 
+# Opt in to tui-lipan’s Rust terminal with `[session] terminal_engine = "native"`.
+# Compiling the engine leaves the default unchanged.
+native-engine = ["tui-lipan/terminal-native"]
+
 # Regenerates the checked-in control API JSON Schema from the types that actually serialize the
 # wire format, so documentation cannot drift from the API. Gated because the production binary has
 # no use for it - the schema ships as a file, not as something rozi computes - and a plain

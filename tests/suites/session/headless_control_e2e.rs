@@ -129,14 +129,15 @@ fn a_headless_split_uses_the_cli_directory_instead_of_the_server_directory() {
 #[test]
 fn a_detached_session_can_be_grown_typed_into_and_read_without_any_client() {
     let settings = headless_settings();
+    // Use `\r` on Windows so PSReadLine submits the line instead of inserting a `>> ` newline.
     let marker_command = if settings
         .shell
         .first()
         .is_some_and(|program| program.to_ascii_lowercase().ends_with("cmd.exe"))
     {
-        "set m=headless-&echo %m%marker\r\n"
+        "set m=headless-&echo %m%marker\r"
     } else if cfg!(windows) {
-        "Write-Output ('headless-' + 'marker')\n"
+        "Write-Output ('headless-' + 'marker')\r"
     } else {
         "printf 'headless-%s\\n' 'marker'\n"
     };

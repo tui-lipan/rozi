@@ -26,6 +26,7 @@ mod keybindings;
 mod menu_streams;
 mod mode;
 mod pane;
+mod peers;
 mod pickers;
 mod ports;
 pub(crate) mod projects;
@@ -59,6 +60,7 @@ pub use keybindings::*;
 pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
+pub use peers::*;
 pub use pickers::*;
 pub use ports::*;
 pub use pull_requests::*;
@@ -416,6 +418,7 @@ pub struct State {
     pub session_picker: Option<SessionPickerState>,
     pub remote_picker: Option<RemotePickerState>,
     pub ports_overlay: Option<PortsOverlayState>,
+    pub agent_peers_overlay: Option<AgentPeersOverlayState>,
     /// The global Agents view, listing every agent this client knows about across every machine it
     /// is connected to. Holds no rows of its own: they are a pure projection of live pane state and
     /// the host monitors' latest snapshots, rebuilt each frame so a poll cannot leave it stale.
@@ -464,6 +467,7 @@ pub struct State {
     /// stale ticks from a previous opening (or after close) are ignored.
     pub session_picker_epoch: u64,
     pub profile_picker_epoch: u64,
+    pub agent_peers_overlay_epoch: u64,
     pub copy_mode: Option<CopyModeState>,
     /// Pane whose historical viewport is retained until range-based copy feedback finishes.
     pub copy_feedback_target: Option<(AttachmentId, PaneId)>,
@@ -898,6 +902,7 @@ impl State {
             remote: RemoteRuntimeState::default(),
             ports: PortForwardRuntimeState::default(),
             ports_overlay: None,
+            agent_peers_overlay: None,
             collaboration: None,
             sharing: None,
             follow_prompt: None,
@@ -908,6 +913,7 @@ impl State {
             newest_toast: None,
             session_picker_epoch: 0,
             profile_picker_epoch: 0,
+            agent_peers_overlay_epoch: 0,
             copy_mode: None,
             copy_feedback_target: None,
             copy_feedback_epoch: 0,
@@ -1610,6 +1616,7 @@ impl State {
                 "remote-picker",
             ),
             (self.ports_overlay.is_some(), "ports"),
+            (self.agent_peers_overlay.is_some(), "agent-peers"),
             (
                 self.show_session_picker && !self.defer_startup_picker,
                 "session-picker",

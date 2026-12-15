@@ -20,16 +20,30 @@ impl Rig {
         server.submit_max_delay = Duration::ZERO;
         let mut typed = HashMap::new();
         for &id in panes {
-            let (events, received) = mpsc::channel();
-            let pty = TerminalPty::spawn(
-                TerminalPtyConfig::new("/bin/sh")
-                    .arg("-c")
-                    .arg("stty raw -echo; printf ready; cat"),
-                move |event| {
-                    let _ = events.send(event);
-                },
-            )
-            .unwrap();
+            let mut attempt = 0;
+            let (pty, received) = loop {
+                let (events, received) = mpsc::channel();
+                let result = TerminalPty::spawn(
+                    TerminalPtyConfig::new("/bin/sh")
+                        .arg("-c")
+                        .arg("stty raw -echo; printf ready; cat"),
+                    move |event| {
+                        let _ = events.send(event);
+                    },
+                );
+                match result {
+                    Ok(pty) => break (pty, received),
+                    Err(err)
+                        if attempt < 5 && err.to_string().contains("Device not configured") =>
+                    {
+                        // macOS openpty intermittently returns ENXIO right after an earlier test's
+                        // PTY closes while the kernel reclaims the slave device.
+                        attempt += 1;
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(err) => panic!("failed to spawn test PTY: {err:?}"),
+                }
+            };
             let mut pane = test_pane(1);
             pane.pty = Some(pty);
             pane.runtime.detected_agent = Some(protocol::DetectedAgent {

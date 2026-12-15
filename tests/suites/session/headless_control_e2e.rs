@@ -128,7 +128,20 @@ fn a_headless_split_uses_the_cli_directory_instead_of_the_server_directory() {
 
 #[test]
 fn a_detached_session_can_be_grown_typed_into_and_read_without_any_client() {
-    let server = spawn_listener(headless_settings());
+    let settings = headless_settings();
+    // Use `\r` on Windows so PSReadLine submits the line instead of inserting a `>> ` newline.
+    let marker_command = if settings
+        .shell
+        .first()
+        .is_some_and(|program| program.to_ascii_lowercase().ends_with("cmd.exe"))
+    {
+        "set m=headless-&echo %m%marker\r"
+    } else if cfg!(windows) {
+        "Write-Output ('headless-' + 'marker')\r"
+    } else {
+        "printf 'headless-%s\\n' 'marker'\n"
+    };
+    let server = spawn_listener(settings);
     let session = server.session().to_string();
 
     // Nothing has attached, so there is nothing to list yet.
@@ -168,12 +181,14 @@ fn a_detached_session_can_be_grown_typed_into_and_read_without_any_client() {
     assert_eq!(row["workspace"], serde_json::json!(2));
     assert_eq!(row["status"], serde_json::json!("ready"));
 
-    // Typing into a session nobody is watching, and reading back what the program drew.
+    // Typing into a session nobody is watching, and reading back what the program drew. The typed
+    // command omits the literal `headless-marker` string so `capture_until` only matches once the
+    // shell actually evaluates it (avoiding races with PSReadLine/ConPTY redraws on Windows).
     expect_ok(
         &session,
         ControlCommand::SendText {
             target: Some(pane),
-            text: "printf 'headless-marker\\n'\n".to_string(),
+            text: marker_command.to_string(),
             wait: None,
             capture: None,
             scale: None,
@@ -200,7 +215,7 @@ fn a_detached_session_can_be_grown_typed_into_and_read_without_any_client() {
         full["text"]
             .as_str()
             .is_some_and(|text| text.contains("headless-marker")),
-        "scrollback export lost the pane's output"
+        "scrollback export lost the pane's output: {full}"
     );
 
     // A status a script reports headlessly is the same server-owned status a client would see.

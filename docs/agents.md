@@ -570,7 +570,8 @@ the agent that receives it how to write back, with `rozi --session <NAME> agents
 --ref '<AGENT>' -- <TEXT>`. When `[remote] identity` is set and the receiving host supports it,
 a cross-machine ask carries `from_address.peer` as well; the receiving session keeps it only if
 that peer is configured locally under [`[remote.peers.*]`](configuration.md#remotepeersid) or
-connected through a [reverse peer bridge](remote.md#cross-machine-agent-peers), and then tells
+connected through a [reverse peer bridge](remote.md#cross-machine-agent-peers) (manageable from
+**Agent peers…** in the command palette), and then tells
 the receiving agent to write back with `rozi --peer <PEER> --session <NAME> agents ask --no-reply
 --ref '<AGENT>' -- <TEXT>`. The reference reaches only that agent: if its session was recreated
 under the same name or its pane runs another agent, the reply is refused rather than delivered to

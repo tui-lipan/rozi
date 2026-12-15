@@ -1206,6 +1206,7 @@ pub enum Msg {
     },
     /// Client-owned SSH port-forwarding events and overlay actions.
     Ports(crate::ops::ports::PortMsg),
+    Peers(crate::ops::peers::PeerMsg),
     /// Open, act on, or close the right-click menu.
     ContextMenu(crate::ops::context_menu::ContextMenuMsg),
     /// In-app session sharing picker actions.

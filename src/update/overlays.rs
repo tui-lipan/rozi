@@ -98,6 +98,7 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         | Action::ApplyProfile
         | Action::OpenSessionPicker
         | Action::OpenPorts
+        | Action::OpenAgentPeers
         | Action::OpenCollaborators
         | Action::OpenSharing => {}
         // The scratchpad manages its own focus (the scratch terminal on show, the previously

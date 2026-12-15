@@ -171,6 +171,40 @@ impl EndpointRegistry {
             .collect())
     }
 
+    /// Distinct peer identities that currently have at least one live reverse peer bridge
+    /// listening in `runtime_dir`, sorted alphabetically.
+    pub fn list_live_peer_bridges(runtime_dir: &Path) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(runtime_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let mut peers = std::collections::BTreeSet::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Some(stem) = file_name
+                .strip_prefix("peer-")
+                .and_then(|rest| rest.strip_suffix(".sock"))
+            else {
+                continue;
+            };
+            let Some((entry_peer, id)) = stem.rsplit_once('@') else {
+                continue;
+            };
+            if entry_peer.is_empty() || id.is_empty() || peers.contains(entry_peer) {
+                continue;
+            }
+            let peer_name = entry_peer.to_string();
+            if IpcEndpoint::at_path(path).is_live() {
+                peers.insert(peer_name);
+            }
+        }
+        Ok(peers.into_iter().collect())
+    }
+
     /// The named/ephemeral session endpoint for `name`.
     pub fn session_endpoint(runtime_dir: &Path, name: &str) -> IpcEndpoint {
         IpcEndpoint::at_path(runtime_dir.join(format!("session-{name}.sock")))

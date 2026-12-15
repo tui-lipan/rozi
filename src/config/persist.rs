@@ -482,6 +482,277 @@ fn apply_section_values(text: &str, section: &str, values: &[(&str, &str)]) -> S
         })
 }
 
+/// Set or clear `[remote] identity` in `config.toml`, preserving surrounding comments and sections.
+pub fn persist_remote_identity(identity: Option<&str>) -> std::result::Result<PathBuf, String> {
+    apply_remote_identity_edit(identity, None)
+}
+
+/// Set or clear `[remote] identity` under `config_edit_lock` only when the current on-disk
+/// identity still matches `expected_original` (and any new identity does not collide with an
+/// existing peer on disk).
+pub(crate) fn persist_remote_identity_checked(
+    identity: Option<&str>,
+    expected_original: Option<&str>,
+) -> std::result::Result<PathBuf, String> {
+    apply_remote_identity_edit(identity, Some(expected_original))
+}
+
+fn apply_remote_identity_edit(
+    identity: Option<&str>,
+    expected_original: Option<Option<&str>>,
+) -> std::result::Result<PathBuf, String> {
+    let _edit = config_edit_lock();
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if let Some(Some(expected)) = expected_original {
+                return Err(format!(
+                    "Local peer identity `{expected}` changed or was cleared in config.toml; refresh and try again"
+                ));
+            }
+            if identity.is_none() {
+                return Ok(path);
+            }
+            String::new()
+        }
+        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
+    };
+    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    if let Some(expected) = expected_original {
+        let current = super::load_config_candidate(&text, super::InputFrontend::Terminal)
+            .config
+            .remote;
+        if current.identity.as_deref() != expected {
+            return Err(
+                "Local peer identity changed or was cleared in config.toml; refresh and try again"
+                    .to_string(),
+            );
+        }
+        if let Some(new_id) = identity
+            && current.peers.contains_key(new_id)
+        {
+            return Err(format!(
+                "`{new_id}` is already configured as a remote peer; choose this machine's own name"
+            ));
+        }
+    }
+    let updated = match identity {
+        Some(value) => upsert_remote_identity_text(&text, value),
+        None => remove_toml_path(&text, &["remote", "identity"]),
+    };
+    verify_remote_config_update(&updated, &path, |raw, remote| {
+        match identity {
+            Some(expected) => {
+                if toml_value_at(raw, &["remote", "identity"]).and_then(toml::Value::as_str)
+                    != Some(expected)
+                    || remote.identity.as_deref() != Some(expected)
+                {
+                    return Err(format!(
+                        "Could not persist remote identity `{expected}` in {}",
+                        path.display()
+                    ));
+                }
+            }
+            None => {
+                if toml_value_at(raw, &["remote", "identity"]).is_some()
+                    || remote.identity.is_some()
+                {
+                    return Err(format!(
+                        "Could not clear remote identity from {}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    })?;
+    write_config_text(&path, updated)?;
+    Ok(path)
+}
+
+/// Precondition checked under `config_edit_lock` before writing a peer edit from the UI.
+#[derive(Clone, Copy)]
+pub(crate) enum RemotePeerExpectation<'a> {
+    /// Adding a new peer: refuse if the target peer ID already exists on disk.
+    Absent,
+    /// Editing, toggling, or renaming an existing peer: refuse if the original entry changed or
+    /// was removed on disk since the UI opened or loaded it.
+    Matches(&'a str, &'a super::RemotePeerConfig),
+}
+
+/// Insert or update `[remote.peers.<id>]` (`remote` and `bridge`) in `config.toml`.
+pub fn persist_remote_peer(
+    id: &str,
+    peer: &super::RemotePeerConfig,
+) -> std::result::Result<PathBuf, String> {
+    apply_remote_peer_edit(None, id, peer, None)
+}
+
+/// Atomically rename `old_id` to `new_id` and update its (`remote`, `bridge`) fields in `config.toml`.
+pub fn rename_remote_peer(
+    old_id: &str,
+    new_id: &str,
+    peer: &super::RemotePeerConfig,
+) -> std::result::Result<PathBuf, String> {
+    apply_remote_peer_edit(Some(old_id), new_id, peer, None)
+}
+
+/// Insert, update, or rename a peer under `config_edit_lock` only when `expected` still holds on
+/// disk, preventing a stale dialog or toggle from restoring a removed or modified trust entry.
+pub(crate) fn persist_remote_peer_checked(
+    old_id: Option<&str>,
+    new_id: &str,
+    peer: &super::RemotePeerConfig,
+    expected: RemotePeerExpectation<'_>,
+) -> std::result::Result<PathBuf, String> {
+    apply_remote_peer_edit(old_id, new_id, peer, Some(expected))
+}
+
+fn apply_remote_peer_edit(
+    old_id: Option<&str>,
+    new_id: &str,
+    peer: &super::RemotePeerConfig,
+    expected: Option<RemotePeerExpectation<'_>>,
+) -> std::result::Result<PathBuf, String> {
+    let _edit = config_edit_lock();
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
+    };
+    let raw =
+        toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    if let Some(expectation) = expected {
+        let current = super::load_config_candidate(&text, super::InputFrontend::Terminal)
+            .config
+            .remote;
+        match expectation {
+            RemotePeerExpectation::Absent => {
+                if current.peers.contains_key(new_id)
+                    || toml_value_at(&raw, &["remote", "peers", new_id]).is_some()
+                {
+                    return Err(format!("Peer `{new_id}` already exists in config.toml"));
+                }
+            }
+            RemotePeerExpectation::Matches(orig_id, orig_peer) => {
+                if current.peers.get(orig_id) != Some(orig_peer) {
+                    return Err(format!(
+                        "Peer `{orig_id}` changed or was removed in config.toml; refresh and try again"
+                    ));
+                }
+                if orig_id != new_id
+                    && (current.peers.contains_key(new_id)
+                        || toml_value_at(&raw, &["remote", "peers", new_id]).is_some())
+                {
+                    return Err(format!("Peer `{new_id}` already exists in config.toml"));
+                }
+            }
+        }
+    }
+    let base = match old_id.filter(|old| *old != new_id) {
+        Some(old_id) => remove_toml_path(&text, &["remote", "peers", old_id]),
+        None => text,
+    };
+    let updated = upsert_remote_peer_text(&base, new_id, peer);
+    verify_remote_config_update(&updated, &path, |raw, remote| {
+        if let Some(old_id) = old_id.filter(|old| *old != new_id)
+            && (toml_value_at(raw, &["remote", "peers", old_id]).is_some()
+                || remote.peers.contains_key(old_id))
+        {
+            return Err(format!(
+                "Could not remove previous peer `{old_id}` from {}",
+                path.display()
+            ));
+        }
+        if remote.peers.get(new_id) != Some(peer) {
+            return Err(format!(
+                "Could not persist remote peer `{new_id}` in {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    })?;
+    write_config_text(&path, updated)?;
+    Ok(path)
+}
+
+/// Remove `[remote.peers.<id>]` from `config.toml`, preserving all other sections and comments.
+pub fn remove_remote_peer(id: &str) -> std::result::Result<PathBuf, String> {
+    apply_remove_remote_peer(id, None)
+}
+
+/// Remove `[remote.peers.<id>]` under `config_edit_lock` only when it still matches
+/// `expected_peer` on disk, preventing an armed deletion from deleting a concurrently modified peer.
+pub(crate) fn remove_remote_peer_checked(
+    id: &str,
+    expected_peer: &super::RemotePeerConfig,
+) -> std::result::Result<PathBuf, String> {
+    apply_remove_remote_peer(id, Some(expected_peer))
+}
+
+fn apply_remove_remote_peer(
+    id: &str,
+    expected_peer: Option<&super::RemotePeerConfig>,
+) -> std::result::Result<PathBuf, String> {
+    let _edit = config_edit_lock();
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if expected_peer.is_some() {
+                return Err(format!("Peer `{id}` was already removed from config.toml"));
+            }
+            return Ok(path);
+        }
+        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
+    };
+    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    if let Some(expected) = expected_peer {
+        let current = super::load_config_candidate(&text, super::InputFrontend::Terminal)
+            .config
+            .remote;
+        if current.peers.get(id) != Some(expected) {
+            return Err(format!(
+                "Peer `{id}` changed or was removed in config.toml; refresh and try again"
+            ));
+        }
+    }
+    let target = ["remote", "peers", id];
+    let updated = remove_toml_path(&text, &target);
+    verify_remote_config_update(&updated, &path, |raw, remote| {
+        if toml_value_at(raw, &target).is_some() || remote.peers.contains_key(id) {
+            return Err(format!(
+                "Could not remove remote peer `{id}` from {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    })?;
+    write_config_text(&path, updated)?;
+    Ok(path)
+}
+
+fn verify_remote_config_update(
+    updated: &str,
+    path: &Path,
+    check: impl FnOnce(&toml::Value, &super::RemoteConfig) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let formatted = format_config_text(updated);
+    let raw = toml::from_str::<toml::Value>(&formatted)
+        .map_err(|err| format!("Refusing to write invalid config {}: {err}", path.display()))?;
+    let loaded = super::load_config_candidate(&formatted, super::InputFrontend::Terminal);
+    check(&raw, &loaded.config.remote)
+}
+
+fn toml_value_at<'a>(mut value: &'a toml::Value, path: &[&str]) -> Option<&'a toml::Value> {
+    for segment in path {
+        value = value.as_table()?.get(*segment)?;
+    }
+    Some(value)
+}
+
 pub fn persist_pane_string(key: &str, value: &str) -> std::result::Result<PathBuf, String> {
     let _edit = config_edit_lock();
     let path = config_path();
@@ -737,9 +1008,26 @@ fn upsert_top_level_value(text: &str, key: &str, line_value: &str) -> String {
 /// strings, bare for bools/numbers). Replacing a multiline TOML value consumes its complete source
 /// assignment rather than leaving continuation lines behind.
 fn upsert_value_in_section(text: &str, section: &str, key: &str, line_value: &str) -> String {
-    let section_header = format!("[{section}]");
+    let segments: Vec<&str> = section.split('.').collect();
+    upsert_value_in_path(text, &segments, key, line_value)
+}
+
+/// Insert or replace `key = <line_value>` inside the table addressed by exact path `target`
+/// (quoting any segment that contains `.` or other TOML-special characters).
+fn upsert_value_in_path(text: &str, target: &[&str], key: &str, line_value: &str) -> String {
+    let section_header = format!(
+        "[{}]",
+        target
+            .iter()
+            .map(|segment| toml_key_name(segment))
+            .collect::<Vec<_>>()
+            .join(".")
+    );
     let key_source = toml_key_name(key);
-    let target = section.split('.').map(str::to_string).collect::<Vec<_>>();
+    let target = target
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect::<Vec<_>>();
     let mut output = String::new();
     let mut in_section = false;
     let mut saw_section = false;
@@ -816,6 +1104,557 @@ fn upsert_value_in_section(text: &str, section: &str, key: &str, line_value: &st
     }
 
     output
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TableHeaderKind {
+    Table(Vec<String>),
+    ArrayOfTables,
+}
+
+fn table_header_kind(trimmed: &str) -> Option<TableHeaderKind> {
+    if !trimmed.starts_with('[') {
+        return None;
+    }
+    let path = table_header_path(trimmed)?;
+    if trimmed.starts_with("[[") {
+        Some(TableHeaderKind::ArrayOfTables)
+    } else {
+        Some(TableHeaderKind::Table(path))
+    }
+}
+
+/// Split a trimmed single-line TOML assignment `key = rhs` outside quotes and comments.
+fn split_toml_assignment(trimmed: &str) -> Option<(&str, &str)> {
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut index = 0;
+    let mut quoted = None;
+    while index < bytes.len() {
+        match (quoted, bytes[index]) {
+            (None, b'#') => return None,
+            (None, b'=') => {
+                let key = trimmed[..index].trim_end();
+                let rhs = &trimmed[index + 1..];
+                return (!key.is_empty()).then_some((key, rhs));
+            }
+            (None, quote @ (b'"' | b'\'')) => quoted = Some(quote),
+            (Some(b'"'), b'\\') => index += 1,
+            (Some(quote), candidate) if quote == candidate => quoted = None,
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Parse any valid TOML key (bare, quoted, or dotted) into its path segments.
+fn parse_toml_key_path(key_part: &str) -> Option<Vec<String>> {
+    let parsed = toml::from_str::<toml::Table>(&format!("{key_part} = true")).ok()?;
+    let mut path = Vec::new();
+    let mut cursor = parsed;
+    loop {
+        if cursor.len() != 1 {
+            return None;
+        }
+        let (key, value) = cursor.into_iter().next()?;
+        path.push(key);
+        match value {
+            toml::Value::Boolean(true) => return Some(path),
+            toml::Value::Table(inner) => cursor = inner,
+            _ => return None,
+        }
+    }
+}
+
+fn format_toml_key_path(segments: &[String]) -> String {
+    segments
+        .iter()
+        .map(|segment| toml_key_name(segment))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn format_toml_inline_value(value: &toml::Value) -> String {
+    match value {
+        toml::Value::Table(map) => {
+            if map.is_empty() {
+                "{}".to_string()
+            } else {
+                let entries = map
+                    .iter()
+                    .map(|(k, v)| format!("{} = {}", toml_key_name(k), format_toml_inline_value(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{{ {entries} }}")
+            }
+        }
+        toml::Value::Array(items) => {
+            let formatted = items
+                .iter()
+                .map(format_toml_inline_value)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{formatted}]")
+        }
+        toml::Value::String(s) => toml_string(s),
+        _ => value.to_string(),
+    }
+}
+
+/// Collect a complete RHS TOML value across continuation lines, returning consumed extra lines,
+/// raw RHS text, and any trailing inline comment on the closing line.
+fn collect_toml_value<'a>(
+    first_rhs: &str,
+    lines: &mut std::iter::Peekable<std::str::Lines<'a>>,
+) -> (Vec<&'a str>, String, Option<String>) {
+    let mut extra_lines = Vec::new();
+    let mut raw = first_rhs.trim_start().to_string();
+    let mut multiline = None;
+    let mut last_comment =
+        toml_comment_with_multiline_state(first_rhs, &mut multiline).map(str::to_string);
+    while toml::from_str::<toml::Table>(&format!("__v = {raw}")).is_err() {
+        let Some(next) = lines.next() else {
+            break;
+        };
+        extra_lines.push(next);
+        raw.push('\n');
+        raw.push_str(next);
+        last_comment = toml_comment_with_multiline_state(next, &mut multiline).map(str::to_string);
+    }
+    (extra_lines, raw, last_comment)
+}
+
+fn remove_nested_table_entry(value: &mut toml::Value, rel_path: &[String]) -> bool {
+    if rel_path.is_empty() {
+        return false;
+    }
+    let Some(table) = value.as_table_mut() else {
+        return false;
+    };
+    if rel_path.len() == 1 {
+        return table.remove(&rel_path[0]).is_some();
+    }
+    let Some(child) = table.get_mut(&rel_path[0]) else {
+        return false;
+    };
+    let removed = remove_nested_table_entry(child, &rel_path[1..]);
+    if removed && child.as_table().is_some_and(toml::map::Map::is_empty) {
+        table.remove(&rel_path[0]);
+    }
+    removed
+}
+
+fn set_nested_table_entry(
+    value: &mut toml::Value,
+    rel_path: &[String],
+    new_val: toml::Value,
+) -> bool {
+    if rel_path.is_empty() {
+        *value = new_val;
+        return true;
+    }
+    let Some(table) = value.as_table_mut() else {
+        return false;
+    };
+    if rel_path.len() == 1 {
+        table.insert(rel_path[0].clone(), new_val);
+        return true;
+    }
+    let entry = table
+        .entry(rel_path[0].clone())
+        .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+    if !entry.is_table() {
+        return false;
+    }
+    set_nested_table_entry(entry, &rel_path[1..], new_val)
+}
+
+fn peer_toml_value(peer: &super::RemotePeerConfig) -> toml::Value {
+    let mut table = toml::map::Map::new();
+    table.insert("remote".into(), toml::Value::String(peer.remote.clone()));
+    table.insert("bridge".into(), toml::Value::Boolean(peer.bridge));
+    toml::Value::Table(table)
+}
+
+/// Remove `target` from `text` regardless of whether it was declared as a `[table]`, dotted key,
+/// or inline table entry, preserving comments and unrelated keys.
+fn remove_toml_path(text: &str, target: &[&str]) -> String {
+    let target: Vec<String> = target
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect();
+    let mut output = String::new();
+    let mut current_section: Option<Vec<String>> = Some(Vec::new());
+    let mut skipping_section = false;
+    let mut multiline = None;
+    let mut lines = text.lines().peekable();
+
+    while let Some(line) = lines.next() {
+        if multiline.is_some() {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            if !skipping_section {
+                output.push_str(line);
+                output.push('\n');
+            }
+            continue;
+        }
+        let trimmed = line.trim();
+        if let Some(kind) = table_header_kind(trimmed) {
+            match kind {
+                TableHeaderKind::ArrayOfTables => {
+                    current_section = None;
+                    skipping_section = false;
+                }
+                TableHeaderKind::Table(path) => {
+                    current_section = Some(path.clone());
+                    skipping_section = path == target || path.starts_with(&target);
+                    if skipping_section {
+                        continue;
+                    }
+                }
+            }
+        }
+        if skipping_section {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            continue;
+        }
+        if let Some(section) = current_section.as_ref()
+            && let Some((key_part, rhs)) = split_toml_assignment(trimmed)
+            && let Some(rel_path) = parse_toml_key_path(key_part)
+        {
+            let full_path: Vec<String> = section.iter().chain(rel_path.iter()).cloned().collect();
+            if full_path == target || full_path.starts_with(&target) {
+                if let Some(comment) = toml_line_comment(rhs) {
+                    output.push_str(comment);
+                    output.push('\n');
+                }
+                for comment in consume_toml_value(rhs.trim(), &mut lines) {
+                    output.push_str(&comment);
+                    output.push('\n');
+                }
+                continue;
+            }
+            if target.starts_with(&full_path) {
+                let indent_len = line.len() - line.trim_start().len();
+                let indent = &line[..indent_len];
+                let (extra_lines, raw, trailing_comment) = collect_toml_value(rhs, &mut lines);
+                if let Ok(mut wrapper) = toml::from_str::<toml::Table>(&format!("__v = {raw}"))
+                    && let Some(mut val) = wrapper.remove("__v")
+                    && remove_nested_table_entry(&mut val, &target[full_path.len()..])
+                {
+                    if val.as_table().is_some_and(toml::map::Map::is_empty) {
+                        if let Some(comment) = trailing_comment {
+                            output.push_str(indent);
+                            output.push_str(&comment);
+                            output.push('\n');
+                        }
+                    } else {
+                        let assignment =
+                            format!("{indent}{key_part} = {}", format_toml_inline_value(&val));
+                        output.push_str(&assignment_with_comment(
+                            &assignment,
+                            trailing_comment.as_deref(),
+                        ));
+                        output.push('\n');
+                    }
+                    continue;
+                }
+                output.push_str(line);
+                output.push('\n');
+                for extra in extra_lines {
+                    output.push_str(extra);
+                    output.push('\n');
+                }
+                continue;
+            }
+        }
+        let _ = toml_comment_with_multiline_state(line, &mut multiline);
+        output.push_str(line);
+        output.push('\n');
+    }
+    output
+}
+
+fn upsert_inline_toml_path(
+    text: &str,
+    target: &[&str],
+    new_val: &toml::Value,
+    preserve_extra_keys: bool,
+) -> Option<String> {
+    let target: Vec<String> = target
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect();
+    let mut output = String::new();
+    let mut current_section: Option<Vec<String>> = Some(Vec::new());
+    let mut multiline = None;
+    let mut lines = text.lines().peekable();
+    let mut updated = false;
+
+    while let Some(line) = lines.next() {
+        if multiline.is_some() {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            output.push_str(line);
+            output.push('\n');
+            continue;
+        }
+        let trimmed = line.trim();
+        if let Some(kind) = table_header_kind(trimmed) {
+            current_section = match kind {
+                TableHeaderKind::ArrayOfTables => None,
+                TableHeaderKind::Table(path) => Some(path),
+            };
+        } else if !updated
+            && let Some(section) = current_section.as_ref()
+            && let Some((key_part, rhs)) = split_toml_assignment(trimmed)
+            && let Some(rel_path) = parse_toml_key_path(key_part)
+        {
+            let full_path: Vec<String> = section.iter().chain(rel_path.iter()).cloned().collect();
+            if full_path == target || target.starts_with(&full_path) {
+                let indent_len = line.len() - line.trim_start().len();
+                let indent = &line[..indent_len];
+                let (extra_lines, raw, trailing_comment) = collect_toml_value(rhs, &mut lines);
+                if let Ok(mut wrapper) = toml::from_str::<toml::Table>(&format!("__v = {raw}"))
+                    && let Some(mut val) = wrapper.remove("__v")
+                {
+                    let rel_tail = &target[full_path.len()..];
+                    let merged = if rel_tail.is_empty() && preserve_extra_keys {
+                        if let (Some(existing), Some(incoming)) =
+                            (val.as_table_mut(), new_val.as_table())
+                        {
+                            for (k, v) in incoming {
+                                existing.insert(k.clone(), v.clone());
+                            }
+                            true
+                        } else {
+                            val = new_val.clone();
+                            true
+                        }
+                    } else {
+                        set_nested_table_entry(&mut val, rel_tail, new_val.clone())
+                    };
+                    if merged {
+                        let assignment =
+                            format!("{indent}{key_part} = {}", format_toml_inline_value(&val));
+                        output.push_str(&assignment_with_comment(
+                            &assignment,
+                            trailing_comment.as_deref(),
+                        ));
+                        output.push('\n');
+                        updated = true;
+                        continue;
+                    }
+                }
+                output.push_str(line);
+                output.push('\n');
+                for extra in extra_lines {
+                    output.push_str(extra);
+                    output.push('\n');
+                }
+                continue;
+            }
+        }
+        let _ = toml_comment_with_multiline_state(line, &mut multiline);
+        output.push_str(line);
+        output.push('\n');
+    }
+
+    updated.then_some(output)
+}
+
+fn has_table_header(text: &str, target: &[&str]) -> bool {
+    let target: Vec<String> = target
+        .iter()
+        .map(|segment| (*segment).to_string())
+        .collect();
+    let mut multiline = None;
+    for line in text.lines() {
+        if multiline.is_some() {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            continue;
+        }
+        if let Some(TableHeaderKind::Table(path)) = table_header_kind(line.trim())
+            && path == target
+        {
+            return true;
+        }
+        let _ = toml_comment_with_multiline_state(line, &mut multiline);
+    }
+    false
+}
+
+fn has_root_dotted_prefix(text: &str, prefix: &str) -> bool {
+    let mut multiline = None;
+    for line in text.lines() {
+        if multiline.is_some() {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            continue;
+        }
+        let trimmed = line.trim();
+        if table_header_kind(trimmed).is_some() {
+            break;
+        }
+        if let Some((key_part, _)) = split_toml_assignment(trimmed)
+            && let Some(rel_path) = parse_toml_key_path(key_part)
+            && rel_path.first().map(String::as_str) == Some(prefix)
+        {
+            return true;
+        }
+        let _ = toml_comment_with_multiline_state(line, &mut multiline);
+    }
+    false
+}
+
+fn upsert_remote_identity_text(text: &str, value: &str) -> String {
+    let quoted = toml_string(value);
+    if has_table_header(text, &["remote"]) {
+        return upsert_value_in_path(text, &["remote"], "identity", &quoted);
+    }
+    if let Some(updated) = upsert_inline_toml_path(
+        text,
+        &["remote", "identity"],
+        &toml::Value::String(value.to_string()),
+        false,
+    ) {
+        return updated;
+    }
+    if has_root_dotted_prefix(text, "remote") {
+        return upsert_top_level_value(text, "remote.identity", &quoted);
+    }
+    upsert_value_in_path(text, &["remote"], "identity", &quoted)
+}
+
+fn upsert_dotted_peer_fields(
+    text: &str,
+    id: &str,
+    peer: &super::RemotePeerConfig,
+) -> Option<String> {
+    let target = ["remote", "peers", id];
+    let target_vec: Vec<String> = target.iter().map(|s| (*s).to_string()).collect();
+    let mut output = String::new();
+    let mut current_section: Option<Vec<String>> = Some(Vec::new());
+    let mut multiline = None;
+    let mut lines = text.lines().peekable();
+    let mut matched_prefix: Option<(String, String)> = None;
+    let mut wrote_remote = false;
+    let mut wrote_bridge = false;
+    let bridge_str = if peer.bridge { "true" } else { "false" };
+    let remote_str = toml_string(&peer.remote);
+
+    while let Some(line) = lines.next() {
+        if multiline.is_some() {
+            let _ = toml_comment_with_multiline_state(line, &mut multiline);
+            output.push_str(line);
+            output.push('\n');
+            continue;
+        }
+        let trimmed = line.trim();
+        if let Some(kind) = table_header_kind(trimmed) {
+            if let Some((indent, prefix)) = matched_prefix.take() {
+                if !wrote_remote {
+                    output.push_str(&format!("{indent}{prefix}.remote = {remote_str}\n"));
+                    wrote_remote = true;
+                }
+                if !wrote_bridge {
+                    output.push_str(&format!("{indent}{prefix}.bridge = {bridge_str}\n"));
+                    wrote_bridge = true;
+                }
+            }
+            current_section = match kind {
+                TableHeaderKind::ArrayOfTables => None,
+                TableHeaderKind::Table(path) => Some(path),
+            };
+        } else if let Some(section) = current_section.as_ref()
+            && let Some((key_part, rhs)) = split_toml_assignment(trimmed)
+            && let Some(rel_path) = parse_toml_key_path(key_part)
+        {
+            let full_path: Vec<String> = section.iter().chain(rel_path.iter()).cloned().collect();
+            if full_path.len() == target_vec.len() + 1
+                && full_path.starts_with(&target_vec)
+                && matches!(
+                    full_path.last().map(String::as_str),
+                    Some("remote" | "bridge")
+                )
+                && rel_path.len() >= 2
+            {
+                let indent_len = line.len() - line.trim_start().len();
+                let indent = line[..indent_len].to_string();
+                let prefix = format_toml_key_path(&rel_path[..rel_path.len() - 1]);
+                let field = rel_path.last().unwrap().as_str();
+                matched_prefix.get_or_insert((indent.clone(), prefix));
+                let val_str = if field == "remote" {
+                    wrote_remote = true;
+                    &remote_str
+                } else {
+                    wrote_bridge = true;
+                    bridge_str
+                };
+                let assignment = format!("{indent}{key_part} = {val_str}");
+                output.push_str(&assignment_with_comment(
+                    &assignment,
+                    toml_line_comment(rhs),
+                ));
+                output.push('\n');
+                for comment in consume_toml_value(rhs.trim(), &mut lines) {
+                    output.push_str(&comment);
+                    output.push('\n');
+                }
+                continue;
+            }
+        }
+        let _ = toml_comment_with_multiline_state(line, &mut multiline);
+        output.push_str(line);
+        output.push('\n');
+    }
+
+    if let Some((indent, prefix)) = matched_prefix.take() {
+        if !wrote_remote {
+            output.push_str(&format!("{indent}{prefix}.remote = {remote_str}\n"));
+            wrote_remote = true;
+        }
+        if !wrote_bridge {
+            output.push_str(&format!("{indent}{prefix}.bridge = {bridge_str}\n"));
+            wrote_bridge = true;
+        }
+    }
+
+    (wrote_remote || wrote_bridge).then_some(output)
+}
+
+fn upsert_remote_peer_text(text: &str, id: &str, peer: &super::RemotePeerConfig) -> String {
+    let target = ["remote", "peers", id];
+    if has_table_header(text, &target) {
+        let updated = upsert_value_in_path(text, &target, "remote", &toml_string(&peer.remote));
+        return upsert_value_in_path(
+            &updated,
+            &target,
+            "bridge",
+            if peer.bridge { "true" } else { "false" },
+        );
+    }
+    if let Some(updated) = upsert_dotted_peer_fields(text, id, peer) {
+        return updated;
+    }
+    if let Some(updated) = upsert_inline_toml_path(text, &target, &peer_toml_value(peer), true) {
+        return updated;
+    }
+    let updated = upsert_value_in_path(text, &target, "remote", &toml_string(&peer.remote));
+    let updated = upsert_value_in_path(
+        &updated,
+        &target,
+        "bridge",
+        if peer.bridge { "true" } else { "false" },
+    );
+    if toml::from_str::<toml::Value>(&updated).is_ok() {
+        updated
+    } else {
+        let key = format!("remote.peers.{}", toml_key_name(id));
+        let val = format_toml_inline_value(&peer_toml_value(peer));
+        upsert_top_level_value(text, &key, &val)
+    }
 }
 
 fn trim_trailing_blank_lines(output: &mut String) {
@@ -1869,5 +2708,410 @@ name = "nord"
         let saved: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["sidebar"]["gap"].as_bool(), Some(false));
         assert!(saved["sidebar"].get("layout").is_some());
+    }
+}
+
+#[cfg(test)]
+mod peer_persistence_tests {
+    use super::*;
+    use crate::config::{InputFrontend, RemotePeerConfig, load_config_candidate};
+
+    struct RestoreConfigFile {
+        path: PathBuf,
+        previous: Option<Vec<u8>>,
+    }
+
+    impl RestoreConfigFile {
+        fn capture(path: PathBuf) -> Self {
+            let previous = fs::read(&path).ok();
+            Self { path, previous }
+        }
+    }
+
+    impl Drop for RestoreConfigFile {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(bytes) => {
+                    let _ = fs::write(&self.path, bytes);
+                }
+                None => {
+                    let _ = fs::remove_file(&self.path);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn peer_and_identity_round_trip_preserves_comments_and_handles_dotted_ids() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+        let initial = "# keep top comment\n[remote]\n# keep remote comment\ndefault_host = \"workbox\"\n\n[theme]\nname = \"nord\"\n";
+        fs::write(&path, initial).unwrap();
+
+        persist_remote_identity(Some("laptop")).unwrap();
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+        )
+        .unwrap();
+        persist_remote_peer(
+            "dev.box",
+            &RemotePeerConfig {
+                remote: "ssh://dev@dev.example.com:2222".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep top comment"), "{text}");
+        assert!(text.contains("# keep remote comment"), "{text}");
+        let loaded = load_config_candidate(&text, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity.as_deref(), Some("laptop"));
+        assert_eq!(
+            loaded.config.remote.default_host.as_deref(),
+            Some("workbox")
+        );
+        assert_eq!(
+            loaded.config.remote.peers.get("workstation"),
+            Some(&RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            })
+        );
+        assert_eq!(
+            loaded.config.remote.peers.get("dev.box"),
+            Some(&RemotePeerConfig {
+                remote: "ssh://dev@dev.example.com:2222".into(),
+                bridge: false,
+            })
+        );
+
+        // Updating in place flips bridge without duplicating tables.
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+        let updated = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            updated.matches("[remote.peers.workstation]").count(),
+            1,
+            "{updated}"
+        );
+        let loaded = load_config_candidate(&updated, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(!loaded.config.remote.peers["workstation"].bridge);
+
+        // Removing the dotted peer leaves workstation and comments intact.
+        remove_remote_peer("dev.box").unwrap();
+        persist_remote_identity(None).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        let loaded = load_config_candidate(&after, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity, None);
+        assert!(!loaded.config.remote.peers.contains_key("dev.box"));
+        assert!(loaded.config.remote.peers.contains_key("workstation"));
+        assert!(after.contains("# keep top comment"), "{after}");
+    }
+
+    #[test]
+    fn peer_and_identity_persistence_supports_inline_tables_and_dotted_keys() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+
+        // 1. Inline peer tables under `[remote.peers]` + root dotted `remote.identity`.
+        let inline_source = "\
+remote.identity = \"laptop\"
+
+[remote.peers]
+workstation = { remote = \"workbox\", bridge = true }
+\"dev.box\" = { remote = \"devhost\", bridge = true }
+builder = { remote = \"build-host\", bridge = false }
+";
+        fs::write(&path, inline_source).unwrap();
+
+        // Update inline peer in place.
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+        let loaded =
+            load_config_candidate(&fs::read_to_string(&path).unwrap(), InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(!loaded.config.remote.peers["workstation"].bridge);
+
+        // Remove inline peers (plain and quoted dotted) and clear dotted identity.
+        remove_remote_peer("workstation").unwrap();
+        remove_remote_peer("dev.box").unwrap();
+        persist_remote_identity(None).unwrap();
+        let after_remove = fs::read_to_string(&path).unwrap();
+        let loaded = load_config_candidate(&after_remove, InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity, None);
+        assert!(!loaded.config.remote.peers.contains_key("workstation"));
+        assert!(!loaded.config.remote.peers.contains_key("dev.box"));
+        assert_eq!(
+            loaded.config.remote.peers.get("builder"),
+            Some(&RemotePeerConfig {
+                remote: "build-host".into(),
+                bridge: false,
+            })
+        );
+
+        // 2. Dotted peer keys under `[remote.peers]` with root dotted `remote.identity`,
+        //    plus root inline `remote = { ... }`.
+        let dotted_peers = "\
+remote.identity = \"laptop\"
+
+[remote.peers]
+workstation.remote = \"workbox\"
+builder.remote = \"build-host\"
+builder.bridge = true
+";
+        fs::write(&path, dotted_peers).unwrap();
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox-2".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+        persist_remote_identity(Some("thinkpad")).unwrap();
+        let loaded =
+            load_config_candidate(&fs::read_to_string(&path).unwrap(), InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity.as_deref(), Some("thinkpad"));
+        assert_eq!(
+            loaded.config.remote.peers.get("workstation"),
+            Some(&RemotePeerConfig {
+                remote: "workbox-2".into(),
+                bridge: false,
+            })
+        );
+
+        remove_remote_peer("workstation").unwrap();
+        persist_remote_identity(None).unwrap();
+        let loaded =
+            load_config_candidate(&fs::read_to_string(&path).unwrap(), InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity, None);
+        assert!(!loaded.config.remote.peers.contains_key("workstation"));
+        assert!(loaded.config.remote.peers.contains_key("builder"));
+
+        // 2b. Root inline `remote = { ... }` containing both identity and peers.
+        let root_inline = "\
+remote = { identity = \"laptop\", default_host = \"workbox\", peers = { workstation = { remote = \"workbox\", bridge = true } } }
+";
+        fs::write(&path, root_inline).unwrap();
+        persist_remote_peer(
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox-3".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+        persist_remote_identity(Some("desktop")).unwrap();
+        let loaded =
+            load_config_candidate(&fs::read_to_string(&path).unwrap(), InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity.as_deref(), Some("desktop"));
+        assert_eq!(
+            loaded.config.remote.default_host.as_deref(),
+            Some("workbox")
+        );
+        assert_eq!(
+            loaded.config.remote.peers.get("workstation"),
+            Some(&RemotePeerConfig {
+                remote: "workbox-3".into(),
+                bridge: false,
+            })
+        );
+        remove_remote_peer("workstation").unwrap();
+        persist_remote_identity(None).unwrap();
+        let loaded =
+            load_config_candidate(&fs::read_to_string(&path).unwrap(), InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.config.remote.identity, None);
+        assert_eq!(
+            loaded.config.remote.default_host.as_deref(),
+            Some("workbox")
+        );
+        assert!(!loaded.config.remote.peers.contains_key("workstation"));
+
+        // 3. Inline `[remote] peers = { ... }` and root `remote.peers.x = { ... }`.
+        let nested_inline = "\
+[remote]
+peers = { workstation = { remote = \"workbox\", bridge = true }, builder = { remote = \"build-host\", bridge = false } }
+";
+        fs::write(&path, nested_inline).unwrap();
+        rename_remote_peer(
+            "workstation",
+            "office",
+            &RemotePeerConfig {
+                remote: "office-box".into(),
+                bridge: false,
+            },
+        )
+        .unwrap();
+        let loaded =
+            load_config_candidate(&fs::read_to_string(&path).unwrap(), InputFrontend::Terminal);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(!loaded.config.remote.peers.contains_key("workstation"));
+        assert_eq!(
+            loaded.config.remote.peers.get("office"),
+            Some(&RemotePeerConfig {
+                remote: "office-box".into(),
+                bridge: false,
+            })
+        );
+        assert!(loaded.config.remote.peers.contains_key("builder"));
+    }
+
+    #[test]
+    fn atomic_rename_leaves_config_untouched_when_verification_rejects_invalid_target() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+        let source = "[remote.peers]\nworkstation = { remote = \"workbox\", bridge = true }\n";
+        fs::write(&path, source).unwrap();
+
+        let err = rename_remote_peer(
+            "workstation",
+            "-invalid",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("-invalid"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+
+    #[test]
+    fn checked_peer_edit_rejects_stale_disk_state_without_overwriting() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+
+        let original = RemotePeerConfig {
+            remote: "workbox".into(),
+            bridge: true,
+        };
+        let modified_on_disk = "\
+[remote.peers.workstation]
+remote = \"workbox\"
+bridge = false
+";
+        fs::write(&path, modified_on_disk).unwrap();
+        let err = persist_remote_peer_checked(
+            Some("workstation"),
+            "office",
+            &RemotePeerConfig {
+                remote: "office-box".into(),
+                bridge: true,
+            },
+            RemotePeerExpectation::Matches("workstation", &original),
+        )
+        .unwrap_err();
+        assert!(err.contains("changed or was removed"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+
+        // Removing the peer on disk rejects an edit trying to save/rename it.
+        fs::write(&path, "[remote.peers]\n").unwrap();
+        let err = persist_remote_peer_checked(
+            Some("workstation"),
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+            RemotePeerExpectation::Matches("workstation", &original),
+        )
+        .unwrap_err();
+        assert!(err.contains("changed or was removed"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[remote.peers]\n");
+
+        // Adding a peer that already appeared on disk rejects the add.
+        fs::write(&path, modified_on_disk).unwrap();
+        let err = persist_remote_peer_checked(
+            None,
+            "workstation",
+            &original,
+            RemotePeerExpectation::Absent,
+        )
+        .unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+
+        // Removing a peer whose config changed on disk rejects the deletion.
+        let err = remove_remote_peer_checked("workstation", &original).unwrap_err();
+        assert!(err.contains("changed or was removed"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+
+        // Saving an identity prompt after identity was cleared on disk rejects without restoring it.
+        let err = persist_remote_identity_checked(Some("laptop"), Some("laptop")).unwrap_err();
+        assert!(err.contains("changed or was cleared"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+    }
+
+    #[test]
+    fn peer_persistence_refuses_to_overwrite_invalid_config() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+        let broken = "[remote\nidentity = \"broken";
+        fs::write(&path, broken).unwrap();
+
+        assert!(persist_remote_identity(Some("laptop")).is_err());
+        assert!(
+            persist_remote_peer(
+                "workstation",
+                &RemotePeerConfig {
+                    remote: "workbox".into(),
+                    bridge: true,
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            rename_remote_peer(
+                "workstation",
+                "office",
+                &RemotePeerConfig {
+                    remote: "workbox".into(),
+                    bridge: true,
+                },
+            )
+            .is_err()
+        );
+        assert!(remove_remote_peer("workstation").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
     }
 }

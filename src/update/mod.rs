@@ -99,6 +99,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             projects,
         } => hosts::apply(ctx, target, generation, rows, agents, projects),
         Msg::Ports(msg) => ports::handle(ctx, msg),
+        Msg::Peers(msg) => crate::ops::peers::handle(ctx, msg),
         Msg::ContextMenu(msg) => crate::ops::context_menu::handle(ctx, msg),
         Msg::Sharing(msg) => sharing::handle(ctx, msg),
         Msg::LocalAgentMetadata(snapshot) => local_agents::apply(ctx, snapshot),

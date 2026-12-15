@@ -138,11 +138,17 @@ fn sync_peer_bridges(ctx: &mut Context<AppRoot>, connected_targets: &[RemoteTarg
         }) {
             continue;
         }
+        let link_for_bridge = ctx.state.command_link.clone();
         let bridge = crate::session::remote::peer_bridge::PeerBridge::start(
             target,
             peer_id,
             local_identity,
             ctx.state.config.remote.clone(),
+            move || {
+                if let Some(link) = link_for_bridge.as_ref() {
+                    link.send(Msg::Peers(crate::ops::peers::PeerMsg::BridgeStatusChanged));
+                }
+            },
         );
         ctx.state.remote.peer_bridges.push(bridge);
     }

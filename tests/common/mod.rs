@@ -609,3 +609,16 @@ pub(crate) fn spawn_placement(
         },
     }
 }
+
+// Subprocesses read their own configuration. The library test override
+// alone would leave the real PTY on the default engine.
+pub(crate) fn session_fixture(config: &str) -> String {
+    if cfg!(feature = "native-engine")
+        && std::env::var("ROZI_TEST_TERMINAL_ENGINE").as_deref() == Ok("native")
+    {
+        assert!(config.contains("[session]"));
+        config.replacen("[session]", "[session]\nterminal_engine = 'native'", 1)
+    } else {
+        config.to_owned()
+    }
+}

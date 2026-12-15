@@ -1609,9 +1609,19 @@ pub(crate) fn pane_element(
             name.push_str(status);
         }
     }
-    let terminal = Element::from(terminal_widget)
+    let prefix_active = ctx.command_chord_pending();
+    let gesture_pointer = pane_gesture_pointer(&ctx.state, id, prefix_active);
+    let mut terminal = Element::from(terminal_widget)
         .key(pane.keys.terminal.clone())
         .semantic_name(name.clone());
+    if ctx.state.shift_select
+        && terminal_ready
+        && takes_pointer_focus
+        && !hinting
+        && gesture_pointer.is_none()
+    {
+        terminal = terminal.pointer_shape(PointerShape::Text);
+    }
     // Always wrapped, tinted or not, so an alert coming and going never changes the terminal's
     // place in the tree.
     let scope = match pane_content_alert_tint(ctx, pane, focused) {
@@ -1812,7 +1822,6 @@ pub(crate) fn pane_element(
     // A pending prefix chord temporarily takes the same ownership of mouse gestures as the held
     // WM modifier. The framework clears the pending chord on button release, so a re-render after
     // the gesture restores ordinary terminal mouse handling.
-    let prefix_active = ctx.command_chord_pending();
     let mouse_gesture_mods = if prefix_active {
         KeyMods::NONE
     } else {
@@ -1885,7 +1894,7 @@ pub(crate) fn pane_element(
     let window_stack =
         border_menu_region(ctx, pane, animated_rect, show_border, bar_rows).child(window_stack);
     let window_region = window_region.child(window_stack);
-    let window_region = match pane_gesture_pointer(&ctx.state, id, prefix_active) {
+    let window_region = match gesture_pointer {
         Some(shape) => window_region.pointer_shape(shape),
         None => window_region.into(),
     };

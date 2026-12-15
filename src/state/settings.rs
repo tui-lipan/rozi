@@ -142,6 +142,7 @@ settings_actions! {
     CycleCursorBlink,
     CycleMousePointer,
     CycleCopyOnSelect,
+    ToggleCopyToast,
     CycleMiddleClickPaste,
     CycleRightClickClipboard,
     CycleCopyFeedback,

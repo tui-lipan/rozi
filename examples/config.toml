@@ -359,6 +359,8 @@
 # Copy mouse selections automatically. Linux defaults to "both"; other platforms default to
 # "clipboard". Other choices are "off", "primary", and "clipboard".
 #copy_on_select = "both"
+# Confirm successful mouse copies in rozi-desktop.
+#copy_toast = true
 # Paste PRIMARY with middle click on Linux. Other choices are "off" and "clipboard".
 #middle_click_paste = "primary"
 # Open the pane menu on a right click. Other choices are "off", "paste", and "copy-or-paste".

@@ -334,6 +334,7 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
         "clipboard",
         &[
             "copy_on_select",
+            "copy_toast",
             "middle_click_paste",
             "right_click",
             "enable_osc52",

@@ -469,6 +469,8 @@ pub struct State {
     pub profile_picker_epoch: u64,
     pub agent_peers_overlay_epoch: u64,
     pub copy_mode: Option<CopyModeState>,
+    /// Shift currently gives desktop drags to text selection instead of the pane program.
+    pub(crate) shift_select: bool,
     /// Pane whose historical viewport is retained until range-based copy feedback finishes.
     pub copy_feedback_target: Option<(AttachmentId, PaneId)>,
     pub copy_feedback_epoch: u64,
@@ -915,6 +917,7 @@ impl State {
             profile_picker_epoch: 0,
             agent_peers_overlay_epoch: 0,
             copy_mode: None,
+            shift_select: false,
             copy_feedback_target: None,
             copy_feedback_epoch: 0,
             hint_mode: None,

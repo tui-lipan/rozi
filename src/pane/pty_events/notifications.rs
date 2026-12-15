@@ -174,6 +174,34 @@ fn toast_content(title: Option<&str>, message: &str) -> std::sync::Arc<str> {
     }
 }
 
+/// Confirm only the destination the host acknowledged. Keep clipboard contents out of the toast.
+pub(crate) fn mouse_copy_finished(
+    ctx: &mut Context<AppRoot>,
+    result: tui_lipan::host::ServiceResult<tui_lipan::host::ClipboardSelection>,
+) -> Update {
+    use tui_lipan::host::ClipboardSelection;
+    let message = match result {
+        Err(err) => return notify_error(ctx, "Copy failed", err.to_string()).update(),
+        Ok(_) if !ctx.state.config.clipboard.copy_toast => return Update::none(),
+        Ok(ClipboardSelection::Clipboard) => "Copied to clipboard",
+        Ok(ClipboardSelection::Primary) => "Copied to primary selection",
+    };
+    let toast = info_toast(
+        &ctx.state.theme,
+        ctx.state.config.pane.toast_opacity,
+        message,
+    )
+    .duration(1.3)
+    .copyable(false);
+    notify(
+        ctx,
+        ToastKey::Content(content_key(message)),
+        message.into(),
+        toast,
+    )
+    .update()
+}
+
 /// Report app state or a rejection. Identical repeats renew rather than stack.
 pub(crate) fn notify_info(ctx: &mut Context<AppRoot>, message: impl Into<ToastBody>) -> Notified {
     let message = message.into();

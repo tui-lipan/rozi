@@ -592,6 +592,7 @@ See [Worktrees](worktrees.md#configuration).
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
+| `copy_toast` | bool | `true` | Show a brief confirmation after a successful mouse copy in rozi-desktop. Copy errors always appear. |
 | `copy_on_select` | string | `"both"` on Linux, `"clipboard"` elsewhere | Where a finished mouse selection is copied: `"off"`, `"primary"`, `"clipboard"`, or `"both"`. |
 | `middle_click_paste` | string | `"primary"` on Linux, `"off"` elsewhere | What a middle click pastes: `"off"`, `"primary"`, or `"clipboard"`. |
 | `right_click` | string | `"context-menu"` | What a right click over a pane does when its program does not track the mouse: `"context-menu"` opens the [pane menu](terminal.md#context-menus), or `"off"`, `"paste"` from the clipboard, or `"copy-or-paste"`. |

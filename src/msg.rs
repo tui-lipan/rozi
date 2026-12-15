@@ -732,6 +732,7 @@ pub enum Msg {
     PruneClosed(u64, PaneId, u64),
     CopyFeedbackExpired(u64, PaneId, u64),
     PanePaste(PaneId, TerminalPasteEvent),
+    MouseCopyFinished(tui_lipan::host::ServiceResult<tui_lipan::host::ClipboardSelection>),
     PaneClipboardRead {
         id: PaneId,
         local: bool,

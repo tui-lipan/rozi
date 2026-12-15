@@ -686,6 +686,9 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             panes::copy_feedback_expired(ctx, attachment, id, epoch)
         }
         Msg::PanePaste(id, event) => crate::ops::attachments::paste(ctx, id, event),
+        Msg::MouseCopyFinished(result) => {
+            crate::pane::pty_events::notifications::mouse_copy_finished(ctx, result)
+        }
         Msg::PaneClipboardRead {
             id,
             local,
@@ -1333,7 +1336,7 @@ fn merge_handled_updates(left: HandledUpdate, right: HandledUpdate) -> HandledUp
     }
 }
 
-/// Physical modifier reports enable left-Alt picker navigation and shortcut recording.
+/// Physical modifier reports drive desktop selection pointers, picker navigation and shortcut recording.
 /// Derived after every message and key so closing an overlay always restores normal reporting.
 pub(crate) fn sync_modifier_key_reporting(ctx: &mut Context<AppRoot>) {
     let capturing = ctx
@@ -1367,10 +1370,12 @@ pub(crate) fn sync_modifier_key_reporting(ctx: &mut Context<AppRoot>) {
         .as_ref()
         .is_some_and(|state| !matches!(state.stage, crate::state::KeybindingEditorStage::List));
     let worktree_preview = sidebar::ctrl_preview_active(&ctx.state);
-    ctx.set_modifier_key_reporting(capturing || (picker && !editing_binding) || worktree_preview);
-    // Pickers and the sidebar let Shift pause reporting so a Shift+drag host selection survives
-    // its release.
-    ctx.set_modifier_key_reporting_keeps_shift(capturing);
+    let desktop = ctx.state.config.input.frontend != crate::config::InputFrontend::Terminal;
+    ctx.set_modifier_key_reporting(
+        desktop || capturing || (picker && !editing_binding) || worktree_preview,
+    );
+    // Only the terminal frontend needs to pause reporting for the outer terminal's Shift+drag.
+    ctx.set_modifier_key_reporting_keeps_shift(desktop || capturing);
 }
 
 /// The epilogue every handled message runs through, so state that several messages can disturb is

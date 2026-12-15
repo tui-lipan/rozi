@@ -1755,3 +1755,36 @@ fn structured_forwarding_delivers_authoritative_payloads_without_reencoding() {
         assert_eq!(sent, bytes);
     });
 }
+
+#[test]
+fn desktop_copy_toast_renews_and_disabling_it_keeps_errors_visible() {
+    use crate::Msg::MouseCopyFinished;
+    use tui_lipan::TestBackend;
+    use tui_lipan::host::{ClipboardSelection, ServiceError};
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        let copied = MouseCopyFinished(Ok(ClipboardSelection::Clipboard));
+        backend.dispatch(copied.clone()).unwrap();
+        let first = backend.state().newest_toast.expect("copy confirmation");
+        backend.dispatch(copied).unwrap();
+        assert_eq!(backend.state().newest_toast, Some(first));
+
+        backend.state_mut().config.clipboard.copy_toast = false;
+        backend
+            .dispatch(MouseCopyFinished(Ok(ClipboardSelection::Primary)))
+            .unwrap();
+        assert_eq!(backend.state().newest_toast, Some(first));
+        backend
+            .dispatch(MouseCopyFinished(Err(ServiceError::Unsupported)))
+            .unwrap();
+        assert!(
+            backend
+                .state()
+                .replaceable_toasts
+                .values()
+                .any(|toast| toast.content().starts_with("Copy failed"))
+        );
+    });
+}

@@ -567,6 +567,66 @@ impl SessionServer {
         Ok(())
     }
 
+    /// Deliver parser effects for a PTY read or a synchronized frame released at attach
+    /// timeout. In the latter case the screen has the recorded bytes already.
+    pub(super) fn finish_pane_output(
+        &mut self,
+        owner: Option<ClientId>,
+        id: PaneId,
+        generation: u64,
+        bytes: &[u8],
+        logging_error: Option<String>,
+    ) {
+        let Some(pane) = self.pane_mut(owner, id) else {
+            return;
+        };
+        let semantic_events = pane.screen_without_change().drain_semantic_events();
+        // Clipboard policy belongs to each attached client. The server parser exists
+        // for replay/runtime metadata, so never retain or apply its duplicate events.
+        pane.screen_without_change().drain_clipboard_events();
+        let responses = pane.screen_without_change().drain_responses();
+        if let Some(pty) = &pane.pty {
+            for response in responses {
+                if pane.initial_cursor_report_primed && is_cursor_position_report(&response) {
+                    pane.initial_cursor_report_primed = false;
+                    continue;
+                }
+                let _ = pty.write(&response);
+            }
+        }
+        let bell_rang = owner.is_none() && pane.watch_output();
+        if owner.is_none() {
+            self.mark_dirty();
+        }
+        self.send_parsed_output(owner, id, generation, bytes);
+        if bell_rang {
+            self.record_session_event(events::EventKind::Bell, vec![("pane", id.to_string())]);
+        }
+        if let Some(error) = logging_error {
+            self.send_outbound(
+                owner,
+                &ServerOutbound::control(ServerMessage::PaneLoggingChanged {
+                    pane_id: id,
+                    local: wire_local(owner),
+                    generation,
+                    enabled: false,
+                    path: None,
+                    error: Some(error),
+                }),
+            );
+        }
+        self.sync_program_status(owner, id, generation, false);
+        self.apply_program_resume_reports(owner, id, generation);
+        self.route_drag_and_drop(owner, id, generation);
+        let registration_changed = self.pane(owner, id).is_some_and(|pane| {
+            protocol::PaneDragAndDrop::from(pane.screen().drag_and_drop_registration())
+                != pane.runtime.drag_and_drop
+        });
+        if !semantic_events.is_empty() || registration_changed {
+            self.sync_pane_runtime(owner, id, generation);
+        }
+    }
+
     pub(super) fn handle_event(&mut self, event: ServerEvent) -> Option<ServerOutbound> {
         match event {
             ServerEvent::DirectoryListing {
@@ -678,7 +738,6 @@ impl SessionServer {
                 }
                 match event {
                     TerminalPtyEvent::Output(bytes) => {
-                        let mut bell_rang = false;
                         let logging_error =
                             pane.log.as_mut().and_then(|log| log.write(&bytes).err());
                         if logging_error.is_some() {
@@ -697,70 +756,7 @@ impl SessionServer {
                         } else {
                             pane.screen_mut().process_bytes(&bytes);
                         }
-                        // Bumped directly rather than through `mark_dirty`: `pane` holds a mutable
-                        // borrow of `self.panes`, and a disjoint field assignment is what the
-                        // borrow checker accepts here.
-                        let semantic_events = pane.screen_without_change().drain_semantic_events();
-                        // Clipboard policy belongs to each attached client. The server parser exists
-                        // for replay/runtime metadata, so never retain or apply its duplicate events.
-                        pane.screen_without_change().drain_clipboard_events();
-                        let responses = pane.screen_without_change().drain_responses();
-                        if let Some(pty) = &pane.pty {
-                            for response in responses {
-                                if pane.initial_cursor_report_primed
-                                    && is_cursor_position_report(&response)
-                                {
-                                    pane.initial_cursor_report_primed = false;
-                                    continue;
-                                }
-                                let _ = pty.write(&response);
-                            }
-                        }
-                        if owner.is_none() {
-                            bell_rang = pane.watch_output();
-                        }
-                        if owner.is_none() {
-                            self.dirty_generation = self.dirty_generation.saturating_add(1);
-                        }
-                        let output = ServerOutbound::PaneOutput {
-                            media: Vec::new(),
-                            metadata: protocol::OutputMetadata::default(),
-                            pane_id: id,
-                            local: wire_local(owner),
-                            generation,
-                            bytes: bytes.to_vec(),
-                        };
-                        self.send_outbound(owner, &output);
-                        if bell_rang {
-                            self.record_session_event(
-                                events::EventKind::Bell,
-                                vec![("pane", id.to_string())],
-                            );
-                        }
-                        if let Some(error) = logging_error {
-                            self.send_outbound(
-                                owner,
-                                &ServerOutbound::control(ServerMessage::PaneLoggingChanged {
-                                    pane_id: id,
-                                    local: wire_local(owner),
-                                    generation,
-                                    enabled: false,
-                                    path: None,
-                                    error: Some(error),
-                                }),
-                            );
-                        }
-                        self.sync_program_status(owner, id, generation, false);
-                        self.apply_program_resume_reports(owner, id, generation);
-                        self.route_drag_and_drop(owner, id, generation);
-                        let registration_changed = self.pane(owner, id).is_some_and(|pane| {
-                            protocol::PaneDragAndDrop::from(
-                                pane.screen().drag_and_drop_registration(),
-                            ) != pane.runtime.drag_and_drop
-                        });
-                        if !semantic_events.is_empty() || registration_changed {
-                            self.sync_pane_runtime(owner, id, generation);
-                        }
+                        self.finish_pane_output(owner, id, generation, &bytes, logging_error);
                         None
                     }
                     TerminalPtyEvent::Exited(code) => {

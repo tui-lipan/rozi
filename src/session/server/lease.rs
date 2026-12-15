@@ -4,6 +4,10 @@ use super::*;
 /// buffer, and the limit stops a peer that closed only its reading side from holding the server.
 const FINAL_CLIENT_READS: usize = 64;
 
+/// Give short-lived control strings and synchronized frames time to finish without
+/// letting a stalled producer hold the entire attach barrier indefinitely.
+const REPLAY_BOUNDARY_WAIT: Duration = Duration::from_millis(150);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OutboxFlush {
     /// The connection can take more output, whether or not the outbox emptied.
@@ -1234,6 +1238,27 @@ impl SessionServer {
 
     /// Put a replay barrier up for every client whose shed panes can now be replayed.
     fn start_client_resyncs(&mut self) {
+        // Keep idle, incomplete strings out of the runnable resync queue. A PTY read wakes the
+        // server and the next pump checks whether we can replace the provisional snapshot.
+        for client in &mut self.clients {
+            if client.deferred_replays.is_empty() || client.seed.is_some() {
+                continue;
+            }
+            client.deferred_replays.retain(|key| {
+                let Some(pane) = self
+                    .panes
+                    .get(&key.pane_id)
+                    .filter(|pane| pane.generation == key.generation && pane.exited.is_none())
+                else {
+                    return false;
+                };
+                if pane.screen().replay_pending() {
+                    return true;
+                }
+                client.resync_pending.insert(*key);
+                false
+            });
+        }
         if self
             .clients
             .iter()
@@ -1324,7 +1349,7 @@ impl SessionServer {
                 if self.media.blocks_replay(key) {
                     return false;
                 }
-                if !*export_available {
+                if !*export_available || !self.replay_boundary_ready(id, key) {
                     return false;
                 }
                 self.begin_pane_replay(id, key);
@@ -1334,6 +1359,58 @@ impl SessionServer {
             AttachSeedWork::CatchUp => self.pump_seed_catch_up(id, remaining),
             AttachSeedWork::Complete | AttachSeedWork::Done => false,
         }
+    }
+
+    fn replay_boundary_ready(&mut self, id: ClientId, key: PaneSeedKey) -> bool {
+        let Some(pane) = self
+            .panes
+            .get_mut(&key.pane_id)
+            .filter(|pane| pane.generation == key.generation && pane.exited.is_none())
+        else {
+            return true;
+        };
+        if !pane.screen().replay_pending() {
+            return true;
+        }
+        let Some(seed) = self
+            .clients
+            .iter_mut()
+            .find(|client| client.id == id)
+            .and_then(|client| client.seed.as_mut())
+        else {
+            return false;
+        };
+        if seed
+            .boundary_wait
+            .get_or_insert_with(Instant::now)
+            .elapsed()
+            < REPLAY_BOUNDARY_WAIT
+        {
+            return false;
+        }
+        if pane.screen().synchronized_update_pending() {
+            // A commit would invalidate a worker's prepared input for this pane.
+            if self.media.active_for(key) {
+                return false;
+            }
+            pane.screen_mut().commit_synchronized_update();
+            // The attaching client's pane is still Pending, so only existing viewers receive
+            // the released transactions. The new viewer gets their effects in its snapshot.
+            self.finish_pane_output(None, key.pane_id, key.generation, &[], None);
+        }
+        let pending = self
+            .panes
+            .get(&key.pane_id)
+            .is_some_and(|pane| pane.screen().replay_pending());
+        let Some(client) = self.client_mut(id).filter(|client| client.seed.is_some()) else {
+            return false;
+        };
+        if pending {
+            // Never fabricate a terminator. Show the visible grid now and replace it once
+            // the live stream can resume without feeding the client an orphaned suffix.
+            client.deferred_replays.insert(key);
+        }
+        true
     }
 
     fn next_attach_seed_work(&self, id: ClientId) -> AttachSeedWork {

@@ -163,6 +163,7 @@ impl PeerFormState {
 /// Single-field prompt for setting or clearing `[remote] identity` for this machine.
 #[derive(Clone, Debug)]
 pub struct PeerIdentityPromptState {
+    pub original_identity: Option<String>,
     pub input: TextInput,
     pub error: Option<String>,
 }
@@ -170,6 +171,7 @@ pub struct PeerIdentityPromptState {
 impl PeerIdentityPromptState {
     pub fn new(current: Option<&str>) -> Self {
         Self {
+            original_identity: current.map(str::to_string),
             input: TextInput::new(current.unwrap_or("")),
             error: None,
         }
@@ -190,12 +192,19 @@ impl PeerIdentityPromptState {
     }
 }
 
+/// Armed peer removal snapshot; disarms if the peer changes or disappears before confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPeerRemove {
+    pub key: PeerRowKey,
+    pub peer: RemotePeerConfig,
+}
+
 /// Overlay state for the active `Agent peers…` modal.
 #[derive(Clone, Debug)]
 pub struct AgentPeersOverlayState {
     pub query: TextInput,
     pub selected: Option<PeerRowKey>,
-    pub pending_remove: Option<PeerRowKey>,
+    pub pending_remove: Option<PendingPeerRemove>,
     pub form: Option<PeerFormState>,
     pub identity_prompt: Option<PeerIdentityPromptState>,
     /// Live incoming peer bridges on this host (including any already configured).

@@ -484,11 +484,33 @@ fn apply_section_values(text: &str, section: &str, values: &[(&str, &str)]) -> S
 
 /// Set or clear `[remote] identity` in `config.toml`, preserving surrounding comments and sections.
 pub fn persist_remote_identity(identity: Option<&str>) -> std::result::Result<PathBuf, String> {
+    apply_remote_identity_edit(identity, None)
+}
+
+/// Set or clear `[remote] identity` under `config_edit_lock` only when the current on-disk
+/// identity still matches `expected_original` (and any new identity does not collide with an
+/// existing peer on disk).
+pub(crate) fn persist_remote_identity_checked(
+    identity: Option<&str>,
+    expected_original: Option<&str>,
+) -> std::result::Result<PathBuf, String> {
+    apply_remote_identity_edit(identity, Some(expected_original))
+}
+
+fn apply_remote_identity_edit(
+    identity: Option<&str>,
+    expected_original: Option<Option<&str>>,
+) -> std::result::Result<PathBuf, String> {
     let _edit = config_edit_lock();
     let path = config_path();
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if let Some(Some(expected)) = expected_original {
+                return Err(format!(
+                    "Local peer identity `{expected}` changed or was cleared in config.toml; refresh and try again"
+                ));
+            }
             if identity.is_none() {
                 return Ok(path);
             }
@@ -497,6 +519,24 @@ pub fn persist_remote_identity(identity: Option<&str>) -> std::result::Result<Pa
         Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
     };
     toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    if let Some(expected) = expected_original {
+        let current = super::load_config_candidate(&text, super::InputFrontend::Terminal)
+            .config
+            .remote;
+        if current.identity.as_deref() != expected {
+            return Err(
+                "Local peer identity changed or was cleared in config.toml; refresh and try again"
+                    .to_string(),
+            );
+        }
+        if let Some(new_id) = identity
+            && current.peers.contains_key(new_id)
+        {
+            return Err(format!(
+                "`{new_id}` is already configured as a remote peer; choose this machine's own name"
+            ));
+        }
+    }
     let updated = match identity {
         Some(value) => upsert_remote_identity_text(&text, value),
         None => remove_toml_path(&text, &["remote", "identity"]),
@@ -640,14 +680,45 @@ fn apply_remote_peer_edit(
 
 /// Remove `[remote.peers.<id>]` from `config.toml`, preserving all other sections and comments.
 pub fn remove_remote_peer(id: &str) -> std::result::Result<PathBuf, String> {
+    apply_remove_remote_peer(id, None)
+}
+
+/// Remove `[remote.peers.<id>]` under `config_edit_lock` only when it still matches
+/// `expected_peer` on disk, preventing an armed deletion from deleting a concurrently modified peer.
+pub(crate) fn remove_remote_peer_checked(
+    id: &str,
+    expected_peer: &super::RemotePeerConfig,
+) -> std::result::Result<PathBuf, String> {
+    apply_remove_remote_peer(id, Some(expected_peer))
+}
+
+fn apply_remove_remote_peer(
+    id: &str,
+    expected_peer: Option<&super::RemotePeerConfig>,
+) -> std::result::Result<PathBuf, String> {
     let _edit = config_edit_lock();
     let path = config_path();
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(path),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if expected_peer.is_some() {
+                return Err(format!("Peer `{id}` was already removed from config.toml"));
+            }
+            return Ok(path);
+        }
         Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
     };
     toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    if let Some(expected) = expected_peer {
+        let current = super::load_config_candidate(&text, super::InputFrontend::Terminal)
+            .config
+            .remote;
+        if current.peers.get(id) != Some(expected) {
+            return Err(format!(
+                "Peer `{id}` changed or was removed in config.toml; refresh and try again"
+            ));
+        }
+    }
     let target = ["remote", "peers", id];
     let updated = remove_toml_path(&text, &target);
     verify_remote_config_update(&updated, &path, |raw, remote| {
@@ -2995,6 +3066,16 @@ bridge = false
         )
         .unwrap_err();
         assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+
+        // Removing a peer whose config changed on disk rejects the deletion.
+        let err = remove_remote_peer_checked("workstation", &original).unwrap_err();
+        assert!(err.contains("changed or was removed"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+
+        // Saving an identity prompt after identity was cleared on disk rejects without restoring it.
+        let err = persist_remote_identity_checked(Some("laptop"), Some("laptop")).unwrap_err();
+        assert!(err.contains("changed or was cleared"), "{err}");
         assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
     }
 

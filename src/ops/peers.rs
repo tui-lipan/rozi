@@ -9,7 +9,7 @@ use crate::session::remote::peer_bridge::PeerBridgeStatus;
 use crate::session::remote::{parse_remote_target, valid_peer_identity, valid_peer_remote};
 use crate::state::{
     AgentPeersOverlayState, PeerFormField, PeerFormState, PeerIdentityPromptState, PeerRowKey,
-    State,
+    PendingPeerRemove, State,
 };
 use crate::view::vocabulary::{SEPARATOR, fields};
 
@@ -574,40 +574,60 @@ fn submit_form(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-/// Invalidate a stale Edit peer form or armed removal when a config reload removes or alters the
-/// underlying peer entry on disk.
+/// Invalidate a stale Edit peer form, identity prompt, or armed removal when a config reload
+/// removes or alters the underlying entry on disk.
 pub(crate) fn reconcile_on_config_reload(ctx: &mut Context<AppRoot>) {
-    let stale_edit = {
+    let (stale_edit, stale_identity) = {
         let peers = &ctx.state.config.remote.peers;
+        let current_identity = &ctx.state.config.remote.identity;
         let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() else {
             return;
         };
-        if let Some(PeerRowKey::Configured(id)) = overlay.pending_remove.as_ref()
-            && !peers.contains_key(id)
+        if let Some(pending) = overlay.pending_remove.as_ref()
+            && pending.key.configured_id().and_then(|id| peers.get(id)) != Some(&pending.peer)
         {
             overlay.pending_remove = None;
         }
-        overlay.form.as_ref().and_then(|form| {
+        let stale_edit = overlay.form.as_ref().and_then(|form| {
             let orig_id = form.editing_id.as_deref()?;
             let orig_peer = form.original_peer.as_ref()?;
             (peers.get(orig_id) != Some(orig_peer)).then(|| orig_id.to_string())
-        })
+        });
+        let stale_identity = overlay
+            .identity_prompt
+            .as_ref()
+            .is_some_and(|prompt| &prompt.original_identity != current_identity);
+        (stale_edit, stale_identity)
     };
-    if let Some(orig_id) = stale_edit {
+    if stale_edit.is_some() || stale_identity {
         let should_focus_overlay = if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
-            overlay.form = None;
-            overlay.identity_prompt.is_none()
+            if stale_edit.is_some() {
+                overlay.form = None;
+            }
+            if stale_identity {
+                overlay.identity_prompt = None;
+            }
+            overlay.form.is_none() && overlay.identity_prompt.is_none()
         } else {
             false
         };
         if should_focus_overlay {
             crate::ops::focus::request_agent_peers_focus(ctx);
         }
-        crate::pane::pty_events::notify_warning(
-            ctx,
-            "Peer edit cancelled",
-            format!("`{orig_id}` changed or was removed in config.toml"),
-        );
+        if let Some(orig_id) = stale_edit {
+            crate::pane::pty_events::notify_warning(
+                ctx,
+                "Peer edit cancelled",
+                format!("`{orig_id}` changed or was removed in config.toml"),
+            );
+        }
+        if stale_identity {
+            crate::pane::pty_events::notify_warning(
+                ctx,
+                "Identity edit cancelled",
+                "Local peer identity changed or was cleared in config.toml",
+            );
+        }
     }
 }
 
@@ -649,57 +669,41 @@ fn close_identity_prompt(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 fn submit_identity(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(parsed) = ctx
+    let Some((original_identity, parsed)) = ctx
         .state
         .agent_peers_overlay
         .as_ref()
         .and_then(|overlay| overlay.identity_prompt.as_ref())
-        .map(PeerIdentityPromptState::parse_identity)
+        .map(|prompt| (prompt.original_identity.clone(), prompt.parse_identity()))
     else {
         return Update::none();
     };
     let identity = match parsed {
         Ok(value) => value,
-        Err(error) => {
-            if let Some(prompt) = ctx
-                .state
-                .agent_peers_overlay
-                .as_mut()
-                .and_then(|overlay| overlay.identity_prompt.as_mut())
-            {
-                prompt.error = Some(error);
-            }
-            crate::ops::focus::request_peer_identity_focus(ctx);
-            return Update::full();
-        }
+        Err(error) => return reject_identity_prompt(ctx, error),
     };
     if let Some(ref id) = identity
         && ctx.state.config.remote.peers.contains_key(id)
     {
-        if let Some(prompt) = ctx
-            .state
-            .agent_peers_overlay
-            .as_mut()
-            .and_then(|overlay| overlay.identity_prompt.as_mut())
-        {
-            prompt.error = Some(format!(
+        return reject_identity_prompt(
+            ctx,
+            format!(
                 "`{id}` is already configured as a remote peer; choose this machine's own name"
-            ));
-        }
-        crate::ops::focus::request_peer_identity_focus(ctx);
-        return Update::full();
+            ),
+        );
     }
-    if let Err(error) = crate::config::persist_remote_identity(identity.as_deref()) {
-        if let Some(prompt) = ctx
-            .state
-            .agent_peers_overlay
-            .as_mut()
-            .and_then(|overlay| overlay.identity_prompt.as_mut())
-        {
-            prompt.error = Some(error);
-        }
-        crate::ops::focus::request_peer_identity_focus(ctx);
-        return Update::full();
+    if ctx.state.config.remote.identity != original_identity {
+        return reject_identity_prompt(
+            ctx,
+            "Local peer identity changed in config.toml; close and reopen Peer identity to review"
+                .into(),
+        );
+    }
+    if let Err(error) = crate::config::persist_remote_identity_checked(
+        identity.as_deref(),
+        original_identity.as_deref(),
+    ) {
+        return reject_identity_prompt(ctx, error);
     }
     ctx.state.config.remote.identity = identity;
     if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
@@ -707,6 +711,19 @@ fn submit_identity(ctx: &mut Context<AppRoot>) -> Update {
     }
     // `update::hosts::sync` runs automatically after every update cycle to reconcile bridges.
     crate::ops::focus::request_agent_peers_focus(ctx);
+    Update::full()
+}
+
+fn reject_identity_prompt(ctx: &mut Context<AppRoot>, error: String) -> Update {
+    if let Some(prompt) = ctx
+        .state
+        .agent_peers_overlay
+        .as_mut()
+        .and_then(|overlay| overlay.identity_prompt.as_mut())
+    {
+        prompt.error = Some(error);
+    }
+    crate::ops::focus::request_peer_identity_focus(ctx);
     Update::full()
 }
 
@@ -719,19 +736,38 @@ fn remove_selected(ctx: &mut Context<AppRoot>) -> Update {
     let Some(PeerRowKey::Configured(id)) = selected else {
         return Update::none();
     };
+    let Some(current_peer) = ctx.state.config.remote.peers.get(&id).cloned() else {
+        return Update::none();
+    };
     let key = PeerRowKey::Configured(id.clone());
-    let armed = ctx
+    let armed_peer = ctx
         .state
         .agent_peers_overlay
         .as_ref()
-        .is_some_and(|overlay| overlay.pending_remove.as_ref() == Some(&key));
-    if !armed {
+        .and_then(|overlay| overlay.pending_remove.as_ref())
+        .filter(|pending| pending.key == key)
+        .map(|pending| pending.peer.clone());
+    let Some(expected_peer) = armed_peer else {
         if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
-            overlay.pending_remove = Some(key);
+            overlay.pending_remove = Some(PendingPeerRemove {
+                key,
+                peer: current_peer,
+            });
         }
         return Update::full();
+    };
+    if current_peer != expected_peer {
+        if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
+            overlay.pending_remove = None;
+        }
+        crate::pane::pty_events::notify_warning(
+            ctx,
+            "Peer not removed",
+            format!("`{id}` changed in config.toml; press remove again to confirm"),
+        );
+        return Update::full();
     }
-    if let Err(error) = crate::config::remove_remote_peer(&id) {
+    if let Err(error) = crate::config::remove_remote_peer_checked(&id, &expected_peer) {
         crate::pane::pty_events::notify_warning(ctx, "Peer not removed", error);
         if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
             overlay.pending_remove = None;

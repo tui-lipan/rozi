@@ -78,8 +78,8 @@ fn peers_list_overlay(ctx: &Context<AppRoot>, overlay: &AgentPeersOverlayState) 
     let armed_row = overlay
         .pending_remove
         .as_ref()
-        .filter(|armed| selected_key.as_ref() == Some(*armed))
-        .cloned();
+        .filter(|armed| selected_key.as_ref() == Some(&armed.key))
+        .map(|armed| armed.key.clone());
     let armed = armed_row.is_some();
 
     let query = overlay.query.text().trim();
@@ -1100,6 +1100,182 @@ bridge = false
                 .remote
                 .peers
                 .contains_key("workstation")
+        );
+    }
+
+    #[test]
+    fn stale_identity_prompt_and_armed_removal_invalidate_when_config_changes() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+
+        let initial_toml = "\
+[remote]
+identity = \"laptop\"
+
+[remote.peers.workstation]
+remote = \"workbox\"
+bridge = true
+
+[remote.peers.builder]
+remote = \"build-host\"
+bridge = false
+";
+        std::fs::write(&path, initial_toml).unwrap();
+
+        let mut backend = test_backend();
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        backend
+            .dispatch(Msg::RunAction(Action::OpenAgentPeers))
+            .unwrap();
+
+        // 1. Open identity prompt, then clear identity on disk before ConfigFileChanged arrives.
+        backend
+            .dispatch(Msg::Peers(PeerMsg::OpenIdentityPrompt))
+            .unwrap();
+        let cleared_toml = initial_toml.replace("identity = \"laptop\"\n", "");
+        std::fs::write(&path, &cleared_toml).unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::SubmitIdentity))
+            .unwrap();
+        let prompt = backend
+            .state()
+            .agent_peers_overlay
+            .as_ref()
+            .unwrap()
+            .identity_prompt
+            .as_ref()
+            .expect("stale identity prompt remains open with inline error");
+        assert!(prompt.error.is_some());
+        let on_disk = load_config_candidate(
+            &std::fs::read_to_string(&path).unwrap(),
+            InputFrontend::Terminal,
+        );
+        assert_eq!(on_disk.config.remote.identity, None);
+
+        // 2. Reloading the cleared identity closes the stale prompt.
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .identity_prompt
+                .is_none()
+        );
+        assert_eq!(backend.state().config.remote.identity, None);
+
+        // An unrelated peer edit does NOT close an open identity prompt.
+        backend
+            .dispatch(Msg::Peers(PeerMsg::OpenIdentityPrompt))
+            .unwrap();
+        let unrelated_toml = cleared_toml.replace("build-host", "build-host-2");
+        std::fs::write(&path, &unrelated_toml).unwrap();
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .identity_prompt
+                .is_some()
+        );
+        backend
+            .dispatch(Msg::Peers(PeerMsg::CloseIdentityPrompt))
+            .unwrap();
+
+        // 3. Arm removal on `workstation`, then replace its destination on disk before reload.
+        backend
+            .dispatch(Msg::Peers(PeerMsg::Select(PeerRowKey::Configured(
+                "workstation".into(),
+            ))))
+            .unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::RemoveSelected))
+            .unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .pending_remove
+                .is_some()
+        );
+        let replaced_toml = unrelated_toml.replace("workbox", "workbox-2");
+        std::fs::write(&path, &replaced_toml).unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::RemoveSelected))
+            .unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .pending_remove
+                .is_none()
+        );
+        let on_disk = load_config_candidate(
+            &std::fs::read_to_string(&path).unwrap(),
+            InputFrontend::Terminal,
+        );
+        assert_eq!(
+            on_disk.config.remote.peers["workstation"].remote,
+            "workbox-2"
+        );
+
+        // 4. Reloading after arming removal also disarms when the peer's destination changed.
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::Select(PeerRowKey::Configured(
+                "workstation".into(),
+            ))))
+            .unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::RemoveSelected))
+            .unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .pending_remove
+                .is_some()
+        );
+        let replaced_again = replaced_toml.replace("workbox-2", "workbox-3");
+        std::fs::write(&path, &replaced_again).unwrap();
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .pending_remove
+                .is_none()
+        );
+        // Pressing RemoveSelected now arms fresh instead of deleting `workbox-3`.
+        backend
+            .dispatch(Msg::Peers(PeerMsg::RemoveSelected))
+            .unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .pending_remove
+                .is_some()
+        );
+        assert_eq!(
+            backend.state().config.remote.peers["workstation"].remote,
+            "workbox-3"
         );
     }
 }

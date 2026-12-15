@@ -34,11 +34,11 @@ fn peer_gutter(ctx: &Context<AppRoot>, status: PeerRowStatus) -> ListItemGutter 
 }
 
 fn peers_list_overlay(ctx: &Context<AppRoot>, overlay: &AgentPeersOverlayState) -> Element {
-    let configured: Vec<SearchEntry<PeerRowKey>> = configured_peer_items(&ctx.state)
+    let configured: Vec<SearchEntry<PeerRowKey>> = configured_peer_items(&ctx.state, overlay)
         .into_iter()
         .map(SearchEntry::Item)
         .collect();
-    let incoming: Vec<SearchEntry<PeerRowKey>> = incoming_peer_items(overlay)
+    let incoming: Vec<SearchEntry<PeerRowKey>> = incoming_peer_items(&ctx.state, overlay)
         .into_iter()
         .map(SearchEntry::Item)
         .collect();
@@ -128,9 +128,8 @@ fn peers_list_overlay(ctx: &Context<AppRoot>, overlay: &AgentPeersOverlayState) 
     let statuses: Vec<(PeerRowKey, PeerRowStatus)> = entries
         .iter()
         .filter_map(|entry| match entry {
-            SearchEntry::Item(item) => {
-                row_status(&ctx.state, &item.value).map(|status| (item.value.clone(), status))
-            }
+            SearchEntry::Item(item) => row_status(&ctx.state, overlay, &item.value)
+                .map(|status| (item.value.clone(), status)),
             _ => None,
         })
         .collect();
@@ -892,12 +891,13 @@ mod tests {
         assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
         assert!(!saved.config.remote.peers.contains_key("workstation"));
 
-        // Live incoming refresh surfaces newly connected incoming peers (and skips configured ones).
+        // Live incoming refresh surfaces newly connected incoming peers (under Incoming bridges
+        // when unconfigured, and on the configured row when already configured).
         backend.state_mut().config.remote.peers.insert(
             "configured-live".into(),
             RemotePeerConfig {
                 remote: "cfg-host".into(),
-                bridge: true,
+                bridge: false,
             },
         );
         let live_peers = list_live_incoming_peers_in(&runtime_dir);
@@ -912,6 +912,27 @@ mod tests {
         let text = backend.capture_frame().plain_text();
         assert!(text.contains("studio-mac"), "{text}");
         assert!(text.contains("Incoming · reverse bridge"), "{text}");
+        assert!(
+            text.contains("Incoming · cfg-host · bridge off"),
+            "configured bridge=false peer with live incoming bridge should reflect incoming status:\n{text}"
+        );
+        assert!(
+            !text.contains("Direct SSH · cfg-host · bridge off"),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("configured-live").count(),
+            1,
+            "configured peer must not be duplicated under Incoming bridges:\n{text}"
+        );
+        assert_eq!(
+            row_status(
+                backend.state(),
+                backend.state().agent_peers_overlay.as_ref().unwrap(),
+                &PeerRowKey::Configured("configured-live".into()),
+            ),
+            Some(PeerRowStatus::Incoming)
+        );
 
         // Dropping the incoming bridge endpoint causes the next refresh to drop it from the UI.
         drop(listener);
@@ -946,5 +967,139 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(closed_update, tui_lipan::UpdateLevel::None);
+    }
+
+    #[test]
+    fn stale_peer_edit_is_invalidated_on_reload_and_rejected_if_disk_changed_first() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+
+        let initial_toml = "\
+[remote]
+identity = \"laptop\"
+
+[remote.peers.workstation]
+remote = \"workbox\"
+bridge = true
+
+[remote.peers.builder]
+remote = \"build-host\"
+bridge = false
+";
+        std::fs::write(&path, initial_toml).unwrap();
+
+        let mut backend = test_backend();
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        backend.state_mut().config.remote.identity = Some("laptop".into());
+        backend.state_mut().config.remote.peers.insert(
+            "workstation".into(),
+            RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+        );
+        backend.state_mut().config.remote.peers.insert(
+            "builder".into(),
+            RemotePeerConfig {
+                remote: "build-host".into(),
+                bridge: false,
+            },
+        );
+
+        backend
+            .dispatch(Msg::RunAction(Action::OpenAgentPeers))
+            .unwrap();
+        backend
+            .dispatch(Msg::Peers(PeerMsg::Select(PeerRowKey::Configured(
+                "workstation".into(),
+            ))))
+            .unwrap();
+        backend.dispatch(Msg::Peers(PeerMsg::OpenEditForm)).unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .form
+                .is_some()
+        );
+
+        // 1. An unrelated reload (editing `builder`) leaves the `workstation` edit form open.
+        let unrelated_change = initial_toml.replace("build-host", "build-host-2");
+        std::fs::write(&path, &unrelated_change).unwrap();
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .form
+                .is_some()
+        );
+
+        // 2. If `workstation` is edited on disk before ConfigFileChanged arrives, SubmitForm
+        //    rejects the stale save and never overwrites disk.
+        let disk_disabled = unrelated_change.replace("bridge = true", "bridge = false");
+        std::fs::write(&path, &disk_disabled).unwrap();
+        backend
+            .state_mut()
+            .agent_peers_overlay
+            .as_mut()
+            .unwrap()
+            .form
+            .as_mut()
+            .unwrap()
+            .remote
+            .set_text("workbox-stale");
+        backend.dispatch(Msg::Peers(PeerMsg::SubmitForm)).unwrap();
+        let form = backend
+            .state()
+            .agent_peers_overlay
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .expect("stale edit form stays open with error");
+        assert!(form.error.is_some());
+        let on_disk = load_config_candidate(
+            &std::fs::read_to_string(&path).unwrap(),
+            InputFrontend::Terminal,
+        );
+        assert_eq!(on_disk.config.remote.peers["workstation"].remote, "workbox");
+        assert!(!on_disk.config.remote.peers["workstation"].bridge);
+
+        // 3. Once ConfigFileChanged reloads the modified/removed peer, the stale form is closed.
+        let disk_removed = "\
+[remote]
+identity = \"laptop\"
+
+[remote.peers.builder]
+remote = \"build-host-2\"
+bridge = false
+";
+        std::fs::write(&path, disk_removed).unwrap();
+        backend.dispatch(Msg::ConfigFileChanged).unwrap();
+        assert!(
+            backend
+                .state()
+                .agent_peers_overlay
+                .as_ref()
+                .unwrap()
+                .form
+                .is_none()
+        );
+        assert!(
+            !backend
+                .state()
+                .config
+                .remote
+                .peers
+                .contains_key("workstation")
+        );
     }
 }

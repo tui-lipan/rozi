@@ -64,6 +64,8 @@ impl PeerFormField {
 pub struct PeerFormState {
     /// Original peer ID when editing an existing `[remote.peers.<id>]` entry; `None` when adding.
     pub editing_id: Option<String>,
+    /// Snapshot of the existing peer config when the edit dialog opened, used to detect stale saves.
+    pub original_peer: Option<RemotePeerConfig>,
     pub peer_id: TextInput,
     pub remote: TextInput,
     pub bridge: bool,
@@ -75,6 +77,7 @@ impl PeerFormState {
     pub fn add(prefill_id: &str, prefill_remote: &str) -> Self {
         Self {
             editing_id: None,
+            original_peer: None,
             peer_id: TextInput::new(prefill_id),
             remote: TextInput::new(prefill_remote),
             bridge: true,
@@ -86,6 +89,7 @@ impl PeerFormState {
     pub fn edit(id: &str, config: &RemotePeerConfig) -> Self {
         Self {
             editing_id: Some(id.to_string()),
+            original_peer: Some(config.clone()),
             peer_id: TextInput::new(id),
             remote: TextInput::new(&config.remote),
             bridge: config.bridge,
@@ -194,7 +198,7 @@ pub struct AgentPeersOverlayState {
     pub pending_remove: Option<PeerRowKey>,
     pub form: Option<PeerFormState>,
     pub identity_prompt: Option<PeerIdentityPromptState>,
-    /// Peers currently bridged *into* this host from other machines' connected UIs.
+    /// Live incoming peer bridges on this host (including any already configured).
     pub incoming_peers: Vec<String>,
 }
 

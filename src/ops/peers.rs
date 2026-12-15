@@ -51,7 +51,7 @@ pub(crate) enum PeerRowStatus {
 /// Open the `Agent peers…` overlay, snapshotting any live incoming bridges on this machine.
 pub(crate) fn open_overlay(ctx: &mut Context<AppRoot>) -> Update {
     crate::actions::clear_non_settings_overlays(ctx);
-    let incoming = discover_incoming_peers(&ctx.state);
+    let incoming = discover_incoming_peers();
     let selected = first_row_key(&ctx.state, &incoming);
     ctx.state.agent_peers_overlay = Some(AgentPeersOverlayState::new(selected, incoming));
     ctx.state.agent_peers_overlay_epoch = ctx.state.agent_peers_overlay_epoch.wrapping_add(1);
@@ -135,7 +135,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PeerMsg) -> Update {
         PeerMsg::RemoveSelected => remove_selected(ctx),
         PeerMsg::BridgeStatusChanged => {
             if ctx.state.agent_peers_overlay.is_some() {
-                let incoming = discover_incoming_peers(&ctx.state);
+                let incoming = discover_incoming_peers();
                 if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
                     overlay.incoming_peers = incoming;
                 }
@@ -150,19 +150,14 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PeerMsg) -> Update {
             {
                 return Update::none();
             }
-            let configured = &ctx.state.config.remote.peers;
-            let incoming: Vec<String> = peers
-                .into_iter()
-                .filter(|peer| !configured.contains_key(peer))
-                .collect();
             let changed = ctx
                 .state
                 .agent_peers_overlay
                 .as_mut()
                 .is_some_and(|overlay| {
-                    let changed = overlay.incoming_peers != incoming;
+                    let changed = overlay.incoming_peers != peers;
                     if changed {
-                        overlay.incoming_peers = incoming;
+                        overlay.incoming_peers = peers;
                     }
                     changed
                 });
@@ -243,12 +238,8 @@ fn incoming_watch_command(link: &tui_lipan::Link<crate::Msg>, epoch: u64) -> Com
     )
 }
 
-fn discover_incoming_peers(state: &State) -> Vec<String> {
-    let configured = &state.config.remote.peers;
+fn discover_incoming_peers() -> Vec<String> {
     crate::session::remote::peer_bridge::list_live_incoming_peers()
-        .into_iter()
-        .filter(|peer| !configured.contains_key(peer))
-        .collect()
 }
 
 fn first_row_key(state: &State, incoming: &[String]) -> Option<PeerRowKey> {
@@ -261,17 +252,24 @@ fn first_row_key(state: &State, incoming: &[String]) -> Option<PeerRowKey> {
         .map(|id| PeerRowKey::Configured(id.clone()))
         .or_else(|| {
             incoming
-                .first()
+                .iter()
+                .find(|peer| !state.config.remote.peers.contains_key(*peer))
                 .map(|peer| PeerRowKey::Incoming(peer.clone()))
         })
 }
 
-/// Live status and concise right-aligned description for a configured peer row.
+/// Live status and concise right-aligned description for a configured peer row, combining both
+/// outbound bridge state (if any) and live incoming reverse-bridge presence.
 pub(crate) fn configured_peer_status(
     state: &State,
+    overlay: &AgentPeersOverlayState,
     peer_id: &str,
     peer: &RemotePeerConfig,
 ) -> (PeerRowStatus, String) {
+    let has_incoming = overlay
+        .incoming_peers
+        .iter()
+        .any(|candidate| candidate == peer_id);
     let active_bridge = state
         .remote
         .peer_bridges
@@ -279,23 +277,64 @@ pub(crate) fn configured_peer_status(
         .find(|bridge| bridge.peer_id == peer_id);
     if let Some(bridge) = active_bridge {
         return match bridge.status() {
-            PeerBridgeStatus::Connected => (
-                PeerRowStatus::Bridged,
-                fields(["Bridged", peer.remote.as_str()]),
-            ),
-            PeerBridgeStatus::Connecting => (
-                PeerRowStatus::Connecting,
-                fields(["Connecting…", peer.remote.as_str()]),
-            ),
-            PeerBridgeStatus::Unsupported => (
-                PeerRowStatus::Unsupported,
-                fields(["Unsupported", peer.remote.as_str(), "update rozi"]),
-            ),
-            PeerBridgeStatus::Disconnected => (
-                PeerRowStatus::Offline,
-                fields(["Offline", peer.remote.as_str()]),
-            ),
+            PeerBridgeStatus::Connected => {
+                let description = if has_incoming {
+                    fields(["Bridged", peer.remote.as_str(), "incoming"])
+                } else {
+                    fields(["Bridged", peer.remote.as_str()])
+                };
+                (PeerRowStatus::Bridged, description)
+            }
+            PeerBridgeStatus::Connecting => {
+                if has_incoming {
+                    (
+                        PeerRowStatus::Incoming,
+                        fields(["Incoming", peer.remote.as_str(), "connecting…"]),
+                    )
+                } else {
+                    (
+                        PeerRowStatus::Connecting,
+                        fields(["Connecting…", peer.remote.as_str()]),
+                    )
+                }
+            }
+            PeerBridgeStatus::Unsupported => {
+                if has_incoming {
+                    (
+                        PeerRowStatus::Incoming,
+                        fields(["Incoming", peer.remote.as_str(), "update rozi"]),
+                    )
+                } else {
+                    (
+                        PeerRowStatus::Unsupported,
+                        fields(["Unsupported", peer.remote.as_str(), "update rozi"]),
+                    )
+                }
+            }
+            PeerBridgeStatus::Disconnected => {
+                if has_incoming {
+                    (
+                        PeerRowStatus::Incoming,
+                        fields(["Incoming", peer.remote.as_str(), "outbound offline"]),
+                    )
+                } else {
+                    (
+                        PeerRowStatus::Offline,
+                        fields(["Offline", peer.remote.as_str()]),
+                    )
+                }
+            }
         };
+    }
+    if has_incoming {
+        let description = if !peer.bridge {
+            fields(["Incoming", peer.remote.as_str(), "bridge off"])
+        } else if state.config.remote.identity.is_none() {
+            fields(["Incoming", peer.remote.as_str(), "needs identity"])
+        } else {
+            fields(["Incoming", peer.remote.as_str()])
+        };
+        return (PeerRowStatus::Incoming, description);
     }
     if !peer.bridge {
         return (
@@ -315,25 +354,32 @@ pub(crate) fn configured_peer_status(
     )
 }
 
-/// Build search items for configured peers and incoming live bridges.
-pub(crate) fn configured_peer_items(state: &State) -> Vec<SearchItem<PeerRowKey>> {
+/// Build search items for configured peers and unconfigured incoming live bridges.
+pub(crate) fn configured_peer_items(
+    state: &State,
+    overlay: &AgentPeersOverlayState,
+) -> Vec<SearchItem<PeerRowKey>> {
     state
         .config
         .remote
         .peers
         .iter()
         .map(|(id, peer)| {
-            let (_, description) = configured_peer_status(state, id, peer);
+            let (_, description) = configured_peer_status(state, overlay, id, peer);
             SearchItem::new(id.clone(), PeerRowKey::Configured(id.clone()))
                 .description(ItemDescription::new().right(description))
         })
         .collect()
 }
 
-pub(crate) fn incoming_peer_items(overlay: &AgentPeersOverlayState) -> Vec<SearchItem<PeerRowKey>> {
+pub(crate) fn incoming_peer_items(
+    state: &State,
+    overlay: &AgentPeersOverlayState,
+) -> Vec<SearchItem<PeerRowKey>> {
     overlay
         .incoming_peers
         .iter()
+        .filter(|peer| !state.config.remote.peers.contains_key(*peer))
         .map(|peer| {
             SearchItem::new(peer.clone(), PeerRowKey::Incoming(peer.clone()))
                 .description(ItemDescription::new().right(fields(["Incoming", "reverse bridge"])))
@@ -347,9 +393,9 @@ pub(crate) fn selected_row_key(
     overlay: &AgentPeersOverlayState,
 ) -> Option<PeerRowKey> {
     let query = overlay.query.text().trim();
-    let items: Vec<SearchItem<PeerRowKey>> = configured_peer_items(state)
+    let items: Vec<SearchItem<PeerRowKey>> = configured_peer_items(state, overlay)
         .into_iter()
-        .chain(incoming_peer_items(overlay))
+        .chain(incoming_peer_items(state, overlay))
         .collect();
     let visible: Vec<&SearchItem<PeerRowKey>> = if query.is_empty() {
         items.iter().collect()
@@ -372,11 +418,15 @@ pub(crate) fn selected_row_key(
         .or_else(|| visible.first().map(|item| item.value.clone()))
 }
 
-pub(crate) fn row_status(state: &State, key: &PeerRowKey) -> Option<PeerRowStatus> {
+pub(crate) fn row_status(
+    state: &State,
+    overlay: &AgentPeersOverlayState,
+    key: &PeerRowKey,
+) -> Option<PeerRowStatus> {
     match key {
         PeerRowKey::Configured(id) => {
             let peer = state.config.remote.peers.get(id)?;
-            Some(configured_peer_status(state, id, peer).0)
+            Some(configured_peer_status(state, overlay, id, peer).0)
         }
         PeerRowKey::Incoming(_) => Some(PeerRowStatus::Incoming),
     }
@@ -386,11 +436,17 @@ fn toggle_bridge_for(ctx: &mut Context<AppRoot>, key: &PeerRowKey) -> Update {
     let Some(id) = key.configured_id().map(str::to_string) else {
         return Update::none();
     };
-    let Some(mut peer) = ctx.state.config.remote.peers.get(&id).cloned() else {
+    let Some(orig_peer) = ctx.state.config.remote.peers.get(&id).cloned() else {
         return Update::none();
     };
+    let mut peer = orig_peer.clone();
     peer.bridge = !peer.bridge;
-    if let Err(error) = crate::config::persist_remote_peer(&id, &peer) {
+    if let Err(error) = crate::config::persist_remote_peer_checked(
+        Some(&id),
+        &id,
+        &peer,
+        crate::config::RemotePeerExpectation::Matches(&id, &orig_peer),
+    ) {
         crate::pane::pty_events::notify_warning(ctx, "Peer setting not saved", error);
         return Update::full();
     }
@@ -447,12 +503,18 @@ fn close_form(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 fn submit_form(ctx: &mut Context<AppRoot>) -> Update {
-    let Some((editing_id, parsed)) = ctx
+    let Some((editing_id, original_peer, parsed)) = ctx
         .state
         .agent_peers_overlay
         .as_ref()
         .and_then(|overlay| overlay.form.as_ref())
-        .map(|form| (form.editing_id.clone(), form.parse_peer()))
+        .map(|form| {
+            (
+                form.editing_id.clone(),
+                form.original_peer.clone(),
+                form.parse_peer(),
+            )
+        })
     else {
         return Update::none();
     };
@@ -470,19 +532,38 @@ fn submit_form(ctx: &mut Context<AppRoot>) -> Update {
     {
         return reject_form(ctx, format!("Peer `{id}` already exists"));
     }
-    let old_id = editing_id.as_deref().filter(|old| *old != id.as_str());
-    let persist_result = match old_id {
-        Some(old_id) => crate::config::rename_remote_peer(old_id, &id, &peer),
-        None => crate::config::persist_remote_peer(&id, &peer),
+    let persist_result = match (editing_id.as_deref(), original_peer.as_ref()) {
+        (Some(orig_id), Some(orig_peer)) => {
+            if ctx.state.config.remote.peers.get(orig_id) != Some(orig_peer) {
+                return reject_form(
+                    ctx,
+                    format!(
+                        "Peer `{orig_id}` changed or was removed; close and reopen Edit peer to review"
+                    ),
+                );
+            }
+            crate::config::persist_remote_peer_checked(
+                Some(orig_id),
+                &id,
+                &peer,
+                crate::config::RemotePeerExpectation::Matches(orig_id, orig_peer),
+            )
+        }
+        _ => crate::config::persist_remote_peer_checked(
+            None,
+            &id,
+            &peer,
+            crate::config::RemotePeerExpectation::Absent,
+        ),
     };
     if let Err(error) = persist_result {
         return reject_form(ctx, error);
     }
-    if let Some(old_id) = old_id {
+    if let Some(old_id) = editing_id.as_deref().filter(|old| *old != id.as_str()) {
         ctx.state.config.remote.peers.remove(old_id);
     }
     ctx.state.config.remote.peers.insert(id.clone(), peer);
-    let incoming = discover_incoming_peers(&ctx.state);
+    let incoming = discover_incoming_peers();
     if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
         overlay.form = None;
         overlay.selected = Some(PeerRowKey::Configured(id));
@@ -491,6 +572,43 @@ fn submit_form(ctx: &mut Context<AppRoot>) -> Update {
     // `update::hosts::sync` runs automatically after every update cycle to reconcile bridges.
     crate::ops::focus::request_agent_peers_focus(ctx);
     Update::full()
+}
+
+/// Invalidate a stale Edit peer form or armed removal when a config reload removes or alters the
+/// underlying peer entry on disk.
+pub(crate) fn reconcile_on_config_reload(ctx: &mut Context<AppRoot>) {
+    let stale_edit = {
+        let peers = &ctx.state.config.remote.peers;
+        let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() else {
+            return;
+        };
+        if let Some(PeerRowKey::Configured(id)) = overlay.pending_remove.as_ref()
+            && !peers.contains_key(id)
+        {
+            overlay.pending_remove = None;
+        }
+        overlay.form.as_ref().and_then(|form| {
+            let orig_id = form.editing_id.as_deref()?;
+            let orig_peer = form.original_peer.as_ref()?;
+            (peers.get(orig_id) != Some(orig_peer)).then(|| orig_id.to_string())
+        })
+    };
+    if let Some(orig_id) = stale_edit {
+        let should_focus_overlay = if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
+            overlay.form = None;
+            overlay.identity_prompt.is_none()
+        } else {
+            false
+        };
+        if should_focus_overlay {
+            crate::ops::focus::request_agent_peers_focus(ctx);
+        }
+        crate::pane::pty_events::notify_warning(
+            ctx,
+            "Peer edit cancelled",
+            format!("`{orig_id}` changed or was removed in config.toml"),
+        );
+    }
 }
 
 fn reject_form(ctx: &mut Context<AppRoot>, error: String) -> Update {
@@ -621,7 +739,7 @@ fn remove_selected(ctx: &mut Context<AppRoot>) -> Update {
         return Update::full();
     }
     ctx.state.config.remote.peers.remove(&id);
-    let incoming = discover_incoming_peers(&ctx.state);
+    let incoming = discover_incoming_peers();
     let next_selected = first_row_key(&ctx.state, &incoming);
     if let Some(overlay) = ctx.state.agent_peers_overlay.as_mut() {
         overlay.pending_remove = None;

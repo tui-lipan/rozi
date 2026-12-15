@@ -267,6 +267,7 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
     let padding_changed =
         ctx.state.config.desktop_window_padding != new_config.desktop_window_padding;
     ctx.state.config = new_config;
+    crate::ops::peers::reconcile_on_config_reload(ctx);
     ctx.state.window_workbar_hidden = false;
     if font_changed {
         sync_desktop_font(ctx);

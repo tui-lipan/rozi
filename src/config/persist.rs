@@ -531,31 +531,22 @@ pub fn persist_remote_identity(identity: Option<&str>) -> std::result::Result<Pa
     Ok(path)
 }
 
+/// Precondition checked under `config_edit_lock` before writing a peer edit from the UI.
+#[derive(Clone, Copy)]
+pub(crate) enum RemotePeerExpectation<'a> {
+    /// Adding a new peer: refuse if the target peer ID already exists on disk.
+    Absent,
+    /// Editing, toggling, or renaming an existing peer: refuse if the original entry changed or
+    /// was removed on disk since the UI opened or loaded it.
+    Matches(&'a str, &'a super::RemotePeerConfig),
+}
+
 /// Insert or update `[remote.peers.<id>]` (`remote` and `bridge`) in `config.toml`.
 pub fn persist_remote_peer(
     id: &str,
     peer: &super::RemotePeerConfig,
 ) -> std::result::Result<PathBuf, String> {
-    let _edit = config_edit_lock();
-    let path = config_path();
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
-    };
-    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
-    let updated = upsert_remote_peer_text(&text, id, peer);
-    verify_remote_config_update(&updated, &path, |_raw, remote| {
-        if remote.peers.get(id) != Some(peer) {
-            return Err(format!(
-                "Could not persist remote peer `{id}` in {}",
-                path.display()
-            ));
-        }
-        Ok(())
-    })?;
-    write_config_text(&path, updated)?;
-    Ok(path)
+    apply_remote_peer_edit(None, id, peer, None)
 }
 
 /// Atomically rename `old_id` to `new_id` and update its (`remote`, `bridge`) fields in `config.toml`.
@@ -564,6 +555,26 @@ pub fn rename_remote_peer(
     new_id: &str,
     peer: &super::RemotePeerConfig,
 ) -> std::result::Result<PathBuf, String> {
+    apply_remote_peer_edit(Some(old_id), new_id, peer, None)
+}
+
+/// Insert, update, or rename a peer under `config_edit_lock` only when `expected` still holds on
+/// disk, preventing a stale dialog or toggle from restoring a removed or modified trust entry.
+pub(crate) fn persist_remote_peer_checked(
+    old_id: Option<&str>,
+    new_id: &str,
+    peer: &super::RemotePeerConfig,
+    expected: RemotePeerExpectation<'_>,
+) -> std::result::Result<PathBuf, String> {
+    apply_remote_peer_edit(old_id, new_id, peer, Some(expected))
+}
+
+fn apply_remote_peer_edit(
+    old_id: Option<&str>,
+    new_id: &str,
+    peer: &super::RemotePeerConfig,
+    expected: Option<RemotePeerExpectation<'_>>,
+) -> std::result::Result<PathBuf, String> {
     let _edit = config_edit_lock();
     let path = config_path();
     let text = match fs::read_to_string(&path) {
@@ -571,15 +582,42 @@ pub fn rename_remote_peer(
         Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(format!("Could not read config {}: {err}", path.display())),
     };
-    toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
-    let base = if old_id == new_id {
-        text
-    } else {
-        remove_toml_path(&text, &["remote", "peers", old_id])
+    let raw =
+        toml::from_str::<toml::Value>(&text).map_err(|err| format!("Config is invalid: {err}"))?;
+    if let Some(expectation) = expected {
+        let current = super::load_config_candidate(&text, super::InputFrontend::Terminal)
+            .config
+            .remote;
+        match expectation {
+            RemotePeerExpectation::Absent => {
+                if current.peers.contains_key(new_id)
+                    || toml_value_at(&raw, &["remote", "peers", new_id]).is_some()
+                {
+                    return Err(format!("Peer `{new_id}` already exists in config.toml"));
+                }
+            }
+            RemotePeerExpectation::Matches(orig_id, orig_peer) => {
+                if current.peers.get(orig_id) != Some(orig_peer) {
+                    return Err(format!(
+                        "Peer `{orig_id}` changed or was removed in config.toml; refresh and try again"
+                    ));
+                }
+                if orig_id != new_id
+                    && (current.peers.contains_key(new_id)
+                        || toml_value_at(&raw, &["remote", "peers", new_id]).is_some())
+                {
+                    return Err(format!("Peer `{new_id}` already exists in config.toml"));
+                }
+            }
+        }
+    }
+    let base = match old_id.filter(|old| *old != new_id) {
+        Some(old_id) => remove_toml_path(&text, &["remote", "peers", old_id]),
+        None => text,
     };
     let updated = upsert_remote_peer_text(&base, new_id, peer);
     verify_remote_config_update(&updated, &path, |raw, remote| {
-        if old_id != new_id
+        if let Some(old_id) = old_id.filter(|old| *old != new_id)
             && (toml_value_at(raw, &["remote", "peers", old_id]).is_some()
                 || remote.peers.contains_key(old_id))
         {
@@ -2899,6 +2937,65 @@ peers = { workstation = { remote = \"workbox\", bridge = true }, builder = { rem
         .unwrap_err();
         assert!(err.contains("-invalid"), "{err}");
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+
+    #[test]
+    fn checked_peer_edit_rejects_stale_disk_state_without_overwriting() {
+        crate::test_support::isolate_user_dirs();
+        let _config = crate::test_support::lock_config_file();
+        let path = config_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _restore = RestoreConfigFile::capture(path.clone());
+
+        let original = RemotePeerConfig {
+            remote: "workbox".into(),
+            bridge: true,
+        };
+        let modified_on_disk = "\
+[remote.peers.workstation]
+remote = \"workbox\"
+bridge = false
+";
+        fs::write(&path, modified_on_disk).unwrap();
+        let err = persist_remote_peer_checked(
+            Some("workstation"),
+            "office",
+            &RemotePeerConfig {
+                remote: "office-box".into(),
+                bridge: true,
+            },
+            RemotePeerExpectation::Matches("workstation", &original),
+        )
+        .unwrap_err();
+        assert!(err.contains("changed or was removed"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
+
+        // Removing the peer on disk rejects an edit trying to save/rename it.
+        fs::write(&path, "[remote.peers]\n").unwrap();
+        let err = persist_remote_peer_checked(
+            Some("workstation"),
+            "workstation",
+            &RemotePeerConfig {
+                remote: "workbox".into(),
+                bridge: true,
+            },
+            RemotePeerExpectation::Matches("workstation", &original),
+        )
+        .unwrap_err();
+        assert!(err.contains("changed or was removed"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[remote.peers]\n");
+
+        // Adding a peer that already appeared on disk rejects the add.
+        fs::write(&path, modified_on_disk).unwrap();
+        let err = persist_remote_peer_checked(
+            None,
+            "workstation",
+            &original,
+            RemotePeerExpectation::Absent,
+        )
+        .unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), modified_on_disk);
     }
 
     #[test]

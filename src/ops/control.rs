@@ -2110,7 +2110,7 @@ fn capture_pane(
         Err(response) => return response,
     };
     let title = pane.terminal.title();
-    ControlResponse::ok(PaneCapture { id, title, content })
+    PaneCapture { id, title, content }.into_response()
 }
 
 /// What a `capture-ui` request asks the frame to be encoded as: its render, checked PNG scale, and

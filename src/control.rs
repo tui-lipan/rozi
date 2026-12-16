@@ -2578,6 +2578,24 @@ pub struct PaneCapture {
     pub content: CaptureContent,
 }
 
+impl PaneCapture {
+    /// Let serde encode the envelope, then move the large payload into
+    /// the JSON value. Serializing the full capture would copy every line.
+    pub(crate) fn into_response(mut self) -> ControlResponse {
+        let (key, payload) = match &mut self.content {
+            CaptureContent::Text { text } | CaptureContent::Ansi { text } => ("text", text),
+            CaptureContent::Png { png_base64 } => ("png_base64", png_base64),
+            CaptureContent::Spans { .. } => return ControlResponse::ok(self),
+        };
+        let payload = std::mem::take(payload);
+        let mut response = ControlResponse::ok(self);
+        if let Some(data) = response.data.as_mut() {
+            data[key] = serde_json::Value::String(payload);
+        }
+        response
+    }
+}
+
 /// A capture's content, tagged by `render` as the request asked for it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "render", rename_all = "kebab-case")]

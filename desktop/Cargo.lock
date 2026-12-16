@@ -2049,6 +2049,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "lipan-vt"
+version = "0.1.0"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
+dependencies = [
+ "alacritty_terminal",
+ "base64 0.23.1",
+ "memchr",
+ "rustc-hash 2.1.3",
+ "serde",
+ "smallvec",
+ "unicode-segmentation",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4207,7 +4223,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan"
 version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=306f82b5ee3c110c7732a6cb0b1ba9375fb10b4f#306f82b5ee3c110c7732a6cb0b1ba9375fb10b4f"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -4222,6 +4238,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "libc",
+ "lipan-vt",
  "memchr",
  "notify",
  "nucleo-matcher",
@@ -4336,7 +4353,7 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=306f82b5ee3c110c7732a6cb0b1ba9375fb10b4f#306f82b5ee3c110c7732a6cb0b1ba9375fb10b4f"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
 dependencies = [
  "pkg-config",
  "sha2",
@@ -4346,7 +4363,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=306f82b5ee3c110c7732a6cb0b1ba9375fb10b4f#306f82b5ee3c110c7732a6cb0b1ba9375fb10b4f"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
 dependencies = [
  "proc-macro2",
  "quote",

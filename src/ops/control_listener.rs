@@ -443,8 +443,16 @@ struct PickReport {
     query_seq: Option<u64>,
 }
 
-fn write_control_response(stream: &mut IpcConnection, response: &ControlResponse) {
-    let _ = writeln!(stream, "{}", serde_json::to_string(response).unwrap());
+/// Write `response` as one line, serialized straight into the connection.
+///
+/// A full-scrollback capture is megabytes of JSON. Encoding it into a `String` first would make
+/// another buffer that size on each connection thread. Bound the scratch space per reply.
+fn write_control_response(stream: &mut impl Write, response: &ControlResponse) {
+    let mut writer = io::BufWriter::new(stream);
+    if serde_json::to_writer(&mut writer, response).is_ok() {
+        let _ = writer.write_all(b"\n");
+        let _ = writer.flush();
+    }
 }
 
 /// Establish who sent `request`, or answer it with the reason it is refused.
@@ -897,6 +905,60 @@ fn reply_unless_hung_up(
 mod tests {
     use super::*;
     use crate::control::{CaptureRender, ControlCommand, PaneWait};
+
+    /// A large capture reply is the line `to_string` made, written without that intermediate copy,
+    /// and its text is moved into the reply rather than copied.
+    #[test]
+    fn a_large_capture_reply_streams_its_moved_text() {
+        use crate::control::{CaptureContent, PaneCapture};
+
+        let text = "0000001 \"quoted\" \\ tab\t日本語\n".repeat(20_000);
+        let address = text.as_ptr();
+        let captures = [
+            CaptureContent::Text { text: text.clone() },
+            CaptureContent::Ansi { text: "a".into() },
+            CaptureContent::Png {
+                png_base64: "iVBO".into(),
+            },
+        ];
+        for (title, content) in [Some("t".to_string()), None]
+            .into_iter()
+            .cycle()
+            .zip(captures)
+        {
+            let capture = PaneCapture {
+                id: 7,
+                title,
+                content,
+            };
+            assert_eq!(
+                capture.clone().into_response().data.unwrap(),
+                serde_json::to_value(&capture).unwrap()
+            );
+        }
+        let response = PaneCapture {
+            id: 7,
+            title: None,
+            content: CaptureContent::Text { text },
+        }
+        .into_response();
+        assert_eq!(
+            response.data.as_ref().unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .as_ptr(),
+            address
+        );
+
+        let mut written = Vec::new();
+        write_control_response(&mut written, &response);
+        let expected = format!("{}\n", serde_json::to_string(&response).unwrap());
+        assert!(written == expected.as_bytes());
+        assert_eq!(
+            serde_json::from_slice::<ControlResponse>(&written).unwrap(),
+            response
+        );
+    }
 
     #[test]
     fn control_stream_reader_outlives_the_handshake_deadline() {

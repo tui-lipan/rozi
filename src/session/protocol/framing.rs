@@ -260,6 +260,16 @@ fn write_frame_body<W: Write>(writer: &mut W, kind: u8, body: &[u8]) -> std::io:
     let len: u32 = frame_len
         .try_into()
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "frame too large"))?;
+    // The session writer uses the socket directly. Send a keystroke or
+    // acknowledgement with its header so the peer can read it in one wake.
+    const SMALL_FRAME: usize = 128;
+    if body.len() <= SMALL_FRAME - 5 {
+        let mut frame = [0; SMALL_FRAME];
+        frame[..4].copy_from_slice(&len.to_be_bytes());
+        frame[4] = kind;
+        frame[5..5 + body.len()].copy_from_slice(body);
+        return writer.write_all(&frame[..5 + body.len()]);
+    }
     writer.write_all(&len.to_be_bytes())?;
     writer.write_all(&[kind])?;
     writer.write_all(body)
@@ -383,9 +393,11 @@ impl FrameDecoder {
             if self.buffer.len() < 4 + len {
                 return Ok(None);
             }
-            let body = self.buffer[4..4 + len].to_vec();
+            // Decoded frames own their payloads. Consume even a malformed
+            // frame before propagating its error, without a temporary copy.
+            let decoded = decode_frame(&self.buffer[4..4 + len]);
             self.buffer.drain(..4 + len);
-            if let Some(frame) = decode_frame(&body)? {
+            if let Some(frame) = decoded? {
                 return Ok(Some(frame));
             }
         }

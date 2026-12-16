@@ -283,31 +283,25 @@ impl SessionServer {
     /// Forget a client's presentation state for pane generations that no longer exist, so its
     /// maps stay bounded by the panes it can still see.
     fn prune_presentation_state(&mut self, id: ClientId) {
-        let live: HashSet<PresentationKey> = self
-            .clients
-            .iter()
-            .filter(|client| client.id == id)
-            .flat_map(|client| {
-                client
-                    .presentation_interest
-                    .keys()
-                    .chain(client.presented_sequences.keys())
-                    .copied()
-            })
-            .filter(|key| {
-                self.pane(key.local.then_some(id), key.pane_id)
-                    .is_some_and(|pane| pane.generation == key.generation)
-            })
-            .collect();
-        if let Some(client) = self.client_mut(id) {
-            client
-                .presentation_interest
-                .retain(|key, _| live.contains(key));
-            client
-                .presented_sequences
-                .retain(|key, _| live.contains(key));
-            client.presented_at.retain(|key, _| live.contains(key));
-        }
+        let Some(client) = self.clients.iter_mut().find(|client| client.id == id) else {
+            return;
+        };
+        // Most acknowledgements change no generations. Check the existing
+        // maps directly instead of building a temporary set for every frame.
+        let live = |key: &PresentationKey| {
+            let pane = if key.local {
+                self.local_panes.get(&(id, key.pane_id))
+            } else {
+                self.panes.get(&key.pane_id)
+            };
+            pane.is_some_and(|pane| pane.generation == key.generation)
+        };
+        client.presentation_interest.retain(|key, _| live(key));
+        client.presented_sequences.retain(|key, _| live(key));
+        client.presented_at.retain(|key, _| {
+            client.presented_sequences.contains_key(key)
+                || client.presentation_interest.contains_key(key)
+        });
     }
 
     fn accept_presentation_interest(

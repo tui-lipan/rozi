@@ -612,6 +612,37 @@ fn binary_pane_frame_has_golden_shape() {
     expected_local.push(1);
     expected_local.extend_from_slice(b"abc");
     assert_eq!(local, expected_local);
+
+    // A socket that can take the whole keystroke should receive the frame in
+    // one call. Short writes must still deliver exactly the same bytes.
+    struct Socket {
+        limit: usize,
+        writes: usize,
+        bytes: Vec<u8>,
+    }
+    impl std::io::Write for Socket {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
+            let n = data.len().min(self.limit);
+            self.bytes.extend_from_slice(&data[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    for limit in [usize::MAX, 2] {
+        let mut socket = Socket {
+            limit,
+            writes: 0,
+            bytes: Vec::new(),
+        };
+        write_pane_input_frame(&mut socket, 7, 9, true, b"abc").unwrap();
+        assert_eq!(socket.bytes, expected_local);
+        if limit == usize::MAX {
+            assert_eq!(socket.writes, 1);
+        }
+    }
 }
 
 #[test]

@@ -278,18 +278,21 @@ fn a_detached_session_can_be_grown_typed_into_and_read_without_any_client() {
 fn a_detached_session_captures_its_screen_as_ansi_png_and_spans() {
     use base64::Engine as _;
 
-    // The program is launched directly rather than typed into the default shell, which differs by
-    // platform in quoting, and in which key submits a line.
+    // Hold the program at a read while capturing its visible screen. A
+    // replacement ConPTY can clear the viewport as soon as the program exits.
     #[cfg(windows)]
     let argv = [
         "powershell",
         "-NoProfile",
         "-Command",
-        "Write-Host \"$([char]27)[31mstyled-marker$([char]27)[0m\"",
+        r#"Write-Host "$([char]27)[31mstyled-marker$([char]27)[0m"; [void][Console]::ReadLine()"#,
     ];
     #[cfg(not(windows))]
-    let argv = ["printf", "\u{1b}[31mstyled-marker\u{1b}[0m\\n"];
-
+    let argv = [
+        "sh",
+        "-c",
+        r"printf '\033[31mstyled-marker\033[0m\n'; read -r line",
+    ];
     let server = spawn_listener(headless_settings());
     let session = server.session().to_string();
     let spawned = expect_ok(
@@ -358,6 +361,58 @@ fn a_detached_session_captures_its_screen_as_ansi_png_and_spans() {
         .unwrap_or_else(|| panic!("missing marker run in {} after {text:?}", frame["rows"]));
     assert_eq!(red["fg"], serde_json::json!("red"));
     assert!(frame["cursor"]["visible"].is_boolean());
+
+    // The replacement shell can clear the viewport. Wait for the exit
+    // banner in full history, then prove a live shell can append to it.
+    let send = |text: &str| {
+        expect_ok(
+            &session,
+            ControlCommand::SendText {
+                target: Some(pane),
+                text: text.into(),
+                wait: None,
+                capture: None,
+                scale: None,
+            },
+        );
+    };
+    let history = || {
+        let data = expect_ok(
+            &session,
+            ControlCommand::CapturePane {
+                target: Some(pane),
+                scrollback: Some(rozi::control::CaptureScrollback::Named(
+                    rozi::control::CaptureScrollbackNamed::Full,
+                )),
+                render: CaptureRender::Text,
+                scale: None,
+                wait: None,
+                image_pixels: false,
+            },
+        );
+        data["text"].as_str().expect("full pane history").to_owned()
+    };
+    send("\r");
+    let status = "command exited with status 0";
+    let deadline = Instant::now() + io_timeout();
+    while !history().contains(status) {
+        assert!(
+            Instant::now() < deadline,
+            "missing exit status in {:?}",
+            history()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    send("echo replacement-ready\r");
+    capture_until(&session, pane, |text| {
+        text.lines().any(|line| line.trim() == "replacement-ready")
+    });
+    let text = history();
+    let (before, after) = text.split_once(status).expect("retained status");
+    assert!(
+        before.contains("styled-marker") && after.contains("replacement-ready"),
+        "{text:?}"
+    );
 
     let refused = control(
         &session,

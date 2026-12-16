@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     env:
       ROZI_TEST_TERMINAL_ENGINE: native
       RUST_TEST_THREADS: "1"
@@ -21,4 +21,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@f50ab1ce44b2f120b2531407517fcbfb1d610fa5
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Check Native sessions, snapshot compatibility and restoration
-        run: cargo test --locked --features native-engine --test session_suite a_detached_session_captures_its_screen -- --nocapture
+        run: cargo test --locked --no-fail-fast --features native-engine --lib --test doctor_cli --test session_suite --test session_resurrect_e2e --test session_resurrect_e2e_windows

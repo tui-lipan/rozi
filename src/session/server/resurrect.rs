@@ -4830,7 +4830,6 @@ mod tests {
             foreground_launch_cwd: None,
             borrowed_program_name: None,
             last_git_read: None,
-            initial_cursor_report_primed: false,
             runtime_marker: None,
             program_resume: Default::default(),
             resumed_program: None,

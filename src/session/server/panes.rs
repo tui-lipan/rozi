@@ -397,7 +397,6 @@ impl SessionServer {
                         foreground_launch_cwd: None,
                         borrowed_program_name: None,
                         last_git_read: None,
-                        initial_cursor_report_primed: cfg!(windows),
                         runtime_marker,
                         program_resume,
                         resumed_program,
@@ -460,7 +459,6 @@ impl SessionServer {
                             foreground_launch_cwd: None,
                             borrowed_program_name: None,
                             last_git_read: None,
-                            initial_cursor_report_primed: false,
                             runtime_marker: None,
                             program_resume: Default::default(),
                             resumed_program: None,
@@ -587,10 +585,6 @@ impl SessionServer {
         let responses = pane.screen_without_change().drain_responses();
         if let Some(pty) = &pane.pty {
             for response in responses {
-                if pane.initial_cursor_report_primed && is_cursor_position_report(&response) {
-                    pane.initial_cursor_report_primed = false;
-                    continue;
-                }
                 let _ = pty.write(&response);
             }
         }
@@ -1043,7 +1037,6 @@ impl SessionServer {
             Ok(pty) if attaching => {
                 // The conversation, not a shell: it keeps the identity and the retained session,
                 // and the pane stays held so a failed attach is named like a failed resume.
-                pane.initial_cursor_report_primed = cfg!(windows);
                 pane.pty = Some(pty);
                 pane.pty_resize_pending = false;
                 pane.exited = None;
@@ -1056,7 +1049,6 @@ impl SessionServer {
                 });
             }
             Ok(pty) => {
-                pane.initial_cursor_report_primed = cfg!(windows);
                 pane.pty = Some(pty);
                 pane.pty_resize_pending = false;
                 pane.command_completed = true;
@@ -1458,23 +1450,6 @@ fn place_replacement_cursor(screen: &mut TerminalScreen) {
             screen.process_bytes(b"\x1b[1;1H");
         }
     }
-}
-
-pub(super) fn is_cursor_position_report(bytes: &[u8]) -> bool {
-    let Some(body) = bytes
-        .strip_prefix(b"\x1b[")
-        .and_then(|bytes| bytes.strip_suffix(b"R"))
-    else {
-        return false;
-    };
-    let Some(separator) = body.iter().position(|byte| *byte == b';') else {
-        return false;
-    };
-    let (row, col) = body.split_at(separator);
-    !row.is_empty()
-        && col.len() > 1
-        && row.iter().all(u8::is_ascii_digit)
-        && col[1..].iter().all(u8::is_ascii_digit)
 }
 
 /// The log root and one session's directory beneath it, or `None` when no state directory can be

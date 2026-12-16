@@ -556,9 +556,6 @@ pub struct ServerPane {
     /// cannot be driven by a cwd change alone; see
     /// [`GIT_REFRESH`](super::runtime::GIT_REFRESH).
     pub last_git_read: Option<std::time::Instant>,
-    /// The framework answered ConPTY's startup cursor query before spawning. Suppress the parser's
-    /// later duplicate cursor report so it cannot leak into child stdin.
-    pub initial_cursor_report_primed: bool,
     /// The random [`PANE_RUNTIME_ID_ENV`](crate::platform::process::PANE_RUNTIME_ID_ENV) this
     /// spawn of the pane carries, where the platform marks panes. It finds an agent that left the
     /// pane's process tree.

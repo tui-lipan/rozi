@@ -54,7 +54,6 @@ pub(super) fn test_pane(generation: u64) -> ServerPane {
         foreground_launch_cwd: None,
         borrowed_program_name: None,
         last_git_read: None,
-        initial_cursor_report_primed: false,
         runtime_marker: None,
         program_resume: Default::default(),
         resumed_program: None,
@@ -2679,15 +2678,6 @@ fn disconnect_drops_pending_browse_requests_but_not_submitted_jobs() {
 }
 
 #[test]
-fn cursor_position_report_detection_is_strict() {
-    assert!(super::panes::is_cursor_position_report(b"\x1b[1;1R"));
-    assert!(super::panes::is_cursor_position_report(b"\x1b[24;120R"));
-    assert!(!super::panes::is_cursor_position_report(b"\x1b[6n"));
-    assert!(!super::panes::is_cursor_position_report(b"\x1b[;R"));
-    assert!(!super::panes::is_cursor_position_report(b"1;1R"));
-}
-
-#[test]
 fn resurrected_fullscreen_state_becomes_shell_safe_scrollback() {
     let mut source = crate::pane::engine::screen(6, 30, 100);
     source.process_bytes(b"shell before app\r\n");
@@ -5162,7 +5152,6 @@ fn exited_pane_can_be_respawned() {
             foreground_launch_cwd: None,
             borrowed_program_name: None,
             last_git_read: None,
-            initial_cursor_report_primed: false,
             runtime_marker: None,
             program_resume: Default::default(),
             resumed_program: None,
@@ -5390,7 +5379,6 @@ fn attach_reports_layout_and_panes() {
         foreground_launch_cwd: None,
         borrowed_program_name: None,
         last_git_read: None,
-        initial_cursor_report_primed: false,
         runtime_marker: None,
         program_resume: Default::default(),
         resumed_program: None,
@@ -5576,7 +5564,6 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
             foreground_launch_cwd: None,
             borrowed_program_name: None,
             last_git_read: None,
-            initial_cursor_report_primed: false,
             runtime_marker: None,
             program_resume: Default::default(),
             resumed_program: None,
@@ -5677,7 +5664,6 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
                 foreground_launch_cwd: None,
                 borrowed_program_name: None,
                 last_git_read: None,
-                initial_cursor_report_primed: false,
                 runtime_marker: None,
                 program_resume: Default::default(),
                 resumed_program: None,

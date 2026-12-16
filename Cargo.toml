@@ -263,4 +263,4 @@ opt-level = 3
 # The registry release predates Native and attach checkpoints. Switch both
 # manifests back to the registry before packaging a release.
 [patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "83cefa2e34cdccd0968d883874c2c56c1b30f18b" }
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "028559bbbbf3c9ac7cc9297ba3367ce0237cd187" }

@@ -355,7 +355,7 @@ fn a_detached_session_captures_its_screen_as_ansi_png_and_spans() {
         .iter()
         .flat_map(|row| row.as_array().expect("a row of runs"))
         .find(|run| run["text"] == "styled-marker")
-        .expect("the marker is one run of its own");
+        .unwrap_or_else(|| panic!("missing marker run in {} after {text:?}", frame["rows"]));
     assert_eq!(red["fg"], serde_json::json!("red"));
     assert!(frame["cursor"]["visible"].is_boolean());
 

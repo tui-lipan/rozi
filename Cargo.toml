@@ -265,4 +265,4 @@ opt-level = 3
 # Qualification only. The published framework predates the Native feature and
 # the attach checkpoint APIs. Drop this pin before packaging a release.
 [patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "5af58f0fd549b4b5a706385797de2b58732adec8" }
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "faddbd80425f11b7d571271ddbdd68ba5bf12dd4" }

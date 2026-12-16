@@ -2050,8 +2050,8 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lipan-vt"
-version = "0.1.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
+version = "0.1.1"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=5af58f0fd549b4b5a706385797de2b58732adec8#5af58f0fd549b4b5a706385797de2b58732adec8"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -4223,7 +4223,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan"
 version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=5af58f0fd549b4b5a706385797de2b58732adec8#5af58f0fd549b4b5a706385797de2b58732adec8"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -4353,7 +4353,7 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=5af58f0fd549b4b5a706385797de2b58732adec8#5af58f0fd549b4b5a706385797de2b58732adec8"
 dependencies = [
  "pkg-config",
  "sha2",
@@ -4363,7 +4363,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=af4cf1030a0b62d5608f429135872019850cf818#af4cf1030a0b62d5608f429135872019850cf818"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=5af58f0fd549b4b5a706385797de2b58732adec8#5af58f0fd549b4b5a706385797de2b58732adec8"
 dependencies = [
  "proc-macro2",
  "quote",

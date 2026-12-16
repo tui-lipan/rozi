@@ -22,5 +22,5 @@ jobs:
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Check both the current writer and historical snapshot readers
-        run: cargo test --locked --features native-engine --lib snapshot_fixture
+      - name: Check Native sessions, snapshot compatibility and restoration
+        run: cargo test --locked --no-fail-fast --features native-engine --lib --test doctor_cli --test session_suite --test session_resurrect_e2e --test session_resurrect_e2e_windows

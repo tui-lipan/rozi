@@ -30,4 +30,4 @@ codegen-units = 1
 # Qualification only. The published framework predates the Native feature and
 # the attach checkpoint APIs. Drop this pin before packaging a release.
 [patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "130c30b55f35de399b2481274b7ad996f4cc0129" }
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "849ffe59037a1caf44cbcc5eb7bbd3961543a14a" }

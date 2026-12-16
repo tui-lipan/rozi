@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar};
+use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopTranslucentCells};
 use tui_lipan_desktop::{
     CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, Palette, SystemFonts,
     ThemePalette, TranslucentCells, WindowIcon,
@@ -77,10 +77,10 @@ fn main() -> std::process::ExitCode {
                 .with_macos_titlebar(titlebar)
                 .with_window_font(window.font)
                 .with_background_opacity(window.background_opacity)
-                .with_translucent_cells(if window.background_opacity_cells {
-                    TranslucentCells::All
-                } else {
-                    TranslucentCells::WindowBackground
+                .with_translucent_cells(match window.translucent_cells {
+                    DesktopTranslucentCells::WindowBackground => TranslucentCells::WindowBackground,
+                    DesktopTranslucentCells::Surfaces => TranslucentCells::Surfaces,
+                    DesktopTranslucentCells::All => TranslucentCells::All,
                 })
                 .with_window_padding(window.window_padding[0], window.window_padding[1]);
             if window.bold_is_bright {

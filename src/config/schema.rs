@@ -1536,6 +1536,18 @@ pub enum DesktopMacosOptionAsAlt {
     Both,
 }
 
+/// Which cell backgrounds the desktop window's background opacity reaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopTranslucentCells {
+    /// Only cells in the window background color.
+    WindowBackground,
+    /// Also colors close to it (panels, selections, tints); accents stay opaque.
+    #[default]
+    Surfaces,
+    /// Every cell background except reversed cells.
+    All,
+}
+
 /// Native macOS window title bar style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DesktopMacosTitlebar {
@@ -1594,8 +1606,8 @@ pub struct Config {
     pub desktop_font: tui_lipan::host::WindowFont,
     /// Opacity of the native desktop window's default background (`0.0..=1.0`; `1.0` is opaque).
     pub desktop_background_opacity: f32,
-    /// Whether `desktop_background_opacity` also applies to cells with explicit non-default backgrounds.
-    pub desktop_background_opacity_cells: bool,
+    /// Which cell backgrounds `desktop_background_opacity` reaches.
+    pub desktop_translucent_cells: DesktopTranslucentCells,
     /// Inner padding `[horizontal, vertical]` around the desktop window's cell grid in logical pixels.
     pub desktop_window_padding: [u16; 2],
     /// Whether bold text in normal ANSI colors uses the bright palette slots in the desktop app.
@@ -2896,7 +2908,7 @@ impl Default for Config {
             desktop_icon: None,
             desktop_font: tui_lipan::host::WindowFont::default(),
             desktop_background_opacity: 1.0,
-            desktop_background_opacity_cells: true,
+            desktop_translucent_cells: DesktopTranslucentCells::default(),
             desktop_window_padding: [0, 0],
             desktop_bold_is_bright: false,
             desktop_window_size: None,

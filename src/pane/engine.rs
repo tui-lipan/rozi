@@ -10,24 +10,14 @@ use std::sync::OnceLock;
 
 use tui_lipan::{TerminalEngineKind, TerminalScreen};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TerminalEngine {
-    /// `alacritty_terminal`, the default in a build without the Ghostty engine.
     Alacritty,
-    /// libghostty-vt, with the `ghostty-engine` feature. The default in a build that has it.
+    /// libghostty-vt, available with the `ghostty-engine` feature.
     Ghostty,
-    /// tui-lipan's pure-Rust terminal engine, opt-in via the `native-engine` feature.
+    /// tui-lipan's Rust terminal engine.
+    #[default]
     Native,
-}
-
-impl Default for TerminalEngine {
-    fn default() -> Self {
-        if cfg!(feature = "ghostty-engine") {
-            Self::Ghostty
-        } else {
-            Self::Alacritty
-        }
-    }
 }
 
 impl TerminalEngine {
@@ -36,7 +26,6 @@ impl TerminalEngine {
         Self::Alacritty,
         #[cfg(feature = "ghostty-engine")]
         Self::Ghostty,
-        #[cfg(feature = "native-engine")]
         Self::Native,
     ];
 
@@ -81,7 +70,6 @@ fn default_engine() -> TerminalEngine {
 /// tests and tools that need a screen without pane setup.
 pub(crate) fn screen(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
     let kind = match active() {
-        #[cfg(feature = "native-engine")]
         TerminalEngine::Native => TerminalEngineKind::Native,
         #[cfg(feature = "ghostty-engine")]
         TerminalEngine::Ghostty => TerminalEngineKind::Ghostty,

@@ -106,14 +106,12 @@ ui-snapshot = ["tui-lipan/ui-snapshot-png"]
 # CI's check and lint steps, which keep type-checking it on all three hosts.
 windows-launcher = []
 
-# Build tui-lipan's libghostty-vt terminal engine, the default `[session] terminal_engine` in a build
-# that has it. Building it needs Zig 0.17; release and nightly builds enable it, a plain source
-# build does not and runs on Alacritty.
+# Include Ghostty as a selectable engine. Release and nightly builds enable this
+# feature and require Zig 0.17. Native remains the default in all builds.
 ghostty-engine = ["tui-lipan/terminal-ghostty"]
 
-# Opt in to tui-lipan’s Rust terminal with `[session] terminal_engine = "native"`.
-# Compiling the engine leaves the default unchanged.
-native-engine = ["tui-lipan/terminal-native"]
+# Compatibility alias. The terminal feature already provides Native.
+native-engine = []
 
 # Regenerates the checked-in control API JSON Schema from the types that actually serialize the
 # wire format, so documentation cannot drift from the API. Gated because the production binary has
@@ -262,7 +260,7 @@ opt-level = 3
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
 
-# Qualification only. The published framework predates the Native feature and
-# the attach checkpoint APIs. Drop this pin before packaging a release.
+# The registry release predates Native and attach checkpoints. Switch both
+# manifests back to the registry before packaging a release.
 [patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "849ffe59037a1caf44cbcc5eb7bbd3961543a14a" }
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "83cefa2e34cdccd0968d883874c2c56c1b30f18b" }

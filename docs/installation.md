@@ -138,13 +138,12 @@ cargo build --release
 
 The binary is `target/release/rozi`, or `target\release\rozi.exe` on Windows.
 
-Release builds default to Ghostty. Source builds default to Alacritty unless you install
-Zig 0.17 and add `--features ghostty-engine`. To try the experimental Native engine, add
-`--features native-engine` and set [`[session] terminal_engine`](configuration.md#session)
-to `"native"`. Use `--features ghostty-engine,native-engine` to build all three engines.
+All builds default to Native and include Alacritty. Release and nightly builds also
+include Ghostty. To include it in a source build, install Zig 0.17 and add
+`--features ghostty-engine`. Select an engine with
+[`[session] terminal_engine`](configuration.md#session).
 
-The manifest resolves `tui-lipan` from crates.io, so you do not need a separate `tui-lipan`
-checkout.
+Cargo fetches the pinned tui-lipan revision automatically. You do not need a separate checkout.
 
 ## Install the native window
 

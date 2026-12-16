@@ -25,7 +25,7 @@ inside panes a disposable home and working directory if they can change personal
 
 Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `--locked`.
 
-- The default source build runs Alacritty. The main matrix and release builds enable
+- All builds default to Native. The main matrix and release builds also include
   [Ghostty](../../dev/terminal-engines.md). CI serializes macOS tests with `RUST_TEST_THREADS=1`
   to avoid PTY exhaustion. A cross-compile cannot verify PTY or IPC behavior.
 - For release-only code use `cargo check --locked --release`. Build the gated launcher with

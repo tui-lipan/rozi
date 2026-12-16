@@ -883,8 +883,8 @@ fn terminal_engine(name: &str, warnings: &mut Vec<String>) -> crate::pane::engin
     match name {
         "alacritty" => TerminalEngine::Alacritty,
         "ghostty" if cfg!(feature = "ghostty-engine") => TerminalEngine::Ghostty,
-        "native" if cfg!(feature = "native-engine") => TerminalEngine::Native,
-        "ghostty" | "native" => TerminalEngine::Alacritty,
+        "native" => TerminalEngine::Native,
+        "ghostty" => TerminalEngine::Alacritty,
         other => {
             warnings.push(format!(
                 "Ignored session.terminal_engine {other:?} (expected \"ghostty\", \"alacritty\", or \"native\")"
@@ -3514,17 +3514,25 @@ on_open = { send = "danger\n" }
             TerminalEngine::Alacritty
         );
 
-        let expected_native = if cfg!(feature = "native-engine") {
+        let loaded = load_config_from_text("", path);
+        assert_eq!(
+            loaded.config.session.terminal_engine,
             TerminalEngine::Native
-        } else {
-            TerminalEngine::Alacritty
-        };
+        );
+        assert!(loaded.warnings.is_empty());
+
         let loaded = load_config_from_text("[session]\nterminal_engine = \"native\"\n", path);
-        assert_eq!(loaded.config.session.terminal_engine, expected_native);
+        assert_eq!(
+            loaded.config.session.terminal_engine,
+            TerminalEngine::Native
+        );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
         let loaded = load_config_from_text("[session]\nterminal_engine = \"wezterm\"\n", path);
-        assert_eq!(loaded.config.session.terminal_engine, expected);
+        assert_eq!(
+            loaded.config.session.terminal_engine,
+            TerminalEngine::Native
+        );
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
     }
 

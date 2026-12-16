@@ -1,9 +1,8 @@
 # Terminal engines
 
-rozi runs panes on tui-lipan's `TerminalScreen`. Plain source builds default to Alacritty.
-The `ghostty-engine` feature makes Ghostty the default in release and nightly builds.
-The optional `native-engine` feature adds tui-lipan's experimental Rust engine without
-changing either default.
+Rozi uses tui-lipan's `TerminalScreen`. Native is the default in source, desktop, release
+and nightly builds. All builds include Alacritty. Release and nightly builds also include
+Ghostty. The `native-engine` feature remains available for older build commands.
 
 ## Building
 
@@ -12,15 +11,15 @@ The `ghostty-engine` feature builds libghostty-vt from the vendored `tui-lipan-g
 cached in `target/ghostty-vt/`. tui-lipan's `docs/widgets/terminal.md` lists the build variables.
 
 ```bash
+cargo build
 cargo build --features ghostty-engine
-cargo build --features native-engine
-cargo build --features ghostty-engine,native-engine
 ```
 
-The desktop manifest forwards both features. To try the Rust engine, select
-[`[session] terminal_engine = "native"`](../docs/configuration.md#session) in each
-process's config before launch. To switch back, remove the setting and start a fresh
-session and client. Existing session servers keep their original engine.
+The desktop manifest forwards both features. To keep the previous engine, set
+[`terminal_engine`](../docs/configuration.md#session) under `[session]` to `"ghostty"`
+for builds with Ghostty or `"alacritty"` for plain source builds. An explicit Ghostty
+request still falls back to Alacritty when Ghostty is unavailable. Remove the setting
+to return to Native. Start a fresh session and client for the change to take effect.
 
 Release and nightly builds set `GHOSTTY_VT_GLIBC=2.28` inside the manylinux containers and
 `MACOSX_DEPLOYMENT_TARGET=13.0` on macOS, and check both floors on the result. The Linux containers
@@ -38,18 +37,15 @@ compressed in small steps, in the server and in each client (`src/pane/idle_comp
 
 ## Tests
 
-Tests run on the build's default engine: Ghostty with `--features ghostty-engine`, Alacritty
-without. CI's OS matrix runs the whole suite with the feature. Its `alacritty engine` job runs the
-whole suite without it on Linux, as a plain source build. Use `ROZI_TEST_TERMINAL_ENGINE`
-to run the unit tests on any engine compiled into the binary.
+CI tests the default with and without Ghostty compiled in. Use
+`ROZI_TEST_TERMINAL_ENGINE` to exercise another compiled engine in unit tests and session
+fixtures. The fixtures write the choice to the scratch config for subprocesses. Production
+processes ignore the environment variable.
 
 ```bash
-ROZI_TEST_TERMINAL_ENGINE=alacritty cargo test --features ghostty-engine --lib
-ROZI_TEST_TERMINAL_ENGINE=native cargo test --features native-engine --lib
+ROZI_TEST_TERMINAL_ENGINE=alacritty cargo test --lib
+ROZI_TEST_TERMINAL_ENGINE=ghostty cargo test --features ghostty-engine --lib
 ```
-
-Integration tests under `tests/` start real processes, which read the scratch config and so run on
-the build's default engine.
 
 ## Third-party notices
 

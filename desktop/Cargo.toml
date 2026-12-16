@@ -27,7 +27,7 @@ codegen-units = 1
 # Unlike the CLI, keep unwinding: tui-lipan-desktop turns a panic in GPU start-up into an error the
 # user sees instead of a window that never opens.
 
-# Qualification only. The published framework predates the Native feature and
-# the attach checkpoint APIs. Drop this pin before packaging a release.
+# The registry release predates Native and attach checkpoints. Switch both
+# manifests back to the registry before packaging a release.
 [patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "849ffe59037a1caf44cbcc5eb7bbd3961543a14a" }
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "83cefa2e34cdccd0968d883874c2c56c1b30f18b" }

@@ -97,14 +97,13 @@ fn doctor_reports_without_creating_user_directories() {
     }
     assert_eq!(fields["config"], "valid");
     assert_eq!(fields["config_warnings"], "0");
-    let engines = fields["terminal_engines"].split(',').collect::<Vec<_>>();
-    assert_eq!(engines.contains(&"native"), cfg!(feature = "native-engine"));
-    let default = if cfg!(feature = "ghostty-engine") {
-        "ghostty"
+    let engines = if cfg!(feature = "ghostty-engine") {
+        "alacritty,ghostty,native"
     } else {
-        "alacritty"
+        "alacritty,native"
     };
-    assert_eq!(fields["terminal_engine"], default);
+    assert_eq!(fields["terminal_engines"], engines);
+    assert_eq!(fields["terminal_engine"], "native");
     assert_eq!(fields["terminal"], "unknown");
     assert!(!fields.contains_key("config_errors"));
     // A pane may override `TERM_PROGRAM`; the terminal marker still decides.

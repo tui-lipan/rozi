@@ -1331,9 +1331,9 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lipan-diff"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7100314d060811dc917f577a1f2f750c489e3f6945506284dba8f0237e093cfa"
+checksum = "9e30cf63b115ab249dc4ecc2563fc966662dd92f6923ae2777efe4e214a7fcc2"
 
 [[package]]
 name = "lipan-match"
@@ -1354,7 +1354,7 @@ dependencies = [
 [[package]]
 name = "lipan-vt"
 version = "0.1.1"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=849ffe59037a1caf44cbcc5eb7bbd3961543a14a#849ffe59037a1caf44cbcc5eb7bbd3961543a14a"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=83cefa2e34cdccd0968d883874c2c56c1b30f18b#83cefa2e34cdccd0968d883874c2c56c1b30f18b"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -2687,7 +2687,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 [[package]]
 name = "tui-lipan"
 version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=849ffe59037a1caf44cbcc5eb7bbd3961543a14a#849ffe59037a1caf44cbcc5eb7bbd3961543a14a"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=83cefa2e34cdccd0968d883874c2c56c1b30f18b#83cefa2e34cdccd0968d883874c2c56c1b30f18b"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -2743,7 +2743,7 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=849ffe59037a1caf44cbcc5eb7bbd3961543a14a#849ffe59037a1caf44cbcc5eb7bbd3961543a14a"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=83cefa2e34cdccd0968d883874c2c56c1b30f18b#83cefa2e34cdccd0968d883874c2c56c1b30f18b"
 dependencies = [
  "pkg-config",
  "sha2",
@@ -2753,7 +2753,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=849ffe59037a1caf44cbcc5eb7bbd3961543a14a#849ffe59037a1caf44cbcc5eb7bbd3961543a14a"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=83cefa2e34cdccd0968d883874c2c56c1b30f18b#83cefa2e34cdccd0968d883874c2c56c1b30f18b"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -11,7 +11,9 @@ The capture uses three panes with interactive-shell, shell-command, and direct-a
 launch intent. Its timestamp is fixed, and it contains no user paths, hostnames,
 usernames, or native agent session identifiers. The shell pane records an observed
 foreground command. The normal fixture test compares the production writer's
-metadata and replay bytes with this committed snapshot.
+metadata and replay bytes with this committed snapshot. For the empty Native panes
+it also expects the exact continuation record for no previous graphic and origin
+mode off. Regenerate the shared fixture with the default engine.
 
 `v2/integrity` uses the same replay files and launch intent, with metadata reduced
 to the format emitted before commit `bf8d01e2` added format 3. Its version is 2,

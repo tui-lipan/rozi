@@ -11,6 +11,8 @@ use crate::state::Pane;
 
 /// Columns kept clear between the tray and the right edge, matching the toast stack's margin.
 const RIGHT_MARGIN: u16 = 2;
+/// How far a resting pill's accent fill is blended toward the backdrop.
+const PILL_TINT: f32 = 0.35;
 /// The longest title a pill shows before it is cut short.
 const TITLE_MAX: usize = 24;
 
@@ -219,16 +221,42 @@ fn pill(ctx: &Context<AppRoot>, pane: &Pane) -> (u16, Element) {
         &ctx.state.active_pane_config(),
         &ctx.state.agent_attention,
     );
-    // A resting pill takes the muted text colour as its fill: a mid tone that stands clear of both
-    // the panes it sits over and the panel colours, without competing with an alert's colour.
-    let fill = match alert {
-        Some((_, color)) => crate::ops::theme::badge_role_color(theme, color),
-        None => theme
-            .muted
-            .fg
-            .map_or(theme.surface.menu, |paint| paint.color()),
+    // A resting pill is a soft tint of the accent, the colour of rozi's own chrome, toned down
+    // so a row of them stays quieter than the active pane's border and the workbar's accent badges,
+    // and an alert's full colour still stands out. Its label is the darker of the theme's
+    // background and text colours: black on the tint in a dark theme, dark on the pastel it becomes
+    // in a light one. The contrast policy is off so it stays dark: on this mid-tone fill a
+    // black-or-white choice would flip it to white.
+    let (fill, text, contrast) = match alert {
+        Some((_, color)) => {
+            let fill = crate::ops::theme::badge_role_color(theme, color);
+            (
+                fill,
+                crate::ops::theme::chrome_label_fg(theme, fill),
+                ContrastPolicy::BlackOrWhite,
+            )
+        }
+        None => {
+            let foreground = theme
+                .primary
+                .fg
+                .map_or(theme.surface.backdrop, |paint| paint.color());
+            // A theme whose text is coloured, or whose backdrop is the terminal's own, may have
+            // no dark colour to offer: then plain black.
+            let dark = [theme.surface.backdrop, foreground]
+                .into_iter()
+                .filter(|color| color.to_rgb().is_some() && color.is_dark())
+                .min_by(|a, b| a.luminance().total_cmp(&b.luminance()))
+                .unwrap_or(Color::Rgb(0, 0, 0));
+            (
+                theme
+                    .border_active
+                    .blend_toward(theme.surface.backdrop, PILL_TINT),
+                dark,
+                ContrastPolicy::Off,
+            )
+        }
     };
-    let text = crate::ops::theme::chrome_label_fg(theme, fill);
     let cap_style = ctx
         .state
         .config
@@ -239,12 +267,7 @@ fn pill(ctx: &Context<AppRoot>, pane: &Pane) -> (u16, Element) {
         .child(Spacer::new().width(Length::Px(width)).height(Length::Px(1)))
         .position(BadgePosition::TopStart)
         .style(Style::new().bg(fill))
-        .text_style(
-            Style::new()
-                .fg(text)
-                .bold()
-                .contrast_policy(ContrastPolicy::BlackOrWhite),
-        )
+        .text_style(Style::new().fg(text).bold().contrast_policy(contrast))
         .width(Length::Auto)
         .height(Length::Px(1))
         .cap(cap_style)

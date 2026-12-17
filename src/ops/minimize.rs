@@ -396,6 +396,33 @@ mod tests {
         });
     }
 
+    /// A resting pill is a soft tint of the accent with dark text, whatever the theme's own text
+    /// colour; an alerting pane's pill keeps its alert colour.
+    #[test]
+    fn a_resting_pill_is_a_dark_label_on_an_accent_tint() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            backend.state_mut().config.animations.minimize = false;
+            super::minimize(backend.state_mut(), 2);
+            backend.render();
+            let frame = backend.capture_frame();
+            let width = usize::from(frame.width);
+            let y = usize::from(VIEWPORT.h - 1);
+            let row = &frame.cells[y * width..(y + 1) * width];
+            let line: String = row.iter().map(|cell| cell.symbol.as_str()).collect();
+            let byte = line.find("logs").expect("a pill names the pane");
+            let letter = &row[line[..byte].chars().count()];
+            let theme = &backend.state().theme;
+            assert_eq!(
+                letter.bg,
+                theme
+                    .border_active
+                    .blend_toward(theme.surface.backdrop, 0.35)
+            );
+            assert!(letter.fg.is_dark(), "the label is dark: {:?}", letter.fg);
+        });
+    }
+
     #[test]
     fn with_the_minimize_animation_off_the_pill_shows_at_once() {
         test_support::on_large_stack(|| {

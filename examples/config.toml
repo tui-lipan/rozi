@@ -113,8 +113,9 @@
 #icon = "rozi-icon.png"
 # Window background opacity, from 0.0 (transparent) to 1.0 (opaque).
 #background_opacity = 1.0
-# Apply background_opacity to explicitly colored cell backgrounds as well.
-#background_opacity_cells = true
+# Which cell backgrounds background_opacity reaches: "window-background", "surfaces" (also
+# panels and selections; accents stay opaque) or "all".
+#translucent_cells = "surfaces"
 # Inner padding [horizontal, vertical] around the terminal grid, in logical pixels.
 #window_padding = [0, 0]
 # Use bright ANSI palette slots for bold text in standard colors.

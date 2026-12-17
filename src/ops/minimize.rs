@@ -340,6 +340,62 @@ mod tests {
         });
     }
 
+    /// Like a capped workbar badge: hovering lifts the pill's fill and its cap glyphs together,
+    /// and leaves whatever is behind the caps alone.
+    #[test]
+    fn hovering_a_capped_pill_lifts_its_caps_with_its_fill() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            let config = &mut backend.state_mut().config;
+            config.nerd_icons = true;
+            config.pane.workbar_badge_style = tui_lipan::CapStyle::Round;
+            config.animations.minimize = false;
+            super::minimize(backend.state_mut(), 2);
+            backend.render();
+            let frame = backend.capture_frame();
+            let width = usize::from(frame.width);
+            let y = usize::from(VIEWPORT.h - 1);
+            let row = &frame.cells[y * width..(y + 1) * width];
+            let (left_cap, right_cap) = tui_lipan::CapStyle::Round.chars().expect("round caps");
+            let left = row
+                .iter()
+                .position(|cell| cell.symbol == left_cap.to_string())
+                .expect("the pill opens with a cap");
+            let right = row
+                .iter()
+                .rposition(|cell| cell.symbol == right_cap.to_string())
+                .expect("the pill closes with a cap");
+            let body = left + 2;
+            let resting = (row[left].clone(), row[body].clone(), row[right].clone());
+            let lift = crate::view::HOVER_LIFT;
+
+            backend
+                .send_mouse(MouseEvent {
+                    kind: MouseKind::Moved,
+                    x: body as u16,
+                    y: y as u16,
+                    mods: KeyMods::NONE,
+                })
+                .expect("hover");
+            backend.render();
+            let frame = backend.capture_frame();
+            let row = &frame.cells[y * width..(y + 1) * width];
+            assert_eq!(
+                row[body].bg,
+                resting.1.bg.elevate_by(lift),
+                "the fill lifts"
+            );
+            for (cell, rest) in [(&row[left], &resting.0), (&row[right], &resting.2)] {
+                assert_eq!(
+                    cell.fg,
+                    rest.fg.elevate_by(lift),
+                    "a cap lifts with the fill"
+                );
+                assert_eq!(cell.bg, rest.bg, "what is behind a cap stays put");
+            }
+        });
+    }
+
     #[test]
     fn with_the_minimize_animation_off_the_pill_shows_at_once() {
         test_support::on_large_stack(|| {

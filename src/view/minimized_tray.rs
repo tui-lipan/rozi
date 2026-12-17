@@ -219,19 +219,21 @@ fn pill(ctx: &Context<AppRoot>, pane: &Pane) -> (u16, Element) {
         &ctx.state.active_pane_config(),
         &ctx.state.agent_attention,
     );
-    let (fill, text) = match alert {
-        Some((_, color)) => (
-            crate::ops::theme::badge_role_color(theme, color),
-            theme.surface.backdrop,
-        ),
-        None => (
-            theme.surface.menu,
-            theme
-                .primary
-                .fg
-                .map_or(theme.surface.backdrop, |paint| paint.color()),
-        ),
+    // A resting pill takes the muted text colour as its fill: a mid tone that stands clear of both
+    // the panes it sits over and the panel colours, without competing with an alert's colour.
+    let fill = match alert {
+        Some((_, color)) => crate::ops::theme::badge_role_color(theme, color),
+        None => theme
+            .muted
+            .fg
+            .map_or(theme.surface.menu, |paint| paint.color()),
     };
+    let text = crate::ops::theme::chrome_label_fg(theme, fill);
+    let cap_style = ctx
+        .state
+        .config
+        .effective_cap_style(ctx.state.config.pane.workbar_badge_style);
+    let caps = cap_style.chars().is_some();
     let id = pane.id;
     let badge = Badge::new(label)
         .child(Spacer::new().width(Length::Px(width)).height(Length::Px(1)))
@@ -245,11 +247,7 @@ fn pill(ctx: &Context<AppRoot>, pane: &Pane) -> (u16, Element) {
         )
         .width(Length::Auto)
         .height(Length::Px(1))
-        .cap(
-            ctx.state
-                .config
-                .effective_cap_style(ctx.state.config.pane.workbar_badge_style),
-        )
+        .cap(cap_style)
         .cap_behind(theme.surface.backdrop);
     let body = Frame::new()
         .border(false)
@@ -257,9 +255,10 @@ fn pill(ctx: &Context<AppRoot>, pane: &Pane) -> (u16, Element) {
         .width(Length::Px(width))
         .height(Length::Px(1))
         .child(badge);
-    let element = MouseRegion::new()
-        .on_click(ctx.link().callback(move |_| Msg::RestoreMinimizedPane(id)))
-        .hover_effect(VisualEffect::transform_bg(super::hover_lift()))
+    // The caps stand in for the label's padding cells, so they sit inside `width`.
+    let region =
+        MouseRegion::new().on_click(ctx.link().callback(move |_| Msg::RestoreMinimizedPane(id)));
+    let element = super::workbar::lift_badge_on_hover(region, width, caps, caps, caps)
         .child(body)
         .pointer_shape(tui_lipan::PointerShape::Pointer)
         .semantic_name(format!("Restore {}", super::sidebar::pane_identity(pane)))

@@ -260,12 +260,16 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         .state
         .dim_targets
         .replace((workspace_dimmed, dialog_backdrop));
+    // Agent conversations replaces this dim with its own backdrop in the same frame, already at
+    // the visibility the dialog it replaced had reached. Easing this one out would leave both on
+    // and the backdrop would blink.
+    let release_to_owner = ctx.state.dialog_owns_backdrop();
     let dim = |progress: f32, dimmed: bool, was_dimmed: bool| animation::Fade {
         current: crate::scratchpad::backdrop_dim(progress),
         target: crate::scratchpad::backdrop_dim(if dimmed { 1.0 } else { 0.0 }),
         transition: dim_transition,
         // A dim eases from wherever it is, so it never restarts; it is only handed over.
-        stage: if dimmed == was_dimmed {
+        stage: if dimmed == was_dimmed || (release_to_owner && !dimmed && was_dimmed) {
             crate::layout::anim::FadeStage::Running
         } else {
             crate::layout::anim::FadeStage::Handoff

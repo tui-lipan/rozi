@@ -74,6 +74,9 @@ fn post_update_kind(msg: &Msg) -> PostUpdateKind {
         Msg::TerminalPresented(_)
             | Msg::SessionIgnored
             | Msg::SessionRuntimeMetrics { .. }
+            | Msg::SessionPaneHistorySnapshot { .. }
+            | Msg::SessionPaneHistoryFallback { .. }
+            | Msg::HistoryHydrationTick { .. }
             | Msg::DevtoolsMetricsTick
             | Msg::UiRecordingFrame(_)
             | Msg::UiRecordingFlush { .. }
@@ -1091,7 +1094,29 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             cols,
             rows,
             cell,
-        } => session::pane_reset(ctx, epoch, pane_id, generation, cols, rows, cell),
+            history_pending,
+        } => session::pane_reset(
+            ctx,
+            epoch,
+            pane_id,
+            generation,
+            cols,
+            rows,
+            cell,
+            history_pending,
+        ),
+        Msg::SessionPaneHistorySnapshot {
+            epoch,
+            pane_id,
+            generation,
+            snapshot,
+        } => session::pane_history_snapshot(ctx, epoch, pane_id, generation, snapshot),
+        Msg::SessionPaneHistoryFallback {
+            epoch,
+            pane_id,
+            generation,
+        } => session::pane_history_fallback(ctx, epoch, pane_id, generation),
+        Msg::HistoryHydrationTick { epoch } => session::history_hydration_tick(ctx, epoch),
         Msg::SessionExited {
             epoch,
             pane_id,
@@ -1287,6 +1312,13 @@ fn inbound_event_update(
                     },
                 }
             }
+            crate::session::client::InboundEvent::HistorySnapshot { .. }
+            | crate::session::client::InboundEvent::HistorySnapshotFallback { .. } => {
+                HandledUpdate {
+                    update: Update::none(),
+                    post_update: PostUpdateKind::Passive,
+                }
+            }
             crate::session::client::InboundEvent::Disconnected => HandledUpdate {
                 update: crate::scratchpad::runtime::failed(
                     ctx,
@@ -1307,6 +1339,36 @@ fn inbound_event_update(
             if let Msg::SessionRenamed { session, .. } = &message {
                 mailbox.renamed(session);
             }
+            HandledUpdate {
+                post_update: post_update_kind(&message),
+                update: handle_msg_inner(app, message, ctx),
+            }
+        }
+        crate::session::client::InboundEvent::HistorySnapshot {
+            pane_id,
+            generation,
+            snapshot,
+        } => {
+            let message = Msg::SessionPaneHistorySnapshot {
+                epoch,
+                pane_id,
+                generation,
+                snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(*snapshot))),
+            };
+            HandledUpdate {
+                post_update: post_update_kind(&message),
+                update: handle_msg_inner(app, message, ctx),
+            }
+        }
+        crate::session::client::InboundEvent::HistorySnapshotFallback {
+            pane_id,
+            generation,
+        } => {
+            let message = Msg::SessionPaneHistoryFallback {
+                epoch,
+                pane_id,
+                generation,
+            };
             HandledUpdate {
                 post_update: post_update_kind(&message),
                 update: handle_msg_inner(app, message, ctx),

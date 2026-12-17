@@ -118,7 +118,7 @@ pub fn attach_message_with_proof(
     proof: AttachProof,
 ) -> ClientMessage {
     ClientMessage::Attach {
-        capabilities: Some(super::Capabilities::current()),
+        capabilities: Some(super::Capabilities::for_active_engine()),
         session: session.into(),
         protocol_version: PROTOCOL_VERSION,
         min_protocol_version: MIN_SUPPORTED_PROTOCOL,

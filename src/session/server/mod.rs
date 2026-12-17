@@ -163,6 +163,17 @@ const RESYNC_START_BACKLOG: usize = SEED_SEND_WINDOW;
 /// fast local reader cannot make one attach monopolize the session pump.
 const SEED_PUMP_BYTES_PER_TICK: usize = 1024 * 1024;
 const SEED_CHUNK: usize = 256 * 1024;
+/// Chunk size for Phase 2 history frames over remote/unshared-filesystem links, paced by
+/// `Ping`/`Pong` so interactive echo never queues behind megabytes of history on the link.
+const HISTORY_PACE_CHUNK: usize = 64 * 1024;
+/// Initial unacknowledged Phase 2 history payload bytes allowed on a remote link before the first
+/// pacing `Pong` arrives, keeping the first post-attach keystroke free of link queuing delay.
+const HISTORY_PACE_INITIAL_WINDOW: usize = 128 * 1024;
+/// Steady-state unacknowledged Phase 2 history payload bytes allowed on a remote link once pacing
+/// `Pong`s are flowing (sustains ~50 Mbit/s × 40 ms RTT while bounding live-echo queuing delay).
+const HISTORY_PACE_WINDOW: usize = 320 * 1024;
+/// Conservative wire-byte reserve for one pacing `ServerMessage::Ping` JSON frame (~46 bytes).
+const HISTORY_PACE_PING_RESERVE: usize = 64;
 /// Small replays stay in memory; crossing this threshold spills the stream into a private,
 /// unnamed cache file. This keeps the common empty-pane path off disk while bounding the complete
 /// replay allocation.
@@ -956,6 +967,10 @@ enum PaneSeedState {
 enum OutboxClass {
     Normal,
     SeedReplay,
+    /// Phase 2 binary scrollback history (`PaneHistorySnapshot`). Live output for any already-seeded
+    /// pane — including the pane whose history is streaming — may preempt queued `SeedHistory`
+    /// chunks so interactive echo is never stuck behind history transfer.
+    SeedHistory,
     SeedCatchUp,
 }
 
@@ -1006,9 +1021,35 @@ enum AttachSeedWork {
     FinishReplay,
     ReplayChunk,
     BeginPane(PaneSeedKey),
+    FinishHistory,
+    HistoryChunk,
+    BeginHistory(PaneSeedKey),
     CatchUp,
     Complete,
     Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ViewportSeedAnchor {
+    total_lines_scrolled: u64,
+    history_epoch: u64,
+    cols: u16,
+    rows: u16,
+    alt_screen: bool,
+}
+
+struct PaneHistoryReplay {
+    key: PaneSeedKey,
+    spool: PaneReplayStorage,
+    remaining: u64,
+    started: bool,
+    mark_catching_up_on_finish: bool,
+    /// History clear epoch and geometry captured when `write_history_snapshot` ran. If a live
+    /// `CSI 3 J`, `RIS`, or any resize (cols or rows) changes them while a direct Phase 2 stream
+    /// is in flight, the server aborts the stale stream and schedules a clean resync.
+    anchor_epoch: u64,
+    anchor_cols: u16,
+    anchor_rows: u16,
 }
 
 /// Serialized output owns every immutable path it names through staging and coalescing.
@@ -1053,6 +1094,9 @@ struct PaneSeedReplay {
     reset_frame: Option<Arc<EncodedOutput>>,
     spool: PaneReplayStorage,
     remaining: u64,
+    /// Optional binary history snapshot captured atomically with this viewport replay (used when a
+    /// Phase 1 -> Phase 2 resize/clear/scroll race triggers an atomic fallback).
+    atomic_history: Option<PaneHistoryReplay>,
 }
 
 enum PaneReplayStorage {
@@ -1135,12 +1179,20 @@ impl Write for ReplaySpoolWriter {
 /// outbox as long as that pane has no queued catch-up frame or pending resync.
 struct AttachSeedState {
     kind: SeedKind,
+    binary_history: bool,
+    /// Panes that explicitly requested a full VT fallback (`ClientMessage::RequestPaneReplay`)
+    /// and must bypass two-phase binary history even when `binary_history` is enabled.
+    force_full_vt: HashSet<PaneSeedKey>,
     manifest: HashMap<PaneSeedKey, PaneSeedState>,
     pending: VecDeque<PaneSeedKey>,
+    /// Panes whose Phase 1 viewport replay completed and now wait for Phase 2 binary history
+    /// export, paired with their Phase 1 lineage/geometry anchor.
+    pending_history: VecDeque<(PaneSeedKey, ViewportSeedAnchor)>,
     /// OSC baselines use the replay send window rather than one aggregate attach frame.
     pending_program_status: VecDeque<PaneSeedKey>,
     program_status_frame: Option<Arc<EncodedOutput>>,
     replay: Option<PaneSeedReplay>,
+    history_snapshot: Option<PaneHistoryReplay>,
     catch_up: VecDeque<CatchUpFrame>,
     catch_up_base: u64,
     catch_up_replacements: HashMap<ReplacementKey, u64>,
@@ -1165,11 +1217,15 @@ impl AttachSeedState {
             .collect();
         Self {
             kind: SeedKind::Attach,
+            binary_history: false,
+            force_full_vt: HashSet::new(),
             manifest,
             pending: panes.into(),
+            pending_history: VecDeque::new(),
             pending_program_status: VecDeque::new(),
             program_status_frame: None,
             replay: None,
+            history_snapshot: None,
             catch_up: VecDeque::new(),
             catch_up_base: 0,
             catch_up_replacements: HashMap::new(),
@@ -1180,6 +1236,28 @@ impl AttachSeedState {
             started: Instant::now(),
             disconnect_reason: None,
         }
+    }
+
+    /// Drop any buffered `catch_up` frames belonging to `key` (used when shedding `key` or before
+    /// installing an atomic Phase 1 -> Phase 2 fallback snapshot). Returns bytes freed.
+    fn drop_catch_up_pane(&mut self, key: PaneSeedKey) -> usize {
+        let mut freed = 0;
+        self.catch_up.retain(|frame| {
+            let drop_it = frame.delta.pane() == Some(key);
+            if drop_it {
+                freed += frame.bytes.len();
+            }
+            !drop_it
+        });
+        self.catch_up_replacements.clear();
+        for (index, frame) in self.catch_up.iter().enumerate() {
+            if let Some(rkey) = frame.replacement {
+                self.catch_up_replacements
+                    .insert(rkey, self.catch_up_base + index as u64);
+            }
+        }
+        self.catch_up_bytes -= freed;
+        freed
     }
 
     /// Replay only `stale`. Every other live pane is already on the client, so its changes wait
@@ -1202,6 +1280,10 @@ impl AttachSeedState {
     /// Whether `key`'s baseline replay is already queued and no earlier per-pane catch-up frame
     /// waits behind the barrier, so live output can go straight to the outbox without breaking
     /// per-pane byte or resize order.
+    ///
+    /// Note that a direct Phase 2 `history_snapshot` does NOT block live output for `key`: live
+    /// output chronologically follows the snapshot and preempts queued `SeedHistory` chunks, while
+    /// `AtomicViewportAndHistory` keeps `manifest[key] == Replaying` until its matched pair ends.
     fn pane_ready_for_live_output(&self, key: PaneSeedKey) -> bool {
         self.manifest.get(&key) == Some(&PaneSeedState::CatchingUp)
             && !self.outdated.contains(&key)
@@ -1283,6 +1365,16 @@ struct ClientConn {
     last_pong: Instant,
     last_ping: Instant,
     ping_seq: u64,
+    /// Monotonic sequence counter for Phase 2 remote history pacing probes (tagged with
+    /// [`protocol::HISTORY_PACE_PING_FLAG`]).
+    history_pace_seq: u64,
+    /// Unacknowledged Phase 2 history payload bytes currently in flight toward a remote client.
+    history_in_flight_bytes: usize,
+    /// FIFO of `(ping_seq, payload_bytes, sent_at)` probes awaiting `Pong` from a remote client.
+    history_pace_probes: VecDeque<(u64, usize, Instant)>,
+    /// True once the client has acknowledged at least one pacing probe, opening the window from
+    /// [`HISTORY_PACE_INITIAL_WINDOW`] to [`HISTORY_PACE_WINDOW`].
+    history_pace_acked: bool,
     /// Negotiated wire protocol for this attached client. Zero until attach succeeds.
     effective_protocol: u32,
     capabilities: protocol::Capabilities,
@@ -1302,6 +1394,9 @@ struct ClientConn {
     /// Shared panes whose output was shed while no replay barrier was up. They are replayed once
     /// the outbox drains to [`RESYNC_START_BACKLOG`]; until then their output is dropped.
     resync_pending: BTreeSet<PaneSeedKey>,
+    /// Subset of `resync_pending` / `outdated` panes that requested an explicit full-VT fallback
+    /// via `ClientMessage::RequestPaneReplay` (so resync never loops back into `TLNH`).
+    force_full_vt_resync: HashSet<PaneSeedKey>,
     /// These panes still have a control string open after the attach deadline. Do not schedule
     /// another replay or forward a fragment until the parser reaches a clean boundary.
     deferred_replays: BTreeSet<PaneSeedKey>,
@@ -1346,6 +1441,10 @@ impl ClientConn {
             last_pong: now,
             last_ping: now,
             ping_seq: 0,
+            history_pace_seq: 0,
+            history_in_flight_bytes: 0,
+            history_pace_probes: VecDeque::new(),
+            history_pace_acked: false,
             effective_protocol: 0,
             capabilities: protocol::Capabilities::default(),
             requesting_control: false,
@@ -1353,6 +1452,7 @@ impl ClientConn {
             parked: false,
             last_request_notify: None,
             resync_pending: BTreeSet::new(),
+            force_full_vt_resync: HashSet::new(),
             deferred_replays: BTreeSet::new(),
             shed_bytes: 0,
             requeued_panes: 0,
@@ -1369,6 +1469,50 @@ impl ClientConn {
                 .outbox
                 .front()
                 .is_some_and(|f| f.bytes.scope.is_some() && f.bytes.media.is_empty())
+    }
+
+    fn paces_history(&self) -> bool {
+        !self.shares_filesystem
+    }
+
+    fn history_pace_window(&self) -> usize {
+        if self.history_pace_acked {
+            HISTORY_PACE_WINDOW
+        } else {
+            HISTORY_PACE_INITIAL_WINDOW
+        }
+    }
+
+    fn history_pace_available(&self) -> usize {
+        if !self.paces_history() {
+            return usize::MAX;
+        }
+        self.history_pace_window()
+            .saturating_sub(self.history_in_flight_bytes)
+    }
+
+    fn next_history_pace_seq(&mut self) -> u64 {
+        self.history_pace_seq = self.history_pace_seq.wrapping_add(1);
+        protocol::HISTORY_PACE_PING_FLAG
+            | (self.history_pace_seq & !protocol::HISTORY_PACE_PING_FLAG)
+    }
+
+    fn acknowledge_history_pace(&mut self, seq: u64) -> bool {
+        if seq & protocol::HISTORY_PACE_PING_FLAG == 0 {
+            return false;
+        }
+        let mut matched = false;
+        while let Some(&(front_seq, bytes, _)) = self.history_pace_probes.front() {
+            if front_seq <= seq {
+                self.history_pace_probes.pop_front();
+                self.history_in_flight_bytes = self.history_in_flight_bytes.saturating_sub(bytes);
+                self.history_pace_acked = true;
+                matched = true;
+            } else {
+                break;
+            }
+        }
+        matched
     }
 
     fn replace_outbox(
@@ -1399,7 +1543,7 @@ impl ClientConn {
         let frame = &mut self.outbox[index];
         match frame.class {
             OutboxClass::Normal => {}
-            OutboxClass::SeedReplay => {
+            OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
                 self.seed_queued_bytes = self.seed_queued_bytes - previous + bytes.len()
             }
             OutboxClass::SeedCatchUp => {
@@ -1471,7 +1615,9 @@ impl ClientConn {
         self.outbox_bytes += bytes.len();
         match class {
             OutboxClass::Normal => {}
-            OutboxClass::SeedReplay => self.seed_queued_bytes += bytes.len(),
+            OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
+                self.seed_queued_bytes += bytes.len()
+            }
             OutboxClass::SeedCatchUp => self.seed_catch_up_queued_bytes += bytes.len(),
         }
         self.outbox.push_back(OutboxFrame {
@@ -1581,15 +1727,16 @@ impl ClientConn {
         replacement: Option<ReplacementKey>,
     ) {
         if let Some(key) = pane
-            && self.replay_barrier_up()
+            && self.seed_queued_bytes > 0
             && bytes.media.is_empty()
         {
             let min_index = usize::from(self.front_started());
             let mut insert_at = self.outbox.len();
             while insert_at > min_index {
                 let prev = &self.outbox[insert_at - 1];
-                if prev.class == OutboxClass::SeedReplay
-                    && prev.pane.is_some_and(|other| other != key)
+                if (prev.class == OutboxClass::SeedReplay
+                    && prev.pane.is_some_and(|other| other != key))
+                    || prev.class == OutboxClass::SeedHistory
                 {
                     insert_at -= 1;
                 } else {
@@ -1713,7 +1860,11 @@ impl ClientConn {
         let mut totals: HashMap<PaneSeedKey, usize> = HashMap::new();
         for frame in self.sheddable_outbox() {
             if let Some(key) = frame.pane
-                && !(keep_replay && frame.class == OutboxClass::SeedReplay)
+                && !(keep_replay
+                    && matches!(
+                        frame.class,
+                        OutboxClass::SeedReplay | OutboxClass::SeedHistory
+                    ))
             {
                 *totals.entry(key).or_default() += frame.bytes.len();
             }
@@ -1759,22 +1910,7 @@ impl ClientConn {
             self.resync_pending.insert(key);
             return;
         };
-        let mut freed_catch_up = 0;
-        seed.catch_up.retain(|frame| {
-            let shed = frame.delta.pane() == Some(key);
-            if shed {
-                freed_catch_up += frame.bytes.len();
-            }
-            !shed
-        });
-        seed.catch_up_replacements.clear();
-        for (index, frame) in seed.catch_up.iter().enumerate() {
-            if let Some(key) = frame.replacement {
-                seed.catch_up_replacements
-                    .insert(key, seed.catch_up_base + index as u64);
-            }
-        }
-        seed.catch_up_bytes -= freed_catch_up;
+        let freed_catch_up = seed.drop_catch_up_pane(key);
         // A pane still waiting for its export will be current without anything further. One already
         // exported finishes that replay, because restarting it under a steady flood never finishes
         // and every other pane waits behind this barrier.
@@ -1796,14 +1932,20 @@ impl ClientConn {
             index += 1;
             if pinned
                 || frame.pane != Some(key)
-                || (keep_replay && frame.class == OutboxClass::SeedReplay)
+                || (keep_replay
+                    && matches!(
+                        frame.class,
+                        OutboxClass::SeedReplay | OutboxClass::SeedHistory
+                    ))
             {
                 return true;
             }
             freed += frame.bytes.len();
             match frame.class {
                 OutboxClass::Normal => {}
-                OutboxClass::SeedReplay => seed_freed += frame.bytes.len(),
+                OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
+                    seed_freed += frame.bytes.len()
+                }
                 OutboxClass::SeedCatchUp => catch_up_freed += frame.bytes.len(),
             }
             false
@@ -2713,6 +2855,24 @@ fn encode_pane_output(
         .map(|()| {
             Arc::new(EncodedOutput {
                 bytes: buf,
+                ..Default::default()
+            })
+        })
+}
+
+fn encode_pane_history_snapshot(
+    pane_id: PaneId,
+    generation: u64,
+    flags: u8,
+    bytes: &[u8],
+) -> Option<Arc<EncodedOutput>> {
+    let mut buf = Vec::new();
+    protocol::write_pane_history_snapshot_frame(&mut buf, pane_id, generation, flags, bytes)
+        .ok()
+        .map(|()| {
+            Arc::new(EncodedOutput {
+                bytes: buf,
+                required: Some(protocol::Capability::NativePaneSnapshot1),
                 ..Default::default()
             })
         })

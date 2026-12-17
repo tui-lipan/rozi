@@ -1110,6 +1110,25 @@ pub enum Msg {
         rows: u16,
         /// See [`Msg::SessionResized`]'s `cell`.
         cell: Option<tui_lipan::TerminalCellSize>,
+        /// True when Phase 2 binary scrollback history will follow this viewport-only reset.
+        history_pending: bool,
+    },
+    /// Validated binary scrollback history snapshot decoded off the UI thread.
+    SessionPaneHistorySnapshot {
+        epoch: u64,
+        pane_id: PaneId,
+        generation: u64,
+        snapshot: std::sync::Arc<std::sync::Mutex<Option<tui_lipan::TerminalHistorySnapshot>>>,
+    },
+    /// Binary history snapshot reassembly or decode failed; ask the server for a per-pane VT replay.
+    SessionPaneHistoryFallback {
+        epoch: u64,
+        pane_id: PaneId,
+        generation: u64,
+    },
+    /// Hydrate one bounded slice of pending binary scrollback history on `epoch`.
+    HistoryHydrationTick {
+        epoch: u64,
     },
     SessionExited {
         epoch: u64,

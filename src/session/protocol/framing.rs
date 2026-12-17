@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::pane::id::PaneId;
 use crate::session::protocol::constants::{
     FRAME_KIND_ACQUISITION_ACK, FRAME_KIND_CONTROL_JSON, FRAME_KIND_IGNORABLE,
-    FRAME_KIND_PANE_INPUT, FRAME_KIND_PANE_OUTPUT, FRAME_KIND_PRESENTATION_ACK,
-    FRAME_KIND_PRESENTATION_INTEREST, MAX_FRAME_SIZE, PANE_FRAME_HEADER_LEN,
+    FRAME_KIND_PANE_HISTORY_SNAPSHOT, FRAME_KIND_PANE_INPUT, FRAME_KIND_PANE_OUTPUT,
+    FRAME_KIND_PRESENTATION_ACK, FRAME_KIND_PRESENTATION_INTEREST, MAX_FRAME_SIZE,
+    PANE_FRAME_HEADER_LEN, PANE_HISTORY_SNAPSHOT_FLAG_END, PANE_HISTORY_SNAPSHOT_FLAG_START,
     PANE_OUTPUT_METADATA_LEN, PANE_OUTPUT_SEMANTICS_LEN,
 };
 
@@ -120,6 +121,13 @@ pub enum Frame<C> {
         pane_id: PaneId,
         local: bool,
         generation: u64,
+        bytes: Vec<u8>,
+    },
+    /// Chunk of a binary scrollback history snapshot (`TLNH` v1) for a shared pane.
+    PaneHistorySnapshot {
+        pane_id: PaneId,
+        generation: u64,
+        flags: u8,
         bytes: Vec<u8>,
     },
 }
@@ -427,6 +435,7 @@ fn is_known_kind(kind: u8) -> bool {
             | FRAME_KIND_PRESENTATION_ACK
             | FRAME_KIND_ACQUISITION_ACK
             | FRAME_KIND_PRESENTATION_INTEREST
+            | FRAME_KIND_PANE_HISTORY_SNAPSHOT
     )
 }
 
@@ -461,6 +470,7 @@ fn decode_known_frame<T: for<'de> Deserialize<'de>>(body: &[u8]) -> std::io::Res
                 )
             }),
         FRAME_KIND_PRESENTATION_INTEREST => decode_interest_frame(payload),
+        FRAME_KIND_PANE_HISTORY_SNAPSHOT => decode_history_snapshot_frame(payload),
         _ => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("unknown frame kind {kind}"),
@@ -702,4 +712,54 @@ fn decode_interest_frame<T>(payload: &[u8]) -> std::io::Result<Frame<T>> {
         });
     }
     Ok(Frame::PresentationInterest(interest))
+}
+
+const VALID_HISTORY_SNAPSHOT_FLAGS: u8 =
+    PANE_HISTORY_SNAPSHOT_FLAG_START | PANE_HISTORY_SNAPSHOT_FLAG_END;
+
+/// Encode one chunk of a binary pane history snapshot (`TLNH` v1) frame.
+pub fn write_pane_history_snapshot_frame<W: Write>(
+    writer: &mut W,
+    pane_id: PaneId,
+    generation: u64,
+    flags: u8,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    if flags & !VALID_HISTORY_SNAPSHOT_FLAGS != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid history snapshot chunk flags",
+        ));
+    }
+    let mut payload = Vec::with_capacity(1 + bytes.len());
+    payload.push(flags);
+    payload.extend_from_slice(bytes);
+    write_pane_frame(
+        writer,
+        FRAME_KIND_PANE_HISTORY_SNAPSHOT,
+        pane_id,
+        generation,
+        false,
+        &payload,
+    )
+}
+
+fn decode_history_snapshot_frame<T>(payload: &[u8]) -> std::io::Result<Frame<T>> {
+    if payload.len() < PANE_FRAME_HEADER_LEN + 1 {
+        return Err(invalid_frame("pane history snapshot missing header"));
+    }
+    if payload[12] != 0 {
+        return Err(invalid_frame("pane history snapshot must be shared"));
+    }
+    // Pass raw flags through so unknown future flag bits trigger per-pane VT fallback in
+    // `HistorySnapshotReassembler` instead of dropping the whole session connection.
+    let flags = payload[PANE_FRAME_HEADER_LEN];
+    let pane_id = u32::from_be_bytes(payload[..4].try_into().expect("slice length"));
+    let generation = u64::from_be_bytes(payload[4..12].try_into().expect("slice length"));
+    Ok(Frame::PaneHistorySnapshot {
+        pane_id,
+        generation,
+        flags,
+        bytes: payload[PANE_FRAME_HEADER_LEN + 1..].to_vec(),
+    })
 }

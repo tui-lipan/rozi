@@ -20,7 +20,8 @@ pub(crate) use lifecycle::{
     transport_failed,
 };
 pub(crate) use pane_events::{
-    exited, flush_pane_resizes, output, pane_logging_changed, pane_reset, resized,
+    exited, flush_pane_resizes, history_hydration_tick, output, pane_history_fallback,
+    pane_history_snapshot, pane_logging_changed, pane_reset, resized,
 };
 pub(crate) use status::pane_runtime_changed;
 

@@ -166,6 +166,7 @@ fn pane_reset_starts_the_pane_over_at_the_snapshot_geometry() {
                     cols: 41,
                     rows: 13,
                     cell: Some(session_cell),
+                    history_pending: false,
                 })
                 .expect("dispatch pane reset");
             let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), target).unwrap();
@@ -4789,5 +4790,483 @@ fn clicking_a_finished_pane_s_notification_shows_that_pane() {
             })
             .expect("a click from another session");
         assert_eq!(backend.state().current().active_workspace, 0);
+    });
+}
+
+#[test]
+fn search_started_while_history_pending_shows_loading_and_rescans_when_history_lands() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = TestBackend::new(crate::AppRoot::default());
+        let epoch = backend.state().runtime_epoch;
+        let target = backend
+            .state()
+            .current()
+            .focused_pane
+            .expect("focused pane");
+        let generation = 7;
+        {
+            let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), target).unwrap();
+            pane.terminal.bind_session(target, generation);
+            pane.pty_generation = generation;
+        }
+
+        // Phase 1 viewport-only reset arrives with `history_pending: true`.
+        backend
+            .dispatch(Msg::SessionPaneReset {
+                epoch,
+                pane_id: target,
+                generation,
+                cols: 60,
+                rows: 8,
+                cell: None,
+                history_pending: true,
+            })
+            .expect("viewport reset");
+        backend
+            .dispatch(Msg::SessionOutput {
+                media: None,
+                metadata: crate::session::protocol::OutputMetadata::default(),
+                epoch,
+                pane_id: target,
+                local: false,
+                generation,
+                bytes: b"live-viewport-only\r\n".to_vec(),
+            })
+            .expect("viewport output");
+
+        // User opens search immediately after first frame and searches for an older history row.
+        backend
+            .dispatch(Msg::RunAction(crate::input::Action::OpenSearch))
+            .expect("open search");
+        backend
+            .dispatch(Msg::SearchQueryChanged("needle-00017".to_string()))
+            .expect("type query");
+        let scan_epoch = backend.state().search_scan_epoch;
+        let _ = crate::ops::search::advance_search_scan(backend.state_mut(), scan_epoch, 512);
+        {
+            let search = backend.state().search.as_ref().expect("search open");
+            assert!(
+                search.history_loading,
+                "search must know Phase 2 history is still loading"
+            );
+            assert!(search.matches.is_empty());
+            assert!(
+                search.status.contains("Loading history"),
+                "status must show Loading history, got {:?}",
+                search.status
+            );
+        }
+
+        // Deliver the history either via TLNH (when running on Native) or fallback PaneReset.
+        #[cfg(feature = "native-engine")]
+        let delivered_native =
+            if crate::pane::engine::active() == crate::pane::engine::TerminalEngine::Native {
+                let mut src = tui_lipan::TerminalScreen::with_engine(
+                    tui_lipan::TerminalEngineKind::Native,
+                    8,
+                    60,
+                    200,
+                );
+                for i in 0..40 {
+                    src.process_bytes(format!("history row needle-{i:05}\r\n").as_bytes());
+                }
+                let mut raw = Vec::new();
+                assert!(src.write_history_snapshot(&mut raw).unwrap());
+                let decoded = tui_lipan::TerminalHistorySnapshot::decode(&raw).unwrap();
+                backend
+                    .dispatch(Msg::SessionPaneHistorySnapshot {
+                        epoch,
+                        pane_id: target,
+                        generation,
+                        snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(decoded))),
+                    })
+                    .expect("deliver history snapshot");
+                true
+            } else {
+                false
+            };
+        #[cfg(not(feature = "native-engine"))]
+        let delivered_native = false;
+
+        if !delivered_native {
+            backend
+                .dispatch(Msg::SessionPaneReset {
+                    epoch,
+                    pane_id: target,
+                    generation,
+                    cols: 60,
+                    rows: 8,
+                    cell: None,
+                    history_pending: false,
+                })
+                .expect("fallback reset");
+            backend
+                .dispatch(Msg::SessionOutput {
+                    media: None,
+                    metadata: crate::session::protocol::OutputMetadata::default(),
+                    epoch,
+                    pane_id: target,
+                    local: false,
+                    generation,
+                    bytes: b"history row needle-00017\r\nlive-viewport-only\r\n".to_vec(),
+                })
+                .expect("fallback output");
+        }
+
+        // Advance the automatically restarted scan and verify the match is found and loading cleared.
+        let new_epoch = backend.state().search_scan_epoch;
+        let _ = crate::ops::search::advance_search_scan(backend.state_mut(), new_epoch, 512);
+        let search = backend.state().search.as_ref().expect("search still open");
+        assert!(!search.history_loading);
+        assert!(
+            !search.matches.is_empty(),
+            "search must automatically rescan and find needle-00017 once history lands"
+        );
+    });
+}
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn clear_ed3_and_ris_before_or_during_hydration_never_resurrect_history() {
+    crate::test_support::on_large_stack(|| {
+        if crate::pane::engine::active() != crate::pane::engine::TerminalEngine::Native {
+            return;
+        }
+        let mut src = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            8,
+            60,
+            20_000,
+        );
+        for i in 0..9_000 {
+            src.process_bytes(format!("old-history-row-{i:05}\r\n").as_bytes());
+        }
+        src.process_bytes(b"live-viewport-tail\r\n");
+        let mut vp = Vec::new();
+        let mut raw = Vec::new();
+        assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
+        assert!(src.write_history_snapshot(&mut raw).unwrap());
+
+        for (case, clear_seq, mid_hydration) in [
+            (
+                "ed3-before-snapshot",
+                b"\x1b[H\x1b[2J\x1b[3Jcleared\r\n".as_slice(),
+                false,
+            ),
+            ("ris-before-snapshot", b"\x1bccleared\r\n".as_slice(), false),
+            (
+                "ed3-between-slices",
+                b"\x1b[H\x1b[2J\x1b[3Jcleared\r\n".as_slice(),
+                true,
+            ),
+        ] {
+            let mut backend = TestBackend::new(crate::AppRoot::default());
+            let epoch = backend.state().runtime_epoch;
+            let target = backend
+                .state()
+                .current()
+                .focused_pane
+                .expect("focused pane");
+            let generation = 7;
+            {
+                let pane =
+                    crate::pane::lifecycle::find_pane_mut(backend.state_mut(), target).unwrap();
+                pane.terminal.bind_session(target, generation);
+                pane.pty_generation = generation;
+            }
+            backend
+                .dispatch(Msg::SessionPaneReset {
+                    epoch,
+                    pane_id: target,
+                    generation,
+                    cols: 60,
+                    rows: 8,
+                    cell: None,
+                    history_pending: true,
+                })
+                .expect("phase 1 reset");
+            backend
+                .dispatch(Msg::SessionOutput {
+                    media: None,
+                    metadata: crate::session::protocol::OutputMetadata::default(),
+                    epoch,
+                    pane_id: target,
+                    local: false,
+                    generation,
+                    bytes: vp.clone(),
+                })
+                .expect("phase 1 viewport");
+
+            let decoded = tui_lipan::TerminalHistorySnapshot::decode(&raw).unwrap();
+            if mid_hydration {
+                // Deliver snapshot so slice 1 (4,096 rows) hydrates while >4,000 rows remain.
+                backend
+                    .dispatch(Msg::SessionPaneHistorySnapshot {
+                        epoch,
+                        pane_id: target,
+                        generation,
+                        snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(decoded))),
+                    })
+                    .expect("slice 1");
+                assert!(
+                    backend
+                        .state_mut()
+                        .current_mut()
+                        .find_pane_mut(target)
+                        .expect("pane")
+                        .terminal
+                        .has_pending_history(),
+                    "{case}: expected multi-slice pending history"
+                );
+                // Live `clear` arrives between slice 1 and slice 2.
+                backend
+                    .dispatch(Msg::SessionOutput {
+                        media: None,
+                        metadata: crate::session::protocol::OutputMetadata::default(),
+                        epoch,
+                        pane_id: target,
+                        local: false,
+                        generation,
+                        bytes: clear_seq.to_vec(),
+                    })
+                    .expect("mid-hydration clear");
+                backend
+                    .dispatch(Msg::HistoryHydrationTick { epoch })
+                    .expect("hydration tick");
+            } else {
+                // Live `clear` / `RIS` arrives BEFORE the decoded snapshot reaches the UI.
+                backend
+                    .dispatch(Msg::SessionOutput {
+                        media: None,
+                        metadata: crate::session::protocol::OutputMetadata::default(),
+                        epoch,
+                        pane_id: target,
+                        local: false,
+                        generation,
+                        bytes: clear_seq.to_vec(),
+                    })
+                    .expect("pre-snapshot clear");
+                backend
+                    .dispatch(Msg::SessionPaneHistorySnapshot {
+                        epoch,
+                        pane_id: target,
+                        generation,
+                        snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(decoded))),
+                    })
+                    .expect("late snapshot");
+            }
+
+            let pane = backend
+                .state_mut()
+                .current_mut()
+                .find_pane_mut(target)
+                .expect("pane");
+            assert!(
+                !pane.terminal.is_history_loading(),
+                "{case}: history_loading must clear"
+            );
+            assert!(
+                !pane.terminal.has_pending_history(),
+                "{case}: pending_history must be dropped"
+            );
+            let full = pane.terminal.capture_scrollback_text(None);
+            assert!(
+                !full.contains("old-history-row-"),
+                "{case}: cleared history must never be resurrected: len={}",
+                full.len()
+            );
+            assert!(
+                full.contains("cleared"),
+                "{case}: live post-clear text preserved"
+            );
+        }
+    });
+}
+
+#[test]
+fn pane_exit_during_phase2_clears_history_loading_for_search() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = TestBackend::new(crate::AppRoot::default());
+        backend.state_mut().config.pane.hold_on_exit = true;
+        let epoch = backend.state().runtime_epoch;
+        let target = backend
+            .state()
+            .current()
+            .focused_pane
+            .expect("focused pane");
+        let generation = 7;
+        {
+            let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), target).unwrap();
+            pane.terminal.bind_session(target, generation);
+            pane.pty_generation = generation;
+        }
+        backend
+            .dispatch(Msg::SessionPaneReset {
+                epoch,
+                pane_id: target,
+                generation,
+                cols: 60,
+                rows: 8,
+                cell: None,
+                history_pending: true,
+            })
+            .expect("phase 1 reset");
+        backend
+            .dispatch(Msg::RunAction(crate::input::Action::OpenSearch))
+            .expect("open search");
+        assert!(
+            backend
+                .state()
+                .search
+                .as_ref()
+                .expect("search")
+                .history_loading
+        );
+
+        // Pane exits while Phase 2 is still in flight (server aborts Phase 2).
+        backend
+            .dispatch(Msg::SessionExited {
+                epoch,
+                pane_id: target,
+                local: false,
+                generation,
+                code: 0,
+            })
+            .expect("pane exited");
+        let pane = backend
+            .state_mut()
+            .current_mut()
+            .find_pane_mut(target)
+            .expect("held pane");
+        assert!(!pane.terminal.is_history_loading());
+        let search = backend.state().search.as_ref().expect("search");
+        assert!(
+            !search.history_loading,
+            "held exited pane must not stay stuck on 'Loading history…'"
+        );
+    });
+}
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn rows_only_grow_while_history_pending_triggers_fallback_instead_of_diverging() {
+    crate::test_support::on_large_stack(|| {
+        if crate::pane::engine::active() != crate::pane::engine::TerminalEngine::Native {
+            return;
+        }
+        // Reproduces B2: 5x30 native screen with 40 history lines exports Phase 1 viewport + TLNH.
+        // Both sides then grow rows-only to 9x30 while TLNH is still in flight/decoding.
+        // Client must NOT prepend the stale 5x30 snapshot onto the grown 9x30 screen (which would
+        // leave 4 blank viewport rows and 36 history rows vs server's 32 history rows); it must
+        // drop the stale snapshot and fall back cleanly via RequestPaneReplay.
+        let mut src = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            5,
+            30,
+            200,
+        );
+        for i in 0..40 {
+            src.process_bytes(format!("hist {i:03}\r\n").as_bytes());
+        }
+        let mut vp = Vec::new();
+        let mut raw = Vec::new();
+        assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
+        assert!(src.write_history_snapshot(&mut raw).unwrap());
+
+        let mut backend = TestBackend::new(crate::AppRoot::default());
+        let epoch = backend.state().runtime_epoch;
+        let target = backend
+            .state()
+            .current()
+            .focused_pane
+            .expect("focused pane");
+        let generation = 7;
+        let (client, observer) = crate::session::client::SessionClient::test_channel();
+        backend.state_mut().current_mut().session_client = Some(client);
+        {
+            let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), target).unwrap();
+            pane.terminal.bind_session(target, generation);
+            pane.pty_generation = generation;
+        }
+
+        backend
+            .dispatch(Msg::SessionPaneReset {
+                epoch,
+                pane_id: target,
+                generation,
+                cols: 30,
+                rows: 5,
+                cell: None,
+                history_pending: true,
+            })
+            .expect("phase 1 reset");
+        backend
+            .dispatch(Msg::SessionOutput {
+                media: None,
+                metadata: crate::session::protocol::OutputMetadata::default(),
+                epoch,
+                pane_id: target,
+                local: false,
+                generation,
+                bytes: vp,
+            })
+            .expect("phase 1 viewport");
+
+        // Rows-only grow arrives BEFORE the decoded TLNH snapshot lands on the UI thread.
+        backend
+            .dispatch(Msg::SessionResized {
+                epoch,
+                pane_id: target,
+                local: false,
+                generation,
+                cols: 30,
+                rows: 9,
+                cell: None,
+            })
+            .expect("rows-only grow");
+
+        let decoded = tui_lipan::TerminalHistorySnapshot::decode(&raw).unwrap();
+        backend
+            .dispatch(Msg::SessionPaneHistorySnapshot {
+                epoch,
+                pane_id: target,
+                generation,
+                snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(decoded))),
+            })
+            .expect("late snapshot after rows grow");
+
+        // Client must have rejected the stale snapshot and requested a full-VT replay.
+        let mut requested_replay = false;
+        while let Ok(msg) = observer.try_recv() {
+            if matches!(
+                msg,
+                crate::session::client::ClientOutbound::Control(
+                    crate::session::protocol::ClientMessage::RequestPaneReplay {
+                        pane_id,
+                        generation: g,
+                    }
+                ) if pane_id == target && g == generation
+            ) {
+                requested_replay = true;
+            }
+        }
+        assert!(
+            requested_replay,
+            "rows-only grow while Phase 2 history was pending must trigger RequestPaneReplay fallback"
+        );
+        let pane = backend
+            .state_mut()
+            .current_mut()
+            .find_pane_mut(target)
+            .expect("pane");
+        assert!(
+            !pane.terminal.has_pending_history(),
+            "stale snapshot must not remain queued for hydration"
+        );
+        assert_eq!(
+            pane.terminal.total_scrollback_rows(),
+            0,
+            "stale 5x30 history must not be prepended onto a 9x30 resized viewport"
+        );
     });
 }

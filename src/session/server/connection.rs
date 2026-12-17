@@ -347,7 +347,9 @@ impl SessionServer {
             client.handshake_deadline = None;
         }
         match frame {
-            Frame::PaneOutput { .. } => self.set_close_after_flush(id),
+            Frame::PaneOutput { .. } | Frame::PaneHistorySnapshot { .. } => {
+                self.set_close_after_flush(id)
+            }
             Frame::AcquisitionAcks(acks) => {
                 if self
                     .client_mut(id)
@@ -1349,9 +1351,10 @@ impl SessionServer {
             } => self.handle_send_mouse(
                 client_id, request_id, pane_id, local, generation, &action, mark,
             ),
-            ClientMessage::Pong { seq: _ } => {
+            ClientMessage::Pong { seq } => {
                 if let Some(client) = self.client_mut(client_id) {
                     client.last_pong = Instant::now();
+                    client.acknowledge_history_pace(seq);
                 }
                 Vec::new()
             }
@@ -1415,6 +1418,13 @@ impl SessionServer {
                     metrics: Box::new(self.runtime_metrics()),
                 },
             )],
+            ClientMessage::RequestPaneReplay {
+                pane_id,
+                generation,
+            } => {
+                self.request_client_pane_replay(client_id, pane_id, generation);
+                Vec::new()
+            }
             ClientMessage::Detach => Vec::new(),
             ClientMessage::CommitHandoff { request_id, token } => {
                 self.handle_commit_handoff(client_id, request_id, &token)
@@ -1782,7 +1792,8 @@ impl SessionServer {
         while self.media.has_reader_specific_output() {
             self.emit_media_batch();
         }
-        let capabilities = protocol::Capabilities::negotiated(capabilities.as_ref());
+        let capabilities =
+            protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref());
         let mut joined_label = None;
         if let Some(client) = self.client_mut(client_id) {
             let was_attached = client.attached;
@@ -2015,7 +2026,8 @@ impl SessionServer {
             .values()
             .filter(|pane| pane.exited.is_none())
             .count();
-        let capabilities = protocol::Capabilities::negotiated(capabilities.as_ref());
+        let capabilities =
+            protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref());
         let agents = if capabilities.supports(protocol::Capability::AgentSummaries) {
             self.agent_summaries()
         } else {

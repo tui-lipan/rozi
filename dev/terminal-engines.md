@@ -29,8 +29,12 @@ install Zig through `tools/release/install-zig.sh`, which pins its checksum.
 
 `src/pane/engine.rs` owns the choice. The session server and each UI client read the key once at
 startup and keep that engine for the life of the process. They need not agree: output, attach
-replays, resurrection seeds and upgrade handoffs cross between processes as VT bytes. `rozi doctor`
-prints the engine the config selects, and `rozi --version` lists the engines a build contains.
+replays, resurrection seeds and upgrade handoffs cross between processes as VT bytes. When both
+the server and an attaching client run on `native` and negotiate `native-pane-snapshot-1`, attach
+seeding sends a viewport-only VT replay first followed by chunked binary scrollback history
+(`TLNH` v1) decoded off the UI thread, falling back per pane to full VT replay on any error,
+image, or width mismatch. `rozi doctor` prints the engine the config selects, and `rozi --version`
+lists the engines a build contains.
 
 On the Ghostty engine, a pane whose output has been quiet for two seconds has its history
 compressed in small steps, in the server and in each client (`src/pane/idle_compression.rs`).

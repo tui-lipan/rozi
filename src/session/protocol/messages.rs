@@ -472,6 +472,12 @@ pub enum ClientMessage {
     },
     /// Ask for an immediate server-owned resource sample.
     RequestRuntimeMetrics,
+    /// Request a full VT replay for a single shared pane after a binary history snapshot fails to
+    /// reassemble, decode, or apply (avoids disconnecting and reconnecting the whole session).
+    RequestPaneReplay {
+        pane_id: PaneId,
+        generation: u64,
+    },
     Detach,
     /// Delete the session: end its panes and discard its snapshot and deployments.
     Shutdown,
@@ -840,6 +846,10 @@ pub enum ServerMessage {
         cell_width: u16,
         /// See `cell_width`.
         cell_height: u16,
+        /// When true, Phase 2 binary scrollback history (`PaneHistorySnapshot`) will follow this
+        /// viewport-only reset so search and copy UI know history is still loading.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        history_pending: bool,
     },
     Exited {
         pane_id: PaneId,
@@ -1087,6 +1097,7 @@ impl ClientMessage {
             | ClientMessage::Shutdown
             | ClientMessage::ShutdownForRestart => None,
             ClientMessage::RequestRuntimeMetrics => Some(super::Capability::RuntimeMetrics),
+            ClientMessage::RequestPaneReplay { .. } => Some(super::Capability::NativePaneSnapshot1),
             ClientMessage::ReadGitDiff { .. } => Some(super::Capability::GitDiff),
             ClientMessage::PrepareHandoff { .. }
             | ClientMessage::CommitHandoff { .. }
@@ -1133,6 +1144,7 @@ impl ClientMessage {
             | ClientMessage::DepartForHandoff { .. }
             | ClientMessage::AbortHandoff { .. }
             | ClientMessage::RequestRuntimeMetrics
+            | ClientMessage::RequestPaneReplay { .. }
             // Acted on only for the client holding layout control.
             | ClientMessage::Resize { .. }
             | ClientMessage::SetPalette { .. }

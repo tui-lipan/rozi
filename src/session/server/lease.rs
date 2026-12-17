@@ -847,6 +847,16 @@ impl SessionServer {
                 .as_ref()
                 .is_some_and(|seed| seed.kind == SeedKind::Resync);
             if client.seed.is_some() && !resyncing {
+                if client
+                    .history_pace_probes
+                    .front()
+                    .is_some_and(|&(_, _, sent_at)| {
+                        now.duration_since(sent_at) >= self.settings.heartbeat_timeout
+                    })
+                {
+                    timed_out.push(client.id);
+                    continue;
+                }
                 client.last_pong = now;
                 client.last_ping = now;
                 continue;
@@ -949,7 +959,9 @@ impl SessionServer {
                     client.outbox_bytes -= n;
                     match class {
                         OutboxClass::Normal => {}
-                        OutboxClass::SeedReplay => client.seed_queued_bytes -= n,
+                        OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
+                            client.seed_queued_bytes -= n
+                        }
                         OutboxClass::SeedCatchUp => client.seed_catch_up_queued_bytes -= n,
                     }
                     if client.front_offset >= front.bytes.len() {
@@ -1260,10 +1272,53 @@ impl SessionServer {
         statuses.sort_unstable();
         if let Some(client) = self.client_mut(id) {
             let mut seed = AttachSeedState::new(panes);
+            seed.binary_history = client
+                .capabilities
+                .supports(protocol::Capability::NativePaneSnapshot1);
             seed.pending_program_status = statuses.into();
             client.seed = Some(seed);
         }
         self.note_attach_seed_high_water();
+    }
+
+    /// Schedule a single-pane full VT resync for `client_id` without disconnecting it (used when a
+    /// client fails to reassemble, decode, or apply a binary history snapshot).
+    pub(super) fn request_client_pane_replay(
+        &mut self,
+        id: ClientId,
+        pane_id: PaneId,
+        generation: u64,
+    ) {
+        let live = self
+            .panes
+            .get(&pane_id)
+            .is_some_and(|pane| pane.exited.is_none() && pane.generation == generation);
+        if !live {
+            return;
+        }
+        let key = PaneSeedKey {
+            pane_id,
+            generation,
+        };
+        let Some(client) = self.client_mut(id).filter(|c| c.attached) else {
+            return;
+        };
+        client.force_full_vt_resync.insert(key);
+        if let Some(seed) = client.seed.as_mut().filter(|seed| !seed.baseline_queued) {
+            // Defer to post-baseline full VT resync and drop any remaining binary history entry.
+            seed.pending_history.retain(|(k, _)| *k != key);
+            if seed.history_snapshot.as_ref().is_some_and(|h| h.key == key)
+                && let Some(hist) = seed.history_snapshot.take()
+                && hist.mark_catching_up_on_finish
+            {
+                seed.manifest.insert(key, PaneSeedState::CatchingUp);
+            }
+            if seed.outdated.insert(key) {
+                client.requeued_panes += 1;
+            }
+        } else {
+            client.resync_pending.insert(key);
+        }
     }
 
     /// Whether any attached client has attach-seed or resync work that can advance immediately on
@@ -1298,8 +1353,11 @@ impl SessionServer {
             let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
             let runnable = match self.next_attach_seed_work(client.id) {
                 AttachSeedWork::Done => false,
-                AttachSeedWork::Complete | AttachSeedWork::FinishReplay => true,
+                AttachSeedWork::Complete
+                | AttachSeedWork::FinishReplay
+                | AttachSeedWork::FinishHistory => true,
                 AttachSeedWork::BeginPane(key) => !self.media.blocks_replay(key),
+                AttachSeedWork::BeginHistory(key) => !self.media.blocks_replay(key),
                 AttachSeedWork::ProgramStatus(_) => seed
                     .program_status_frame
                     .as_ref()
@@ -1316,6 +1374,22 @@ impl SessionServer {
                         SEED_CHUNK.min(usize::try_from(replay.remaining).unwrap_or(usize::MAX));
                     available >= min_payload.saturating_add(protocol::PANE_OUTPUT_FRAME_OVERHEAD)
                 }),
+                AttachSeedWork::HistoryChunk => {
+                    seed.history_snapshot.as_ref().is_some_and(|hist| {
+                        let paced = client.paces_history();
+                        let chunk_cap = if paced {
+                            HISTORY_PACE_CHUNK
+                        } else {
+                            SEED_CHUNK
+                        };
+                        let min_payload =
+                            chunk_cap.min(usize::try_from(hist.remaining).unwrap_or(usize::MAX));
+                        let extra = protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD
+                            + usize::from(paced) * HISTORY_PACE_PING_RESERVE;
+                        available >= min_payload.saturating_add(extra)
+                            && client.history_pace_available() >= min_payload
+                    })
+                }
                 AttachSeedWork::CatchUp => seed.catch_up.front().is_some_and(|frame| {
                     frame.bytes.len() <= available && frame.bytes.len() <= SEED_PUMP_BYTES_PER_TICK
                 }),
@@ -1415,10 +1489,23 @@ impl SessionServer {
                 .filter(|key| live.contains(key))
                 .collect();
             if stale.is_empty() {
+                client.force_full_vt_resync.clear();
                 continue;
             }
             self.resync_totals.started += 1;
-            client.seed = Some(AttachSeedState::resync(&live, stale));
+            let mut seed = AttachSeedState::resync(&live, stale.clone());
+            // Shed panes on Native clients reuse the compact two-phase TLNH path instead of
+            // blasting full VT; panes explicitly requested via `RequestPaneReplay` stay forced to
+            // full VT so a decode or width fallback can never loop.
+            seed.binary_history = client
+                .capabilities
+                .supports(protocol::Capability::NativePaneSnapshot1);
+            seed.force_full_vt = stale
+                .iter()
+                .copied()
+                .filter(|key| client.force_full_vt_resync.remove(key))
+                .collect();
+            client.seed = Some(seed);
         }
     }
 
@@ -1479,6 +1566,22 @@ impl SessionServer {
                     return false;
                 }
                 self.begin_pane_replay(id, key);
+                *export_available = false;
+                true
+            }
+            AttachSeedWork::FinishHistory => {
+                self.finish_pane_history(id);
+                true
+            }
+            AttachSeedWork::HistoryChunk => self.pump_history_chunk(id, remaining),
+            AttachSeedWork::BeginHistory(key) => {
+                if self.media.blocks_replay(key) {
+                    return false;
+                }
+                if !*export_available {
+                    return false;
+                }
+                self.begin_pane_history(id);
                 *export_available = false;
                 true
             }
@@ -1566,6 +1669,15 @@ impl SessionServer {
         if let Some(key) = seed.pending.front() {
             return AttachSeedWork::BeginPane(*key);
         }
+        if let Some(hist) = seed.history_snapshot.as_ref() {
+            if hist.remaining == 0 {
+                return AttachSeedWork::FinishHistory;
+            }
+            return AttachSeedWork::HistoryChunk;
+        }
+        if let Some((key, _)) = seed.pending_history.front() {
+            return AttachSeedWork::BeginHistory(*key);
+        }
         if seed.catch_up.is_empty() {
             AttachSeedWork::Complete
         } else {
@@ -1614,9 +1726,184 @@ impl SessionServer {
             .client_mut(id)
             .and_then(|client| client.seed.as_mut())
             .expect("active seed");
-        let key = seed.replay.as_ref().expect("replay was present").key;
-        seed.replay = None;
-        seed.manifest.insert(key, PaneSeedState::CatchingUp);
+        let replay = seed.replay.take().expect("replay was present");
+        if let Some(hist) = replay.atomic_history {
+            seed.history_snapshot = Some(hist);
+        } else {
+            seed.manifest.insert(replay.key, PaneSeedState::CatchingUp);
+        }
+    }
+
+    fn finish_pane_history(&mut self, id: ClientId) {
+        let seed = self
+            .client_mut(id)
+            .and_then(|client| client.seed.as_mut())
+            .expect("active seed");
+        if let Some(hist) = seed.history_snapshot.take()
+            && hist.mark_catching_up_on_finish
+        {
+            seed.manifest.insert(hist.key, PaneSeedState::CatchingUp);
+        }
+    }
+
+    fn pump_history_chunk(&mut self, id: ClientId, remaining: &mut usize) -> bool {
+        let Some((
+            key,
+            payload_len,
+            available,
+            paced,
+            started,
+            is_last,
+            mark_catching_up,
+            anchor_epoch,
+            anchor_cols,
+            anchor_rows,
+        )) = self.seeding_client(id).and_then(|client| {
+            let hist = client.seed.as_ref()?.history_snapshot.as_ref()?;
+            let paced = client.paces_history();
+            let chunk_cap = if paced {
+                HISTORY_PACE_CHUNK
+            } else {
+                SEED_CHUNK
+            };
+            let overhead = protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD
+                + usize::from(paced) * HISTORY_PACE_PING_RESERVE;
+            let available = SEED_SEND_WINDOW.saturating_sub(client.outbox_bytes);
+            let payload_budget = available.min(*remaining).saturating_sub(overhead);
+            let rem_usize = usize::try_from(hist.remaining).unwrap_or(usize::MAX);
+            let min_payload = chunk_cap.min(rem_usize);
+            let pace_budget = client.history_pace_available();
+            let payload_len = if paced {
+                if pace_budget < min_payload || payload_budget < min_payload {
+                    0
+                } else {
+                    min_payload
+                }
+            } else {
+                chunk_cap.min(payload_budget).min(rem_usize)
+            };
+            Some((
+                hist.key,
+                payload_len,
+                available,
+                paced,
+                hist.started,
+                payload_len as u64 == hist.remaining,
+                hist.mark_catching_up_on_finish,
+                hist.anchor_epoch,
+                hist.anchor_cols,
+                hist.anchor_rows,
+            ))
+        })
+        else {
+            return true;
+        };
+        // If live output cleared scrollback (`CSI 3 J` / `RIS`), resized columns or rows, or
+        // exited the pane while a direct Phase 2 stream was in flight, abort the stale TLNH stream
+        // without sending END and schedule a clean post-baseline resync if the pane is still live.
+        if !mark_catching_up {
+            let (diverged, still_live) = match self.panes.get_mut(&key.pane_id) {
+                Some(pane) if pane.exited.is_none() && pane.generation == key.generation => {
+                    let changed = pane.cols != anchor_cols
+                        || pane.rows != anchor_rows
+                        || pane.screen_without_change().history_clear_epoch() != anchor_epoch;
+                    (changed, true)
+                }
+                _ => (true, false),
+            };
+            if diverged {
+                let unsent = self
+                    .client_mut(id)
+                    .and_then(|client| client.seed.as_mut())
+                    .and_then(|seed| seed.history_snapshot.take())
+                    .map_or(0, |hist| hist.remaining);
+                self.attach_seed_totals.replay_bytes =
+                    self.attach_seed_totals.replay_bytes.saturating_sub(unsent);
+                if still_live
+                    && let Some(client) = self.client_mut(id)
+                    && let Some(seed) = client.seed.as_mut()
+                    && seed.outdated.insert(key)
+                {
+                    client.requeued_panes += 1;
+                }
+                return true;
+            }
+        }
+        if available <= protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD || payload_len == 0 {
+            return false;
+        }
+        let mut payload = vec![0; payload_len];
+        let read = self
+            .client_mut(id)
+            .and_then(|client| client.seed.as_mut())
+            .and_then(|seed| seed.history_snapshot.as_mut())
+            .expect("history snapshot was present")
+            .spool
+            .read_exact(&mut payload);
+        if read.is_err() {
+            if let Some(seed) = self.client_mut(id).and_then(|client| client.seed.as_mut()) {
+                seed.disconnect_reason = Some("attach-seed-history-spool-read-failed");
+            }
+            self.remove_client(id);
+            return true;
+        }
+        let mut flags = 0u8;
+        if !started {
+            flags |= protocol::PANE_HISTORY_SNAPSHOT_FLAG_START;
+        }
+        if is_last {
+            flags |= protocol::PANE_HISTORY_SNAPSHOT_FLAG_END;
+        }
+        let Some(frame) =
+            encode_pane_history_snapshot(key.pane_id, key.generation, flags, &payload)
+        else {
+            if let Some(seed) = self.client_mut(id).and_then(|client| client.seed.as_mut()) {
+                seed.disconnect_reason = Some("attach-seed-history-frame-encode-failed");
+            }
+            self.remove_client(id);
+            return true;
+        };
+        let frame_len = frame.len();
+        let outbox_class = if mark_catching_up {
+            OutboxClass::SeedReplay
+        } else {
+            OutboxClass::SeedHistory
+        };
+        if !self.queue_attach_frame(
+            id,
+            frame,
+            outbox_class,
+            Some(key),
+            "attach-seed-outbox-overflow",
+        ) {
+            return true;
+        }
+        let mut ping_len = 0usize;
+        if paced
+            && let Some(seq) = self.client_mut(id).map(ClientConn::next_history_pace_seq)
+            && let Some(ping) = encode_control(&ServerMessage::Ping { seq })
+        {
+            ping_len = ping.len();
+            if !self.queue_attach_frame(id, ping, outbox_class, None, "attach-seed-outbox-overflow")
+            {
+                return true;
+            }
+            if let Some(client) = self.client_mut(id) {
+                client.history_in_flight_bytes += payload_len;
+                client
+                    .history_pace_probes
+                    .push_back((seq, payload_len, Instant::now()));
+            }
+        }
+        let hist = self
+            .client_mut(id)
+            .and_then(|client| client.seed.as_mut())
+            .and_then(|seed| seed.history_snapshot.as_mut())
+            .expect("history snapshot was present");
+        hist.started = true;
+        hist.remaining -= payload_len as u64;
+        *remaining = remaining.saturating_sub(frame_len + ping_len);
+        true
     }
 
     fn pump_replay_chunk(&mut self, id: ClientId, remaining: &mut usize) -> bool {
@@ -1684,11 +1971,14 @@ impl SessionServer {
     }
 
     pub(super) fn begin_pane_replay(&mut self, id: ClientId, key: PaneSeedKey) {
-        self.client_mut(id)
-            .and_then(|client| client.seed.as_mut())
-            .expect("active seed")
-            .pending
-            .pop_front();
+        let binary_history = {
+            let seed = self
+                .client_mut(id)
+                .and_then(|client| client.seed.as_mut())
+                .expect("active seed");
+            seed.pending.pop_front();
+            seed.binary_history && !seed.force_full_vt.contains(&key)
+        };
         let export_started = Instant::now();
         let snapshot = self
             .panes
@@ -1700,6 +1990,30 @@ impl SessionServer {
                 let cell = pane.cell;
                 let screen = pane.screen_without_change();
                 let mut writer = ReplaySpoolWriter::new();
+                if binary_history {
+                    if let Ok(true) = screen.write_viewport_replay_bytes(&mut writer)
+                        && let Ok((spool, len)) = writer.finish()
+                    {
+                        let lineage = screen.scrollback_lineage();
+                        let clear_epoch = screen.history_clear_epoch();
+                        let scrollback_rows = screen.total_scrollback_rows();
+                        let alt_screen = screen.is_alternate_screen();
+                        let pending_anchor =
+                            (scrollback_rows > 0 || alt_screen).then_some(ViewportSeedAnchor {
+                                total_lines_scrolled: lineage
+                                    .evicted_lines
+                                    .saturating_add(scrollback_rows as u64),
+                                history_epoch: clear_epoch,
+                                cols,
+                                rows,
+                                alt_screen,
+                            });
+                        return (spool, len, cols, rows, cell, pending_anchor);
+                    }
+                    // Pane retains Kitty graphics (or viewport export failed): fall back cleanly
+                    // to full VT replay for this pane alone.
+                    writer = ReplaySpoolWriter::new();
+                }
                 let replay = screen
                     .write_replay_bytes(&mut writer)
                     .and_then(|()| writer.finish())
@@ -1708,7 +2022,7 @@ impl SessionServer {
                         let len = bytes.len() as u64;
                         (PaneReplayStorage::Memory(Cursor::new(bytes)), len)
                     });
-                (replay.0, replay.1, cols, rows, cell)
+                (replay.0, replay.1, cols, rows, cell, None)
             });
         let replay_len = snapshot.as_ref().map_or(0, |(_, len, ..)| *len);
         if snapshot.is_some() {
@@ -1721,8 +2035,12 @@ impl SessionServer {
             .and_then(|client| client.seed.as_mut())
             .expect("active seed");
         let resync_export = snapshot.is_some() && seed.kind == SeedKind::Resync;
-        if let Some((spool, remaining, cols, rows, cell)) = snapshot {
+        if let Some((spool, remaining, cols, rows, cell, pending_anchor)) = snapshot {
             seed.manifest.insert(key, PaneSeedState::Replaying);
+            let history_pending = pending_anchor.is_some();
+            if let Some(anchor) = pending_anchor {
+                seed.pending_history.push_back((key, anchor));
+            }
             seed.replay = Some(PaneSeedReplay {
                 key,
                 reset_frame: encode_control(&ServerMessage::PaneReset {
@@ -1732,9 +2050,11 @@ impl SessionServer {
                     rows,
                     cell_width: cell.width,
                     cell_height: cell.height,
+                    history_pending,
                 }),
                 spool,
                 remaining,
+                atomic_history: None,
             });
         } else {
             seed.manifest.insert(key, PaneSeedState::CatchingUp);
@@ -1743,6 +2063,244 @@ impl SessionServer {
             self.resync_totals.exports += 1;
         }
         self.attach_seed_totals.replay_bytes += replay_len;
+    }
+
+    /// Export Phase 2 binary scrollback history (`TLNH` v1) for the next queued pane.
+    ///
+    /// If the pane scrolled, cleared, resized, or acquired Kitty graphics between Phase 1 and
+    /// Phase 2, falls back atomically to a matched `PaneReset + Viewport + TLNH` (or full VT if
+    /// images are present) captured in this single server tick.
+    fn begin_pane_history(&mut self, id: ClientId) {
+        let Some((key, anchor)) = self
+            .client_mut(id)
+            .and_then(|client| client.seed.as_mut())
+            .and_then(|seed| seed.pending_history.pop_front())
+        else {
+            return;
+        };
+        if self
+            .client(id)
+            .and_then(|client| client.seed.as_ref())
+            .is_some_and(|seed| seed.outdated.contains(&key))
+        {
+            return;
+        }
+
+        enum HistoryPlan {
+            Direct {
+                spool: PaneReplayStorage,
+                len: u64,
+                epoch: u64,
+                cols: u16,
+                rows: u16,
+            },
+            AtomicViewportAndHistory {
+                cols: u16,
+                rows: u16,
+                cell: tui_lipan::TerminalCellSize,
+                vp_spool: PaneReplayStorage,
+                vp_len: u64,
+                epoch: u64,
+                hist: Option<(PaneReplayStorage, u64)>,
+            },
+            AtomicFullVt {
+                cols: u16,
+                rows: u16,
+                cell: tui_lipan::TerminalCellSize,
+                spool: PaneReplayStorage,
+                len: u64,
+            },
+        }
+
+        let plan = self
+            .panes
+            .get_mut(&key.pane_id)
+            .filter(|pane| pane.generation == key.generation && pane.exited.is_none())
+            .map(|pane| {
+                let cols = pane.cols;
+                let rows = pane.rows;
+                let cell = pane.cell;
+                let screen = pane.screen_without_change();
+                let lineage = screen.scrollback_lineage();
+                let clear_epoch = screen.history_clear_epoch();
+                let scrollback_rows = screen.total_scrollback_rows();
+                let alt_screen = screen.is_alternate_screen();
+                let now_anchor = ViewportSeedAnchor {
+                    total_lines_scrolled: lineage
+                        .evicted_lines
+                        .saturating_add(scrollback_rows as u64),
+                    history_epoch: clear_epoch,
+                    cols,
+                    rows,
+                    alt_screen,
+                };
+                if now_anchor == anchor {
+                    let mut writer = ReplaySpoolWriter::new();
+                    if let Ok(true) = screen.write_history_snapshot(&mut writer)
+                        && let Ok((spool, len)) = writer.finish()
+                        && len > 0
+                    {
+                        return HistoryPlan::Direct {
+                            spool,
+                            len,
+                            epoch: clear_epoch,
+                            cols,
+                            rows,
+                        };
+                    }
+                }
+                // Lineage, geometry, or image state changed between Phase 1 and Phase 2: capture a
+                // matched atomic reset + viewport + history (or full VT when images are present).
+                let mut vp_writer = ReplaySpoolWriter::new();
+                if let Ok(true) = screen.write_viewport_replay_bytes(&mut vp_writer)
+                    && let Ok((vp_spool, vp_len)) = vp_writer.finish()
+                {
+                    if scrollback_rows == 0 && !alt_screen {
+                        return HistoryPlan::AtomicViewportAndHistory {
+                            cols,
+                            rows,
+                            cell,
+                            vp_spool,
+                            vp_len,
+                            epoch: clear_epoch,
+                            hist: None,
+                        };
+                    }
+                    let mut hist_writer = ReplaySpoolWriter::new();
+                    if let Ok(true) = screen.write_history_snapshot(&mut hist_writer)
+                        && let Ok((hist_spool, hist_len)) = hist_writer.finish()
+                        && hist_len > 0
+                    {
+                        return HistoryPlan::AtomicViewportAndHistory {
+                            cols,
+                            rows,
+                            cell,
+                            vp_spool,
+                            vp_len,
+                            epoch: clear_epoch,
+                            hist: Some((hist_spool, hist_len)),
+                        };
+                    }
+                }
+                let mut full_writer = ReplaySpoolWriter::new();
+                let (spool, len) = screen
+                    .write_replay_bytes(&mut full_writer)
+                    .and_then(|()| full_writer.finish())
+                    .unwrap_or_else(|_| {
+                        let bytes = screen.export_replay_bytes();
+                        let len = bytes.len() as u64;
+                        (PaneReplayStorage::Memory(Cursor::new(bytes)), len)
+                    });
+                HistoryPlan::AtomicFullVt {
+                    cols,
+                    rows,
+                    cell,
+                    spool,
+                    len,
+                }
+            });
+
+        let Some(plan) = plan else {
+            return;
+        };
+        let mut added_bytes = 0u64;
+        if let Some(client) = self.client_mut(id) {
+            match plan {
+                HistoryPlan::Direct {
+                    spool,
+                    len,
+                    epoch,
+                    cols,
+                    rows,
+                } => {
+                    added_bytes = len;
+                    if let Some(seed) = client.seed.as_mut() {
+                        seed.history_snapshot = Some(PaneHistoryReplay {
+                            key,
+                            spool,
+                            remaining: len,
+                            started: false,
+                            mark_catching_up_on_finish: false,
+                            anchor_epoch: epoch,
+                            anchor_cols: cols,
+                            anchor_rows: rows,
+                        });
+                    }
+                }
+                HistoryPlan::AtomicViewportAndHistory {
+                    cols,
+                    rows,
+                    cell,
+                    vp_spool,
+                    vp_len,
+                    epoch,
+                    hist,
+                } => {
+                    let hist_len = hist.as_ref().map_or(0, |(_, l)| *l);
+                    let history_pending = hist.is_some();
+                    added_bytes = vp_len + hist_len;
+                    let _ = client.purge_outbox_pane(key);
+                    if let Some(seed) = client.seed.as_mut() {
+                        let _ = seed.drop_catch_up_pane(key);
+                        seed.manifest.insert(key, PaneSeedState::Replaying);
+                        seed.replay = Some(PaneSeedReplay {
+                            key,
+                            reset_frame: encode_control(&ServerMessage::PaneReset {
+                                pane_id: key.pane_id,
+                                generation: key.generation,
+                                cols,
+                                rows,
+                                cell_width: cell.width,
+                                cell_height: cell.height,
+                                history_pending,
+                            }),
+                            spool: vp_spool,
+                            remaining: vp_len,
+                            atomic_history: hist.map(|(spool, remaining)| PaneHistoryReplay {
+                                key,
+                                spool,
+                                remaining,
+                                started: false,
+                                mark_catching_up_on_finish: true,
+                                anchor_epoch: epoch,
+                                anchor_cols: cols,
+                                anchor_rows: rows,
+                            }),
+                        });
+                    }
+                }
+                HistoryPlan::AtomicFullVt {
+                    cols,
+                    rows,
+                    cell,
+                    spool,
+                    len,
+                } => {
+                    added_bytes = len;
+                    let _ = client.purge_outbox_pane(key);
+                    if let Some(seed) = client.seed.as_mut() {
+                        let _ = seed.drop_catch_up_pane(key);
+                        seed.manifest.insert(key, PaneSeedState::Replaying);
+                        seed.replay = Some(PaneSeedReplay {
+                            key,
+                            reset_frame: encode_control(&ServerMessage::PaneReset {
+                                pane_id: key.pane_id,
+                                generation: key.generation,
+                                cols,
+                                rows,
+                                cell_width: cell.width,
+                                cell_height: cell.height,
+                                history_pending: false,
+                            }),
+                            spool,
+                            remaining: len,
+                            atomic_history: None,
+                        });
+                    }
+                }
+            }
+        }
+        self.attach_seed_totals.replay_bytes += added_bytes;
     }
 
     fn pump_seed_catch_up(&mut self, id: ClientId, remaining: &mut usize) -> bool {

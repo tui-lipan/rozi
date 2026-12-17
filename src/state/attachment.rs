@@ -162,6 +162,8 @@ pub struct Attachment {
     /// so recency needs its own stamp. Read when something has to land the user on the session they
     /// were most recently on, such as disconnecting the host the current one lives on.
     pub parked_seq: u64,
+    /// True while a bounded `HistoryHydrationTick` timer is already scheduled for this attachment.
+    pub(crate) history_hydration_scheduled: bool,
 }
 
 impl Attachment {
@@ -269,6 +271,7 @@ impl Attachment {
             auto_created: false,
             engaged: false,
             parked_seq: 0,
+            history_hydration_scheduled: false,
         }
     }
 

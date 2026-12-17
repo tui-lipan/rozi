@@ -3,7 +3,7 @@
 pub(crate) mod attachments;
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -548,7 +548,7 @@ impl SessionClient {
                 protocol_min,
                 ..
             } => (
-                protocol::Capabilities::negotiated(capabilities.as_ref()),
+                protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref()),
                 rozi_version.clone(),
                 protocol_min
                     .filter(|min| min <= protocol_version)
@@ -1198,6 +1198,15 @@ impl SessionClient {
     pub fn rename(&self, name: String) {
         self.send_control(ClientMessage::Rename { name });
     }
+    /// Ask the server for a single-pane full VT replay (fallback when a binary history snapshot
+    /// fails to reassemble, decode, or apply without tearing down the session connection).
+    pub(crate) fn request_pane_replay(&self, pane_id: PaneId, generation: u64) {
+        self.send_control(ClientMessage::RequestPaneReplay {
+            pane_id,
+            generation,
+        });
+    }
+
     /// End this transport so reconnect obtains a complete retained replay.
     pub(crate) fn end_for_replay(&self) {
         if let Some(transport) = &self.transport {
@@ -1337,6 +1346,18 @@ impl InboundTarget {
         }
     }
 
+    fn send_event(
+        &self,
+        event: InboundEvent,
+        bytes: usize,
+        shutdown: Option<&AtomicBool>,
+    ) -> std::result::Result<(), ()> {
+        match self {
+            Self::Channel(_) => Ok(()),
+            Self::Mailbox(mailbox) => mailbox.push_event_weighted(event, bytes, shutdown),
+        }
+    }
+
     fn disconnected(&self) {
         if let Self::Mailbox(mailbox) = self {
             mailbox.disconnected();
@@ -1344,11 +1365,57 @@ impl InboundTarget {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum InboundEvent {
     Frame(Box<Frame<ServerMessage>>),
+    /// A validated binary scrollback history snapshot decoded off the UI thread.
+    HistorySnapshot {
+        pane_id: PaneId,
+        generation: u64,
+        snapshot: Box<tui_lipan::TerminalHistorySnapshot>,
+    },
+    /// Binary history snapshot reassembly or decode failed; the UI should request a single-pane
+    /// full VT replay instead of disconnecting.
+    HistorySnapshotFallback {
+        pane_id: PaneId,
+        generation: u64,
+    },
     Disconnected,
     Failed(String),
+}
+
+#[cfg(test)]
+impl PartialEq for InboundEvent {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Frame(a), Self::Frame(b)) => a == b,
+            (
+                Self::HistorySnapshot {
+                    pane_id: p1,
+                    generation: g1,
+                    snapshot: s1,
+                },
+                Self::HistorySnapshot {
+                    pane_id: p2,
+                    generation: g2,
+                    snapshot: s2,
+                },
+            ) => p1 == p2 && g1 == g2 && s1.remaining_rows() == s2.remaining_rows(),
+            (
+                Self::HistorySnapshotFallback {
+                    pane_id: p1,
+                    generation: g1,
+                },
+                Self::HistorySnapshotFallback {
+                    pane_id: p2,
+                    generation: g2,
+                },
+            ) => p1 == p2 && g1 == g2,
+            (Self::Disconnected, Self::Disconnected) => true,
+            (Self::Failed(a), Self::Failed(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 pub struct InboundMailbox {
@@ -1457,6 +1524,63 @@ impl InboundMailbox {
         }
         self.schedule();
         Ok(())
+    }
+
+    fn push_event_weighted_if(
+        self: &Arc<Self>,
+        event: InboundEvent,
+        bytes: usize,
+        worker_stop: Option<&AtomicBool>,
+        shutdown: Option<&AtomicBool>,
+        keep: impl FnOnce() -> bool,
+    ) -> std::result::Result<(), ()> {
+        if self.ended.load(Ordering::Acquire) {
+            return Err(());
+        }
+        let capacity = self.queue.stats().capacity;
+        // Charge real byte weight for decoded snapshots so a slow UI backpressures the decoder
+        // worker, while clamping each snapshot and reserving headroom so live echo and control
+        // frames never block behind decoded snapshots on the transport reader thread.
+        let max_weight = (capacity / 4).max(1).min(capacity);
+        let weight = bytes.min(max_weight);
+        let reserve_headroom = if weight > 0 {
+            (capacity / 4).min(capacity.saturating_sub(weight))
+        } else {
+            0
+        };
+        match self.queue.push_blocking_if(
+            event,
+            weight,
+            reserve_headroom,
+            worker_stop,
+            shutdown,
+            keep,
+        ) {
+            Ok(true) => {
+                self.schedule();
+                Ok(())
+            }
+            Ok(false) => Ok(()),
+            Err(error) => {
+                if worker_stop.is_some_and(|sig| sig.load(Ordering::Acquire))
+                    || shutdown.is_some_and(|sig| sig.load(Ordering::Relaxed))
+                    || self.ended.load(Ordering::Acquire)
+                {
+                    return Err(());
+                }
+                self.fail(inbound_push_error_message(&error, weight, capacity));
+                Err(())
+            }
+        }
+    }
+
+    fn push_event_weighted(
+        self: &Arc<Self>,
+        event: InboundEvent,
+        bytes: usize,
+        shutdown: Option<&AtomicBool>,
+    ) -> std::result::Result<(), ()> {
+        self.push_event_weighted_if(event, bytes, None, shutdown, || true)
     }
 
     pub(crate) fn activate(self: &Arc<Self>) {
@@ -1639,6 +1763,9 @@ fn inbound_frame_bytes(frame: &Frame<ServerMessage>) -> usize {
         Frame::PaneOutput { bytes, .. } => bytes
             .len()
             .saturating_add(protocol::PANE_OUTPUT_FRAME_OVERHEAD),
+        Frame::PaneHistorySnapshot { bytes, .. } => bytes
+            .len()
+            .saturating_add(protocol::PANE_HISTORY_SNAPSHOT_OVERHEAD),
         Frame::PresentationAcks(acks) => 5 + acks.len() * 21,
         Frame::AcquisitionAcks(acks) => 5 + acks.len() * 21,
         Frame::PresentationInterest(interest) => 5 + interest.len() * 15,
@@ -1802,7 +1929,10 @@ fn handle_transport_frame(
         if outbound.try_push(pong, bytes).is_err() {
             return TransportFrameDisposition::Disconnect;
         }
-        if request_metrics_on_heartbeat && let Some(pending) = metrics_request_pending {
+        if request_metrics_on_heartbeat
+            && (seq & protocol::HISTORY_PACE_PING_FLAG) == 0
+            && let Some(pending) = metrics_request_pending
+        {
             try_enqueue_runtime_metrics_request(outbound, pending);
         }
         return TransportFrameDisposition::Consumed;
@@ -1981,6 +2111,320 @@ fn enqueue_acquisition_acks(
         .is_ok()
 }
 
+/// Maximum concurrent incomplete `PaneHistorySnapshot` streams retained off-thread before
+/// rejecting new incomplete streams into per-pane VT fallback.
+const MAX_PENDING_HISTORY_SNAPSHOTS: usize = 64;
+/// Maximum total raw bytes buffered across pending reassembly buffers plus queued worker decode
+/// jobs on a single connection. Keeps multi-pane large histories (e.g. 8 panes × ~10 MiB Han)
+/// from tripping spurious full-VT fallbacks while still bounding total client memory.
+const MAX_TOTAL_HISTORY_SNAPSHOT_BYTES: usize = 128 * 1024 * 1024;
+/// Bound for per-stream failure deduplication entries so a misbehaving peer cannot grow the set.
+const MAX_FAILED_HISTORY_STREAMS: usize = 256;
+
+/// Bounded transport-reader reassembler for chunked `PaneHistorySnapshot` frames.
+///
+/// Only reassembles raw payload bytes; actual `TerminalHistorySnapshot::decode` runs on a
+/// dedicated [`HistoryDecodeWorker`] thread so large histories never block live output frames on
+/// the connection reader.
+#[derive(Default)]
+struct HistorySnapshotReassembler {
+    pending: std::collections::HashMap<(PaneId, u64), Vec<u8>>,
+    failed: std::collections::HashSet<(PaneId, u64)>,
+    total_bytes: usize,
+}
+
+enum ReassembledHistory {
+    Incomplete,
+    Complete(Vec<u8>),
+    Fallback,
+}
+
+impl HistorySnapshotReassembler {
+    fn clear_pane(&mut self, pane_id: PaneId, _generation: u64) {
+        let mut removed_bytes = 0usize;
+        self.pending.retain(|&(id, _), buf| {
+            if id == pane_id {
+                removed_bytes = removed_bytes.saturating_add(buf.len());
+                false
+            } else {
+                true
+            }
+        });
+        self.failed.retain(|&(id, _)| id != pane_id);
+        self.total_bytes = self.total_bytes.saturating_sub(removed_bytes);
+    }
+
+    fn record_failure(&mut self, key: (PaneId, u64)) -> ReassembledHistory {
+        if self.failed.contains(&key) {
+            return ReassembledHistory::Incomplete;
+        }
+        if self.failed.len() >= MAX_FAILED_HISTORY_STREAMS {
+            self.failed.clear();
+        }
+        self.failed.insert(key);
+        ReassembledHistory::Fallback
+    }
+
+    fn push(
+        &mut self,
+        pane_id: PaneId,
+        generation: u64,
+        flags: u8,
+        chunk: Vec<u8>,
+        queued_decode_bytes: usize,
+    ) -> ReassembledHistory {
+        let valid_flags =
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_START | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END;
+        let key = (pane_id, generation);
+        if flags & !valid_flags != 0 {
+            self.clear_pane(pane_id, generation);
+            return self.record_failure(key);
+        }
+        let start = flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_START != 0;
+        let end = flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_END != 0;
+
+        if start {
+            self.clear_pane(pane_id, generation);
+            if chunk.len() > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+                || self
+                    .total_bytes
+                    .saturating_add(queued_decode_bytes)
+                    .saturating_add(chunk.len())
+                    > MAX_TOTAL_HISTORY_SNAPSHOT_BYTES
+            {
+                return self.record_failure(key);
+            }
+            if end {
+                return ReassembledHistory::Complete(chunk);
+            }
+            if self.pending.len() >= MAX_PENDING_HISTORY_SNAPSHOTS {
+                return self.record_failure(key);
+            }
+            self.total_bytes += chunk.len();
+            self.pending.insert(key, chunk);
+            return ReassembledHistory::Incomplete;
+        }
+
+        // Non-START chunk without an active buffer is rejected cleanly once per stream.
+        let Some(existing_len) = self.pending.get(&key).map(Vec::len) else {
+            return self.record_failure(key);
+        };
+        if self
+            .total_bytes
+            .saturating_add(queued_decode_bytes)
+            .saturating_add(chunk.len())
+            > MAX_TOTAL_HISTORY_SNAPSHOT_BYTES
+            || existing_len.saturating_add(chunk.len()) > protocol::MAX_HISTORY_SNAPSHOT_BYTES
+        {
+            self.clear_pane(pane_id, generation);
+            return self.record_failure(key);
+        }
+        if let Some(buf) = self.pending.get_mut(&key) {
+            buf.extend_from_slice(&chunk);
+            self.total_bytes += chunk.len();
+        }
+        if !end {
+            return ReassembledHistory::Incomplete;
+        }
+        let raw = self.pending.remove(&key).unwrap_or_default();
+        self.total_bytes = self.total_bytes.saturating_sub(raw.len());
+        ReassembledHistory::Complete(raw)
+    }
+}
+
+struct HistoryDecodeJob {
+    pane_id: PaneId,
+    generation: u64,
+    reset_seq: u64,
+    raw: Vec<u8>,
+}
+
+/// Dedicated per-connection worker thread that decodes reassembled `TLNH` payloads off both the UI
+/// thread and the transport reader thread, so large histories never delay live echo frames.
+struct HistoryDecodeWorker {
+    tx: Option<mpsc::Sender<HistoryDecodeJob>>,
+    handle: Option<thread::JoinHandle<()>>,
+    in_flight_bytes: Arc<AtomicUsize>,
+    reset_epochs: Arc<Mutex<std::collections::HashMap<PaneId, u64>>>,
+    worker_stop: Arc<AtomicBool>,
+}
+
+impl HistoryDecodeWorker {
+    fn new() -> Self {
+        Self {
+            tx: None,
+            handle: None,
+            in_flight_bytes: Arc::new(AtomicUsize::new(0)),
+            reset_epochs: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            worker_stop: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn in_flight_bytes(&self) -> usize {
+        self.in_flight_bytes.load(Ordering::Acquire)
+    }
+
+    fn bump_reset_epoch(&self, pane_id: PaneId) {
+        let mut epochs = self.reset_epochs.lock().expect("reset epochs poisoned");
+        let entry = epochs.entry(pane_id).or_insert(0);
+        *entry = entry.wrapping_add(1);
+    }
+
+    fn current_reset_epoch(&self, pane_id: PaneId) -> u64 {
+        self.reset_epochs
+            .lock()
+            .expect("reset epochs poisoned")
+            .get(&pane_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn submit(
+        &mut self,
+        pane_id: PaneId,
+        generation: u64,
+        raw: Vec<u8>,
+        mailbox: Option<Arc<InboundMailbox>>,
+        shutdown: Option<&Arc<AtomicBool>>,
+    ) -> bool {
+        let Some(mailbox) = mailbox else {
+            return true;
+        };
+        let reset_seq = self.current_reset_epoch(pane_id);
+        let raw_len = raw.len();
+        if self.tx.is_none() {
+            let (tx, rx) = mpsc::channel::<HistoryDecodeJob>();
+            let in_flight = Arc::clone(&self.in_flight_bytes);
+            let epochs = Arc::clone(&self.reset_epochs);
+            let worker_stop = Arc::clone(&self.worker_stop);
+            let shutdown_flag = shutdown.cloned();
+            let mailbox_worker = Arc::clone(&mailbox);
+            let spawned = thread::Builder::new()
+                .name("rozi-history-decode".to_string())
+                .spawn(move || {
+                    while let Ok(job) = rx.recv() {
+                        let len = job.raw.len();
+                        if worker_stop.load(Ordering::Acquire)
+                            || shutdown_flag
+                                .as_ref()
+                                .is_some_and(|sig| sig.load(Ordering::Relaxed))
+                        {
+                            in_flight.fetch_sub(len, Ordering::AcqRel);
+                            break;
+                        }
+                        let still_current = || {
+                            epochs
+                                .lock()
+                                .expect("reset epochs poisoned")
+                                .get(&job.pane_id)
+                                .copied()
+                                .unwrap_or(0)
+                                == job.reset_seq
+                        };
+                        if !still_current() {
+                            in_flight.fetch_sub(len, Ordering::AcqRel);
+                            continue;
+                        }
+                        let decoded = tui_lipan::TerminalHistorySnapshot::decode(&job.raw);
+                        drop(job.raw);
+                        in_flight.fetch_sub(len, Ordering::AcqRel);
+                        if !still_current() {
+                            continue;
+                        }
+                        let (event, weight) = match decoded {
+                            Ok(snapshot) => (
+                                InboundEvent::HistorySnapshot {
+                                    pane_id: job.pane_id,
+                                    generation: job.generation,
+                                    snapshot: Box::new(snapshot),
+                                },
+                                len,
+                            ),
+                            Err(_) => (
+                                InboundEvent::HistorySnapshotFallback {
+                                    pane_id: job.pane_id,
+                                    generation: job.generation,
+                                },
+                                0,
+                            ),
+                        };
+                        // Re-check `still_current` atomically under the mailbox lock after waiting
+                        // for capacity so a decoded snapshot can never be queued after a newer
+                        // same-generation `PaneReset` or `Exited`.
+                        if mailbox_worker
+                            .push_event_weighted_if(
+                                event,
+                                weight,
+                                Some(&worker_stop),
+                                shutdown_flag.as_deref(),
+                                still_current,
+                            )
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            match spawned {
+                Ok(handle) => {
+                    self.tx = Some(tx);
+                    self.handle = Some(handle);
+                }
+                Err(_) => {
+                    // Thread spawn failed: fall back synchronously rather than dropping history.
+                    let event = match tui_lipan::TerminalHistorySnapshot::decode(&raw) {
+                        Ok(snapshot) => InboundEvent::HistorySnapshot {
+                            pane_id,
+                            generation,
+                            snapshot: Box::new(snapshot),
+                        },
+                        Err(_) => InboundEvent::HistorySnapshotFallback {
+                            pane_id,
+                            generation,
+                        },
+                    };
+                    let weight = if matches!(event, InboundEvent::HistorySnapshot { .. }) {
+                        raw_len
+                    } else {
+                        0
+                    };
+                    return mailbox
+                        .push_event_weighted(event, weight, shutdown.map(Arc::as_ref))
+                        .is_ok();
+                }
+            }
+        }
+        self.in_flight_bytes.fetch_add(raw_len, Ordering::AcqRel);
+        let job = HistoryDecodeJob {
+            pane_id,
+            generation,
+            reset_seq,
+            raw,
+        };
+        if let Some(tx) = &self.tx
+            && tx.send(job).is_ok()
+        {
+            true
+        } else {
+            self.in_flight_bytes.fetch_sub(raw_len, Ordering::AcqRel);
+            false
+        }
+    }
+
+    fn finish(mut self, mailbox: Option<&Arc<InboundMailbox>>, abort: bool) {
+        self.tx = None;
+        if abort {
+            self.worker_stop.store(true, Ordering::Release);
+        }
+        if let Some(mailbox) = mailbox {
+            mailbox.wake();
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 fn forward_inbound_trusted<R: std::io::Read>(
     trusted_local: bool,
     reader: &mut R,
@@ -1994,6 +2438,9 @@ fn forward_inbound_trusted<R: std::io::Read>(
     attachment_replies: Option<&attachments::Replies>,
 ) {
     let mut decoder = protocol::FrameDecoder::default();
+    let mut history_reassembler = HistorySnapshotReassembler::default();
+    let mut history_decoder = HistoryDecodeWorker::new();
+    let mut read_aborted = false;
     let mut watchdog = SilenceWatchdog::new(
         heartbeat_timeout,
         WAKE_GAP.min(heartbeat_timeout),
@@ -2033,6 +2480,64 @@ fn forward_inbound_trusted<R: std::io::Read>(
                         }
                         continue;
                     }
+                    if let Frame::Control(
+                        ServerMessage::PaneReset {
+                            pane_id,
+                            generation,
+                            ..
+                        }
+                        | ServerMessage::Exited {
+                            pane_id,
+                            local: false,
+                            generation,
+                            ..
+                        },
+                    ) = &frame
+                    {
+                        history_reassembler.clear_pane(*pane_id, *generation);
+                        history_decoder.bump_reset_epoch(*pane_id);
+                    }
+                    if let Frame::PaneHistorySnapshot {
+                        pane_id,
+                        generation,
+                        flags,
+                        bytes,
+                    } = frame
+                    {
+                        let queued = history_decoder.in_flight_bytes();
+                        match history_reassembler.push(pane_id, generation, flags, bytes, queued) {
+                            ReassembledHistory::Incomplete => {}
+                            ReassembledHistory::Complete(raw) => {
+                                if !history_decoder.submit(
+                                    pane_id,
+                                    generation,
+                                    raw,
+                                    inbound.mailbox(),
+                                    shutdown_signal,
+                                ) {
+                                    read_aborted = true;
+                                    break 'read;
+                                }
+                            }
+                            ReassembledHistory::Fallback => {
+                                if inbound
+                                    .send_event(
+                                        InboundEvent::HistorySnapshotFallback {
+                                            pane_id,
+                                            generation,
+                                        },
+                                        0,
+                                        shutdown_signal.map(Arc::as_ref),
+                                    )
+                                    .is_err()
+                                {
+                                    read_aborted = true;
+                                    break 'read;
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     match handle_transport_frame(
                         &frame,
                         outbound,
@@ -2043,7 +2548,10 @@ fn forward_inbound_trusted<R: std::io::Read>(
                     ) {
                         TransportFrameDisposition::Forward => {}
                         TransportFrameDisposition::Consumed => continue,
-                        TransportFrameDisposition::Disconnect => break 'read,
+                        TransportFrameDisposition::Disconnect => {
+                            read_aborted = true;
+                            break 'read;
+                        }
                     }
                     // Wait for client retention capacity before importing or acknowledging a file:
                     // the server keeps its obligation pinned until the ACK arrives, so a lagging
@@ -2053,27 +2561,41 @@ fn forward_inbound_trusted<R: std::io::Read>(
                         .wait_for_capacity(&frame, shutdown_signal.map(Arc::as_ref))
                         .is_err()
                     {
+                        read_aborted = true;
                         break 'read;
                     }
                     let mut acks = Vec::new();
                     if acquire_frame_media(&mut frame, trusted_local, &mut acks).is_err() {
+                        read_aborted = true;
                         break 'read;
                     }
                     if !enqueue_acquisition_acks(outbound, acks) {
+                        read_aborted = true;
                         break 'read;
                     }
                     if inbound.send(frame).is_err() {
+                        read_aborted = true;
                         break 'read;
                     }
                 }
                 Ok(None) => break,
-                Err(_) => break 'read,
+                Err(_) => {
+                    read_aborted = true;
+                    break 'read;
+                }
             }
         }
         if would_block {
             thread::sleep(Duration::from_millis(1));
         }
     }
+    let mailbox_ref = inbound.mailbox();
+    let abort_worker = read_aborted
+        || shutdown_signal.is_some_and(|sig| sig.load(Ordering::Relaxed))
+        || mailbox_ref
+            .as_ref()
+            .is_some_and(|m| m.ended.load(Ordering::Acquire));
+    history_decoder.finish(mailbox_ref.as_ref(), abort_worker);
     if let Some(replies) = attachment_replies {
         replies.disconnect();
     }
@@ -2417,6 +2939,39 @@ mod tests {
             outbound.try_pop().unwrap(),
             ClientOutbound::Control(ClientMessage::Pong { seq: 42 })
         );
+        assert!(inbound_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn history_pace_ping_replies_pong_without_requesting_metrics() {
+        let seq = protocol::HISTORY_PACE_PING_FLAG | 7;
+        let mut bytes = Vec::new();
+        protocol::write_frame(&mut bytes, &ServerMessage::Ping { seq }).unwrap();
+        let (inbound_tx, inbound_rx) = mpsc::channel();
+        let outbound = Arc::new(ByteQueue::new(MAX_CLIENT_OUTBOUND_BYTES));
+        let metrics_pending = Arc::new(AtomicBool::new(false));
+
+        forward_inbound(
+            &mut std::io::Cursor::new(bytes),
+            &InboundTarget::Channel(inbound_tx),
+            Some(&outbound),
+            None,
+            Some(&metrics_pending),
+            true,
+            None,
+            HEARTBEAT_TIMEOUT,
+            None,
+        );
+
+        assert_eq!(
+            outbound.try_pop().unwrap(),
+            ClientOutbound::Control(ClientMessage::Pong { seq })
+        );
+        assert!(
+            outbound.try_pop().is_none(),
+            "history-pace Ping must not trigger an extra RequestRuntimeMetrics frame"
+        );
+        assert!(!metrics_pending.load(Ordering::Acquire));
         assert!(inbound_rx.try_recv().is_err());
     }
 
@@ -3466,6 +4021,353 @@ mod acquisition_tests {
                 0,
                 false,
             ))
+        );
+    }
+
+    #[test]
+    fn history_snapshot_reassembler_rejects_orphan_oversized_and_corrupt_chunks_with_fallback() {
+        let mut wire = Vec::new();
+        // 1. Multiple chunks without START must trigger ONE deduplicated per-pane fallback, never disconnect.
+        protocol::write_pane_history_snapshot_frame(&mut wire, 7, 1, 0, b"orphan-1").unwrap();
+        protocol::write_pane_history_snapshot_frame(&mut wire, 7, 1, 0, b"orphan-2").unwrap();
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            7,
+            1,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+            b"orphan-3",
+        )
+        .unwrap();
+        // 2. Corrupt single-chunk TLNH decoded on worker thread triggers per-pane fallback, never disconnect.
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            8,
+            2,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_START | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+            b"TLNH\x01\x00corrupt",
+        )
+        .unwrap();
+        // 3. Intervening PaneReset clears a partial START buffer so a stale continuation falls back.
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            9,
+            3,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+            b"TLNH",
+        )
+        .unwrap();
+        protocol::write_frame(
+            &mut wire,
+            &ServerMessage::PaneReset {
+                pane_id: 9,
+                generation: 3,
+                cols: 40,
+                rows: 10,
+                cell_width: 0,
+                cell_height: 0,
+                history_pending: true,
+            },
+        )
+        .unwrap();
+        protocol::write_pane_history_snapshot_frame(
+            &mut wire,
+            9,
+            3,
+            protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+            b"stale-tail",
+        )
+        .unwrap();
+        // 4. Raw wire frame with unknown flag bit (0x80) reaches the reassembler and falls back
+        //    per pane instead of failing the whole connection in the frame decoder (S1).
+        {
+            let mut body = Vec::new();
+            body.extend_from_slice(&12u32.to_be_bytes());
+            body.extend_from_slice(&4u64.to_be_bytes());
+            body.push(0u8); // shared
+            body.push(0x80 | protocol::PANE_HISTORY_SNAPSHOT_FLAG_START);
+            body.extend_from_slice(b"future");
+            wire.extend_from_slice(&((1 + body.len()) as u32).to_be_bytes());
+            wire.push(0x80 | 7); // FRAME_KIND_PANE_HISTORY_SNAPSHOT
+            wire.extend_from_slice(&body);
+        }
+
+        let mailbox = InboundMailbox::for_test_with_limits(
+            MAX_CLIENT_INBOUND_BYTES,
+            MAX_CLIENT_INBOUND_MEDIA_BYTES,
+            MAX_CLIENT_INBOUND_MEDIA_FILES,
+        );
+        forward_inbound_trusted(
+            true,
+            &mut std::io::Cursor::new(wire),
+            &InboundTarget::Mailbox(Arc::clone(&mailbox)),
+            None,
+            None,
+            None,
+            false,
+            None,
+            HEARTBEAT_TIMEOUT,
+            None,
+        );
+
+        let mut events = Vec::new();
+        while let Some((event, _, _)) = mailbox.pop() {
+            events.push(event);
+        }
+        assert!(
+            matches!(events.last(), Some(InboundEvent::Disconnected)),
+            "stream must end cleanly without Failed: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, InboundEvent::Failed(_))),
+            "none of the bad history streams may fail the connection: {events:?}"
+        );
+        let fallback_count = |pane: PaneId, expected_gen: u64| {
+            events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        InboundEvent::HistorySnapshotFallback {
+                            pane_id,
+                            generation
+                        } if *pane_id == pane && *generation == expected_gen
+                    )
+                })
+                .count()
+        };
+        assert_eq!(
+            fallback_count(7, 1),
+            1,
+            "orphan chunks must deduplicate to 1 fallback"
+        );
+        assert_eq!(fallback_count(8, 2), 1, "corrupt TLNH must fall back once");
+        assert_eq!(
+            fallback_count(9, 3),
+            1,
+            "stale tail after PaneReset must fall back once"
+        );
+        assert_eq!(
+            fallback_count(12, 4),
+            1,
+            "unknown flag bit must fall back per pane"
+        );
+
+        // 5. Direct cap test: exceeding MAX_HISTORY_SNAPSHOT_BYTES clears state and falls back.
+        let mut reassembler = HistorySnapshotReassembler::default();
+        assert!(matches!(
+            reassembler.push(
+                10,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                vec![0u8; 1024],
+                0,
+            ),
+            ReassembledHistory::Incomplete
+        ));
+        assert!(matches!(
+            reassembler.push(10, 1, 0, vec![0u8; protocol::MAX_HISTORY_SNAPSHOT_BYTES], 0),
+            ReassembledHistory::Fallback
+        ));
+        assert_eq!(reassembler.total_bytes, 0);
+        assert!(reassembler.pending.is_empty());
+
+        // 6. Concurrent incomplete stream count is capped at MAX_PENDING_HISTORY_SNAPSHOTS.
+        for pane_id in 100..100 + MAX_PENDING_HISTORY_SNAPSHOTS as u32 {
+            assert!(matches!(
+                reassembler.push(
+                    pane_id,
+                    1,
+                    protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                    Vec::new(),
+                    0,
+                ),
+                ReassembledHistory::Incomplete
+            ));
+        }
+        assert!(matches!(
+            reassembler.push(
+                100 + MAX_PENDING_HISTORY_SNAPSHOTS as u32,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START,
+                Vec::new(),
+                0,
+            ),
+            ReassembledHistory::Fallback
+        ));
+
+        // 7. S2: valid decoded snapshot charges real byte weight in InboundMailbox.
+        #[cfg(feature = "native-engine")]
+        {
+            let mut src = tui_lipan::TerminalScreen::with_engine(
+                tui_lipan::TerminalEngineKind::Native,
+                4,
+                40,
+                100,
+            );
+            for i in 0..20 {
+                src.process_bytes(format!("weighted row {i:03}\r\n").as_bytes());
+            }
+            let mut snap_bytes = Vec::new();
+            assert!(src.write_history_snapshot(&mut snap_bytes).unwrap());
+            assert!(!snap_bytes.is_empty());
+
+            let mut valid_wire = Vec::new();
+            protocol::write_pane_history_snapshot_frame(
+                &mut valid_wire,
+                20,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START
+                    | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+                &snap_bytes,
+            )
+            .unwrap();
+            let weighted_mailbox = InboundMailbox::for_test_with_limits(
+                MAX_CLIENT_INBOUND_BYTES,
+                MAX_CLIENT_INBOUND_MEDIA_BYTES,
+                MAX_CLIENT_INBOUND_MEDIA_FILES,
+            );
+            forward_inbound_trusted(
+                true,
+                &mut std::io::Cursor::new(valid_wire),
+                &InboundTarget::Mailbox(Arc::clone(&weighted_mailbox)),
+                None,
+                None,
+                None,
+                false,
+                None,
+                HEARTBEAT_TIMEOUT,
+                None,
+            );
+            let (ev, weight, _) = weighted_mailbox.pop().expect("decoded snapshot event");
+            assert!(matches!(
+                ev,
+                InboundEvent::HistorySnapshot { pane_id: 20, .. }
+            ));
+            assert_eq!(weight, snap_bytes.len());
+        }
+    }
+
+    #[cfg(feature = "native-engine")]
+    #[test]
+    fn decoded_snapshot_never_lands_after_later_pane_reset() {
+        let mut src = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            4,
+            80,
+            5000,
+        );
+        for i in 0..3000 {
+            src.process_bytes(
+                format!("stale history row {i:05} lorem ipsum dolor sit amet\r\n").as_bytes(),
+            );
+        }
+        let mut snap = Vec::new();
+        assert!(src.write_history_snapshot(&mut snap).unwrap());
+        let mut stale_after_reset = 0;
+        for _round in 0..10 {
+            let mut wire = Vec::new();
+            protocol::write_pane_history_snapshot_frame(
+                &mut wire,
+                20,
+                1,
+                protocol::PANE_HISTORY_SNAPSHOT_FLAG_START
+                    | protocol::PANE_HISTORY_SNAPSHOT_FLAG_END,
+                &snap,
+            )
+            .unwrap();
+            for _ in 0..400 {
+                protocol::write_frame(
+                    &mut wire,
+                    &ServerMessage::PaneReset {
+                        pane_id: 21,
+                        generation: 1,
+                        cols: 80,
+                        rows: 4,
+                        cell_width: 0,
+                        cell_height: 0,
+                        history_pending: false,
+                    },
+                )
+                .unwrap();
+            }
+            protocol::write_frame(
+                &mut wire,
+                &ServerMessage::PaneReset {
+                    pane_id: 20,
+                    generation: 1,
+                    cols: 80,
+                    rows: 4,
+                    cell_width: 0,
+                    cell_height: 0,
+                    history_pending: false,
+                },
+            )
+            .unwrap();
+            for _ in 0..50 {
+                protocol::write_frame(
+                    &mut wire,
+                    &ServerMessage::PaneReset {
+                        pane_id: 21,
+                        generation: 1,
+                        cols: 80,
+                        rows: 4,
+                        cell_width: 0,
+                        cell_height: 0,
+                        history_pending: false,
+                    },
+                )
+                .unwrap();
+            }
+            let mailbox = InboundMailbox::for_test_with_limits(
+                8 * 1024,
+                MAX_CLIENT_INBOUND_MEDIA_BYTES,
+                MAX_CLIENT_INBOUND_MEDIA_FILES,
+            );
+            let drain_box = Arc::clone(&mailbox);
+            let drainer = thread::spawn(move || {
+                let mut order = Vec::new();
+                loop {
+                    thread::sleep(Duration::from_micros(200));
+                    match drain_box.pop() {
+                        Some((InboundEvent::Disconnected, _, _))
+                        | Some((InboundEvent::Failed(_), _, _)) => break,
+                        Some((InboundEvent::HistorySnapshot { pane_id: 20, .. }, _, _)) => {
+                            order.push("snapshot")
+                        }
+                        Some((InboundEvent::Frame(f), _, _)) => {
+                            if matches!(
+                                *f,
+                                Frame::Control(ServerMessage::PaneReset { pane_id: 20, .. })
+                            ) {
+                                order.push("reset");
+                            }
+                        }
+                        Some(_) => {}
+                        None => thread::sleep(Duration::from_micros(300)),
+                    }
+                }
+                order
+            });
+            forward_inbound_trusted(
+                true,
+                &mut std::io::Cursor::new(wire),
+                &InboundTarget::Mailbox(Arc::clone(&mailbox)),
+                None,
+                None,
+                None,
+                false,
+                None,
+                HEARTBEAT_TIMEOUT,
+                None,
+            );
+            let order = drainer.join().unwrap();
+            if order.as_slice() == ["reset", "snapshot"] {
+                stale_after_reset += 1;
+            }
+        }
+        assert_eq!(
+            stale_after_reset, 0,
+            "stale snapshot must never be delivered after a later same-generation PaneReset"
         );
     }
 }

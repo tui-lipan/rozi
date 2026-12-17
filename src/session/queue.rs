@@ -451,6 +451,51 @@ impl<T> ByteQueue<T> {
         Ok(())
     }
 
+    /// Wait for capacity (preserving `reserve_headroom` bytes for higher-priority producers), then
+    /// atomically check `keep` under the queue mutex before inserting `value`.
+    ///
+    /// Returns `Ok(true)` if inserted, `Ok(false)` if `keep()` returned `false` (stale item
+    /// dropped without queueing), or `Err(PushError::Closed)` if closed or stopped while waiting.
+    pub(crate) fn push_blocking_if(
+        &self,
+        value: T,
+        bytes: usize,
+        reserve_headroom: usize,
+        stop_a: Option<&AtomicBool>,
+        stop_b: Option<&AtomicBool>,
+        keep: impl FnOnce() -> bool,
+    ) -> Result<bool, PushError<T>> {
+        let media = MediaWeight::default();
+        if self.exceeds_entry_limits(bytes, media) {
+            return Err(PushError::TooLarge(value));
+        }
+        let max_fill = self.capacity.saturating_sub(reserve_headroom).max(bytes);
+        let stopped = || {
+            stop_a.is_some_and(|sig| sig.load(Ordering::Acquire))
+                || stop_b.is_some_and(|sig| sig.load(Ordering::Acquire))
+        };
+        let mut state = self.state.lock().expect("byte queue poisoned");
+        while !state.closed && !stopped() && state.bytes.saturating_add(bytes) > max_fill {
+            state = self.changed.wait(state).expect("byte queue poisoned");
+        }
+        if state.closed || stopped() {
+            return Err(PushError::Closed(value));
+        }
+        if !keep() {
+            return Ok(false);
+        }
+        state.entries.push_back(Entry {
+            value,
+            bytes,
+            media,
+            replacement: None,
+        });
+        state.bytes += bytes;
+        state.record_high_water();
+        self.changed.notify_all();
+        Ok(true)
+    }
+
     #[cfg(test)]
     pub(crate) fn try_pop(&self) -> Option<T> {
         self.try_pop_with_bytes_and_more()

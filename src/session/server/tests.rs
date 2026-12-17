@@ -331,6 +331,13 @@ pub(super) enum DecodedOutboxFrame {
         generation: u64,
         bytes: Vec<u8>,
     },
+    #[cfg_attr(not(feature = "native-engine"), allow(dead_code))]
+    HistorySnapshot {
+        pane_id: PaneId,
+        generation: u64,
+        flags: u8,
+        bytes: Vec<u8>,
+    },
 }
 
 pub(super) fn decode_outbox_frames(client: &ClientConn) -> Vec<DecodedOutboxFrame> {
@@ -357,6 +364,17 @@ pub(super) fn decode_outbox_frames(client: &ClientConn) -> Vec<DecodedOutboxFram
                     generation,
                     bytes,
                 }),
+                Some(Frame::PaneHistorySnapshot {
+                    pane_id,
+                    generation,
+                    flags,
+                    bytes,
+                }) => Some(DecodedOutboxFrame::HistorySnapshot {
+                    pane_id,
+                    generation,
+                    flags,
+                    bytes,
+                }),
                 _ => None,
             }
         })
@@ -378,6 +396,7 @@ fn install_manual_replay(
         reset_frame: None,
         spool: PaneReplayStorage::Memory(Cursor::new(bytes)),
         remaining,
+        atomic_history: None,
     });
     server.client_mut(client_id).unwrap().seed = Some(seed);
 }
@@ -1339,8 +1358,15 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
     pane.rows = 32;
     pane.terminal = crate::pane::engine::screen(pane.rows, pane.cols, 5_000);
     let mut input = Vec::new();
-    for _ in 0..3_000 {
-        input.extend(std::iter::repeat_n(b'x', usize::from(pane.cols) - 1));
+    // Use distinct lines so engines that deduplicate repeated rows (such as Native's patch-row
+    // compression) still export more than `SEED_MEMORY_SPOOL_LIMIT`.
+    for row in 0..3_000u32 {
+        let prefix = format!("{row:06}-");
+        input.extend_from_slice(prefix.as_bytes());
+        input.extend(std::iter::repeat_n(
+            b'a' + (row % 26) as u8,
+            usize::from(pane.cols) - 1 - prefix.len(),
+        ));
         input.extend_from_slice(b"\r\n");
     }
     pane.screen_mut().process_bytes(&input);
@@ -1350,6 +1376,13 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
     let mut server = SessionServer::new_named("dev");
     server.panes.insert(1, pane);
     let (client_id, _stream) = attach_client(&mut server);
+    // Exercise the full-VT replay spool path even when running tests under the Native engine.
+    server
+        .client_mut(client_id)
+        .unwrap()
+        .capabilities
+        .0
+        .remove(protocol::Capability::NativePaneSnapshot1.as_str());
     server.enqueue_attach_seeds(client_id);
     let key = PaneSeedKey {
         pane_id: 1,
@@ -2086,7 +2119,7 @@ fn queued_controls(server: &SessionServer, client_id: ClientId) -> Vec<ServerMes
         .into_iter()
         .filter_map(|frame| match frame {
             DecodedOutboxFrame::Control(message) => Some(*message),
-            DecodedOutboxFrame::Pane { .. } => None,
+            DecodedOutboxFrame::Pane { .. } | DecodedOutboxFrame::HistorySnapshot { .. } => None,
         })
         .collect()
 }
@@ -4718,7 +4751,7 @@ fn marked_input_is_answered_ahead_of_the_output_it_causes() {
             .iter()
             .filter_map(|frame| match frame {
                 DecodedOutboxFrame::Pane { bytes, .. } => Some(bytes.clone()),
-                DecodedOutboxFrame::Control(_) => None,
+                DecodedOutboxFrame::Control(_) | DecodedOutboxFrame::HistorySnapshot { .. } => None,
             })
             .flatten()
             .collect()
@@ -9482,7 +9515,7 @@ impl EventParityHarness {
                         conn.outbox_bytes = conn.outbox_bytes.saturating_sub(len);
                         match class {
                             OutboxClass::Normal => {}
-                            OutboxClass::SeedReplay => {
+                            OutboxClass::SeedReplay | OutboxClass::SeedHistory => {
                                 conn.seed_queued_bytes = conn.seed_queued_bytes.saturating_sub(len);
                             }
                             OutboxClass::SeedCatchUp => {
@@ -10332,7 +10365,7 @@ fn routed_drag_and_drop(
                 ServerMessage::PaneDragAndDrop { escape_codes, .. } => Some(escape_codes),
                 _ => None,
             },
-            DecodedOutboxFrame::Pane { .. } => None,
+            DecodedOutboxFrame::Pane { .. } | DecodedOutboxFrame::HistorySnapshot { .. } => None,
         })
         .flat_map(|codes| tui_lipan::dnd::OscScanner::default().scan(codes.as_bytes()))
         .flat_map(|(_, body)| decoder.push_body(&body))
@@ -10839,4 +10872,654 @@ fn test_conversation() -> RetainedResume {
         reported_at: 1,
         reported: false,
     }
+}
+
+#[test]
+fn request_pane_replay_schedules_single_pane_full_vt_resync_without_disconnect() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = test_pane(1);
+    pane1.screen_mut().process_bytes(b"pane-1-body\r\n");
+    let mut pane2 = test_pane(1);
+    pane2.screen_mut().process_bytes(b"pane-2-body\r\n");
+    server.panes.insert(1, pane1);
+    server.panes.insert(2, pane2);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    assert!(server.client_attached(client_id));
+
+    let responses = server.handle_message(
+        client_id,
+        ClientMessage::RequestPaneReplay {
+            pane_id: 2,
+            generation: 1,
+        },
+    );
+    assert!(responses.is_empty());
+    assert!(
+        server.client_attached(client_id),
+        "single-pane replay fallback must never disconnect the client"
+    );
+    assert!(server.has_runnable_seed_work());
+
+    while server.pump_attach_seeds() {}
+    let frames = decode_outbox_frames(server.client(client_id).unwrap());
+    let replayed_panes: Vec<PaneId> = frames
+        .iter()
+        .filter_map(|frame| match frame {
+            DecodedOutboxFrame::Pane { pane_id, .. } => Some(*pane_id),
+            _ => None,
+        })
+        .collect();
+    assert!(replayed_panes.contains(&2));
+    assert!(!replayed_panes.contains(&1));
+    assert!(
+        !frames
+            .iter()
+            .any(|frame| matches!(frame, DecodedOutboxFrame::HistorySnapshot { .. })),
+        "fallback resync must stream full VT replay rather than binary history snapshots"
+    );
+}
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_and_images() {
+    let make_native_pane = |generation: u64, rows: u16, cols: u16| {
+        let mut pane = test_pane(generation);
+        pane.cols = cols;
+        pane.rows = rows;
+        pane.terminal = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            rows,
+            cols,
+            500,
+        );
+        pane
+    };
+
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = make_native_pane(1, 6, 40);
+    for i in 0..30 {
+        pane1
+            .screen_mut()
+            .process_bytes(format!("p1-line-{i:03} 漢字\r\n").as_bytes());
+    }
+    let mut pane2 = make_native_pane(1, 6, 40);
+    for i in 0..30 {
+        pane2
+            .screen_mut()
+            .process_bytes(format!("p2-line-{i:03} 🚀\r\n").as_bytes());
+    }
+    // Pane 3 retains a Kitty image with zero scrollback -> must fall back to full VT replay.
+    let mut pane3 = make_native_pane(1, 6, 40);
+    pane3
+        .screen_mut()
+        .process_bytes(b"\x1b[2;3H\x1b_Ga=T,f=24,s=1,v=1,t=d,i=9,c=2,r=2,q=2;gICA\x1b\\");
+    assert_eq!(pane3.screen_mut().total_scrollback_rows(), 0);
+    assert_eq!(pane3.screen_mut().render_snapshot().images.len(), 1);
+
+    // Pane 4 is on the alternate screen while retaining primary scrollback -> Phase 2 must still
+    // queue and ship its primary scrollback even though active `total_scrollback_rows()` is 0.
+    let mut pane4 = make_native_pane(1, 6, 40);
+    for i in 0..30 {
+        pane4
+            .screen_mut()
+            .process_bytes(format!("p4-pri-{i:03}\r\n").as_bytes());
+    }
+    pane4.screen_mut().process_bytes(b"\x1b[?1049hALT4\r\n");
+    assert!(pane4.screen_mut().is_alternate_screen());
+    assert_eq!(pane4.screen_mut().total_scrollback_rows(), 0);
+
+    let p1_expected = {
+        let screen = pane1.screen_without_change();
+        screen.export_text(0, screen.total_text_lines())
+    };
+    server.panes.insert(1, pane1);
+    server.panes.insert(2, pane2);
+    server.panes.insert(3, pane3);
+    server.panes.insert(4, pane4);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    // Explicitly enable NativePaneSnapshot1 on this connection to exercise the two-phase server path.
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // Pump Phase 1 viewports (4 panes) before Phase 2 history begins.
+    for _ in 0..4 {
+        assert!(server.pump_attach_seeds());
+    }
+    // Simulate a Phase 1 -> Phase 2 resize + output race on pane 2 before Phase 2 exports pane 2.
+    {
+        let p2 = server.panes.get_mut(&2).unwrap();
+        p2.cols = 32;
+        p2.rows = 5;
+        p2.screen_mut().resize(5, 32);
+        p2.screen_mut().process_bytes(b"post-resize-line\r\n");
+    }
+    let p2_expected = {
+        let p2 = server.panes.get_mut(&2).unwrap();
+        let s = p2.screen_without_change();
+        s.export_text(0, s.total_text_lines())
+    };
+
+    while server.pump_attach_seeds() {}
+
+    let frames = decode_outbox_frames(server.client(client_id).unwrap());
+    let first_hist_idx = frames
+        .iter()
+        .position(|f| matches!(f, DecodedOutboxFrame::HistorySnapshot { .. }))
+        .expect("at least one binary history snapshot");
+    // Pane 1, 2, 3, and 4 viewports must all appear BEFORE the first binary history snapshot.
+    for pid in [1u32, 2, 3, 4] {
+        let first_vp = frames
+            .iter()
+            .position(|f| matches!(f, DecodedOutboxFrame::Pane { pane_id, .. } if *pane_id == pid))
+            .expect("phase 1 viewport frame");
+        assert!(
+            first_vp < first_hist_idx,
+            "pane {pid} viewport ({first_vp}) must precede first history snapshot ({first_hist_idx})"
+        );
+    }
+    // Pane 3 (Kitty image at sb=0) must never receive a HistorySnapshot frame.
+    assert!(
+        !frames
+            .iter()
+            .any(|f| matches!(f, DecodedOutboxFrame::HistorySnapshot { pane_id: 3, .. })),
+        "pane with Kitty graphics must stay on full VT replay"
+    );
+
+    // Reconstruct pane 1 and raced pane 2 on fresh Native screens and verify exact full-grid parity.
+    let mut dst1 =
+        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
+    let mut dst2 =
+        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
+    let mut dst3 =
+        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
+    let mut dst4 =
+        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
+    let mut raw1 = Vec::new();
+    let mut raw2 = Vec::new();
+    let mut raw4 = Vec::new();
+    for frame in &frames {
+        match frame {
+            DecodedOutboxFrame::Control(msg) => {
+                if let ServerMessage::PaneReset {
+                    pane_id,
+                    cols,
+                    rows,
+                    ..
+                } = msg.as_ref()
+                {
+                    match *pane_id {
+                        1 => {
+                            dst1 = tui_lipan::TerminalScreen::with_engine(
+                                tui_lipan::TerminalEngineKind::Native,
+                                *rows,
+                                *cols,
+                                500,
+                            );
+                        }
+                        2 => {
+                            dst2 = tui_lipan::TerminalScreen::with_engine(
+                                tui_lipan::TerminalEngineKind::Native,
+                                *rows,
+                                *cols,
+                                500,
+                            );
+                            raw2.clear();
+                        }
+                        3 => {
+                            dst3 = tui_lipan::TerminalScreen::with_engine(
+                                tui_lipan::TerminalEngineKind::Native,
+                                *rows,
+                                *cols,
+                                500,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            DecodedOutboxFrame::Pane {
+                pane_id: 1, bytes, ..
+            } => {
+                dst1.process_bytes(bytes);
+            }
+            DecodedOutboxFrame::Pane {
+                pane_id: 2, bytes, ..
+            } => {
+                dst2.process_bytes(bytes);
+            }
+            DecodedOutboxFrame::Pane {
+                pane_id: 3, bytes, ..
+            } => {
+                dst3.process_bytes(bytes);
+            }
+            DecodedOutboxFrame::Pane {
+                pane_id: 4, bytes, ..
+            } => {
+                dst4.process_bytes(bytes);
+            }
+            DecodedOutboxFrame::HistorySnapshot {
+                pane_id: 1,
+                generation,
+                flags,
+                bytes,
+            } => {
+                assert_eq!(*generation, 1);
+                if flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_START != 0 {
+                    raw1.clear();
+                }
+                raw1.extend_from_slice(bytes);
+                if flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_END != 0 {
+                    let mut snap = tui_lipan::TerminalHistorySnapshot::decode(&raw1).unwrap();
+                    dst1.prepend_history_snapshot(&mut snap, None).unwrap();
+                }
+            }
+            DecodedOutboxFrame::HistorySnapshot {
+                pane_id: 2,
+                flags,
+                bytes,
+                ..
+            } => {
+                if flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_START != 0 {
+                    raw2.clear();
+                }
+                raw2.extend_from_slice(bytes);
+                if flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_END != 0 {
+                    let mut snap = tui_lipan::TerminalHistorySnapshot::decode(&raw2).unwrap();
+                    dst2.prepend_history_snapshot(&mut snap, None).unwrap();
+                }
+            }
+            DecodedOutboxFrame::HistorySnapshot {
+                pane_id: 4,
+                flags,
+                bytes,
+                ..
+            } => {
+                if flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_START != 0 {
+                    raw4.clear();
+                }
+                raw4.extend_from_slice(bytes);
+                if flags & protocol::PANE_HISTORY_SNAPSHOT_FLAG_END != 0 {
+                    let mut snap = tui_lipan::TerminalHistorySnapshot::decode(&raw4).unwrap();
+                    dst4.prepend_history_snapshot(&mut snap, None).unwrap();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(dst1.export_text(0, dst1.total_text_lines()), p1_expected);
+    assert_eq!(dst2.export_text(0, dst2.total_text_lines()), p2_expected);
+    assert_eq!(dst3.render_snapshot().images.len(), 1);
+    assert_eq!(dst3.render_snapshot().images[0].image_id, 9);
+    assert!(dst4.is_alternate_screen());
+    dst4.process_bytes(b"\x1b[?1049l");
+    let p4_text = dst4.export_text(0, dst4.total_text_lines());
+    assert!(
+        p4_text.contains("p4-pri-000") && p4_text.contains("p4-pri-029"),
+        "alt-screen primary scrollback must survive two-phase attach: {p4_text:?}"
+    );
+}
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn live_output_preempts_own_phase2_history_and_shed_resync_reuses_binary_history() {
+    let make_native_pane = |generation: u64, rows: u16, cols: u16| {
+        let mut pane = test_pane(generation);
+        pane.cols = cols;
+        pane.rows = rows;
+        pane.terminal = tui_lipan::TerminalScreen::with_engine(
+            tui_lipan::TerminalEngineKind::Native,
+            rows,
+            cols,
+            5_000,
+        );
+        pane
+    };
+
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = make_native_pane(1, 6, 80);
+    // Generate enough non-repetitive history to span multiple 64 KiB TLNH chunks.
+    for i in 0..2_500u32 {
+        pane1.screen_mut().process_bytes(
+            format!(
+                "row-{i:05}-{} \x1b[3{}mval\x1b[m\r\n",
+                i.wrapping_mul(2_654_435_761),
+                i % 7
+            )
+            .as_bytes(),
+        );
+    }
+    server.panes.insert(1, pane1);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // Phase 1 completes pane 1's viewport replay and marks history_pending = true.
+    assert!(server.pump_attach_seeds());
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    assert!(
+        server
+            .client(client_id)
+            .unwrap()
+            .seed
+            .as_ref()
+            .unwrap()
+            .pane_ready_for_live_output(key)
+    );
+
+    // Start Phase 2 history streaming for pane 1 so SeedHistory chunks sit in the outbox.
+    assert!(server.pump_attach_seeds());
+    assert!(
+        server
+            .client(client_id)
+            .unwrap()
+            .outbox
+            .iter()
+            .any(|f| f.class == OutboxClass::SeedHistory),
+        "Phase 2 must queue SeedHistory chunks"
+    );
+
+    // Deliver live keystroke echo on pane 1 WHILE pane 1's own TLNH history is queued/streaming.
+    server.broadcast_outbound(&ServerOutbound::PaneOutput {
+        pane_id: 1,
+        generation: 1,
+        local: false,
+        metadata: protocol::OutputMetadata::default(),
+        media: Vec::new(),
+        bytes: b"ECHO-KEY".to_vec(),
+    });
+
+    let outbox_classes: Vec<(OutboxClass, Option<PaneSeedKey>)> = server
+        .client(client_id)
+        .unwrap()
+        .outbox
+        .iter()
+        .map(|f| (f.class, f.pane))
+        .collect();
+    let live_idx = outbox_classes
+        .iter()
+        .position(|&(class, pane)| class == OutboxClass::Normal && pane == Some(key))
+        .expect("live output for pane 1 must bypass catch_up directly onto outbox");
+    let last_history_idx = outbox_classes
+        .iter()
+        .rposition(|&(class, _)| class == OutboxClass::SeedHistory)
+        .expect("SeedHistory chunk present");
+    assert!(
+        live_idx < last_history_idx,
+        "live output ({live_idx}) must preempt pane 1's own queued SeedHistory ({last_history_idx}): {outbox_classes:?}"
+    );
+
+    while server.pump_attach_seeds() {}
+    // Drain outbox and simulate a backpressure shed -> resync must reuse TLNH (S3).
+    {
+        let client = server.client_mut(client_id).unwrap();
+        client.outbox.clear();
+        client.outbox_bytes = 0;
+        client.seed_queued_bytes = 0;
+        client.seed_catch_up_queued_bytes = 0;
+        client.seed = None;
+        client.resync_pending.insert(key);
+    }
+    while server.pump_attach_seeds() {}
+    let shed_frames = decode_outbox_frames(server.client(client_id).unwrap());
+    assert!(
+        shed_frames
+            .iter()
+            .any(|f| matches!(f, DecodedOutboxFrame::HistorySnapshot { pane_id: 1, .. })),
+        "backpressure-shed resync on Native client must reuse compact two-phase TLNH"
+    );
+
+    // Explicit RequestPaneReplay fallback must still force full VT (no HistorySnapshot).
+    {
+        let client = server.client_mut(client_id).unwrap();
+        client.outbox.clear();
+        client.outbox_bytes = 0;
+        client.seed_queued_bytes = 0;
+        client.seed_catch_up_queued_bytes = 0;
+        client.seed = None;
+    }
+    server.handle_message(
+        client_id,
+        ClientMessage::RequestPaneReplay {
+            pane_id: 1,
+            generation: 1,
+        },
+    );
+    while server.pump_attach_seeds() {}
+    let fallback_frames = decode_outbox_frames(server.client(client_id).unwrap());
+    assert!(
+        !fallback_frames
+            .iter()
+            .any(|f| matches!(f, DecodedOutboxFrame::HistorySnapshot { .. })),
+        "explicit RequestPaneReplay must always stream full VT replay"
+    );
+}
+
+#[cfg(feature = "native-engine")]
+#[test]
+fn rows_only_resize_aborts_in_flight_phase2_history_and_resyncs() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = test_pane(1);
+    pane1.cols = 80;
+    pane1.rows = 6;
+    pane1.terminal = tui_lipan::TerminalScreen::with_engine(
+        tui_lipan::TerminalEngineKind::Native,
+        6,
+        80,
+        10_000,
+    );
+    for i in 0..8_000u32 {
+        // Distinct 50-byte rows (~400 KiB > SEED_TICK_BUDGET) so Phase 2 spans multiple pump ticks.
+        pane1.screen_mut().process_bytes(
+            format!(
+                "r{i:05} {:08x}{:08x}{:08x}{:08x}{:08x}\r\n",
+                i.wrapping_mul(2_654_435_761),
+                i.wrapping_mul(1_103_515_245),
+                i.wrapping_mul(224_682_251),
+                i.wrapping_mul(3_266_489_917),
+                i.wrapping_mul(668_265_263),
+            )
+            .as_bytes(),
+        );
+    }
+    server.panes.insert(1, pane1);
+
+    let (client_id, _stream) = attach_client(&mut server);
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // First pump completes Phase 1 viewport replay; constrain outbox window to one SEED_CHUNK
+    // (256 KiB) so the second pump begins streaming our ~400 KiB TLNH payload and leaves
+    // remaining chunks in flight.
+    assert!(server.pump_attach_seeds());
+    server.client_mut(client_id).unwrap().outbox_bytes = SEED_SEND_WINDOW - SEED_CHUNK - 64;
+    assert!(server.pump_attach_seeds());
+    assert!(
+        server
+            .client(client_id)
+            .unwrap()
+            .seed
+            .as_ref()
+            .unwrap()
+            .history_snapshot
+            .is_some(),
+        "expected multi-chunk Phase 2 history stream still in flight"
+    );
+
+    // Rows-only grow (cols unchanged: 80x6 -> 80x10) pulls rows from history into viewport.
+    {
+        let pane = server.panes.get_mut(&1).unwrap();
+        pane.rows = 10;
+        pane.screen_mut().resize(10, 80);
+    }
+
+    // Free outbox space; next pump must abort the stale Phase 2 stream, finish the attach
+    // baseline, and schedule pane 1 in `resync_pending` (requeued_panes == 1).
+    server.client_mut(client_id).unwrap().outbox_bytes = 0;
+    assert!(server.pump_attach_seeds());
+    let client = server.client(client_id).unwrap();
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    assert!(
+        client
+            .seed
+            .as_ref()
+            .is_none_or(|seed| seed.history_snapshot.is_none()),
+        "rows-only resize must abort in-flight Phase 2 history stream"
+    );
+    assert_eq!(
+        client.requeued_panes, 1,
+        "rows-only resize must requeue the aborted pane"
+    );
+    assert!(
+        client.resync_pending.contains(&key),
+        "aborted pane must be scheduled in resync_pending for clean post-baseline resync"
+    );
+}
+
+#[cfg(all(unix, feature = "native-engine"))]
+#[test]
+fn remote_phase2_history_is_paced_by_ping_pong_and_preempted_by_live_output() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane1 = test_pane(1);
+    pane1.cols = 80;
+    pane1.rows = 6;
+    pane1.terminal = tui_lipan::TerminalScreen::with_engine(
+        tui_lipan::TerminalEngineKind::Native,
+        6,
+        80,
+        10_000,
+    );
+    for i in 0..8_000u32 {
+        pane1.screen_mut().process_bytes(
+            format!(
+                "r{i:05} {:08x}{:08x}{:08x}{:08x}{:08x}\r\n",
+                i.wrapping_mul(2_654_435_761),
+                i.wrapping_mul(1_103_515_245),
+                i.wrapping_mul(224_682_251),
+                i.wrapping_mul(3_266_489_917),
+                i.wrapping_mul(668_265_263),
+            )
+            .as_bytes(),
+        );
+    }
+    server.panes.insert(1, pane1);
+
+    let (client_id, _stream) = attach_remote_client(&mut server);
+    server.client_mut(client_id).unwrap().capabilities.0.insert(
+        protocol::Capability::NativePaneSnapshot1
+            .as_str()
+            .to_string(),
+    );
+    server.enqueue_attach_seeds(client_id);
+
+    // Phase 1 completes the viewport replay; Phase 2 begins streaming history over the remote link
+    // and MUST pause after `HISTORY_PACE_INITIAL_WINDOW` (2 x 64 KiB) awaiting client `Pong`.
+    assert!(server.pump_attach_seeds());
+    assert!(server.pump_attach_seeds());
+    {
+        let client = server.client(client_id).unwrap();
+        assert!(!client.shares_filesystem);
+        assert_eq!(client.history_in_flight_bytes, HISTORY_PACE_INITIAL_WINDOW);
+        assert_eq!(client.history_pace_probes.len(), 2);
+        assert!(
+            client
+                .history_pace_probes
+                .iter()
+                .all(|&(seq, _, _)| seq & protocol::HISTORY_PACE_PING_FLAG != 0)
+        );
+        assert!(
+            !server.has_runnable_seed_work(),
+            "remote Phase 2 must stop pumping while the pacing window is full"
+        );
+    }
+    assert!(
+        !server.pump_attach_seeds(),
+        "subsequent pump must not queue more history before Pong arrives"
+    );
+
+    // A live echo for pane 1 must jump ahead of queued SeedHistory chunks (and their pace Pings).
+    let key = PaneSeedKey {
+        pane_id: 1,
+        generation: 1,
+    };
+    server.broadcast_outbound(&ServerOutbound::PaneOutput {
+        media: Vec::new(),
+        metadata: protocol::OutputMetadata::default(),
+        pane_id: 1,
+        local: false,
+        generation: 1,
+        bytes: b"echo!".to_vec(),
+    });
+    {
+        let client = server.client(client_id).unwrap();
+        let live_pos = client
+            .outbox
+            .iter()
+            .position(|f| f.class == OutboxClass::Normal && f.pane == Some(key))
+            .expect("live echo queued");
+        let first_hist_pos = client
+            .outbox
+            .iter()
+            .position(|f| f.class == OutboxClass::SeedHistory)
+            .expect("history chunk queued");
+        assert!(
+            live_pos < first_hist_pos,
+            "live echo (idx {live_pos}) must preempt queued SeedHistory (idx {first_hist_pos})"
+        );
+    }
+
+    // Acknowledge the first pacing probe: window opens to `HISTORY_PACE_WINDOW` (320 KiB) and the
+    // remaining history streams to completion as probes are acknowledged.
+    let first_seq = server.client(client_id).unwrap().history_pace_probes[0].0;
+    server.process_client_frame(
+        client_id,
+        Frame::Control(ClientMessage::Pong { seq: first_seq }),
+    );
+    assert!(server.client(client_id).unwrap().history_pace_acked);
+    assert!(server.has_runnable_seed_work());
+
+    let mut iterations = 0;
+    while server
+        .client(client_id)
+        .unwrap()
+        .seed
+        .as_ref()
+        .is_some_and(|s| !s.baseline_queued)
+    {
+        iterations += 1;
+        assert!(iterations < 32, "paced history stream did not finish");
+        let _ = server.pump_attach_seeds();
+        let pending: Vec<u64> = server
+            .client(client_id)
+            .unwrap()
+            .history_pace_probes
+            .iter()
+            .map(|&(seq, _, _)| seq)
+            .collect();
+        for seq in pending {
+            server.process_client_frame(client_id, Frame::Control(ClientMessage::Pong { seq }));
+        }
+    }
+    assert_eq!(server.client(client_id).unwrap().history_in_flight_bytes, 0);
 }

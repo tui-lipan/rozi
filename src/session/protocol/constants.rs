@@ -84,6 +84,25 @@ pub const ATTACHMENT_CHUNK_BYTES: usize = 256 * 1024;
 
 pub(crate) const FRAME_KIND_ACQUISITION_ACK: u8 = 6;
 
+/// Binary pane history snapshot chunk (opaque `TLNH` v1 stream). Capability-gated by
+/// [`super::Capability::NativePaneSnapshot1`] and marked ignorable as a wire backstop.
+pub(crate) const FRAME_KIND_PANE_HISTORY_SNAPSHOT: u8 = FRAME_KIND_IGNORABLE | 7;
+/// Chunk flag: starts a new binary history snapshot stream for `(pane_id, generation)`.
+pub const PANE_HISTORY_SNAPSHOT_FLAG_START: u8 = 0x01;
+/// Chunk flag: terminates the binary history snapshot stream for `(pane_id, generation)`.
+pub const PANE_HISTORY_SNAPSHOT_FLAG_END: u8 = 0x02;
+/// On-wire overhead of a `PaneHistorySnapshot` frame besides its payload bytes:
+/// 4-byte length + 1-byte kind + 13-byte pane header + 1-byte chunk flags.
+pub const PANE_HISTORY_SNAPSHOT_OVERHEAD: usize = PANE_FRAME_OVERHEAD + 1;
+/// Hard ceiling on total buffered binary history snapshot bytes on a client connection.
+pub const MAX_HISTORY_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+/// High-bit tag on [`super::ServerMessage::Ping::seq`] / [`super::ClientMessage::Pong::seq`]
+/// used to pace Phase 2 scrollback history over links without a shared filesystem (such as SSH).
+///
+/// The client's transport reader echoes `Pong { seq }` immediately without waking the UI thread
+/// and skips optional heartbeat-triggered metrics queries for tagged probes.
+pub const HISTORY_PACE_PING_FLAG: u64 = 1 << 63;
+
 /// The high bit of a frame's kind byte: a receiver that does not know the kind may skip the frame.
 ///
 /// A new frame kind that only carries optional work sets this bit, so an older peer that receives

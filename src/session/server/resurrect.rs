@@ -2021,9 +2021,17 @@ mod tests {
             "panes/2.replay",
             "panes/3.replay",
         ] {
+            let mut expected = fs::read(fixture.join(relative)).unwrap();
+            // The empty Native panes also restore REP and origin mode. Keep the
+            // original v3 bytes as the compatibility input for every engine.
+            if relative.ends_with(".replay")
+                && crate::pane::engine::active() == crate::pane::engine::TerminalEngine::Native
+            {
+                expected.extend_from_slice(b"\x1bP=1pLIPAN;0;0\x1b\\");
+            }
             assert_eq!(
                 fs::read(actual.join(relative)).unwrap(),
-                fs::read(fixture.join(relative)).unwrap(),
+                expected,
                 "{relative}"
             );
         }
@@ -4822,7 +4830,6 @@ mod tests {
             foreground_launch_cwd: None,
             borrowed_program_name: None,
             last_git_read: None,
-            initial_cursor_report_primed: false,
             runtime_marker: None,
             program_resume: Default::default(),
             resumed_program: None,

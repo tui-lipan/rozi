@@ -275,8 +275,8 @@ impl PreparedCellEffect for WaveFrame {
         let glow = crest.max(halo);
         // A default background blends from the terminal's own; one in the terminal's ANSI palette
         // has no known RGB, so it keeps its colour and only the crest band is laid over it.
-        let content_bg = match cell.bg {
-            TerminalColor::Reset => rgb_of(backdrop.bg).or(self.terminal_bg),
+        let content_bg = match cell.bg() {
+            TerminalColor::Reset => rgb_of(backdrop.bg()).or(self.terminal_bg),
             color => rgb_of(color),
         };
         let Some(content_bg) = content_bg else {
@@ -288,7 +288,7 @@ impl PreparedCellEffect for WaveFrame {
             return;
         };
         let bg = self.light(content_bg, tint, hue, glow, crest);
-        if let Some(fg) = rgb_of(cell.fg) {
+        if let Some(fg) = rgb_of(cell.fg()) {
             let fg = if is_surface_glyph(cell.symbol()) {
                 // Block and box glyphs paint surfaces (borders, bars): they arrive with the
                 // surface they shape instead of fading in like text.
@@ -308,7 +308,7 @@ impl WaveFrame {
         if glow <= EPSILON {
             return;
         }
-        match (self.crest_rgb, rgb_of(cell.bg).or(self.terminal_bg)) {
+        match (self.crest_rgb, rgb_of(cell.bg()).or(self.terminal_bg)) {
             (Some(_), Some(base)) => {
                 let lit = self.light(base, 0.0, base, glow, crest);
                 cell.set_bg(rgb(lit));
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(composite(&mid, "H", 79, 12).symbol(), ".");
         // The front column carries the crest-coloured glow on its background.
         let crest_x = (0..80).find(|&x| mid.depth(x, 12) < 0.6).unwrap();
-        let TerminalColor::Rgb(r, _, b) = composite(&mid, "H", crest_x, 12).bg else {
+        let TerminalColor::Rgb(r, _, b) = composite(&mid, "H", crest_x, 12).bg() else {
             panic!("the crest is lit");
         };
         assert!(r > 100 && r > b, "crest glows in the crest hue");
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn a_settled_cell_and_a_finished_wave_leave_the_incoming_session_untouched() {
         let settled = composite(&frame(0.99), "H", 0, 0);
-        assert_eq!((settled.fg, settled.bg), (TEXT, DARK));
+        assert_eq!((settled.fg(), settled.bg()), (TEXT, DARK));
         let effect = SessionWaveEffect::new(
             PanePaintMotion::Timed {
                 started_at: Duration::ZERO,
@@ -454,7 +454,7 @@ mod tests {
         };
         let block = composite(&mid, "▀", x, 12);
         let text = composite(&mid, "A", x, 12);
-        assert!(luma(block.fg) > luma(text.fg), "{block:?} vs {text:?}");
+        assert!(luma(block.fg()) > luma(text.fg()), "{block:?} vs {text:?}");
     }
 
     #[test]
@@ -465,10 +465,10 @@ mod tests {
         };
         let mid = WaveFrame::new(0.4, BOUNDS, palette, None);
         let crest_x = (0..80).find(|&x| mid.depth(x, 12) < 0.6).unwrap();
-        assert_eq!(composite(&mid, "H", crest_x, 12).bg, TerminalColor::Cyan);
+        assert_eq!(composite(&mid, "H", crest_x, 12).bg(), TerminalColor::Cyan);
         let behind = composite(&mid, "H", 0, 12);
         assert_eq!(
-            (behind.fg, behind.bg),
+            (behind.fg(), behind.bg()),
             (TEXT, DARK),
             "nothing to blend with"
         );
@@ -488,7 +488,7 @@ mod tests {
             cell.set_symbol(" ").set_bg(bg);
             let ctx = EffectContext::new(BOUNDS.x + x as i16, BOUNDS.y + 12, BOUNDS);
             mid.apply_with_backdrop(&mut cell, &backdrop, &ctx);
-            cell.bg
+            cell.bg()
         };
         // An ANSI colour is left alone behind the crest rather than replaced by a guess.
         assert_eq!(shade(TerminalColor::Red), TerminalColor::Red);

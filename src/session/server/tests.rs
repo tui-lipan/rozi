@@ -54,7 +54,6 @@ pub(super) fn test_pane(generation: u64) -> ServerPane {
         foreground_launch_cwd: None,
         borrowed_program_name: None,
         last_git_read: None,
-        initial_cursor_report_primed: false,
         runtime_marker: None,
         program_resume: Default::default(),
         resumed_program: None,
@@ -787,6 +786,124 @@ fn pending_pane_output_is_represented_only_by_its_future_snapshot() {
     let mut restored = crate::pane::engine::screen(5, 20, 100);
     restored.process_bytes(&replay);
     assert!(restored.snapshot().to_string().contains("before snapshot"));
+}
+
+fn feed_replay_pane(server: &mut SessionServer, bytes: &[u8]) {
+    server.handle_event(ServerEvent::Pty(
+        None,
+        7,
+        3,
+        TerminalPtyEvent::Output(Arc::from(bytes)),
+    ));
+}
+
+fn replay_first_line(server: &mut SessionServer, id: ClientId) -> String {
+    let bytes = outbox_pane_bytes(server.client_mut(id).unwrap(), 7);
+    let mut restored = crate::pane::engine::screen(5, 20, 100);
+    restored.process_bytes(&bytes);
+    restored.text_lines(0, 1)[0].trim_end().to_owned()
+}
+
+fn expire_replay_wait(server: &mut SessionServer, id: ClientId) {
+    let seed = server.client_mut(id).unwrap().seed.as_mut().unwrap();
+    *seed.boundary_wait.as_mut().unwrap() -= Duration::from_secs(1);
+    assert!(server.pump_attach_seeds());
+    assert!(
+        server
+            .client_mut(id)
+            .unwrap()
+            .seed
+            .as_ref()
+            .unwrap()
+            .baseline_queued
+    );
+}
+
+#[test]
+fn attach_waits_for_a_synchronized_frame_or_split_osc() {
+    for (prefix, suffix) in [
+        (b"\x1b[?2026hHELLO".as_slice(), b"\x1b[?2026l!".as_slice()),
+        (b"HELLO\x1b]2;live", b"title\x07!"),
+    ] {
+        let mut server = SessionServer::new_named("dev");
+        server.panes.insert(7, test_pane(3));
+        feed_replay_pane(&mut server, prefix);
+        let (id, _reader) = attach_client(&mut server);
+        server.enqueue_attach_seeds(id);
+        assert!(!server.pump_attach_seeds());
+        assert_eq!(server.client_mut(id).unwrap().seed_queued_bytes, 0);
+
+        feed_replay_pane(&mut server, suffix);
+        assert!(server.pump_attach_seeds());
+        assert_eq!(replay_first_line(&mut server, id), "HELLO!");
+    }
+}
+
+#[test]
+fn attach_waiting_for_a_boundary_leaves_the_export_budget_to_another_client() {
+    let mut server = SessionServer::new_named("dev");
+    server.panes.insert(7, test_pane(3));
+    server.panes.insert(8, test_pane(1));
+    let (waiting, _waiting_reader) = attach_client(&mut server);
+    let (ready, _ready_reader) = attach_client(&mut server);
+    feed_replay_pane(&mut server, b"\x1b[?2026hHELLO");
+    server.enqueue_attach_seeds(waiting);
+    server.client_mut(ready).unwrap().seed = Some(AttachSeedState::new(vec![PaneSeedKey {
+        pane_id: 8,
+        generation: 1,
+    }]));
+    assert!(server.pump_attach_seeds());
+    assert_eq!(server.client_mut(waiting).unwrap().seed_queued_bytes, 0);
+    assert!(server.client_mut(ready).unwrap().seed_queued_bytes > 0);
+}
+
+#[test]
+fn attach_timeout_commits_buffered_output_without_inventing_a_marker() {
+    let mut server = SessionServer::new_named("dev");
+    let mut pane = test_pane(3);
+    pane.screen_without_change()
+        .set_output_transaction_recording(true);
+    server.panes.insert(7, pane);
+    let (live, _live_reader) = attach_client(&mut server);
+    server.flush_clients();
+    feed_replay_pane(&mut server, b"\x1b[?2026hHELLO");
+    let (id, _reader) = attach_client(&mut server);
+    server.enqueue_attach_seeds(id);
+    assert!(!server.pump_attach_seeds());
+    expire_replay_wait(&mut server, id);
+
+    assert!(!server.panes[&7].screen().replay_pending());
+    assert_eq!(replay_first_line(&mut server, id), "HELLO");
+    feed_replay_pane(&mut server, b"\x1b[?2026l!");
+    assert_eq!(replay_first_line(&mut server, id), "HELLO!");
+    assert_eq!(
+        outbox_pane_bytes(server.client_mut(live).unwrap(), 7),
+        b"\x1b[?2026hHELLO\x1b[?2026l!"
+    );
+}
+
+#[test]
+fn attach_timeout_reseeds_an_unfinished_string_without_forwarding_its_tail() {
+    let mut server = SessionServer::new_named("dev");
+    server.panes.insert(7, test_pane(3));
+    feed_replay_pane(&mut server, b"HELLO\x1b]2;live");
+    let (id, _reader) = attach_client(&mut server);
+    server.enqueue_attach_seeds(id);
+    assert!(!server.pump_attach_seeds());
+    expire_replay_wait(&mut server, id);
+    assert_eq!(replay_first_line(&mut server, id), "HELLO");
+    server.flush_clients();
+
+    assert!(
+        !server.pump_attach_seeds(),
+        "idle strings must not start another replay"
+    );
+    feed_replay_pane(&mut server, b"title\x07!");
+    assert!(outbox_pane_bytes(server.client_mut(id).unwrap(), 7).is_empty());
+    assert!(server.pump_attach_seeds());
+    assert_eq!(replay_first_line(&mut server, id), "HELLO!");
+    feed_replay_pane(&mut server, b"?");
+    assert_eq!(replay_first_line(&mut server, id), "HELLO!?");
 }
 
 #[test]
@@ -2558,15 +2675,6 @@ fn disconnect_drops_pending_browse_requests_but_not_submitted_jobs() {
             .get(&submitted_key)
             .is_some_and(|state| state.rerun.is_none())
     );
-}
-
-#[test]
-fn cursor_position_report_detection_is_strict() {
-    assert!(super::panes::is_cursor_position_report(b"\x1b[1;1R"));
-    assert!(super::panes::is_cursor_position_report(b"\x1b[24;120R"));
-    assert!(!super::panes::is_cursor_position_report(b"\x1b[6n"));
-    assert!(!super::panes::is_cursor_position_report(b"\x1b[;R"));
-    assert!(!super::panes::is_cursor_position_report(b"1;1R"));
 }
 
 #[test]
@@ -5044,7 +5152,6 @@ fn exited_pane_can_be_respawned() {
             foreground_launch_cwd: None,
             borrowed_program_name: None,
             last_git_read: None,
-            initial_cursor_report_primed: false,
             runtime_marker: None,
             program_resume: Default::default(),
             resumed_program: None,
@@ -5272,7 +5379,6 @@ fn attach_reports_layout_and_panes() {
         foreground_launch_cwd: None,
         borrowed_program_name: None,
         last_git_read: None,
-        initial_cursor_report_primed: false,
         runtime_marker: None,
         program_resume: Default::default(),
         resumed_program: None,
@@ -5458,7 +5564,6 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
             foreground_launch_cwd: None,
             borrowed_program_name: None,
             last_git_read: None,
-            initial_cursor_report_primed: false,
             runtime_marker: None,
             program_resume: Default::default(),
             resumed_program: None,
@@ -5559,7 +5664,6 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
                 foreground_launch_cwd: None,
                 borrowed_program_name: None,
                 last_git_read: None,
-                initial_cursor_report_primed: false,
                 runtime_marker: None,
                 program_resume: Default::default(),
                 resumed_program: None,

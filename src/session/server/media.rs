@@ -184,8 +184,12 @@ impl MediaPipeline {
         Some(ready)
     }
 
+    pub(super) fn active_for(&self, key: PaneSeedKey) -> bool {
+        self.active == Some((None, key.pane_id, key.generation))
+    }
+
     pub(super) fn blocks_replay(&self, key: PaneSeedKey) -> bool {
-        self.output.is_some() && self.active == Some((None, key.pane_id, key.generation))
+        self.output.is_some() && self.active_for(key)
     }
 
     pub(super) fn stage_output(

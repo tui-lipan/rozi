@@ -397,7 +397,7 @@ jobs:
           binary="target/${{ matrix.target }}/release/rozi"
           if [[ "${{ matrix.archive }}" == "zip" ]]; then binary="$binary.exe"; fi
           "$binary" --version | grep -F "${{ steps.version.outputs.version }}"
-          "$binary" --version | grep -Fx "terminal_engines=alacritty,ghostty"
+          "$binary" --version | grep -Fx "terminal_engines=alacritty,ghostty,native"
           "$binary" --help >/dev/null
           # The binary prints what it embeds, so the check reads the real constant rather than
           # searching the executable with whatever grep this runner has.

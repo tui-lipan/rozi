@@ -876,17 +876,18 @@ fn load_config_from_text(text: &str, path: &Path) -> LoadedConfig {
     )
 }
 
-/// `session.terminal_engine`. Ghostty in a build without it quietly uses Alacritty, so one config
-/// serves release and source builds alike; an unknown name warns and keeps the default.
+/// A known engine missing from this build quietly falls back to Alacritty,
+/// so one config works across builds. An unknown name warns and keeps the default.
 fn terminal_engine(name: &str, warnings: &mut Vec<String>) -> crate::pane::engine::TerminalEngine {
     use crate::pane::engine::TerminalEngine;
     match name {
         "alacritty" => TerminalEngine::Alacritty,
         "ghostty" if cfg!(feature = "ghostty-engine") => TerminalEngine::Ghostty,
+        "native" => TerminalEngine::Native,
         "ghostty" => TerminalEngine::Alacritty,
         other => {
             warnings.push(format!(
-                "Ignored session.terminal_engine {other:?} (expected \"ghostty\" or \"alacritty\")"
+                "Ignored session.terminal_engine {other:?} (expected \"ghostty\", \"alacritty\", or \"native\")"
             ));
             TerminalEngine::default()
         }
@@ -3513,8 +3514,25 @@ on_open = { send = "danger\n" }
             TerminalEngine::Alacritty
         );
 
+        let loaded = load_config_from_text("", path);
+        assert_eq!(
+            loaded.config.session.terminal_engine,
+            TerminalEngine::Native
+        );
+        assert!(loaded.warnings.is_empty());
+
+        let loaded = load_config_from_text("[session]\nterminal_engine = \"native\"\n", path);
+        assert_eq!(
+            loaded.config.session.terminal_engine,
+            TerminalEngine::Native
+        );
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+
         let loaded = load_config_from_text("[session]\nterminal_engine = \"wezterm\"\n", path);
-        assert_eq!(loaded.config.session.terminal_engine, expected);
+        assert_eq!(
+            loaded.config.session.terminal_engine,
+            TerminalEngine::Native
+        );
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
     }
 

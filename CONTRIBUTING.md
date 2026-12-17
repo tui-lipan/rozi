@@ -84,7 +84,7 @@ Before opening a pull request for a Rust application change, run the repository 
 repository root with [`sh tools/check`](tools/check). It runs formatting, tests, Clippy and
 `git diff --check` in order. On Windows use Git Bash or run the commands in the script directly.
 
-[CI](.github/workflows/ci.yml) enforces the lockfile, tests [both terminal engines](dev/terminal-engines.md),
+[CI](.github/workflows/ci.yml) enforces the lockfile, tests [all three terminal engines](dev/terminal-engines.md),
 lints the Windows launcher and checks the release profile on pull requests.
 
 ## Tests and user-directory isolation

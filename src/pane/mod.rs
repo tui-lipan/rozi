@@ -903,6 +903,49 @@ impl TerminalPane {
         self.screen.borrow().total_text_lines()
     }
 
+    /// Scan a UI chunk once and return the newest logical lines first.
+    /// Each line shares one allocation across its hits. Preserve their
+    /// left-to-right order, even when a match crosses a soft wrap.
+    pub(crate) fn search_newest(
+        &self,
+        query: &str,
+        start: usize,
+        end: usize,
+        limit: usize,
+    ) -> TerminalSearchResults {
+        let mut result = self.search_scrollback_range(query, start, end, limit);
+        if !result.truncated {
+            result.matches.reverse();
+            for line in result
+                .matches
+                .chunk_by_mut(|a, b| Arc::ptr_eq(&a.text, &b.text))
+            {
+                line.reverse();
+            }
+            return result;
+        }
+
+        // The forward scan hit the cap before reaching the newest rows.
+        // Revisit just this final chunk in reverse to get the correct prefix.
+        // A zero limit needs only the knowledge that a hit exists.
+        if limit != 0 && end - start > 1 {
+            result.matches.clear();
+            for line in (start..end).rev() {
+                let hits = self.search_scrollback_range(
+                    query,
+                    line,
+                    line + 1,
+                    limit - result.matches.len(),
+                );
+                result.matches.extend(hits.matches);
+                if hits.truncated {
+                    break;
+                }
+            }
+        }
+        result
+    }
+
     /// Search the retained half-open line range `[start, end)`.
     ///
     /// `max_matches` bounds retained results while still probing for one additional valid match,
@@ -927,9 +970,12 @@ impl TerminalPane {
         let total = screen.total_text_lines();
         let mut matches = Vec::new();
         let mut truncated = false;
+        let mut haystack = String::new();
         let _ = screen.try_for_each_logical_text_line(start, end.min(total), |line| {
             let text = line.text();
-            let haystack = text.to_ascii_lowercase();
+            haystack.clear();
+            haystack.push_str(text);
+            haystack.make_ascii_lowercase();
             let mut search_from = 0usize;
             let mut shared_text = None;
             while search_from < haystack.len() {

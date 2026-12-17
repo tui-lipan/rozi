@@ -249,7 +249,7 @@ jobs:
           if [[ "${{ matrix.archive }}" == "zip" ]]; then binary="$binary.exe"; fi
           "$binary" --version
           "$binary" --version | grep -Fx "nightly_commit=${{ needs.select.outputs.short }}"
-          "$binary" --version | grep -Fx "terminal_engines=alacritty,ghostty"
+          "$binary" --version | grep -Fx "terminal_engines=alacritty,ghostty,native"
           "$binary" --help >/dev/null
 
       - name: Enforce Linux glibc compatibility ceiling

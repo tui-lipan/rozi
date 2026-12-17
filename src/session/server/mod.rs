@@ -556,9 +556,6 @@ pub struct ServerPane {
     /// cannot be driven by a cwd change alone; see
     /// [`GIT_REFRESH`](super::runtime::GIT_REFRESH).
     pub last_git_read: Option<std::time::Instant>,
-    /// The framework answered ConPTY's startup cursor query before spawning. Suppress the parser's
-    /// later duplicate cursor report so it cannot leak into child stdin.
-    pub initial_cursor_report_primed: bool,
     /// The random [`PANE_RUNTIME_ID_ENV`](crate::platform::process::PANE_RUNTIME_ID_ENV) this
     /// spawn of the pane carries, where the platform marks panes. It finds an agent that left the
     /// pane's process tree.
@@ -1151,6 +1148,8 @@ struct AttachSeedState {
     /// Panes whose live output overflowed behind this barrier. Their replays still finish, so the
     /// barrier always lifts and every other pane catches up; they are replayed again after it.
     outdated: HashSet<PaneSeedKey>,
+    /// All panes on this barrier share the same wait for a safe replay boundary.
+    boundary_wait: Option<Instant>,
     started: Instant,
     disconnect_reason: Option<&'static str>,
 }
@@ -1176,6 +1175,7 @@ impl AttachSeedState {
             catch_up_bytes: 0,
             baseline_queued: false,
             outdated: HashSet::new(),
+            boundary_wait: None,
             started: Instant::now(),
             disconnect_reason: None,
         }
@@ -1289,6 +1289,9 @@ struct ClientConn {
     /// Shared panes whose output was shed while no replay barrier was up. They are replayed once
     /// the outbox drains to [`RESYNC_START_BACKLOG`]; until then their output is dropped.
     resync_pending: BTreeSet<PaneSeedKey>,
+    /// These panes still have a control string open after the attach deadline. Do not schedule
+    /// another replay or forward a fragment until the parser reaches a clean boundary.
+    deferred_replays: BTreeSet<PaneSeedKey>,
     /// Encoded pane output this client never received because it was shed.
     shed_bytes: u64,
     /// Panes this client fell behind again while their replay was still queued or in flight.
@@ -1337,6 +1340,7 @@ impl ClientConn {
             parked: false,
             last_request_notify: None,
             resync_pending: BTreeSet::new(),
+            deferred_replays: BTreeSet::new(),
             shed_bytes: 0,
             requeued_panes: 0,
             acquisitions: acquisition::Acquisitions::default(),
@@ -1479,6 +1483,11 @@ impl ClientConn {
         replacement: Option<ReplacementKey>,
     ) -> ClientFrameResult {
         if self.transport_closed || self.revoked_at.is_some() || !self.admits(&bytes) {
+            return ClientFrameResult::Ignored;
+        }
+        if let SeedDelta::PaneOutput(key) = delta
+            && self.deferred_replays.contains(&key)
+        {
             return ClientFrameResult::Ignored;
         }
         let Some(seed) = self.seed.as_ref().filter(|seed| !seed.baseline_queued) else {

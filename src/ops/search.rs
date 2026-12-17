@@ -281,36 +281,30 @@ fn scan_search_lines(
             scan.line_cursor = 0;
             continue;
         };
-        let mut consumed = 0;
-        for line in (range_start..range_end).rev() {
-            let remaining =
-                MAX_MATCHES.saturating_sub(state.search.as_ref().map_or(matches.len(), |search| {
-                    search
-                        .refresh_matches
-                        .as_ref()
-                        .map_or(search.matches.len(), Vec::len)
-                        + matches.len()
-                }));
-            let result =
-                pane.terminal
-                    .search_scrollback_range(&scan.query, line, line + 1, remaining);
-            consumed += 1;
-            matches.extend(result.matches.into_iter().map(|matched| ScrollbackMatch {
-                offset: matched.offset,
-                line: matched.line,
-                end_line: matched.end_line,
-                start_col: matched.start_col,
-                end_col: matched.end_col,
-                start_byte: matched.start_byte,
-                end_byte: matched.end_byte,
-                text: matched.text,
-                pane: pane_id,
+        let remaining =
+            MAX_MATCHES.saturating_sub(state.search.as_ref().map_or(matches.len(), |search| {
+                search
+                    .refresh_matches
+                    .as_ref()
+                    .map_or(search.matches.len(), Vec::len)
+                    + matches.len()
             }));
-            if result.truncated {
-                truncated = true;
-                break;
-            }
-        }
+        let result = pane
+            .terminal
+            .search_newest(&scan.query, range_start, range_end, remaining);
+        let consumed = range_end - range_start;
+        matches.extend(result.matches.into_iter().map(|matched| ScrollbackMatch {
+            offset: matched.offset,
+            line: matched.line,
+            end_line: matched.end_line,
+            start_col: matched.start_col,
+            end_col: matched.end_col,
+            start_byte: matched.start_byte,
+            end_byte: matched.end_byte,
+            text: matched.text,
+            pane: pane_id,
+        }));
+        truncated = result.truncated;
         scan.line_cursor += consumed;
         line_budget -= consumed;
         if truncated {

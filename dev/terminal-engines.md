@@ -1,20 +1,25 @@
 # Terminal engines
 
-rozi's panes run on tui-lipan's `TerminalScreen`, which has two emulator engines: libghostty-vt
-and `alacritty_terminal`. The Ghostty engine is compiled in only with the non-default
-`ghostty-engine` feature; release and nightly builds enable it. A build that has it runs on Ghostty
-unless `[session] terminal_engine = "alacritty"` (see
-[configuration](../docs/configuration.md#session)); a build without it runs on Alacritty.
+Rozi uses tui-lipan's `TerminalScreen`. Native is the default in source, desktop, release
+and nightly builds. All builds include Alacritty. Release and nightly builds also include
+Ghostty. The `native-engine` feature remains available for older build commands.
 
 ## Building
 
-The feature builds libghostty-vt from the vendored `tui-lipan-ghostty-vt-src` crate with **Zig
+The `ghostty-engine` feature builds libghostty-vt from the vendored `tui-lipan-ghostty-vt-src` crate with **Zig
 0.17.x**, on `PATH` or named by `ZIG`. The first build takes about 1.5 minutes on Linux and is
 cached in `target/ghostty-vt/`. tui-lipan's `docs/widgets/terminal.md` lists the build variables.
 
 ```bash
+cargo build
 cargo build --features ghostty-engine
 ```
+
+The desktop manifest forwards both features. To keep the previous engine, set
+[`terminal_engine`](../docs/configuration.md#session) under `[session]` to `"ghostty"`
+for builds with Ghostty or `"alacritty"` for plain source builds. An explicit Ghostty
+request still falls back to Alacritty when Ghostty is unavailable. Remove the setting
+to return to Native. Start a fresh session and client for the change to take effect.
 
 Release and nightly builds set `GHOSTTY_VT_GLIBC=2.28` inside the manylinux containers and
 `MACOSX_DEPLOYMENT_TARGET=13.0` on macOS, and check both floors on the result. The Linux containers
@@ -32,21 +37,19 @@ compressed in small steps, in the server and in each client (`src/pane/idle_comp
 
 ## Tests
 
-Tests run on the build's default engine: Ghostty with `--features ghostty-engine`, Alacritty
-without. CI's OS matrix runs the whole suite with the feature. Its `alacritty engine` job runs the
-whole suite without it on Linux, as a plain source build. Unit tests can also run on Alacritty in a
-Ghostty build:
+CI tests the default with and without Ghostty compiled in. Use
+`ROZI_TEST_TERMINAL_ENGINE` to exercise another compiled engine in unit tests and session
+fixtures. The fixtures write the choice to the scratch config for subprocesses. Production
+processes ignore the environment variable.
 
 ```bash
-ROZI_TEST_TERMINAL_ENGINE=alacritty cargo test --features ghostty-engine --lib
+ROZI_TEST_TERMINAL_ENGINE=alacritty cargo test --lib
+ROZI_TEST_TERMINAL_ENGINE=ghostty cargo test --features ghostty-engine --lib
 ```
-
-Integration tests under `tests/` start real processes, which read the scratch config and so run on
-the build's default engine.
 
 ## Third-party notices
 
-Builds with the feature link libghostty-vt and its bundled dependencies. `THIRD_PARTY_NOTICES.md`,
+Builds with `ghostty-engine` link libghostty-vt and its bundled dependencies. `THIRD_PARTY_NOTICES.md`,
 shipped in every release archive, is generated from the locked `-src` crate:
 
 ```bash

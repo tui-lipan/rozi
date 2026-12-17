@@ -139,8 +139,8 @@ when you switch workspaces, keeps its position, and is labeled `pinned` in its t
 pane floats it first, and pinning a fullscreen pane ends fullscreen. Press `T` again to unpin it on
 the workspace you are on. Returning it to the tiled layout with `t`, making it fullscreen with `f`,
 or moving it to a workspace with `Shift+1` through `Shift+9` or `rozi pane move` also unpins it.
-Killing a workspace leaves a pinned pane open. When you switch to a workspace, focus goes to the
-pane you last used there, not to the pinned pane.
+Killing a workspace leaves a pinned pane open. If the pinned pane has focus when you switch
+workspaces, it keeps focus; otherwise focus goes to the pane you last used on that workspace.
 
 Press `z` to minimize the focused floating pane, or choose **Minimize** from its context menu. The
 pane keeps running out of sight, and a pill with its title appears in the bottom-right corner of

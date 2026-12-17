@@ -17,8 +17,8 @@ pub(crate) fn switch_workspace(state: &mut State, index: usize) {
     state.current_mut().active_workspace = index;
     give_back_empty_workspace(state, previous);
     state.animation = GeometryAnimation::None;
-    let carried = gather_pinned_panes(state, index);
-    arrive_with_pinned_panes(state, &carried);
+    gather_pinned_panes(state, index);
+    arrive_with_pinned_panes(state);
     if let Some(focus) = state.current().focused_pane {
         // Normalize Scrollable viewport for the newly active focus (covers inactive reconcile
         // fallback under a surviving foreign anchor, and other stale local viewport state).
@@ -87,27 +87,13 @@ pub(crate) fn gather_pinned_panes(state: &mut State, target: usize) -> Vec<PaneI
     moved.into_iter().map(|(_, id)| id).collect()
 }
 
-/// Resolve focus on the active workspace after `carried` pinned panes arrived on it.
+/// Resolve focus on the active workspace after pinned panes arrived on it.
 ///
-/// A pinned pane keeps focus only where there is nothing else to focus: arriving somewhere returns
-/// to the pane that workspace last had focused.
-fn arrive_with_pinned_panes(state: &mut State, carried: &[PaneId]) {
-    let destination = state.current().active_workspace_ref();
-    let own = destination.focused_pane.filter(|id| {
-        !carried.contains(id)
-            && destination
-                .panes
-                .iter()
-                .any(|pane| pane.id == *id && !pane.closing)
-    });
-    if own.is_some()
-        && state
-            .current()
-            .focused_pane
-            .is_some_and(|id| carried.contains(&id))
-    {
-        state.current_mut().focused_pane = own;
-    }
+/// A focused pinned pane came along, so it keeps focus: the user was working in it. Otherwise the
+/// workspace returns to the pane it last had focused, and a workspace with nothing of its own
+/// focuses the pinned pane. The workspace's own pane is still remembered in `unpinned_focus`, so
+/// focus goes back to it once the pinned pane leaves or is unpinned.
+fn arrive_with_pinned_panes(state: &mut State) {
     super::choose_fallback_focus(state);
 }
 
@@ -154,7 +140,7 @@ pub(crate) fn keep_pinned_panes_on_active_workspace(state: &mut State) -> bool {
     if carried.is_empty() {
         return false;
     }
-    arrive_with_pinned_panes(state, &carried);
+    arrive_with_pinned_panes(state);
     state.current().focused_pane != focused
 }
 
@@ -312,8 +298,8 @@ pub(crate) fn relocate_active_workspace(state: &mut State, target_index: usize) 
     let source_empty = workspace_is_empty(&state.current().workspaces[source_index]);
     if source_empty {
         state.current_mut().active_workspace = target_index;
-        let carried = gather_pinned_panes(state, target_index);
-        arrive_with_pinned_panes(state, &carried);
+        gather_pinned_panes(state, target_index);
+        arrive_with_pinned_panes(state);
         state.animation = GeometryAnimation::None;
         emit_workspace_switched(state, target_index);
         return;

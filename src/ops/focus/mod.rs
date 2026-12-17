@@ -2475,14 +2475,18 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_pinned_pane_yields_focus_to_the_destinations_own_pane() {
+    fn a_focused_pinned_pane_keeps_focus_across_switches() {
         let mut state = state_with_pinned_float();
         focus_pane(&mut state, 5);
 
         switch_workspace(&mut state, 1);
-        assert_eq!(state.current().focused_pane, Some(3));
+        assert_eq!(
+            state.current().focused_pane,
+            Some(5),
+            "the pane the user was working in came along"
+        );
 
-        focus_pane(&mut state, 5);
+        focus_pane(&mut state, 3);
         switch_workspace(&mut state, 2);
         assert_eq!(
             state.current().focused_pane,
@@ -2492,15 +2496,20 @@ mod tests {
     }
 
     #[test]
-    fn returning_to_a_workspace_refocuses_its_own_pane_not_the_pinned_one() {
+    fn a_workspace_remembers_its_own_pane_under_a_focused_pin() {
         let mut state = state_with_pinned_float();
         focus_pane(&mut state, 2);
         focus_pane(&mut state, 5);
 
         switch_workspace(&mut state, 1);
-        assert_eq!(state.current().focused_pane, Some(3));
+        assert_eq!(state.current().focused_pane, Some(5));
+        focus_pane(&mut state, 3);
         switch_workspace(&mut state, 0);
-        assert_eq!(state.current().focused_pane, Some(2));
+        assert_eq!(
+            state.current().focused_pane,
+            Some(2),
+            "leaving from a tile returns to the pane this workspace last used"
+        );
     }
 
     #[test]
@@ -2572,8 +2581,8 @@ mod tests {
         assert_eq!(state.current().workspaces[1].name.as_deref(), Some("code"));
         assert_eq!(
             state.current().focused_pane,
-            Some(3),
-            "the destination's own pane wins over the focused pin"
+            Some(5),
+            "the focused pin keeps focus"
         );
     }
 
@@ -2589,7 +2598,8 @@ mod tests {
         assert_eq!(state.current().focused_pane, Some(5));
 
         switch_workspace(&mut state, 1);
-        assert_eq!(state.current().focused_pane, Some(3));
+        assert_eq!(state.current().focused_pane, Some(5), "the pin comes along");
+        focus_pane(&mut state, 3);
         switch_workspace(&mut state, 2);
         assert_eq!(state.current().focused_pane, Some(2));
     }

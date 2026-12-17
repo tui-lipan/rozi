@@ -232,10 +232,13 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "Set a workspace's layout or master share",
             ),
             row("pane set --target <ID> [--floating B] [--fullscreen B]", ""),
-            row("    [--rect X,Y,W,H | --rect-fraction X,Y,W,H]", ""),
+            row(
+                "    [--minimized B] [--rect X,Y,W,H | --rect-fraction X,Y,W,H]",
+                "",
+            ),
             row(
                 "    [--split-ratio <R> | --width-ratio <R>] [--if-revision <N>]",
-                "Float, place, size, or fullscreen a pane",
+                "Place, size, minimize, or fullscreen a pane",
             ),
             row(
                 "pane move --target <ID> --workspace <1-9> [--if-revision <N>]",

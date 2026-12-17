@@ -3110,6 +3110,7 @@ mod tests {
                 target: 4,
                 floating: Some(true),
                 fullscreen: None,
+                minimized: None,
                 rect: Some(control::CellRect {
                     x: -2,
                     y: 3,

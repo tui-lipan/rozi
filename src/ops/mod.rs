@@ -23,6 +23,7 @@ pub(crate) mod last_output;
 pub(crate) mod layout_picker;
 pub(crate) mod links;
 pub(crate) mod menu_streams;
+pub(crate) mod minimize;
 pub(crate) mod overlay_return;
 pub(crate) mod peers;
 pub(crate) mod pick;

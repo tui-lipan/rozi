@@ -5,6 +5,7 @@ pub(crate) mod animation;
 mod context_menu;
 pub(crate) mod exit;
 pub(crate) mod keys_display;
+mod minimized_tray;
 mod overlays;
 pub(crate) use overlays::GIT_DIFF_CONTENT;
 mod pane;

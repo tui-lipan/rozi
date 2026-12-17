@@ -556,6 +556,12 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
             Action::OpenWorktrees => crate::ops::worktrees::repository_scope_ref(state).is_ok(),
             Action::OpenPorts => state.current().remote_target.is_some() || !state.ports.is_empty(),
             Action::PromoteToMaster => crate::ops::focus::can_promote_focused_to_master(state),
+            Action::MinimizePane => focused_pane(state).is_some_and(|pane| pane.floating),
+            Action::RestoreMinimized => state
+                .active_workspace_ref()
+                .panes
+                .iter()
+                .any(|pane| pane.minimized && !pane.closing),
             Action::FocusNextBlockedPane => crate::ops::focus::next_blocked_pane(state).is_some(),
             Action::FocusNextAgentNeedingAttention => {
                 crate::ops::agents::next_agent_needing_attention(state).is_some()
@@ -2222,14 +2228,17 @@ mod tests {
         // No session attached, or nothing required: nothing to disable.
         assert_eq!(capability_disabled_reason(required, None), None);
         assert_eq!(capability_disabled_reason(None, Some(&without)), None);
-        // Every built-in action is baseline of this wire generation, except the one that lists
-        // the requests only a newer session sends.
+        // Every built-in action is baseline of this wire generation, except those that need a
+        // newer session: listing the requests only it sends, sharing, and minimizing.
         for command in crate::commands::BUILTIN_COMMANDS {
             let expected = match command.action {
                 crate::input::Action::OpenAgentConversations => {
                     Some(Capability::AgentRequestUpdates)
                 }
                 crate::input::Action::OpenSharing => Some(Capability::SessionSharing),
+                crate::input::Action::MinimizePane | crate::input::Action::RestoreMinimized => {
+                    Some(Capability::MinimizedPanes)
+                }
                 _ => None,
             };
             assert_eq!(command.action.required_capability(), expected);

@@ -27,6 +27,8 @@ Press these command keys after the `Ctrl+A` prefix, or hold `Alt` while pressing
 | Enter resize mode | `r` |
 | Toggle floating | `t` |
 | Pin or unpin | `T` |
+| Minimize a floating pane | `z` |
+| Restore the last minimized pane | `Z` |
 | Toggle fullscreen | `f` |
 | Promote to master | `.` |
 | Rename the pane | `N` |
@@ -126,7 +128,7 @@ choose which pane is visible. Hidden panes keep running.
 
 To maximize one pane briefly without changing the workspace layout, use fullscreen instead.
 
-## Floating, pinned, and fullscreen panes
+## Floating, pinned, minimized, and fullscreen panes
 
 Press `t` to move the focused pane between the tiled layout and a floating rectangle.
 `Shift+Enter` opens a new floating shell near the pointer, or centered if rozi has not seen the
@@ -139,6 +141,18 @@ the workspace you are on. Returning it to the tiled layout with `t`, making it f
 or moving it to a workspace with `Shift+1` through `Shift+9` or `rozi pane move` also unpins it.
 Killing a workspace leaves a pinned pane open. When you switch to a workspace, focus goes to the
 pane you last used there, not to the pinned pane.
+
+Press `z` to minimize the focused floating pane, or choose **Minimize** from its context menu. The
+pane keeps running out of sight, and a pill with its title appears in the bottom-right corner of
+the workspace. Click the pill to bring the pane back where it was, or press `Z` to restore the pane
+you minimized last. Focusing a minimized pane another way, from the sidebar's **Panes** tab, by
+jumping to its agent, or with `rozi focus`, also restores it. A pill takes its pane's alert color
+when an agent there needs you.
+
+Each workspace shows the pills of its own minimized panes. Minimized pinned panes get a row of
+their own above them, and that row follows you to every workspace. Only floating panes minimize:
+`t` and `f` restore a minimized pane as they tile it or make it fullscreen. Scripts can minimize and
+restore panes too; see [`pane set`](control.md#changing-the-layout).
 
 To move or resize a pane with the mouse, start a left drag (move) or right drag (resize) with
 the modifier (`Alt` by default) held. Once the drag starts, you can release the modifier and

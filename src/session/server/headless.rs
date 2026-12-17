@@ -844,6 +844,7 @@ impl SessionServer {
                 target,
                 floating,
                 fullscreen,
+                minimized,
                 rect,
                 rect_fraction,
                 split_ratio,
@@ -853,6 +854,7 @@ impl SessionServer {
                 match crate::control::PaneEdit::validate(
                     floating,
                     fullscreen,
+                    minimized,
                     rect,
                     rect_fraction,
                     split_ratio,
@@ -1515,6 +1517,13 @@ impl SessionServer {
     pub(super) fn session_pane_report(&self) -> Vec<PaneInfo> {
         let workspaces = self.layout_workspace_index();
         let names = self.layout_pane_names();
+        let placed: std::collections::HashMap<PaneId, &crate::layout::shared::SharedPane> = self
+            .layout
+            .iter()
+            .flat_map(|layout| &layout.workspaces)
+            .flat_map(|workspace| &workspace.panes)
+            .map(|pane| (pane.pane_id, pane))
+            .collect();
         let mut panes: Vec<PaneInfo> = self
             .panes
             .iter()
@@ -1589,6 +1598,9 @@ impl SessionServer {
                         .as_ref()
                         .and_then(|report| report.native_session.clone()),
                     recording: pane.runtime.recording,
+                    floating: placed.get(id).is_some_and(|placed| placed.floating),
+                    pinned: placed.get(id).is_some_and(|placed| placed.pinned),
+                    minimized: placed.get(id).is_some_and(|placed| placed.minimized),
                 }
             })
             .collect();
@@ -2666,6 +2678,7 @@ impl SessionServer {
             keep_open,
             floating: placement.float.is_some(),
             pinned: false,
+            minimized: false,
             fullscreen: placement.fullscreen,
             // A floating pane must carry a rect, and `SpawnFloat::rect` is the one implementation
             // of where a float lands. It works in canvas cells, so it is run against the canvas
@@ -3172,6 +3185,7 @@ mod tests {
                     keep_open: false,
                     floating: false,
                     pinned: false,
+                    minimized: false,
                     fullscreen: false,
                     rect: None,
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
@@ -3195,6 +3209,7 @@ mod tests {
             keep_open: false,
             floating: rect.is_some(),
             pinned: false,
+            minimized: false,
             fullscreen: false,
             rect,
             scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
@@ -3336,6 +3351,7 @@ mod tests {
             target,
             floating,
             fullscreen: None,
+            minimized: None,
             rect: None,
             rect_fraction: None,
             split_ratio: None,
@@ -3410,6 +3426,42 @@ mod tests {
     }
 
     #[test]
+    fn a_headless_pane_set_minimizes_only_a_float_and_restores_it() {
+        let mut server = SessionServer::new_named("dev");
+        pane_with_screen(&mut server, 4, b"");
+        server.layout = Some(one_pane_layout(4));
+        let minimize = |minimized| ControlCommand::PaneSet {
+            target: 4,
+            floating: None,
+            fullscreen: None,
+            minimized: Some(minimized),
+            rect: None,
+            rect_fraction: None,
+            split_ratio: None,
+            width_ratio: None,
+            if_revision: None,
+        };
+
+        let (tiled, broadcasts) = control(&mut server, minimize(true));
+        assert_eq!(tiled.code, Some(ControlErrorCode::Unsupported));
+        assert!(broadcasts.is_empty());
+
+        let (floated, _) = control(&mut server, pane_set(4, Some(true), None));
+        assert!(floated.ok, "{:?}", floated.error);
+        let (minimized, broadcasts) = control(&mut server, minimize(true));
+        assert!(minimized.ok, "{:?}", minimized.error);
+        let change: crate::control::LayoutChange =
+            serde_json::from_value(minimized.data.expect("change")).expect("a LayoutChange");
+        assert!(change.changed && change.workspace.panes[0].minimized);
+        assert_eq!(broadcasts.len(), 1, "every client hears of it");
+        assert!(server.layout.as_ref().unwrap().workspaces[0].panes[0].minimized);
+
+        let (restored, _) = control(&mut server, minimize(false));
+        assert!(restored.ok, "{:?}", restored.error);
+        assert!(!server.layout.as_ref().unwrap().workspaces[0].panes[0].minimized);
+    }
+
+    #[test]
     fn a_headless_layout_write_is_refused_where_a_split_would_be() {
         let mut server = SessionServer::new_named("dev");
         pane_with_screen(&mut server, 4, b"");
@@ -3428,6 +3480,7 @@ mod tests {
                 target: 4,
                 floating: None,
                 fullscreen: None,
+                minimized: None,
                 rect: Some(crate::control::CellRect {
                     x: 1,
                     y: 1,
@@ -3526,6 +3579,7 @@ mod tests {
             target: 5,
             floating: None,
             fullscreen: None,
+            minimized: None,
             rect: None,
             rect_fraction: None,
             split_ratio: Some(ratio),

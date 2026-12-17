@@ -198,7 +198,9 @@ impl ControlCommand {
             | Self::ListAttachedPanes
             | Self::LayoutGet { .. }
             | Self::LayoutSet { .. }
-            | Self::PaneSet { .. }
+            | Self::PaneSet {
+                minimized: None, ..
+            }
             | Self::PaneMove { .. }
             | Self::PaneSwap { .. }
             | Self::PaneReveal { .. }
@@ -259,6 +261,10 @@ impl ControlCommand {
             Self::AgentSession { .. } => {
                 Some(crate::session::protocol::Capability::AgentSessionReports)
             }
+            // An older server would ignore `minimized` and leave the pane on screen.
+            Self::PaneSet {
+                minimized: Some(_), ..
+            } => Some(crate::session::protocol::Capability::MinimizedPanes),
             // An older server would ignore `direction` and split along the longer side.
             Self::NewPane {
                 direction: Some(_), ..
@@ -651,7 +657,7 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_revision: Option<u64>,
     },
-    /// Set one pane's floating, fullscreen, and floating-rect state. Omitted fields are left as
+    /// Set one pane's floating, fullscreen, minimized, and floating-rect state. Omitted fields are left as
     /// they are; a request that changes nothing succeeds with `changed: false`.
     PaneSet {
         target: PaneId,
@@ -659,6 +665,9 @@ pub enum ControlCommand {
         floating: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fullscreen: Option<bool>,
+        /// Minimize a floating pane to the corner tray, or restore it where it was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minimized: Option<bool>,
         /// Floating rect in canonical-canvas cells. Mutually exclusive with `rect_fraction`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rect: Option<CellRect>,
@@ -1463,6 +1472,15 @@ pub struct PaneInfo {
     /// The session server is recording this pane; `record list` says where.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recording: bool,
+    /// The pane floats above the tiling. `layout get` says where.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub floating: bool,
+    /// The pane floats and follows the controlling client to every workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The pane floats and shows only as a pill in the corner tray until it is restored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minimized: bool,
 }
 
 /// The whole `data` value of a `list-panes` reply.
@@ -1673,6 +1691,10 @@ pub struct PaneLayout {
     /// switches to.
     #[serde(default)]
     pub pinned: bool,
+    /// A minimized pane is floating and shown only as a pill in the corner tray. `rect` stays the
+    /// place it returns to.
+    #[serde(default)]
+    pub minimized: bool,
     /// A fullscreen pane covers the whole screen while it is fullscreen; `rect` stays the place it
     /// returns to.
     pub fullscreen: bool,
@@ -1751,6 +1773,7 @@ impl WorkspaceLayout {
                             order: tiled.iter().position(|id| *id == pane.pane_id),
                             floating: pane.floating,
                             pinned: pane.pinned,
+                            minimized: pane.minimized,
                             fullscreen: pane.fullscreen,
                             rect: CellRect::from_float(rect),
                             rect_fraction: FractionRect::of_canvas(rect, canvas),
@@ -1862,6 +1885,7 @@ impl RequestedRect {
 pub(crate) struct PaneEdit {
     pub floating: Option<bool>,
     pub fullscreen: Option<bool>,
+    pub minimized: Option<bool>,
     pub rect: Option<RequestedRect>,
     /// The pane's share of the Dwindle split directly holding it.
     pub split_ratio: Option<f32>,
@@ -1890,6 +1914,7 @@ impl PaneEdit {
     pub(crate) fn validate(
         floating: Option<bool>,
         fullscreen: Option<bool>,
+        minimized: Option<bool>,
         rect: Option<CellRect>,
         rect_fraction: Option<FractionRect>,
         split_ratio: Option<f64>,
@@ -1937,14 +1962,30 @@ impl PaneEdit {
                 "a ratio sizes a pane where it is tiled; float or re-tile it in a separate request",
             );
         }
-        if floating.is_none() && fullscreen.is_none() && rect.is_none() && !sizes {
+        if minimized == Some(true) && (floating == Some(false) || fullscreen == Some(true)) {
             return invalid(
-                "pane set needs --floating, --fullscreen, --rect, --rect-fraction, --split-ratio, or --width-ratio",
+                "only a floating pane that is not fullscreen is minimized; drop --floating false or --fullscreen true",
+            );
+        }
+        if minimized.is_some() && sizes {
+            return invalid(
+                "a ratio sizes a pane where it is tiled; minimize or restore it in a separate request",
+            );
+        }
+        if floating.is_none()
+            && fullscreen.is_none()
+            && minimized.is_none()
+            && rect.is_none()
+            && !sizes
+        {
+            return invalid(
+                "pane set needs --floating, --fullscreen, --minimized, --rect, --rect-fraction, --split-ratio, or --width-ratio",
             );
         }
         Ok(Self {
             floating,
             fullscreen,
+            minimized,
             rect,
             split_ratio,
             width_ratio,
@@ -1994,7 +2035,7 @@ impl PaneEdit {
         self.floating.unwrap_or(floating_now)
     }
 
-    /// The refusal for a rect on a pane that stays tiled.
+    /// The refusal for a rect on a pane that stays tiled, or for minimizing one.
     pub(crate) fn check_rect_target(
         self,
         floating_now: bool,
@@ -2003,6 +2044,12 @@ impl PaneEdit {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::InvalidArgument,
                 "a rect places a floating pane; pass --floating true to float a tiled one",
+            ));
+        }
+        if self.minimized == Some(true) && !self.floats(floating_now) {
+            return Err(ControlResponse::error_with(
+                ControlErrorCode::Unsupported,
+                "only a floating pane is minimized; pass --floating true to float a tiled one",
             ));
         }
         Ok(())
@@ -3900,6 +3947,16 @@ mod tests {
             directed.required_session_capability(),
             Some(crate::session::protocol::Capability::SplitDirection)
         );
+        // Nor would it keep a pane minimized.
+        let minimize: ControlCommand =
+            serde_json::from_str(r#"{"cmd":"pane-set","target":3,"minimized":true}"#).unwrap();
+        assert_eq!(
+            minimize.required_session_capability(),
+            Some(crate::session::protocol::Capability::MinimizedPanes)
+        );
+        let float: ControlCommand =
+            serde_json::from_str(r#"{"cmd":"pane-set","target":3,"floating":true}"#).unwrap();
+        assert_eq!(float.required_session_capability(), None);
         let hook: ControlCommand = serde_json::from_str(
             r#"{"cmd":"agent-session","agent":"codex","native_session":"thread","from_hook":true}"#,
         )
@@ -3937,7 +3994,8 @@ mod tests {
                 crate::session::protocol::Capability::AgentHookSessionReports => "0.3.0",
                 crate::session::protocol::Capability::WindowWorkspaces
                 | crate::session::protocol::Capability::RemoteAskerAddress
-                | crate::session::protocol::Capability::NativePaneSnapshot1 => "0.3.2",
+                | crate::session::protocol::Capability::NativePaneSnapshot1
+                | crate::session::protocol::Capability::MinimizedPanes => "0.3.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");
@@ -4174,6 +4232,9 @@ mod tests {
             agent_state: None,
             agent_session: None,
             recording: false,
+            floating: false,
+            pinned: false,
+            minimized: false,
         };
 
         let value = serde_json::to_value(&pane).expect("a pane record serializes");

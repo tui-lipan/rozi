@@ -342,6 +342,7 @@ fn pane_layout() -> SharedLayout {
                 keep_open: false,
                 floating: false,
                 pinned: false,
+                minimized: false,
                 fullscreen: false,
                 rect: None,
                 scrollable_width: rozi::layout::model::DEFAULT_SCROLLABLE_WIDTH,

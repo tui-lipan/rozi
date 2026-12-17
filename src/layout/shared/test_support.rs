@@ -65,6 +65,7 @@ pub(super) fn layout_with_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
                     keep_open: false,
                     floating: false,
                     pinned: false,
+                    minimized: false,
                     fullscreen: false,
                     rect: None,
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,

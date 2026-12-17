@@ -2920,7 +2920,7 @@
           "type": "object"
         },
         {
-          "description": "Set one pane's floating, fullscreen, and floating-rect state. Omitted fields are left as\nthey are; a request that changes nothing succeeds with `changed: false`.",
+          "description": "Set one pane's floating, fullscreen, minimized, and floating-rect state. Omitted fields are left as\nthey are; a request that changes nothing succeeds with `changed: false`.",
           "properties": {
             "cmd": {
               "const": "pane-set",
@@ -2943,6 +2943,13 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "minimized": {
+              "description": "Minimize a floating pane to the corner tray, or restore it where it was.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -5934,6 +5941,10 @@
             "null"
           ]
         },
+        "floating": {
+          "description": "The pane floats above the tiling. `layout get` says where.",
+          "type": "boolean"
+        },
         "foreground_arguments": {
           "items": {
             "type": "string"
@@ -5967,8 +5978,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "minimized": {
+          "description": "The pane floats and shows only as a pill in the corner tray until it is restored.",
+          "type": "boolean"
+        },
         "on_screen": {
           "description": "Whether this pane's session is the one on screen. Pane ids repeat across sessions, so a\ncommand naming a pane by id reaches this pane only while this is true.",
+          "type": "boolean"
+        },
+        "pinned": {
+          "description": "The pane floats and follows the controlling client to every workspace.",
           "type": "boolean"
         },
         "program_title": {
@@ -6089,6 +6108,11 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "minimized": {
+          "default": false,
+          "description": "A minimized pane is floating and shown only as a pill in the corner tray. `rect` stays the\nplace it returns to.",
+          "type": "boolean"
         },
         "order": {
           "description": "Position in the workspace's tiling order, from `0`. This is the order Master, Grid, Columns,\nRows, Scrollable, and Monocle lay panes out in; absent for a floating pane.",
@@ -9038,6 +9062,10 @@
             }
           ]
         },
+        "minimized": {
+          "description": "Shown only as a pill in the corner tray until restored. Only a floating pane that is not\nfullscreen is minimized. Kept only by a server offering\n[`crate::session::protocol::Capability::MinimizedPanes`].",
+          "type": "boolean"
+        },
         "pane_id": {
           "format": "uint32",
           "minimum": 0,
@@ -10244,6 +10272,7 @@
     "drag-and-drop",
     "git-diff",
     "graphics-root-frame-edits",
+    "minimized-panes",
     "native-pane-snapshot-1",
     "pane-program-title",
     "project-summaries",

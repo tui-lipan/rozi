@@ -181,6 +181,9 @@ fn pane_menu(
         if pane.floating { "Tile" } else { "Float" },
         Action::ToggleFloat,
     ));
+    if pane.floating && !scratch {
+        entries.push(action(MINIMIZE, "Minimize", Action::MinimizePane));
+    }
     if !scratch {
         entries.push(move_to_menu(ctx, ctx.state.current().active_workspace));
     }

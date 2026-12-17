@@ -983,6 +983,7 @@ fn layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::SharedLay
                     keep_open: false,
                     floating: false,
                     pinned: false,
+                    minimized: false,
                     fullscreen: false,
                     rect: None,
                     scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,

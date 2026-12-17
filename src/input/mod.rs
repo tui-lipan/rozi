@@ -43,6 +43,10 @@ pub enum Action {
     MoveWorkspace(usize, usize),
     ToggleFloat,
     TogglePin,
+    /// Minimize the focused floating pane to the corner tray.
+    MinimizePane,
+    /// Restore the pane minimized most recently.
+    RestoreMinimized,
     ToggleFullscreen,
     RenamePane,
     RenameWorkspace,
@@ -215,6 +219,8 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::PromoteToMaster,
     Action::ToggleFloat,
     Action::TogglePin,
+    Action::MinimizePane,
+    Action::RestoreMinimized,
     Action::ToggleFullscreen,
     Action::RenamePane,
     Action::RenameWorkspace,
@@ -364,6 +370,8 @@ impl Action {
             Action::PromoteToMaster => "promote-to-master",
             Action::ToggleFloat => "toggle-float",
             Action::TogglePin => "toggle-pin",
+            Action::MinimizePane => "minimize-pane",
+            Action::RestoreMinimized => "restore-minimized",
             Action::ToggleFullscreen => "toggle-fullscreen",
             Action::RenamePane => "rename-pane",
             Action::RenameWorkspace => "rename-workspace",
@@ -502,6 +510,10 @@ impl Action {
                 Some(crate::session::protocol::Capability::AgentRequestUpdates)
             }
             Action::OpenSharing => Some(crate::session::protocol::Capability::SessionSharing),
+            // An older server drops the flag, so the pane would come straight back.
+            Action::MinimizePane | Action::RestoreMinimized => {
+                Some(crate::session::protocol::Capability::MinimizedPanes)
+            }
             Action::Spawn
             | Action::SpawnFloat
             | Action::Split(_)

@@ -232,7 +232,7 @@ attached.
 | `list-panes [--scope current\|attached] [--format text\|json]` | List panes visible to this endpoint. `attached` needs a UI. | yes |
 | `layout get [--workspace 1-9] [--format text\|json]` | Report workspaces and where each pane sits. | yes |
 | `layout set --workspace 1-9 [<LAYOUT>] [--master-ratio R] [--if-revision N]` | Set a workspace's tiling layout, its master share, or both. | yes |
-| `pane set --target ID [--floating B] [--fullscreen B] [--rect X,Y,W,H \| --rect-fraction X,Y,W,H] [--split-ratio R \| --width-ratio R] [--if-revision N]` | Float, tile, place, size, or fullscreen a pane. | yes |
+| `pane set --target ID [--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H \| --rect-fraction X,Y,W,H] [--split-ratio R \| --width-ratio R] [--if-revision N]` | Float, tile, place, size, minimize, or fullscreen a pane. | yes |
 | `pane move --target ID --workspace 1-9 [--if-revision N]` | Move a pane to another workspace. | yes |
 | `pane swap --target ID --with ID [--if-revision N]` | Exchange two tiled panes. | yes |
 | `pane close --target ID [--if-revision N]` | Close a pane without asking. | yes |
@@ -466,6 +466,19 @@ document is also written to stdout.
 `pick` and `prompt` have their own statuses; see [Pickers](#pickers) and [Prompts](#prompts). So does
 [a session subscription](#session-subscriptions).
 
+Each pane in `list-panes` also says whether it is `floating`, `pinned`, or `minimized`; the fields
+are left out while false. A picker of floating panes needs only this one call:
+
+```sh
+# Floating panes, minimized or not, with their titles.
+rozi list-panes --format json | jq -r '.data[] | select(.floating) | [.id, .minimized, .title] | @tsv'
+# Bring one back and focus it.
+rozi focus 7
+# Restore every minimized pane without moving focus.
+rozi list-panes --format json | jq -r '.data[] | select(.minimized) | .id' |
+  xargs -I{} rozi pane set --target {} --minimized false
+```
+
 `list-panes` describes only the endpoint that answered. From a UI, it includes the current
 attachment and client-local scratch panes, not every named session. From `--session`, it includes
 every pane in that session, including panes whose process has exited, which report
@@ -674,6 +687,7 @@ reports the one it commits.
           "order": 0,
           "floating": false,
           "pinned": false,
+          "minimized": false,
           "fullscreen": false,
           "rect": { "x": 0, "y": 0, "width": 96, "height": 47 },
           "rect_fraction": { "x": 0.0, "y": 0.0, "width": 0.6, "height": 1.0 },
@@ -702,6 +716,7 @@ reports the one it commits.
 | `window` | Present when a detached desktop window shows the workspace: that window's id, the same for every workspace it shows. Absent for the main window. |
 | `order` | The pane's position in the tiling order that every layout except Dwindle arranges panes in. Null for a floating pane. |
 | `pinned` | Whether the pane is pinned. A pinned pane floats, is never fullscreen, and moves to each workspace the controlling client switches to. |
+| `minimized` | Whether the pane is minimized to a pill in the corner tray. A minimized pane floats, is never fullscreen, keeps running, and has no `view_rect`. `rect` is where it returns to. |
 | `rect` | Where the pane sits on the shared canvas, in whole cells. Gaps, borders, and the workbar are left out, because each client draws those differently. |
 | `rect_fraction` | The pane's position as fractions of the canvas, rounded to six decimal places. Floating panes are stored this way, so their fractions are exact. |
 | `split_ratio` | Dwindle workspaces only: the pane's share of the split that directly holds it. Absent for a floating pane or a lone tile. |
@@ -724,14 +739,15 @@ Tiled panes are listed in tiling order, then floating panes. Some geometry needs
 
 ### Changing the layout
 
-`layout set` chooses a workspace's tiling layout. `pane set` floats, tiles, places, sizes, or
-fullscreens one pane. `pane move`, `pane swap`, and `pane close` move a pane to another workspace,
+`layout set` chooses a workspace's tiling layout. `pane set` floats, tiles, places, sizes,
+minimizes, or fullscreens one pane. `pane move`, `pane swap`, and `pane close` move a pane to another workspace,
 exchange two panes, and close one.
 
 ```sh
 rozi layout set --workspace 2 master
 rozi pane set --target 7 --floating true --rect 10,5,80,24
 rozi pane set --target 7 --fullscreen true
+rozi pane set --target 7 --minimized true
 rozi --session dev pane set --target 3 --floating false --if-revision 18
 ```
 
@@ -749,6 +765,7 @@ creates no new revision. A refused write changes nothing.
 | `--floating true` | Float the pane. A tiled pane lifts off centred on the tile it leaves, at the default float size of 42% of the canvas, unless you also pass a rect. A pane that already floats stays where it is. |
 | `--floating false` | Return the pane to the tiling, at the end of the tiling order. |
 | `--fullscreen true\|false` | Make the pane fullscreen, or restore it. A workspace has at most one fullscreen pane, so making one fullscreen restores any other. |
+| `--minimized true\|false` | Minimize a floating pane to a pill in the corner tray, or restore it where it was. |
 | `--rect X,Y,W,H` | Place a floating pane, in canvas cells. `X` may be negative. |
 | `--rect-fraction X,Y,W,H` | Place a floating pane, as fractions of the canvas. |
 | `--split-ratio R` | Dwindle only: set the pane's share of the split that directly holds it. |
@@ -763,6 +780,11 @@ floating pane, or on a lone Dwindle tile fails with `unsupported`. Ratios run fr
 the same limits as dragging a divider; a value outside that range fails with `invalid-argument`.
 A ratio cannot be combined with `--floating` or a rect in one request; float or re-tile the pane
 first. Sizes change at once instead of animating.
+
+Only a floating pane is minimized: minimizing a tiled pane fails with `unsupported` unless you also
+pass `--floating true`. Minimizing a fullscreen pane ends fullscreen, and `--floating false` or
+`--fullscreen true` restores a minimized pane. Restoring does not focus the pane; `rozi focus` does
+both. A session on a release before minimizing existed refuses `--minimized` with `unsupported`.
 
 A rect places a floating pane, so it needs a pane that already floats or `--floating true`. Rects
 are clamped the same way a dragged float is: part of the pane may leave the canvas, but a margin

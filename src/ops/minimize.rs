@@ -1,0 +1,368 @@
+//! Minimizing floating panes to the corner tray and restoring them.
+//!
+//! A minimized pane stays in its workspace and keeps running at the size it had; it is only left
+//! out of drawing, hit-testing, and focus. The flag lives in the shared layout, so every client of a
+//! session sees the same tray, and a pinned pane carries its pill along to every workspace.
+
+use tui_lipan::prelude::*;
+
+use crate::AppRoot;
+use crate::pane::id::PaneId;
+use crate::state::{Pane, State, Workspace};
+
+/// Why minimizing cannot be offered against the attached session, if it cannot. An older server
+/// would drop the flag and bring the pane straight back.
+pub(crate) fn unsupported_reason(state: &State) -> Option<String> {
+    crate::input::capability_disabled_reason(
+        Some(crate::session::protocol::Capability::MinimizedPanes),
+        state
+            .current()
+            .session_client
+            .as_ref()
+            .map(|client| client.capabilities()),
+    )
+}
+
+/// The tray's two rows for `workspace`, each oldest first: pinned panes, which follow every
+/// workspace switch, then the workspace's own.
+pub(crate) fn tray_rows(workspace: &Workspace) -> (Vec<&Pane>, Vec<&Pane>) {
+    let mut minimized: Vec<&Pane> = workspace
+        .panes
+        .iter()
+        .filter(|pane| pane.minimized && !pane.closing)
+        .collect();
+    minimized.sort_by_key(|pane| (pane.minimized_seq, pane.id));
+    minimized.into_iter().partition(|pane| pane.pinned)
+}
+
+/// Minimize the focused pane. Only a floating pane goes to the tray; anything else is explained.
+pub(crate) fn minimize_focused(ctx: &mut Context<AppRoot>) {
+    let Some(id) = ctx.state.focused_pane() else {
+        return;
+    };
+    let Some(pane) = ctx
+        .state
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .find(|pane| pane.id == id && !pane.closing)
+    else {
+        return;
+    };
+    if !pane.floating {
+        crate::pane::pty_events::notify_info(ctx, "Only floating panes can be minimized");
+        return;
+    }
+    minimize(&mut ctx.state, id);
+    crate::ops::focus::request_current_pane_focus(ctx);
+}
+
+/// Minimize pane `id` of the active workspace and hand focus to what is left on screen.
+pub(crate) fn minimize(state: &mut State, id: PaneId) -> bool {
+    let changed =
+        crate::layout::shared::edit_live_workspace(state.active_workspace_mut(), |layout| {
+            layout.set_minimized(id, true)
+        });
+    leave_minimized_focus(state);
+    changed
+}
+
+/// Restore pane `id` of the active workspace from the tray and focus it.
+pub(crate) fn restore(ctx: &mut Context<AppRoot>, id: PaneId) {
+    if !restore_in_state(&mut ctx.state, id) {
+        return;
+    }
+    crate::ops::focus::focus_pane(&mut ctx.state, id);
+    crate::ops::focus::request_pane_focus(ctx, id);
+}
+
+/// Restore the pane minimized most recently, pinned or not.
+pub(crate) fn restore_newest(ctx: &mut Context<AppRoot>) {
+    let newest = ctx
+        .state
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .filter(|pane| pane.minimized && !pane.closing)
+        .max_by_key(|pane| (pane.minimized_seq, pane.id))
+        .map(|pane| pane.id);
+    match newest {
+        Some(id) => restore(ctx, id),
+        None => {
+            crate::pane::pty_events::notify_info(ctx, "No minimized panes");
+        }
+    }
+}
+
+/// Clear pane `id`'s minimized flag in the active workspace. Returns whether it was minimized.
+pub(crate) fn restore_in_state(state: &mut State, id: PaneId) -> bool {
+    let minimized = state
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .any(|pane| pane.id == id && pane.minimized);
+    if !minimized {
+        return false;
+    }
+    crate::layout::shared::edit_live_workspace(state.active_workspace_mut(), |layout| {
+        layout.set_minimized(id, false)
+    });
+    true
+}
+
+/// Move focus off a minimized pane on the active workspace: to the pane the workspace last used,
+/// or else to any pane still on screen, tiles first. Returns whether focus moved.
+pub(crate) fn leave_minimized_focus(state: &mut State) -> bool {
+    if state.scratch_visible {
+        return false;
+    }
+    let Some(focused) = state.focused_pane() else {
+        return false;
+    };
+    let workspace = state.active_workspace_ref();
+    let shown = |pane: &&Pane| !pane.closing && !pane.minimized;
+    let minimized = workspace
+        .panes
+        .iter()
+        .any(|pane| pane.id == focused && pane.minimized);
+    if !minimized {
+        return false;
+    }
+    let remembered = workspace.unpinned_focus.filter(|id| {
+        *id != focused
+            && workspace
+                .panes
+                .iter()
+                .filter(shown)
+                .any(|pane| pane.id == *id)
+    });
+    let fallback = remembered.or_else(|| {
+        let mut candidates: Vec<&Pane> = workspace.panes.iter().filter(shown).collect();
+        candidates.sort_by_key(|pane| pane.floating);
+        candidates.first().map(|pane| pane.id)
+    });
+    match fallback {
+        Some(id) => crate::ops::focus::focus_pane(state, id),
+        None => {
+            state.current_mut().focused_pane = None;
+            state.active_workspace_mut().focused_pane = None;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use tui_lipan::core::event::{MouseButton, MouseKind};
+    use tui_lipan::{FloatRect, KeyMods, MouseEvent, Rect, TestBackend};
+
+    use crate::input::Action;
+    use crate::layout::tiling::DwindleTree;
+    use crate::msg::Msg;
+    use crate::state::Pane;
+    use crate::{AppRoot, test_support};
+
+    const VIEWPORT: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 100,
+        h: 30,
+    };
+
+    fn float(id: crate::pane::id::PaneId, title: &str, x: f32) -> Pane {
+        let mut pane = Pane::new(
+            id,
+            100,
+            FloatRect {
+                x,
+                y: 4.0,
+                w: 30.0,
+                h: 10.0,
+            },
+        );
+        pane.floating = true;
+        pane.floating_rect_initialized = true;
+        pane.opening = false;
+        pane.identity.custom_title = Some(title.to_string());
+        pane
+    }
+
+    /// Tile 1 under floats 2 (`logs`) and 3 (`server`), float 2 focused.
+    fn backend() -> TestBackend<AppRoot> {
+        test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        backend.set_viewport(VIEWPORT);
+        {
+            let state = backend.state_mut();
+            let workspace = state.active_workspace_mut();
+            workspace.panes.clear();
+            let mut tile = Pane::new(1, 100, FloatRect::default());
+            tile.opening = false;
+            workspace.panes.push(tile);
+            workspace.panes.push(float(2, "logs", 10.0));
+            workspace.panes.push(float(3, "server", 50.0));
+            workspace.tile_tree = Some(DwindleTree::Leaf(1));
+            workspace.focused_pane = Some(2);
+            state.current_mut().focused_pane = Some(2);
+        }
+        backend.render();
+        backend
+    }
+
+    fn pane(backend: &TestBackend<AppRoot>, id: crate::pane::id::PaneId) -> &Pane {
+        backend
+            .state()
+            .active_workspace_ref()
+            .panes
+            .iter()
+            .find(|pane| pane.id == id)
+            .expect("pane")
+    }
+
+    /// The frame's bottom row, where the tray sits.
+    fn bottom_row(backend: &TestBackend<AppRoot>) -> String {
+        backend
+            .capture_frame()
+            .to_fixed_grid_lines()
+            .pop()
+            .expect("a frame")
+    }
+
+    fn titles_on_screen(backend: &TestBackend<AppRoot>) -> String {
+        let mut lines = backend.capture_frame().to_fixed_grid_lines();
+        lines.pop();
+        lines.join("\n")
+    }
+
+    fn click(backend: &mut TestBackend<AppRoot>, x: u16, y: u16) {
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    kind,
+                    x,
+                    y,
+                    mods: KeyMods::NONE,
+                })
+                .expect("click");
+        }
+        backend.render();
+    }
+
+    #[test]
+    fn a_minimized_float_leaves_the_screen_for_a_pill_that_brings_it_back() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            assert!(titles_on_screen(&backend).contains("logs"));
+
+            backend
+                .dispatch(Msg::RunAction(Action::MinimizePane))
+                .expect("minimize");
+            backend.render();
+            assert!(pane(&backend, 2).minimized);
+            assert_ne!(
+                backend.state().focused_pane(),
+                Some(2),
+                "focus leaves the minimized pane"
+            );
+            assert!(
+                !titles_on_screen(&backend).contains("logs"),
+                "the pane is no longer drawn"
+            );
+            let tray = bottom_row(&backend);
+            let byte = tray.find("logs").expect("a pill names the pane");
+            let column = tray[..byte].chars().count() as u16;
+            assert!(!tray.contains("server"), "only minimized panes get a pill");
+
+            click(&mut backend, column, VIEWPORT.h - 1);
+            assert!(
+                !pane(&backend, 2).minimized,
+                "clicking the pill restores it"
+            );
+            assert_eq!(backend.state().focused_pane(), Some(2));
+            assert!(titles_on_screen(&backend).contains("logs"));
+            assert!(!bottom_row(&backend).contains("logs"));
+        });
+    }
+
+    #[test]
+    fn only_a_floating_pane_is_minimized() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            crate::ops::focus::focus_pane(backend.state_mut(), 1);
+            backend
+                .dispatch(Msg::RunAction(Action::MinimizePane))
+                .expect("minimize");
+            assert!(!pane(&backend, 1).minimized);
+            assert_eq!(backend.state().focused_pane(), Some(1));
+        });
+    }
+
+    #[test]
+    fn restoring_brings_back_the_newest_and_focusing_restores_any() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            for id in [3, 2] {
+                super::minimize(backend.state_mut(), id);
+            }
+            backend
+                .dispatch(Msg::RunAction(Action::RestoreMinimized))
+                .expect("restore");
+            assert!(!pane(&backend, 2).minimized, "the newest comes back first");
+            assert!(pane(&backend, 3).minimized);
+
+            // The path the sidebar, agent jumps, and `rozi focus` share.
+            crate::ops::focus::focus_pane(backend.state_mut(), 3);
+            assert!(!pane(&backend, 3).minimized);
+            assert_eq!(backend.state().focused_pane(), Some(3));
+        });
+    }
+
+    #[test]
+    fn focus_steps_past_a_minimized_pane() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            super::minimize(backend.state_mut(), 3);
+            crate::ops::focus::focus_pane(backend.state_mut(), 2);
+            let placements = crate::ops::focus::visible_pane_placements(
+                backend.state(),
+                backend.state().active_workspace_ref(),
+            );
+            assert!(placements.iter().all(|(id, _)| *id != 3));
+            // Pane 3 sits to the right of pane 2; with it minimized, nothing floats there.
+            backend
+                .dispatch(Msg::RunAction(Action::Focus(
+                    crate::layout::model::Direction::Right,
+                )))
+                .expect("focus right");
+            assert_ne!(backend.state().focused_pane(), Some(3));
+        });
+    }
+
+    #[test]
+    fn pinned_panes_have_a_row_of_their_own_above_the_workspace_row() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            {
+                let workspace = backend.state_mut().active_workspace_mut();
+                crate::layout::shared::edit_live_workspace(workspace, |layout| {
+                    layout.set_pinned(3, true)
+                });
+            }
+            for id in [3, 2] {
+                super::minimize(backend.state_mut(), id);
+            }
+            let (pinned, own) = super::tray_rows(backend.state().active_workspace_ref());
+            let ids = |row: &[&Pane]| row.iter().map(|pane| pane.id).collect::<Vec<_>>();
+            assert_eq!((ids(&pinned), ids(&own)), (vec![3], vec![2]));
+
+            backend.render();
+            let lines = backend.capture_frame().to_fixed_grid_lines();
+            let row_of = |title: &str| lines.iter().rposition(|line| line.contains(title));
+            assert_eq!(row_of("logs"), Some(lines.len() - 1));
+            assert_eq!(row_of("server"), Some(lines.len() - 2));
+        });
+    }
+}

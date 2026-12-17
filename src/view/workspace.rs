@@ -70,6 +70,10 @@ pub(crate) enum LayerPanes {
 
 impl LayerPanes {
     fn includes(self, pane: &crate::state::Pane) -> bool {
+        // A minimized pane shows only as its pill in the tray.
+        if pane.minimized {
+            return false;
+        }
         match self {
             Self::All => true,
             Self::Unpinned => !pane.pinned,
@@ -1714,6 +1718,11 @@ pub(crate) fn workspace_pages(
             },
             pinned,
         );
+    }
+    // Over everything on the workspace, and still while the pages slide underneath it.
+    let area = canvas_rect_to_root(local_bounds, top_offset).to_rect();
+    if let Some((rect, tray)) = super::minimized_tray::tray(ctx, area) {
+        pages = pages.passthrough(true).child_at(rect, tray);
     }
     pages.into()
 }

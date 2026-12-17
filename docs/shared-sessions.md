@@ -40,7 +40,7 @@ pane from its current screen.
 ## Layout control
 
 One writable client controls the layout at a time. The controller can split, close, move, resize,
-float, or fullscreen panes, and edit workspaces. Followers receive those changes without losing
+float, minimize, or fullscreen panes, and edit workspaces. Followers receive those changes without losing
 their terminal screens or scrollback.
 
 Opening a pane publishes its placement together with the running pane. If the controller
@@ -202,7 +202,7 @@ The server shares:
 
 - pane processes, output, runtime status, and names
 - workspace membership, order, names, and layout kinds
-- split ratios, floating geometry, fullscreen state, and synchronization state
+- split ratios, floating geometry, minimized, fullscreen, and synchronization state
 - the controller role, input lock, and takeover policy
 
 Each client keeps its own active workspace, focus, copy and search state, scrollback position, theme,

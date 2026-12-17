@@ -39,6 +39,12 @@ pub(super) fn panes_rows(state: &State) -> Vec<SidebarRow> {
                 Some(place) => format!("{} · {program}", row::truncate_start(place, budget)),
                 None => program.to_string(),
             };
+            // Off screen until restored; choosing the row brings it back.
+            let badge = if pane.minimized {
+                format!("minimized · {badge}")
+            } else {
+                badge
+            };
             let row = Row::new(pane_identity(pane))
                 .active(state.current().focused_pane == Some(id))
                 .title_style(super::super::fg_only(&state.theme.primary))
@@ -140,7 +146,8 @@ fn ordered_sidebar_panes(workspace: &crate::state::Workspace) -> Vec<&crate::sta
 /// actually chose it (`nvim src/main.rs`): a shell sets OSC 2 to its prompt, which is the same
 /// `user@host:` on every row followed by a path that clips before it says anything. For those the
 /// working directory's leaf is the honest identity — it is the thing that differs between panes.
-fn pane_identity(pane: &crate::state::Pane) -> String {
+/// The short name a pane goes by in lists: its given name, its program's title, or its directory.
+pub(crate) fn pane_identity(pane: &crate::state::Pane) -> String {
     if let Some(custom) = pane.identity.custom_title.as_deref() {
         return custom.to_string();
     }

@@ -242,6 +242,7 @@ fn large_layout() -> SharedLayout {
                             keep_open: offset % 3 == 0,
                             floating: offset == 15,
                             pinned: false,
+                            minimized: false,
                             fullscreen: false,
                             rect: (offset == 15).then_some(FracRect {
                                 x: 0.15,

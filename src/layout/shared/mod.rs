@@ -131,6 +131,11 @@ pub struct SharedPane {
     /// Carried to whichever workspace the controller switches to. Only a floating pane is pinned.
     #[serde(default)]
     pub pinned: bool,
+    /// Shown only as a pill in the corner tray until restored. Only a floating pane that is not
+    /// fullscreen is minimized. Kept only by a server offering
+    /// [`crate::session::protocol::Capability::MinimizedPanes`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minimized: bool,
     pub fullscreen: bool,
     /// Fractions of the canonical canvas; `Some` only for floating panes.
     pub rect: Option<FracRect>,

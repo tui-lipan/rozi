@@ -98,7 +98,8 @@ impl TileSource for Workspace {
         for pane in self
             .panes
             .iter()
-            .filter(|pane| pane.floating && !pane.closing)
+            // A minimized pane is off screen: nothing may land on, point at, or step to it.
+            .filter(|pane| pane.floating && !pane.closing && !pane.minimized)
         {
             visit(pane.id, pane.floating_rect);
         }

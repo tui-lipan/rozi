@@ -164,6 +164,16 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         }
         Msg::Hangup => overlays::hangup(ctx),
         Msg::RunAction(action) => overlays::run_action(ctx, action),
+        Msg::RestoreMinimizedPane(id) => {
+            // Gated like the restore action, so a follower is nudged to take control instead.
+            if let Err(update) =
+                crate::actions::admit_action(ctx, crate::input::Action::RestoreMinimized)
+            {
+                return update;
+            }
+            crate::ops::minimize::restore(ctx, id);
+            Update::full()
+        }
         Msg::DesktopFontApplied(result) => crate::ops::config::report_desktop_font(ctx, result),
         Msg::RevealFromWindow(what) => crate::ops::window_registry::revealed(ctx, what),
         Msg::WorkspaceTabOutside(slot) => {
@@ -1586,6 +1596,10 @@ fn post_update_sync(
     // Before the layout diff below, so a pinned pane gathered onto this client's workspace (after a
     // takeover, an attach, or a scripted move) is published with everything else.
     if crate::ops::focus::keep_pinned_panes_on_active_workspace(&mut ctx.state) {
+        crate::ops::focus::request_current_pane_focus(ctx);
+    }
+    // Repairs: focus never rests on a pane a script or another client minimized.
+    if crate::ops::minimize::leave_minimized_focus(&mut ctx.state) {
         crate::ops::focus::request_current_pane_focus(ctx);
     }
     // Repairs: each workspace's own remembered focus, which a pinned pane must not overwrite.

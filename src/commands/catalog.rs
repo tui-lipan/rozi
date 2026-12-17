@@ -101,6 +101,21 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::MinimizePane,
+        label: "Minimize floating pane",
+        category: "Panes",
+        default_keys: &["z"],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::RestoreMinimized,
+        label: "Restore minimized pane",
+        category: "Panes",
+        // Shifted sibling of minimizing: brings back the pane minimized last.
+        default_keys: &["shift-z"],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::TogglePaneSynchronization,
         label: "Pane synchronization",
         category: "Panes",

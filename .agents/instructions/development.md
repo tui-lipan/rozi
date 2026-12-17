@@ -28,6 +28,11 @@ Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `
 - All builds default to Native. The main matrix and release builds also include
   [Ghostty](../../dev/terminal-engines.md). CI serializes macOS tests with `RUST_TEST_THREADS=1`
   to avoid PTY exhaustion. A cross-compile cannot verify PTY or IPC behavior.
+- Pull requests run macOS only when [the scope rule](../../tools/ci/macos_scope.py) finds a
+  platform-relevant change. Keep its neutral areas free of platform code, and start CI by hand
+  on the branch to force macOS. The required check is `test results`, not a per-platform job.
+  [A retry workflow](../../.github/workflows/retry-runner-shortage.yml) reruns jobs that GitHub
+  cancelled for lack of a runner.
 - For release-only code use `cargo check --locked --release`. Build the gated launcher with
   `cargo build --locked --release --features windows-launcher --bin rozi-launcher`.
 - Regenerate control and session schemas with

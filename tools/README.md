@@ -7,6 +7,7 @@ for its purpose, with its tests beside it.
 | --- | --- |
 | [check](check) | Run the local Rust application baseline in order |
 | `bench/` | Graphics, memory, and CPU benchmark harnesses; see [Benchmarks and profiling](../dev/benchmarks.md) |
+| `ci/` | Which pull requests run macOS, and retries of jobs GitHub left without a runner |
 | `conformance/` | Agent guide checks and cross-checks against other rozi repositories |
 | `docs-captures/` | The sandbox and scenes behind the website's screenshots and clips |
 | `release/` | Release notes, third-party notices, and the pinned Zig install used by CI |

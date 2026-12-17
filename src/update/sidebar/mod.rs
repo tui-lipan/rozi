@@ -419,6 +419,7 @@ pub(crate) fn place_in_new_panel(
         .sidebar
         .layout
         .place_in_new_panel(id.as_str(), side);
+    crate::ops::welcome::note_power_sidebar_panel(ctx);
     true
 }
 

@@ -112,6 +112,9 @@ pub enum Action {
     RestartRozi,
     /// Show the notes of the release this build is.
     ShowReleaseNotes,
+    /// Open the interactive quick tour and live-preview setup.
+    OpenTutorial,
+    OpenPowerTutorial,
     OpenAppearance,
     OpenAlerts,
     ToggleDoNotDisturb,
@@ -274,6 +277,8 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::UpdateRozi,
     Action::RestartRozi,
     Action::ShowReleaseNotes,
+    Action::OpenTutorial,
+    Action::OpenPowerTutorial,
     Action::OpenAppearance,
     Action::OpenAlerts,
     Action::ToggleDoNotDisturb,
@@ -426,6 +431,8 @@ impl Action {
             Action::UpdateRozi => "update-rozi",
             Action::RestartRozi => "restart-rozi",
             Action::ShowReleaseNotes => "release-notes",
+            Action::OpenTutorial => "tutorial",
+            Action::OpenPowerTutorial => "power-tutorial",
             Action::OpenAppearance => "change-appearance",
             Action::OpenAlerts => "alerts",
             Action::ToggleDoNotDisturb => "toggle-do-not-disturb",
@@ -584,6 +591,8 @@ impl Action {
             | Action::UpdateRozi
             | Action::RestartRozi
             | Action::ShowReleaseNotes
+            | Action::OpenTutorial
+            | Action::OpenPowerTutorial
             | Action::OpenAppearance
             | Action::OpenAlerts
             | Action::ToggleDoNotDisturb

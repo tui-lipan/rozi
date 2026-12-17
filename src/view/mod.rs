@@ -242,6 +242,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     let dialog_backdrop = dialog_open
         && !gpu_modal_backdrop
         && ctx.state.unfocused_dim_preview().is_none()
+        && !ctx.state.tutorial_previews_workspace()
         && !ctx.state.dialog_owns_backdrop();
     let previous_dim = ctx.state.dialog_dim_snapshot.get();
     let dialog_snapshot = crate::layout::anim::DimSnapshot::for_target(
@@ -468,6 +469,27 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
         root = root.child(popup_host);
     }
 
+    // Non-modal live-practice coach HUD: floats in a corner over live panes and stays below
+    // which-key and modal overlays so commands, mouse drags, and pickers work uninterrupted.
+    if let Some((rect, element)) = overlays::tutorial_coach_layer(ctx, content_viewport) {
+        let element: Element = if ctx.host_surface_limit() > 1 {
+            Animated::new(element)
+                .transition(crate::layout::anim::instant_transition())
+                .promote_surface(true)
+                .surface_chrome(theme.overlay_chrome.popover)
+                .key("rozi-tutorial-coach-surface")
+        } else {
+            element
+        };
+        root = root.child(
+            Canvas::new()
+                .height(Length::Flex(1))
+                .passthrough(true)
+                .child_at(rect, element)
+                .key("rozi-tutorial-coach"),
+        );
+    }
+
     // Above the panes so it is never covered, below the modal overlays so it never competes with
     // one - and passthrough, because it is chrome that must not eat a click meant for a pane.
     if let Some((rect, element)) = which_key::layer(ctx, content_viewport) {
@@ -600,8 +622,11 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if ctx.state.show_layout_picker {
         root = root.child(layout_picker_overlay(ctx));
     }
-    if ctx.state.show_welcome {
+    if ctx.state.tutorial_modal_open() {
         root = root.child(overlays::welcome_overlay(ctx));
+    }
+    if let Some(sub) = overlays::tutorial_setup_sub_overlay(ctx) {
+        root = root.child(sub);
     }
     // The pick list is not drawn while a stacked prompt is up; cancelling restores it from
     // `restore_query`.

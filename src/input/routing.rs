@@ -89,6 +89,22 @@ pub(crate) fn handle_key_routing(
 
     match ctx.state.mode {
         Mode::Normal => {
+            if ctx.state.shift_move_repeat {
+                if let Some(direction) = shift_move_repeat_direction(key) {
+                    crate::ops::resize_move::swap_focused_in_direction(ctx, direction);
+                    crate::ops::welcome::note_rearrange(
+                        ctx,
+                        crate::state::TutorialInputKind::Keyboard,
+                    );
+                    request_current_pane_focus(ctx);
+                    return (true, Update::full());
+                }
+                ctx.state.shift_move_repeat = false;
+                crate::update::sync_modifier_key_reporting(ctx);
+                if key.is(KeyCode::Esc) {
+                    return (true, Update::full());
+                }
+            }
             if let Some(id) = source_pane {
                 return (
                     true,
@@ -266,6 +282,30 @@ fn tree_tab_active(ctx: &Context<AppRoot>) -> bool {
     )
 }
 
+/// Directional keys accepted while holding Shift after `prefix + Shift+h/j/k/l` (or Shift+arrows).
+/// Accepts shifted arrows and shifted/uppercase `H/J/K/L` (with no Ctrl/Alt) so repeat works on
+/// both Kitty-protocol hosts and legacy terminals.
+pub(crate) fn shift_move_repeat_direction(key: KeyEvent) -> Option<Direction> {
+    if key.mods.ctrl || key.mods.alt || key.mods.super_key {
+        return None;
+    }
+    match key.code {
+        KeyCode::Left if key.mods.shift => Some(Direction::Left),
+        KeyCode::Down if key.mods.shift => Some(Direction::Down),
+        KeyCode::Up if key.mods.shift => Some(Direction::Up),
+        KeyCode::Right if key.mods.shift => Some(Direction::Right),
+        KeyCode::Char('H') => Some(Direction::Left),
+        KeyCode::Char('J') => Some(Direction::Down),
+        KeyCode::Char('K') => Some(Direction::Up),
+        KeyCode::Char('L') => Some(Direction::Right),
+        KeyCode::Char('h') if key.mods.shift => Some(Direction::Left),
+        KeyCode::Char('j') if key.mods.shift => Some(Direction::Down),
+        KeyCode::Char('k') if key.mods.shift => Some(Direction::Up),
+        KeyCode::Char('l') if key.mods.shift => Some(Direction::Right),
+        _ => None,
+    }
+}
+
 fn handle_resize_mode_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<Update> {
     if key.is(KeyCode::Esc) || key.is(KeyCode::Enter) {
         ctx.state.mode = Mode::Normal;
@@ -285,6 +325,7 @@ fn handle_resize_mode_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<U
         _ => None,
     }?;
     resize_focused_in_direction(ctx, direction);
+    crate::ops::welcome::note_power_resize(ctx);
     Some(Update::full())
 }
 

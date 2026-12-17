@@ -296,6 +296,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::CloseExtensionDetail => crate::ops::extensions_manager::close_detail(ctx),
         Msg::CloseWelcome => crate::ops::welcome::close(ctx),
         Msg::OpenWelcomeGuide => crate::ops::welcome::open_guide(ctx),
+        Msg::Tutorial(msg) => crate::ops::welcome::handle(ctx, msg),
         Msg::CloseReleaseNotes => crate::ops::release_notes::close(ctx),
         Msg::OpenReleaseNotesPage => crate::ops::release_notes::open_page(ctx),
         Msg::ReleaseNotesTab(index) => crate::ops::release_notes::select_tab(ctx, index),
@@ -1441,13 +1442,19 @@ pub(crate) fn sync_modifier_key_reporting(ctx: &mut Context<AppRoot>) {
         .keybindings
         .as_ref()
         .is_some_and(|state| !matches!(state.stage, crate::state::KeybindingEditorStage::List));
+    let shift_repeat = ctx.state.shift_move_repeat
+        && ctx.state.mode == crate::state::Mode::Normal
+        && !ctx.state.has_modal_overlay();
+    if ctx.state.shift_move_repeat && !shift_repeat {
+        ctx.state.shift_move_repeat = false;
+    }
     let worktree_preview = sidebar::ctrl_preview_active(&ctx.state);
     let desktop = ctx.state.config.input.frontend != crate::config::InputFrontend::Terminal;
     ctx.set_modifier_key_reporting(
-        desktop || capturing || (picker && !editing_binding) || worktree_preview,
+        desktop || capturing || shift_repeat || (picker && !editing_binding) || worktree_preview,
     );
     // Only the terminal frontend needs to pause reporting for the outer terminal's Shift+drag.
-    ctx.set_modifier_key_reporting_keeps_shift(desktop || capturing);
+    ctx.set_modifier_key_reporting_keeps_shift(desktop || capturing || shift_repeat);
 }
 
 /// The epilogue every handled message runs through, so state that several messages can disturb is
@@ -1555,6 +1562,12 @@ fn post_update_sync(
 
     // Repairs: the theme's terminal palette inputs, after the host reports a new palette.
     if crate::ops::theme::apply_terminal_palette_to_state(&mut ctx.state) {
+        update = update.merge(Update::full());
+    }
+
+    // Repairs: live tutorial task observer, before dialog checks so finishing the final task once
+    // a modal closes transitions smoothly to the Complete card.
+    if crate::ops::welcome::observe_practice(ctx) {
         update = update.merge(Update::full());
     }
 

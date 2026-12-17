@@ -71,6 +71,11 @@ pub(crate) fn restore(ctx: &mut Context<AppRoot>) -> Option<Update> {
             ctx.request_focus(crate::view::settings_palette_key());
             Some(Update::full())
         }
+        OverlayOrigin::TutorialSetup => {
+            ctx.state.commands_dirty = true;
+            crate::ops::focus::request_welcome_focus(ctx);
+            Some(Update::full())
+        }
         OverlayOrigin::ProfilePicker {
             query,
             selected,

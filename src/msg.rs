@@ -119,6 +119,7 @@ pub enum Msg {
     CommandPaletteQueryChanged(String),
     CloseWelcome,
     OpenWelcomeGuide,
+    Tutorial(crate::ops::welcome::TutorialMsg),
     CloseReleaseNotes,
     OpenReleaseNotesPage,
     ReleaseNotesTab(usize),

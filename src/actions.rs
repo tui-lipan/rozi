@@ -473,41 +473,84 @@ fn dispatch_action(
             crate::ops::exit::close_focused_pane_with_confirmation(ctx, confirmations_enabled)
         }
         Action::Focus(direction) => {
+            let before = ctx.state.focused_pane();
             let viewport = ctx.viewport();
             if let Some(id) = focus_in_direction(&mut ctx.state, direction, viewport) {
                 request_pane_focus(ctx, id);
+                if before != Some(id) {
+                    crate::ops::welcome::note_focus_switch(
+                        ctx,
+                        crate::state::TutorialInputKind::Keyboard,
+                    );
+                }
             }
             Update::full()
         }
         Action::FocusNoWrap(direction) => {
+            let before = ctx.state.focused_pane();
             let viewport = ctx.viewport();
             if let Some(id) = focus_in_direction_no_wrap(&mut ctx.state, direction, viewport) {
                 request_pane_focus(ctx, id);
+                if before != Some(id) {
+                    crate::ops::welcome::note_focus_switch(
+                        ctx,
+                        crate::state::TutorialInputKind::Keyboard,
+                    );
+                }
             }
             Update::full()
         }
-        Action::SmartFocus(direction) => smart_focus(ctx, direction),
+        Action::SmartFocus(direction) => {
+            let before = ctx.state.focused_pane();
+            let update = smart_focus(ctx, direction);
+            if ctx.state.focused_pane() != before && ctx.state.focused_pane().is_some() {
+                crate::ops::welcome::note_focus_switch(
+                    ctx,
+                    crate::state::TutorialInputKind::Keyboard,
+                );
+            }
+            update
+        }
         Action::FocusNextBlockedPane => {
+            let before = ctx.state.focused_pane();
             if let Some(id) = crate::ops::focus::next_blocked_pane(&ctx.state) {
                 crate::ops::focus::focus_pane_anywhere(ctx, id);
+                if before != Some(id) {
+                    crate::ops::welcome::note_focus_switch(
+                        ctx,
+                        crate::state::TutorialInputKind::Keyboard,
+                    );
+                }
                 Update::full()
             } else {
                 Update::none()
             }
         }
         Action::FocusNextAgentNeedingAttention => {
+            let before = ctx.state.focused_pane();
             match crate::ops::agents::next_agent_needing_attention(&ctx.state) {
-                Some(location) => crate::ops::agents::go_to(ctx, location),
+                Some(location) => {
+                    let update = crate::ops::agents::go_to(ctx, location);
+                    if ctx.state.focused_pane() != before && ctx.state.focused_pane().is_some() {
+                        crate::ops::welcome::note_focus_switch(
+                            ctx,
+                            crate::state::TutorialInputKind::Keyboard,
+                        );
+                    }
+                    update
+                }
                 None => Update::none(),
             }
         }
         Action::Move(direction) => {
             move_focused_in_direction(ctx, direction);
+            crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Keyboard);
             request_current_pane_focus(ctx);
             Update::full()
         }
         Action::Swap(direction) => {
             swap_focused_in_direction(ctx, direction);
+            crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Keyboard);
             request_current_pane_focus(ctx);
             Update::full()
         }
@@ -548,10 +591,13 @@ fn dispatch_action(
         }
         Action::ToggleFloat => {
             toggle_tiling(ctx);
+            crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Keyboard);
+            crate::ops::welcome::note_power_float(ctx);
             Update::full()
         }
         Action::TogglePin => {
             toggle_pin(ctx);
+            crate::ops::welcome::note_power_pin(ctx);
             Update::full()
         }
         Action::MinimizePane => {
@@ -597,24 +643,34 @@ fn dispatch_action(
             crate::ops::window::return_workspace_to_main(ctx, index)
         }
         Action::CycleFocus(forward) => {
+            let before = ctx.state.focused_pane();
             if let Some(id) = cycle_focus_in_tiled_order(&mut ctx.state, forward) {
                 request_pane_focus(ctx, id);
+                if before != Some(id) {
+                    crate::ops::welcome::note_focus_switch(
+                        ctx,
+                        crate::state::TutorialInputKind::Keyboard,
+                    );
+                }
             }
             Update::full()
         }
         Action::PromoteToMaster => {
             if promote_focused_to_master(&mut ctx.state) {
                 ctx.state.animation = crate::layout::anim::GeometryAnimation::AxisChange;
+                crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Keyboard);
             }
             request_current_pane_focus(ctx);
             Update::full()
         }
         Action::FlipSplit => {
             toggle_focused_split_axis(&mut ctx.state);
+            crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Keyboard);
             Update::full()
         }
         Action::AdjustRatio(grow) => {
             adjust_focused_split_ratio(ctx, grow);
+            crate::ops::welcome::note_power_resize(ctx);
             Update::full()
         }
         Action::EnterResizeMode => {
@@ -627,6 +683,7 @@ fn dispatch_action(
             // The palette's own entry already renders the active layout, so a toast beside it would
             // be the duplicate this whole pass is about removing.
             toggle_layout(ctx, !ctx.state.show_palette);
+            crate::ops::welcome::note_power_layouts(ctx);
             Update::full()
         }
         Action::OpenLayoutPicker => crate::ops::layout_picker::open_layout_picker(ctx),
@@ -690,6 +747,8 @@ fn dispatch_action(
         Action::UpdateRozi => crate::ops::update_check::run_update(ctx),
         Action::RestartRozi => crate::ops::relaunch::open(ctx, None),
         Action::ShowReleaseNotes => crate::ops::release_notes::open(ctx),
+        Action::OpenTutorial => crate::ops::welcome::open(ctx),
+        Action::OpenPowerTutorial => crate::ops::welcome::open_power_tutorial(ctx),
         Action::OpenAlerts => open_settings(ctx, crate::state::SettingsAction::ToggleBellUrgency),
         Action::ToggleDoNotDisturb => {
             // A persistent in-session mode earns a workbar chip, not a redundant toast.

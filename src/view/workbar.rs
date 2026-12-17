@@ -1076,6 +1076,22 @@ fn pointer_badge(
     left_cap: bool,
     right_cap: bool,
 ) -> Element {
+    let region = MouseRegion::new().on_click(ctx.link().callback(move |_| Msg::RunAction(action)));
+    lift_badge_on_hover(region, width, left_inset, left_cap, right_cap)
+        .child(badge)
+        .pointer_shape(PointerShape::Pointer)
+}
+
+/// Add a `width`-cell capped badge's hover lift to `region`: its body lifts its background, and each
+/// cap lifts its glyph, so the rounded ends brighten with the fill rather than the surface behind
+/// them. `left_inset` keeps the body lift off a leading cap or seam cell.
+pub(crate) fn lift_badge_on_hover(
+    region: MouseRegion,
+    width: u16,
+    left_inset: bool,
+    left_cap: bool,
+    right_cap: bool,
+) -> MouseRegion {
     let cell = |x: u16, w: u16, effect: VisualEffect| VisualEffect::Clipped {
         bounds: Some(Rect {
             x: x as i16,
@@ -1088,13 +1104,11 @@ fn pointer_badge(
     };
     let body_x = u16::from(left_inset);
     let body_w = width.saturating_sub(body_x + u16::from(right_cap));
-    let mut region = MouseRegion::new()
-        .on_click(ctx.link().callback(move |_| Msg::RunAction(action)))
-        .hover_effect(cell(
-            body_x,
-            body_w,
-            VisualEffect::transform_bg(crate::view::hover_lift()),
-        ));
+    let mut region = region.hover_effect(cell(
+        body_x,
+        body_w,
+        VisualEffect::transform_bg(crate::view::hover_lift()),
+    ));
     if left_cap {
         region = region.hover_effect(cell(
             0,
@@ -1109,7 +1123,7 @@ fn pointer_badge(
             VisualEffect::transform_fg(crate::view::hover_lift()),
         ));
     }
-    region.child(badge).pointer_shape(PointerShape::Pointer)
+    region
 }
 
 fn substitute_placeholders(ctx: &Context<AppRoot>, literal: &str) -> String {

@@ -69,11 +69,9 @@ pub(crate) enum LayerPanes {
 }
 
 impl LayerPanes {
+    /// Whether the pane belongs to this layer. A minimized one still does: it is drawn while it
+    /// moves into the tray, and skipped once it rests there as a pill.
     fn includes(self, pane: &crate::state::Pane) -> bool {
-        // A minimized pane shows only as its pill in the tray.
-        if pane.minimized {
-            return false;
-        }
         match self {
             Self::All => true,
             Self::Unpinned => !pane.pinned,
@@ -221,6 +219,39 @@ fn leaving_picture(
         .opacity(ctx.state.config.desktop_floating_inactive_opacity)
         .key(format!("rozi-pane-leaving-{id}"));
     Some((cell, element))
+}
+
+/// Where a pane `progress` of the way from `from` into its tray slot is drawn. A pane whose slot
+/// does not fit heads for the tray's corner.
+fn toward_tray_slot(
+    ctx: &Context<AppRoot>,
+    layer: &WorkspaceLayer<'_>,
+    id: PaneId,
+    from: FloatRect,
+    progress: f32,
+) -> FloatRect {
+    let top_offset = ctx.state.content_top_offset();
+    let area = canvas_rect_to_root(layer.visible_bounds.unwrap_or(layer.bounds), top_offset);
+    let slot = super::minimized_tray::slot_rect(ctx, area.to_rect(), id)
+        .map(|slot| FloatRect {
+            x: f32::from(slot.x),
+            y: f32::from(slot.y),
+            w: f32::from(slot.w),
+            h: f32::from(slot.h),
+        })
+        .unwrap_or(FloatRect {
+            x: area.x + area.w - 1.0,
+            y: area.y + area.h - 1.0,
+            w: 1.0,
+            h: 1.0,
+        });
+    let lerp = |a: f32, b: f32| a + (b - a) * progress;
+    FloatRect {
+        x: lerp(from.x, slot.x),
+        y: lerp(from.y, slot.y),
+        w: lerp(from.w, slot.w).max(1.0),
+        h: lerp(from.h, slot.h).max(1.0),
+    }
 }
 
 fn layer_drag(
@@ -457,6 +488,8 @@ pub(crate) fn render_workspace_panes(
     let mut closing_tiles: Vec<(FloatRect, Element)> = Vec::new();
     canvas = canvas.passthrough(true);
     let mut floating_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
+    // Floats moving into the tray or back out travel above the others, whatever their stacking.
+    let mut tray_bound: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
     let pane_surfaces = animation::desktop_effects(ctx);
     let rounded_tiles =
@@ -471,6 +504,15 @@ pub(crate) fn render_workspace_panes(
         .is_some()
     }) {
         if !layer.panes.includes(pane) {
+            continue;
+        }
+        // On its way into the corner tray, or back out: 0.0 on screen, 1.0 resting as a pill.
+        let minimize = if layer.scratch {
+            0.0
+        } else {
+            animation::minimize_progress(ctx, pane)
+        };
+        if pane.minimized && minimize >= 1.0 {
             continue;
         }
         // A pane away in a drag to another window shows only beside the pointer, once it has
@@ -572,6 +614,16 @@ pub(crate) fn render_workspace_panes(
         };
         let config =
             animation::transition_config_for(ctx, pane, layer.viewport_changed, target_rect);
+        // Between its rect and its pill, the pane follows the minimize progress straight, with no
+        // rect transition of its own trailing behind.
+        let (target_rect, config) = if minimize > 0.0 && !pane.fullscreen {
+            (
+                toward_tray_slot(ctx, layer, pane.id, target_rect, minimize),
+                crate::layout::anim::instant_transition(),
+            )
+        } else {
+            (target_rect, config)
+        };
         let animated_rect = if pane_surfaces {
             target_rect
         } else {
@@ -968,7 +1020,11 @@ pub(crate) fn render_workspace_panes(
         if pane.fullscreen {
             fullscreen_panes.push((element_rect, element, pane.closing));
         } else if pane.floating {
-            floating_panes.push((element_rect, element, pane.closing));
+            if minimize > 0.0 {
+                tray_bound.push((element_rect, element, pane.closing));
+            } else {
+                floating_panes.push((element_rect, element, pane.closing));
+            }
         } else if pane.closing {
             closing_tiles.push((element_rect, element));
         } else if moving.is_some() {
@@ -1120,6 +1176,7 @@ pub(crate) fn render_workspace_panes(
     } else {
         canvas
     };
+    floating_panes.extend(tray_bound);
     let canvas = raised_pane_layer(canvas, floating_panes);
     raised_pane_layer(canvas, fullscreen_panes)
 }

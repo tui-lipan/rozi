@@ -384,6 +384,28 @@ pub(crate) fn scale_progress(ctx: &Context<AppRoot>, pane: &Pane, key: String) -
     ctx.transition(key, target, spec.transition(pane.closing))
 }
 
+/// How far a floating pane is into the corner tray: 0.0 on screen, 1.0 shown only as its pill.
+///
+/// Read on every frame the pane's layer is drawn, minimized or not, so the key already rests at
+/// its value when the flag flips and the motion has somewhere to depart from. A pane minimized on
+/// a workspace that is not drawn loses its key and simply rests in the tray when it is next seen.
+pub(crate) fn minimize_progress(ctx: &Context<AppRoot>, pane: &Pane) -> f32 {
+    if !pane.floating && !pane.minimized {
+        return 0.0;
+    }
+    let animations = ctx.state.config.animations;
+    let config = if animations.enabled {
+        anim::geometry_transition(animations.geometry_duration)
+    } else {
+        anim::instant_transition()
+    };
+    ctx.transition(
+        format!("rozi-pane-minimize-{}", pane.id),
+        if pane.minimized { 1.0_f32 } else { 0.0 },
+        config,
+    )
+}
+
 /// Progress for a full-size pane paint effect, sampled without a view transition.
 /// Its rectangle remains at the destination while the renderer advances the mask.
 pub(crate) fn pane_reveal_progress(ctx: &Context<AppRoot>, pane: &Pane) -> f32 {

@@ -146,7 +146,9 @@ Press `z` to minimize the focused floating pane, or choose **Minimize** from its
 pane keeps running out of sight, and a pill with its title appears in the bottom-right corner of
 the workspace. Click the pill to bring the pane back where it was. Focusing a minimized pane another
 way, from the sidebar's **Panes** tab, by jumping to its agent, or with `rozi focus`, also restores
-it. A pill takes its pane's alert color when an agent there needs you.
+it. A pill takes its pane's alert color when an agent there needs you. With
+[animations](configuration.md#animations) on, the pane shrinks into its pill and grows back out of
+it over `geometry_ms`.
 
 Press `Z` to minimize every floating pane on screen, pinned ones included. When none is on screen,
 `Z` restores them all and focuses the one you minimized last. To restore only the pane you

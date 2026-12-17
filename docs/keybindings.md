@@ -17,8 +17,10 @@ For example, close a pane with `Ctrl+A`, then `w`, or with `Alt+W`.
 - `Esc` cancels a pending prefix.
 - A key with no binding ends prefix mode and is not sent to the pane.
 - Holding a command key runs the command once. **Grow split**, **Shrink split**, `send` bindings,
-  and **Move** and **Swap** on a floating pane repeat while held. In terminals without the Kitty
-  keyboard protocol, each repeat counts as a new press.
+  and **Move** and **Swap** on a floating pane repeat while held. After a prefix **Swap**
+  (`H`/`J`/`K`/`L` or `Shift` plus arrows), keeping `Shift` held stays in repeat move mode with
+  which-key dismissed until you release `Shift` (or press `Esc` / another key). In terminals
+  without the Kitty keyboard protocol, each repeat counts as a new press.
 
 Set `[input] prefix`, `[input] modifier`, or `[input] modifier_shortcuts` to change this scheme.
 With `modifier_shortcuts = false`, prefix commands keep working and held-modifier chords go to the
@@ -151,6 +153,8 @@ These actions are available in the command palette, and you can bind them under 
 - `update-rozi` (listed only when a newer release is known)
 - `restart-rozi`
 - `release-notes` (listed only in builds from a release archive)
+- `tutorial`
+- `power-tutorial`
 - `open-config`
 - `apply-profile`
 - `collaborators`

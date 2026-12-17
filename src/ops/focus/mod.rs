@@ -42,6 +42,10 @@ pub(crate) fn active_pane_is_fullscreen(state: &State, id: PaneId) -> bool {
 /// window regains focus around it.
 pub(crate) fn window_focus_changed(ctx: &mut Context<AppRoot>, focused: bool) -> Update {
     ctx.state.window_focused = focused;
+    if !focused && ctx.state.shift_move_repeat {
+        ctx.state.shift_move_repeat = false;
+        return Update::full();
+    }
     Update::none()
 }
 
@@ -779,6 +783,7 @@ pub(crate) fn hover_focus_pane(ctx: &mut Context<AppRoot>, id: PaneId, mods: Key
     // what brings the column into view.
     focus_pane_in_place(&mut ctx.state, id);
     request_pane_focus(ctx, id);
+    crate::ops::welcome::note_focus_switch(ctx, crate::state::TutorialInputKind::Mouse);
     Update::full()
 }
 

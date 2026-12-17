@@ -546,6 +546,11 @@ impl Component for AppRoot {
             && !input.modifier.is_held(modifiers);
         changed |= ctx.state.shift_select != shift_select;
         ctx.state.shift_select = shift_select;
+        if ctx.state.shift_move_repeat && !modifiers.shift {
+            ctx.state.shift_move_repeat = false;
+            crate::update::sync_modifier_key_reporting(ctx);
+            changed = true;
+        }
         if let Some(keybindings) = ctx.state.keybindings.as_mut()
             && keybindings.is_capturing()
             && keybindings.held_modifiers != modifiers

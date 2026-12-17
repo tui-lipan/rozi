@@ -83,6 +83,9 @@ pub(super) fn move_focused_float(ctx: &mut Context<AppRoot>, direction: Directio
         // step would restart the previous one mid-flight and the pane would trail the keypresses.
         ctx.state.animation = GeometryAnimation::None;
     }
+    // Credit the keyboard move even when the pane is already against an edge and the clamp kept
+    // it in place: the user performed the gesture the tour asks for.
+    crate::ops::welcome::note_power_float_move(ctx, crate::state::TutorialInputKind::Keyboard);
     true
 }
 
@@ -303,6 +306,7 @@ pub(crate) fn end_move(
                 snapped,
                 crate::view::animation::FLOAT_SETTLE,
             );
+            crate::ops::welcome::note_power_float_move(ctx, crate::state::TutorialInputKind::Mouse);
         } else {
             let viewport = ctx.viewport();
             drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
@@ -311,6 +315,7 @@ pub(crate) fn end_move(
             // flushes describes the settled layout rather than the gesture.
             crate::ops::session::finish_published_drag(ctx);
         }
+        crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Mouse);
     }
     Update::full()
 }

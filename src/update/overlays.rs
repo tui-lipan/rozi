@@ -76,6 +76,15 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
     } else {
         execute_action(ctx, action)
     };
+    if !from_palette
+        && matches!(action, Action::Swap(_))
+        && ctx.state.mode == crate::state::Mode::Normal
+        && !ctx.state.has_modal_overlay()
+    {
+        ctx.state.shift_move_repeat = true;
+    } else if !matches!(action, Action::Swap(_)) {
+        ctx.state.shift_move_repeat = false;
+    }
     match action {
         Action::OpenSearch => request_search_focus(ctx),
         Action::RenamePane => request_rename_focus(ctx),
@@ -91,6 +100,8 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         | Action::OpenAlerts
         | Action::OpenThemePicker
         | Action::OpenLayoutPicker
+        | Action::OpenTutorial
+        | Action::OpenPowerTutorial
         | Action::SidebarTabs => {}
         Action::SaveProfile
         | Action::OpenProfilePicker
@@ -984,6 +995,7 @@ pub(super) fn update_available(
 pub(super) fn usage_count_notice_if_due(ctx: &mut Context<AppRoot>) -> bool {
     if !ctx.state.usage_count_notice_due
         || ctx.state.welcome_due
+        || ctx.state.tutorial_active()
         || ctx.state.has_modal_overlay()
         || !ctx.state.current().session_attached
     {
@@ -1396,7 +1408,7 @@ mod tests {
             crate::test_support::isolate_user_dirs();
             let mut backend = TestBackend::new(AppRoot::default());
             backend.state_mut().current_mut().session_attached = true;
-            backend.state_mut().show_welcome = true;
+            backend.state_mut().tutorial = Some(crate::state::TutorialState::welcome());
             backend.dispatch(Msg::UsageCountNotice).unwrap();
             assert!(
                 backend.state().replaceable_toasts.is_empty(),
@@ -1661,7 +1673,7 @@ mod tests {
                 x: 0,
                 y: 0,
                 w: 96,
-                h: 44,
+                h: 48,
             });
             backend
                 .dispatch(Msg::RunAction(Action::ToggleHelp))

@@ -286,12 +286,20 @@ pub(crate) fn open_theme_picker_for(ctx: &mut Context<AppRoot>, slot: ThemePairS
         .iter()
         .position(|choice| choice.id() == current);
     ctx.state.show_theme_picker = true;
-    // Opened from Settings' `Theme` row, cancelling or picking a theme returns
-    // there; opened standalone (keybinding, palette) it leads back to the pane.
-    ctx.state.overlay_return = ctx
+    // Opened from Settings' `Theme` row or Quick setup, cancelling returns there; opened
+    // standalone (keybinding, palette) it leads back to the pane.
+    ctx.state.overlay_return = if ctx.state.show_settings {
+        Some(crate::state::OverlayOrigin::Settings)
+    } else if ctx
         .state
-        .show_settings
-        .then_some(crate::state::OverlayOrigin::Settings);
+        .tutorial
+        .as_ref()
+        .is_some_and(|t| t.stage == crate::state::TutorialStage::Setup)
+    {
+        Some(crate::state::OverlayOrigin::TutorialSetup)
+    } else {
+        None
+    };
     ctx.state.keybindings = None;
     ctx.state.show_palette = false;
     ctx.state.show_settings = false;
@@ -338,6 +346,12 @@ pub(crate) fn cancel_theme_picker(ctx: &mut Context<AppRoot>) {
 /// including Settings when it was raised there — rather than stepping back one level into a dialog
 /// the user is done with. Cancelling still returns to Settings.
 fn close_after_theme_pick(ctx: &mut Context<AppRoot>) -> Update {
+    if matches!(
+        ctx.state.overlay_return,
+        Some(crate::state::OverlayOrigin::TutorialSetup)
+    ) {
+        return crate::ops::overlay_return::finish(ctx);
+    }
     crate::ops::overlay_return::leave(ctx);
     crate::ops::focus::request_current_pane_focus(ctx);
     Update::full()
@@ -482,6 +496,17 @@ pub(crate) fn apply_terminal_palette_to_state(state: &mut State) -> bool {
         changed |= pane_changed;
         if pane_changed && let Some(client) = &scratch_client {
             client.set_palette(scratch.id, scratch.pty_generation, true, palette);
+        }
+    }
+    if let Some(preview) = state.tutorial_preview.as_mut() {
+        let focused_pane = preview.focused_pane;
+        for pane in &mut preview.panes {
+            let focused = focused_pane == Some(pane.id);
+            let palette = TerminalColorPalette::from_theme(
+                theme,
+                pane_frame_background(theme, focused, highlight_focused_background),
+            );
+            changed |= pane.terminal.set_palette(palette);
         }
     }
     changed

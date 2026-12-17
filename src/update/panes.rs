@@ -34,8 +34,12 @@ pub(super) fn focus_pane(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
     {
         return Update::none();
     }
+    let before = ctx.state.focused_pane();
     focus(&mut ctx.state, id);
     request_pane_focus(ctx, id);
+    if ctx.state.focused_pane() != before && ctx.state.focused_pane().is_some() {
+        crate::ops::welcome::note_focus_switch(ctx, crate::state::TutorialInputKind::Mouse);
+    }
     Update::full()
 }
 
@@ -128,6 +132,7 @@ pub(super) fn end_resize(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
                 h: pane.floating_rect.h.round().max(1.0),
             };
         }
+        crate::ops::welcome::note_power_resize(ctx);
     }
     Update::full()
 }
@@ -172,7 +177,10 @@ pub(super) fn begin_resize_split_junction(
 
 pub(super) fn end_resize_split(ctx: &mut Context<AppRoot>) -> Update {
     crate::ops::session::flush_live_layout_gesture(ctx);
-    ctx.state.split_drag = None;
+    if ctx.state.split_drag.take().is_some() {
+        crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Mouse);
+        crate::ops::welcome::note_power_resize(ctx);
+    }
     Update::full()
 }
 
@@ -261,6 +269,17 @@ pub(super) fn pane_input(
 
 pub(super) fn pane_key(ctx: &mut Context<AppRoot>, id: PaneId, key: KeyEvent) -> Update {
     if !key.is_dispatched() {
+        if ctx.state.shift_move_repeat {
+            if key.kind == tui_lipan::KeyEventKind::Repeat
+                && let Some(direction) = crate::input::routing::shift_move_repeat_direction(key)
+            {
+                crate::ops::resize_move::swap_focused_in_direction(ctx, direction);
+                crate::ops::welcome::note_rearrange(ctx, crate::state::TutorialInputKind::Keyboard);
+                crate::ops::focus::request_current_pane_focus(ctx);
+                return Update::full();
+            }
+            return Update::none();
+        }
         let release = key.kind == tui_lipan::KeyEventKind::Release;
         if release || (ctx.state.mode == crate::state::Mode::Normal && !ctx.command_chord_pending())
         {

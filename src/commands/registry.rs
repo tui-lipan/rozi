@@ -485,6 +485,7 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
         Action::UpdateRozi => crate::ops::update_check::update_offered_here(state),
         Action::RestartRozi => !crate::ops::self_update::in_progress(state),
         Action::ShowReleaseNotes => state.release_notes.is_some(),
+        Action::OpenTutorial | Action::OpenPowerTutorial => state.current().session_attached,
         Action::ScreenshotPane => state.focused_pane().is_some(),
         Action::TogglePaneRecording => {
             crate::ops::recording::recording_command_target(state).is_some()

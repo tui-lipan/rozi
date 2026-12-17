@@ -43,6 +43,7 @@ mod sidebar;
 mod sidebar_streams;
 mod sidebar_tree;
 mod tab_settings;
+mod welcome;
 mod workbar;
 mod workspace;
 
@@ -76,6 +77,7 @@ pub use sidebar::*;
 pub use sidebar_streams::*;
 pub use sidebar_tree::*;
 pub use tab_settings::*;
+pub use welcome::*;
 pub use workbar::*;
 pub use workspace::*;
 
@@ -471,6 +473,10 @@ pub struct State {
     pub copy_mode: Option<CopyModeState>,
     /// Shift currently gives desktop drags to text selection instead of the pane program.
     pub(crate) shift_select: bool,
+    /// True after a keyboard `Swap` chord (`prefix + Shift+h/j/k/l` or `Shift+arrows`) while the
+    /// user keeps Shift held to repeat moves/swaps without re-pressing the prefix. Cleared when
+    /// Shift is released (`on_modifiers_changed`) or on any non-move key / mode change.
+    pub(crate) shift_move_repeat: bool,
     /// Pane whose historical viewport is retained until range-based copy feedback finishes.
     pub copy_feedback_target: Option<(AttachmentId, PaneId)>,
     pub copy_feedback_epoch: u64,
@@ -542,7 +548,13 @@ pub struct State {
     /// The startup decision to welcome a first install once a session is on screen. Cleared when
     /// it fires.
     pub(crate) welcome_due: bool,
-    pub show_welcome: bool,
+    /// Active welcome / interactive tutorial session, across both its modal steps and the floating
+    /// live-practice coach HUD.
+    pub tutorial: Option<TutorialState>,
+    /// Virtual 3-pane workspace rendered behind Quick setup (and Theme picker opened from it) so
+    /// theme, border, titlebar, nerd-icon, and workbar changes are visible across real split seams
+    /// without spawning extra PTYs.
+    pub tutorial_preview: Option<Workspace>,
     /// This client was told the usage count notice is due. It claims and shows the notice once a
     /// session is on screen and no dialog covers it, unless another client showed it first. Cleared
     /// when it fires.
@@ -918,6 +930,7 @@ impl State {
             agent_peers_overlay_epoch: 0,
             copy_mode: None,
             shift_select: false,
+            shift_move_repeat: false,
             copy_feedback_target: None,
             copy_feedback_epoch: 0,
             hint_mode: None,
@@ -946,7 +959,8 @@ impl State {
             defer_startup_picker: false,
             welcome_due: false,
             usage_count_notice_due: false,
-            show_welcome: false,
+            tutorial: None,
+            tutorial_preview: None,
             relaunch: RelaunchState::default(),
             self_update: SelfUpdateState::default(),
             event_hub: crate::events::EventHub::default(),
@@ -1602,6 +1616,27 @@ impl State {
                 .is_some()
     }
 
+    /// Whether the welcome / interactive tutorial currently holds a centered modal dialog.
+    /// The live-practice coach HUD is intentionally non-modal so shortcuts and panes stay active.
+    pub fn tutorial_modal_open(&self) -> bool {
+        !self.show_theme_picker && self.tutorial.as_ref().is_some_and(TutorialState::is_modal)
+    }
+
+    /// Whether the tutorial is in its live-preview setup step (or browsing themes from it), where
+    /// the 3-pane preview workspace behind stays un-dimmed.
+    pub fn tutorial_previews_workspace(&self) -> bool {
+        self.tutorial_preview.is_some()
+            && self
+                .tutorial
+                .as_ref()
+                .is_some_and(TutorialState::previews_workspace)
+    }
+
+    /// Whether any stage of the tutorial (modal or floating coach HUD) is currently open.
+    pub fn tutorial_active(&self) -> bool {
+        self.tutorial.is_some()
+    }
+
     /// Every open modal overlay, topmost first.
     pub(crate) fn modal_overlays(&self) -> impl Iterator<Item = &'static str> {
         [
@@ -1634,7 +1669,7 @@ impl State {
             (self.search.is_some(), "search"),
             (self.show_pick, "pick"),
             (self.show_layout_picker, "layout-picker"),
-            (self.show_welcome, "welcome"),
+            (self.tutorial_modal_open(), "welcome"),
             (self.show_theme_picker, "theme-picker"),
             (self.keybindings.is_some(), "help"),
             (self.extensions.is_some(), "extensions"),

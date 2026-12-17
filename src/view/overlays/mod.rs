@@ -84,7 +84,7 @@ pub(crate) use settings::{
     theme_picker_overlay,
 };
 pub(crate) use sharing::sharing_overlay;
-pub(crate) use welcome::welcome_overlay;
+pub(crate) use welcome::{tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay};
 pub(crate) use worktrees::worktree_overlay;
 
 pub(in crate::view::overlays) use common::{ctrl_letter, hint_button, hint_pill, hint_row};

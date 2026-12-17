@@ -130,7 +130,7 @@ fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
         .announce(label.trim())
     };
     let mut chips = Vec::new();
-    if ctx.command_chord_pending() {
+    if ctx.command_chord_pending() || state.shift_move_repeat {
         chips.push(badge(" PREFIX ", theme.status.warning));
     }
     if let Some((label, color)) = animation::mode_chip(state.mode, theme) {

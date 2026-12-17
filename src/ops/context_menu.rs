@@ -560,6 +560,7 @@ fn pane_entry(
         }),
         FLOAT => admitted(ctx, Action::ToggleFloat, |ctx| {
             crate::ops::resize_move::toggle_tiling_for(ctx, id);
+            crate::ops::welcome::note_power_float(ctx);
             Update::full()
         }),
         MINIMIZE => admitted(ctx, Action::MinimizePane, |ctx| {

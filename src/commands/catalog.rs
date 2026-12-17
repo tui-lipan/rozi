@@ -466,6 +466,20 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::OpenTutorial,
+        label: "Interactive tutorial…",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::OpenPowerTutorial,
+        label: "Power features tour…",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::ReloadExtensions,
         label: "Reload extensions",
         category: "App",

@@ -27,6 +27,27 @@ pub(crate) fn cue(ctx: &mut Context<AppRoot>, cue: Cue) -> bool {
     true
 }
 
+/// Interactive tutorial completion chime: plays out of the box even while unattended background
+/// alert sounds (`[sounds].enabled`) remain at their default `false`, while still honoring Do Not
+/// Disturb, per-cue opt-outs (`[sounds].done`), and an explicit mute toggled in Quick setup.
+pub(crate) fn tutorial_cue(ctx: &mut Context<AppRoot>, cue: Cue) -> bool {
+    let sounds = &ctx.state.config.sounds;
+    let muted_in_setup = ctx
+        .state
+        .tutorial
+        .as_ref()
+        .is_some_and(|tutorial| tutorial.sounds_muted_in_setup);
+    if ctx.state.do_not_disturb || muted_in_setup || !sounds.enabled_for(cue) {
+        return false;
+    }
+    crate::platform::sound::play(
+        cue,
+        sounds.file_for(cue).map(std::path::PathBuf::as_path),
+        sounds.player.as_deref(),
+    );
+    true
+}
+
 pub(crate) fn should_play(
     map: &mut HashMap<Cue, Instant>,
     cue: Cue,

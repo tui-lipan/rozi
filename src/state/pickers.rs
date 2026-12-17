@@ -1112,6 +1112,7 @@ impl AskpassState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OverlayOrigin {
     Settings,
+    TutorialSetup,
     ProfilePicker {
         query: String,
         selected: usize,

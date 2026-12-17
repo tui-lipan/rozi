@@ -1616,7 +1616,13 @@ pub(crate) fn workspace_pages(
     }
     let mut pages = canvas;
     for (index, offset) in super::animation::workspace_offsets(ctx, viewport_changed) {
-        let workspace = &ctx.state.current().workspaces[index];
+        let workspace = if index == ctx.state.current().active_workspace
+            && let Some(preview) = ctx.state.tutorial_preview.as_ref()
+        {
+            preview
+        } else {
+            &ctx.state.current().workspaces[index]
+        };
         let mut page = Canvas::new()
             .width(Length::Px(content_viewport.w))
             .height(Length::Px(content_viewport.h));
@@ -1667,7 +1673,10 @@ pub(crate) fn workspace_pages(
             },
         );
         let mut page = ZStack::new().passthrough(true).child(page);
-        if index != ctx.state.current().active_workspace || offset != 0.0 {
+        if index != ctx.state.current().active_workspace
+            || offset != 0.0
+            || ctx.state.tutorial_preview.is_some()
+        {
             // Keep pointer gestures off moving geometry. Keyboard focus already belongs to the
             // destination; terminal clicks and resize handles become available once it settles.
             page = page.child(MouseRegion::new().capture_click(true).child(Spacer::new()));

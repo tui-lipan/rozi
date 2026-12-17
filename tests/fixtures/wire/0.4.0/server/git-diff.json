@@ -1,0 +1,1 @@
+{"type":"git-diff","request_id":1,"patches":{"staged":"","unstaged":"diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-old\n+new\n","untracked":""},"error":null}

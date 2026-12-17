@@ -6,6 +6,7 @@ use tui_lipan::prelude::*;
 
 use crate::AppRoot;
 use crate::msg::Msg;
+use crate::pane::id::PaneId;
 use crate::state::Pane;
 
 /// Columns kept clear between the tray and the right edge, matching the toast stack's margin.
@@ -13,82 +14,161 @@ const RIGHT_MARGIN: u16 = 2;
 /// The longest title a pill shows before it is cut short.
 const TITLE_MAX: usize = 24;
 
-/// The tray for the active workspace, placed against the bottom-right corner of `area` (root
-/// space), or `None` when nothing is minimized there. It is only as wide as its widest row, so
-/// clicks beside the pills reach the panes underneath.
-pub(super) fn tray(ctx: &Context<AppRoot>, area: Rect) -> Option<(Rect, Element)> {
+/// Where the tray and each of its pills sit, worked out before any element is built, so a pane
+/// moving into the tray or out of it can aim at its own slot.
+struct TrayLayout<'a> {
+    rect: Rect,
+    /// Top to bottom; only the rows that fit.
+    rows: Vec<RowLayout<'a>>,
+}
+
+struct RowLayout<'a> {
+    width: u16,
+    /// Oldest first; they collapse into the `+N` count at the row's start.
+    hidden: Vec<&'a Pane>,
+    shown: Vec<(&'a Pane, u16)>,
+}
+
+fn layout<'a>(ctx: &'a Context<AppRoot>, area: Rect) -> Option<TrayLayout<'a>> {
     let workspace = ctx.state.active_workspace_ref();
-    let (pinned, own) = crate::ops::minimize::tray_rows(workspace);
+    let mut slotted: Vec<&Pane> = workspace
+        .panes
+        .iter()
+        .filter(|pane| {
+            !pane.closing
+                && (pane.minimized || super::animation::minimize_progress(ctx, pane) > 0.0)
+        })
+        .collect();
+    slotted.sort_by_key(|pane| (pane.minimized_seq, pane.id));
+    let (pinned, own): (Vec<&Pane>, Vec<&Pane>) = slotted.into_iter().partition(|pane| pane.pinned);
     let available = area.w.saturating_sub(RIGHT_MARGIN);
-    let rows: Vec<(u16, Element)> = [pinned, own]
+    let rows: Vec<RowLayout> = [pinned, own]
         .into_iter()
         .filter(|row| !row.is_empty())
-        .map(|row| tray_row(ctx, &row, available))
+        .map(|row| row_layout(ctx, row, available))
         .collect();
     let height = (rows.len() as u16).min(area.h);
-    let width = rows.iter().map(|(width, _)| *width).max().unwrap_or(0);
+    let width = rows.iter().map(|row| row.width).max().unwrap_or(0);
     if width == 0 || height == 0 {
         return None;
     }
-    let mut column = VStack::new()
-        .width(Length::Px(width))
-        .height(Length::Px(height));
     // The workspace's own row stays when only one fits.
-    for (row_width, row) in rows.into_iter().rev().take(usize::from(height)).rev() {
-        column = column.child(
-            HStack::new()
-                .width(Length::Px(width))
-                .height(Length::Px(1))
-                .child(Spacer::new().width(Length::Px(width - row_width)))
-                .child(row),
-        );
-    }
-    Some((
-        Rect {
+    let skip = rows.len() - usize::from(height);
+    Some(TrayLayout {
+        rect: Rect {
             x: area.x + (available - width) as i16,
             y: area.y + area.h.saturating_sub(height) as i16,
             w: width,
             h: height,
         },
-        column.into(),
-    ))
+        rows: rows.into_iter().skip(skip).collect(),
+    })
 }
 
-/// One row of pills and its width. When they do not all fit in `available` columns, the oldest give
-/// way to a `+N` count.
-fn tray_row(ctx: &Context<AppRoot>, panes: &[&Pane], available: u16) -> (u16, Element) {
-    let pills: Vec<(u16, Element)> = panes.iter().map(|pane| pill(ctx, pane)).collect();
+/// One row's pills and width. When they do not all fit in `available` columns, the oldest give way
+/// to a `+N` count.
+fn row_layout<'a>(ctx: &Context<AppRoot>, panes: Vec<&'a Pane>, available: u16) -> RowLayout<'a> {
+    let widths: Vec<u16> = panes
+        .iter()
+        .map(|pane| label_width(&pill_label(ctx, pane)))
+        .collect();
     let row_width = |shown: usize| -> u16 {
-        let pills_width: u16 = pills[pills.len() - shown..]
-            .iter()
-            .map(|(width, _)| *width)
-            .sum::<u16>()
-            + shown.saturating_sub(1) as u16;
-        match hidden_label(pills.len() - shown) {
+        let pills_width: u16 =
+            widths[widths.len() - shown..].iter().sum::<u16>() + shown.saturating_sub(1) as u16;
+        match hidden_label(widths.len() - shown) {
             Some(label) => pills_width + label_width(&label) + u16::from(shown > 0),
             None => pills_width,
         }
     };
-    let mut shown = pills.len();
+    let mut shown = panes.len();
     while shown > 0 && row_width(shown) > available {
         shown -= 1;
     }
     let width = row_width(shown).min(available);
-    let hidden = pills.len() - shown;
-    let mut row = HStack::new().width(Length::Px(width)).height(Length::Px(1));
-    if let Some(label) = hidden_label(hidden) {
+    let hidden = panes.len() - shown;
+    let mut panes = panes;
+    let shown_panes = panes.split_off(hidden);
+    RowLayout {
+        width,
+        hidden: panes,
+        shown: shown_panes
+            .into_iter()
+            .zip(widths[hidden..].iter().copied())
+            .collect(),
+    }
+}
+
+/// Where pane `id`'s pill sits in the tray of the active workspace, in root space: its own pill, or
+/// the `+N` count it is folded into. `None` when it has no slot, as when its row does not fit.
+pub(super) fn slot_rect(ctx: &Context<AppRoot>, area: Rect, id: PaneId) -> Option<Rect> {
+    let layout = layout(ctx, area)?;
+    for (index, row) in layout.rows.iter().enumerate() {
+        let y = layout.rect.y + index as i16;
+        let mut x = layout.rect.x + (layout.rect.w - row.width) as i16;
+        if let Some(label) = hidden_label(row.hidden.len()) {
+            let w = label_width(&label);
+            if row.hidden.iter().any(|pane| pane.id == id) {
+                return Some(Rect { x, y, w, h: 1 });
+            }
+            x += (w + u16::from(!row.shown.is_empty())) as i16;
+        }
+        for (pane, w) in &row.shown {
+            if pane.id == id {
+                return Some(Rect { x, y, w: *w, h: 1 });
+            }
+            x += (*w + 1) as i16;
+        }
+    }
+    None
+}
+
+/// The tray for the active workspace, placed against the bottom-right corner of `area` (root
+/// space), or `None` when nothing is minimized there. It is only as wide as its widest row, so
+/// clicks beside the pills reach the panes underneath. A pane still moving into its slot, or back
+/// out of it, leaves the slot empty: the pane itself is drawn there.
+pub(super) fn tray(ctx: &Context<AppRoot>, area: Rect) -> Option<(Rect, Element)> {
+    let layout = layout(ctx, area)?;
+    let width = layout.rect.w;
+    let mut column = VStack::new()
+        .width(Length::Px(width))
+        .height(Length::Px(layout.rect.h));
+    for row in &layout.rows {
+        column = column.child(
+            HStack::new()
+                .width(Length::Px(width))
+                .height(Length::Px(1))
+                .child(Spacer::new().width(Length::Px(width - row.width)))
+                .child(tray_row(ctx, row)),
+        );
+    }
+    Some((layout.rect, column.into()))
+}
+
+fn tray_row(ctx: &Context<AppRoot>, layout: &RowLayout<'_>) -> Element {
+    let mut row = HStack::new()
+        .width(Length::Px(layout.width))
+        .height(Length::Px(1));
+    if let Some(label) = hidden_label(layout.hidden.len()) {
         row = row.child(overflow_count(ctx, &label));
-        if shown > 0 {
+        if !layout.shown.is_empty() {
             row = row.child(gap());
         }
     }
-    for (index, (_, pill)) in pills.into_iter().enumerate().skip(hidden) {
-        if index > hidden {
+    for (index, (pane, width)) in layout.shown.iter().enumerate() {
+        if index > 0 {
             row = row.child(gap());
         }
-        row = row.child(pill);
+        let arrived = pane.minimized && super::animation::minimize_progress(ctx, pane) >= 1.0;
+        row = row.child(if arrived {
+            pill(ctx, pane).1
+        } else {
+            Spacer::new()
+                .width(Length::Px(*width))
+                .height(Length::Px(1))
+                .into()
+        });
     }
-    (width, row.into())
+    row.into()
 }
 
 fn hidden_label(hidden: usize) -> Option<String> {

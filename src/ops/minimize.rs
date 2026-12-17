@@ -8,7 +8,7 @@ use tui_lipan::prelude::*;
 
 use crate::AppRoot;
 use crate::pane::id::PaneId;
-use crate::state::{Pane, State, Workspace};
+use crate::state::{Pane, State};
 
 /// Why minimizing cannot be offered against the attached session, if it cannot. An older server
 /// would drop the flag and bring the pane straight back.
@@ -21,18 +21,6 @@ pub(crate) fn unsupported_reason(state: &State) -> Option<String> {
             .as_ref()
             .map(|client| client.capabilities()),
     )
-}
-
-/// The tray's two rows for `workspace`, each oldest first: pinned panes, which follow every
-/// workspace switch, then the workspace's own.
-pub(crate) fn tray_rows(workspace: &Workspace) -> (Vec<&Pane>, Vec<&Pane>) {
-    let mut minimized: Vec<&Pane> = workspace
-        .panes
-        .iter()
-        .filter(|pane| pane.minimized && !pane.closing)
-        .collect();
-    minimized.sort_by_key(|pane| (pane.minimized_seq, pane.id));
-    minimized.into_iter().partition(|pane| pane.pinned)
 }
 
 /// Minimize the focused pane. Only a floating pane goes to the tray; anything else is explained.
@@ -266,6 +254,12 @@ mod tests {
             .expect("pane")
     }
 
+    /// Let every minimize and restore finish moving, then draw.
+    fn settle(backend: &mut TestBackend<AppRoot>) {
+        backend.advance(std::time::Duration::from_millis(1000));
+        backend.render();
+    }
+
     /// The frame's bottom row, where the tray sits.
     fn bottom_row(backend: &TestBackend<AppRoot>) -> String {
         backend
@@ -315,6 +309,16 @@ mod tests {
                 "focus leaves the minimized pane"
             );
             assert!(
+                titles_on_screen(&backend).contains("logs"),
+                "the pane is still drawn on its way into the tray"
+            );
+            assert!(
+                !bottom_row(&backend).contains("logs"),
+                "its pill shows once the pane has arrived"
+            );
+
+            settle(&mut backend);
+            assert!(
                 !titles_on_screen(&backend).contains("logs"),
                 "the pane is no longer drawn"
             );
@@ -329,6 +333,8 @@ mod tests {
                 "clicking the pill restores it"
             );
             assert_eq!(backend.state().focused_pane(), Some(2));
+            // It grows back out of the pill's slot into its own rect.
+            settle(&mut backend);
             assert!(titles_on_screen(&backend).contains("logs"));
             assert!(!bottom_row(&backend).contains("logs"));
         });
@@ -433,11 +439,7 @@ mod tests {
             for id in [3, 2] {
                 super::minimize(backend.state_mut(), id);
             }
-            let (pinned, own) = super::tray_rows(backend.state().active_workspace_ref());
-            let ids = |row: &[&Pane]| row.iter().map(|pane| pane.id).collect::<Vec<_>>();
-            assert_eq!((ids(&pinned), ids(&own)), (vec![3], vec![2]));
-
-            backend.render();
+            settle(&mut backend);
             let lines = backend.capture_frame().to_fixed_grid_lines();
             let row_of = |title: &str| lines.iter().rposition(|line| line.contains(title));
             assert_eq!(row_of("logs"), Some(lines.len() - 1));

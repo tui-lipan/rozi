@@ -49,7 +49,10 @@ pub enum SettingsGroup {
     Workspaces,
     Confirmations,
     Updates,
-    Desktop,
+    DesktopFont,
+    DesktopWindow,
+    DesktopFloating,
+    DesktopMacos,
 }
 
 impl SettingsGroup {
@@ -75,7 +78,10 @@ impl SettingsGroup {
             Self::Workspaces => "Workspaces",
             Self::Confirmations => "Confirmations",
             Self::Updates => "Updates",
-            Self::Desktop => "Desktop",
+            Self::DesktopFont => "Font",
+            Self::DesktopWindow => "Window",
+            Self::DesktopFloating => "Floating panes",
+            Self::DesktopMacos => "macOS",
         }
     }
 
@@ -86,7 +92,10 @@ impl SettingsGroup {
             | Self::Borders
             | Self::Titlebar
             | Self::Pickers => SettingsTab::Appearance,
-            Self::Desktop => SettingsTab::Desktop,
+            Self::DesktopFont
+            | Self::DesktopWindow
+            | Self::DesktopFloating
+            | Self::DesktopMacos => SettingsTab::Desktop,
             Self::Workbar | Self::Sidebar => SettingsTab::Bars,
             Self::Animations | Self::CursorTrail => SettingsTab::Motion,
             Self::Input | Self::Clipboard => SettingsTab::Input,
@@ -1568,56 +1577,35 @@ pub static SETTINGS: &[SettingSpec] = {
         ),
         row(
             DesktopFamily,
-            G::Desktop,
+            G::DesktopFont,
             "Font family",
             &["typeface", "fallback", "monospace"],
             SettingControl::Desktop(DesktopSetting::Family),
         ),
         row(
             DesktopSize,
-            G::Desktop,
+            G::DesktopFont,
             "Font size",
             &["points", "text size"],
             SettingControl::Desktop(DesktopSetting::Size),
         ),
         row(
             DesktopLigatures,
-            G::Desktop,
+            G::DesktopFont,
             "Font ligatures",
             &["shaping", "glyph combinations"],
             SettingControl::Desktop(DesktopSetting::Ligatures),
         ),
         row(
             DesktopBackgroundOpacity,
-            G::Desktop,
+            G::DesktopWindow,
             "Background opacity",
             &["transparency", "alpha", "translucent", "window"],
             SettingControl::Desktop(DesktopSetting::BackgroundOpacity),
         ),
         row(
-            DesktopTitlebar,
-            G::Desktop,
-            "macOS title bar",
-            &["window chrome", "caption"],
-            SettingControl::Desktop(DesktopSetting::Titlebar),
-        ),
-        row(
-            DesktopOptionAsAlt,
-            G::Desktop,
-            "macOS Option as Alt",
-            &["modifier key", "compose"],
-            SettingControl::Desktop(DesktopSetting::OptionAsAlt),
-        ),
-        row(
-            DesktopSecondInstance,
-            G::Desktop,
-            "Second instance",
-            &["launch", "new window"],
-            SettingControl::Desktop(DesktopSetting::SecondInstance),
-        ),
-        row(
             DesktopEffects,
-            G::Desktop,
+            G::DesktopWindow,
             "Effects",
             &[
                 "rounded corners",
@@ -1630,24 +1618,45 @@ pub static SETTINGS: &[SettingSpec] = {
         ),
         row(
             DesktopRoundedTiles,
-            G::Desktop,
+            G::DesktopWindow,
             "Rounded tiles",
             &["rounded corners", "shadow", "tiled", "windows"],
             SettingControl::Desktop(DesktopSetting::RoundedTiles),
         ),
         row(
+            DesktopSecondInstance,
+            G::DesktopWindow,
+            "Second instance",
+            &["launch", "new window"],
+            SettingControl::Desktop(DesktopSetting::SecondInstance),
+        ),
+        row(
             DesktopFloatingActiveOpacity,
-            G::Desktop,
+            G::DesktopFloating,
             "Focused floating opacity",
             &["transparency", "translucent", "active", "float"],
             SettingControl::Desktop(DesktopSetting::FloatingActiveOpacity),
         ),
         row(
             DesktopFloatingInactiveOpacity,
-            G::Desktop,
+            G::DesktopFloating,
             "Unfocused floating opacity",
             &["transparency", "translucent", "inactive", "drag", "float"],
             SettingControl::Desktop(DesktopSetting::FloatingInactiveOpacity),
+        ),
+        row(
+            DesktopTitlebar,
+            G::DesktopMacos,
+            "macOS title bar",
+            &["window chrome", "caption"],
+            SettingControl::Desktop(DesktopSetting::Titlebar),
+        ),
+        row(
+            DesktopOptionAsAlt,
+            G::DesktopMacos,
+            "macOS Option as Alt",
+            &["modifier key", "compose"],
+            SettingControl::Desktop(DesktopSetting::OptionAsAlt),
         ),
     ]
 };

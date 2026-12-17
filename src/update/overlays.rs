@@ -1982,7 +1982,13 @@ mod tests {
 
             let _guard = crate::test_support::lock_config_file();
             let mut backend = TestBackend::new(AppRoot::default());
-            sized(&mut backend);
+            // Tall enough to show every Desktop row and heading at once.
+            backend.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 44,
+            });
             backend.state_mut().config.animations.picker =
                 crate::layout::anim::PickerAnimationStyle::Off;
             backend.state_mut().show_settings = true;

@@ -424,6 +424,7 @@ rozi pane set --target <PANE_ID> --floating true --rect 10,5,80,24
 rozi pane set --target <PANE_ID> --fullscreen false --if-revision <REVISION>
 rozi pane set --target <PANE_ID> --split-ratio 0.6      # Dwindle
 rozi pane set --target <PANE_ID> --width-ratio 0.5      # Scrollable
+rozi pane set --target <PANE_ID> --minimized true      # floating panes only
 rozi pane move --target <PANE_ID> --workspace 3
 rozi pane swap --target <PANE_ID> --with <PANE_ID>
 rozi pane close --target <PANE_ID>

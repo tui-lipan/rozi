@@ -294,8 +294,10 @@ impl SharedLayout {
         let changed = pane.floating != floating || pane.rect != rect;
         let retile = pane.floating != floating;
         pane.floating = floating;
-        // A pin only means something for a float, so returning to the tiling drops it.
+        // A pin or a minimize only means something for a float, so returning to the tiling drops
+        // them.
         pane.pinned &= floating;
+        pane.minimized &= floating;
         pane.rect = rect;
         if retile {
             self.settle_tree(position);
@@ -319,6 +321,24 @@ impl SharedLayout {
         pane.pinned = pinned;
         // A pinned pane rides over every workspace, so it never covers one.
         pane.fullscreen &= !pinned;
+        changed
+    }
+
+    /// Minimize pane `id` to the corner tray, or restore it. Only a floating pane can be
+    /// minimized, and minimizing ends fullscreen. Returns whether it changed.
+    pub(crate) fn set_minimized(&mut self, id: PaneId, minimized: bool) -> bool {
+        let Some(pane) = self
+            .workspaces
+            .iter_mut()
+            .flat_map(|workspace| workspace.panes.iter_mut())
+            .find(|pane| pane.pane_id == id)
+        else {
+            return false;
+        };
+        let minimized = minimized && pane.floating;
+        let changed = pane.minimized != minimized || (minimized && pane.fullscreen);
+        pane.minimized = minimized;
+        pane.fullscreen &= !minimized;
         changed
     }
 
@@ -386,6 +406,13 @@ impl SharedLayout {
         if let Some(fullscreen) = edit.fullscreen {
             pane.fullscreen = fullscreen;
             pane.pinned &= !fullscreen;
+            pane.minimized &= !fullscreen;
+        }
+        if let Some(minimized) = edit.minimized {
+            // Minimizing ends fullscreen, as pinning does.
+            let minimized = minimized && pane.floating;
+            pane.fullscreen &= !minimized;
+            pane.minimized = minimized;
         }
         if edit.fullscreen == Some(true) {
             clear_other_shared_fullscreen(workspace, pane_id);
@@ -599,7 +626,7 @@ mod tests {
         fullscreen: Option<bool>,
         rect: Option<crate::control::CellRect>,
     ) -> crate::control::PaneEdit {
-        crate::control::PaneEdit::validate(floating, fullscreen, rect, None, None, None)
+        crate::control::PaneEdit::validate(floating, fullscreen, None, rect, None, None, None)
             .expect("valid edit")
     }
 
@@ -641,6 +668,53 @@ mod tests {
         assert_eq!(layout.move_pane(2, 3), Ok(true));
         assert!(!pane(&layout, 2).pinned, "a scripted move settles the pane");
         assert!(pane(&layout, 2).floating);
+    }
+
+    #[test]
+    fn only_a_float_is_minimized_and_tiling_or_fullscreen_brings_it_back() {
+        let pane = |layout: &SharedLayout, id: PaneId| {
+            layout
+                .workspaces
+                .iter()
+                .flat_map(|workspace| &workspace.panes)
+                .find(|pane| pane.pane_id == id)
+                .cloned()
+                .expect("placed")
+        };
+        let minimize = |minimized| {
+            crate::control::PaneEdit::validate(None, None, Some(minimized), None, None, None, None)
+                .expect("valid edit")
+        };
+        let mut layout = three_tiled();
+        assert!(
+            !layout.set_minimized(2, true),
+            "a tiled pane is not minimized"
+        );
+        assert_eq!(layout.edit_pane(2, minimize(true)), Ok(false));
+
+        layout
+            .edit_pane(2, edit(Some(true), Some(true), None))
+            .unwrap();
+        assert_eq!(layout.edit_pane(2, minimize(true)), Ok(true));
+        assert!(pane(&layout, 2).minimized);
+        assert!(!pane(&layout, 2).fullscreen, "minimizing ends fullscreen");
+        assert!(layout.validate().is_ok());
+
+        layout.edit_pane(2, edit(None, Some(true), None)).unwrap();
+        assert!(!pane(&layout, 2).minimized, "fullscreen restores it");
+
+        layout.edit_pane(2, edit(None, Some(false), None)).unwrap();
+        assert!(layout.set_minimized(2, true));
+        assert_eq!(layout.move_pane(2, 3), Ok(true));
+        assert!(
+            pane(&layout, 2).minimized,
+            "a scripted move keeps it in the tray"
+        );
+        layout.edit_pane(2, edit(Some(false), None, None)).unwrap();
+        assert!(
+            !pane(&layout, 2).minimized,
+            "returning to the tiling restores it"
+        );
     }
 
     #[test]
@@ -813,7 +887,7 @@ mod tests {
     }
 
     fn sizes(split_ratio: Option<f64>, width_ratio: Option<f64>) -> crate::control::PaneEdit {
-        crate::control::PaneEdit::validate(None, None, None, None, split_ratio, width_ratio)
+        crate::control::PaneEdit::validate(None, None, None, None, None, split_ratio, width_ratio)
             .expect("valid edit")
     }
 

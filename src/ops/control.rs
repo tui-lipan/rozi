@@ -106,6 +106,7 @@ pub(crate) fn handle_control_request(
             target,
             floating,
             fullscreen,
+            minimized,
             rect,
             rect_fraction,
             split_ratio,
@@ -114,6 +115,7 @@ pub(crate) fn handle_control_request(
         } => match crate::control::PaneEdit::validate(
             floating,
             fullscreen,
+            minimized,
             rect,
             rect_fraction,
             split_ratio,
@@ -689,6 +691,9 @@ impl PaneInfo {
                 .as_ref()
                 .and_then(|report| report.native_session.clone()),
             recording: pane.terminal.recording,
+            floating: pane.floating,
+            pinned: pane.pinned,
+            minimized: pane.minimized,
         }
     }
 }
@@ -982,6 +987,11 @@ fn pane_set(
         Ok(found) => found,
         Err(response) => return response,
     };
+    if edit.minimized.is_some()
+        && let Some(reason) = crate::ops::minimize::unsupported_reason(&ctx.state)
+    {
+        return ControlResponse::error_with(ControlErrorCode::Unsupported, reason);
+    }
     let in_split = {
         let workspace = &ctx.state.current().workspaces[index];
         crate::layout::effective_tile_tree(workspace, None)
@@ -4524,6 +4534,7 @@ mod tests {
             target,
             floating,
             fullscreen,
+            minimized: None,
             rect,
             rect_fraction: None,
             split_ratio: None,
@@ -4736,6 +4747,7 @@ mod tests {
                 target: 3,
                 floating: None,
                 fullscreen: None,
+                minimized: None,
                 rect: None,
                 rect_fraction: None,
                 split_ratio,
@@ -4751,9 +4763,16 @@ mod tests {
             type Edit = fn(&mut crate::layout::shared::SharedLayout) -> bool;
             let steps: [(ControlCommand, Edit); 3] = [
                 (sized(Some(0.7), None), |layout| {
-                    let edit =
-                        crate::control::PaneEdit::validate(None, None, None, None, Some(0.7), None)
-                            .unwrap();
+                    let edit = crate::control::PaneEdit::validate(
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(0.7),
+                        None,
+                    )
+                    .unwrap();
                     layout.edit_pane(3, edit).unwrap()
                 }),
                 (
@@ -4808,6 +4827,7 @@ mod tests {
                         target: 3,
                         floating: Some(false),
                         fullscreen: None,
+                        minimized: None,
                         rect: None,
                         rect_fraction: None,
                         split_ratio: None,
@@ -4850,6 +4870,7 @@ mod tests {
                                 None,
                                 None,
                                 None,
+                                None,
                             )
                             .unwrap(),
                         )
@@ -4862,6 +4883,7 @@ mod tests {
                             crate::control::PaneEdit::validate(
                                 None,
                                 Some(true),
+                                None,
                                 None,
                                 None,
                                 None,
@@ -5048,7 +5070,7 @@ mod tests {
                 let mut expected =
                     crate::layout::shared::shared_layout_from_state(backend.state(), canvas);
                 let edit = crate::control::PaneEdit::validate(
-                    floating, fullscreen, rect, None, None, None,
+                    floating, fullscreen, None, rect, None, None, None,
                 )
                 .expect("valid edit");
                 let expected_change = expected.edit_pane(target, edit).expect("server edit");

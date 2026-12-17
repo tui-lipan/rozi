@@ -8,6 +8,7 @@ mod tree_rows;
 mod user_tabs;
 mod worktrees;
 
+pub(crate) use panes::pane_identity;
 pub(crate) use row::SidebarRow;
 
 use tui_lipan::prelude::*;

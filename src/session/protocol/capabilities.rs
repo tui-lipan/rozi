@@ -105,11 +105,16 @@ pub enum Capability {
     /// (`TLNH` v1) and per-pane VT replay fallback (`ClientMessage::RequestPaneReplay`). Advertised
     /// and negotiated only when the peer runs the `native` terminal engine.
     NativePaneSnapshot1,
+    /// The shared layout keeps [`crate::layout::shared::SharedPane::minimized`]: a floating pane
+    /// tucked away as a pill. An older server drops the unknown field when it re-encodes the
+    /// document, which would bring every minimized pane back, so a client offers minimizing only
+    /// when the server supports it.
+    MinimizedPanes,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 25] = [
+    pub const ALL: [Capability; 26] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -124,6 +129,7 @@ impl Capability {
         Capability::DragAndDrop,
         Capability::GitDiff,
         Capability::GraphicsRootFrameEdits,
+        Capability::MinimizedPanes,
         Capability::NativePaneSnapshot1,
         Capability::PaneProgramTitle,
         Capability::ProjectSummaries,
@@ -165,6 +171,7 @@ impl Capability {
             Capability::WindowWorkspaces => "window-workspaces",
             Capability::RemoteAskerAddress => "remote-asker-address",
             Capability::NativePaneSnapshot1 => "native-pane-snapshot-1",
+            Capability::MinimizedPanes => "minimized-panes",
         }
     }
 
@@ -190,9 +197,10 @@ impl Capability {
             | Self::SendMouse => "0.1.2",
             Self::GitDiff | Self::SplitDirection => "0.2.2",
             Self::AgentHookSessionReports => "0.3.0",
-            Self::WindowWorkspaces | Self::RemoteAskerAddress | Self::NativePaneSnapshot1 => {
-                "0.3.2"
-            }
+            Self::WindowWorkspaces
+            | Self::RemoteAskerAddress
+            | Self::NativePaneSnapshot1
+            | Self::MinimizedPanes => "0.3.2",
         }
     }
 

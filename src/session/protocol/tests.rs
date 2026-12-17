@@ -70,6 +70,7 @@ fn golden_layout_commit_json_shape() {
                 keep_open: false,
                 floating: false,
                 pinned: false,
+                minimized: false,
                 fullscreen: false,
                 rect: None,
                 scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,

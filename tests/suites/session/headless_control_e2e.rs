@@ -537,6 +537,7 @@ fn a_detached_session_can_be_rearranged_without_any_client() {
             target: panes[1],
             floating: Some(true),
             fullscreen: None,
+            minimized: None,
             rect: Some(rozi::control::CellRect {
                 x: 4,
                 y: 2,

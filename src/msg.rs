@@ -103,6 +103,8 @@ pub enum Msg {
     DesktopActivate(Option<tui_lipan::host::ActivationToken>),
     Hangup,
     RunAction(Action),
+    /// A pill in the minimized-pane tray was clicked: restore that pane and focus it.
+    RestoreMinimizedPane(PaneId),
     /// One handoff or completion paint for a node-owned visual fade, never a frame ticker.
     RefreshPaintLayers,
     SchedulePaintRefresh(std::time::Duration),

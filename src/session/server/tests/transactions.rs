@@ -278,6 +278,7 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
             target: 2,
             floating,
             fullscreen,
+            minimized: None,
             rect: None,
             rect_fraction: None,
             split_ratio,
@@ -328,6 +329,7 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
                 target: 2,
                 floating: None,
                 fullscreen: None,
+                minimized: None,
                 rect: None,
                 rect_fraction: Some(crate::control::FractionRect {
                     x: -0.1,

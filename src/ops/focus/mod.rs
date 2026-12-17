@@ -793,6 +793,18 @@ pub(crate) fn focus_pane_in_place(state: &mut State, id: PaneId) {
 }
 
 fn focus_pane_with_reveal(state: &mut State, id: PaneId, reveal: bool) {
+    // Focusing a minimized pane - from the sidebar, an agent jump, or `rozi focus` - brings it back
+    // from the tray. Only a client that may change the layout can; any other leaves focus alone.
+    if !state.scratch_visible
+        && state
+            .active_workspace_ref()
+            .panes
+            .iter()
+            .any(|pane| pane.id == id && pane.minimized)
+        && (!state.is_controller() || !crate::ops::minimize::restore_in_state(state, id))
+    {
+        return;
+    }
     note_unpinned_focus(state);
     let previous = state.focused_pane();
     let scrollable = state.active_workspace_ref().layout_kind == LayoutKind::Scrollable;
@@ -1340,7 +1352,7 @@ pub(crate) fn visible_pane_placements(
     workspace
         .panes
         .iter()
-        .filter(|pane| !pane.closing)
+        .filter(|pane| !pane.closing && !pane.minimized)
         .map(|pane| (pane.id, pane.floating_rect))
         .collect()
 }

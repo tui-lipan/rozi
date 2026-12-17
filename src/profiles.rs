@@ -529,6 +529,7 @@ pub(crate) fn attachment_from_profile(
             pane.floating = pane_profile.floating;
             pane.fullscreen = pane_profile.fullscreen;
             pane.pinned = pane_profile.pinned && pane.floating && !pane.fullscreen;
+            pane.set_minimized(pane_profile.minimized && pane.floating && !pane.fullscreen);
             pane.scrollable_width = crate::layout::tiling::sanitize_scrollable_width(
                 pane_profile
                     .scrollable_width
@@ -681,6 +682,7 @@ fn workspace_profile_from_state(index: usize, workspace: &Workspace) -> Workspac
                     floating: pane.floating,
                     fullscreen: pane.fullscreen,
                     pinned: pane.pinned,
+                    minimized: pane.minimized,
                     rect: pane.floating.then_some(pane.floating_rect.into()),
                     scrollable_width: {
                         let width =
@@ -790,6 +792,9 @@ pub struct PaneProfile {
     /// Carried to every workspace; only meaningful for a floating, non-fullscreen pane.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Shown only as a pill in the corner tray; only meaningful for a floating, non-fullscreen pane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minimized: bool,
     pub rect: Option<ProfileRect>,
     /// Scrollable column width fraction; absent restores as [`crate::layout::model::DEFAULT_SCROLLABLE_WIDTH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -954,7 +959,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_pane_survives_a_profile_round_trip() {
+    fn a_pinned_minimized_pane_survives_a_profile_round_trip() {
         let mut state = State::new(Config::default(), Theme::default());
         let rect = FloatRect {
             x: 11.0,
@@ -965,19 +970,30 @@ mod tests {
         let mut pinned = Pane::new(2, state.config.scrollback, rect);
         pinned.floating = true;
         pinned.pinned = true;
+        pinned.minimized = true;
         state.current_mut().workspaces[0].panes.push(pinned);
 
         let mut profile = profile_from_state(&state);
         let text = toml::to_string(&profile).expect("serialize");
         assert_eq!(text.matches("pinned = true").count(), 1, "{text}");
+        assert_eq!(text.matches("minimized = true").count(), 1, "{text}");
         let restored = State::from_profile(Config::default(), Theme::default(), profile.clone());
         let panes = &restored.current().workspaces[0].panes;
-        assert!(panes.iter().any(|pane| pane.floating && pane.pinned));
-        assert!(panes.iter().any(|pane| !pane.floating && !pane.pinned));
+        assert!(
+            panes
+                .iter()
+                .any(|pane| pane.floating && pane.pinned && pane.minimized)
+        );
+        assert!(
+            panes
+                .iter()
+                .any(|pane| !pane.floating && !pane.pinned && !pane.minimized)
+        );
 
-        // A pin written on a tiled or fullscreen pane is ignored.
+        // A pin or a minimize written on a tiled or fullscreen pane is ignored.
         for pane in &mut profile.workspaces[0].panes {
             pane.pinned = true;
+            pane.minimized = true;
             pane.fullscreen = pane.floating;
         }
         let restored = State::from_profile(Config::default(), Theme::default(), profile);
@@ -985,7 +1001,7 @@ mod tests {
             restored.current().workspaces[0]
                 .panes
                 .iter()
-                .all(|pane| !pane.pinned)
+                .all(|pane| !pane.pinned && !pane.minimized)
         );
     }
 
@@ -1515,6 +1531,7 @@ mod tests {
                         floating: false,
                         fullscreen: true,
                         pinned: false,
+                        minimized: false,
                         rect: Some(ProfileRect {
                             x: 1.0,
                             y: 2.0,
@@ -1532,6 +1549,7 @@ mod tests {
                         floating: false,
                         fullscreen: false,
                         pinned: false,
+                        minimized: false,
                         rect: Some(ProfileRect {
                             x: 81.0,
                             y: 2.0,
@@ -2064,6 +2082,7 @@ scrollable_width = 9.0
                         floating: false,
                         fullscreen: false,
                         pinned: false,
+                        minimized: false,
                         rect: None,
                         ..PaneProfile::default()
                     }],
@@ -2084,6 +2103,7 @@ scrollable_width = 9.0
                             floating: false,
                             fullscreen: true,
                             pinned: false,
+                            minimized: false,
                             rect: None,
                             ..PaneProfile::default()
                         },
@@ -2093,6 +2113,7 @@ scrollable_width = 9.0
                             floating: true,
                             fullscreen: false,
                             pinned: false,
+                            minimized: false,
                             rect: Some(ProfileRect {
                                 x: 12.0,
                                 y: 6.0,

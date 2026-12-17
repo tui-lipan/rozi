@@ -48,6 +48,7 @@ fn spawn_placement(last_pane: u32) -> protocol::SpawnPlacementCommit {
                         keep_open: false,
                         floating: false,
                         pinned: false,
+                        minimized: false,
                         fullscreen: false,
                         rect: None,
                         scrollable_width: rozi::layout::model::DEFAULT_SCROLLABLE_WIDTH,

@@ -704,6 +704,7 @@ fn apply_shared_pane_fields(
 ) {
     pane.floating = shared_pane.floating;
     pane.pinned = shared_pane.pinned;
+    pane.set_minimized(shared_pane.minimized);
     pane.fullscreen = shared_pane.fullscreen;
     if shared_pane.floating {
         pane.floating_rect = float_rect;
@@ -1666,6 +1667,7 @@ mod reconciler_tests {
                             keep_open: false,
                             floating: false,
                             pinned: false,
+                            minimized: false,
                             fullscreen: false,
                             rect: None,
                             scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
@@ -1695,6 +1697,7 @@ mod reconciler_tests {
                                 keep_open: false,
                                 floating: false,
                                 pinned: false,
+                                minimized: false,
                                 fullscreen: false,
                                 rect: None,
                                 scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
@@ -2483,6 +2486,7 @@ mod reconciler_tests {
             keep_open: false,
             floating: false,
             pinned: false,
+            minimized: false,
             fullscreen: false,
             rect: None,
             scrollable_width: 0.67,

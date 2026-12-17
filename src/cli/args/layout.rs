@@ -76,7 +76,8 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
 
 /// `pane set|move|swap|close|reveal --target <ID> ...`.
 ///
-/// `set` takes `[--floating B] [--fullscreen B] [--rect X,Y,W,H] [--rect-fraction X,Y,W,H]`,
+/// `set` takes `[--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H]
+/// [--rect-fraction X,Y,W,H]`,
 /// `move` takes `--workspace <1-9>`, and `swap` takes `--with <ID>`. Every one but `reveal`, which
 /// changes only this UI's view, takes `[--if-revision N]`.
 pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed {
@@ -100,6 +101,7 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
     let mut with: Option<PaneId> = None;
     let mut floating = None;
     let mut fullscreen = None;
+    let mut minimized = None;
     let mut rect = None;
     let mut rect_fraction = None;
     let mut split_ratio = None;
@@ -119,6 +121,11 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
                 &mut fullscreen,
                 parse_bool(iter, "--fullscreen")?,
                 "--fullscreen",
+            )?,
+            "--minimized" if setting => once(
+                &mut minimized,
+                parse_bool(iter, "--minimized")?,
+                "--minimized",
             )?,
             "--rect" if setting => once(&mut rect, parse_cell_rect(iter)?, "--rect")?,
             "--rect-fraction" if setting => once(
@@ -150,6 +157,7 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
             target,
             floating,
             fullscreen,
+            minimized,
             rect,
             rect_fraction,
             split_ratio,

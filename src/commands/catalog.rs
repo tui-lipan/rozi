@@ -101,6 +101,29 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::MinimizePane,
+        label: "Minimize",
+        category: "Panes",
+        default_keys: &["z"],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::RestoreMinimized,
+        label: "Restore minimized",
+        category: "Panes",
+        // A pill or focusing the pane restores one; `Z` restores them all.
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::ToggleMinimizeAll,
+        label: "Minimize all",
+        category: "Panes",
+        // Shifted sibling of minimizing: `z` is this pane, `Z` is every floating pane on screen.
+        default_keys: &["shift-z"],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::TogglePaneSynchronization,
         label: "Pane synchronization",
         category: "Panes",

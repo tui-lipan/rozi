@@ -27,6 +27,7 @@ pub enum SharedLayoutValidationError {
     },
     MissingFloatingRect(PaneId),
     InvalidPin(PaneId),
+    InvalidMinimize(PaneId),
     InvalidFloatingRect {
         pane_id: PaneId,
         reason: &'static str,
@@ -78,6 +79,9 @@ impl std::fmt::Display for SharedLayoutValidationError {
             Self::MissingFloatingRect(id) => write!(f, "floating pane {id} missing rect"),
             Self::InvalidPin(id) => {
                 write!(f, "pinned pane {id} must float and not be fullscreen")
+            }
+            Self::InvalidMinimize(id) => {
+                write!(f, "minimized pane {id} must float and not be fullscreen")
             }
             Self::InvalidFloatingRect { pane_id, reason } => {
                 write!(f, "floating pane {pane_id} has invalid rect: {reason}")
@@ -235,6 +239,9 @@ impl SharedLayout {
                 if pane.pinned && (!pane.floating || pane.fullscreen) {
                     return Err(SharedLayoutValidationError::InvalidPin(pane.pane_id));
                 }
+                if pane.minimized && (!pane.floating || pane.fullscreen) {
+                    return Err(SharedLayoutValidationError::InvalidMinimize(pane.pane_id));
+                }
             }
 
             for &ratio in &ws.split_ratios {
@@ -350,7 +357,7 @@ fn strip_unsupported_tree(
 
 fn strip_unsupported_pane(
     pane: &mut SharedPane,
-    _server_caps: &crate::session::protocol::Capabilities,
+    server_caps: &crate::session::protocol::Capabilities,
 ) {
     use crate::pane::launch::PaneLaunch;
 
@@ -365,10 +372,15 @@ fn strip_unsupported_pane(
         keep_open: _,
         floating: _,
         pinned: _,
+        minimized,
         fullscreen: _,
         rect,
         scrollable_width: _,
     } = pane;
+    // An older server drops the field when it re-encodes the document; a newer one keeps it.
+    if !server_caps.supports(crate::session::protocol::Capability::MinimizedPanes) {
+        *minimized = false;
+    }
     match launch {
         Some(PaneLaunch::Shell { command: _ } | PaneLaunch::Direct { argv: _ }) | None => {}
     }
@@ -526,6 +538,18 @@ mod tests {
         assert_eq!(
             bad.validate(),
             Err(SharedLayoutValidationError::InvalidPin(
+                bad.workspaces[0].panes[0].pane_id
+            ))
+        );
+
+        // Tiled pane marked minimized
+        let mut bad = valid.clone();
+        bad.workspaces[0].panes[0].floating = false;
+        bad.workspaces[0].panes[0].rect = None;
+        bad.workspaces[0].panes[0].minimized = true;
+        assert_eq!(
+            bad.validate(),
+            Err(SharedLayoutValidationError::InvalidMinimize(
                 bad.workspaces[0].panes[0].pane_id
             ))
         );
@@ -712,5 +736,28 @@ mod tests {
 
         layout.strip_unsupported(&Capabilities::current());
         assert_eq!(layout, baseline);
+    }
+
+    #[test]
+    fn a_server_without_minimized_panes_never_receives_the_flag() {
+        use crate::session::protocol::{Capabilities, Capability};
+
+        let mut layout = layout_with_panes(&[(1, 1)]);
+        let pane = &mut layout.workspaces[0].panes[0];
+        pane.floating = true;
+        pane.minimized = true;
+        pane.rect = Some(FracRect {
+            x: 0.1,
+            y: 0.2,
+            w: 0.5,
+            h: 0.4,
+        });
+        let mut current = layout.clone();
+        current.strip_unsupported(&Capabilities::current());
+        assert!(current.workspaces[0].panes[0].minimized);
+
+        layout.strip_unsupported(&Capabilities::current().without(Capability::MinimizedPanes));
+        assert!(!layout.workspaces[0].panes[0].minimized);
+        assert_eq!(layout.validate(), Ok(()));
     }
 }

@@ -489,6 +489,7 @@ pub(crate) mod pane_entries {
     pub(crate) const RENAME: &str = "rename";
     pub(crate) const ZOOM: &str = "zoom";
     pub(crate) const FLOAT: &str = "float";
+    pub(crate) const MINIMIZE: &str = "minimize";
     pub(crate) const MOVE_TO: &str = "move-to";
     /// `move-to:<slot>` for each workspace in the submenu.
     pub(crate) const MOVE_TO_PREFIX: &str = "move-to:";
@@ -559,6 +560,11 @@ fn pane_entry(
         }),
         FLOAT => admitted(ctx, Action::ToggleFloat, |ctx| {
             crate::ops::resize_move::toggle_tiling_for(ctx, id);
+            Update::full()
+        }),
+        MINIMIZE => admitted(ctx, Action::MinimizePane, |ctx| {
+            crate::ops::minimize::minimize(&mut ctx.state, id);
+            crate::ops::focus::request_current_pane_focus(ctx);
             Update::full()
         }),
         CLOSE => admitted(ctx, Action::Close, |ctx| {

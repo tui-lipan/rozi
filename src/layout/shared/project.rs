@@ -148,6 +148,7 @@ pub(super) fn shared_workspace_from_state(
                 keep_open: pane.identity.keep_open,
                 floating: pane.floating,
                 pinned: pane.pinned,
+                minimized: pane.minimized,
                 fullscreen: pane.fullscreen,
                 rect: pane
                     .floating
@@ -349,6 +350,7 @@ mod tests {
                         keep_open: false,
                         floating: false,
                         pinned: false,
+                        minimized: false,
                         fullscreen: false,
                         rect: None,
                         scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,

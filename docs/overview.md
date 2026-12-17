@@ -20,7 +20,7 @@ Tiling behavior, animations, and keyboard flow take their cues from the
 
 - Split the focused pane and let the current layout place the new pane.
 - Choose between dwindle, master, grid, columns, rows, scrollable, and monocle layouts.
-- Move, swap, resize, float, or fullscreen panes.
+- Move, swap, resize, float, minimize, or fullscreen panes.
 - Organize panes across nine workspaces.
 - Use the mouse for focus, split resizing, floating pane movement, right-click menus, and overlay
   footer hints.
@@ -89,7 +89,7 @@ See [Configuration](configuration.md), [Keybindings](keybindings.md), and [Theme
 
 - Inspect panes and run actions from scripts.
 - Read each workspace's layout and every pane's position, and subscribe to layout changes.
-- Float, place, fullscreen, re-tile, move, swap, resize, or close panes by id.
+- Float, place, minimize, fullscreen, re-tile, move, swap, resize, or close panes by id.
 - Send keys or text, open panes, and switch workspaces.
 - Capture a pane as plain text, ANSI-colored text, a PNG image, or JSON runs of styled text with
   the cursor and images, or capture the whole UI as drawn.

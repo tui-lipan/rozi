@@ -15,6 +15,22 @@ pub(crate) struct PaneMouseSelection {
     pub lineage: tui_lipan::ScrollbackLineage,
 }
 
+/// A fresh, increasing stamp for a pane this client has just seen minimized.
+pub(crate) fn next_minimize_seq() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Pane {
+    /// Set the minimized flag, stamping the pane when it newly goes into the tray.
+    pub(crate) fn set_minimized(&mut self, minimized: bool) {
+        if minimized && !self.minimized {
+            self.minimized_seq = next_minimize_seq();
+        }
+        self.minimized = minimized;
+    }
+}
+
 pub struct Pane {
     pub id: PaneId,
     pub pty_generation: u64,
@@ -28,6 +44,12 @@ pub struct Pane {
     /// Floating and carried along whenever this pane's controller switches workspace. Shared
     /// placement, so it is only ever set on a floating pane.
     pub pinned: bool,
+    /// Tucked away as a pill in the corner tray: not drawn, not focusable, and still running.
+    /// Shared placement, so it is only ever set on a floating pane that is not fullscreen.
+    pub minimized: bool,
+    /// When this client saw the pane minimized, from [`next_minimize_seq`]. Orders the tray and
+    /// picks the pane a restore brings back first. Local view state.
+    pub(crate) minimized_seq: u64,
     pub fullscreen: bool,
     pub floating_rect: FloatRect,
     /// Whether `floating_rect` is user-visible floating geometry rather than only the default size
@@ -230,6 +252,8 @@ impl Pane {
             mouse_selection: None,
             floating: false,
             pinned: false,
+            minimized: false,
+            minimized_seq: 0,
             fullscreen: false,
             floating_rect,
             floating_rect_initialized: false,

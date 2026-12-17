@@ -54,7 +54,7 @@ field, are reminders only.
 | Toggle floating | `t` |
 | Pin or unpin | `T` |
 | Minimize the focused floating pane | `z` |
-| Restore the last minimized pane | `Z` |
+| Minimize or restore all floating panes | `Z` |
 | Toggle fullscreen | `f` |
 | Rename pane | `N` |
 | Pane menu | `c` |

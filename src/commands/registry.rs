@@ -562,6 +562,11 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
                 .panes
                 .iter()
                 .any(|pane| pane.minimized && !pane.closing),
+            Action::ToggleMinimizeAll => state
+                .active_workspace_ref()
+                .panes
+                .iter()
+                .any(|pane| pane.floating && !pane.closing),
             Action::FocusNextBlockedPane => crate::ops::focus::next_blocked_pane(state).is_some(),
             Action::FocusNextAgentNeedingAttention => {
                 crate::ops::agents::next_agent_needing_attention(state).is_some()
@@ -2236,9 +2241,9 @@ mod tests {
                     Some(Capability::AgentRequestUpdates)
                 }
                 crate::input::Action::OpenSharing => Some(Capability::SessionSharing),
-                crate::input::Action::MinimizePane | crate::input::Action::RestoreMinimized => {
-                    Some(Capability::MinimizedPanes)
-                }
+                crate::input::Action::MinimizePane
+                | crate::input::Action::RestoreMinimized
+                | crate::input::Action::ToggleMinimizeAll => Some(Capability::MinimizedPanes),
                 _ => None,
             };
             assert_eq!(command.action.required_capability(), expected);

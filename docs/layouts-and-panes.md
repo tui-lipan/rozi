@@ -28,7 +28,7 @@ Press these command keys after the `Ctrl+A` prefix, or hold `Alt` while pressing
 | Toggle floating | `t` |
 | Pin or unpin | `T` |
 | Minimize a floating pane | `z` |
-| Restore the last minimized pane | `Z` |
+| Minimize or restore all floating panes | `Z` |
 | Toggle fullscreen | `f` |
 | Promote to master | `.` |
 | Rename the pane | `N` |
@@ -144,10 +144,13 @@ pane you last used there, not to the pinned pane.
 
 Press `z` to minimize the focused floating pane, or choose **Minimize** from its context menu. The
 pane keeps running out of sight, and a pill with its title appears in the bottom-right corner of
-the workspace. Click the pill to bring the pane back where it was, or press `Z` to restore the pane
-you minimized last. Focusing a minimized pane another way, from the sidebar's **Panes** tab, by
-jumping to its agent, or with `rozi focus`, also restores it. A pill takes its pane's alert color
-when an agent there needs you.
+the workspace. Click the pill to bring the pane back where it was. Focusing a minimized pane another
+way, from the sidebar's **Panes** tab, by jumping to its agent, or with `rozi focus`, also restores
+it. A pill takes its pane's alert color when an agent there needs you.
+
+Press `Z` to minimize every floating pane on screen, pinned ones included. When none is on screen,
+`Z` restores them all and focuses the one you minimized last. To restore only the pane you
+minimized last, bind `restore-minimized` in [`[keys]`](keybindings.md).
 
 Each workspace shows the pills of its own minimized panes. Minimized pinned panes get a row of
 their own above them, and that row follows you to every workspace. Only floating panes minimize:

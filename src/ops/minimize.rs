@@ -94,6 +94,53 @@ pub(crate) fn restore_newest(ctx: &mut Context<AppRoot>) {
     }
 }
 
+/// `Z`: minimize every floating pane on screen in one layout change, pinned ones included. With
+/// none on screen, restore every minimized one instead and focus the one minimized last, so one
+/// key clears the screen and brings it all back.
+pub(crate) fn toggle_all(ctx: &mut Context<AppRoot>) {
+    let workspace = ctx.state.active_workspace_ref();
+    let floats = || {
+        workspace
+            .panes
+            .iter()
+            .filter(|pane| pane.floating && !pane.closing)
+    };
+    let shown: Vec<PaneId> = floats()
+        .filter(|pane| !pane.minimized)
+        .map(|pane| pane.id)
+        .collect();
+    if !shown.is_empty() {
+        crate::layout::shared::edit_live_workspace(ctx.state.active_workspace_mut(), |layout| {
+            shown.iter().fold(false, |changed, id| {
+                layout.set_minimized(*id, true) | changed
+            })
+        });
+        if leave_minimized_focus(&mut ctx.state) {
+            crate::ops::focus::request_current_pane_focus(ctx);
+        }
+        return;
+    }
+    let newest = floats()
+        .filter(|pane| pane.minimized)
+        .max_by_key(|pane| (pane.minimized_seq, pane.id))
+        .map(|pane| pane.id);
+    let Some(newest) = newest else {
+        crate::pane::pty_events::notify_info(ctx, "No floating panes to minimize");
+        return;
+    };
+    let hidden: Vec<PaneId> = floats()
+        .filter(|pane| pane.minimized)
+        .map(|pane| pane.id)
+        .collect();
+    crate::layout::shared::edit_live_workspace(ctx.state.active_workspace_mut(), |layout| {
+        hidden.iter().fold(false, |changed, id| {
+            layout.set_minimized(*id, false) | changed
+        })
+    });
+    crate::ops::focus::focus_pane(&mut ctx.state, newest);
+    crate::ops::focus::request_pane_focus(ctx, newest);
+}
+
 /// Clear pane `id`'s minimized flag in the active workspace. Returns whether it was minimized.
 pub(crate) fn restore_in_state(state: &mut State, id: PaneId) -> bool {
     let minimized = state
@@ -317,6 +364,38 @@ mod tests {
             crate::ops::focus::focus_pane(backend.state_mut(), 3);
             assert!(!pane(&backend, 3).minimized);
             assert_eq!(backend.state().focused_pane(), Some(3));
+        });
+    }
+
+    #[test]
+    fn shift_z_clears_every_float_then_brings_them_all_back() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            {
+                let workspace = backend.state_mut().active_workspace_mut();
+                crate::layout::shared::edit_live_workspace(workspace, |layout| {
+                    layout.set_pinned(3, true)
+                });
+            }
+            super::minimize(backend.state_mut(), 3);
+            crate::ops::focus::focus_pane(backend.state_mut(), 2);
+
+            // One float still on screen: the press clears it, pinned or not, and focus lands on
+            // the tile underneath.
+            backend
+                .dispatch(Msg::RunAction(Action::ToggleMinimizeAll))
+                .expect("minimize all");
+            assert!(pane(&backend, 2).minimized && pane(&backend, 3).minimized);
+            assert!(!pane(&backend, 1).minimized, "a tile is never minimized");
+            assert_eq!(backend.state().focused_pane(), Some(1));
+
+            // Nothing floats on screen: the press brings every float back, focusing the newest.
+            backend
+                .dispatch(Msg::RunAction(Action::ToggleMinimizeAll))
+                .expect("restore all");
+            assert!(!pane(&backend, 2).minimized && !pane(&backend, 3).minimized);
+            assert!(pane(&backend, 3).pinned, "restoring keeps a pane pinned");
+            assert_eq!(backend.state().focused_pane(), Some(2));
         });
     }
 

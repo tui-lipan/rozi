@@ -308,6 +308,7 @@ pub(crate) fn is_layout_mutating(state: &crate::state::State, action: Action) ->
         | Action::TogglePin
         | Action::MinimizePane
         | Action::RestoreMinimized
+        | Action::ToggleMinimizeAll
         | Action::ToggleFullscreen
         | Action::FlipSplit
         | Action::AdjustRatio(_)
@@ -350,6 +351,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::TogglePin
                 | Action::MinimizePane
                 | Action::RestoreMinimized
+                | Action::ToggleMinimizeAll
                 | Action::RenameWorkspace
                 | Action::KillWorkspace
                 | Action::SaveProfile
@@ -558,6 +560,10 @@ fn dispatch_action(
         }
         Action::RestoreMinimized => {
             crate::ops::minimize::restore_newest(ctx);
+            Update::full()
+        }
+        Action::ToggleMinimizeAll => {
+            crate::ops::minimize::toggle_all(ctx);
             Update::full()
         }
         Action::ToggleFullscreen => toggle_fullscreen(ctx),

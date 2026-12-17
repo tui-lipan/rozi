@@ -148,7 +148,9 @@ stable release before the signing workflow completes.
    conservatively; every other commit remains evidence, even with a `refactor`, `perf`, or `chore`
    prefix.
 3. **Note format.** The generated Markdown is rejected unless it contains non-empty `Added`,
-   `Changed`, `Fixed`, `Compatibility`, or `Security` sections in that order. The accepted bytes,
+   `Changed`, `Fixed`, `Desktop`, `Compatibility`, or `Security` sections in that order. `Desktop`
+   lists what only rozi-desktop users see, and every candidate with the `desktop` title scope needs
+   an entry there. The accepted bytes,
    range metadata, and structured agent input are uploaded once as the `release-notes` workflow
    artifact. A generation, permission, model, or validation failure stops the release; there is no
    fallback note style. Every entry must end with the exact links of the candidates it covers: the

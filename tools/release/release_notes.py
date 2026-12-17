@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 
-SECTIONS = ("Added", "Changed", "Fixed", "Compatibility", "Security")
+# Desktop lists what only rozi-desktop users see, after the changes every user sees.
+SECTIONS = ("Added", "Changed", "Fixed", "Desktop", "Compatibility", "Security")
 FORBIDDEN_PUNCTUATION = {
     "—": "em dash",
 }
@@ -465,6 +466,7 @@ def write_input(
                 "",
                 f"Must appear: {must_appear(asdict(commit))}",
                 "",
+                *(["Desktop: yes", ""] if is_desktop(commit.subject) else []),
                 f"Link: {candidate_link(repository, commit.sha, commit.subject)}",
                 "",
                 "Summary:",
@@ -492,7 +494,15 @@ def write_input(
             continue
         link = candidate_link(repository, commit.sha, commit.subject)
         skip = f" or `<!-- skip {commit.sha[:8]}: reason -->`" if may_skip(fields) else ""
-        place = " in Compatibility" if commit.breaking else ""
+        places = [
+            name
+            for name, needed in (
+                ("Desktop", is_desktop(commit.subject)),
+                ("Compatibility", commit.breaking),
+            )
+            if needed
+        ]
+        place = f" in {' and '.join(places)}" if places else ""
         lines.append(f"- {link}{place}{skip}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -604,6 +614,12 @@ def requires_note(commit: dict[str, Any]) -> bool:
         lambda path: path.startswith(NON_USER_FACING_PATH_PREFIXES)
         or path in {"Cargo.lock", "Cargo.toml"},
     )
+
+
+def is_desktop(subject: str) -> bool:
+    """Whether a commit changes rozi-desktop, by the `desktop` title scope."""
+    title = TITLE_RE.match(subject)
+    return title is not None and title.group("scope") == "desktop"
 
 
 def may_skip(commit: dict[str, Any]) -> bool:
@@ -719,13 +735,13 @@ def validate_coverage(
     }
     problems = []
     cited: set[str] = set()
-    compatibility: set[str] = set()
+    by_section: dict[str, set[str]] = {}
     for section, entry in entries(notes):
         text, entry_group = entry_links(entry)
         problems.extend(link_problems(text, entry_group, set(links.values())))
         cited.update(entry_group)
-        if section == "Compatibility":
-            compatibility.update(entry_group)
+        by_section.setdefault(section, set()).update(entry_group)
+    compatibility = by_section.get("Compatibility", set())
     problems.extend(skip_problems(skips, commits, links, cited))
     skipped = {short for short, _ in skips}
     for commit in commits:
@@ -741,6 +757,13 @@ def validate_coverage(
             problems.append(f"{link} is missing: {commit['subject']}{hint}")
         elif commit.get("breaking") and link not in compatibility:
             problems.append(f"{link} is breaking but not in Compatibility: {commit['subject']}")
+    for commit in commits:
+        link = links.get(commit["sha"])
+        desktop = by_section.get("Desktop", set())
+        if link in cited and is_desktop(commit["subject"]) and link not in desktop:
+            problems.append(
+                f"{link} changes rozi-desktop but is not in Desktop: {commit['subject']}"
+            )
     if problems:
         raise ReleaseNotesError(
             "generated release notes do not match the release range:\n- " + "\n- ".join(problems)

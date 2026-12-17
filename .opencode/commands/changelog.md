@@ -64,6 +64,7 @@ Write only these sections, in this order:
 ## Added
 ## Changed
 ## Fixed
+## Desktop
 ## Compatibility
 ## Security
 ```
@@ -71,6 +72,18 @@ Write only these sections, in this order:
 Omit empty sections. Every emitted section must contain Markdown bullets. Indent wrapped
 continuation lines by two spaces. Apart from skip lines, do not add a title, preamble, conclusion, code fence, comparison
 link, contributor list, or full changelog.
+
+Most readers use Rozi in a terminal and never open rozi-desktop. Added, Changed, and Fixed hold
+what every user gets, in a terminal and in rozi-desktop alike. Desktop holds what only rozi-desktop
+users see: its windows, window effects and opacity, icons, installers, system notifications and
+sounds, and the Desktop tab in Settings. Write a Desktop entry the way you would write it for Added, Changed,
+or Fixed. Its wording says which it is, so do not label it.
+
+- Every candidate marked `Desktop: yes` needs its link on a Desktop entry.
+- Any other candidate goes in Desktop when its Summary says only rozi-desktop changes.
+- When one Summary describes a part every user sees and a part only rozi-desktop users see, write
+  one entry for each part. Put each in its own section with the same link.
+- Fold a later candidate into a Desktop feature's entry exactly as in Added.
 
 Category rules:
 
@@ -96,6 +109,7 @@ Inclusion rules:
 - Do not invent behavior that the subject and summary do not state. Changed-file names are not
   evidence of behavior.
 - Do not repeat the same change in multiple sections, except for the Compatibility entry below.
+  Two parts of one candidate split between Desktop and another section are not a repeat.
 - Keep entries concise, normally one to three sentences.
 - End every entry with its candidate's `Link` in parentheses, as `([#N](url))`. When an entry covers
   several candidates, list each one's link, as `([#N](url), [#M](url))`. Copy every link character

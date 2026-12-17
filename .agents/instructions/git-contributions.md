@@ -15,6 +15,9 @@ first. Never force-push or perform destructive Git operations without explicit a
 - Use conventional titles. For a regression introduced since the last release, use `build`,
   `test` or `chore` as applicable. A direct `feat`, `fix` or `perf` commit needs a body describing
   the user-visible effect for release notes.
+- Use the `desktop` scope for a change made for rozi-desktop. Rosie lists it under Desktop in the
+  release notes. When part of it also reaches the terminal app, say so in Summary to get a second
+  entry for that part.
 
 ## Breaking changes
 

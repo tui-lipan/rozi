@@ -6,5 +6,8 @@
 ## Fixed
 - A bullet without a pull request link, the way a direct commit to master is listed.
 
+## Desktop
+- A change only rozi-desktop users see, listed after the changes every user sees.
+
 ## Compatibility
 - `rozi --release-notes` prints these bytes exactly, with no trailing newline added.

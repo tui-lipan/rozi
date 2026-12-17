@@ -338,6 +338,25 @@ class CoverageTests(unittest.TestCase):
             validate_coverage(notes_with(("Fixed", self.LINK)), commits, "o/r")
         validate_coverage(notes_with(("Compatibility", self.LINK)), commits, "o/r")
 
+    def test_lists_a_desktop_change_in_desktop(self):
+        commits = [range_commit("feat(desktop): x (#7)")]
+        with self.assertRaisesRegex(ReleaseNotesError, "not in Desktop"):
+            validate_coverage(notes_with(("Added", self.LINK)), commits, "o/r")
+        validate_coverage(notes_with(("Desktop", self.LINK)), commits, "o/r")
+        # A desktop change that also reaches the terminal has an entry for each part.
+        validate_coverage(notes_with(("Fixed", self.LINK), ("Desktop", self.LINK)), commits, "o/r")
+        # Any other change may sit in Desktop when only rozi-desktop users see it.
+        validate_coverage(notes_with(("Desktop", self.LINK)), [range_commit("feat: x (#7)")], "o/r")
+
+    def test_a_breaking_desktop_change_needs_desktop_and_compatibility(self):
+        commits = [range_commit("feat(desktop)!: x (#7)", breaking=True)]
+        with self.assertRaisesRegex(ReleaseNotesError, "not in Compatibility"):
+            validate_coverage(notes_with(("Desktop", self.LINK)), commits, "o/r")
+        with self.assertRaisesRegex(ReleaseNotesError, "not in Desktop"):
+            validate_coverage(notes_with(("Compatibility", self.LINK)), commits, "o/r")
+        notes = notes_with(("Desktop", self.LINK), ("Compatibility", self.LINK))
+        validate_coverage(notes, commits, "o/r")
+
     def test_rejects_links_that_are_not_a_candidates(self):
         candidates = [range_commit("fix: x (#7)"), range_commit("ci: y (#8)", included=False)]
         for link in (
@@ -416,16 +435,19 @@ class InputTests(unittest.TestCase):
         commits = [
             Commit("a", "fix(pane): x (#7)", "No behavior change.", ("src/a.rs",), True, None),
             Commit("b", "refactor: y", "", ("src/b.rs",), True, None),
+            Commit("c", "feat(desktop)!: z (#9)", "", ("src/c.rs",), True, None, True),
         ]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "input.md")
             write_input(path, "o/r", "v1", "1", "v2", "2", commits)
             text = path.read_text(encoding="utf-8")
-        self.assertEqual(text.count("Must appear: yes"), 1)
+        self.assertEqual(text.count("Must appear: yes"), 2)
+        self.assertEqual(text.count("Desktop: yes"), 1)
         self.assertIn("Link: [#7](https://github.com/o/r/pull/7)\n", text)
         checklist = text[text.index("## Checklist") :]
         self.assertIn("[#7]", checklist)
         self.assertNotIn("[b]", checklist)
+        self.assertIn("[#9](https://github.com/o/r/pull/9) in Desktop and Compatibility\n", checklist)
         self.assertIn("Link: [b](https://github.com/o/r/commit/b)\n", text)
         self.assertLess(text.index("Must appear: yes"), text.index("Candidate 2"))
 
@@ -486,6 +508,10 @@ class ValidationTests(unittest.TestCase):
 - Remote sessions now reconnect after a dropped SSH link.
   Existing sessions remain offline when their server is gone.
 
+## Desktop
+
+- Detached windows keep their panes after a restart.
+
 ## Compatibility
 
 - Session protocol is now version 8; restart existing session servers after upgrading.
@@ -506,6 +532,8 @@ class ValidationTests(unittest.TestCase):
             validate_notes("## Fixed\n\n- One.\n\n## Added\n\n- Two.\n")
         with self.assertRaises(ReleaseNotesError):
             validate_notes("## Internal\n\n- Refactored modules.\n")
+        with self.assertRaises(ReleaseNotesError):
+            validate_notes("## Desktop\n\n- One.\n\n## Fixed\n\n- Two.\n")
 
     def test_rejects_preamble_code_fences_and_empty_sections(self):
         with self.assertRaises(ReleaseNotesError):

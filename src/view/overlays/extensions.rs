@@ -118,6 +118,8 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
     let (selection_left, selection_right) =
         crate::view::picker_selection_cap_glyphs(&ctx.state.config);
     let selection_style = picker_selection_style(theme, row_armed.then_some(armed_accent));
+    let placeholder = empty_text(state, searching, available_total);
+    let show_list = !items.is_empty() || !placeholder.is_empty();
     let list = List::new()
         .items(items)
         .selected(selected_index)
@@ -142,7 +144,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .scroll_wheel(true)
         .scrollbar(true)
         .scrollbar_config(modal_scrollbar_config(theme))
-        .empty_text(empty_text(state, searching, available_total))
+        .empty_text(placeholder)
         .empty_text_style(fg_only(&theme.muted))
         .height(Length::Px(list_rows))
         // Keyboard input stays in the search field; the list only takes clicks and the wheel.
@@ -157,8 +159,10 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .child(search)
         .child(super::palette::picker_divider(theme))
         .child(tabs)
-        .child(Spacer::new().height(Length::Px(1)))
-        .child(list);
+        .child(Spacer::new().height(Length::Px(1)));
+    if show_list {
+        body = body.child(list);
+    }
     if let Some(status) = catalog_status(ctx, state) {
         body = body.child(status);
     }

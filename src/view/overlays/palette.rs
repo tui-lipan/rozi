@@ -792,9 +792,7 @@ pub(super) fn wrap_palette_spotlit(
         }
     };
     let modal = match spotlight {
-        Some(keys) => modal
-            .backdrop_style(owned_backdrop(&ctx.state.theme))
-            .spotlight(keys),
+        Some(keys) => modal.backdrop_style(owned_backdrop(ctx)).spotlight(keys),
         None => with_desktop_modal_backdrop(ctx, modal),
     };
     nest_modal(ctx, modal, depth)
@@ -803,13 +801,17 @@ pub(super) fn wrap_palette_spotlit(
         .semantic_name(name)
 }
 
-/// The backdrop of a dialog that dims the screen itself: as far as the session layer's dim goes,
-/// toward the theme's scrim. A backdrop the host terminal never reported has no color to tint
-/// toward, so the screen dims instead.
-fn owned_backdrop(theme: &Theme) -> Style {
-    match theme.surface.backdrop {
-        Color::Reset | Color::Backdrop | Color::Transparent => Style::new().dim_by(0.5),
-        _ => receding_tint(theme),
+/// The backdrop of a dialog that dims the screen itself.
+///
+/// On a host that composites modal dimming, this is the same `dim_by` every other dialog uses, so
+/// replacing Settings keeps that GPU dim. Otherwise it is the session layer's scrim fade, which
+/// this dialog has just taken over. A sentinel backdrop still resolves through the scrim, so the
+/// fade has a concrete color to blend toward.
+fn owned_backdrop(ctx: &Context<AppRoot>) -> Style {
+    if crate::view::animation::host_can_composite_modal_dim(ctx) {
+        crate::view::desktop_modal_backdrop()
+    } else {
+        receding_tint(&ctx.state.theme)
     }
 }
 

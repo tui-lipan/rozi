@@ -31,6 +31,15 @@ pub(crate) fn desktop_effects(ctx: &Context<AppRoot>) -> bool {
 
 /// Whether the host can composite modal backdrop dimming on the GPU without repainting surface 0.
 pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
+    host_can_composite_modal_dim(ctx) && !ctx.state.dialog_owns_backdrop()
+}
+
+/// Whether a normal dialog's dim can stay on the GPU.
+///
+/// [`host_composited_modal_backdrop`] is false while Agent conversations owns the backdrop, but
+/// the dim it paints itself still has to be the same GPU `dim_by` the dialog it replaced used.
+/// Otherwise the handoff drops that surface and the screen blinks.
+pub(crate) fn host_can_composite_modal_dim(ctx: &Context<AppRoot>) -> bool {
     let animations = ctx.state.config.animations;
     let compositable_picker = !animations.enabled
         || matches!(
@@ -42,7 +51,6 @@ pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
     ctx.host_surface_limit() > 1
         && compositable_picker
         && ctx.state.unfocused_dim_preview().is_none()
-        && !ctx.state.dialog_owns_backdrop()
         && !crate::scratchpad::backdrop_shown(&ctx.state)
 }
 
@@ -1699,6 +1707,53 @@ mod tests {
             midway.transition.duration.is_zero(),
             "later frames snap, so a resize does not animate the layer's height"
         );
+    }
+
+    /// Agent conversations takes the dim off the session layer and paints its own. That swap is
+    /// one frame, so a cell behind Settings must stay at the dim it already had.
+    #[test]
+    fn opening_agent_conversations_from_settings_holds_the_backdrop() {
+        in_stack(|| {
+            let mut backend = backend();
+            let sample = |backend: &TestBackend<AppRoot>| backend.capture_frame().cell(2, 0).bg;
+            let lit = sample(&backend);
+            backend
+                .dispatch(crate::Msg::RunAction(crate::input::Action::OpenSettings))
+                .unwrap();
+            backend.advance(Duration::from_secs(1));
+            assert!(backend.state().show_settings);
+            let dimmed = sample(&backend);
+            let depth = (lit.luminance() - dimmed.luminance()).abs();
+            assert!(
+                depth > 0.02,
+                "settings should dim the workbar, lit={lit:?} dimmed={dimmed:?}"
+            );
+
+            backend
+                .dispatch(crate::Msg::RunAction(
+                    crate::input::Action::OpenAgentConversations,
+                ))
+                .unwrap();
+            assert!(backend.state().agent_conversations.is_some());
+            assert!(!backend.state().show_settings);
+            let handed = sample(&backend);
+            let jump = (handed.luminance() - dimmed.luminance()).abs();
+            assert!(
+                jump / depth < 0.2,
+                "the backdrop jumped on open: lit={lit:?} settings={dimmed:?} handed={handed:?}"
+            );
+
+            let duration = anim::scratch_transition_duration(
+                backend.state().config.animations.geometry_duration,
+            );
+            backend.advance(duration / 2);
+            let midway = sample(&backend);
+            let drift = (midway.luminance() - dimmed.luminance()).abs();
+            assert!(
+                drift / depth < 0.2,
+                "the backdrop drifted while the old dim eased out: settings={dimmed:?} midway={midway:?}"
+            );
+        });
     }
 
     #[test]

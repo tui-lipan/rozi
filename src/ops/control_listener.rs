@@ -443,16 +443,27 @@ struct PickReport {
     query_seq: Option<u64>,
 }
 
+/// Scratch space for one reply. A full-scrollback capture is megabytes of JSON: it is serialized
+/// straight into the connection through this buffer rather than into a `String` of its own.
+const CONTROL_RESPONSE_BUF_CAPACITY: usize = 64 * 1024;
+
 /// Write `response` as one line, serialized straight into the connection.
-///
-/// A full-scrollback capture is megabytes of JSON. Encoding it into a `String` first would make
-/// another buffer that size on each connection thread. Bound the scratch space per reply.
 fn write_control_response(stream: &mut impl Write, response: &ControlResponse) {
-    let mut writer = io::BufWriter::new(stream);
-    if serde_json::to_writer(&mut writer, response).is_ok() {
-        let _ = writer.write_all(b"\n");
-        let _ = writer.flush();
+    let _ = write_control_response_to(stream, response);
+}
+
+fn write_control_response_to(writer: impl Write, response: &ControlResponse) -> io::Result<()> {
+    let mut writer = io::BufWriter::with_capacity(CONTROL_RESPONSE_BUF_CAPACITY, writer);
+    let result = serde_json::to_writer(&mut writer, response)
+        .map_err(io::Error::from)
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush());
+    if result.is_err() {
+        // Drop the buffered bytes: `BufWriter`'s drop would retry the flush against a stalled
+        // reader and block for another `SO_SNDTIMEO`.
+        let _ = writer.into_parts();
     }
+    result
 }
 
 /// Establish who sent `request`, or answer it with the reason it is refused.
@@ -910,7 +921,7 @@ mod tests {
     /// and its text is moved into the reply rather than copied.
     #[test]
     fn a_large_capture_reply_streams_its_moved_text() {
-        use crate::control::{CaptureContent, PaneCapture};
+        use crate::control::{CaptureContent, PaneCapture, UiCapture};
 
         let text = "0000001 \"quoted\" \\ tab\t日本語\n".repeat(20_000);
         let address = text.as_ptr();
@@ -936,6 +947,15 @@ mod tests {
                 serde_json::to_value(&capture).unwrap()
             );
         }
+        let ui = UiCapture {
+            width: 80,
+            height: 24,
+            content: CaptureContent::Ansi { text: "a".into() },
+        };
+        assert_eq!(
+            ui.clone().into_response().data.unwrap(),
+            serde_json::to_value(&ui).unwrap()
+        );
         let response = PaneCapture {
             id: 7,
             title: None,
@@ -1022,6 +1042,55 @@ mod tests {
                 timeout_ms: 60_000,
             }))),
             Duration::from_secs(70)
+        );
+    }
+
+    #[test]
+    fn streamed_control_response_matches_buffered_json_line_across_buffer_boundaries() {
+        let large_text = "line-content-0123456789\n".repeat(20_000);
+        assert!(large_text.len() > CONTROL_RESPONSE_BUF_CAPACITY * 3);
+        let response = crate::control::PaneCapture {
+            id: 4,
+            title: Some("bench".to_string()),
+            content: crate::control::CaptureContent::Text { text: large_text },
+        }
+        .into_response();
+
+        let expected = format!("{}\n", serde_json::to_string(&response).unwrap());
+        let mut streamed = Vec::new();
+        write_control_response_to(&mut streamed, &response).unwrap();
+        assert_eq!(streamed, expected.as_bytes());
+    }
+
+    #[test]
+    fn streamed_control_response_does_not_retry_flush_on_write_error() {
+        struct CountingFailWriter {
+            writes: usize,
+        }
+        impl Write for CountingFailWriter {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                Err(io::Error::new(io::ErrorKind::TimedOut, "stalled reader"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let response = crate::control::PaneCapture {
+            id: 1,
+            title: None,
+            content: crate::control::CaptureContent::Text {
+                text: "x".repeat(CONTROL_RESPONSE_BUF_CAPACITY * 2),
+            },
+        }
+        .into_response();
+        let mut sink = CountingFailWriter { writes: 0 };
+        let err = write_control_response_to(&mut sink, &response).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            sink.writes, 1,
+            "BufWriter::drop must not attempt a second blocking write after an error"
         );
     }
 }

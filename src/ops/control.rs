@@ -2301,11 +2301,12 @@ fn encode_ui_capture(
     palette: TerminalColorPalette,
 ) -> ControlResponse {
     match crate::pane::capture_ui_frame(frame, render, scale, image_pixels, palette) {
-        Ok(content) => ControlResponse::ok(UiCapture {
+        Ok(content) => UiCapture {
             width: frame.width,
             height: frame.height,
             content,
-        }),
+        }
+        .into_response(),
         Err(response) => response,
     }
 }

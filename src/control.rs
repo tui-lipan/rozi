@@ -2582,17 +2582,8 @@ impl PaneCapture {
     /// Let serde encode the envelope, then move the large payload into
     /// the JSON value. Serializing the full capture would copy every line.
     pub(crate) fn into_response(mut self) -> ControlResponse {
-        let (key, payload) = match &mut self.content {
-            CaptureContent::Text { text } | CaptureContent::Ansi { text } => ("text", text),
-            CaptureContent::Png { png_base64 } => ("png_base64", png_base64),
-            CaptureContent::Spans { .. } => return ControlResponse::ok(self),
-        };
-        let payload = std::mem::take(payload);
-        let mut response = ControlResponse::ok(self);
-        if let Some(data) = response.data.as_mut() {
-            data[key] = serde_json::Value::String(payload);
-        }
-        response
+        let payload = self.content.take_payload();
+        CaptureContent::restore_payload(ControlResponse::ok(self), payload)
     }
 }
 
@@ -2610,6 +2601,29 @@ pub enum CaptureContent {
     Png { png_base64: String },
     /// Styled runs, the cursor, and images, as JSON.
     Spans { frame: SpanFrame },
+}
+
+impl CaptureContent {
+    /// Take the text or PNG payload out, with the JSON key it is written under. Spans are left in
+    /// place: they are structured, not one large string.
+    fn take_payload(&mut self) -> Option<(&'static str, String)> {
+        match self {
+            Self::Text { text } | Self::Ansi { text } => Some(("text", std::mem::take(text))),
+            Self::Png { png_base64 } => Some(("png_base64", std::mem::take(png_base64))),
+            Self::Spans { .. } => None,
+        }
+    }
+
+    /// Move a payload [`take_payload`](Self::take_payload) took into the encoded reply.
+    fn restore_payload(
+        mut response: ControlResponse,
+        payload: Option<(&'static str, String)>,
+    ) -> ControlResponse {
+        if let (Some((key, payload)), Some(data)) = (payload, response.data.as_mut()) {
+            data[key] = serde_json::Value::String(payload);
+        }
+        response
+    }
 }
 
 /// [`SpanFrame::format`]: what a consumer checks before reading the rest.
@@ -2823,6 +2837,14 @@ pub struct UiCapture {
     pub height: u16,
     #[serde(flatten)]
     pub content: CaptureContent,
+}
+
+impl UiCapture {
+    /// Like [`PaneCapture::into_response`]: a full-screen capture moves its payload, not copies it.
+    pub(crate) fn into_response(mut self) -> ControlResponse {
+        let payload = self.content.take_payload();
+        CaptureContent::restore_payload(ControlResponse::ok(self), payload)
+    }
 }
 
 /// What `split` answers with once the pane exists.

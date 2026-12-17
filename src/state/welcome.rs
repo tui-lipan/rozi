@@ -371,6 +371,7 @@ pub struct TutorialPowerChecks {
     pub scratchpad: bool,
     pub initial_sidebar_shown: [bool; 2],
     pub sidebar_toggled: bool,
+    pub sidebar_panel: bool,
     pub sessions: bool,
     pub extensions: bool,
 }
@@ -382,6 +383,10 @@ impl TutorialPowerChecks {
             && self.float_move_mouse
             && self.pinned
             && self.minimized
+    }
+
+    pub const fn scratch_sidebar_all_done(self) -> bool {
+        self.scratchpad && self.sidebar_toggled && self.sidebar_panel
     }
 }
 

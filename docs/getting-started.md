@@ -48,8 +48,8 @@ titlebar, nerd icons, animations, sounds, workbar, drop preview, and hover focus
 floating five-step hands-on coach), `Space` to jump straight to live practice, `Ctrl+L` to open
 this guide, or `Esc` to skip it. After finishing, you can start working right away or press `n` for
 the optional six-step **Power features tour…** (workspaces, resize & layouts, floating panes — move
-with keyboard or mouse, pin, and minimize — scratchpad & sidebar, copy & hints, and sessions &
-extensions). When moving or swapping with `Ctrl+A` + `Shift` + `h/j/k/l` or arrow keys, keep
+with keyboard or mouse, pin, and minimize — scratchpad & sidebar panels, copy & hints, and sessions
+& extensions). When moving or swapping with `Ctrl+A` + `Shift` + `h/j/k/l` or arrow keys, keep
 holding `Shift` to repeat without re-pressing the prefix, then release `Shift` when done. The
 welcome shows automatically only once (and
 not if a config file was already in place), and you can launch either tour anytime from the command

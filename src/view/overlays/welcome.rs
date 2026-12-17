@@ -994,7 +994,7 @@ fn practice_task_copy(
             let sidebar_key = preferred_shortcut(ctx, "toggle-sidebar", &prefix)
                 .unwrap_or_else(|| format!("{prefix} b"));
             (
-                "Drop-down terminal and workspace overview.".to_string(),
+                "Drop-down terminal and custom sidebar panels.".to_string(),
                 vec![
                     TutorialHintRow::subcheck(
                         "Scratch ",
@@ -1007,6 +1007,12 @@ fn practice_task_copy(
                         format!("{sidebar_key}  (sessions & agents)"),
                         true,
                         tutorial.power.sidebar_toggled,
+                    ),
+                    TutorialHintRow::subcheck(
+                        "Panel   ",
+                        "Drag a tab out to create a panel".to_string(),
+                        false,
+                        tutorial.power.sidebar_panel,
                     ),
                 ],
             )
@@ -1571,8 +1577,9 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
              Named sessions keep running when you leave, so your work waits for you."
         }
         TutorialTrack::Power => {
-            "You've explored the full toolkit — workspaces, layouts, scratchpad,\n\
-             sidebar, copy mode, and extensions. Have fun building in rozi!"
+            "Great progress — you've tried workspaces, layouts, floating panes,\n\
+             sidebar panels, copy mode, and extensions. There's still plenty more\n\
+             to discover in rozi — explore the Command Palette and guide anytime!"
         }
     };
     let message = HStack::new()

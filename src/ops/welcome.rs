@@ -1200,6 +1200,24 @@ pub(crate) fn note_power_pin(ctx: &mut Context<AppRoot>) {
     }
 }
 
+/// Record creating a new sidebar panel (e.g. by dragging a sidebar tab onto a drop zone).
+pub(crate) fn note_power_sidebar_panel(ctx: &mut Context<AppRoot>) {
+    let all_done = {
+        let Some(tutorial) = ctx.state.tutorial.as_mut() else {
+            return;
+        };
+        if tutorial.stage != TutorialStage::Practice || tutorial.track != TutorialTrack::Power {
+            return;
+        }
+        tutorial.power.sidebar_toggled = true;
+        tutorial.power.sidebar_panel = true;
+        tutorial.power.scratch_sidebar_all_done()
+    };
+    if all_done {
+        complete_task(ctx, TutorialTask::ScratchpadAndSidebar);
+    }
+}
+
 fn complete_task(ctx: &mut Context<AppRoot>, task: TutorialTask) -> bool {
     let Some(index) = ctx.state.tutorial.as_ref().and_then(|t| t.task_index(task)) else {
         return false;
@@ -1410,7 +1428,7 @@ fn observe_power_practice(ctx: &mut Context<AppRoot>) -> bool {
             p.sidebar_toggled = true;
             scratch_sidebar_marked = true;
         }
-        let scratch_sidebar_done = p.scratchpad && p.sidebar_toggled;
+        let scratch_sidebar_done = p.scratch_sidebar_all_done();
 
         let mut sess_ext_marked = false;
         if sessions_open && !p.sessions {
@@ -2522,7 +2540,8 @@ mod app_tests {
                 .dispatch(Msg::RunAction(Action::RestoreMinimized))
                 .unwrap();
 
-            // Step 4: Scratchpad & sidebar requires BOTH scratchpad and sidebar toggle.
+            // Step 4: Scratchpad & sidebar requires scratchpad, sidebar toggle, AND dragging a tab
+            // to create a new sidebar panel.
             backend.state_mut().scratch_visible = true;
             backend.dispatch(Msg::RefreshPaintLayers).unwrap();
             backend.state_mut().scratch_visible = false;
@@ -2533,6 +2552,37 @@ mod app_tests {
             );
             backend.state_mut().sidebar.shown[0] = !backend.state().sidebar.shown[0];
             backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+            assert!(
+                backend
+                    .state()
+                    .tutorial
+                    .as_ref()
+                    .unwrap()
+                    .power
+                    .sidebar_toggled
+            );
+            assert_eq!(
+                backend.state().tutorial.as_ref().unwrap().current_task(),
+                TutorialTask::ScratchpadAndSidebar
+            );
+            let panel = &backend.state().sidebar.panels[0];
+            let bar_id = format!("rozi-sidebar-panel-{}-{}", panel.dock.id(), panel.home);
+            backend
+                .dispatch(Msg::SidebarDropZoneDropped {
+                    side: crate::config::SidebarPosition::Left,
+                    bar_id: Some(bar_id),
+                    index: 1,
+                })
+                .unwrap();
+            assert!(
+                backend
+                    .state()
+                    .tutorial
+                    .as_ref()
+                    .unwrap()
+                    .power
+                    .sidebar_panel
+            );
             assert_eq!(
                 backend.state().tutorial.as_ref().unwrap().current_task(),
                 TutorialTask::CopyAndHints

@@ -1214,6 +1214,20 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn wait_for_grandchild(pidfile: &Path) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(content) = std::fs::read_to_string(pidfile)
+                && let Ok(pid) = content.trim().parse::<u32>()
+            {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "grandchild pid never written");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn stopping_supervised_service_kills_its_entire_process_tree() {
         let temp = tempfile::tempdir().unwrap();
@@ -1253,17 +1267,7 @@ mod tests {
             other => panic!("expected ServiceSpawned, got {other:?}"),
         };
 
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let grandchild_pid: u32 = loop {
-            if let Ok(content) = std::fs::read_to_string(&pidfile)
-                && let Ok(pid) = content.trim().parse::<u32>()
-            {
-                break pid;
-            }
-            assert!(Instant::now() < deadline, "grandchild pid never written");
-            std::thread::sleep(Duration::from_millis(10));
-        };
-
+        let grandchild_pid = wait_for_grandchild(&pidfile);
         supervisor.stop_service("tree.watch").unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1305,6 +1309,9 @@ mod tests {
 
         let mut process = SupervisedProcess::spawn(spec).unwrap();
         let parent_pid = process.pid();
+        // A cold shell can take longer than the capture timeout to start. Poll for
+        // expiry only after it has written the partial output and spawned its child.
+        let grandchild_pid = wait_for_grandchild(&pidfile);
         let deadline = Instant::now() + Duration::from_secs(5);
         let outcome = loop {
             if let Some(outcome) = process.poll() {
@@ -1317,20 +1324,11 @@ mod tests {
         assert!(!outcome.killed);
         assert_eq!(outcome.output_text().as_deref(), Some("partial-out"));
 
-        while crate::platform::command::process_is_alive(parent_pid) {
-            assert!(Instant::now() < deadline, "timed-out process survived");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if let Ok(content) = std::fs::read_to_string(&pidfile)
-            && let Ok(grandchild_pid) = content.trim().parse::<u32>()
+        while crate::platform::command::process_is_alive(parent_pid)
+            || crate::platform::command::process_is_alive(grandchild_pid)
         {
-            while crate::platform::command::process_is_alive(grandchild_pid) {
-                assert!(
-                    Instant::now() < deadline,
-                    "timed-out process's child survived"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            assert!(Instant::now() < deadline, "timed-out process tree survived");
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }

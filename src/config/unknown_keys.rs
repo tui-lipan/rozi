@@ -68,6 +68,7 @@ const ANIMATION_KEYS: &[&str] = &[
     "session",
     "focus_chrome",
     "agent_handoff",
+    "minimize",
     "pane_style",
     "picker",
     "toast",

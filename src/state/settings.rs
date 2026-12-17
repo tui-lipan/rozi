@@ -135,6 +135,7 @@ settings_actions! {
     CyclePickerAnimation,
     CycleToastAnimation,
     ToggleAgentHandoffAnimation,
+    ToggleMinimizeAnimation,
     CycleCursorTrailAnimation,
     CycleCursorTrailStyle,
     ToggleNerdIcons,
@@ -411,6 +412,7 @@ impl SettingsAction {
             | Self::CyclePickerAnimation
             | Self::CycleToastAnimation
             | Self::ToggleAgentHandoffAnimation
+            | Self::ToggleMinimizeAnimation
             | Self::CycleCursorTrailAnimation
             | Self::CycleCursorTrailStyle
                 if !config.animations.enabled =>
@@ -1158,6 +1160,7 @@ mod tests {
             SettingsAction::CyclePickerAnimation,
             SettingsAction::CycleToastAnimation,
             SettingsAction::ToggleAgentHandoffAnimation,
+            SettingsAction::ToggleMinimizeAnimation,
             SettingsAction::CycleCursorTrailAnimation,
             SettingsAction::CycleCursorTrailStyle,
             SettingsAction::CyclePaneOpenAnimation,

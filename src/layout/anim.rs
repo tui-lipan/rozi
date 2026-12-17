@@ -958,6 +958,8 @@ pub struct WindowAnimationConfig {
     pub focus_chrome: bool,
     /// Ripples along the borders of panes whose agents send or receive a request or an answer.
     pub agent_handoff: bool,
+    /// Shrinks a minimized floating pane into its tray pill and grows a restored one back out.
+    pub minimize: bool,
     pub pane_open_style: PaneAnimationStyle,
     pub pane_close_style: PaneAnimationStyle,
     pub pane_overrides: PaneAnimationOverrides,
@@ -986,6 +988,7 @@ impl Default for WindowAnimationConfig {
             cursor_trail: CursorTrailConfig::default(),
             focus_chrome: true,
             agent_handoff: true,
+            minimize: true,
             pane_open_style: PaneAnimationStyle::Scale,
             pane_close_style: PaneAnimationStyle::Scale,
             pane_overrides: PaneAnimationOverrides::default(),

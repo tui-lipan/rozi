@@ -79,8 +79,11 @@ users see: its windows, window effects and opacity, icons, installers, system no
 sounds, and the Desktop tab in Settings. Write a Desktop entry the way you would write it for Added, Changed,
 or Fixed. Its wording says which it is, so do not label it.
 
-- Every candidate marked `Desktop: yes` needs its link on a Desktop entry.
-- Any other candidate goes in Desktop when its Summary says only rozi-desktop changes.
+- Every candidate marked `Desktop: yes` needs its link on a Desktop entry. Give it an entry in
+  another section only for a part its Summary says terminal users also get. An installer option
+  for rozi-desktop, or a setting that only rozi-desktop reads, is not such a part.
+- Any other candidate goes in Desktop when its Summary says only rozi-desktop changes, such as a
+  change to the Desktop tab in Settings.
 - When one Summary describes a part every user sees and a part only rozi-desktop users see, write
   one entry for each part. Put each in its own section with the same link.
 - Fold a later candidate into a Desktop feature's entry exactly as in Added.

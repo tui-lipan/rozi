@@ -8,6 +8,11 @@ const srcDir = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 /** What the landing page calls itself, in a tab and when shared. */
 const LANDING_TITLE = "rozi - Tiling terminal multiplexer";
 
+/* What the link preview shows, for readers who cannot see it. */
+const OG_IMAGE_ALT =
+  "The rozi logo and name, with the tagline A tiling terminal multiplexer, " +
+  "the command curl -fsSL https://rozi.tui-lipan.dev/install | bash, and Built on tui-lipan.";
+
 /**
  * Indent JSON for reading, but keep any object or array that fits within
  * `width` columns on one line: a row such as `{ "id": "main", "label": "main" }`
@@ -164,11 +169,21 @@ export default defineConfig({
     ["meta", { name: "theme-color", content: "#06070f" }],
     ["meta", { property: "og:type", content: "website" }],
     ["meta", { property: "og:url", content: "https://rozi.tui-lipan.dev" }],
+    ["meta", { property: "og:site_name", content: "rozi" }],
     [
       "meta",
       { property: "og:image", content: "https://rozi.tui-lipan.dev/og-image.png" },
     ],
+    ["meta", { property: "og:image:type", content: "image/png" }],
+    ["meta", { property: "og:image:width", content: "1280" }],
+    ["meta", { property: "og:image:height", content: "640" }],
+    ["meta", { property: "og:image:alt", content: OG_IMAGE_ALT }],
     ["meta", { name: "twitter:card", content: "summary_large_image" }],
+    [
+      "meta",
+      { name: "twitter:image", content: "https://rozi.tui-lipan.dev/og-image.png" },
+    ],
+    ["meta", { name: "twitter:image:alt", content: OG_IMAGE_ALT }],
     ["meta", { property: "og:title", content: LANDING_TITLE }],
     [
       "meta",

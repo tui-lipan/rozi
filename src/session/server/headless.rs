@@ -1964,7 +1964,7 @@ impl SessionServer {
             Err(response) => return response,
         };
         let title = pane.screen().title();
-        ControlResponse::ok_pane_capture(PaneCapture { id, title, content })
+        PaneCapture { id, title, content }.into_response()
     }
 
     fn session_send_bytes(&mut self, target: Option<PaneId>, bytes: Vec<u8>) -> ControlResponse {

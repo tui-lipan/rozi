@@ -6,7 +6,7 @@ use std::process::Command;
 use rozi::config::{DesktopMacosOptionAsAlt, DesktopMacosTitlebar};
 use tui_lipan_desktop::{
     CaptureOptions, DesktopOptions, MacosOptionAsAlt, MacosTitlebar, Palette, SystemFonts,
-    ThemePalette, WindowIcon,
+    ThemePalette, TranslucentCells, WindowIcon,
 };
 
 /// The Dock draws icons as they are: macOS's has the margin Apple's icon grid leaves around the art.
@@ -77,7 +77,11 @@ fn main() -> std::process::ExitCode {
                 .with_macos_titlebar(titlebar)
                 .with_window_font(window.font)
                 .with_background_opacity(window.background_opacity)
-                .with_background_opacity_cells(window.background_opacity_cells)
+                .with_translucent_cells(if window.background_opacity_cells {
+                    TranslucentCells::All
+                } else {
+                    TranslucentCells::WindowBackground
+                })
                 .with_window_padding(window.window_padding[0], window.window_padding[1]);
             if window.bold_is_bright {
                 let mut light = Palette::light();

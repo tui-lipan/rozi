@@ -114,7 +114,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -632,7 +632,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1354,7 +1354,8 @@ dependencies = [
 [[package]]
 name = "lipan-vt"
 version = "0.1.1"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f479fd60bab417a02636748732861e70fddd322d2153082fe85fc18645d522c"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -1711,7 +1712,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2121,7 +2122,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2189,7 +2190,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2565,7 +2566,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2686,8 +2687,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui-lipan"
-version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f33a1cd095e695fd61b4f5343e4a53b3f7baeca3eac828ec632c1f4db328754"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -2743,7 +2745,8 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78e5c6949d5a427eea4133882d8cd446118763d6a194a76103301318c5e9bbb4"
 dependencies = [
  "pkg-config",
  "sha2",
@@ -2752,8 +2755,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0dc4ad4748c9c8ad73f89837558c006c3ee21a40c960af4b3daf17755457ae0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3112,7 +3116,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

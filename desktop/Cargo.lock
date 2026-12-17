@@ -139,6 +139,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -2044,7 +2045,8 @@ dependencies = [
 [[package]]
 name = "lipan-vt"
 version = "0.1.1"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f479fd60bab417a02636748732861e70fddd322d2153082fe85fc18645d522c"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -3922,7 +3924,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.52.0",
@@ -4145,8 +4147,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan"
-version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f33a1cd095e695fd61b4f5343e4a53b3f7baeca3eac828ec632c1f4db328754"
 dependencies = [
  "ab_glyph_rasterizer",
  "alacritty_terminal",
@@ -4195,9 +4198,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b58d7ad385d1e5a0052736d933a200ac26d7e1471df00d98467749cdf79ee5a"
+checksum = "7e4f2389727f4cd9c96c8abda885621d45dda314f3cc7db03a5c2877d33ef525"
 dependencies = [
  "thiserror 2.0.21",
  "tui-lipan",
@@ -4209,10 +4212,11 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eca22339fc02454781a85523315a22354afe2fbba343cf41219033cdc17b542"
+checksum = "01cb92fdc6506d71c5399ba5a11d2af291daede5a7e4f2ac6b56a07a205780f6"
 dependencies = [
+ "foldhash 0.2.0",
  "png",
  "pollster",
  "thiserror 2.0.21",
@@ -4222,9 +4226,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57abcbb64c0ac4f79cd8b41f65724d2cbd640d447dd9ca11c1e9d69e2c7c1530"
+checksum = "82b095c85f6a89af894a1a2bf88dbf2b50f5f4d29dd4cc931daa8c4708eabf2d"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -4239,9 +4243,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84830207f6ebc63d1f48673ec160449b057e682846327ef01afd1c088ff12bbb"
+checksum = "752a832c897bd1a9cf47b32dd62143d534c6c8ab130c89caf116def5963478b9"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -4276,7 +4280,8 @@ checksum = "0ddea0fafc8e3e02a525926c5c1b0d2a29836d53dfe53781b930907939c793c6"
 [[package]]
 name = "tui-lipan-ghostty-vt-sys"
 version = "0.3.2"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78e5c6949d5a427eea4133882d8cd446118763d6a194a76103301318c5e9bbb4"
 dependencies = [
  "pkg-config",
  "sha2",
@@ -4285,8 +4290,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.55.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=028559bbbbf3c9ac7cc9297ba3367ce0237cd187#028559bbbbf3c9ac7cc9297ba3367ce0237cd187"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0dc4ad4748c9c8ad73f89837558c006c3ee21a40c960af4b3daf17755457ae0"
 dependencies = [
  "proc-macro2",
  "quote",

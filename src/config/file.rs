@@ -638,6 +638,7 @@ struct ThemeFileConfig {
 #[serde(default)]
 struct ClipboardFileConfig {
     copy_on_select: Option<String>,
+    copy_toast: Option<bool>,
     middle_click_paste: Option<String>,
     right_click: Option<String>,
     enable_osc52: Option<bool>,
@@ -1555,6 +1556,9 @@ fn load_config_for_client(
     }
     apply_workbar_style_config(&mut config.pane, &parsed.pane, &mut warnings);
     apply_picker_style_config(&mut config.pane, &parsed.pane, &mut warnings);
+    if let Some(enabled) = parsed.clipboard.copy_toast {
+        config.clipboard.copy_toast = enabled;
+    }
     if let Some(value) = parsed.clipboard.copy_on_select.as_deref() {
         match CopyOnSelect::parse(value) {
             Some(policy) => config.clipboard.copy_on_select = policy,
@@ -2422,7 +2426,7 @@ mod file_tests {
     #[test]
     fn clipboard_mouse_policies_parse() {
         let loaded = load_config_from_text(
-            "[clipboard]\ncopy_on_select = \"primary\"\nmiddle_click_paste = \"clipboard\"\nright_click = \"copy-or-paste\"\ncopy_feedback = \"scan\"\ncopy_feedback_on_select = true\nclear_selection_after_copy = true\n[mouse]\ncontext_menu_modifier = \"ctrl+shift\"",
+            "[clipboard]\ncopy_on_select = \"primary\"\nmiddle_click_paste = \"clipboard\"\nright_click = \"copy-or-paste\"\ncopy_feedback = \"scan\"\ncopy_feedback_on_select = true\ncopy_toast = false\nclear_selection_after_copy = true\n[mouse]\ncontext_menu_modifier = \"ctrl+shift\"",
             Path::new("config.toml"),
         );
 
@@ -2432,6 +2436,7 @@ mod file_tests {
         );
         assert_eq!(loaded.config.clipboard.copy_feedback, CopyFeedback::Scan);
         assert!(loaded.config.clipboard.copy_feedback_on_select);
+        assert!(!loaded.config.clipboard.copy_toast);
         assert!(loaded.config.clipboard.clear_selection_after_copy);
         assert_eq!(
             loaded.config.clipboard.middle_click_paste,

@@ -215,16 +215,19 @@ fn settings_all_keeps_every_control_available() {
         let frame = rendered_rows(&mut backend);
         let rows = SettingsAction::all()
             .filter(|action| action.spec().group.tab() != SettingsTab::Desktop)
-            // A terminal lists neither the desktop tab nor the desktop appearance pair.
+            // Desktop-only controls also appear in the Appearance and Input tabs.
             .filter(|action| {
                 !matches!(
                     action,
-                    SettingsAction::ThemeDark | SettingsAction::ThemeLight
+                    SettingsAction::ThemeDark
+                        | SettingsAction::ThemeLight
+                        | SettingsAction::ToggleCopyToast
                 )
             })
             .count();
         assert!(frame.contains(&format!("{rows}/{rows}")), "{frame}");
         assert!(!frame.contains("Font family"), "{frame}");
+        assert!(!frame.contains("Show copy toast"), "{frame}");
         assert!(!frame.contains("Extensions"), "{frame}");
         let body = list_body(&frame);
         for group in [
@@ -1068,6 +1071,10 @@ fn clipboard_settings_do_not_apply_unconfirmed_choices() {
             backend.state().config.clipboard.copy_on_select,
             CopyOnSelect::Disabled
         );
+
+        backend.state_mut().config.input.frontend = rozi::config::InputFrontend::Desktop;
+        let desktop = rendered_rows(&mut backend);
+        assert!(setting_row(&desktop, "Show copy toast").contains("Enabled"));
     });
 }
 

@@ -459,6 +459,11 @@ impl Component for AppRoot {
 
         ctx.set_scroll_wheel_multiplier(ctx.state.config.input.scroll_multiplier);
         ctx.set_pointer_mode(ctx.state.config.cursor.pointer.runtime());
+        crate::update::sync_modifier_key_reporting(ctx);
+        if ctx.state.config.input.frontend != crate::config::InputFrontend::Terminal {
+            ctx.clipboard()
+                .on_mouse_copy(Some(ctx.link().callback(Msg::MouseCopyFinished)));
+        }
         sync_cursor_trail(ctx);
         ctx.state.terminal_presentation_subscription =
             Some(ctx.observe_terminal_presentations(ctx.link().callback(Msg::TerminalPresented)));
@@ -535,6 +540,12 @@ impl Component for AppRoot {
         let mut changed = ctx.state.sidebar.ctrl_held != modifiers.ctrl
             && crate::update::sidebar::ctrl_preview_active(&ctx.state);
         ctx.state.sidebar.ctrl_held = modifiers.ctrl;
+        let input = &ctx.state.config.input;
+        let shift_select = input.frontend != crate::config::InputFrontend::Terminal
+            && modifiers.shift
+            && !input.modifier.is_held(modifiers);
+        changed |= ctx.state.shift_select != shift_select;
+        ctx.state.shift_select = shift_select;
         if let Some(keybindings) = ctx.state.keybindings.as_mut()
             && keybindings.is_capturing()
             && keybindings.held_modifiers != modifiers
@@ -3166,6 +3177,47 @@ mod tests {
             assert!(
                 lines.iter().all(|line| !line.contains("kill")),
                 "forgetting a snapshot is not a live kill\n{joined}"
+            );
+        });
+    }
+
+    #[test]
+    fn desktop_shift_changes_the_pointer_over_a_mouse_tracking_pane_without_motion() {
+        use tui_lipan::PointerShape;
+        use tui_lipan::core::event::{MouseEvent, MouseKind};
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut root = AppRoot::default();
+            root.config.input.frontend = config::InputFrontend::Desktop;
+            root.config.animations.enabled = false;
+            let (client, _rx) = crate::session::client::SessionClient::test_channel();
+            root.test_session_client = Some(client);
+            let mut backend = TestBackend::new(root);
+            backend.render();
+            let id = backend.state().focused_pane().unwrap();
+            let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), id).unwrap();
+            pane.terminal.process_server_output(b"\x1b[?1000h");
+            backend
+                .send_mouse(MouseEvent {
+                    kind: MouseKind::Moved,
+                    x: 30,
+                    y: 10,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            assert_eq!(backend.pointer_shape(), Some(PointerShape::Default));
+            assert!(backend.modifier_key_reporting_enabled());
+            backend.set_held_modifiers(KeyMods::SHIFT).unwrap();
+            assert_eq!(backend.pointer_shape(), Some(PointerShape::Text));
+            assert_ne!(backend.pointer_shape_at(30, 0), Some(PointerShape::Text));
+            backend.set_held_modifiers(KeyMods::NONE).unwrap();
+            assert_eq!(backend.pointer_shape(), Some(PointerShape::Default));
+            backend.set_held_modifiers(KeyMods::SHIFT).unwrap();
+            backend.set_window_focused(false).unwrap();
+            assert_eq!(
+                backend.pointer_shape_at(30, 10),
+                Some(PointerShape::Default)
             );
         });
     }

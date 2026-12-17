@@ -118,6 +118,9 @@ impl SettingSpec {
     pub fn visible_in(&self, frontend: crate::config::InputFrontend) -> bool {
         match self.control {
             SettingControl::Desktop(setting) => setting.available_on(frontend),
+            _ if self.action == SettingsAction::ToggleCopyToast => {
+                frontend != crate::config::InputFrontend::Terminal
+            }
             _ => true,
         }
     }
@@ -990,6 +993,17 @@ pub static SETTINGS: &[SettingSpec] = {
                     ),
                 )
                 .with_effect(SettingEffect::Clipboard),
+            ),
+        ),
+        row(
+            ToggleCopyToast,
+            G::Clipboard,
+            "Show copy toast",
+            &["mouse", "selection", "confirmation", "notification"],
+            toggle(
+                config_field!(clipboard.copy_toast),
+                "clipboard",
+                "copy_toast",
             ),
         ),
         row(

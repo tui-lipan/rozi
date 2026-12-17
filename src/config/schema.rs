@@ -42,9 +42,13 @@ impl WmModifier {
     }
 
     pub fn matches(self, key: KeyEvent) -> bool {
+        self.is_held(key.mods)
+    }
+
+    pub fn is_held(self, mods: KeyMods) -> bool {
         match self {
-            Self::Super => key.mods.super_key,
-            Self::Alt => key.mods.alt,
+            Self::Super => mods.super_key,
+            Self::Alt => mods.alt,
         }
     }
 }
@@ -1132,6 +1136,8 @@ impl CopyFeedback {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipboardConfig {
     pub copy_on_select: CopyOnSelect,
+    /// Confirm mouse copies after the desktop clipboard accepts the text.
+    pub copy_toast: bool,
     pub middle_click_paste: MiddleClickPaste,
     pub right_click: RightClickClipboardAction,
     pub enable_osc52: bool,
@@ -1150,6 +1156,7 @@ impl Default for ClipboardConfig {
     fn default() -> Self {
         let primary_selection = crate::platform::clipboard::has_primary_selection_convention();
         Self {
+            copy_toast: true,
             copy_on_select: if primary_selection {
                 CopyOnSelect::Both
             } else {

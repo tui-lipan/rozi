@@ -115,6 +115,11 @@ Drag to select text. When you release the mouse, rozi copies the selection to th
 and on Linux also to the primary selection. The selection stays visible after copying and stays on
 the same lines while you scroll. `Ctrl+C` also copies the active selection to the regular clipboard.
 
+If a program handles the mouse, hold `Shift` and drag to select text with rozi. In rozi-desktop,
+holding `Shift` changes the pointer over the pane to an I-beam with the default pointer setting.
+A brief message confirms where the text was copied. To hide it, turn off **Show copy toast**
+under **Settings → Input → Clipboard**.
+
 A copy leaves out blank lines at the start and end of the selection, so dragging past the end of
 the output does not copy the empty rows below it. Blank lines between text are kept. A selection of
 only blank lines copies nothing and leaves the clipboard as it was.

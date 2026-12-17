@@ -252,6 +252,8 @@
 # Fade also glide the other toasts out of the way.
 #toast = "slide"
 #focus_chrome = true
+# Shrink a minimized floating pane into its pill in the corner tray, and grow it back out on restore.
+#minimize = true
 # Choose a style independently for pane opening and closing. "off" shows and hides the pane at
 # once while neighbouring tiles still reflow; "scale" grows the pane from its own centre with a fade; "slide" brings it in
 # from the edge it was split off, clipped to its tile, and springs the tile that gave up the space;

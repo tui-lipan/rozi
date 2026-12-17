@@ -1214,7 +1214,7 @@ fn settings_categories_cover_all_controls_and_keep_motion_together() {
         for (tab, count, expected) in [
             (SettingsTab::Appearance, 19, "Scratchpad"),
             (SettingsTab::Bars, 13, "Position"),
-            (SettingsTab::Motion, 10, "Pane close"),
+            (SettingsTab::Motion, 11, "Pane close"),
             (SettingsTab::Input, 14, "OSC 52"),
             (SettingsTab::Alerts, 22, "Bell urgency"),
             (SettingsTab::Sessions, 19, "On shared attach"),

@@ -394,7 +394,7 @@ pub(crate) fn minimize_progress(ctx: &Context<AppRoot>, pane: &Pane) -> f32 {
         return 0.0;
     }
     let animations = ctx.state.config.animations;
-    let config = if animations.enabled {
+    let config = if animations.enabled && animations.minimize {
         anim::geometry_transition(animations.geometry_duration)
     } else {
         anim::instant_transition()

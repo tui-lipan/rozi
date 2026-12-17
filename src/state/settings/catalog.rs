@@ -859,6 +859,13 @@ pub static SETTINGS: &[SettingSpec] = {
             ),
         ),
         row(
+            ToggleMinimizeAnimation,
+            G::Animations,
+            "Minimize",
+            &["tray", "pill", "restore", "floating"],
+            toggle(config_field!(animations.minimize), "animations", "minimize"),
+        ),
+        row(
             CyclePaneOpenAnimation,
             G::Animations,
             "Pane open",

@@ -341,6 +341,20 @@ mod tests {
     }
 
     #[test]
+    fn with_the_minimize_animation_off_the_pill_shows_at_once() {
+        test_support::on_large_stack(|| {
+            let mut backend = backend();
+            backend.state_mut().config.animations.minimize = false;
+            backend
+                .dispatch(Msg::RunAction(Action::MinimizePane))
+                .expect("minimize");
+            backend.render();
+            assert!(!titles_on_screen(&backend).contains("logs"));
+            assert!(bottom_row(&backend).contains("logs"));
+        });
+    }
+
+    #[test]
     fn only_a_floating_pane_is_minimized() {
         test_support::on_large_stack(|| {
             let mut backend = backend();

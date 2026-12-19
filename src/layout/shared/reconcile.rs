@@ -442,7 +442,8 @@ fn repair_workspace_focus_and_anchors(
             workspace.focused_pane = workspace
                 .panes
                 .iter()
-                .find(|pane| !pane.closing)
+                .filter(|pane| !pane.closing)
+                .min_by_key(|pane| !pane.fullscreen)
                 .map(|pane| pane.id);
         }
         let anchor_valid = workspace.scrollable_anchor.is_some_and(|id| {
@@ -519,8 +520,8 @@ pub(crate) fn apply_shared_layout(
 
     restore_closing_panes_in_omitted_workspaces(&mut ctx.state, layout, closing_by_ws);
 
-    // Fix up focus per workspace: keep the current focus when it survived, else fall back to the
-    // first live pane. Local scrollable anchors survive only while their tiled pane still exists.
+    // Keep surviving local focus. Otherwise prefer the fullscreen pane over the first live pane.
+    // Local scrollable anchors survive only while their tiled pane still exists.
     // When focus falls back but a different Scrollable anchor remains, the fallback may sit under
     // a right-scrolled viewport — remember to sync reveal for that workspace after active is known.
     let scrollable_reveal_after_focus_fallback = repair_workspace_focus_and_anchors(&mut ctx.state);
@@ -2239,6 +2240,27 @@ mod reconciler_tests {
             parked_epoch: None,
         });
         state.current_mut().connection = crate::state::ConnectionState::Connecting;
+    }
+
+    #[test]
+    fn restored_fullscreen_pane_exits_on_the_first_toggle() {
+        in_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            pend_attach(&mut backend, 1, "demo");
+            let mut message = attach_message(1, "demo", &[(1, 1), (2, 1)]);
+            if let Msg::SessionAttached { layout, .. } = &mut message {
+                layout.as_mut().unwrap().workspaces[0].panes[1].fullscreen = true;
+            }
+            backend.dispatch_server(message).expect("attach");
+            assert_eq!(backend.state().focused_pane(), Some(2));
+            backend
+                .dispatch(Msg::RunAction(Action::ToggleFullscreen))
+                .expect("leave fullscreen");
+            let workspace = backend.state().active_workspace_ref();
+            assert!(workspace.panes.iter().all(|pane| !pane.fullscreen));
+            assert_eq!(workspace.focused_pane, Some(2));
+        });
     }
 
     fn frame_colors(backend: &TestBackend<AppRoot>) -> Vec<(tui_lipan::Color, tui_lipan::Color)> {

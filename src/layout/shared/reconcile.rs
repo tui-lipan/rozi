@@ -239,10 +239,7 @@ fn bind_shared_generation(
         }
         existing.terminal.cols = existing.terminal.cols.max(1);
         existing.terminal.rows = existing.terminal.rows.max(1);
-        existing
-            .terminal
-            .bind_server_backend(shared_pane.pane_id, shared_pane.generation);
-        existing.pty_generation = shared_pane.generation;
+        existing.restart_on_server(shared_pane.generation);
     }
 }
 

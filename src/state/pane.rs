@@ -280,6 +280,17 @@ impl Pane {
         }
     }
 
+    /// Start over as a new process the server runs in this pane's place.
+    pub(crate) fn restart_on_server(&mut self, generation: u64) {
+        self.pty_generation = generation;
+        self.terminal.bind_server_backend(self.id, generation);
+        self.terminal.status = ManagedTerminalStatus::Ready;
+        self.activity = PaneActivity::default();
+        self.agents.clear();
+        self.logging = false;
+        self.mouse_selection = None;
+    }
+
     /// The titlebar's display title including local exit/log markers.
     pub(crate) fn status_title(&self, remote_attached: bool) -> String {
         let mut title = self.titlebar_title(remote_attached);

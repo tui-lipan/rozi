@@ -80,6 +80,7 @@ pub(crate) fn pane_metadata(
         attachment
             .recent_pane_exits
             .forget_replaced(meta.pane_id, meta.generation);
+        restart_replaced_pane(attachment, meta.pane_id, meta.generation);
         store_pane_metadata(attachment, &meta);
         super::pane_events::apply_or_hold_geometry(
             attachment,
@@ -89,6 +90,32 @@ pub(crate) fn pane_metadata(
         );
     }
     Update::none()
+}
+
+/// The server announces a shared pane only when it creates one. Announced under an id and
+/// generation this client already has, and did not just spawn itself, it replaces that pane, whose
+/// screen and exit status must not carry over. The layout alone cannot tell the two apart.
+fn restart_replaced_pane(
+    attachment: &mut crate::state::Attachment,
+    pane_id: PaneId,
+    generation: u64,
+) {
+    let own_spawn = attachment
+        .shared
+        .as_ref()
+        .and_then(|shared| shared.spawn_in_flight)
+        .is_some_and(|flight| (flight.pane_id, flight.generation) == (pane_id, generation));
+    if own_spawn {
+        return;
+    }
+    // A pane pruned a moment ago is kept for a layout correction that brings it back.
+    drop(attachment.take_retired_pane(pane_id, generation));
+    if let Some(pane) = attachment.find_pane_mut(pane_id)
+        && pane.pty_generation == generation
+        && !matches!(pane.terminal.status, ManagedTerminalStatus::Starting)
+    {
+        pane.restart_on_server(generation);
+    }
 }
 
 fn store_pane_metadata(

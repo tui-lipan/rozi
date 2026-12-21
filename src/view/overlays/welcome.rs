@@ -1082,6 +1082,12 @@ fn welcome_stage_modal(ctx: &Context<AppRoot>) -> Element {
             Msg::Tutorial(TutorialMsg::StartPractice),
             true,
         ),
+        OverlayAction::new(
+            "n",
+            "power tour",
+            Msg::Tutorial(TutorialMsg::StartPowerTour),
+            true,
+        ),
         OverlayAction::new("ctrl-l", "open guide", Msg::OpenWelcomeGuide, true),
         OverlayAction::new("esc", "skip", Msg::CloseWelcome, true),
     ];

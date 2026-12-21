@@ -236,6 +236,13 @@ pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
         "upgrade-session" => alias_list(&["upgrade", "restart from snapshot", "update session"]),
         "release-notes" => alias_list(&["release notes", "changelog", "changes", "news"]),
         "new-temporary-session" => alias_list(&["ephemeral"]),
+        "tutorial" => alias_list(&[
+            "tour",
+            "power tour",
+            "power features",
+            "learn",
+            "onboarding",
+        ]),
         "screenshot-pane" | "screenshot-ui" => alias_list(&["capture", "png", "image", "snapshot"]),
         "spawn" => alias_list(&["new pane", "split pane", "spawn pane"]),
         "close" => alias_list(&["kill pane", "close focused"]),

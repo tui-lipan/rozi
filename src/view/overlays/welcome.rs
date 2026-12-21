@@ -128,19 +128,14 @@ fn setup_choice_overlay(
         .on_activate(ctx.link().callback(|event: SearchEvent<usize>| {
             Msg::Tutorial(TutorialMsg::SetupChoiceCommit(event.item.value))
         }));
-    // Match `nested_action_palette_modal` geometry without desktop backdrop dimming so the 3-pane
-    // preview behind stays bright while Quick setup dims underneath.
-    Modal::new()
+    // Matches `nested_action_palette_modal` placement, but the three-pane preview behind shows the
+    // choice live, so it must not dim.
+    let modal = Modal::new()
         .title(choice.title)
         .title_style(rozi_chrome(&ctx.state.theme).bold())
         .width(Length::Px(40))
         .height(Length::Auto)
         .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(crate::view::stacked_reserve(
-            ctx,
-            ACTION_PALETTE_MAX_HEIGHT_PERCENT,
-            1,
-        ))
         .border_style(overlay_border_style(ctx))
         .frame_style(Style::new().bg(ctx.state.theme.surface.element))
         .padding(0)
@@ -150,7 +145,8 @@ fn setup_choice_overlay(
             ctx.link()
                 .callback(|_| Msg::Tutorial(TutorialMsg::SetupChoiceCancel)),
         )
-        .child(palette)
+        .child(palette);
+    crate::view::stack_preview_modal(ctx, modal, ACTION_PALETTE_MAX_HEIGHT_PERCENT, 1)
         .key(settings_choice_key())
 }
 

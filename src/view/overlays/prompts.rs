@@ -1,24 +1,7 @@
 use super::common::HINT_PAD_X;
 use super::*;
 
-/// How far a dialog behind another one recedes: the same half-strength Settings fades by behind
-/// the padding editor, so a stack of two dialogs reads the same wherever it occurs.
-const BACKDROP_RECESSION: f32 = 0.5;
-
-/// The backdrop of a dialog stacked on another one: everything already on screen beneath it fades
-/// once more. Desktop hosts can composite the dim directly.
-pub(super) fn receding_backdrop(ctx: &Context<AppRoot>) -> Style {
-    if crate::view::animation::host_composited_modal_backdrop(ctx) {
-        crate::view::desktop_modal_backdrop()
-    } else {
-        receding_tint(&ctx.state.theme)
-    }
-}
-
-/// Everything beneath faded by [`BACKDROP_RECESSION`] toward the theme's scrim.
-pub(super) fn receding_tint(theme: &Theme) -> Style {
-    Style::new().tint_by(theme.scrim(None), BACKDROP_RECESSION)
-}
+pub(super) use crate::view::{receding_backdrop, receding_tint};
 
 /// Footer hints shared by the single-input prompt overlays (rename pane/workspace/session, save
 /// profile) so they read like the command palette instead of a bare dialog.
@@ -150,10 +133,10 @@ pub(super) struct PromptChrome<'a> {
     /// one-line prompt feedback stays as text; detailed failures opt in.
     caption_document: Option<PromptDocument>,
     submit_hints: &'a [(&'a str, &'a str)],
-    /// Fade whatever is already on screen behind this prompt, so a dialog it lands on top of
-    /// recedes instead of competing with it. For a prompt that arrives over another dialog rather
-    /// than replacing it; the modal's own backdrop does the work, so it covers the dialog's border
-    /// and title too, not just the body.
+    /// Fade whatever is already on screen behind this prompt, so whatever it lands on recedes
+    /// instead of competing with it. The modal's own backdrop does the work, so it covers a dialog's
+    /// border and title too, not just the body. A stacked prompt (see `parent_reserve_percent`)
+    /// always fades through [`crate::view::stack_modal`]; set this for one over the workspace.
     dim_behind: bool,
     /// When this prompt stacks on a list overlay, pin it one row below that overlay's top.
     parent_reserve_percent: Option<u16>,
@@ -342,8 +325,9 @@ pub(super) fn prompt_overlay(
     body = body.child(prompt_hints(ctx, submit_hints, &submit_on_click));
 
     let mut modal = match parent_reserve_percent {
-        Some(parent) => action_palette_modal(ctx, title)
-            .reserve_height(crate::view::stacked_reserve(ctx, parent, layers)),
+        Some(parent) => {
+            crate::view::stack_modal(ctx, action_palette_modal(ctx, title), parent, layers)
+        }
         None => action_palette_modal(ctx, title),
     }
     .on_close(ctx.link().callback(move |_| close.clone()))

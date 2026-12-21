@@ -1309,24 +1309,71 @@ pub(crate) fn action_palette_modal(ctx: &Context<AppRoot>, title: &str) -> Modal
 }
 
 /// A card stacked on a list overlay (Change keybinding / Reset all on Keybindings, Terminal
-/// padding on Settings, Install extension on Extensions). Portals pin their top at
-/// `(viewport - reserve_height) / 2`; two fewer reserved rows than the parent drops that edge
-/// by one, so the card sits just below instead of sharing a top.
+/// padding on Settings, Install extension on Extensions). See [`stack_modal`].
 pub(crate) fn nested_action_palette_modal(
     ctx: &Context<AppRoot>,
     title: &str,
     parent_reserve_percent: u16,
 ) -> Modal {
-    action_palette_modal(ctx, title).reserve_height(stacked_reserve(ctx, parent_reserve_percent, 1))
+    stack_modal(
+        ctx,
+        action_palette_modal(ctx, title),
+        parent_reserve_percent,
+        1,
+    )
+}
+
+/// Layer `modal` over the overlay it was opened from, `layers` cards above the list overlay at the
+/// bottom of the stack. Every layered modal goes through here, so none can skip either half:
+///
+/// - Placement: portals pin their top at `(viewport - reserve_height) / 2`, so two fewer reserved
+///   rows per layer drop the card's top one row below the one beneath instead of sharing it.
+/// - Backdrop: everything already on screen recedes once more, so the card in front is the one that
+///   reads as active.
+pub(crate) fn stack_modal(
+    ctx: &Context<AppRoot>,
+    modal: Modal,
+    parent_reserve_percent: u16,
+    layers: u16,
+) -> Modal {
+    stack_preview_modal(ctx, modal, parent_reserve_percent, layers)
+        .backdrop_style(receding_backdrop(ctx))
+}
+
+/// [`stack_modal`] without the backdrop, for the one kind of layered card that must not dim: an
+/// editor whose job is to preview its value live on the panes behind it, such as Unfocused dim or a
+/// Quick setup theme. A tint would change exactly what the user is judging.
+pub(crate) fn stack_preview_modal(
+    ctx: &Context<AppRoot>,
+    modal: Modal,
+    parent_reserve_percent: u16,
+    layers: u16,
+) -> Modal {
+    modal.reserve_height(stacked_reserve(ctx, parent_reserve_percent, layers))
+}
+
+/// How far a dialog behind another one recedes: the same half-strength Settings fades by behind
+/// the padding editor, so a stack of two dialogs reads the same wherever it occurs.
+const BACKDROP_RECESSION: f32 = 0.5;
+
+/// The backdrop of a dialog stacked on another one: everything already on screen beneath it fades
+/// once more. Desktop hosts can composite the dim directly.
+pub(crate) fn receding_backdrop(ctx: &Context<AppRoot>) -> Style {
+    if animation::host_composited_modal_backdrop(ctx) {
+        desktop_modal_backdrop()
+    } else {
+        receding_tint(&ctx.state.theme)
+    }
+}
+
+/// Everything beneath faded by [`BACKDROP_RECESSION`] toward the theme's scrim.
+pub(crate) fn receding_tint(theme: &Theme) -> Style {
+    Style::new().tint_by(theme.scrim(None), BACKDROP_RECESSION)
 }
 
 /// The reserved height that pins a card `layers` rows below the top of the list overlay at the
 /// bottom of the stack, whose band is `parent_reserve_percent`: two rows fewer per layer.
-pub(crate) fn stacked_reserve(
-    ctx: &Context<AppRoot>,
-    parent_reserve_percent: u16,
-    layers: u16,
-) -> Length {
+fn stacked_reserve(ctx: &Context<AppRoot>, parent_reserve_percent: u16, layers: u16) -> Length {
     let parent_band = Length::Percent(parent_reserve_percent).resolve(ctx.viewport().h, 0);
     Length::Px(parent_band.saturating_sub(2 * layers))
 }

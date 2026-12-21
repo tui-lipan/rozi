@@ -625,25 +625,24 @@ pub(crate) fn extension_install_progress_overlay(ctx: &Context<AppRoot>) -> Elem
                 .style(fg_only(&theme.muted)),
         );
     }
-    action_palette_modal(ctx, "Installing extension")
-        .width(Length::Auto)
-        .reserve_height(crate::view::stacked_reserve(
-            ctx,
-            crate::view::ACTION_PALETTE_MAX_HEIGHT_PERCENT,
-            layers,
-        ))
-        .height(Length::Auto)
-        .backdrop_style(receding_backdrop(ctx))
-        .on_close(ctx.link().callback(move |_| close.clone()))
-        .child(
-            VStack::new()
-                .height(Length::Auto)
-                .padding((1, 1, 1, 1))
-                .child(row),
-        )
-        .key("rozi-extension-install-progress-modal")
-        .min_width(Length::Px(EXTENSION_PROGRESS_MIN_WIDTH))
-        .max_width(Length::Px(EXTENSION_PROGRESS_MAX_WIDTH))
+    crate::view::stack_modal(
+        ctx,
+        action_palette_modal(ctx, "Installing extension"),
+        crate::view::ACTION_PALETTE_MAX_HEIGHT_PERCENT,
+        layers,
+    )
+    .width(Length::Auto)
+    .height(Length::Auto)
+    .on_close(ctx.link().callback(move |_| close.clone()))
+    .child(
+        VStack::new()
+            .height(Length::Auto)
+            .padding((1, 1, 1, 1))
+            .child(row),
+    )
+    .key("rozi-extension-install-progress-modal")
+    .min_width(Length::Px(EXTENSION_PROGRESS_MIN_WIDTH))
+    .max_width(Length::Px(EXTENSION_PROGRESS_MAX_WIDTH))
 }
 
 pub(crate) fn extension_detail_overlay(ctx: &Context<AppRoot>) -> Element {

@@ -25,11 +25,17 @@ pub(crate) fn settings_number_overlay(ctx: &Context<AppRoot>) -> Element {
         .height(Length::Auto)
         .child(content)
         .child(footer);
-    nested_action_palette_modal(ctx, editor.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
-        .width(Length::Px(SETTINGS_NUMBER_WIDTH))
-        .on_close(ctx.link().callback(|_| Msg::CloseSettingsNumberEditor))
-        .child(body)
-        .key("rozi-settings-number-modal")
+    // Previews its value on the panes behind it, so it must not dim them.
+    crate::view::stack_preview_modal(
+        ctx,
+        action_palette_modal(ctx, editor.title),
+        ACTION_PALETTE_MAX_HEIGHT_PERCENT,
+        1,
+    )
+    .width(Length::Px(SETTINGS_NUMBER_WIDTH))
+    .on_close(ctx.link().callback(|_| Msg::CloseSettingsNumberEditor))
+    .child(body)
+    .key("rozi-settings-number-modal")
 }
 
 fn number_hints(ctx: &Context<AppRoot>, editor: &SettingsNumberEditor) -> Flow {

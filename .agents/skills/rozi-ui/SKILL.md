@@ -46,6 +46,12 @@ Change a helper when every dialog of that kind should change.
 | A card of prose with key actions | `styled_modal`, `overlay_hints`, `overlay_interceptor` | `card` (Welcome) |
 | An outcome off-screen or a failure | `notify_error`, `notify_warning`, `notify_info` in `pane::pty_events` | `toast` |
 
+A modal opened over another overlay is layered: build it with `nested_action_palette_modal`,
+`view::stack_modal`, or a prompt or dialog given `parent_reserve_percent`. Each pins the card
+below the one beneath and dims everything behind it. Only an editor that previews its value on
+the panes behind it uses `view::stack_preview_modal`, which places the card without the dim.
+Never set `reserve_height` or a backdrop on a layered modal by hand.
+
 Each example is a production view opened by the messages a user's keys send. After changing one
 of these helpers, regenerate the gallery and commit its changes:
 `cargo run --features ui-snapshot --example ui_sketches -- dialogs`. CI fails when a `.txt` is

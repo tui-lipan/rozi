@@ -182,6 +182,13 @@ jobs:
       - name: Check THIRD_PARTY_NOTICES.md is current
         if: ${{ !cancelled() }}
         run: python3 tools/release/third_party_notices.py --check
+      # Builds the sketch tool, which nothing else compiles, and fails when a shared dialog changed
+      # without its reference grid. The PNGs are not compared.
+      - name: Check the dialog gallery is current
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run --locked --features ui-snapshot --example ui_sketches -- dialogs
+          git diff --exit-code -- '.agents/skills/rozi-ui/references/dialogs/*.txt'
 
   desktop:
     name: desktop ${{ matrix.os }}

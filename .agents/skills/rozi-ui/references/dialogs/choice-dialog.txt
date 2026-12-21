@@ -1,0 +1,24 @@
+ rozi    1 ·1   2   3   4   5
+
+
+
+
+                  ╭Keybindings───────────────────────────────────────────────────╮
+                  │ ╭Reset all keybindings?────────────────────────────────────╮ │
+                  │─│                                                          │─│
+                  │ │ Remove every keybinding override and restore current     │ │
+                  │ │ defaults.                                                │ │
+                  │ │                                                          │ ▐
+                  │ │                                 Cancel      Reset all    │ ▐
+                  │ │                                                          │ │
+                  │─╰──────────────────────────────────────────────────────────╯─│
+                  │ ?                                               Keybindings… │
+                  │ [                                                  Copy mode │
+                  │ u                                                  Hint mode │
+                  │ `                                          Enable scratchpad │
+                  │ /                                          Search scrollback │
+                  │ p                                     Enable command palette │
+                  │ F12                                          Toggle DevTools │
+                  │                                                              │
+                  │ change Enter   reset all Ctrl+R                              │
+                  ╰──────────────────────────────────────────────────────────────╯

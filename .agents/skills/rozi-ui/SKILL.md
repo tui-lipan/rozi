@@ -2,7 +2,8 @@
 name: rozi-ui
 description: >-
   Build rozi components and wire state, messages, callbacks and focus. Use when changing
-  tui-lipan views, overlays, prompts, palettes, toasts or animation in rozi.
+  tui-lipan views, dialogs, overlays, prompts, palettes, toasts or animation in rozi, and
+  before designing any new screen: it shows the shared dialogs to reuse.
 ---
 
 # Build a rozi view
@@ -26,6 +27,29 @@ Without that repository, use the pinned crate source and a nearby production vie
   scrolling widget in another scroller. Set foreground colors where needed.
 - Sketch unsettled views with [rozi-ui-snapshot](../rozi-ui-snapshot/SKILL.md). For behavior
   tests render the real callbacks and focus targets per [testing](../../instructions/testing.md).
+
+## Reuse the shared dialogs
+
+Every overlay is one of the shapes below. Before you build a screen, read the matching `.txt`
+in [the gallery](references/dialogs/) (open the `.png` for color, the selection pill and armed
+states), then build on the same helper. Never hand-roll a modal, a button row or a hint footer.
+Change a helper when every dialog of that kind should change.
+
+| Shape | Helper | Gallery example |
+| --- | --- | --- |
+| Searchable list, grouped, key hints on the right | `shared_search_palette` in an `action_palette_modal` | `search-picker` (Commands) |
+| List with tabs under the search | `OverlayPalette::tabs`, `tabbed_picker_panel` | `tabbed-picker` (Sessions) |
+| Destructive row action, second press confirms | `OverlayAction::destructive` | `armed-row` (`Ctrl+K` on a session) |
+| Settings rows with values | the Settings view and its choice editors | `settings-list` |
+| One text field | `prompt_overlay` with `PromptChrome` | `text-prompt` (Rename pane) |
+| A question answered by choosing | `dialog_overlay` with `DialogChrome` and `DialogButton` | `choice-dialog` (Reset all keybindings) |
+| A card of prose with key actions | `styled_modal`, `overlay_hints`, `overlay_interceptor` | `card` (Welcome) |
+| An outcome off-screen or a failure | `notify_error`, `notify_warning`, `notify_info` in `pane::pty_events` | `toast` |
+
+Each example is a production view opened by the messages a user's keys send. After changing one
+of these helpers, regenerate the gallery and commit its changes:
+`cargo run --features ui-snapshot --example ui_sketches -- dialogs`. CI fails when a `.txt` is
+out of date. Add a row and a scenario only for a new shape, not for another use of an old one.
 
 ## Add a picker
 

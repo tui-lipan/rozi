@@ -1,0 +1,16 @@
+ rozi    1 ·1   2   3   4   5
+
+
+
+
+                  ╭Sessions──────────────────────────────────────────────────────╮
+                  │ Search sessions…                                         2/2 │
+                  │──────────────────────────────────────────────────────────────│
+                  │ Local   workbox   All                                        │
+                  │                                                              │
+                  │ ● dev                                                3 panes │
+                  │ ○ notes                                               1 pane │
+                  │                                                              │
+                  │ new Ctrl+N   ephemeral shell Ctrl+T   remote hosts Ctrl+R    │
+                  │ restart Ctrl+E   kill Ctrl+K                                 │
+                  ╰──────────────────────────────────────────────────────────────╯

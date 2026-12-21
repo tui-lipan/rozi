@@ -64,7 +64,7 @@ Without native skill support, open the linked `.agents/skills/<name>/SKILL.md`.
 
 | When | Skill |
 | --- | --- |
-| Component wiring, focus, overlays, prompts, toasts or animation | [rozi-ui](.agents/skills/rozi-ui/SKILL.md) |
+| Component wiring, focus, dialogs, overlays, prompts, toasts or animation | [rozi-ui](.agents/skills/rozi-ui/SKILL.md) |
 | Headless sketches, component captures or invisible panes | [rozi-ui-snapshot](.agents/skills/rozi-ui-snapshot/SKILL.md) |
 | Live UI review, pane previews, PNGs or recordings | [rozi-visual](.agents/skills/rozi-visual/SKILL.md) |
 | Agent detection rules or real screen fixtures | [agent-screens](.agents/skills/agent-screens/SKILL.md) |

@@ -1331,7 +1331,8 @@ fn keybinding_reset_all_overlay(ctx: &Context<AppRoot>) -> Element {
             rows: None,
             highlight: None,
             caption: None,
-            dim_behind: false,
+            // Raised over Keybindings, which stays open beneath it, like the capture cards.
+            dim_behind: true,
             parent_reserve_percent: Some(ACTION_PALETTE_MAX_HEIGHT_PERCENT),
             layers: 1,
             key: None,

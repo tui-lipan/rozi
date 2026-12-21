@@ -814,6 +814,7 @@ fn dispatch_action(
         Action::ToggleHighlightFocusedTitlebar => {
             crate::ops::preferences::toggle_highlight_focused_titlebar(ctx)
         }
+        Action::ToggleAgentNames => crate::ops::preferences::toggle_agent_names(ctx),
         Action::CycleBorderMode => crate::ops::preferences::cycle_border_mode(ctx),
         Action::CycleAlertBorder => crate::ops::preferences::cycle_alert_border(ctx),
         Action::CycleWorkbarAlert => crate::ops::preferences::cycle_workbar_alert(ctx),

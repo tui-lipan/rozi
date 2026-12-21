@@ -251,6 +251,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `highlight_focused_background` | bool | `false` | Uses the panel background for the focused pane. |
 | `highlight_focused_border` | bool | `true` | Uses the active border color for the focused pane. |
 | `highlight_focused_titlebar` | bool | `true` | Uses focused titlebar styling. |
+| `show_agent_names` | bool | `true` | Names each pane's agent in its title, such as `Codex 2`, while the session runs more than one agent. Request marks show either way. |
 | `show_workbar` | bool | `true` | Shows the workbar. |
 | `workbar_gap` | bool | `true` | Keeps one row between the workbar and panes. |
 | `workbar_background` | bool | `true` | Paints the workbar as a distinct strip. Off, the bar matches the canvas. |

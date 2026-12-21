@@ -184,7 +184,7 @@ pub(crate) fn attachment_agent_rows(
     state: &State,
     attachment: &crate::state::Attachment,
 ) -> Vec<AgentRow> {
-    let names = crate::view::agent_names::SessionHandles::of(attachment);
+    let names = crate::view::agent_names::SessionHandles::live(attachment);
     let names = &names;
     let mut rows = attachment
         .workspaces

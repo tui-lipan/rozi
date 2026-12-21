@@ -922,6 +922,13 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: false,
     },
     BuiltinCommand {
+        action: Action::ToggleAgentNames,
+        label: "Agent names in titles",
+        category: "Settings",
+        default_keys: &[],
+        palette: false,
+    },
+    BuiltinCommand {
         action: Action::CycleBorderMode,
         label: "Border mode",
         category: "Settings",

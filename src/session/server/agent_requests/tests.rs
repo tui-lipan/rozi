@@ -53,7 +53,8 @@ impl Rig {
             });
             pane.agent.sync_references(&pane.runtime);
             // As the server names an agent the first time its pane's runtime is published.
-            pane.agent.assign_handles(&mut server.agent_handles);
+            pane.agent
+                .assign_handles(&mut server.agent_handles, &mut None);
             server.panes.insert(id, pane);
             assert!(read_until(&received, "ready"));
             typed.insert(id, received);
@@ -3831,10 +3832,10 @@ fn a_new_request_id_reads_as_a_link() {
     }
 }
 
-/// A monitored summary stays numbered after a same-kind partner it talked to exits, so an
-/// unattached view names it the same way an attached client does.
+/// A monitored summary is numbered among the live agents, so once a same-kind partner it talked to
+/// exits, an unattached view names it as an attached client's agent lists do: by its label alone.
 #[test]
-fn a_summary_stays_numbered_after_a_conversation_partner_exits() {
+fn a_summary_drops_its_number_once_its_conversation_partner_exits() {
     let mut rig = Rig::new(&[1, 2]);
     let mut solo = test_pane(1);
     solo.runtime.detected_agent = Some(protocol::DetectedAgent {
@@ -3843,11 +3844,21 @@ fn a_summary_stays_numbered_after_a_conversation_partner_exits() {
         state: DetectedAgentState::Idle,
     });
     solo.agent.sync_references(&solo.runtime);
-    solo.agent.assign_handles(&mut rig.server.agent_handles);
+    solo.agent
+        .assign_handles(&mut rig.server.agent_handles, &mut None);
     rig.server.panes.insert(3, solo);
 
     let asked = rig.ask(Some(1), 2, "Check the diff.");
     assert!(rig.reply(2, &asked.id, "Looks good.").ok);
+    let numbered = |rig: &Rig| {
+        rig.server
+            .agent_summaries()
+            .iter()
+            .find(|summary| summary.pane() == 2)
+            .expect("live claude summary")
+            .numbered
+    };
+    assert!(numbered(&rig), "beside claude-1");
 
     rig.server.panes.get_mut(&1).unwrap().exited = Some(0);
     let summaries = rig.server.agent_summaries();
@@ -3856,7 +3867,7 @@ fn a_summary_stays_numbered_after_a_conversation_partner_exits() {
         .find(|summary| summary.pane() == 2)
         .expect("live claude summary");
     assert_eq!(claude.handle.as_deref(), Some("claude-2"));
-    assert!(claude.numbered);
+    assert!(!claude.numbered, "claude-1 has exited");
 
     let codex = summaries
         .iter()

@@ -152,6 +152,8 @@
 #highlight_focused_background = false
 #highlight_focused_border = true
 #highlight_focused_titlebar = true
+# Name each pane's agent in its title (Codex 2) while the session runs more than one agent.
+#show_agent_names = true
 #show_workbar = true
 #workbar_gap = true
 # Paint the workbar as a distinct strip: panel on a solid canvas, element when

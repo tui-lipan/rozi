@@ -337,6 +337,10 @@ struct SnapshotAgentResume {
     /// reported, which reopens the conversation the way it always did.
     #[serde(default)]
     reported: bool,
+    /// The handle of the agent in that conversation, such as `codex-3`, so it keeps it across the
+    /// restart. Absent in a snapshot from before this was recorded, or while no agent had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,11 +401,38 @@ fn agent_resume(pane: &ServerPane) -> Option<SnapshotAgentResume> {
         (None, None) => pane.agent_resume.as_ref()?.conversation.clone(),
     };
     Some(SnapshotAgentResume {
+        handle: resume_handle(pane, &resume.agent),
         agent: resume.agent,
         session: resume.session,
         reported_at: resume.reported_at,
         reported: resume.reported,
     })
+}
+
+/// The handle of the agent the pane resumes `agent`'s conversation with: the newest of that kind
+/// tracked in the pane, or, before it has shown up after a restore, the one kept for it.
+fn resume_handle(pane: &ServerPane, agent: &str) -> Option<String> {
+    let kind = protocol::agent_handle_kind(agent);
+    let of_kind =
+        |handle: &&String| protocol::split_agent_handle(handle).is_some_and(|(of, _)| of == kind);
+    pane.agent
+        .references
+        .values()
+        .filter(|tracked| {
+            tracked
+                .handle
+                .as_ref()
+                .is_some_and(|handle| of_kind(&handle))
+        })
+        .max_by_key(|tracked| tracked.incarnation)
+        .and_then(|tracked| tracked.handle.clone())
+        .or_else(|| {
+            pane.agent_resume
+                .as_ref()
+                .and_then(|resume| resume.handle.as_ref())
+                .filter(of_kind)
+                .cloned()
+        })
 }
 
 /// Which conversation a snapshot taken now would resume, and how: the agent, its session, and
@@ -927,6 +958,7 @@ impl SessionServer {
         let (mut layout, mut damaged) = self.restore_layout(&path, meta.layout_rev);
         let mut restored = 0;
         let mut resumed = std::collections::HashSet::new();
+        let mut handles = std::collections::HashSet::new();
         let (shell, integration_env) = self.owner_interactive_shell();
         for saved in meta.panes {
             let generation = self.next_generation;
@@ -941,7 +973,13 @@ impl SessionServer {
             let (agent_resume, program_resume, typed) =
                 match self.restore_action(&saved, &mut resumed) {
                     RestoreAction::ResumeProgram(program) => (None, Some(program), None),
-                    RestoreAction::ResumeAgent(resume) => (Some(resume), None, None),
+                    RestoreAction::ResumeAgent(mut resume) => {
+                        // One handle, one agent, whatever the snapshot says.
+                        resume.handle = resume
+                            .handle
+                            .filter(|handle| handles.insert(handle.clone()));
+                        (Some(resume), None, None)
+                    }
                     RestoreAction::Type(line) => (None, None, Some((line, false))),
                     RestoreAction::HoldProgram {
                         line,
@@ -1158,7 +1196,15 @@ impl SessionServer {
         if !resumed.insert((saved.agent.clone(), saved.session.clone())) {
             return None;
         }
-        Some(launch)
+        // Only a handle this session gave out to an agent of this kind: anything else in the file
+        // could name an agent the session has not reached yet.
+        let kind = protocol::agent_handle_kind(&saved.agent);
+        let handle = saved.handle.clone().filter(|handle| {
+            protocol::parse_agent_handle(handle) == Some(handle.as_str())
+                && protocol::split_agent_handle(handle).is_some_and(|(of, _)| of == kind)
+                && self.agent_handles.issued(handle)
+        });
+        Some(AgentResumeLaunch { handle, ..launch })
     }
 
     /// Whether a pane of this session already has `agent`'s conversation `session`: running it,
@@ -1207,6 +1253,7 @@ impl SessionServer {
             },
             launch: crate::pane::launch::PaneLaunch::direct(argv).ok()?,
             attach: definition.attach_command(session),
+            handle: None,
         })
     }
 
@@ -1997,6 +2044,99 @@ mod tests {
         let mut after = SessionServer::new_named_with_settings("handles-restart", settings());
         assert_eq!(after.restore().unwrap(), 0);
         assert_eq!(claude(&mut after, 1).as_deref(), Some("claude-3"));
+    }
+
+    /// An agent whose conversation a restart reopens is the same agent to the person reading its
+    /// name and to anyone holding its handle, so it comes back as `claude-2`, not as `claude-3`.
+    /// Only a handle this session gave out to that kind is given back, and only once.
+    #[test]
+    fn a_resumed_agent_keeps_its_handle_across_a_restart() {
+        let detect = |pane: &mut ServerPane| {
+            pane.runtime.detected_agent = Some(protocol::DetectedAgent {
+                blocker: None,
+                agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),
+                state: protocol::DetectedAgentState::Idle,
+            });
+            pane.agent.sync_references(&pane.runtime);
+        };
+        let mut before = restore_server(
+            crate::config::RestoreMode::Auto,
+            crate::config::RestoreMode::Auto,
+        );
+        for id in [1, 2] {
+            let mut pane = test_pane();
+            detect(&mut pane);
+            pane.agent.retained_resume = Some(RetainedResume {
+                agent: "claude".to_string(),
+                session: format!("conversation-{id}"),
+                reported_at: 1,
+                reported: true,
+            });
+            before.panes.insert(id, pane);
+            before.sync_pane_runtime(None, id, 1);
+        }
+        let job = before.capture_snapshot(Instant::now()).unwrap();
+        let mut saved: Vec<_> = job.meta.panes;
+        saved.sort_by_key(|pane| pane.pane_id);
+        let second = saved.pop().unwrap();
+        assert_eq!(
+            second.agent_resume.as_ref().unwrap().handle.as_deref(),
+            Some("claude-2")
+        );
+
+        let mut after = restore_server(
+            crate::config::RestoreMode::Auto,
+            crate::config::RestoreMode::Auto,
+        );
+        after.agent_handles.restore(job.meta.agent_handles);
+        let handle_for = |after: &SessionServer, handle: &str| {
+            let mut saved = saved_pane("claude", handle, None);
+            saved.agent_resume.as_mut().unwrap().handle = Some(handle.to_string());
+            match action(after, &saved, &mut Default::default()) {
+                RestoreAction::ResumeAgent(resume) => resume.handle,
+                _ => panic!("a resumable conversation must resume"),
+            }
+        };
+        assert_eq!(handle_for(&after, "claude-2").as_deref(), Some("claude-2"));
+        assert_eq!(handle_for(&after, "claude-3"), None, "never given out");
+        assert_eq!(handle_for(&after, "codex-1"), None, "another kind");
+        assert_eq!(handle_for(&after, "claude-02"), None, "not a handle");
+
+        // The pane the restore reopened: its agent takes the kept handle, a new one the next.
+        let mut pane = test_pane();
+        pane.agent_resume = Some(PaneResume {
+            label: "Claude Code".to_string(),
+            conversation: RetainedResume {
+                agent: "claude".to_string(),
+                session: "conversation-2".to_string(),
+                reported_at: 1,
+                reported: true,
+            },
+            attach: None,
+            attached: false,
+            started: Instant::now(),
+            handle: Some("claude-2".to_string()),
+        });
+        after.panes.insert(2, pane);
+        assert_eq!(
+            resume_handle(&after.panes[&2], "claude").as_deref(),
+            Some("claude-2"),
+            "a snapshot taken before the agent shows up keeps the handle for it"
+        );
+        detect(after.panes.get_mut(&2).unwrap());
+        after.sync_pane_runtime(None, 2, 1);
+        assert_eq!(
+            after.agent_records(None, 2)[0].handle.as_deref(),
+            Some("claude-2")
+        );
+        let mut fresh = test_pane();
+        detect(&mut fresh);
+        after.panes.insert(3, fresh);
+        after.sync_pane_runtime(None, 3, 1);
+        assert_eq!(
+            after.agent_records(None, 3)[0].handle.as_deref(),
+            Some("claude-3")
+        );
     }
 
     /// Run explicitly to refresh the scrubbed corpus through the production capture and writer.
@@ -4036,6 +4176,7 @@ mod tests {
                 session: session.to_string(),
                 reported_at: 42,
                 reported: false,
+                handle: None,
             }),
             program_resume: None,
             cwd: None,
@@ -4450,6 +4591,7 @@ mod tests {
             attach: None,
             attached: false,
             started: Instant::now(),
+            handle: None,
         });
         server.panes.insert(1, pane);
 

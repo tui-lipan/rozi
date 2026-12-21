@@ -1212,7 +1212,7 @@ fn settings_categories_cover_all_controls_and_keep_motion_together() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = settings_backend(100, 50);
         for (tab, count, expected) in [
-            (SettingsTab::Appearance, 19, "Scratchpad"),
+            (SettingsTab::Appearance, 20, "Scratchpad"),
             (SettingsTab::Bars, 13, "Position"),
             (SettingsTab::Motion, 11, "Pane close"),
             (SettingsTab::Input, 14, "OSC 52"),

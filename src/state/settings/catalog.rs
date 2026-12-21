@@ -584,6 +584,16 @@ pub static SETTINGS: &[SettingSpec] = {
                 action: Action::ToggleHighlightFocusedTitlebar,
             },
         ),
+        row(
+            ToggleAgentNames,
+            G::Titlebar,
+            "Agent names",
+            &["handle", "codex", "claude", "number"],
+            ActionToggle {
+                value: |config| config.pane.show_agent_names,
+                action: Action::ToggleAgentNames,
+            },
+        ),
         // Pickers
         row(
             CyclePickerBorderStyle,

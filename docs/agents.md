@@ -301,10 +301,13 @@ as a `rozi status` in a pane with no detected agent, appear only in the sidebar'
 [Activities and agents](control-protocol.md#activities-and-agents).
 
 Every agent has a handle, such as `codex-2`: its kind and a number the session never gives another
-agent of that kind, so a handle never names the agent that replaced it. Agents write it as
-`rozi:codex-2` when they mention each other. On screen the agent is **Codex 2**: its name, with
-the handle's number only while the session has another agent of its kind. Pane titles show this
-name once the session runs more than one agent, and the agents picker finds an agent by its
+agent of that kind, so a handle never names the agent that replaced it. An agent whose conversation
+a session restart reopens keeps its handle. Agents write it as `rozi:codex-2` when they mention each
+other. On screen the agent is **Codex 2**: its name, with the handle's number only while another
+agent of its kind runs in the session. Once the other has exited, a lone Codex reads **Codex** again.
+In Agent conversations, the agents a conversation names keep their numbers, and those that have
+left the session are marked *(closed)*. Pane titles show the name once the session runs more than
+one agent; turn this off with `pane.show_agent_names`. The agents picker finds an agent by its
 handle too. In a pane, `rozi:<handle>` mentions and request IDs (`rq_…`) are links: holding
 `Ctrl` over one highlights the agent's pane, `Ctrl+click` on a handle focuses that pane, and
 `Ctrl+click` on a request ID (or a click on a pane's title marks) opens that request's

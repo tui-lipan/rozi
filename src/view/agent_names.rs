@@ -4,6 +4,10 @@
 //! read its name instead: the agent's own label (`Codex`), with the handle's number only while
 //! another agent of the same kind is about (`Codex 3`). The number is the handle's own, never a
 //! recount, so `rozi:codex-3` in an agent's text and **Codex 3** on screen stay one agent.
+//!
+//! Where an agent is about depends on the view. Pane titles, the sidebar and Activity show live
+//! agents, so only live agents count there: a lone Codex reads `Codex` once its partner has
+//! exited. A conversation keeps every agent it names, and marks the ones that have left.
 
 use tui_lipan::prelude::*;
 
@@ -75,22 +79,17 @@ impl SessionHandles {
         Self(crate::session::protocol::SessionHandles::new(handles))
     }
 
-    /// The handles of `attachment`'s session: its live agents', and those its requests name, so an
-    /// agent that has left a conversation keeps its number there.
+    /// The handles of `attachment`'s live agents, for the views that list them.
+    pub(crate) fn live(attachment: &crate::state::Attachment) -> Self {
+        let live = live_handles(attachment);
+        Self::new(live.iter().map(String::as_str))
+    }
+
+    /// The handles of `attachment`'s session as its conversations know them: its live agents',
+    /// and those its requests name, so an agent that has left a conversation keeps its number
+    /// there.
     pub(crate) fn of(attachment: &crate::state::Attachment) -> Self {
-        let live: Vec<String> = attachment
-            .workspaces
-            .iter()
-            .flat_map(|workspace| workspace.panes.iter())
-            .filter(|pane| pane.id != crate::pane::id::POPUP_PANE_ID && !pane.closing)
-            .flat_map(|pane| {
-                let rows = pane.terminal.effective_rows();
-                crate::control::AgentListing::Conversations
-                    .runtimes(pane.agent_runtimes(), &rows)
-                    .filter_map(|runtime| runtime.handle)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let live = live_handles(attachment);
         let asked = attachment.agent_requests.iter().flat_map(|request| {
             [request.from_handle.as_deref(), request.to_handle.as_deref()]
                 .into_iter()
@@ -107,6 +106,22 @@ impl SessionHandles {
             number: handle.and_then(|handle| self.0.number_for(handle)),
         }
     }
+}
+
+fn live_handles(attachment: &crate::state::Attachment) -> Vec<String> {
+    attachment
+        .workspaces
+        .iter()
+        .flat_map(|workspace| workspace.panes.iter())
+        .filter(|pane| pane.id != crate::pane::id::POPUP_PANE_ID && !pane.closing)
+        .flat_map(|pane| {
+            let rows = pane.terminal.effective_rows();
+            crate::control::AgentListing::Conversations
+                .runtimes(pane.agent_runtimes(), &rows)
+                .filter_map(|runtime| runtime.handle)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 #[cfg(test)]

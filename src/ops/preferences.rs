@@ -184,6 +184,10 @@ pub(crate) fn toggle_highlight_focused_titlebar(ctx: &mut Context<AppRoot>) -> U
     toggle_pane_flag!(ctx, highlight_focused_titlebar)
 }
 
+pub(crate) fn toggle_agent_names(ctx: &mut Context<AppRoot>) -> Update {
+    toggle_pane_flag!(ctx, show_agent_names)
+}
+
 pub(crate) fn cycle_border_mode(ctx: &mut Context<AppRoot>) -> Update {
     let next = ctx.state.config.pane.border_mode.next();
     ctx.state.config.pane.border_mode = next;

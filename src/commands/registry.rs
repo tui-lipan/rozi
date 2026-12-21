@@ -1042,6 +1042,9 @@ fn toggle_command_label(action: Action, state: &State) -> Option<String> {
             "focused pane titlebar",
             state.config.pane.highlight_focused_titlebar,
         ),
+        Action::ToggleAgentNames => {
+            enable_disable_label("agent names in titles", state.config.pane.show_agent_names)
+        }
         Action::CycleBorderMode => {
             format!("Border mode: {}", state.config.pane.border_mode.label())
         }

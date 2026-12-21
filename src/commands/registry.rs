@@ -97,6 +97,8 @@ pub(crate) fn needs_sync(state: &State) -> bool {
     state.commands_dirty
         || state.commands_gate != commands_active(state)
         || state.commands_float_movement != focused_pane_can_slide(state)
+        || state.commands_alternate_screen
+            != crate::ops::scrollback::focused_pane_on_alternate_screen(state)
         || state.blocked_shortcuts.as_ref().map(|keys| keys.mode) != shortcut_feedback_mode(state)
 }
 
@@ -137,6 +139,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     let config = &state.config;
     let active = commands_active(state);
     let float_movement = focused_pane_can_slide(state);
+    let alternate_screen = crate::ops::scrollback::focused_pane_on_alternate_screen(state);
     for command in BUILTIN_COMMANDS {
         if matches!(
             command.action,
@@ -186,6 +189,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         crate::view::animation::clear_mode_pulse(ctx);
     }
     ctx.state.commands_float_movement = float_movement;
+    ctx.state.commands_alternate_screen = alternate_screen;
     ctx.state.blocked_shortcuts = mode.map(|mode| BlockedShortcuts {
         mode,
         matcher: tui_lipan::ChordMatcher::new(
@@ -466,6 +470,14 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
                 .any(|client| client.id != shared.client_id)
         }),
         Action::OpenSharing => state.current().session_attached,
+        // A disabled shortcut does not match, so the key reaches a full-screen program instead.
+        Action::ScrollPageUp
+        | Action::ScrollPageDown
+        | Action::ScrollToTop
+        | Action::ScrollToBottom => {
+            state.focused_pane().is_some()
+                && !crate::ops::scrollback::focused_pane_on_alternate_screen(state)
+        }
         Action::ToggleInputLock => shared.is_some_and(|shared| {
             shared.clients.len() > 1 && !shared.read_only && shared.is_controller()
         }),
@@ -700,6 +712,9 @@ fn builtin_default_keybinding_hint_parts(
     if let Some(key) = zoom_hint_binding(&config.input, id).flatten() {
         hints.push(key.label());
     }
+    if let Some(key) = scroll_binding(id) {
+        hints.push(key.label());
+    }
     if let Some(suggested) = config.extension_action_key_defaults.get(id) {
         hints.extend(suggested.iter().map(KeyBinding::label));
     }
@@ -799,6 +814,9 @@ fn binding_exprs(
     if let Some(keys) = zoom_bindings(input, id) {
         return keys.into_iter().map(BindingExpr::Literal).collect();
     }
+    if let Some(key) = scroll_binding(id) {
+        return vec![BindingExpr::Literal(key)];
+    }
     let steps = steps
         .iter()
         .filter_map(|step| KeyBinding::from_str(step).ok())
@@ -811,6 +829,16 @@ fn binding_exprs(
     } else {
         steps.map(BindingExpr::Scheme).collect()
     }
+}
+
+/// Scrollback paging uses the direct chords most terminals reserve for it, with no prefix.
+fn scroll_binding(id: &str) -> Option<KeyBinding> {
+    let key = match id {
+        "scroll-page-up" => "shift-pageup",
+        "scroll-page-down" => "shift-pagedown",
+        _ => return None,
+    };
+    Some(KeyBinding::from_str(key).expect("scroll shortcut parses"))
 }
 
 fn zoom_hint_binding(input: &crate::config::InputConfig, id: &str) -> Option<Option<KeyBinding>> {

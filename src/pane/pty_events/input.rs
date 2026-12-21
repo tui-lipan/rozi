@@ -474,6 +474,30 @@ pub(crate) fn handle_pane_scroll(ctx: &mut Context<AppRoot>, id: PaneId, offset:
     let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
     let scrolled =
         find_pane_mut(&mut ctx.state, id).is_some_and(|pane| pane.terminal.set_scrollback(offset));
+    finish_pane_scroll(ctx, id, offset, acknowledged, scrolled)
+}
+
+/// Move the scrollback of the pane `id` in the namespace focus resolved it in (`local` for the
+/// scratch workspace or popup), as [`handle_pane_scroll`] does for the wheel.
+pub(crate) fn scroll_pane_in_namespace(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    local: bool,
+    offset: usize,
+) -> Update {
+    let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
+    let scrolled = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+        .is_some_and(|pane| pane.terminal.set_scrollback(offset));
+    finish_pane_scroll(ctx, id, offset, acknowledged, scrolled)
+}
+
+fn finish_pane_scroll(
+    ctx: &mut Context<AppRoot>,
+    id: PaneId,
+    offset: usize,
+    acknowledged: bool,
+    scrolled: bool,
+) -> Update {
     if scrolled {
         crate::input::copy_mode::follow_scroll(ctx, id, offset);
     }

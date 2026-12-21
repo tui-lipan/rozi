@@ -669,6 +669,9 @@ pub struct State {
     pub commands_gate: bool,
     /// Whether the registry allows directional move and swap shortcuts to repeat.
     pub(crate) commands_float_movement: bool,
+    /// Whether the registry was built while the focused pane showed its alternate screen, when
+    /// the scrollback keys belong to the program.
+    pub(crate) commands_alternate_screen: bool,
     pub(crate) blocked_shortcuts: Option<BlockedShortcuts>,
 }
 
@@ -993,6 +996,7 @@ impl State {
             commands_dirty: false,
             commands_gate: true,
             commands_float_movement: false,
+            commands_alternate_screen: false,
             blocked_shortcuts: None,
         }
     }

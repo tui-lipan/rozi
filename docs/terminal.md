@@ -292,8 +292,14 @@ port; see [Port forwarding](remote.md#port-forwarding).
 
 ## Scrollback
 
-Each pane keeps the last `scrollback` lines of output, 5000 by default. Typing returns the view to
+Each pane keeps the last `scrollback` lines of output, 5000 by default. Scroll it with the mouse
+wheel, or a page at a time with `Shift+PageUp` and `Shift+PageDown`. Typing returns the view to
 live output.
+
+While a full-screen program such as `less` or an editor uses the alternate screen, the pane has no
+history to scroll, so those keys go to the program. **Scroll to the top** and **Scroll to the
+bottom** are in the command palette, and you can bind them as `scroll-to-top` and
+`scroll-to-bottom` under `[keys]`. Each client keeps its own scroll position in a shared session.
 
 The session keeps each pane's history so you can reattach. Every attached client uses that pane's
 history limit, even when its own `scrollback` setting differs.

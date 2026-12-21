@@ -1061,6 +1061,35 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         default_keys: &[],
         palette: true,
     },
+    // Direct chords rather than command keys: see `literal_default_bindings` in the registry.
+    BuiltinCommand {
+        action: Action::ScrollPageUp,
+        label: "Scroll up one page",
+        category: "Panes",
+        default_keys: &[],
+        palette: false,
+    },
+    BuiltinCommand {
+        action: Action::ScrollPageDown,
+        label: "Scroll down one page",
+        category: "Panes",
+        default_keys: &[],
+        palette: false,
+    },
+    BuiltinCommand {
+        action: Action::ScrollToTop,
+        label: "Scroll to the top",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::ScrollToBottom,
+        label: "Scroll to the bottom",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
     BuiltinCommand {
         action: Action::ToggleDevtools,
         label: "Toggle DevTools",

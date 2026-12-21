@@ -126,8 +126,8 @@ pub struct Attachment {
     /// Pane whose remote drag was cleared by a controller change. It gets one instant transition
     /// while the tiles around it animate back into the authoritative layout.
     pub remote_drag_snap: Cell<Option<PaneId>>,
-    /// Structural closes deferred while this attachment is parked. Applied after it returns to the
-    /// foreground and regains layout control.
+    /// Structural closes deferred while this attachment is parked, or follows a session nobody
+    /// controls. Applied once it is in the foreground holding layout control.
     pub pending_background_closes: Vec<(PaneId, u64)>,
     /// Shared panes that had focus when they exited, whose `pane-exited` has not arrived yet.
     ///

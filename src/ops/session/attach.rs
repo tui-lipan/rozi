@@ -71,9 +71,12 @@ pub(crate) fn mark_current_parked(ctx: &mut Context<AppRoot>, parked: bool) {
     }
     if parked && let Some(shared) = ctx.state.current_mut().shared.as_mut() {
         shared.left_in_control = shared.controller == Some(shared.client_id);
-        // The server releases the lease as part of this request. Drop cached authority now so a
-        // resize timer racing the reply cannot send geometry that the server will reject.
-        shared.controller = None;
+        // The server releases a held lease as part of this request. Drop cached authority now so a
+        // resize timer racing the reply cannot send geometry that the server will reject. A
+        // follower's controller is unchanged, and the server sends no controller change to say so.
+        if shared.left_in_control {
+            shared.controller = None;
+        }
     }
 }
 

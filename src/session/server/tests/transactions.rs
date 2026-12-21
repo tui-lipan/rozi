@@ -698,6 +698,52 @@ fn attaching_to_a_layout_with_a_retained_exit_preserves_its_status() {
     });
 }
 
+/// A shell that exits while the controller is parked elsewhere has nobody to close it. The follower
+/// that takes the free lease closes it then, as `hold_on_exit = false` asks.
+#[test]
+fn a_follower_closes_an_exit_it_saw_while_nobody_held_control() {
+    startup_test(|| {
+        let mut test = StartupSpawns::new(false);
+        while test.step() {}
+        let ui_client = test.controller;
+        test.ui.state_mut().config.pane.hold_on_exit = false;
+        test.ui
+            .dispatch(crate::Msg::SessionControllerChanged {
+                epoch: 0,
+                controller: None,
+                reason: protocol::ControllerChangeReason::Released,
+            })
+            .unwrap();
+        let generation = crate::pane::lifecycle::find_pane(test.ui.state(), 2)
+            .unwrap()
+            .pty_generation;
+        test.ui
+            .dispatch(crate::Msg::SessionExited {
+                epoch: 0,
+                pane_id: 2,
+                local: false,
+                generation,
+                code: 0,
+            })
+            .unwrap();
+        assert!(
+            crate::pane::lifecycle::find_pane(test.ui.state(), 2).is_some(),
+            "a follower does not change the layout"
+        );
+
+        test.ui
+            .dispatch(crate::Msg::SessionControllerChanged {
+                epoch: 0,
+                controller: Some(ui_client),
+                reason: protocol::ControllerChangeReason::Granted,
+            })
+            .unwrap();
+        let state = test.ui.state();
+        assert!(crate::pane::lifecycle::find_pane(state, 2).is_none());
+        assert!(state.current().pending_background_closes.is_empty());
+    });
+}
+
 #[test]
 fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
     startup_test(|| {

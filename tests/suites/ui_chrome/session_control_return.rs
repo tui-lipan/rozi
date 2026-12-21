@@ -124,3 +124,40 @@ fn a_follower_coming_back_is_not_told_again() {
         assert!(!rendered.contains("Layout controlled"), "{rendered}");
     });
 }
+
+/// A follower that parks leaves the controller in place, and the server says nothing about it, so
+/// the cached controller must survive: otherwise the lease would look free on return.
+#[test]
+fn a_parked_follower_still_knows_who_controls() {
+    rozi::test_support::on_deeper_stack(|| {
+        rozi::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        backend.set_viewport(VIEWPORT);
+        {
+            let state = backend.state_mut();
+            state.current_mut().session_name = Some("dev".into());
+            state.current_mut().session_attached = true;
+            state.current_mut().pending_session_attach = None;
+            let mut shared = SharedSessionState::new(1);
+            shared.controller = Some(2);
+            state.current_mut().shared = Some(shared);
+            let mut parked = rozi::state::Attachment::new();
+            parked.session_name = Some("work".into());
+            parked.session_attached = true;
+            state.background.insert(7, parked);
+            state.show_session_picker = true;
+            state.session_picker = Some(SessionPickerState::new(vec![session_row("work")]));
+        }
+        backend.dispatch(Msg::SessionPickerActivate(0)).unwrap();
+        let state = backend.state();
+        assert_eq!(state.current().session_name.as_deref(), Some("work"));
+        let dev = state
+            .background
+            .values()
+            .find(|attachment| attachment.session_name.as_deref() == Some("dev"))
+            .unwrap();
+        let shared = dev.shared.as_ref().unwrap();
+        assert_eq!(shared.controller, Some(2));
+        assert!(!shared.takes_control_outright());
+    });
+}

@@ -87,6 +87,27 @@ pub(crate) fn close_if_emptied(ctx: &mut Context<AppRoot>) {
     }
 }
 
+fn detached_request(
+    app: tui_lipan::App,
+    mut root: AppRoot,
+    title: String,
+    at_pointer: bool,
+) -> WindowRequest {
+    if !at_pointer {
+        return WindowRequest::component(app, root, ()).title(title);
+    }
+    let title = if let Some(placement) = crate::platform::desktop_drop::Placement::new() {
+        let initial = placement.title();
+        root.drop_placement = Some((placement, title));
+        initial
+    } else {
+        title
+    };
+    WindowRequest::component(app, root, ())
+        .title(title)
+        .at_pointer()
+}
+
 /// Tear pane `id` off into a window of its own: the pane moves to an empty workspace that the new
 /// window owns, keeping its live PTY and scrollback. That workspace leaves this window's workbar
 /// and shows in the new window alone, which arranges it at its own size. Closing the window gives
@@ -195,12 +216,7 @@ pub(crate) fn tear_off_pane_to_new_window(
             initial_target: Some((target_index, Some(id))),
         },
     );
-    let win_req = WindowRequest::component(app, root, ()).title(window_title);
-    let win_req = if at_pointer {
-        win_req.at_pointer()
-    } else {
-        win_req
-    };
+    let win_req = detached_request(app, root, window_title, at_pointer);
     if let Err(err) = ctx
         .host()
         .open_window(win_req, ctx.link().callback(Msg::WindowOpened))
@@ -309,12 +325,7 @@ fn open_window_holding(
             initial_target: Some((index, focused)),
         },
     );
-    let win_req = WindowRequest::component(app, root, ()).title(title);
-    let win_req = if at_pointer {
-        win_req.at_pointer()
-    } else {
-        win_req
-    };
+    let win_req = detached_request(app, root, title, at_pointer);
     if let Err(err) = ctx
         .host()
         .open_window(win_req, ctx.link().callback(Msg::WindowOpened))

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tui_lipan::FloatRect;
 use tui_lipan::dnd::{
-    DataStreamWriter, DataTarget, DragImageFormat, DropOperation, DropOperations, HostEvent,
-    ProgramCommand, TerminalEvent,
+    DataStreamWriter, DataTarget, DragImageFormat, DragPosition, DropOperation, DropOperations,
+    HostEvent, ProgramCommand, TerminalEvent,
 };
 use tui_lipan::prelude::*;
 
@@ -418,6 +418,38 @@ fn tear_off(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
     }
 }
 
+/// A pane or workspace only lands on a window that can take it. Refusing
+/// must also withdraw the MIME type, since some hosts use it to decide the drop.
+pub(crate) fn answer_window_drag(
+    ctx: &Context<AppRoot>,
+    mime: &str,
+    position: &DragPosition,
+    entering_source: bool,
+) -> bool {
+    let over_window = ctx.cell_size().is_none_or(|cell| {
+        let view = ctx.viewport();
+        crate::platform::desktop_drop::accepts_position(
+            entering_source,
+            [position.pixel_x, position.pixel_y],
+            [
+                u32::from(view.w) * cell.width,
+                u32::from(view.h) * cell.height,
+            ],
+        )
+    });
+    let accepted = over_window && may_take(&ctx.state);
+    let (operation, mimes) = if accepted {
+        (DropOperation::Move, vec![Arc::from(mime)])
+    } else {
+        (DropOperation::None, Vec::new())
+    };
+    ctx.host_drag_and_drop().send(&ProgramCommand::DropStatus {
+        operation,
+        mimes: Some(mimes),
+    });
+    accepted
+}
+
 /// A drag over this window, if it carries a pane.
 fn target_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Update> {
     match event {
@@ -435,11 +467,11 @@ fn target_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
                 mime_index: index,
                 ..PaneIn::default()
             });
-            hover(ctx, position.cell_x, position.cell_y);
+            hover(ctx, position, true);
             Some(Update::full())
         }
         TerminalEvent::DragOver { position, .. } if ctx.state.drag_and_drop.pane_in.is_some() => {
-            hover(ctx, position.cell_x, position.cell_y);
+            hover(ctx, position, false);
             Some(Update::full())
         }
         TerminalEvent::DragLeave => {
@@ -483,22 +515,15 @@ fn cell(value: u32) -> u16 {
 }
 
 /// Tell the source whether the pane may land here.
-fn hover(ctx: &mut Context<AppRoot>, x: u32, y: u32) {
+fn hover(ctx: &mut Context<AppRoot>, position: &DragPosition, entering: bool) {
     let Some(pane_in) = ctx.state.drag_and_drop.pane_in.as_mut() else {
         return;
     };
-    pane_in.x = cell(x);
-    pane_in.y = cell(y);
-    let operation = if may_take(&ctx.state) {
-        DropOperation::Move
-    } else {
-        DropOperation::None
-    };
-    preview(ctx, operation == DropOperation::Move);
-    ctx.host_drag_and_drop().send(&ProgramCommand::DropStatus {
-        operation,
-        mimes: Some(vec![Arc::from(PANE_MIME)]),
-    });
+    pane_in.x = cell(position.cell_x);
+    pane_in.y = cell(position.cell_y);
+    let entering_source = entering && ctx.state.drag_and_drop.pane_out.is_some();
+    let accepted = answer_window_drag(ctx, PANE_MIME, position, entering_source);
+    preview(ctx, accepted);
 }
 
 /// A pane id no pane has: the stand-in measuring where a pane from another window would land.
@@ -546,8 +571,8 @@ fn preview(ctx: &mut Context<AppRoot>, may_take: bool) {
     }
 }
 
-/// Whether this window can take a pane into what it shows now.
-fn may_take(state: &State) -> bool {
+/// Whether this window can take a pane or workspace.
+pub(crate) fn may_take(state: &State) -> bool {
     let attachment = state.current();
     attachment.session_attached
         && state.is_controller()

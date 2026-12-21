@@ -49,6 +49,7 @@ pub struct AppRoot {
     initial_window_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     /// The desktop window this root draws, when it owns workspaces apart from the main view.
     desktop_window: Option<crate::layout::shared::WindowToken>,
+    pub(crate) drop_placement: Option<(crate::platform::desktop_drop::Placement, String)>,
     startup_profile: Option<StartupProfile>,
     /// The first pane's directory for a created session (`sessions new --cwd`, `worktrees open`).
     startup_cwd: Option<StartupCwd>,
@@ -113,6 +114,7 @@ impl Default for AppRoot {
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
+            drop_placement: None,
             startup_profile: None,
             startup_cwd: None,
             startup_messages: Vec::new(),
@@ -170,6 +172,7 @@ impl AppRoot {
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
+            drop_placement: None,
             startup_profile,
             startup_cwd: None,
             startup_messages,
@@ -415,6 +418,7 @@ impl Component for AppRoot {
             .clone_from(&self.desktop_font_families);
         state.pending_initial_window_target = self.initial_window_target;
         state.desktop_window = self.desktop_window;
+        state.placing_window = self.drop_placement.is_some();
         state.relaunch.handover = self.handover.clone();
         state.relaunch.finds_binaries = self.finds_binaries;
         state.control_socket_path = self
@@ -461,6 +465,9 @@ impl Component for AppRoot {
         ctx.set_pointer_mode(ctx.state.config.cursor.pointer.runtime());
         crate::update::sync_modifier_key_reporting(ctx);
         if ctx.state.config.input.frontend != crate::config::InputFrontend::Terminal {
+            // The host creates every window with the launch opacity. The opener may
+            // have changed it in Settings or reloaded its config since then.
+            ops::config::sync_desktop_background_opacity(ctx);
             ctx.clipboard()
                 .on_mouse_copy(Some(ctx.link().callback(Msg::MouseCopyFinished)));
         }
@@ -509,7 +516,24 @@ impl Component for AppRoot {
             theme_tick: ctx.state.theme_watcher.is_some(),
             workbar_tick: ctx.state.config.workbar.has_clock(),
         };
-        Update::command_only(ctx.link().command(move |link| tasks.run(link)))
+        let startup = Update::command_only(ctx.link().command(move |link| tasks.run(link)));
+        let Some((placement, title)) = self.drop_placement.take() else {
+            return startup;
+        };
+        // The new surface has its own cell metrics. A tiling compositor may
+        // discard its requested size before switching it to floating.
+        let size = ctx.cell_size().map(|cell| {
+            let (cols, rows) = ctx.state.config.desktop_window_size.unwrap_or((100, 32));
+            let [x, y] = ctx.state.config.desktop_window_padding;
+            [
+                u32::from(cols) * cell.width + 2 * u32::from(x),
+                u32::from(rows) * cell.height + 2 * u32::from(y),
+            ]
+        });
+        startup.merge(Update::command_only(ctx.link().command(move |link| {
+            placement.place(size);
+            link.send(Msg::WindowPlaced(title));
+        })))
     }
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
@@ -1518,6 +1542,29 @@ mod tests {
                 "the launcher is not an offline session"
             );
             assert!(state.show_session_picker);
+        });
+    }
+
+    #[test]
+    fn a_secondary_window_applies_the_current_opacity_on_mount() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut config = AppRoot::default().config;
+            config.input.frontend = crate::config::InputFrontend::Desktop;
+            config.desktop_background_opacity = 0.65;
+            let mut root = AppRoot::secondary_desktop_window(
+                config,
+                None,
+                SecondaryWindowStart::Picker { last_session: None },
+            );
+            root.startup_tasks = false;
+            let backend = TestBackend::new(root);
+            assert!(
+                backend
+                    .take_host_calls()
+                    .iter()
+                    .any(|call| matches!(call, tui_lipan::host::HostCall::BackgroundOpacity(0.65)))
+            );
         });
     }
 

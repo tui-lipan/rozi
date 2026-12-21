@@ -16,6 +16,7 @@ use tui_lipan::prelude::*;
 
 use crate::AppRoot;
 use crate::layout::shared::WindowToken;
+use crate::ops::window_drag::{answer_window_drag, may_take};
 use crate::session::protocol::SessionInstanceId;
 use crate::state::{State, WorkspaceIn, WorkspaceOut};
 
@@ -266,7 +267,9 @@ fn source_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
 fn target_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Update> {
     match event {
         TerminalEvent::DragOver {
-            mimes: Some(mimes), ..
+            position,
+            mimes: Some(mimes),
+            ..
         } => {
             let index = mimes.iter().position(|mime| &**mime == WORKSPACE_MIME);
             let Some(index) = index.and_then(|index| u32::try_from(index + 1).ok()) else {
@@ -277,11 +280,18 @@ fn target_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
                 mime_index: index,
                 read: None,
             });
-            answer(ctx);
+            answer_window_drag(
+                ctx,
+                WORKSPACE_MIME,
+                position,
+                ctx.state.drag_and_drop.workspace_out.is_some(),
+            );
             Some(Update::none())
         }
-        TerminalEvent::DragOver { .. } if ctx.state.drag_and_drop.workspace_in.is_some() => {
-            answer(ctx);
+        TerminalEvent::DragOver { position, .. }
+            if ctx.state.drag_and_drop.workspace_in.is_some() =>
+        {
+            answer_window_drag(ctx, WORKSPACE_MIME, position, false);
             Some(Update::none())
         }
         TerminalEvent::DragLeave => {
@@ -320,27 +330,6 @@ fn target_event(ctx: &mut Context<AppRoot>, event: &TerminalEvent) -> Option<Upd
         }
         _ => None,
     }
-}
-
-/// Tell the source whether the workspace may come here.
-fn answer(ctx: &mut Context<AppRoot>) {
-    let operation = if may_take(&ctx.state) {
-        DropOperation::Move
-    } else {
-        DropOperation::None
-    };
-    ctx.host_drag_and_drop().send(&ProgramCommand::DropStatus {
-        operation,
-        mimes: Some(vec![Arc::from(WORKSPACE_MIME)]),
-    });
-}
-
-/// Whether this window can take a workspace in.
-fn may_take(state: &State) -> bool {
-    state.current().session_attached
-        && state.is_controller()
-        && !state.scratch_visible
-        && state.popup.is_none()
 }
 
 /// The drop's payload has been read, or could not be: ask for the workspace it names, and end the

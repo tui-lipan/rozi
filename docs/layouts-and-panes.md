@@ -298,8 +298,10 @@ when they move between windows.
   workspace to main window** (`return-workspace`) are on the tab's menu and in the palette.
 - **New window** (`new-window`) opens a detached window with a shell in a workspace of its own.
 
-A dragged pane or tab opens its new window at the pointer on macOS and Windows. Press Esc during
-the drag to leave it where it was.
+On macOS, Windows and Hyprland, a dragged pane or tab opens its new window at the pointer.
+On Hyprland this uses the compositor’s Lua IPC to float the window on the monitor where you
+drop it. If placement is unavailable, the window manager chooses the position.
+Press Esc during the drag to leave the pane or tab where it was.
 
 A detached window's workbar lists only its own workspaces, and hides while the window holds a
 single pane. The main window keeps a dimmed tab for each workspace a detached window shows.

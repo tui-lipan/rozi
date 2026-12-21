@@ -15,6 +15,7 @@ pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdate
 #[derive(Clone)]
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
+    WindowPlaced(String),
     WindowOpened(tui_lipan::host::ServiceResult<tui_lipan::host::HostWindowId>),
     /// Another desktop window of this process chose a pane or workspace that this window shows.
     RevealFromWindow(crate::ops::window_registry::Reveal),

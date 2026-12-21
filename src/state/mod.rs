@@ -503,6 +503,8 @@ pub struct State {
     /// The desktop window this client draws when it owns workspaces of its session apart from the
     /// main view: a pane torn off into its own window. `None` for the main window and terminals.
     pub desktop_window: Option<crate::layout::shared::WindowToken>,
+    /// Keep the unique initial title until the compositor has identified this tear-off.
+    pub(crate) placing_window: bool,
     /// Whether this desktop window has put its workbar away while it holds one workspace with one
     /// pane; see [`State::sync_window_workbar`].
     pub(crate) window_workbar_hidden: bool,
@@ -945,6 +947,7 @@ impl State {
             next_local_pty_generation: 1,
             scratch_visible: false,
             desktop_window: None,
+            placing_window: false,
             scratch_return_focus: None,
             scratch_height: None,
             scratch_resize_start: None,

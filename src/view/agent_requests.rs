@@ -68,13 +68,16 @@ pub(crate) fn pane_links(state: &State, pane: &Pane) -> PaneLinks {
 /// The name `pane`'s title shows for its on-screen agent, while the session runs more than one
 /// agent. See [`super::agent_names`].
 pub(crate) fn title_name(state: &State, pane: &Pane) -> Option<String> {
+    if !state.config.pane.show_agent_names {
+        return None;
+    }
     let agent = pane
         .agents_on_screen()
         .into_iter()
         .find(|runtime| runtime.handle.is_some())?;
     let mut agents = panes(state).flat_map(|pane| pane.agent_runtimes());
     (agents.next().is_some() && agents.next().is_some()).then(|| {
-        super::agent_names::SessionHandles::of(state.current())
+        super::agent_names::SessionHandles::live(state.current())
             .name(&agent.identity.label, agent.handle.as_deref())
             .text()
     })
@@ -152,6 +155,19 @@ pub(crate) fn pane_of(state: &State, agent: &AgentRef) -> Option<PaneId> {
     panes(state)
         .find(|pane| server_panes(pane).contains(&agent.pane))
         .map(|pane| pane.id)
+}
+
+/// Whether `agent` belongs to this session and no longer runs in any of its panes: it exited, or
+/// its pane closed. An agent of another session is never taken for closed, since its panes are
+/// not on screen to ask.
+pub(crate) fn has_left(state: &State, agent: &AgentRef) -> bool {
+    let current = state.current();
+    current.session_instance.as_ref() == Some(&agent.pane.session_instance)
+        && !panes(state).any(|pane| {
+            pane.agent_runtimes()
+                .into_iter()
+                .any(|runtime| runtime.reference.instance() == agent.instance())
+        })
 }
 
 /// The PTY generation running in `pane` on screen now.

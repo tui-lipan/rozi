@@ -290,6 +290,7 @@ impl SessionServer {
             attach: resume.attach.clone(),
             attached: false,
             started: Instant::now(),
+            handle: resume.handle.clone(),
         });
         let program = request.program_resume.take();
         let mut resumed_program = program.as_ref().map(|program| program.label.clone());

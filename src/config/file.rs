@@ -533,6 +533,7 @@ pub(super) struct PaneFileConfig {
     highlight_focused_background: Option<bool>,
     highlight_focused_border: Option<bool>,
     highlight_focused_titlebar: Option<bool>,
+    show_agent_names: Option<bool>,
     focus_on_hover: Option<bool>,
     focus_on_hover_pause_modifier: Option<String>,
     show_workbar: Option<bool>,
@@ -1430,6 +1431,9 @@ fn load_config_for_client(
     }
     if let Some(highlight_focused_titlebar) = parsed.pane.highlight_focused_titlebar {
         config.pane.highlight_focused_titlebar = highlight_focused_titlebar;
+    }
+    if let Some(show_agent_names) = parsed.pane.show_agent_names {
+        config.pane.show_agent_names = show_agent_names;
     }
     if let Some(focus_on_hover) = parsed.pane.focus_on_hover {
         config.pane.focus_on_hover = focus_on_hover;

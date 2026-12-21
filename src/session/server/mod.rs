@@ -840,6 +840,16 @@ impl AgentHandles {
         self.next = numbers;
     }
 
+    /// Whether `handle` is one this session has already given out, so an agent coming back from a
+    /// snapshot can have it again without it ever reaching a different agent.
+    fn issued(&self, handle: &str) -> bool {
+        protocol::split_agent_handle(handle).is_some_and(|(kind, number)| {
+            self.next
+                .get(kind)
+                .is_some_and(|last| u64::from(number) <= *last)
+        })
+    }
+
     fn next(&mut self, identity: &str) -> String {
         let kind = protocol::agent_handle_kind(identity);
         let number = self.next.entry(kind.clone()).or_insert(0);
@@ -2897,6 +2907,8 @@ pub struct PaneResume {
     /// from normally, and the pane's launch intent must not stand in for it afterwards.
     pub attached: bool,
     pub started: Instant,
+    /// See [`AgentResumeLaunch::handle`]. Taken when the agent is given it.
+    pub handle: Option<String>,
 }
 
 /// A native agent conversation a pane is being relaunched into, instead of whatever its `launch`
@@ -2914,6 +2926,9 @@ pub(super) struct AgentResumeLaunch {
     /// elsewhere. A held line chains it behind `launch` with `||`; a launched pane runs it when
     /// `launch` fails quickly.
     pub(super) attach: Option<Vec<String>>,
+    /// The handle the agent had before the session restarted, given back to it when it shows up
+    /// in the pane. `None` outside a restore.
+    pub(super) handle: Option<String>,
 }
 
 struct SpawnRequest {

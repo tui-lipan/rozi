@@ -146,6 +146,7 @@ pub enum Action {
     ToggleHighlightFocusedBackground,
     ToggleHighlightFocusedBorder,
     ToggleHighlightFocusedTitlebar,
+    ToggleAgentNames,
     CycleBorderMode,
     CycleAlertBorder,
     CycleWorkbarAlert,
@@ -315,6 +316,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::ToggleHighlightFocusedBackground,
     Action::ToggleHighlightFocusedBorder,
     Action::ToggleHighlightFocusedTitlebar,
+    Action::ToggleAgentNames,
     Action::CycleBorderMode,
     Action::CycleAlertBorder,
     Action::CycleWorkbarAlert,
@@ -475,6 +477,7 @@ impl Action {
             Action::ToggleHighlightFocusedBackground => "toggle-highlight-focused-background",
             Action::ToggleHighlightFocusedBorder => "toggle-highlight-focused-border",
             Action::ToggleHighlightFocusedTitlebar => "toggle-highlight-focused-titlebar",
+            Action::ToggleAgentNames => "toggle-agent-names",
             Action::CycleBorderMode => "cycle-border-mode",
             Action::CycleAlertBorder => "cycle-alert-border",
             Action::CycleWorkbarAlert => "cycle-workbar-alert",
@@ -637,6 +640,7 @@ impl Action {
             | Action::ToggleHighlightFocusedBackground
             | Action::ToggleHighlightFocusedBorder
             | Action::ToggleHighlightFocusedTitlebar
+            | Action::ToggleAgentNames
             | Action::CycleBorderMode
             | Action::CycleAlertBorder
             | Action::CycleWorkbarAlert

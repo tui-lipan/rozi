@@ -1567,7 +1567,8 @@ mod tests {
                 ..broadcast_req.clone()
             };
             state.attachment.agent_requests.push(broadcast_req.clone());
-            // An earlier Codex, gone now, that the session numbered first.
+            // An earlier Codex, gone now, that the session numbered first. Only its conversation
+            // still numbers the live one; the picker and the title name it plain `Codex`.
             let mut earlier = broadcast_req.clone();
             earlier.id = "rq_0000aa".into();
             earlier.root = earlier.id.clone();
@@ -1581,12 +1582,12 @@ mod tests {
         let epoch = backend.state().runtime_epoch;
         let _ = take_commands(&outbound);
 
-        // The picker names the second Codex by its handle's number, and finds it by the handle.
+        // The picker names the lone live Codex by its label, and finds it by its handle.
         let codex = crate::view::agents::global_agent_rows(backend.state())
             .into_iter()
             .find(|row| row.location.pane() == target_id)
             .expect("the Codex row");
-        assert_eq!(codex.title(), "Codex 2");
+        assert_eq!(codex.title(), "Codex");
         assert!(
             codex
                 .search_aliases(backend.state())
@@ -1724,7 +1725,7 @@ mod tests {
         assert_eq!(view.selected.as_deref(), Some("rq_fedcba"));
         assert_eq!(view.pending_request, None);
 
-        // Close the dialog, render, and click the actual `Codex 2` name/marks group in the
+        // Close the dialog, render, and click the actual `Codex ←1` name/marks group in the
         // target pane's titlebar to verify the click target opens Agent conversations on that
         // request.
         backend.dispatch(Msg::CloseAgentConversations).unwrap();
@@ -1736,11 +1737,11 @@ mod tests {
             .lines()
             .enumerate()
             .find_map(|(row, line)| {
-                let byte = line.find("Codex 2")?;
+                let byte = line.find("Codex ←1")?;
                 let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
                 Some((col as u16 + 1, row as u16))
             })
-            .unwrap_or_else(|| panic!("expected `Codex 2` title mark in frame:\n{text}"));
+            .unwrap_or_else(|| panic!("expected `Codex ←1` title mark in frame:\n{text}"));
         for kind in [
             MouseKind::Down(MouseButton::Left),
             MouseKind::Up(MouseButton::Left),
@@ -1772,7 +1773,7 @@ mod tests {
         backend.dispatch(Msg::FocusPane(source_id)).unwrap();
         backend.render();
         let border_text = backend.capture_frame().plain_text();
-        let marks = "Codex 2 ←1";
+        let marks = "Codex ←1";
         let (marks_start, marks_end, marks_row) = border_text
             .lines()
             .enumerate()
@@ -1826,7 +1827,7 @@ mod tests {
         assert_eq!(
             reading(&backend),
             Some(("rq_fedcba".into(), "rq_0a1b2c".into())),
-            "clicking `Codex 2` in Border titlebar mode should open Agent conversations"
+            "clicking `Codex ←1` in Border titlebar mode should open Agent conversations"
         );
 
         // Clicking a non-mark cell on the same border focuses the pane without opening
@@ -1849,6 +1850,42 @@ mod tests {
         }
         assert_eq!(reading(&backend), None);
         assert_eq!(backend.state().focused_pane(), Some(target_id));
+
+        // With agent names off, the title keeps only the request marks, still a link.
+        backend.state_mut().config.pane.show_agent_names = false;
+        backend.render();
+        let unnamed = backend.capture_frame().plain_text();
+        assert!(!unnamed.contains("Codex ←1"), "{unnamed}");
+        let (mark_x, mark_row) = unnamed
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let byte = line.find("←1")?;
+                Some((
+                    unicode_width::UnicodeWidthStr::width(&line[..byte]) as u16,
+                    row as u16,
+                ))
+            })
+            .unwrap_or_else(|| panic!("expected the request mark alone:\n{unnamed}"));
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: mark_x,
+                    y: mark_row,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            reading(&backend),
+            Some(("rq_fedcba".into(), "rq_0a1b2c".into()))
+        );
+        backend.dispatch(Msg::CloseAgentConversations).unwrap();
+        backend.state_mut().config.pane.show_agent_names = true;
 
         {
             let state = backend.state_mut();
@@ -1890,8 +1927,8 @@ mod tests {
 
         // Replacing `codex-2` (incarnation 1) with `codex-3` (incarnation 2) in the same pane
         // disconnects the old request from the new agent: hovering it must not breathe the pane,
-        // and clicking Codex 3's title mark must focus the pane instead of opening `codex-2`'s
-        // conversation.
+        // and clicking the new Codex's title mark (plain `Codex`: the only live one) must focus
+        // the pane instead of opening `codex-2`'s conversation.
         backend.dispatch(Msg::CloseAgentConversations).unwrap();
         {
             let state = backend.state_mut();
@@ -1921,11 +1958,15 @@ mod tests {
             .lines()
             .enumerate()
             .find_map(|(row, line)| {
-                let byte = line.find("Codex 3")?;
+                assert!(
+                    !line.contains("Codex 3"),
+                    "a lone live Codex is not numbered"
+                );
+                let byte = line.find("Codex")?;
                 let col = unicode_width::UnicodeWidthStr::width(&line[..byte]);
                 Some((col as u16 + 1, row as u16))
             })
-            .unwrap_or_else(|| panic!("expected `Codex 3` title mark in frame:\n{text}"));
+            .unwrap_or_else(|| panic!("expected `Codex` title mark in frame:\n{text}"));
         for kind in [
             MouseKind::Down(MouseButton::Left),
             MouseKind::Up(MouseButton::Left),

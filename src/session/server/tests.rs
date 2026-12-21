@@ -6260,6 +6260,7 @@ fn a_resume_command_that_cannot_start_still_leaves_a_working_shell() {
         conversation: test_conversation(),
         launch: missing(),
         attach: None,
+        handle: None,
     };
     let reported = super::program_resume::ProgramResumeLaunch {
         label: "claude".to_string(),
@@ -6346,6 +6347,7 @@ fn a_failed_agent_resume_names_the_failure_and_leaves_a_usable_shell() {
         conversation: test_conversation(),
         launch: failing(),
         attach: None,
+        handle: None,
     };
     // The same failure from a command the agent reported itself (OSC 7577).
     let reported = super::program_resume::ProgramResumeLaunch {
@@ -6467,6 +6469,7 @@ fn a_refused_agent_resume_falls_back_to_attaching() {
             ))
             .expect("resume argv"),
             attach: Some(sh("printf 'attached to it\\n'; exit 1")),
+            handle: None,
         }),
         cwd: None,
         title: None,
@@ -6539,6 +6542,7 @@ fn pane_after_refused_resume(attach: Vec<String>) -> SessionServer {
             conversation: test_conversation(),
             launch: crate::pane::launch::PaneLaunch::direct(sh("exit 1")).expect("resume argv"),
             attach: Some(attach),
+            handle: None,
         }),
         cwd: None,
         title: None,

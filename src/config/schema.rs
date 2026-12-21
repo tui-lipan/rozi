@@ -782,6 +782,9 @@ pub struct PaneConfig {
     pub highlight_focused_border: bool,
     /// Whether the focused pane uses the focused titlebar colors and emphasis.
     pub highlight_focused_titlebar: bool,
+    /// Whether a pane's title names its agent (`Codex 2`) while the session runs more than one.
+    /// Request marks show either way.
+    pub show_agent_names: bool,
     /// Whether moving the mouse over a pane focuses it.
     pub focus_on_hover: bool,
     /// Whether dragging a tiled pane outlines the slot it would drop into.
@@ -884,6 +887,7 @@ impl Default for PaneConfig {
             highlight_focused_background: false,
             highlight_focused_border: true,
             highlight_focused_titlebar: true,
+            show_agent_names: true,
             focus_on_hover: true,
             focus_on_hover_pause_modifier: HoverFocusPauseModifier::default(),
             show_workbar: true,
@@ -3467,6 +3471,7 @@ mod tests {
         );
         assert!(PaneConfig::default().keep_special_borders);
         assert!(PaneConfig::default().highlight_focused_titlebar);
+        assert!(PaneConfig::default().show_agent_names);
         assert_eq!(
             LayoutConfig::default().default,
             crate::layout::model::LayoutKind::Dwindle

@@ -7,10 +7,10 @@ use crate::control::{AgentRequestState, AgentRequestSummary};
 use crate::session::protocol::AgentRef;
 use crate::state::{RequestText, TranscriptMessage};
 use crate::view::agent_requests::{
-    Conversation, agent_name, conversation_requests, conversations, is_follow_up, not_a_reply,
-    pane_of, short_duration, state_word, transcript,
+    Conversation, agent_name, conversation_requests, conversations, has_left, is_follow_up,
+    not_a_reply, pane_of, short_duration, state_word, transcript,
 };
-use crate::view::vocabulary::{ASKING, SEPARATOR, fields};
+use crate::view::vocabulary::{AGENT_CLOSED, ASKING, SEPARATOR, fields};
 use crate::view::widget_keys::{agent_conversations_key, agent_conversations_transcript_key};
 
 const WIDTH: u16 = 110;
@@ -47,16 +47,36 @@ pub(crate) fn agent_conversations_overlay(ctx: &Context<AppRoot>) -> Element {
 /// Who a conversation's agents are, in the order they first spoke, with what each is called.
 struct Speakers {
     agents: Vec<(Option<AgentRef>, String)>,
+    /// The names of those that have left the session; see [`has_left`].
+    closed: Vec<String>,
 }
 
 impl Speakers {
     fn new(state: &crate::state::State, conversation: &Conversation<'_>) -> Self {
-        let mut speakers = Self { agents: Vec::new() };
+        let mut speakers = Self {
+            agents: Vec::new(),
+            closed: Vec::new(),
+        };
         for request in &conversation.requests {
             speakers.add(request.from.as_ref(), from_name(state, request));
             speakers.add(Some(&request.to), to_name(state, request));
         }
+        speakers.closed = speakers
+            .agents
+            .iter()
+            .filter(|(agent, _)| agent.as_ref().is_some_and(|agent| has_left(state, agent)))
+            .map(|(_, name)| name.clone())
+            .collect();
         speakers
+    }
+
+    /// `name`, with a muted mark after it when its agent has left the session.
+    fn name_spans(&self, name: &str, style: Style, muted: Style) -> Vec<Span> {
+        let mut spans = vec![Span::new(name.to_string()).style(style)];
+        if self.closed.iter().any(|closed| closed == name) {
+            spans.push(Span::new(format!(" ({AGENT_CLOSED})")).style(muted.italic()));
+        }
+        spans
     }
 
     fn add(&mut self, agent: Option<&AgentRef>, name: String) {
@@ -680,10 +700,12 @@ fn message_element(
     };
     let header = HStack::new()
         .height(Length::Px(1))
-        .child(Text::from_spans(vec![
-            Span::new(speaker.to_string()).style(voice.bold()),
-            Span::new(format!(" {ASKING} {addressee}")).style(muted),
-        ]))
+        .child(Text::from_spans({
+            let mut spans = speakers.name_spans(speaker, voice.bold(), muted);
+            spans.push(Span::new(format!(" {ASKING} ")).style(muted));
+            spans.extend(speakers.name_spans(addressee, muted, muted));
+            spans
+        }))
         .child(Spacer::new())
         .child(
             Text::new(if tag.is_empty() {

@@ -630,8 +630,14 @@ impl AgentScratch {
     }
 
     /// Give each agent this pane tracks without a handle the next one for its kind, the oldest
-    /// incarnation first. Returns whether it gave out any handle.
-    pub(super) fn assign_handles(&mut self, handles: &mut super::AgentHandles) -> bool {
+    /// incarnation first. The first of `restored`'s kind gets `restored` instead: the handle a
+    /// resumed conversation's agent had before the session restarted. Returns whether it gave out
+    /// any handle.
+    pub(super) fn assign_handles(
+        &mut self,
+        handles: &mut super::AgentHandles,
+        restored: &mut Option<String>,
+    ) -> bool {
         let mut unnamed: Vec<_> = self
             .references
             .values_mut()
@@ -640,7 +646,11 @@ impl AgentScratch {
         unnamed.sort_by_key(|tracked| tracked.incarnation);
         let assigned = !unnamed.is_empty();
         for tracked in unnamed {
-            tracked.handle = Some(handles.next(&tracked.identity));
+            let kind = protocol::agent_handle_kind(&tracked.identity);
+            let own = restored.take_if(|handle| {
+                protocol::split_agent_handle(handle).is_some_and(|(of, _)| of == kind)
+            });
+            tracked.handle = Some(own.unwrap_or_else(|| handles.next(&tracked.identity)));
         }
         assigned
     }
@@ -1252,8 +1262,20 @@ impl SessionServer {
             None => self.panes.get_mut(&pane_id),
         };
         // The snapshot keeps the handle counters, so a handle given out must reach it.
-        if pane.is_some_and(|pane| pane.agent.assign_handles(&mut self.agent_handles)) {
-            self.mark_dirty();
+        if let Some(pane) = pane {
+            let mut restored = pane
+                .agent_resume
+                .as_ref()
+                .and_then(|resume| resume.handle.clone());
+            if pane
+                .agent
+                .assign_handles(&mut self.agent_handles, &mut restored)
+            {
+                if let Some(resume) = pane.agent_resume.as_mut() {
+                    resume.handle = restored;
+                }
+                self.mark_dirty();
+            }
         }
         let agents = self.agent_records(owner, pane_id);
         // A pane being spawned has not been announced, and `pane-spawned` already carries what its

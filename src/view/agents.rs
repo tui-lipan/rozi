@@ -481,7 +481,7 @@ fn live_attachment_rows(
         .remote_target
         .as_ref()
         .map(|target| state.remote_target_label(target));
-    let names = crate::view::agent_names::SessionHandles::of(attachment);
+    let names = crate::view::agent_names::SessionHandles::live(attachment);
     let mut rows = Vec::new();
     for row in crate::view::sidebar::agents::attachment_agent_rows(state, attachment) {
         let Some(identity) = row.identity.clone() else {

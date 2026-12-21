@@ -167,6 +167,7 @@ settings_actions! {
     ToggleHighlightFocusedBackground,
     ToggleHighlightFocusedBorder,
     ToggleHighlightFocusedTitlebar,
+    ToggleAgentNames,
     CycleBorderMode,
     CycleBorderStyle,
     CycleFloatBorderStyle,

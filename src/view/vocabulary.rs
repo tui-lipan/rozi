@@ -64,6 +64,9 @@ pub(crate) const BACKGROUND_RUN: &str = "⧉";
 pub(crate) const ASKING: &str = "→";
 pub(crate) const ANSWERING: &str = "←";
 
+/// After the name of an agent a conversation names that no longer runs in this session.
+pub(crate) const AGENT_CLOSED: &str = "closed";
+
 /// A request between agents: queued until it is typed into its agent, then waiting on its answer.
 pub(crate) const REQUEST_QUEUED: &str = "Queued";
 pub(crate) const REQUEST_ACTIVE: &str = "Asked";

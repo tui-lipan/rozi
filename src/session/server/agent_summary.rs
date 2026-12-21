@@ -64,16 +64,12 @@ impl SessionServer {
                 });
             }
         }
-        let requests = self.agent_requests.summaries();
+        // Numbered among the live agents, as an attached client's agent lists are: an agent that
+        // has left only keeps others numbered in the conversations that name it.
         let handles = protocol::SessionHandles::new(
             summaries
                 .iter()
-                .filter_map(|summary| summary.handle.as_deref())
-                .chain(requests.iter().flat_map(|request| {
-                    [request.from_handle.as_deref(), request.to_handle.as_deref()]
-                        .into_iter()
-                        .flatten()
-                })),
+                .filter_map(|summary| summary.handle.as_deref()),
         );
         for summary in &mut summaries {
             summary.numbered = summary

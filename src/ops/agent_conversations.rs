@@ -954,4 +954,58 @@ mod tests {
             );
         });
     }
+
+    /// An agent that has left the session is marked closed where its conversation names it, so
+    /// its number there is not taken for a live agent's. One in another session is not: its panes
+    /// are not here to ask.
+    #[test]
+    fn a_transcript_marks_agents_that_have_left_the_session_closed() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let render = |instance: &str| {
+                let mut backend = TestBackend::new(AppRoot::default());
+                backend.set_viewport(tui_lipan::Rect {
+                    x: 0,
+                    y: 0,
+                    w: 140,
+                    h: 40,
+                });
+                let (client, _outbound) = SessionClient::test_channel();
+                let mut asked = request("a", "a", 10, AgentRequestState::Answered);
+                asked.from_label = Some("Claude Code".into());
+                asked.to_label = Some("Codex".into());
+                {
+                    let state = backend.state_mut();
+                    state.current_mut().session_attached = true;
+                    state.current_mut().session_name = Some("dev".into());
+                    state.current_mut().session_client = Some(client);
+                    state.current_mut().session_instance = Some(
+                        crate::session::protocol::SessionInstanceId::for_test(instance),
+                    );
+                    state.current_mut().agent_requests = vec![asked];
+                }
+                backend
+                    .dispatch(crate::Msg::RunAction(Action::OpenAgentConversations))
+                    .unwrap();
+                backend
+                    .dispatch(crate::Msg::AgentConversationsOpen("a".into()))
+                    .unwrap();
+                backend.render();
+                backend.advance(std::time::Duration::from_secs(1));
+                backend.render();
+                backend.capture_frame().to_fixed_grid_lines().join("\n")
+            };
+
+            let here = render("test-server");
+            assert!(
+                here.contains("Claude Code (closed) → Codex (closed)"),
+                "both agents of this session have left:\n{here}"
+            );
+            let elsewhere = render("another-server");
+            assert!(
+                elsewhere.contains("Claude Code → Codex") && !elsewhere.contains("(closed)"),
+                "agents of another session are not this client's to call closed:\n{elsewhere}"
+            );
+        });
+    }
 }

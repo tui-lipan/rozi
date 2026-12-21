@@ -31,6 +31,31 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(rerun, reason)
         self.assertIn("macos-latest, desktop macos-latest", reason)
 
+    def test_installer_missing_the_archive_of_a_starved_package(self):
+        target = "aarch64-apple-darwin"
+        package = job(1, f"package {target}", "cancelled")
+        installer = job(2, f"package desktop installer {target}", "failure")
+        download = {"name": "Download the matching CLI archive", "conclusion": "failure"}
+        installer["steps"].append(download)
+        missing = f"Unable to download artifact(s): Artifact not found for name: archive-{target}"
+        annotations = {1: [STARVED], 2: [missing + "\n        Please ensure that ..."]}
+        # Job order in the API response need not follow the dependency graph.
+        jobs = [installer, package]
+        rerun, reason = decide(jobs, annotations, attempt=1, max_attempts=5)
+        self.assertTrue(rerun, reason)
+        self.assertFalse(decide(jobs, annotations, attempt=5, max_attempts=5)[0])
+
+        for case, producer, consumer, errors in (
+            ("other target", dict(package, name="package x86_64-apple-darwin"), installer, [missing]),
+            ("other archive", package, installer, [missing + "-other"]),
+            ("other step", package, dict(installer, steps=[dict(download, name="Build")]), [missing]),
+            ("another error", package, installer, [missing, "build failed"]),
+            ("cancelled", package, dict(installer, conclusion="cancelled"), [missing]),
+        ):
+            with self.subTest(case=case):
+                rerun, reason = decide([producer, consumer], {1: [STARVED], 2: errors}, 1, 5)
+                self.assertFalse(rerun, reason)
+
     def test_leaves_real_failures_and_superseded_runs_alone(self):
         for other in (
             job(3, "windows-latest", "failure"),

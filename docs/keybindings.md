@@ -174,10 +174,10 @@ These actions are available in the command palette, and you can bind them under 
 - `settings`
 - `extensions`
 - `update-rozi` (listed only when a newer release is known)
-- `restart-rozi`
+- `restart-rozi` (not listed in `rozi-desktop`, which you restart by reopening the window)
 - `release-notes` (listed only in builds from a release archive)
 - `tutorial`
-- `power-tutorial`
+- `power-tutorial` (key binding only; the palette's `tutorial` and the welcome card offer it)
 - `open-config`
 - `apply-profile`
 - `collaborators`
@@ -192,7 +192,7 @@ These actions are available in the command palette, and you can bind them under 
 - `restart-session`
 - `upgrade-session` (listed when the attached session runs another rozi release)
 - `edit-scrollback`
-- `scroll-to-top`, `scroll-to-bottom`
+- `scroll-to-top`, `scroll-to-bottom` (key binding only)
 - `copy-last-output`
 - `screenshot-pane` (listed only when a pane has focus)
 - `screenshot-ui`

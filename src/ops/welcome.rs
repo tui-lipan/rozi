@@ -1640,6 +1640,7 @@ mod app_tests {
                 assert!(row("i", "see every key"), "{shown}");
                 assert!(!shown.contains("close current pane"), "{shown}");
                 assert!(shown.contains("start quick tour"), "{shown}");
+                assert!(shown.contains("power tour"), "{shown}");
                 assert!(shown.contains("open guide"), "{shown}");
             }
             // Only the full card has room for the mark and the version under it.
@@ -2371,6 +2372,30 @@ mod app_tests {
                 backend.state().tutorial.as_ref().map(|t| t.stage),
                 Some(TutorialStage::Complete)
             );
+        });
+    }
+
+    /// The palette lists one tutorial, so its first card is where the Power tour starts.
+    #[test]
+    fn the_welcome_starts_the_power_tour_with_n() {
+        crate::test_support::on_large_stack(|| {
+            let _pending = pending_welcome();
+            let mut backend = backend();
+            backend.state_mut().current_mut().session_attached = true;
+            backend
+                .dispatch(Msg::RunAction(Action::OpenTutorial))
+                .unwrap();
+            assert_eq!(
+                backend.state().tutorial.as_ref().unwrap().stage,
+                TutorialStage::Welcome
+            );
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('n'), KeyMods::NONE))
+                .unwrap();
+            let tutorial = backend.state().tutorial.as_ref().unwrap();
+            assert_eq!(tutorial.stage, TutorialStage::Practice);
+            assert_eq!(tutorial.track, TutorialTrack::Power);
         });
     }
 

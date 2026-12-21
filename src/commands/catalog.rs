@@ -477,7 +477,7 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         label: "Power features tour…",
         category: "App",
         default_keys: &[],
-        palette: true,
+        palette: false,
     },
     BuiltinCommand {
         action: Action::ReloadExtensions,
@@ -1061,7 +1061,7 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         default_keys: &[],
         palette: true,
     },
-    // Direct chords rather than command keys: see `literal_default_bindings` in the registry.
+    // Direct chords rather than command keys: see `scroll_binding` in the registry.
     BuiltinCommand {
         action: Action::ScrollPageUp,
         label: "Scroll up one page",
@@ -1081,14 +1081,14 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         label: "Scroll to the top",
         category: "Panes",
         default_keys: &[],
-        palette: true,
+        palette: false,
     },
     BuiltinCommand {
         action: Action::ScrollToBottom,
         label: "Scroll to the bottom",
         category: "Panes",
         default_keys: &[],
-        palette: true,
+        palette: false,
     },
     BuiltinCommand {
         action: Action::ToggleDevtools,

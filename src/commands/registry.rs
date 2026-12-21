@@ -584,6 +584,12 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
             Action::FocusNextAgentNeedingAttention => {
                 crate::ops::agents::next_agent_needing_attention(state).is_some()
             }
+            // rozi-desktop cannot replace itself: the command only says to reopen the window.
+            Action::RestartRozi => {
+                state.config.input.frontend == crate::config::InputFrontend::Terminal
+            }
+            // A tool for working on rozi itself; F12 still opens it in any build.
+            Action::ToggleDevtools => cfg!(debug_assertions),
             _ => true,
         }
 }
@@ -1949,6 +1955,25 @@ mod tests {
         assert!(!command_available(Action::ApplyProfile, &state));
         state.current_mut().session_attached = true;
         assert!(command_available(Action::ApplyProfile, &state));
+    }
+
+    #[test]
+    fn restart_rozi_is_listed_only_in_the_terminal_client() {
+        let mut state = State::new(Config::default(), Theme::default());
+        assert!(palette_visible(Action::RestartRozi, &state));
+        state.config.input.frontend = crate::config::InputFrontend::Desktop;
+        assert!(command_available(Action::RestartRozi, &state));
+        assert!(!palette_visible(Action::RestartRozi, &state));
+    }
+
+    #[test]
+    fn devtools_is_listed_only_in_debug_builds() {
+        let state = State::new(Config::default(), Theme::default());
+        assert!(command_available(Action::ToggleDevtools, &state));
+        assert_eq!(
+            palette_visible(Action::ToggleDevtools, &state),
+            cfg!(debug_assertions)
+        );
     }
 
     #[test]

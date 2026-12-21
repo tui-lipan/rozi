@@ -845,6 +845,10 @@ fn dispatch_action(
         Action::ReloadExtensions => crate::ops::config::reload_extensions(ctx),
         Action::EditScrollback => crate::ops::scrollback::edit_scrollback(ctx),
         Action::CopyLastOutput => crate::ops::last_output::copy_last_output(ctx),
+        Action::ScrollPageUp
+        | Action::ScrollPageDown
+        | Action::ScrollToTop
+        | Action::ScrollToBottom => crate::ops::scrollback::scroll_focused_pane(ctx, action),
         Action::ScreenshotPane => crate::ops::screenshot::screenshot_pane(ctx),
         Action::ScreenshotUi => crate::ops::screenshot::screenshot_ui(ctx),
         Action::TogglePaneRecording => crate::ops::recording::toggle_pane_recording(ctx),

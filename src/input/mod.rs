@@ -168,6 +168,14 @@ pub enum Action {
     ReloadExtensions,
     EditScrollback,
     CopyLastOutput,
+    /// Scroll the focused pane's scrollback one page toward older output.
+    ScrollPageUp,
+    /// Scroll the focused pane's scrollback one page toward the live bottom.
+    ScrollPageDown,
+    /// Show the oldest retained line of the focused pane.
+    ScrollToTop,
+    /// Return the focused pane to its live bottom.
+    ScrollToBottom,
     /// Save the focused pane's visible screen as a PNG, as `capture-pane --render png` draws it.
     ScreenshotPane,
     /// Save the whole client as drawn, without the palette that ran it, as a PNG.
@@ -329,6 +337,10 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::ReloadExtensions,
     Action::EditScrollback,
     Action::CopyLastOutput,
+    Action::ScrollPageUp,
+    Action::ScrollPageDown,
+    Action::ScrollToTop,
+    Action::ScrollToBottom,
     Action::ScreenshotPane,
     Action::ScreenshotUi,
     Action::TogglePaneRecording,
@@ -485,6 +497,10 @@ impl Action {
             Action::ReloadExtensions => "reload-extensions",
             Action::EditScrollback => "edit-scrollback",
             Action::CopyLastOutput => "copy-last-output",
+            Action::ScrollPageUp => "scroll-page-up",
+            Action::ScrollPageDown => "scroll-page-down",
+            Action::ScrollToTop => "scroll-to-top",
+            Action::ScrollToBottom => "scroll-to-bottom",
             Action::ScreenshotPane => "screenshot-pane",
             Action::ScreenshotUi => "screenshot-ui",
             Action::TogglePaneRecording => "toggle-pane-recording",
@@ -643,6 +659,10 @@ impl Action {
             | Action::ReloadExtensions
             | Action::EditScrollback
             | Action::CopyLastOutput
+            | Action::ScrollPageUp
+            | Action::ScrollPageDown
+            | Action::ScrollToTop
+            | Action::ScrollToBottom
             | Action::ScreenshotPane
             | Action::ScreenshotUi
             | Action::TogglePaneRecording

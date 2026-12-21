@@ -6,7 +6,8 @@ pub(crate) mod resize;
 pub(crate) use input::{
     PendingPasteQueue, ReadyPaneInput, forward_key_to_pane, handle_pane_input, handle_pane_mouse,
     handle_pane_scroll, paste_pane_bytes_in_namespace, paste_pane_bytes_in_namespace_now,
-    prepare_pane_paste_in_namespace, send_pane_bytes, send_pane_bytes_now,
+    prepare_pane_paste_in_namespace, scroll_pane_in_namespace, send_pane_bytes,
+    send_pane_bytes_now,
 };
 pub(crate) use notifications::{
     PaneStatusNotification, ToastBody, ToastKey, TrackedToast, confirm_toast,

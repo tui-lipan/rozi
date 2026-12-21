@@ -118,6 +118,29 @@ Bare `n` renames the workspace; `N` renames the pane. See
 Named sessions keep running when you quit; temporary sessions follow the rules in
 [Sessions](sessions.md#leave-rozi).
 
+### Scrollback
+
+These keys need no prefix. On the alternate screen of a full-screen program, they go to the
+program instead.
+
+| Command | Key |
+| --- | --- |
+| Scroll up one page | `Shift+PageUp` |
+| Scroll down one page | `Shift+PageDown` |
+
+Bind them under `[keys]` as `scroll-page-up` and `scroll-page-down`. See
+[Scrollback](terminal.md#scrollback).
+
+Many terminals, Ghostty among them, keep `Shift+PageUp` and `Shift+PageDown` to scroll their own
+history. If the keys do nothing in rozi, unbind them in the terminal (in Ghostty,
+`keybind = shift+page_up=unbind` and `keybind = shift+page_down=unbind`), or bind other keys:
+
+```toml
+[keys]
+scroll-page-up = "ctrl-shift-up"
+scroll-page-down = "ctrl-shift-down"
+```
+
 ### Sidebar
 
 | Command | Command key |
@@ -169,6 +192,7 @@ These actions are available in the command palette, and you can bind them under 
 - `restart-session`
 - `upgrade-session` (listed when the attached session runs another rozi release)
 - `edit-scrollback`
+- `scroll-to-top`, `scroll-to-bottom`
 - `copy-last-output`
 - `screenshot-pane` (listed only when a pane has focus)
 - `screenshot-ui`

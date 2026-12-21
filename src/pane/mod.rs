@@ -1208,6 +1208,11 @@ impl TerminalPane {
         self.screen.borrow().scrollback_offset()
     }
 
+    /// Whether the program in the pane draws on the alternate screen, which has no scrollback.
+    pub fn is_alternate_screen(&self) -> bool {
+        self.screen.borrow().is_alternate_screen()
+    }
+
     pub fn total_scrollback_rows(&self) -> usize {
         let _ = self.finish_history_hydration();
         self.screen.borrow_mut().total_scrollback_rows()

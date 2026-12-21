@@ -1,8 +1,9 @@
 # Terminal engines
 
 Rozi uses tui-lipan's `TerminalScreen`. Native is the default in source, desktop, release
-and nightly builds. All builds include Alacritty. Release and nightly builds also include
-Ghostty. The `native-engine` feature remains available for older build commands.
+and nightly builds. The default `alacritty-engine` feature includes Alacritty.
+The `ghostty-engine` feature also enables Alacritty because tui-lipan bundles them.
+Release and nightly builds include all three engines.
 
 ## Building
 
@@ -11,15 +12,15 @@ The `ghostty-engine` feature builds libghostty-vt from the vendored `tui-lipan-g
 cached in `target/ghostty-vt/`. tui-lipan's `docs/widgets/terminal.md` lists the build variables.
 
 ```bash
-cargo build
-cargo build --features ghostty-engine
+cargo build --no-default-features  # Native only
+cargo build                       # Native and Alacritty
+cargo build --features ghostty-engine  # All three
 ```
 
-The desktop manifest forwards both features. To keep the previous engine, set
-[`terminal_engine`](../docs/configuration.md#session) under `[session]` to `"ghostty"`
-for builds with Ghostty or `"alacritty"` for plain source builds. An explicit Ghostty
-request still falls back to Alacritty when Ghostty is unavailable. Remove the setting
-to return to Native. Start a fresh session and client for the change to take effect.
+The desktop manifest accepts the same flags. The separate `native-engine` feature
+enables native history snapshots. It does not select the emulator. Set
+[`terminal_engine`](../docs/configuration.md#session) under `[session]` and start a fresh
+session and client for the change to take effect.
 
 Release and nightly builds set `GHOSTTY_VT_GLIBC=2.28` inside the manylinux containers and
 `MACOSX_DEPLOYMENT_TARGET=13.0` on macOS, and check both floors on the result. The Linux containers

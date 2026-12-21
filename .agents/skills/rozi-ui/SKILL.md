@@ -54,8 +54,8 @@ Never set `reserve_height` or a backdrop on a layered modal by hand.
 
 Each example is a production view opened by the messages a user's keys send. After changing one
 of these helpers, regenerate the gallery and commit its changes:
-`cargo run --features ui-snapshot --example ui_sketches -- dialogs`. CI fails when a `.txt` is
-out of date. Add a row and a scenario only for a new shape, not for another use of an old one.
+`cargo run --features ui-snapshot --example ui_sketches -- dialogs`. CI fails when the tool no
+longer builds and warns when a `.txt` is out of date. Add a row and a scenario only for a new shape, not for another use of an old one.
 
 ## Add a picker
 

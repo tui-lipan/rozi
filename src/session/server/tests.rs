@@ -2615,7 +2615,7 @@ fn detected_agents(client: &ClientConn) -> Vec<Option<protocol::DetectedAgent>> 
         .collect()
 }
 
-fn clear_outboxes(server: &mut SessionServer, ids: &[ClientId]) {
+pub(super) fn clear_outboxes(server: &mut SessionServer, ids: &[ClientId]) {
     for id in ids {
         let client = server.client_mut(*id).unwrap();
         client.outbox.clear();

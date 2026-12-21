@@ -1180,6 +1180,19 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             request_id,
             response,
         } => crate::ops::attached_control::result(ctx, epoch, request_id, response),
+        Msg::SessionRelayedControl {
+            epoch,
+            relay_id,
+            request,
+        } => crate::ops::controller_relay::run(ctx, epoch, relay_id, request),
+        Msg::RelayedControlAnswered {
+            epoch,
+            relay_id,
+            response,
+        } => {
+            crate::ops::controller_relay::answer(ctx, epoch, relay_id, response);
+            Update::none()
+        }
         Msg::SessionSpawnResult {
             epoch,
             pane_id,

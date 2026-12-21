@@ -1,0 +1,8 @@
+{
+  "relay_id": 1,
+  "request": {
+    "cmd": "pane-close",
+    "target": 2
+  },
+  "type": "relayed-control"
+}

@@ -53,11 +53,11 @@ rozi --session dev split --argv cargo watch -x test
 Both endpoints return the same `{ok, code, data, error}` document and the same tables, so a script
 reads one format either way. `code` appears on failures and is stable for automation.
 
-A session endpoint gives a script no authority an attached client would not have. Opening a pane
-still needs layout control to be free (only one client at a time holds it; see
-[Shared sessions](shared-sessions.md)), typing still respects the session's input lock, and a
-request made on behalf of an extension is refused (see
-[Extensions and detached sessions](#extensions-and-detached-sessions)).
+A session endpoint gives a script no authority an attached client would not have. A layout change
+goes to the client that holds layout control, if one does (see
+[Layout changes while a client holds control](#layout-changes-while-a-client-holds-control)).
+Typing still respects the session's input lock, and a request made on behalf of an extension is
+refused (see [Extensions and detached sessions](#extensions-and-detached-sessions)).
 
 The commands marked `no` in the [command table](#commands) need a UI. Against a session they fail
 with a message saying why: focus, the active workspace, toasts, pickers, actions, and `capture-ui`
@@ -66,6 +66,25 @@ belong to a UI, and a session server has no screen.
 `--session` and `--socket` name different endpoints and cannot be combined. A bare session name
 is a launch target, not a control target: `rozi dev` starts a UI, so `rozi dev list-panes` is
 refused and suggests `--session dev` instead.
+
+### Layout changes while a client holds control
+
+Only one client at a time holds layout control (see [Shared sessions](shared-sessions.md)). While
+one does, a session endpoint does not change the layout itself. It hands `split`, `layout set`,
+`pane set`, `pane move`, `pane swap`, and `pane close` to that client. The client makes the change
+as if it had been asked on its own socket and sends back its answer. This works when its window
+runs on another machine, as it does for a [remote session](remote.md). An agent in a remote pane can
+open panes with `rozi --here split …` while you arrange the session from your laptop.
+
+The client opens the pane in the session on screen, never in its scratchpad, and in the directory
+the command names on the session's host. It runs nothing else that arrives this way. The request
+fails with `not-controller` when the client holding control:
+
+- belongs to a guest, or the request comes from a guest's script;
+- is attached read-only;
+- runs an older rozi that cannot take the request. Update it, or make the change in that window.
+
+`timeout` means the client did not answer within 10 seconds.
 
 ### Sessions on another machine
 
@@ -126,15 +145,17 @@ caller's session. This works after a UI replacement, for panes created while det
 displaying other sessions. It preserves controller, input-lock, and read-only rules. A session
 switch before execution refuses the command. When several local windows show the session,
 `split` prefers the window that controls its layout. If no matching UI is selected, `pane reveal` and
-`focus` return `unsupported`; other UI-authority commands use direct session control, where layout
-control must be free and input locks still apply. Other commands use direct session control.
+`focus` return `unsupported`; other UI-authority commands use direct session control, where a
+layout change goes to the client holding layout control and input locks still apply. Other
+commands use direct session control.
 
-UI authority is available only through a UI on the same host as the command. Inside a remotely
-attached pane, `--here` verifies and targets the remote session, but cannot borrow the local UI's
-controller or input-lock authority across SSH. If that authority is required and no usable UI is
-on the session host, it returns `unsupported` with guidance. Run the mutation through the UI's
-socket on the UI host, detach the controller for layout changes, or unlock input for sends and
-prompts. Read operations and mutations allowed by direct session control still work.
+Inside a remotely attached pane, `--here` verifies and targets the remote session. Layout changes
+reach your window on the other machine through the session (see
+[Layout changes while a client holds control](#layout-changes-while-a-client-holds-control)). Input
+lock authority does not cross SSH: when the lock blocks a send or prompt and no usable UI is on the
+session host, `--here` returns `unsupported` with guidance. Unlock input, or send the command
+through the UI's socket on the UI host. The same applies when the session could not hand a layout
+change to the window holding control.
 
 `--here` refuses absent or stale caller identity. It cannot be combined with `--session`,
 `--socket`, or `--remote`. It supports the same commands as `--session`, plus `pane reveal` and
@@ -629,10 +650,11 @@ alone splits the last tile that way. `--target` splits the pane it names, as it 
 `[[rules]]` and the configured shell are read from the server's config at the moment of the
 `split`, so an edited rule applies to the next one without restarting the session.
 
-A session endpoint refuses `split` when:
+While a client holds layout control, that client opens the pane instead, placing it as a split
+through a UI does and honoring `--focus` (see
+[Layout changes while a client holds control](#layout-changes-while-a-client-holds-control)).
+With no client holding control, a session endpoint refuses `split` when:
 
-- **Another client holds layout control.** Run `rozi --here split …` from a local pane in that
-  session, or run `rozi --socket PATH split …` on the host running the controlling window.
 - **`--focus` is given.** There is no focus to move.
 - **The session has an invalid layout.** Restore a valid session snapshot before adding panes.
 
@@ -839,9 +861,10 @@ A write needs the same layout authority as a person rearranging panes:
 
 - A UI must hold layout control. A follower fails with `not-controller`, and a read-only UI with
   `read-only`.
-- A session endpoint fails with `not-controller` while any client holds layout control, and with
-  `unavailable` for a session that has panes but no layout (the same case in which `split` is
-  refused).
+- A session endpoint hands the write to the client that holds layout control, if one does (see
+  [Layout changes while a client holds control](#layout-changes-while-a-client-holds-control)). It
+  fails with `unavailable` for a session that has panes but no layout (the same case in which
+  `split` is refused).
 - A scratch pane is client-local and has no shared layout, so `pane set` refuses it with
   `unsupported`.
 - A pane the layout does not place fails with `pane-not-found`.

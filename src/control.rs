@@ -387,6 +387,38 @@ impl ControlCommand {
                 | Self::Focus { .. }
         )
     }
+
+    /// The layout writes a session server hands to the client holding layout control, rather than
+    /// refusing them while that client arranges the session.
+    ///
+    /// Each one changes only the shared layout and the panes in it, so the controller can make the
+    /// change itself without racing its own commits. Nothing that acts on the controller's host
+    /// (actions, pickers, focus, scratch panes) is on the list: the request may come from any
+    /// process on the server's host, which is not necessarily the controller's.
+    pub(crate) fn relays_to_controller(&self) -> bool {
+        matches!(
+            self,
+            Self::NewPane { .. }
+                | Self::LayoutSet { .. }
+                | Self::PaneSet { .. }
+                | Self::PaneMove { .. }
+                | Self::PaneSwap { .. }
+                | Self::PaneClose { .. }
+        )
+    }
+
+    /// The panes a relayed layout write names, the calling pane included for a split, so a client
+    /// can refuse one that would land on a pane of its own instead of the session's.
+    pub(crate) fn relayed_targets(&self, source: Option<PaneId>) -> Vec<PaneId> {
+        match self {
+            Self::NewPane { target, .. } => source.into_iter().chain(*target).collect(),
+            Self::PaneSet { target, .. }
+            | Self::PaneMove { target, .. }
+            | Self::PaneClose { target, .. } => vec![*target],
+            Self::PaneSwap { target, with, .. } => vec![*target, *with],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// How many scrollback lines `capture-pane` should include when not using the visible grid.
@@ -3996,6 +4028,7 @@ mod tests {
                 | crate::session::protocol::Capability::RemoteAskerAddress
                 | crate::session::protocol::Capability::NativePaneSnapshot1
                 | crate::session::protocol::Capability::MinimizedPanes => "0.3.2",
+                crate::session::protocol::Capability::ControllerRelay => "0.4.1",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

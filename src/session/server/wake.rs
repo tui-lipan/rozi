@@ -87,6 +87,7 @@ impl SessionServer {
             self.held_submit_deadline(),
             self.agent_wait_deadline(),
             self.capture_wait_deadline(),
+            self.controller_relays.deadline(),
             self.agent_requests.await_deadline(),
             self.recording_deadline(),
             self.heartbeat_deadline(),

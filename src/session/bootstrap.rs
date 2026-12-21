@@ -906,6 +906,11 @@ pub(crate) fn server_message_to_msg(epoch: u64, frame: Frame<ServerMessage>) -> 
                 request_id,
                 response,
             },
+            ServerMessage::RelayedControl { relay_id, request } => Msg::SessionRelayedControl {
+                epoch,
+                relay_id,
+                request,
+            },
             ServerMessage::SendMouseResult {
                 request_id,
                 response,

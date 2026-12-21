@@ -465,8 +465,10 @@ rozi --session tests split --cwd ~/src/api --argv cargo test
 rozi sessions kill tests
 ```
 
-A script has no more authority than an attached client. `split` is refused while any client holds
-layout control, and typing respects the session's input lock. Commands that need a screen — focus,
+A script has no more authority than an attached client. While a client holds layout control,
+`split` and other layout changes go to that client, which makes them
+([details](control.md#layout-changes-while-a-client-holds-control)). Typing respects the session's
+input lock. Commands that need a screen — focus,
 workspace switching, toasts, pickers, actions, and event subscriptions — are refused with a reason.
 See [Control CLI](control.md#two-endpoints) for the full list and
 [Automation recipes](recipes.md) for examples.

@@ -416,6 +416,7 @@ impl SessionServer {
         if is_query
             && !self.holds_agent_wait(id)
             && !self.capture_waits.contains_key(&id)
+            && !self.controller_relays.holds(id)
             && !self.holds_recording_reply(id)
             && !self.holds_deployment_reply(id)
             && !self.holds_invocation_reply(id)
@@ -752,6 +753,10 @@ impl SessionServer {
             } => {
                 self.reload_config_for(&request.command);
                 self.handle_attached_control(client_id, request_id, request)
+            }
+            ClientMessage::RelayedControlResult { relay_id, response } => {
+                self.finish_controller_relay(client_id, relay_id, response);
+                Vec::new()
             }
             ClientMessage::CancelAttachedControl { request_id } => {
                 if let Some(automation) = &self.automation {

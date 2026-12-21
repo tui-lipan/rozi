@@ -33,6 +33,7 @@ mod automation;
 mod browse;
 mod capture_waits;
 mod connection;
+mod controller_relay;
 mod create;
 mod deployment_worker;
 mod deployments;
@@ -277,6 +278,8 @@ pub struct SessionServer {
     /// How long a held Enter waits for its paste to be drawn before it is sent anyway.
     submit_max_delay: Duration,
     capture_waits: HashMap<ClientId, capture_waits::PendingCaptureWait>,
+    /// Layout writes handed to the client holding layout control, waiting for its answer.
+    controller_relays: controller_relay::ControllerRelays,
     attachments: attachments::Attachments,
     /// Pane recordings running now, by id.
     recordings: recordings::Recordings,
@@ -2418,6 +2421,7 @@ impl SessionServer {
             held_submits: HashMap::new(),
             submit_max_delay: prompt_input::SUBMIT_MAX_DELAY,
             capture_waits: HashMap::new(),
+            controller_relays: Default::default(),
             attachments: attachments::Attachments::default(),
             recordings: recordings::Recordings::new(),
             recording_stops: Vec::new(),
@@ -2596,6 +2600,7 @@ impl SessionServer {
         self.poll_pane_runtime();
         self.expire_agent_waits();
         self.resolve_capture_waits();
+        self.expire_controller_relays();
         self.pump_agent_history();
         self.pump_agent_requests();
         self.broadcast_agent_request_changes();

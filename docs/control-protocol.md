@@ -756,13 +756,28 @@ These requests behave differently than against a UI:
 | Any `target` | `source_pane` is ignored, and there is no focused-pane fallback, because a pane id does not say which session it belongs to. A session with one pane resolves to it; otherwise the error lists the pane ids. |
 | `list-panes` | Lists every pane in the session, including exited ones still open, whose `status` is `exited (<CODE>)`. The window controlling the layout closes a pane when its program exits, unless `[pane] hold_on_exit` keeps it open. `workspace` comes from the shared layout, or is `0` when the layout does not place the pane. |
 | `layout-get` | Reads the server's layout document. `client` and every `view_rect` are absent, since there is no screen. `unplaced_panes` lists panes the document does not place. Before anything places a pane, `revision` and `canvas` are null and `workspaces` is empty. |
-| `pane-close` | Removes the pane from the layout document, ends its process, then commits the new revision; a refused request ends nothing. A pane the document does not place is still closed, without a revision. Refused with `not-controller` while any client holds layout control. |
-| `layout-set`, `pane-set`, `pane-move`, `pane-swap` | Applied to the server's layout document and committed as a new revision by client `0`, which every attached client applies. `committed` is always `true`. Refused with `not-controller` while any client holds layout control, and with `unavailable` for a session that has panes but no layout document. |
+| `pane-close` | Removes the pane from the layout document, ends its process, then commits the new revision; a refused request ends nothing. A pane the document does not place is still closed, without a revision. While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). |
+| `layout-set`, `pane-set`, `pane-move`, `pane-swap` | Applied to the server's layout document and committed as a new revision by client `0`, which every attached client applies. `committed` is always `true`. While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). Refused with `unavailable` for a session that has panes but no layout document. |
 | `metrics` | Returns only `sampled_at_unix_ms` and `server`, sampled at request time, so `age_ms` is `0` and `stale` is `false`. |
-| `new-pane` | `focus` must be `false`. Refused with `not-controller` while any client holds layout control. The server reads `[[rules]]` and the shell from its own config, picks the pane id, appends the pane to the resolved workspace (default 1) in the shared layout, and broadcasts the new revision as client `0`. `pty_ready` reports whether the pane's process started. |
+| `new-pane` | While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). Otherwise `focus` must be `false`, and the server reads `[[rules]]` and the shell from its own config, picks the pane id, appends the pane to the resolved workspace (default 1) in the shared layout, and broadcasts the new revision as client `0`. `pty_ready` reports whether the pane's process started. |
 | `send-text`, `send-keys`, `send-mouse` | Refused while the session's input lock is on, which only an attached client can release. |
 | `agent-ask`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`, `agent-cancel` | Answered only by a session server. The calling agent is the one `source_pane` names, when `source_session` is this server; otherwise the caller is not an agent. |
 | Any request with `extension` provenance | Refused. The generation is minted per UI process, so a server cannot check it. |
+
+### Layout writes while a client holds control
+
+While an attached client holds layout control, the server does not commit `new-pane`,
+`layout-set`, `pane-set`, `pane-move`, `pane-swap`, or `pane-close` itself. It passes the request
+to that client and answers with the client's reply, which has the shape a UI endpoint gives. The
+client runs it as a request on its own socket would run. `source_pane` and `caller_context` name
+the pane a split divides, and `cwd` is a directory on the session's host. The client opens the
+pane in the session it shows, never as a client-local scratch pane. It refuses a request that
+names one of its own panes, or that arrives while it shows another session.
+
+The server refuses with `not-controller` instead when the controlling client is a guest's, is
+read-only, or did not negotiate this, and when the request comes from a guest. It answers
+`timeout` when the client gives no reply within 10 seconds, and `not-controller` when control
+changes hands first. Allow 15 seconds for the reply.
 
 ### Extension deployments
 

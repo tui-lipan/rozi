@@ -1888,6 +1888,29 @@
           "type": "object"
         },
         {
+          "description": "This client's answer to a [`ServerMessage::RelayedControl`], carrying its `relay_id`.",
+          "properties": {
+            "relay_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "response": {
+              "$ref": "#/$defs/ControlResponse"
+            },
+            "type": {
+              "const": "relayed-control-result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "relay_id",
+            "response"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Replace one publisher's rows in the pane, leaving every other publisher's alone. An empty\nlist withdraws them; once no agent publisher has rows, the pane falls back to screen\ndetection.",
           "properties": {
             "epoch": {
@@ -7709,6 +7732,29 @@
           "type": "object"
         },
         {
+          "description": "A layout write that reached the server from a pane or script while this client holds layout\ncontrol. The client runs it as a request on its own control socket and answers with\n[`ClientMessage::RelayedControlResult`] carrying `relay_id`.\n\nOnly the layout writes in [`crate::control::ControlCommand::relays_to_controller`] travel\nthis way, and only to an owner's writable controller. The client checks both again.",
+          "properties": {
+            "relay_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "request": {
+              "$ref": "#/$defs/ControlRequest"
+            },
+            "type": {
+              "const": "relayed-control",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "relay_id",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Reply to a [`ClientMessage::SendMouse`] request, carrying its `request_id`.",
           "properties": {
             "request_id": {
@@ -10269,6 +10315,7 @@
     "agent-session-reports",
     "agent-summaries",
     "client-handoff",
+    "controller-relay",
     "drag-and-drop",
     "git-diff",
     "graphics-root-frame-edits",

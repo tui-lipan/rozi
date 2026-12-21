@@ -110,11 +110,16 @@ pub enum Capability {
     /// document, which would bring every minimized pane back, so a client offers minimizing only
     /// when the server supports it.
     MinimizedPanes,
+    /// The server may hand a pane's layout write to the client holding layout control, as
+    /// [`super::ServerMessage::RelayedControl`], and the client answers with
+    /// [`super::ClientMessage::RelayedControlResult`]. Lets an agent on a session's host split
+    /// a pane while the window arranging the session runs on another machine.
+    ControllerRelay,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 26] = [
+    pub const ALL: [Capability; 27] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -126,6 +131,7 @@ impl Capability {
         Capability::AgentSessionReports,
         Capability::AgentSummaries,
         Capability::ClientHandoff,
+        Capability::ControllerRelay,
         Capability::DragAndDrop,
         Capability::GitDiff,
         Capability::GraphicsRootFrameEdits,
@@ -172,6 +178,7 @@ impl Capability {
             Capability::RemoteAskerAddress => "remote-asker-address",
             Capability::NativePaneSnapshot1 => "native-pane-snapshot-1",
             Capability::MinimizedPanes => "minimized-panes",
+            Capability::ControllerRelay => "controller-relay",
         }
     }
 
@@ -201,6 +208,7 @@ impl Capability {
             | Self::RemoteAskerAddress
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
+            Self::ControllerRelay => "0.4.1",
         }
     }
 

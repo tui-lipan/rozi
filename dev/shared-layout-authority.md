@@ -32,7 +32,9 @@ layout revision. A lost response does not undo an accepted transaction, and disc
 leave a successful pane unplaced.
 
 Headless `new-pane` resolves its explicit append policy and invokes the same transaction with
-server authorship. It cannot bypass a controller. Initial UI and profile panes are published
+server authorship. It cannot bypass a controller. While one holds the lease, headless layout writes
+go to it instead (`controller-relay`, `src/session/server/controller_relay.rs`): the controller
+runs them through its control path and commits its own revision, so nothing races its commits. Initial UI and profile panes are published
 serially, with only confirmed server panes and the current creation in each document. Only one
 shared spawn is in flight per attachment. Ordinary layout publications wait behind that
 transaction and the remaining creation queue, so they cannot publish unstarted placeholders.

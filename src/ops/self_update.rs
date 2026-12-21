@@ -40,7 +40,7 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.self_update.generation += 1;
     let generation = ctx.state.self_update.generation;
     let phase = match channel {
-        UpdateChannel::Managed => UpdatePhase::Downloading {
+        UpdateChannel::Managed | UpdateChannel::ManagedDesktop => UpdatePhase::Downloading {
             downloaded: 0,
             total: None,
         },
@@ -90,6 +90,9 @@ pub(crate) fn start(ctx: &mut Context<AppRoot>) -> Update {
                     stop,
                     &link,
                 ),
+                (UpdateChannel::ManagedDesktop, _) => {
+                    install_managed_desktop(generation, &running, &link)
+                }
                 _ => install_managed(generation, &running, &link),
             };
             link.send(Msg::SelfUpdateFinished { generation, result });
@@ -409,7 +412,93 @@ fn install_managed(
         installation.command_path(),
         &result.version.to_string(),
     );
+    crate::platform::install::prune_unused_versions(&installation);
+    let env = crate::platform::paths::PlatformEnv::from_process();
+    if crate::platform::install::is_desktop_installed(&env) {
+        let desktop = crate::platform::install::desktop_from_platform_env(&env);
+        crate::platform::install::adopt_existing_desktop(&env, &desktop);
+        let outcome = desktop
+            .install_version(result.version.clone())
+            .map_err(|error| crate::platform::install::describe_desktop_error(&error))
+            .and_then(|_| crate::platform::install::finalize_desktop_activation(&env, &desktop));
+        if let Err(detail) = outcome {
+            reporter.send(SelfUpdateEvent::Output(vec![format!(
+                "rozi-desktop was not updated: {detail}"
+            )]));
+        }
+    }
     newer_than_running(result.version, running, "rozi's installer")
+}
+
+/// rozi-desktop's own installer, in this process: fetch the newest signed desktop release with
+/// progress, activate it (adopting a DMG bundle or Windows MSI launcher on first update), run
+/// platform integration and pruning, and update a managed `rozi` CLI alongside it when one exists.
+fn install_managed_desktop(
+    generation: u64,
+    running: &semver::Version,
+    link: &CommandLink<Msg>,
+) -> std::result::Result<semver::Version, String> {
+    use crate::platform::install::InstallError;
+    const UNMANAGED: &str = "this rozi-desktop is not managed by its installer";
+    let describe = |error: InstallError| match error {
+        InstallError::Unmanaged => UNMANAGED.to_string(),
+        error => crate::platform::install::describe_desktop_error(&error),
+    };
+    let reporter = Arc::new(DownloadReporter {
+        generation,
+        link: Mutex::new(link.clone()),
+        last: Mutex::new(None),
+    });
+    let env = crate::platform::paths::PlatformEnv::from_process();
+    let desktop =
+        crate::platform::install::desktop_from_platform_env_with_progress(&env, reporter.clone());
+    let checked = desktop.check_latest().map_err(describe)?;
+    if !checked.managed && !crate::platform::install::is_desktop_installed(&env) {
+        return Err(UNMANAGED.to_string());
+    }
+    let latest = checked.latest;
+    if latest <= *running {
+        return Err(format!(
+            "the newest release is v{latest}, not newer than this one"
+        ));
+    }
+    crate::ops::update_check::claim_notice(&latest);
+    reporter.send(SelfUpdateEvent::Resolved(
+        crate::ops::update_check::offer_for(latest.clone(), running.clone()),
+    ));
+    crate::platform::install::adopt_existing_desktop(&env, &desktop);
+    // Also when `latest` is already the managed version: this window runs something else (an
+    // older DMG dragged over the app), and installing the active version repairs the app.
+    let installed_version = desktop.install_version(latest).map_err(describe)?.version;
+    if let Err(detail) = crate::platform::install::finalize_desktop_activation(&env, &desktop) {
+        reporter.send(SelfUpdateEvent::Output(vec![format!(
+            "rozi-desktop integration: {detail}"
+        )]));
+    }
+    // Keep a managed `rozi` CLI in step when one is installed; leave Homebrew/cargo/mise CLIs
+    // alone because the desktop app can share any protocol-compatible CLI.
+    let cli = crate::platform::install::from_platform_env(&env);
+    if let Ok(cli_state) = cli.current_state()
+        && cli_state
+            .as_ref()
+            .and_then(|state| state.active.as_ref())
+            .is_some_and(|active| *active < installed_version)
+    {
+        match cli.install_version(installed_version.clone()) {
+            Ok(cli_result) => {
+                let _ = crate::skill::refresh_after_update(
+                    cli.command_path(),
+                    &cli_result.version.to_string(),
+                );
+                crate::platform::install::prune_unused_versions(&cli);
+            }
+            Err(error) => reporter.send(SelfUpdateEvent::Output(vec![format!(
+                "the rozi command was not updated: {}",
+                crate::platform::install::describe_error(&error)
+            )])),
+        }
+    }
+    newer_than_running(installed_version, running, "rozi's installer")
 }
 
 /// `installed`, when it is a release this client can move to; otherwise why the update left

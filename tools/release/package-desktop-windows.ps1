@@ -18,6 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not derive the Windows Installer product
 
 Copy-Item "$repository/LICENSE", "$repository/THIRD_PARTY_NOTICES.md" $payloadPath
 Copy-Item "$repository/assets/logo.ico" "$payloadPath/rozi.ico"
+[IO.File]::WriteAllText((Join-Path $payloadPath 'version'), $Version, [Text.UTF8Encoding]::new($false))
 
 & "$env:WIX/bin/candle.exe" -nologo -wx -arch x64 "-dVersion=$Version" "-dProductCode=$productCode" "-dPayload=$payloadPath" -out $object "$repository/packaging/desktop/windows/rozi.wxs"
 if ($LASTEXITCODE -ne 0) { throw 'WiX could not compile the installer' }

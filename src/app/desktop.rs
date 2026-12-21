@@ -66,8 +66,13 @@ pub unsafe fn run_desktop(
     } else {
         cli::parse_cli_args(args).map_err(invalid_input)?
     };
+    let mut resume = None;
     let cli = match parsed {
         ParsedCli::Run(cli) => cli,
+        ParsedCli::ResumeHandoff(id) => {
+            resume = Some(id);
+            CliArgs::default()
+        }
         ParsedCli::Help { .. } | ParsedCli::SessionsHelp => {
             print_help();
             return Ok(());
@@ -81,6 +86,10 @@ pub unsafe fn run_desktop(
             cli::print_version();
             return Ok(());
         }
+        ParsedCli::ApiDescribe => {
+            cli::run_api_describe_cli()?;
+            return Ok(());
+        }
         _ => {
             return Err(
                 invalid_input("use rozi for command-line control and administration").into(),
@@ -88,15 +97,33 @@ pub unsafe fn run_desktop(
         }
     };
     apply_config_path(cli.config_path.clone());
+    if let Err(error) = crate::platform::install::desktop_from_process().recover_if_managed() {
+        return Err(io::Error::other(format!(
+            "managed desktop installation recovery failed: {error}"
+        ))
+        .into());
+    }
     platform::server_lifecycle::check_host_supported().map_err(io::Error::other)?;
     platform::desktop_identity::set()?;
     platform::desktop_drop::init();
 
-    let companion = platform::paths::find_desktop_companion()?;
-    let environment_warning = platform::login_environment::prepare_desktop_environment(&companion)
+    let bootstrap = platform::paths::find_bootstrap_desktop_companion()?;
+    let environment_warning = platform::login_environment::prepare_desktop_environment(&bootstrap)
         .err()
         .map(|err| format!("Could not prepare the desktop environment: {err}"));
+    // Re-resolve after the login shell updated PATH so a compatible CLI installed through
+    // Homebrew, cargo, mise, or `rozi install` is preferred over the bundled fallback copy.
+    let companion = platform::paths::find_desktop_companion().unwrap_or(bootstrap);
     platform::paths::use_desktop_companion(companion);
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(bundle) = platform::desktop_identity::app_bundle_root(&exe)
+    {
+        platform::paths::record_desktop_bundle_path(
+            &platform::paths::PlatformEnv::from_process(),
+            &bundle,
+        );
+    }
 
     let input_frontend = if cfg!(target_os = "macos") {
         config::InputFrontend::MacosDesktop
@@ -107,7 +134,7 @@ pub unsafe fn run_desktop(
     let (guard, listener) = match loaded.config.desktop_second_instance {
         DesktopSecondInstance::NewWindow => (None, None),
         DesktopSecondInstance::Focus => {
-            let focus_primary = !new_window && cli == CliArgs::default();
+            let focus_primary = !new_window && resume.is_none() && cli == CliArgs::default();
             match platform::desktop_instance::claim(
                 focus_primary,
                 token.as_ref().map(ActivationToken::as_str),
@@ -118,10 +145,12 @@ pub unsafe fn run_desktop(
             }
         }
     };
-    let _instance = guard;
 
     let mut plan = StartupPlan::resolve(&cli, loaded);
     plan.messages.extend(environment_warning);
+    if let Some(id) = resume {
+        plan.session = super::relaunch::resume_session(&id, &mut plan.messages);
+    }
     // Bring SSH prompts into the client. The startup task prepares the askpass broker before
     // launching an attach, including when the window was opened without a terminal.
     crate::session::remote::askpass::claim_terminal();
@@ -138,11 +167,19 @@ pub unsafe fn run_desktop(
         bold_is_bright: plan.config.desktop_bold_is_bright,
         window_size: plan.config.desktop_window_size,
     };
-    let mut root = client_root(plan);
+    let handover = crate::state::HandoverSlot::default();
+    let mut root = client_root(plan).with_handover(handover.clone());
     root.watch_hangup = false;
     root.desktop_listener = listener;
     let result = frontend(app, root, token, window);
+    // Release the primary-instance lock before handing over so the replacement window claims it.
+    drop(guard);
     crate::session::remote::askpass::shutdown();
+    if result.is_ok()
+        && let Some(handover) = handover.take()
+    {
+        super::relaunch::hand_over_desktop(handover);
+    }
     result
 }
 

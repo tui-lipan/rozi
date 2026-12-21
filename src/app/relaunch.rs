@@ -41,6 +41,35 @@ pub(super) fn hand_over(handover: Handover) -> ! {
     }
 }
 
+/// Replace this desktop process with the build `handover` names.
+pub(super) fn hand_over_desktop(handover: Handover) -> ! {
+    let Handover {
+        candidate,
+        handoff_id,
+    } = handover;
+    let path = candidate.path.clone();
+    if !candidate.unchanged() {
+        let message = format!(
+            "not restarted: {} changed after it was checked. Your sessions are still running; reopen rozi-desktop.",
+            path.display()
+        );
+        crate::platform::desktop_identity::report_startup_error(&message);
+        std::process::exit(1);
+    }
+    let args = [OsString::from(RESUME_FLAG), OsString::from(handoff_id)];
+    match crate::platform::relaunch::replace_desktop_process(&path, &args) {
+        Ok(code) => std::process::exit(code),
+        Err(error) => {
+            let message = format!(
+                "could not start {}: {error}. Your sessions are still running; reopen rozi-desktop.",
+                path.display()
+            );
+            crate::platform::desktop_identity::report_startup_error(&message);
+            std::process::exit(1)
+        }
+    }
+}
+
 /// What a relaunched client starts with: the sessions the handoff names. A handoff that cannot be
 /// read opens Sessions instead, where every session the previous process held is still listed.
 ///

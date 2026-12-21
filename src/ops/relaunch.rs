@@ -56,11 +56,12 @@ fn open_with(
     expected: Option<Version>,
     note: Option<String>,
 ) -> Update {
-    if ctx.cell_size().is_some() {
+    let is_desktop = ctx.cell_size().is_some();
+    if is_desktop && crate::ops::window_registry::has_multiple_windows() {
         crate::pane::pty_events::notify_error(
             ctx,
-            "Restart rozi-desktop",
-            "Close the window and reopen rozi-desktop to restart it.",
+            "Close other windows first",
+            "Close the other rozi-desktop windows, then run Restart rozi again.",
         );
         return Update::none();
     }
@@ -81,8 +82,12 @@ fn open_with(
     }
     Update::full_with_command(ctx.link().command(move |link| {
         std::thread::spawn(move || {
-            let result = crate::relaunch::candidate::find(expected.as_ref())
-                .map_err(|missing| missing.to_string());
+            let result = if is_desktop {
+                crate::relaunch::candidate::find_desktop(expected.as_ref())
+            } else {
+                crate::relaunch::candidate::find(expected.as_ref())
+            }
+            .map_err(|missing| missing.to_string());
             link.send(Msg::RelaunchCandidate { generation, result });
         });
     }))

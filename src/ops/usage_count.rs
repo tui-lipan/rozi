@@ -241,7 +241,7 @@ impl Report {
 /// name here, and the counter has to learn it, before it can be counted as itself.
 fn install_name(source: InstallSource) -> &'static str {
     match source {
-        InstallSource::Managed => "managed",
+        InstallSource::Managed | InstallSource::ManagedDesktop => "managed",
         InstallSource::Cargo => "cargo",
         InstallSource::Mise => "mise",
         InstallSource::Homebrew => "homebrew",

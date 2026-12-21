@@ -428,6 +428,27 @@ pub fn data_dir(env: &PlatformEnv) -> PathBuf {
     xdg_style_dir(env.xdg_data_home.as_ref(), &env.home, ".local/share")
 }
 
+/// Base data directory used by managed `rozi-desktop` installations:
+/// `$XDG_DATA_HOME/rozi-desktop` (else `~/.local/share/rozi-desktop`) on Unix;
+/// `%LOCALAPPDATA%\rozi-desktop` on Windows.
+pub fn desktop_data_dir(env: &PlatformEnv) -> PathBuf {
+    const DESKTOP_DIR: &str = "rozi-desktop";
+    if let Some(root) = &env.rozi_runtime_dir {
+        return root.join("desktop-data");
+    }
+    if cfg!(windows)
+        && let Some(local_appdata) = &env.local_appdata
+    {
+        return local_appdata.join(DESKTOP_DIR);
+    }
+    let base = env
+        .xdg_data_home
+        .clone()
+        .or_else(|| env.home.as_ref().map(|home| home.join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from(".local/share"));
+    base.join(DESKTOP_DIR)
+}
+
 /// User-installed extension manifests and executable payloads (`data_dir/extensions`).
 pub fn extensions_dir(env: &PlatformEnv) -> PathBuf {
     data_dir(env).join("extensions")
@@ -549,6 +570,71 @@ pub fn managed_command_path(env: &PlatformEnv) -> PathBuf {
             .as_ref()
             .map(|home| home.join(".local/bin/rozi"))
             .unwrap_or_else(|| PathBuf::from(".local/bin/rozi"))
+    }
+}
+
+/// The default entry point owned by a managed `rozi-desktop` installation:
+/// - Linux/other Unix: `$HOME/.local/bin/rozi-desktop` (symlink into `desktop_data_dir/versions/<v>/`)
+/// - macOS: `$HOME/Applications/rozi.app` (or the active bundle path via [`resolve_desktop_command_path`])
+/// - Windows: `%LOCALAPPDATA%\rozi-desktop\bin\rozi-desktop.exe` (stable launcher beside `active`)
+pub fn managed_desktop_command_path(env: &PlatformEnv) -> PathBuf {
+    if cfg!(windows) {
+        desktop_data_dir(env).join("bin").join("rozi-desktop.exe")
+    } else if cfg!(target_os = "macos") {
+        env.home
+            .as_ref()
+            .map(|home| home.join("Applications/rozi.app"))
+            .unwrap_or_else(|| PathBuf::from("Applications/rozi.app"))
+    } else {
+        env.home
+            .as_ref()
+            .map(|home| home.join(".local/bin/rozi-desktop"))
+            .unwrap_or_else(|| PathBuf::from(".local/bin/rozi-desktop"))
+    }
+}
+
+const DESKTOP_BUNDLE_RECORD: &str = "bundle-path";
+
+/// Resolve the active `rozi-desktop` command/bundle path on this host.
+///
+/// On macOS, a user may have dragged `rozi.app` to `/Applications`, `~/Applications`, or another
+/// folder. When running inside a `.app` bundle, that bundle is authoritative; otherwise we check
+/// the recorded bundle path, then `/Applications/rozi.app`, then `~/Applications/rozi.app`.
+pub fn resolve_desktop_command_path(env: &PlatformEnv) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(bundle) = super::desktop_identity::app_bundle_root(&exe)
+        {
+            return bundle;
+        }
+        let record = desktop_data_dir(env).join(DESKTOP_BUNDLE_RECORD);
+        if let Ok(raw) = fs::read_to_string(&record) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let recorded = PathBuf::from(trimmed);
+                if recorded.is_absolute() && recorded.exists() {
+                    return recorded;
+                }
+            }
+        }
+        let system_app = PathBuf::from("/Applications/rozi.app");
+        if system_app.exists() {
+            return system_app;
+        }
+    }
+    managed_desktop_command_path(env)
+}
+
+/// Record the macOS `.app` bundle location so CLI commands (`rozi update`, `rozi update --rollback`)
+/// can locate an app installed outside the default folder.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn record_desktop_bundle_path(env: &PlatformEnv, bundle: &std::path::Path) {
+    let dir = desktop_data_dir(env);
+    if fs_security::ensure_private_dir(&dir).is_ok()
+        && let Some(text) = bundle.to_str()
+    {
+        let _ = fs::write(dir.join(DESKTOP_BUNDLE_RECORD), format!("{text}\n"));
     }
 }
 
@@ -896,29 +982,107 @@ pub(crate) fn rozi_executable() -> io::Result<PathBuf> {
     }
 }
 
-/// Find the terminal binary installed alongside the desktop client or available on PATH.
+/// Find a protocol-compatible `rozi` binary on `PATH` or in the managed CLI location, falling back
+/// to the sibling `rozi` bundled alongside `rozi-desktop`.
 pub(crate) fn find_desktop_companion() -> io::Result<PathBuf> {
     let sibling = std::env::current_exe()?.with_file_name(desktop_companion_name());
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    find_desktop_companion_in(sibling, &paths)
+    let env = PlatformEnv::from_process();
+    let managed = managed_command_path(&env);
+    find_desktop_companion_with(sibling, Some(managed), &paths, is_compatible_rozi_cli)
+}
+
+/// The `rozi` that reads the login environment before it is loaded. The bundled sibling comes
+/// first: it is the same release as this window, while whatever `rozi` the launcher's bare `PATH`
+/// holds may predate the capture this step runs. [`find_desktop_companion`] picks the CLI the
+/// window uses afterwards.
+pub(crate) fn find_bootstrap_desktop_companion() -> io::Result<PathBuf> {
+    let sibling = std::env::current_exe()?.with_file_name(desktop_companion_name());
+    if let Ok(resolved) = sibling.canonicalize()
+        && super::command::program_exists(&resolved.to_string_lossy())
+    {
+        return Ok(resolved);
+    }
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let env = PlatformEnv::from_process();
+    let managed = managed_command_path(&env);
+    find_desktop_companion_with(sibling, Some(managed), &paths, |_| true)
 }
 
 fn desktop_companion_name() -> String {
     format!("rozi{}", std::env::consts::EXE_SUFFIX)
 }
 
-fn find_desktop_companion_in(sibling: PathBuf, paths: &std::ffi::OsStr) -> io::Result<PathBuf> {
+fn is_compatible_rozi_cli(path: &std::path::Path) -> bool {
+    let Ok(output) = super::command::run_bounded_argv_command(
+        path,
+        &["--version"],
+        std::time::Duration::from_secs(2),
+        4096,
+    ) else {
+        return false;
+    };
+    if output.status != Some(0) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    version_output_is_protocol_compatible(&text)
+}
+
+fn version_output_is_protocol_compatible(text: &str) -> bool {
+    let mut lines = text.lines();
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    if !first.starts_with("rozi ") {
+        return false;
+    }
+    let mut protocol_max = None;
+    for line in lines {
+        if let Some(value) = line.strip_prefix("protocol_max=") {
+            protocol_max = value.trim().parse::<u32>().ok();
+        }
+    }
+    protocol_max.is_some_and(|generation| {
+        (crate::session::protocol::MIN_SUPPORTED_PROTOCOL
+            ..=crate::session::protocol::PROTOCOL_VERSION)
+            .contains(&generation)
+    })
+}
+
+fn find_desktop_companion_with(
+    sibling: PathBuf,
+    managed: Option<PathBuf>,
+    paths: &std::ffi::OsStr,
+    is_compatible: impl Fn(&std::path::Path) -> bool,
+) -> io::Result<PathBuf> {
     let name = desktop_companion_name();
-    std::iter::once(sibling)
-        .chain(std::env::split_paths(paths).map(|dir| dir.join(&name)))
-        .filter_map(|path| path.canonicalize().ok())
-        .find(|path| super::command::program_exists(&path.to_string_lossy()))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "install the matching rozi binary alongside rozi-desktop or on PATH",
-            )
-        })
+    let canonical_sibling = sibling.canonicalize().ok();
+    let mut seen = Vec::new();
+    let external = std::env::split_paths(paths)
+        .map(|dir| dir.join(&name))
+        .chain(managed);
+    for candidate in external {
+        let Ok(resolved) = candidate.canonicalize() else {
+            continue;
+        };
+        if canonical_sibling.as_ref() == Some(&resolved) || seen.contains(&resolved) {
+            continue;
+        }
+        seen.push(resolved.clone());
+        if super::command::program_exists(&resolved.to_string_lossy()) && is_compatible(&resolved) {
+            return Ok(resolved);
+        }
+    }
+    if let Some(sibling_path) = canonical_sibling
+        && super::command::program_exists(&sibling_path.to_string_lossy())
+    {
+        return Ok(sibling_path);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "install a compatible rozi binary on PATH or alongside rozi-desktop",
+    ))
 }
 
 /// This binary's own path, injected into spawned processes as `ROZI_BIN`.
@@ -1532,7 +1696,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_companion_is_found_on_path_after_the_sibling_disappears() {
+    fn desktop_companion_prefers_compatible_path_and_falls_back_to_sibling() {
         let root = tempfile::tempdir().unwrap();
         let install = root.path().join("install");
         fs::create_dir(&install).unwrap();
@@ -1548,12 +1712,47 @@ mod tests {
         }
 
         let paths = std::env::join_paths([&install]).unwrap();
-        let discover = || find_desktop_companion_in(sibling.clone(), &paths);
-        assert_eq!(discover().unwrap(), sibling.canonicalize().unwrap());
-        fs::remove_file(&sibling).unwrap();
-        assert_eq!(discover().unwrap(), installed.canonicalize().unwrap());
+        // A compatible CLI on PATH wins over the bundled sibling.
+        assert_eq!(
+            find_desktop_companion_with(sibling.clone(), None, &paths, |_| true).unwrap(),
+            installed.canonicalize().unwrap()
+        );
+        // An incompatible CLI on PATH is skipped, falling back to the bundled sibling.
+        assert_eq!(
+            find_desktop_companion_with(sibling.clone(), None, &paths, |_| false).unwrap(),
+            sibling.canonicalize().unwrap()
+        );
+        // Removing PATH binary falls back to sibling; removing both returns NotFound.
         fs::remove_file(&installed).unwrap();
-        assert_eq!(discover().unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            find_desktop_companion_with(sibling.clone(), None, &paths, |_| true).unwrap(),
+            sibling.canonicalize().unwrap()
+        );
+        fs::remove_file(&sibling).unwrap();
+        assert_eq!(
+            find_desktop_companion_with(sibling, None, &paths, |_| true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn protocol_compatibility_checks_rozi_version_banner_and_window() {
+        let min = crate::session::protocol::MIN_SUPPORTED_PROTOCOL;
+        let max = crate::session::protocol::PROTOCOL_VERSION;
+        assert!(version_output_is_protocol_compatible(&format!(
+            "rozi 0.4.0\nprotocol_min={min}\nprotocol_max={max}\n"
+        )));
+        assert!(version_output_is_protocol_compatible(&format!(
+            "rozi 0.3.0\nprotocol_min={min}\nprotocol_max={min}\n"
+        )));
+        assert!(!version_output_is_protocol_compatible(&format!(
+            "rozi 9.9.9\nprotocol_min={}\nprotocol_max={}\n",
+            max + 1,
+            max + 2
+        )));
+        assert!(!version_output_is_protocol_compatible("not-rozi 1.0.0\n"));
     }
 
     #[test]

@@ -6,6 +6,7 @@ target="${2:?pass the macOS target}"
 desktop="${3:?pass the desktop binary}"
 cli="${4:?pass the CLI binary}"
 output="${5:?pass the output directory}"
+archive_output="${6:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 case "$target" in
     x86_64-apple-darwin) arch=x86_64 ;;
@@ -129,6 +130,16 @@ if [[ "$identity" != - ]]; then
     ditto -c -k --keepParent "$app" "$stage/notary.zip"
     notarize "$stage/notary.zip" "$app"
     spctl --assess --type execute --verbose=2 "$app"
+fi
+
+if [[ -n "$archive_output" ]]; then
+    mkdir -p "$archive_output"
+    archive_output="$(cd "$archive_output" && pwd)"
+    archive_stem="rozi-desktop-$version-$target"
+    archive_stage="$stage/archive"
+    mkdir -p "$archive_stage/$archive_stem"
+    ditto "$app" "$archive_stage/$archive_stem/rozi.app"
+    COPYFILE_DISABLE=1 tar --no-xattrs -czf "$archive_output/$archive_stem.tar.gz" -C "$archive_stage" "$archive_stem"
 fi
 
 dmg="$output/$stem.dmg"

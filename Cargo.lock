@@ -1918,8 +1918,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "relswap"
 version = "0.0.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73bab226160fe65a96491507a40b0f53e7efd777bb59a05e6d6c68f971b3b377"
+source = "git+https://github.com/tui-lipan/relswap?rev=d4458bf85eb41e056b228ac52b8f0a1eea76e8bb#d4458bf85eb41e056b228ac52b8f0a1eea76e8bb"
 dependencies = [
  "base64",
  "chrono",

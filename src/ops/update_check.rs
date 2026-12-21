@@ -43,6 +43,7 @@ impl AvailableUpdate {
     pub(crate) fn update_command(&self) -> Option<&'static str> {
         match self.source {
             InstallSource::Managed => Some("rozi update"),
+            InstallSource::ManagedDesktop => None,
             source => source.upgrade_command(),
         }
     }
@@ -52,6 +53,7 @@ impl AvailableUpdate {
     pub(crate) fn channel(&self) -> Option<crate::state::UpdateChannel> {
         match self.source {
             InstallSource::Managed => Some(crate::state::UpdateChannel::Managed),
+            InstallSource::ManagedDesktop => Some(crate::state::UpdateChannel::ManagedDesktop),
             source => source
                 .upgrade_command()
                 .map(|command| crate::state::UpdateChannel::Command { command, source }),
@@ -78,6 +80,7 @@ impl AvailableUpdate {
                 format!("run `{command}` or use command Update rozi")
             }
             (Some(command), _) => format!("run `{command}`"),
+            (None, InstallSource::ManagedDesktop) => "use command Update rozi".to_string(),
             (None, InstallSource::SystemPackage) => "update with your package manager".to_string(),
             (None, _) => "see https://rozi.tui-lipan.dev/installation".to_string(),
         };
@@ -555,6 +558,12 @@ mod tests {
     fn toast_body_mentions_commands_only_when_it_can_run_the_update() {
         let body = update(InstallSource::Managed).toast_body(true);
         assert!(body.ends_with("run `rozi update` or use command Update rozi"));
+        let body = update(InstallSource::ManagedDesktop).toast_body(true);
+        assert!(body.ends_with("use command Update rozi"), "{body}");
+        assert_eq!(
+            update(InstallSource::ManagedDesktop).channel(),
+            Some(crate::state::UpdateChannel::ManagedDesktop)
+        );
         let body = update(InstallSource::SystemPackage).toast_body(true);
         assert!(body.ends_with("update with your package manager"), "{body}");
         let body = update(InstallSource::Unknown).toast_body(true);

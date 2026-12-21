@@ -191,8 +191,11 @@ pub fn valid_session_name(name: &str) -> bool {
 /// Whether `rozi update --rollback` can reach the build a session was started with: only an
 /// install the install scripts manage keeps the previous version to go back to.
 fn rollback_available() -> bool {
-    crate::platform::install_source::detect_current()
-        == crate::platform::install_source::InstallSource::Managed
+    matches!(
+        crate::platform::install_source::detect_current(),
+        crate::platform::install_source::InstallSource::Managed
+            | crate::platform::install_source::InstallSource::ManagedDesktop
+    )
 }
 
 /// What to do about local session `name` when its server runs a build this one cannot attach to,

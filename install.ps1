@@ -2,6 +2,7 @@
 param(
     [string]$Version,
     [switch]$AddToPath,
+    [switch]$Desktop,
     [switch]$Help
 )
 
@@ -254,9 +255,10 @@ function Write-Failed([string]$Operation, [string]$Detail) {
 function Show-Usage {
     @"
 Usage:
-  .\install.ps1 [-Version VERSION] [-AddToPath]
+  .\install.ps1 [-Version VERSION] [-Desktop] [-AddToPath]
 
 The default version is the current GitHub release. -Version selects an exact release archive.
+-Desktop installs the native window and its matching CLI for your user account.
 ROZI_RELEASE_BASE_URL may point at an HTTPS release mirror, and ROZI_RELEASE_LATEST_URL
 selects an HTTPS /releases/latest redirect endpoint whose final URL must contain a v-prefixed tag.
 
@@ -721,16 +723,23 @@ function Inspect-And-ExtractZip(
     }
 }
 
-function Invoke-ManagedCli([string]$Payload) {
+function Invoke-ManagedCli([string]$Payload, [bool]$InstallDesktop) {
     $help = (& $Payload --help 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0 -or $help -notmatch '(?m)(^|\s)install(?:\s|$)') {
         Fail "verified archive payload has no 'install' command; no managed files were changed"
+    }
+    $installArgs = @('install')
+    if ($InstallDesktop) {
+        if ($help -notmatch '(?m)(^|\s)install --desktop(?:\s|$)') {
+            Fail 'this release predates the desktop bootstrap option. See https://rozi.tui-lipan.dev/installation#install-the-native-window'
+        }
+        $installArgs += '--desktop'
     }
     # The longest wait in the run, and the row turns through all of it now that the spinner has its
     # own thread - which is why this went back to a plain call. Polling the process here bought the
     # same animation at the cost of redirected streams and a wait loop to get wrong.
     Write-Active 'Signature' 'verifying signed release'
-    $output = (& $Payload install 2>&1 | Out-String).Trim()
+    $output = (& $Payload @installArgs 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) {
         $output = $output -replace '^rozi: installation failed:\s*', ''
         if ($output -match '(?i)release verification error|certificate|signature') {
@@ -742,7 +751,11 @@ function Invoke-ManagedCli([string]$Payload) {
     }
     Write-Done 'Signature' 'Ed25519 verified'
     Write-Active 'Install' 'activating command'
-    Write-Done 'Install' '%LOCALAPPDATA%\rozi\bin\rozi.exe'
+    if ($InstallDesktop) {
+        Write-Done 'Install' 'Rozi application launcher'
+    } else {
+        Write-Done 'Install' '%LOCALAPPDATA%\rozi\bin\rozi.exe'
+    }
 }
 
 # Answer whether a PATH value already names `$Directory`, comparing entries the way Windows
@@ -896,7 +909,7 @@ function Add-ManagedBinToPath {
     }
 }
 
-function Install-Version([string]$ResolvedVersion, [bool]$AddPath) {
+function Install-Version([string]$ResolvedVersion, [bool]$AddPath, [bool]$InstallDesktop) {
     $target = Get-Target
     $stem = "rozi-$ResolvedVersion-$target"
     $archiveName = "$stem.zip"
@@ -944,7 +957,7 @@ function Install-Version([string]$ResolvedVersion, [bool]$AddPath) {
             Fail "archive payload version does not match requested release $ResolvedVersion"
         }
         # The managed CLI verifies the signed archive and installs its companions beside rozi.exe.
-        Invoke-ManagedCli $payload
+        Invoke-ManagedCli $payload $InstallDesktop
         if ($AddPath) { Add-ManagedBinToPath }
 
         Write-Host ''
@@ -952,6 +965,9 @@ function Install-Version([string]$ResolvedVersion, [bool]$AddPath) {
         # painted in the wordmark's own gradient so the result reads as the same object the banner
         # announced.
         Write-Host "$($script:COk)$($script:GlyphOk)$($script:CReset) $(Format-Gradient "Installed $ResolvedVersion")"
+        if ($InstallDesktop) {
+            Write-Host '  Open Rozi from Start.'
+        }
         Write-CommandHint (Get-ManagedBinDirectory)
     } finally {
         if (Test-Path -LiteralPath $temporaryRoot) {
@@ -988,7 +1004,7 @@ try {
     Write-Host "$(Format-Gradient "rozi $Version")  $($script:CDim)$($script:GlyphSep)  $($script:CViolet)$target$($script:CReset)"
     Write-Host ''
     Write-Done 'Resolve' $resolvedDetail
-    Install-Version $Version ([bool]$AddToPath)
+    Install-Version $Version ([bool]$AddToPath) ([bool]$Desktop)
     $script:ExitCode = 0
 } catch {
     # Unconditionally, before anything else prints: an exception can land while a step is active,

@@ -1279,13 +1279,19 @@ mod tests {
 
         // The late-returning connection must be shut down immediately without sending `Hello`.
         let mut peer_end = listener.accept().expect("late connect accepted");
-        peer_end
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
+        // macOS refuses socket options with EINVAL once the other end has already shut down, which
+        // is the outcome under test arriving first.
+        if let Err(error) = peer_end.set_read_timeout(Some(Duration::from_secs(3))) {
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
+        }
         let mut buf = [0u8; 16];
-        let n = peer_end
-            .read(&mut buf)
-            .expect("peer end should observe immediate EOF");
-        assert_eq!(n, 0, "cancelled bridge must not send Hello or stay open");
+        match peer_end.read(&mut buf) {
+            Ok(n) => assert_eq!(n, 0, "cancelled bridge must not send Hello or stay open"),
+            Err(error) => assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset,
+                "peer end should observe the connection closed: {error}"
+            ),
+        }
     }
 }

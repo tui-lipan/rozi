@@ -1,0 +1,30 @@
+ rozi    1 ·1 ╭──────────────────────────────────────────────────────────────────────╮        󰛤 dev
+              │                                                                      │
+              │  Welcome to rozi                                                     ▐
+              │                                                                      ▐
+              │  Tiled terminals for keyboard and mouse, humans and agents — with    ▐
+              │  sessions still running when you come back.                          ▐
+              │                                                                      ▐
+              │  ╭────────────────┬───────────────────────────────────────────────╮  ▐
+              │  │ in rozi        │ means                                         │  ▐
+              │  ├────────────────┼───────────────────────────────────────────────┤  ▐
+              │  │ session        │ your terminals; named ones keep running       │  ▐
+              │  │ ephemeral      │ throwaway session; closes when you leave      │  ▐
+              │  │ pane           │ one terminal; new ones tile beside it         │  ▐
+              │  │ workspace      │ a screen of panes; nine per session           │  ▐
+              │  ╰────────────────┴───────────────────────────────────────────────╯  ▐
+              │                                                                      ▐
+              │  Keyboard: tap Ctrl+A, then a key below (pause for hints) — or       ▐
+              │  hold Alt+key.                                                       │
+              │  Mouse: point or click to focus · Ctrl+RMB for menu · Alt+drag to    │
+              │  move.                                                               │
+              │  Case: capital hints mean Shift — h and H are different keys (h      │
+              │  focuses, H swaps).                                                  │
+              │                                                                      │
+              │                                                                      │
+              │  Quick tour  1 Make it yours (theme, bars & borders)  ·  2 Try it    │
+              │  live (5 steps)                                                      │
+              │                                                                      │
+              │  start quick tour Enter   try live Space   power tour n              │
+              │  open guide Ctrl+L   skip Esc                                        │
+              ╰──────────────────────────────────────────────────────────────────────╯

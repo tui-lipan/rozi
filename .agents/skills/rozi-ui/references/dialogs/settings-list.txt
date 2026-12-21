@@ -1,0 +1,23 @@
+ rozi    1 ·1   2   3   4   5
+
+
+
+
+                  ╭Settings──────────────────────────────────────────────────────╮
+                  │ Search settings…                                       20/20 │
+                  │──────────────────────────────────────────────────────────────│
+                  │ Appearance   Bars   Motion   Input   Alerts   Sessions   All │
+                  │                                                              │
+                  │ Theme                                                   Rozi ▐
+                  │ Nerd icons                                           Enabled ▐
+                  │                                                              ▐
+                  │ Background                                                   ▐
+                  │ Follows terminal                                    Disabled ▐
+                  │ Highlight focused                                   Disabled │
+                  │ Terminal padding                                     V0 · H0 │
+                  │ Unfocused dim                                            Off │
+                  │                                                              │
+                  │ Borders                                                      │
+                  │ Mode…                                               Separate │
+                  │ Style…                                               Rounded │
+                  ╰──────────────────────────────────────────────────────────────╯

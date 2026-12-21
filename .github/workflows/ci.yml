@@ -182,6 +182,17 @@ jobs:
       - name: Check THIRD_PARTY_NOTICES.md is current
         if: ${{ !cancelled() }}
         run: python3 tools/release/third_party_notices.py --check
+      # Builds the sketch tool, which nothing else compiles: a change that breaks it fails here.
+      # A gallery grid that no longer matches only warns. It shows agents what the dialogs look
+      # like, and a new command or setting on master would otherwise fail every open pull request.
+      - name: Check the dialog gallery
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run --locked --features ui-snapshot --example ui_sketches -- dialogs
+          if ! git diff --quiet -- '.agents/skills/rozi-ui/references/dialogs/*.txt'; then
+            git diff --stat -- '.agents/skills/rozi-ui/references/dialogs/*.txt'
+            echo "::warning title=Dialog gallery is out of date::Regenerate it with: cargo run --features ui-snapshot --example ui_sketches -- dialogs"
+          fi
 
   desktop:
     name: desktop ${{ matrix.os }}

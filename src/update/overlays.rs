@@ -1540,6 +1540,59 @@ mod tests {
         });
     }
 
+    /// A modal layered over another one fades it, through `view::stack_modal`. Reset all opens over
+    /// Keybindings, which stays open beneath it.
+    #[test]
+    fn a_layered_dialog_dims_the_overlay_beneath_it() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.animations.enabled = false;
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 30,
+            });
+            // Reset all asks only when there is an override to remove.
+            backend.state_mut().config.key_sources.insert(
+                "close".into(),
+                crate::config::KeyOverrideSpec::replace(Vec::new()),
+            );
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::ToggleHelp))
+                .unwrap();
+            let row_color = |backend: &mut TestBackend<AppRoot>| {
+                backend.render();
+                let frame = backend.capture_frame();
+                let (y, x) = frame
+                    .to_fixed_grid_lines()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(y, line)| {
+                        let chars: Vec<char> = line.chars().collect();
+                        let target: Vec<char> = "Copy mode".chars().collect();
+                        chars
+                            .windows(target.len())
+                            .position(|window| window == target.as_slice())
+                            .map(|x| (y, x))
+                    })
+                    .expect("Keybindings lists Copy mode");
+                frame.cell(x as u16, y as u16).fg
+            };
+            let open = row_color(&mut backend);
+
+            backend.dispatch(Msg::KeybindingResetAll).unwrap();
+            let behind = row_color(&mut backend);
+            assert!(
+                frame(&mut backend).contains("Reset all keybindings?"),
+                "the dialog opened"
+            );
+            assert_ne!(open, behind, "Keybindings recedes behind Reset all");
+        });
+    }
+
     #[test]
     fn help_filter_uses_picker_style_body_chrome() {
         crate::test_support::on_large_stack(|| {

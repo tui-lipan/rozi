@@ -26,7 +26,12 @@ use tui_lipan::TestBackend;
 use tui_lipan::core::event::{MouseEvent, MouseKind};
 use tui_lipan::{FloatRect, KeyMods, Rect};
 
-const SCENARIOS: [(&str, &str, fn()); 24] = [
+const SCENARIOS: [(&str, &str, fn()); 25] = [
+    (
+        "dialogs",
+        "one real example of each shared dialog, written beside the rozi-ui skill",
+        dialogs,
+    ),
     (
         "session-compatibility",
         "in-window version badge, Upgrade session, and capability-disabled actions",
@@ -196,13 +201,144 @@ fn write_png(backend: &mut TestBackend<AppRoot>, name: &str) {
     println!("wrote {}", path.display());
 }
 
+/// Where the `dialogs` gallery goes: checked in beside the skill that tells agents to reuse these
+/// dialogs, so they can see what each one looks like before building a screen.
+const DIALOG_GALLERY: &str = ".agents/skills/rozi-ui/references/dialogs";
+
+/// One representative of each shared dialog, rendered from the production views through the same
+/// messages a user's keys send. The text is the grid an agent reads; the PNG keeps colour, the
+/// selection pill and the armed state, which text drops.
+fn dialogs() {
+    use rozi::input::Action;
+    use rozi::session::remote::RemoteTarget;
+    use rozi::state::SessionPickerState;
+    use tui_lipan::{KeyCode, KeyEvent};
+
+    fn backend() -> TestBackend<AppRoot> {
+        let mut backend = TestBackend::new(AppRoot::default());
+        backend.set_viewport(viewport(100, 30));
+        let state = backend.state_mut();
+        state.config.animations.enabled = false;
+        state.config.animations.picker = rozi::layout::anim::PickerAnimationStyle::Off;
+        state.current_mut().session_name = Some("dev".into());
+        backend
+    }
+    fn write(backend: &mut TestBackend<AppRoot>, name: &str) {
+        backend.render();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIALOG_GALLERY);
+        std::fs::create_dir_all(&dir).expect("create the gallery");
+        let png = backend
+            .capture_ui_snapshot()
+            .to_png_default()
+            .expect("encode png");
+        let path = dir.join(format!("{name}.png"));
+        std::fs::write(&path, png).expect("write png");
+        // Trailing blanks trimmed: they carry nothing, and Git flags them.
+        let lines = backend.capture_frame().to_fixed_grid_lines();
+        let mut text: String = lines
+            .iter()
+            .map(|line| format!("{}\n", line.trim_end()))
+            .collect();
+        text.truncate(text.trim_end().len());
+        text.push('\n');
+        std::fs::write(path.with_extension("txt"), text).expect("write text");
+        println!("wrote {}", path.display());
+    }
+    fn session_picker(backend: &mut TestBackend<AppRoot>) {
+        let state = backend.state_mut();
+        state.show_session_picker = true;
+        let host = RemoteTarget::Alias("workbox".into());
+        state
+            .remote
+            .hosts
+            .seed(&state.config.remote, std::slice::from_ref(&host), &[], &[]);
+        state.remote.hosts.get_mut(&host).unwrap().probe = rozi::state::HostProbe::Reached;
+        state.session_picker = Some(SessionPickerState::new(
+            [
+                ("dev", None, 3),
+                ("notes", None, 1),
+                ("api", Some("workbox"), 2),
+            ]
+            .into_iter()
+            .map(|(name, host, panes)| DiscoveredSession {
+                name: name.into(),
+                host: host.map(str::to_string),
+                remote_target: host.map(|host| RemoteTarget::Alias(host.into())),
+                origin: Default::default(),
+                ephemeral: false,
+                status: DiscoveredSessionStatus::Running {
+                    terminal_engine: None,
+                    panes,
+                    clients: 0,
+                    has_layout: true,
+                    effective_protocol: None,
+                    rozi_version: None,
+                },
+            })
+            .collect(),
+        ));
+    }
+    let key = |code| KeyEvent::new(code, KeyMods::NONE);
+
+    let mut picker = backend();
+    picker
+        .dispatch(Msg::RunAction(Action::TogglePalette))
+        .unwrap();
+    write(&mut picker, "search-picker");
+
+    let mut tabs = backend();
+    session_picker(&mut tabs);
+    write(&mut tabs, "tabbed-picker");
+    tabs.send_key(key(KeyCode::Down)).unwrap();
+    tabs.send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
+        .unwrap();
+    write(&mut tabs, "armed-row");
+
+    let mut prompt = backend();
+    prompt.dispatch(Msg::RunAction(Action::RenamePane)).unwrap();
+    write(&mut prompt, "text-prompt");
+
+    let mut dialog = backend();
+    // Reset all asks only when there is an override to remove.
+    dialog.state_mut().config.key_sources.insert(
+        "close".into(),
+        rozi::config::KeyOverrideSpec::replace(Vec::new()),
+    );
+    dialog.dispatch(Msg::RunAction(Action::ToggleHelp)).unwrap();
+    dialog.dispatch(Msg::KeybindingResetAll).unwrap();
+    write(&mut dialog, "choice-dialog");
+
+    let mut settings = backend();
+    settings
+        .dispatch(Msg::RunAction(Action::OpenSettings))
+        .unwrap();
+    write(&mut settings, "settings-list");
+
+    let mut card = backend();
+    card.state_mut().current_mut().session_attached = true;
+    card.dispatch(Msg::RunAction(Action::OpenTutorial)).unwrap();
+    write(&mut card, "card");
+
+    let mut toast = backend();
+    toast
+        .dispatch(Msg::BackgroundError {
+            title: "Could not save the layout",
+            message: "The profile file is read-only.".into(),
+        })
+        .unwrap();
+    write(&mut toast, "toast");
+}
+
 fn welcome() {
     for (width, height) in [(140, 42), (96, 39), (100, 30), (80, 24)] {
         let mut backend = TestBackend::new(AppRoot::default());
         backend.set_viewport(viewport(width, height));
         let state = backend.state_mut();
         state.config.animations.enabled = false;
-        state.show_welcome = true;
+        state.current_mut().session_attached = true;
+        backend
+            .dispatch(Msg::RunAction(rozi::input::Action::OpenTutorial))
+            .expect("open the welcome");
         backend.render();
         write_png(&mut backend, &format!("welcome-{width}x{height}"));
     }
@@ -851,6 +987,8 @@ fn agent_picker() {
         sessions: Vec::new(),
         projects: Vec::new(),
         agents: vec![rozi::session::protocol::AgentSummary {
+            handle: None,
+            numbered: false,
             answered: 0,
             blocker: None,
             session: "backend".into(),
@@ -1573,6 +1711,7 @@ fn sidebar_agents() {
         claude.agents = vec![
             reference(10, Some("fix")).into(),
             AgentRecord {
+                handle: None,
                 answered: 0,
                 request_task: None,
                 task_updated_at_unix_ms: None,
@@ -1607,6 +1746,8 @@ fn sidebar_agents() {
             sessions: Vec::new(),
             agents: vec![
                 AgentSummary {
+                    handle: None,
+                    numbered: false,
                     answered: 0,
                     blocker: None,
                     session: "backend".into(),
@@ -1621,6 +1762,8 @@ fn sidebar_agents() {
                     screen_title: None,
                 },
                 AgentSummary {
+                    handle: None,
+                    numbered: false,
                     answered: 0,
                     blocker: None,
                     session: "backend".into(),
@@ -1920,6 +2063,8 @@ fn sidebar_projects() {
         snapshot.projects[0].session = "eph-other".into();
         snapshot.projects[0].branch = Some("fix/long-branch-name-with-unicode-修正".into());
         snapshot.agents.push(rozi::session::protocol::AgentSummary {
+            handle: None,
+            numbered: false,
             answered: 0,
             blocker: None,
             session: "eph-other".into(),

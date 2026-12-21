@@ -822,13 +822,7 @@ fn nest_modal(ctx: &Context<AppRoot>, modal: Modal, depth: u16) -> Modal {
     if depth == 0 {
         return modal;
     }
-    modal
-        .reserve_height(crate::view::stacked_reserve(
-            ctx,
-            ACTION_PALETTE_MAX_HEIGHT_PERCENT,
-            depth,
-        ))
-        .backdrop_style(receding_backdrop(ctx))
+    crate::view::stack_modal(ctx, modal, ACTION_PALETTE_MAX_HEIGHT_PERCENT, depth)
 }
 
 /// Shared category navigation. Query inputs retain keyboard focus while tabs accept clicks.

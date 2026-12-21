@@ -163,7 +163,8 @@ pub(super) struct DialogChrome<'a> {
     /// An inline caption above the hints. See [`PromptCaption`] for what each kind costs the
     /// chrome.
     pub(super) caption: Option<PromptCaption<'a>>,
-    /// Fade whatever is already on screen behind this dialog. See [`PromptChrome::dim_behind`].
+    /// Fade whatever is already on screen behind this dialog. A stacked dialog always does. See
+    /// [`PromptChrome::dim_behind`].
     pub(super) dim_behind: bool,
     /// When this dialog stacks on a list overlay, pin it below that overlay's top.
     pub(super) parent_reserve_percent: Option<u16>,
@@ -225,8 +226,9 @@ pub(super) fn dialog_overlay(
     body = body.child(dialog_button_row(ctx, &close, buttons));
 
     let mut modal = match parent_reserve_percent {
-        Some(parent) => action_palette_modal(ctx, title)
-            .reserve_height(crate::view::stacked_reserve(ctx, parent, layers)),
+        Some(parent) => {
+            crate::view::stack_modal(ctx, action_palette_modal(ctx, title), parent, layers)
+        }
         None => action_palette_modal(ctx, title),
     }
     .on_close(ctx.link().callback(move |_| close.clone()))

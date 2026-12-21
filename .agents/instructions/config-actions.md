@@ -7,6 +7,25 @@
   `cargo test --lib every_bindable_action_has_exactly_one_builtin_command` checks parity.
   Keep binding resolution and availability in [the registry](../../src/commands/registry.rs)
   for Help and palettes. Parse `[keys]` run/send commands in [config/input.rs](../../src/config/input.rs).
+- A catalog entry's `default_keys` are command keys: each works after the prefix and with the held
+  modifier. A key that needs no prefix, such as `Shift+PageUp`, is a literal chord from
+  `binding_exprs` (see `scroll_binding` and `zoom_bindings`). Adding a bound action changes the
+  row count `help_filter_uses_picker_style_body_chrome` expects.
+- Every bindable action appears in the Keybindings dialog (`Ctrl+A ?`). Its Global, Modes, Unbound
+  and All tabs show and change every key and write `[keys]`. A command with no default key is
+  found and bound there, so it needs no palette row to be discoverable.
+- The palette lists a built-in only with `palette: true` in the catalog. Toggles and preferences
+  stay behind **Settings…**, whose aliases in `command_palette_aliases` answer their names, and
+  `preferences_are_grouped_behind_settings` enforces it. When the palette shows a row, use the
+  narrowest of the registry's three rules:
+  - `command_available` disables the action itself. Its key no longer matches and falls through
+    to the terminal, and the palette drops the row.
+  - `palette_visible` hides a row that does nothing in the current state while its key still runs
+    and explains why.
+  - `action_disabled_reason` greys a row with its reason, for a missing role or a server
+    capability the user should know about.
+  Extension commands use the manifest's `hidden` and the runtime `command-visibility` in
+  [command_visibility.rs](../../src/ops/command_visibility.rs) instead.
 - For a new or renamed key, update the serde model in [config/file.rs](../../src/config/file.rs)
   or its sibling, [the reference](../../docs/configuration.md) and [the example](../../examples/config.toml).
   Use `#key = value` for inert defaults and `# prose` for comments. `cargo test --lib reference_example`

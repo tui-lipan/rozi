@@ -1,0 +1,24 @@
+ rozi    1 ·1   2   3   4   5
+
+
+
+
+                    ╭Commands──────────────────────────────────────────────────╮
+                    │ Search commands…                                   44/44 │
+                    │──────────────────────────────────────────────────────────│
+                    │ Panes                                                    ▐
+                    │ New pane                                           Enter ▐
+                    │ New floating pane                            Shift+Enter ▐
+                    │ Split right                                              ▐
+                    │ Split down                                               │
+                    │ Close pane                                             w │
+                    │ Rename pane                                            N │
+                    │ Enable pane synchronization                              │
+                    │ Pane logging                                             │
+                    │ Paste from clipboard                                   v │
+                    │                                                          │
+                    │ Workspace                                                │
+                    │ Rename workspace                                       n │
+                    │ Resize mode                                            r │
+                    │ Layouts…                                               M │
+                    ╰──────────────────────────────────────────────────────────╯

@@ -99,8 +99,10 @@ fn doctor_reports_without_creating_user_directories() {
     assert_eq!(fields["config_warnings"], "0");
     let engines = if cfg!(feature = "ghostty-engine") {
         "alacritty,ghostty,native"
-    } else {
+    } else if cfg!(feature = "alacritty-engine") {
         "alacritty,native"
+    } else {
+        "native"
     };
     assert_eq!(fields["terminal_engines"], engines);
     assert_eq!(fields["terminal_engine"], "native");

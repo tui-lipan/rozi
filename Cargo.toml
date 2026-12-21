@@ -46,9 +46,9 @@ exclude = [
 [dependencies]
 # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
 tui-lipan = { version = "0.56.2", features = [
-  "terminal",
-  "terminal-images",
-  "terminal-serde",
+  "terminal-rust",
+  "terminal-core-images",
+  "terminal-core-serde",
   "clipboard-images",
   "theme-reload",
   "file-tree-watch",
@@ -92,6 +92,10 @@ schemars = { version = "1.2.2", features = ["semver1"], optional = true }
 jsonschema = { version = "0.56", default-features = false }
 
 [features]
+# Keep plain source builds compatible. Use --no-default-features for Native only.
+default = ["alacritty-engine"]
+alacritty-engine = ["tui-lipan/terminal"]
+
 # Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
 # for `capture-pane --render png`; this only turns those tests on. Rozi captures run the built
 # binary; see the `rozi-ui-snapshot` skill.
@@ -108,9 +112,9 @@ windows-launcher = []
 
 # Include Ghostty as a selectable engine. Release and nightly builds enable this
 # feature and require Zig 0.17. Native remains the default in all builds.
-ghostty-engine = ["tui-lipan/terminal-ghostty"]
+ghostty-engine = ["alacritty-engine", "tui-lipan/terminal-ghostty"]
 
-# Compatibility alias. The terminal feature already provides Native.
+# Native is always available. This feature enables native history snapshots.
 native-engine = []
 
 # Regenerates the checked-in control API JSON Schema from the types that actually serialize the
@@ -231,6 +235,27 @@ codegen-units = 1
 # catch_unwind is tui-lipan's input worker, and terminal restore runs from the
 # panic hook, which still fires under abort.
 panic = "abort"
+
+# Extension action schemas run off the terminal paint and parser paths.
+# Optimize the validator and its pattern matchers for size while retaining
+# the same schema dialects, offline reference policy and error reporting.
+[profile.release.package.jsonschema]
+opt-level = "s"
+
+[profile.release.package.referencing]
+opt-level = "s"
+
+[profile.release.package.fancy-regex]
+opt-level = "s"
+
+[profile.release.package.regex-automata]
+opt-level = "s"
+
+[profile.release.package.regex-syntax]
+opt-level = "s"
+
+[profile.release.package.aho-corasick]
+opt-level = "s"
 
 [profile.release-debug]
 inherits = "release"

@@ -23,6 +23,7 @@ pub enum TerminalEngine {
 impl TerminalEngine {
     /// The engines this build can run, in `--version` order.
     pub(crate) const COMPILED: &'static [Self] = &[
+        #[cfg(feature = "alacritty-engine")]
         Self::Alacritty,
         #[cfg(feature = "ghostty-engine")]
         Self::Ghostty,
@@ -75,10 +76,11 @@ fn default_engine() -> TerminalEngine {
 /// tests and tools that need a screen without pane setup.
 pub(crate) fn screen(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
     let kind = match active() {
-        TerminalEngine::Native => TerminalEngineKind::Native,
+        #[cfg(feature = "alacritty-engine")]
+        TerminalEngine::Alacritty => TerminalEngineKind::Alacritty,
         #[cfg(feature = "ghostty-engine")]
         TerminalEngine::Ghostty => TerminalEngineKind::Ghostty,
-        _ => TerminalEngineKind::Alacritty,
+        _ => TerminalEngineKind::Native,
     };
     TerminalScreen::with_engine(kind, rows, cols, scrollback)
 }

@@ -878,15 +878,14 @@ fn load_config_from_text(text: &str, path: &Path) -> LoadedConfig {
     )
 }
 
-/// A known engine missing from this build quietly falls back to Alacritty,
-/// so one config works across builds. An unknown name warns and keeps the default.
+/// Keep the Alacritty fallback for configs shared with Ghostty builds.
+/// Native-only builds quietly use Native for both known alternatives.
 fn terminal_engine(name: &str, warnings: &mut Vec<String>) -> crate::pane::engine::TerminalEngine {
     use crate::pane::engine::TerminalEngine;
     match name {
-        "alacritty" => TerminalEngine::Alacritty,
         "ghostty" if cfg!(feature = "ghostty-engine") => TerminalEngine::Ghostty,
-        "native" => TerminalEngine::Native,
-        "ghostty" => TerminalEngine::Alacritty,
+        "alacritty" | "ghostty" if cfg!(feature = "alacritty-engine") => TerminalEngine::Alacritty,
+        "native" | "alacritty" | "ghostty" => TerminalEngine::Native,
         other => {
             warnings.push(format!(
                 "Ignored session.terminal_engine {other:?} (expected \"ghostty\", \"alacritty\", or \"native\")"
@@ -3517,23 +3516,26 @@ on_open = { send = "danger\n" }
     }
 
     #[test]
-    fn a_terminal_engine_this_build_lacks_falls_back_to_alacritty_and_unknown_ones_warn() {
+    fn a_terminal_engine_this_build_lacks_falls_back_and_unknown_ones_warn() {
         use crate::pane::engine::TerminalEngine;
         let path = Path::new("test.toml");
+        let fallback = if cfg!(feature = "alacritty-engine") {
+            TerminalEngine::Alacritty
+        } else {
+            TerminalEngine::Native
+        };
         let expected = if cfg!(feature = "ghostty-engine") {
             TerminalEngine::Ghostty
         } else {
-            TerminalEngine::Alacritty
+            fallback
         };
         let loaded = load_config_from_text("[session]\nterminal_engine = \"ghostty\"\n", path);
         assert_eq!(loaded.config.session.terminal_engine, expected);
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
         let loaded = load_config_from_text("[session]\nterminal_engine = \"alacritty\"\n", path);
-        assert_eq!(
-            loaded.config.session.terminal_engine,
-            TerminalEngine::Alacritty
-        );
+        assert_eq!(loaded.config.session.terminal_engine, fallback);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
         let loaded = load_config_from_text("", path);
         assert_eq!(

@@ -121,6 +121,7 @@ pub(crate) fn layout_committed(
 ) -> Update {
     if let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) {
         confirm_shared_spawn(attachment, rev, author, &layout);
+        attachment.drop_overtaken_closes(&layout);
     }
     if epoch != ctx.state.runtime_epoch {
         background_layout_committed(&mut ctx.state, epoch, rev, author, layout);
@@ -355,6 +356,11 @@ pub(crate) fn layout_rejected(
     current_rev: u64,
     layout: Option<SharedLayout>,
 ) -> Update {
+    if let Some(layout) = &layout
+        && let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch)
+    {
+        attachment.drop_overtaken_closes(layout);
+    }
     if reject_shared_spawn(&mut ctx.state, epoch, current_rev, layout.as_ref()) {
         return Update::full();
     }
@@ -699,14 +705,12 @@ fn background_spawn_result(
         live = reply.ok;
         // Keep the placeholder open until the deferred close can repair focus, Scrollable
         // state, and pane retention when this attachment returns to the foreground in control.
-        if failed_transaction
-            && !attachment
-                .pending_background_closes
-                .contains(&(reply.pane_id, reply.generation))
-        {
-            attachment
-                .pending_background_closes
-                .push((reply.pane_id, reply.generation));
+        if failed_transaction {
+            attachment.defer_close(crate::state::DeferredClose {
+                pane_id: reply.pane_id,
+                generation: reply.generation,
+                placed: false,
+            });
         }
     }
     if !reply.ok && attachment.is_controller() {

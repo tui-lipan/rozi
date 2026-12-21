@@ -358,6 +358,7 @@ pub(crate) fn attached(
         if !reconnect {
             reset_state_for_shared_seed(&mut ctx.state);
         }
+        ctx.state.current_mut().drop_overtaken_closes(&layout);
         crate::layout::shared::apply_shared_layout(ctx, &layout, layout_rev);
         let mut open_pane_in = None;
         if let Some((workspace_index, pane_id)) = ctx.state.pending_initial_window_target.take()

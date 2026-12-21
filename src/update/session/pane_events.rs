@@ -504,15 +504,11 @@ pub(crate) fn exited(
                 attachment
                     .recent_pane_exits
                     .record(pane_id, generation, code);
-            }
-            if should_defer
-                && !attachment
-                    .pending_background_closes
-                    .contains(&(pane_id, generation))
-            {
-                attachment
-                    .pending_background_closes
-                    .push((pane_id, generation));
+                attachment.defer_close(crate::state::DeferredClose {
+                    pane_id,
+                    generation,
+                    placed: true,
+                });
             }
         }
         return Update::none();
@@ -583,15 +579,12 @@ pub(crate) fn exited(
             .shared
             .as_ref()
             .is_some_and(|shared| shared.controller.is_none());
-        if lease_free
-            && should_close
-            && !attachment
-                .pending_background_closes
-                .contains(&(pane_id, generation))
-        {
-            attachment
-                .pending_background_closes
-                .push((pane_id, generation));
+        if lease_free && should_close {
+            attachment.defer_close(crate::state::DeferredClose {
+                pane_id,
+                generation,
+                placed: true,
+            });
         }
         return Update::full();
     }

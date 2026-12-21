@@ -744,6 +744,94 @@ fn a_follower_closes_an_exit_it_saw_while_nobody_held_control() {
     });
 }
 
+/// Ids and generations are reused, so a close kept past the exited pane's removal would end the
+/// live pane that took its place.
+#[test]
+fn a_deferred_close_spares_the_pane_that_replaced_the_exited_one() {
+    startup_test(|| {
+        for parked in [false, true] {
+            let mut test = StartupSpawns::new(false);
+            while test.step() {}
+            let ui_client = test.controller;
+            test.ui.state_mut().config.pane.hold_on_exit = false;
+            let controller_changed = |controller| crate::Msg::SessionControllerChanged {
+                epoch: 0,
+                controller,
+                reason: protocol::ControllerChangeReason::Granted,
+            };
+            test.ui.dispatch(controller_changed(None)).unwrap();
+            let generation = crate::pane::lifecycle::find_pane(test.ui.state(), 2)
+                .unwrap()
+                .pty_generation;
+            let before = test.server.layout.clone().unwrap();
+            let rev = test.server.layout_rev;
+            if parked {
+                let mut other = crate::state::Attachment::new();
+                other.epoch = 9;
+                test.ui.state_mut().background.insert(9, other);
+                assert_eq!(test.ui.state_mut().unpark(9, 0), Some(9));
+                test.ui.state_mut().runtime_epoch = 9;
+            }
+            test.ui
+                .dispatch(crate::Msg::SessionExited {
+                    epoch: 0,
+                    pane_id: 2,
+                    local: false,
+                    generation,
+                    code: 0,
+                })
+                .unwrap();
+            let deferred = |test: &StartupSpawns| {
+                let state = test.ui.state();
+                state
+                    .attachment_for_epoch(0)
+                    .unwrap()
+                    .pending_background_closes
+                    .len()
+            };
+            assert_eq!(deferred(&test), 1);
+
+            // Another client takes the lease, closes the exited pane, and a later one opens a pane
+            // that reuses its id and generation.
+            test.ui.dispatch(controller_changed(Some(99))).unwrap();
+            let mut without = before.clone();
+            for workspace in &mut without.workspaces {
+                workspace.panes.retain(|pane| pane.pane_id != 2);
+                workspace.tree = None;
+            }
+            for (step, layout) in [without, before].into_iter().enumerate() {
+                test.ui
+                    .dispatch(crate::Msg::SessionLayoutCommitted {
+                        epoch: 0,
+                        rev: rev + 1 + step as u64,
+                        author: 99,
+                        layout,
+                        live: false,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(deferred(&test), 0, "parked: {parked}");
+            if parked {
+                continue;
+            }
+
+            test.outbound.try_iter().for_each(drop);
+            test.ui
+                .dispatch(controller_changed(Some(ui_client)))
+                .unwrap();
+            let pane = crate::pane::lifecycle::find_pane(test.ui.state(), 2).unwrap();
+            assert!(!pane.closing);
+            assert!(
+                !test.outbound.try_iter().any(|frame| matches!(
+                    frame,
+                    crate::session::client::ClientOutbound::Control(ClientMessage::Kill { .. })
+                )),
+                "the replacement must not be killed"
+            );
+        }
+    });
+}
+
 #[test]
 fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
     startup_test(|| {
@@ -829,9 +917,14 @@ fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
                     ))
                     .unwrap();
             }
+            let failed = crate::state::DeferredClose {
+                pane_id: 2,
+                generation,
+                placed: false,
+            };
             let parked = &test.ui.state().background[&0];
             assert!(parked.shared.as_ref().unwrap().spawn_in_flight.is_none());
-            assert_eq!(parked.pending_background_closes, [(2, generation)]);
+            assert_eq!(parked.pending_background_closes, [failed]);
             assert!(
                 !parked.workspaces[0]
                     .panes
@@ -854,7 +947,7 @@ fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
             if !grant_before_return {
                 assert_eq!(
                     test.ui.state().current().pending_background_closes,
-                    [(2, generation)]
+                    [failed]
                 );
                 test.ui.dispatch(grant).unwrap();
             }

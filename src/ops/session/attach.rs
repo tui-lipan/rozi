@@ -255,12 +255,18 @@ pub(crate) fn apply_pending_background_closes(ctx: &mut Context<AppRoot>) {
         return;
     }
     let pending = std::mem::take(&mut ctx.state.current_mut().pending_background_closes);
-    for (pane_id, generation) in pending {
+    for crate::state::DeferredClose {
+        pane_id,
+        generation,
+        ..
+    } in pending
+    {
         if ctx
             .state
             .current_mut()
             .find_pane_mut(pane_id)
-            .is_some_and(|pane| pane.pty_generation == generation)
+            // A running pane is not the one whose exit or failed spawn was deferred.
+            .is_some_and(|pane| pane.pty_generation == generation && !pane.terminal.is_running())
         {
             crate::pane::lifecycle::remove_pane_after_exit(ctx, pane_id, false);
             // The pane disappeared off screen. Run normal focus/viewport teardown above, then

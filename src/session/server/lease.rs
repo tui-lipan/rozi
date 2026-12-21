@@ -313,9 +313,14 @@ impl SessionServer {
     ///
     /// Parking releases the layout-control lease. Holding it from the background is what made a
     /// second client attach as a follower of someone who was not even looking at the session; a
-    /// parked client has no view to keep in sync, so it has no claim on control. Unparking asks for
-    /// the lease back and gets it when nobody else holds it, which is the common case: the client
-    /// is returning to a session it left parked.
+    /// parked client has no view to keep in sync, so it has no claim on control.
+    ///
+    /// The lease is left free rather than handed on. The parked client is still attached and
+    /// usually comes back, and a client that never asked for control would otherwise take it
+    /// without anyone choosing: every pane resizes to that client's window, and again when the
+    /// parked client returns. A free lease goes to whoever wants it: a client attaching now, or
+    /// any writable client that asks, without approval. Unparking reclaims it when it is still
+    /// free, so a client that only looked at another session comes back in control.
     pub(super) fn handle_set_parked(
         &mut self,
         client_id: ClientId,
@@ -330,7 +335,7 @@ impl SessionServer {
         client.parked = parked;
         if parked {
             if self.controller == Some(client_id) {
-                return self.release_controller();
+                return self.free_controller(client_id);
             }
         } else if self.controller.is_none() && self.client_may_hold_lease(client_id) {
             return self.assign_controller(client_id, ControllerChangeReason::Granted);
@@ -363,7 +368,7 @@ impl SessionServer {
     }
 
     /// Hand the lease to the next client entitled to it, or leave the session uncontrolled when
-    /// there is none. Used when the controller gives it up rather than leaves.
+    /// there is none. Used when the controller stays attached but may no longer hold it.
     pub(super) fn release_controller(&mut self) -> Vec<(Target, ServerMessage)> {
         self.controller = self.promotion_candidate();
         self.cancel_unauthorized_drags();
@@ -385,6 +390,48 @@ impl SessionServer {
             ),
             (Target::Broadcast, self.clients_changed()),
         ]
+    }
+
+    /// Release the lease of a controller that steps away but stays attached. A client already
+    /// waiting on a control request gets it; otherwise it stays free for the parked client.
+    fn free_controller(&mut self, parked: ClientId) -> Vec<(Target, ServerMessage)> {
+        if let Some(requester) = self.pending_requester() {
+            return self.assign_controller(requester, ControllerChangeReason::Granted);
+        }
+        self.controller = None;
+        self.stepped_away = Some(parked);
+        self.cancel_unauthorized_drags();
+        vec![
+            (
+                Target::Broadcast,
+                self.controller_changed_message(None, ControllerChangeReason::Released),
+            ),
+            (Target::Broadcast, self.clients_changed()),
+        ]
+    }
+
+    /// The oldest client in front of the session still waiting on a control request.
+    fn pending_requester(&self) -> Option<ClientId> {
+        self.clients
+            .iter()
+            .filter(|client| client.requesting_control && !client.parked)
+            .map(|client| client.id)
+            .filter(|&id| self.client_may_hold_lease(id))
+            .min()
+    }
+
+    /// `id` left for good. If it was the controller that left the lease free for its return, nobody
+    /// is coming back for it: hand it to a client in front of the session, as when a controller
+    /// disconnects.
+    pub(super) fn forget_stepped_away(&mut self, id: ClientId) -> Vec<ServerMessage> {
+        if self.stepped_away != Some(id) {
+            return Vec::new();
+        }
+        self.stepped_away = None;
+        if self.controller.is_some() || self.promotion_candidate().is_none() {
+            return Vec::new();
+        }
+        self.release_departed_lease(ControllerChangeReason::Granted)
     }
 
     /// The client the lease falls to when the holder gives it up or disappears: the oldest attached
@@ -721,6 +768,14 @@ impl SessionServer {
             );
             if self.controller == Some(id) {
                 messages.extend(self.release_departed_lease(promotion_reason));
+                for message in messages {
+                    self.broadcast_control(&message);
+                }
+                return;
+            }
+            let promoted = self.forget_stepped_away(id);
+            if !promoted.is_empty() {
+                messages.extend(promoted);
                 for message in messages {
                     self.broadcast_control(&message);
                 }

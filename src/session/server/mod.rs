@@ -261,6 +261,9 @@ pub struct SessionServer {
     origin: SessionOrigin,
     origin_seed_client: Option<ClientId>,
     controller: Option<ClientId>,
+    /// The controller that parked and left the lease free for its return. When it leaves for good
+    /// with the lease still free, the lease goes to a client in front of the session instead.
+    stepped_away: Option<ClientId>,
     /// Slots held for clients being replaced by a relaunched process. While one is in transit,
     /// `controller` may name a client that is no longer connected.
     handoffs: handoff::Reservations,
@@ -2409,6 +2412,7 @@ impl SessionServer {
             origin: SessionOrigin::default(),
             origin_seed_client: None,
             controller: None,
+            stepped_away: None,
             handoffs: handoff::Reservations::default(),
             input_locked: false,
             allow_takeover: settings.allow_takeover,

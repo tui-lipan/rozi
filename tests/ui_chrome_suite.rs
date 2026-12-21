@@ -10,6 +10,8 @@ mod pick_smoke;
 mod prefix_mouse_gestures;
 #[path = "suites/ui_chrome/remote_sessions_smoke.rs"]
 mod remote_sessions_smoke;
+#[path = "suites/ui_chrome/session_control_return.rs"]
+mod session_control_return;
 #[path = "suites/ui_chrome/session_picker_ephemeral.rs"]
 mod session_picker_ephemeral;
 #[path = "suites/ui_chrome/session_picker_last_seen.rs"]

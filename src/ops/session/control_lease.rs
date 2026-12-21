@@ -33,34 +33,56 @@ pub(crate) fn nudge_if_follower(ctx: &mut Context<AppRoot>) -> bool {
     if ctx.state.is_controller() {
         return false;
     }
-    let who = ctx
-        .state
-        .current()
-        .shared
-        .as_ref()
-        .and_then(|shared| shared.controller)
-        .map(|id| format!("client {id}"))
-        .unwrap_or_else(|| "another client".to_string());
+    notify_follower(ctx);
+    true
+}
+
+/// Tell a follower who holds layout control and how to get it.
+fn notify_follower(ctx: &mut Context<AppRoot>) {
     let shared = ctx.state.current().shared.as_ref();
+    let controller = shared.and_then(|shared| shared.controller);
     let how = if shared.is_some_and(|shared| shared.read_only) {
         "read-only".to_string()
     } else if shared.is_some_and(crate::state::SharedSessionState::is_editor) {
         "needs the controller role".to_string()
     } else {
-        // Advertise the live request binding so the hint tracks any `[keys]` override.
-        let allow_takeover = shared.is_some_and(|shared| shared.allow_takeover);
+        let allow_takeover =
+            shared.is_some_and(crate::state::SharedSessionState::takes_control_outright);
         let verb = if allow_takeover { "take" } else { "request" };
+        // Advertise the live request binding so the hint tracks any `[keys]` override.
         crate::commands::command_prefix_chord(ctx, "request-control")
             .map(|chord| format!("{chord} to {verb} control"))
             .unwrap_or_else(|| format!("Try to {verb} control"))
+    };
+    let title = match controller {
+        Some(id) => format!("Layout controlled by `client {id}`"),
+        // The controller stepped away to another session and left the lease free.
+        None => "Nobody controls the layout".to_string(),
     };
     crate::pane::pty_events::notify_on(
         ctx,
         crate::state::ToastChannel::LayoutControl,
         None,
-        crate::pane::pty_events::ToastBody::new(format!("Layout controlled by `{who}`")).hint(how),
+        crate::pane::pty_events::ToastBody::new(title).hint(how),
     );
-    true
+}
+
+/// Back on a session this client left in control, tell it when another client took control
+/// meanwhile, so becoming a follower does not look like a fault.
+///
+/// Called on return and again on each controller change until the lease is settled: a free lease
+/// is reclaimed by the server's answer, which another client's takeover can still beat.
+pub(crate) fn notify_control_lost_while_away(ctx: &mut Context<AppRoot>) {
+    let Some(shared) = ctx.state.current_mut().shared.as_mut() else {
+        return;
+    };
+    let Some(controller) = shared.controller.filter(|_| shared.left_in_control) else {
+        return;
+    };
+    shared.left_in_control = false;
+    if controller != shared.client_id {
+        notify_follower(ctx);
+    }
 }
 
 /// Request the layout-control lease. A takeover-enabled server grants immediately; cooperative
@@ -89,7 +111,7 @@ pub(crate) fn request_control(ctx: &mut Context<AppRoot>) -> Update {
         .clients
         .iter()
         .any(|client| client.id == shared.client_id && client.requesting_control);
-    let allow_takeover = shared.allow_takeover;
+    let allow_takeover = shared.takes_control_outright();
     let controller_label = shared
         .controller
         .and_then(|id| shared.clients.iter().find(|client| client.id == id))

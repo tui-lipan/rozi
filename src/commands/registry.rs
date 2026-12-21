@@ -484,8 +484,11 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
         Action::ToggleControlTakeover => shared.is_some_and(|shared| {
             !shared.read_only && shared.is_controller() && state.current().session_client.is_some()
         }),
+        // A free lease can be taken even alone: the client that left it free may have gone.
         Action::RequestControl => shared.is_some_and(|shared| {
-            shared.clients.len() > 1 && !shared.read_only && !shared.is_controller()
+            (shared.clients.len() > 1 || shared.controller.is_none())
+                && !shared.read_only
+                && !shared.is_controller()
         }),
         Action::GrantControl => shared
             .is_some_and(|shared| shared.is_controller() && shared.has_pending_control_requests()),
@@ -1046,7 +1049,7 @@ fn toggle_command_label(action: Action, state: &State) -> Option<String> {
                 .current()
                 .shared
                 .as_ref()
-                .is_some_and(|shared| shared.allow_takeover);
+                .is_some_and(crate::state::SharedSessionState::takes_control_outright);
             if takeover {
                 "Take layout control".to_string()
             } else {

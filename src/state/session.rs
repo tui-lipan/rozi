@@ -534,6 +534,9 @@ pub struct SharedSessionState {
     pub(crate) spawn_in_flight: Option<SharedSpawnInFlight>,
     /// The desktop window this client draws, when it owns workspaces apart from the main view.
     pub window: Option<crate::layout::shared::WindowToken>,
+    /// Whether this client held layout control when it parked the session, so coming back can say
+    /// when another client took control meanwhile.
+    pub left_in_control: bool,
 }
 
 impl SharedSessionState {
@@ -557,6 +560,7 @@ impl SharedSessionState {
             pane_scrollback: HashMap::new(),
             spawn_in_flight: None,
             window: None,
+            left_in_control: false,
         }
     }
 
@@ -564,6 +568,12 @@ impl SharedSessionState {
     /// it draws a desktop window, which arranges the workspaces it owns whoever holds the lease.
     pub fn is_controller(&self) -> bool {
         self.controller == Some(self.client_id) || self.window.is_some()
+    }
+
+    /// Whether asking for layout control gets it at once: the policy allows takeover, or nobody
+    /// holds it.
+    pub fn takes_control_outright(&self) -> bool {
+        self.allow_takeover || self.controller.is_none()
     }
 
     /// Whether this client arranges workspace `window_of` belongs to: a window its own

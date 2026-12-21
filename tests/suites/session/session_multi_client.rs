@@ -319,8 +319,9 @@ fn a_parked_client_hands_the_session_to_the_next_attacher() {
     });
 }
 
-/// Coming back to a session left parked reclaims the lease only if it is free. Someone who took it
-/// meanwhile keeps it — returning from the background is not a claim on a session in use.
+/// Coming back to a session left parked reclaims the lease only if it is free. Parking leaves it
+/// free; someone who took it meanwhile keeps it — returning from the background is not a claim on a
+/// session in use.
 #[test]
 fn unparking_never_steals_a_session_someone_else_took() {
     let server = spawn_listener(ServerSettings::default());
@@ -330,6 +331,16 @@ fn unparking_never_steals_a_session_someone_else_took() {
     let arriving_id = attached_client_id(&arriving_attached);
 
     background.write_control(&ClientMessage::SetParked { parked: true });
+    read_until(&mut arriving, |frame| {
+        matches!(
+            frame,
+            Frame::Control(ServerMessage::ControllerChanged {
+                controller: None,
+                reason: ControllerChangeReason::Released,
+            })
+        )
+    });
+    arriving.write_control(&ClientMessage::RequestControl);
     read_until(&mut arriving, |frame| {
         matches!(
             frame,

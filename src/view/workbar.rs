@@ -392,7 +392,8 @@ fn collaboration_status(
     // Only clients actually using the session make it shared. A parked one is a background
     // connection with no view and no claim on control, and another window of this rozi-desktop is
     // this user's own, so badging CTRL/FOLLOW for either would report company that is not there.
-    if company(state, true) <= 1 {
+    // A follower keeps its badge even alone: the controller it follows may only be parked.
+    if company(state, true) <= 1 && shared.is_controller() {
         return None;
     }
     // A pending control request pulls the controller's badge to the warning color and appends a dot

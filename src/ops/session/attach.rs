@@ -70,6 +70,7 @@ pub(crate) fn mark_current_parked(ctx: &mut Context<AppRoot>, parked: bool) {
         client.set_parked(parked);
     }
     if parked && let Some(shared) = ctx.state.current_mut().shared.as_mut() {
+        shared.left_in_control = shared.controller == Some(shared.client_id);
         // The server releases the lease as part of this request. Drop cached authority now so a
         // resize timer racing the reply cannot send geometry that the server will reject.
         shared.controller = None;
@@ -137,14 +138,19 @@ pub(crate) fn switch_to_parked(
     let Some(restored_epoch) = ctx.state.unpark(parked, old_epoch) else {
         // The switch did not take: this session is still the one on screen, so undo the parking.
         mark_current_parked(ctx, false);
+        if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
+            shared.left_in_control = false;
+        }
         return Update::none();
     };
     discard_parked_if_disposable(ctx, old_epoch, disposition);
     ctx.state.runtime_epoch = restored_epoch;
     ctx.state.session_view_revision += 1;
-    // Back in the foreground: reclaim the lease, which the server grants outright when the session
-    // has no active controller — the usual case for a session this client left parked.
+    // Back in the foreground: reclaim the lease, which the server grants outright when nobody took
+    // it meanwhile — parking leaves it free. The cached controller is current: a parked attachment
+    // still follows controller changes.
     mark_current_parked(ctx, false);
+    crate::ops::session::control_lease::notify_control_lost_while_away(ctx);
     dismiss_session_pickers(ctx);
     ctx.state.commands_dirty = true;
     // Snap to the restored session's geometry rather than interpolating from the previous view.

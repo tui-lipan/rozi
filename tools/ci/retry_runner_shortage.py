@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rerun a workflow run whose only failures are jobs GitHub never gave a runner.
+"""Rerun workflows whose failures all stem from a hosted runner shortage.
 
 GitHub cancels a job that it cannot assign to a hosted runner, which happens to macOS jobs when
 GitHub is short of them, and annotates it "The job was not acquired by Runner of type hosted even
@@ -31,6 +31,25 @@ def never_ran(job: dict[str, Any]) -> bool:
     return not job.get("runner_id") and not job.get("steps")
 
 
+def missing_cli_archive(job: dict[str, Any], errors: list[str], starved: list[str]) -> bool:
+    """A desktop preview can start even when its matching package job never ran."""
+    prefix = "package desktop installer "
+    if job["conclusion"] != "failure" or not job["name"].startswith(prefix):
+        return False
+    target = job["name"].removeprefix(prefix)
+    if f"package {target}" not in starved:
+        return False
+    failed_steps = [
+        step["name"] for step in job.get("steps", []) if step.get("conclusion") in FAILED
+    ]
+    expected = f"Unable to download artifact(s): Artifact not found for name: archive-{target}"
+    return (
+        failed_steps == ["Download the matching CLI archive"]
+        and len(errors) == 1
+        and errors[0].partition("\n")[0].rstrip() == expected
+    )
+
+
 def decide(
     jobs: Sequence[dict[str, Any]],
     annotations: dict[int, list[str]],
@@ -39,6 +58,7 @@ def decide(
 ) -> tuple[bool, str]:
     """Whether to rerun the failed jobs, and why."""
     starved = []
+    other_failures = []
     for job in jobs:
         if job.get("conclusion") not in FAILED or job["name"] in SUMMARY_JOBS:
             continue
@@ -47,6 +67,9 @@ def decide(
         ):
             starved.append(job["name"])
         else:
+            other_failures.append(job)
+    for job in other_failures:
+        if not missing_cli_archive(job, annotations.get(job["id"], []), starved):
             return False, f"{job['name']} failed for another reason ({job['conclusion']})"
     if not starved:
         return False, "no job was left without a runner"
@@ -81,6 +104,7 @@ def main() -> int:
             for annotation in gh_json(
                 f"repos/{arguments.repository}/check-runs/{job['id']}/annotations"
             )
+            if annotation["annotation_level"] == "failure"
         ]
         for job in jobs
         if job.get("conclusion") in FAILED

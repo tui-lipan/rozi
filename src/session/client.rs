@@ -1047,6 +1047,11 @@ impl SessionClient {
         });
     }
 
+    /// Answer a layout write the server relayed to this client as layout controller.
+    pub fn relayed_control_result(&self, relay_id: u64, response: crate::control::ControlResponse) {
+        self.send_control(ClientMessage::RelayedControlResult { relay_id, response });
+    }
+
     /// Stop the action call started by an earlier [`Self::attached_control`].
     pub fn cancel_attached_control(&self, request_id: u64) {
         self.send_control(ClientMessage::CancelAttachedControl { request_id });

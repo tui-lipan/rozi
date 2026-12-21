@@ -763,6 +763,9 @@ impl SessionServer {
                 vec![(Target::Sender, reply.message(response))]
             });
         }
+        if let Some(messages) = self.relay_to_controller(client_id, reply, &request) {
+            return messages;
+        }
         let mut broadcasts = Vec::new();
         let response = self.run_session_control(client_id, request, &mut broadcasts);
         let mut messages = vec![(Target::Sender, reply.message(response))];

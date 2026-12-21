@@ -10,6 +10,7 @@ pub(crate) mod confirm;
 pub(crate) mod context_menu;
 pub(crate) mod control;
 pub(crate) mod control_listener;
+pub(crate) mod controller_relay;
 pub(crate) mod drag_and_drop;
 pub(crate) mod exit;
 pub(crate) mod extension_workers;

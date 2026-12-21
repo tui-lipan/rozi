@@ -25,6 +25,10 @@ use crate::session::protocol::{self, ClientMessage, ServerMessage};
 /// take a few pump iterations to reach the request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a layout write may take to answer. The server gives the controller it relays one to
+/// ten seconds, and this leaves room for that refusal to arrive.
+const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// How long a wait's answer may lag the deadline the caller set.
 ///
 /// The server resolves an expired wait on a pump iteration and sends `timeout` itself, so this is
@@ -491,6 +495,9 @@ fn reply_timeout(command: &crate::control::ControlCommand) -> Option<Duration> {
             timeout_ms,
             ..
         } => *timeout_ms,
+        // A server may hand a layout write to the client holding layout control, on another
+        // machine, and that client answers a split once its PTY is ready.
+        command if command.relays_to_controller() => return Some(RELAYED_REPLY_TIMEOUT),
         command => match command.pane_wait() {
             Some(wait) => Some(wait.timeout_ms),
             None => return Some(REQUEST_TIMEOUT),

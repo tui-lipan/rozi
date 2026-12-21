@@ -262,6 +262,11 @@ pub enum ClientMessage {
     CancelAttachedControl {
         request_id: u64,
     },
+    /// This client's answer to a [`ServerMessage::RelayedControl`], carrying its `relay_id`.
+    RelayedControlResult {
+        relay_id: u64,
+        response: crate::control::ControlResponse,
+    },
     /// Replace one publisher's rows in the pane, leaving every other publisher's alone. An empty
     /// list withdraws them; once no agent publisher has rows, the pane falls back to screen
     /// detection.
@@ -812,6 +817,16 @@ pub enum ServerMessage {
         request_id: u64,
         response: crate::control::ControlResponse,
     },
+    /// A layout write that reached the server from a pane or script while this client holds layout
+    /// control. The client runs it as a request on its own control socket and answers with
+    /// [`ClientMessage::RelayedControlResult`] carrying `relay_id`.
+    ///
+    /// Only the layout writes in [`crate::control::ControlCommand::relays_to_controller`] travel
+    /// this way, and only to an owner's writable controller. The client checks both again.
+    RelayedControl {
+        relay_id: u64,
+        request: crate::control::ControlRequest,
+    },
     /// Reply to a [`ClientMessage::SendMouse`] request, carrying its `request_id`.
     SendMouseResult {
         request_id: u64,
@@ -1112,6 +1127,7 @@ impl ClientMessage {
             }
             ClientMessage::SendMouse { .. } => Some(super::Capability::SendMouse),
             ClientMessage::ClaimWorkspace { .. } => Some(super::Capability::WindowWorkspaces),
+            ClientMessage::RelayedControlResult { .. } => Some(super::Capability::ControllerRelay),
             ClientMessage::Unknown => {
                 debug_assert!(false, "ClientMessage::Unknown is never sent");
                 None
@@ -1135,6 +1151,8 @@ impl ClientMessage {
             | ClientMessage::SessionControl { .. }
             | ClientMessage::AttachedControl { .. }
             | ClientMessage::CancelAttachedControl { .. }
+            // Matched to a relay the server sent this very client; anything else is dropped.
+            | ClientMessage::RelayedControlResult { .. }
             // Connection upkeep and state that is the client's own.
             | ClientMessage::Pong { .. }
             | ClientMessage::Detach
@@ -1245,6 +1263,7 @@ impl ServerMessage {
             }
             ServerMessage::PublishActivation { .. } => Some(super::Capability::SessionPublish),
             ServerMessage::SendMouseResult { .. } => Some(super::Capability::SendMouse),
+            ServerMessage::RelayedControl { .. } => Some(super::Capability::ControllerRelay),
             ServerMessage::Unknown => {
                 debug_assert!(false, "ServerMessage::Unknown is never sent");
                 None

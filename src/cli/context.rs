@@ -256,7 +256,10 @@ fn ui_displays(
 }
 
 /// A verified caller cannot impersonate an attachment when no suitable UI is reachable locally.
-/// Keep ordinary session refusals unchanged; only the `--here` direct fallback uses this advice.
+/// The session server hands a layout write to a controller on another host itself, so a refusal
+/// that still reaches here means it could not: the controller is a guest's, read-only, or on a
+/// rozi too old to take it. Keep ordinary session refusals unchanged; only the `--here` direct
+/// fallback uses this advice.
 pub(super) fn explain_missing_ui_authority(
     mut response: control::ControlResponse,
 ) -> control::ControlResponse {
@@ -268,7 +271,7 @@ pub(super) fn explain_missing_ui_authority(
     let refusal = response.error.unwrap_or_default();
     response.code = Some(control::ControlErrorCode::Unsupported);
     response.error = Some(format!(
-        "--here found no usable UI for this session on this host; borrowing UI authority across hosts is unsupported. Run the command through the controlling UI on its host, or {recovery} and retry. Server refusal: {refusal}"
+        "--here found no usable UI for this session on this host, and the session server could not hand the request to the UI that holds control. Run the command through the controlling UI on its host, or {recovery} and retry. Server refusal: {refusal}"
     ));
     response
 }

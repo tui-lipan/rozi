@@ -592,15 +592,21 @@ mv "$4.tmp" "$4"
             assert!(Instant::now() < deadline, "UI did not attach");
             std::thread::sleep(Duration::from_millis(10));
         }
-        let direct = cli()
-            .args(["--session", server.session(), "split"])
-            .output()
-            .unwrap();
-        let reply: serde_json::Value = serde_json::from_slice(&direct.stdout).unwrap();
-        assert_eq!(
-            reply["code"], "not-controller",
-            "the UI holds layout authority"
-        );
+        // The UI holds layout authority, so the session hands it the split rather than refusing.
+        let mut direct = cli();
+        direct.args(["--session", server.session(), "split"]);
+        let direct = std::thread::spawn(move || direct.output().unwrap());
+        while !direct.is_finished() {
+            ui.0.render();
+            ui.0.pump().unwrap();
+            assert!(
+                Instant::now() < deadline,
+                "the relayed split did not complete"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let reply = data(direct.join().unwrap());
+        assert_eq!(reply["accepted"], true, "{reply}");
         std::fs::write(&go, "go").unwrap();
         while !result.exists() {
             ui.0.render();
@@ -617,7 +623,8 @@ mv "$4.tmp" "$4"
         assert_eq!(stale_reply["ok"], true, "{stale_reply}");
         let panes =
             run_session_control(server.session(), request(ControlCommand::ListPanes)).unwrap();
-        assert_eq!(panes.data.unwrap().as_array().unwrap().len(), 3);
+        // The caller, its two splits, and the split the session handed the UI.
+        assert_eq!(panes.data.unwrap().as_array().unwrap().len(), 4);
     });
 }
 
@@ -1380,7 +1387,10 @@ fn here_explains_authority_held_by_an_attachment_without_a_local_ui() {
         let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(reply["code"], "unsupported", "{reply}");
         let error = reply["error"].as_str().unwrap();
-        assert!(error.contains("across hosts is unsupported"), "{error}");
+        assert!(
+            error.contains("could not hand the request to the UI"),
+            "{error}"
+        );
         assert!(error.contains(recovery), "{error}");
     };
     assert_refusal(
@@ -1571,5 +1581,102 @@ fn a_pane_with_no_ui_publishes_to_its_session_and_hears_activations() {
             "the publisher's rows outlived it"
         );
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A controller on another host gets a pane's layout writes from the session server, and the
+/// caller gets its answer, through `--here` and `--session`. Models the session side of an SSH
+/// attachment: a controller that negotiated the relay, no shared filesystem, and no control
+/// endpoint on the session host.
+#[test]
+fn a_controller_on_another_host_answers_a_panes_layout_writes() {
+    use rozi::control::ControlResponse;
+    use rozi::session::protocol::{Capabilities, ClientMessage, Frame, ServerMessage};
+
+    rozi::test_support::isolate_user_dirs();
+    let _discovery = DISCOVERY_UIS.lock().unwrap();
+    let server = spawn_listener(ServerSettings::default());
+    data(
+        cli()
+            .args(["--session", server.session(), "split"])
+            .output()
+            .unwrap(),
+    );
+    let panes = run_session_control(server.session(), request(ControlCommand::ListPanes))
+        .unwrap()
+        .data
+        .unwrap();
+    let caller: rozi::session::protocol::PaneRef =
+        serde_json::from_value(panes[0]["reference"].clone()).unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    let mut controller = common::TestConnection::connect(server.endpoint());
+    let mut attach = common::attach_message(server.session(), "UI on another host");
+    if let ClientMessage::Attach {
+        shares_filesystem,
+        capabilities,
+        ..
+    } = &mut attach
+    {
+        *shares_filesystem = false;
+        *capabilities = Some(Capabilities::current());
+    }
+    controller.write_control(&attach);
+    common::read_until(&mut controller, |frame| {
+        matches!(frame, Frame::Control(ServerMessage::Attached { .. }))
+    });
+    let ask = |args: &[&str]| {
+        let mut command = cli();
+        command.current_dir(&cwd);
+        command
+            .env("ROZI_PANE", caller.pane_id.to_string())
+            .env("ROZI_SESSION_INSTANCE", caller.session_instance.as_str())
+            .args(args);
+        std::thread::spawn(move || command.output().unwrap())
+    };
+    for args in [
+        &["--here", "split", "--argv", "true"][..],
+        &["--session", server.session(), "split", "--argv", "true"][..],
+    ] {
+        let running = ask(args);
+        let mut relayed = None;
+        common::read_until(&mut controller, |frame| {
+            if let Frame::Control(ServerMessage::RelayedControl { relay_id, request }) = frame {
+                relayed = Some((*relay_id, request.clone()));
+                true
+            } else {
+                false
+            }
+        });
+        let (relay_id, request) = relayed.unwrap();
+        let ControlCommand::NewPane {
+            argv,
+            cwd: asked_in,
+            local_cwd,
+            ..
+        } = &request.command
+        else {
+            panic!("expected the split, got {request:?}");
+        };
+        assert_eq!(argv.as_deref(), Some(&["true".to_string()][..]));
+        assert_eq!(local_cwd, &None);
+        assert_eq!(
+            asked_in.as_deref().map(std::path::Path::new),
+            Some(cwd.as_path()),
+            "the directory on the session's host"
+        );
+        let here = args[0] == "--here";
+        assert_eq!(
+            request.caller_context.map(|verified| verified.pane_id),
+            here.then_some(caller.pane_id),
+            "only --here names and verifies the calling pane"
+        );
+        controller.write_control(&ClientMessage::RelayedControlResult {
+            relay_id,
+            response: ControlResponse::ok(
+                serde_json::json!({"id": 9, "accepted": true, "pty_ready": true}),
+            ),
+        });
+        let answer = data(running.join().unwrap());
+        assert_eq!(answer["id"], 9, "{answer}");
     }
 }

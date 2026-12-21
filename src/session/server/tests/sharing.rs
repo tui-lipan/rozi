@@ -1189,3 +1189,70 @@ fn a_guest_pane_runs_with_the_owner_shell_runner_and_environment() {
         }
     }
 }
+
+#[test]
+fn layout_writes_reach_only_an_owners_controller_and_only_from_the_owners_side() {
+    let relayed = |messages: &[ServerMessage]| {
+        messages
+            .iter()
+            .any(|message| matches!(message, ServerMessage::RelayedControl { .. }))
+    };
+    let headless =
+        |server: &mut SessionServer, id: ClientId, session: &str, cmd: ControlCommand| {
+            send_frame(
+                server,
+                id,
+                ClientMessage::SessionControl {
+                    capabilities: Some(Capabilities::current()),
+                    session: session.into(),
+                    protocol_version: PROTOCOL_VERSION,
+                    min_protocol_version: PROTOCOL_VERSION,
+                    request: control_req(cmd),
+                },
+            );
+            outbox_controls(server, id)
+                .into_iter()
+                .find_map(|message| match message {
+                    ServerMessage::SessionControlResult { response, .. } => Some(response),
+                    _ => None,
+                })
+        };
+    let close = || ControlCommand::PaneClose {
+        target: 1,
+        if_revision: None,
+    };
+
+    // A guest holds the lease: the owner's script is not handed to the guest's window.
+    let (mut server, _dir) = shared_test_server("dev");
+    server.panes.insert(1, test_pane(1));
+    grant_user(&mut server, bob_uid(), "bob", SessionRole::Controller);
+    let (bob, _b_stream) = attach_guest(&mut server, bob_uid(), "alice/dev", false);
+    assert_eq!(server.controller, Some(bob));
+    clear_outboxes(&mut server, &[bob]);
+    let (script, _s_stream) = add_client(&mut server);
+    let refused = headless(&mut server, script, "dev", close()).expect("answered at once");
+    assert_eq!(refused.code, Some(ControlErrorCode::NotController));
+    assert!(refused.error.unwrap().contains("guest"));
+    assert!(!relayed(&outbox_controls(&server, bob)));
+
+    // The owner holds the lease: a guest's script is not handed to the owner's window.
+    let (mut server, _dir) = shared_test_server("dev");
+    server.panes.insert(1, test_pane(1));
+    let (owner, _o_stream) = attach_client(&mut server);
+    assert_eq!(server.controller, Some(owner));
+    grant_user(&mut server, bob_uid(), "bob", SessionRole::Controller);
+    clear_outboxes(&mut server, &[owner]);
+    let (guest_script, _g_stream) = add_guest_client(&mut server, bob_uid());
+    let refused = headless(&mut server, guest_script, "alice/dev", close()).expect("answered");
+    assert_eq!(refused.code, Some(ControlErrorCode::NotController));
+    assert!(!relayed(&outbox_controls(&server, owner)));
+    assert!(server.panes.contains_key(&1), "nothing was closed");
+
+    // The owner's own script is.
+    let (script, _s_stream) = add_client(&mut server);
+    assert!(
+        headless(&mut server, script, "dev", close()).is_none(),
+        "held for the controller"
+    );
+    assert!(relayed(&outbox_controls(&server, owner)));
+}

@@ -1184,6 +1184,18 @@ pub enum Msg {
         request_id: u64,
         response: crate::control::ControlResponse,
     },
+    /// The session server handed this UI a layout write because it holds layout control.
+    SessionRelayedControl {
+        epoch: u64,
+        relay_id: u64,
+        request: crate::control::ControlRequest,
+    },
+    /// This UI finished a relayed layout write; the answer goes back to the server.
+    RelayedControlAnswered {
+        epoch: u64,
+        relay_id: u64,
+        response: crate::control::ControlResponse,
+    },
     /// A remote directory listing arrived; feeds the sidebar file tree's provided entry source.
     SessionDirectoryListing {
         epoch: u64,

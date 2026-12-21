@@ -244,8 +244,8 @@ The script exits `0` only if the job did.
 - The pane stays in workspace 9 with its scrollback, so a failure is still there to inspect when
   someone attaches. A dedicated workspace also keeps the new pane from re-tiling a workspace
   someone is using.
-- `split` fails with `not-controller` while an attached client holds layout control, so run jobs
-  like this in a session nobody is working in.
+- While an attached client holds layout control, that client opens the pane in the layout it is
+  arranging. Run jobs like this in a session nobody is working in.
 - To run the job on another machine, add `--remote <HOST>` before each `--session`, for example
   `rozi --remote workbox --session dev list-panes`. See [Control CLI](control.md#commands).
 

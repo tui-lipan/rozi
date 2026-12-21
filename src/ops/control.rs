@@ -25,6 +25,22 @@ pub(crate) fn handle_control_request(
     ctx: &mut Context<AppRoot>,
     envelope: ControlEnvelope,
 ) -> Update {
+    handle_request(ctx, envelope, false)
+}
+
+/// Run a layout write the session server relayed to this UI because it holds layout control.
+///
+/// The request comes from the session's host, not from this machine, so a split opens in the
+/// session, never in this UI's scratchpad, and in the directory the request names there.
+/// [`crate::ops::controller_relay`] has already refused everything that is not such a write.
+pub(crate) fn handle_relayed_request(
+    ctx: &mut Context<AppRoot>,
+    envelope: ControlEnvelope,
+) -> Update {
+    handle_request(ctx, envelope, true)
+}
+
+fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed: bool) -> Update {
     if let Err(response) = crate::ops::caller_context::validate(&ctx.state, &envelope.request) {
         let _ = envelope.reply.send(response);
         return Update::none();
@@ -294,7 +310,7 @@ pub(crate) fn handle_control_request(
                 NewPaneRequest {
                     command,
                     argv,
-                    cwd: if ctx.state.current().remote_host.is_some() {
+                    cwd: if relayed || ctx.state.current().remote_host.is_some() {
                         cwd
                     } else {
                         local_cwd.or(cwd)
@@ -305,6 +321,7 @@ pub(crate) fn handle_control_request(
                     workspace,
                     size,
                     placement,
+                    relayed,
                 },
                 envelope.reply,
             );
@@ -2456,6 +2473,9 @@ struct NewPaneRequest {
     workspace: Option<usize>,
     size: Option<crate::control::PaneSize>,
     placement: crate::control::SplitPlacement,
+    /// Relayed by the session server, so it opens in the session and never in this UI's
+    /// scratchpad, whose panes run on this machine.
+    relayed: bool,
 }
 
 fn new_pane(
@@ -2474,6 +2494,7 @@ fn new_pane(
         workspace,
         size,
         placement: split,
+        relayed,
     } = request;
     // Without a session, the pane is deferred until one is attached, and that attach starts a new
     // session with nothing in it: there is no pane left to split or to share a split with.
@@ -2497,6 +2518,13 @@ fn new_pane(
         None => None,
     };
     let source = split.target.or(source);
+    if relayed && source.is_some_and(|id| crate::scratchpad::contains(&ctx.state, id)) {
+        let _ = reply.send(ControlResponse::error_with(
+            ControlErrorCode::OutOfScope,
+            "a scratch pane belongs to the controlling client, so a relayed split cannot open there",
+        ));
+        return Update::full();
+    }
     let PreparedNewPane {
         workspace,
         launch,
@@ -2509,7 +2537,8 @@ fn new_pane(
         }
     };
     let workspace = workspace.or(target_workspace);
-    let into_scratch = scratch_source || (ctx.state.scratch_visible && source.is_none());
+    let into_scratch =
+        !relayed && (scratch_source || (ctx.state.scratch_visible && source.is_none()));
     if !into_scratch
         && let Err(response) = refuse_behind_scratch(&ctx.state, source, &launch, focus, workspace)
     {

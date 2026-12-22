@@ -764,7 +764,9 @@ fn message_element(
         } else {
             DecorationGlyph::VerticalThin
         })
-        .style(voice);
+        // A decoration with no background inherits the panes behind the dialog, which
+        // prevents the desktop renderer from giving the transcript its own surface.
+        .style(voice.bg(theme.surface.element));
     let mut frame = Frame::new()
         .border(false)
         .decoration(rule)

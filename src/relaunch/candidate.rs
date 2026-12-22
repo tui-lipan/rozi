@@ -85,6 +85,15 @@ impl std::fmt::Display for NoCandidate {
 /// Find the binary to relaunch into: the one that reports `expected`, or, without one, the first
 /// runnable rozi where the install keeps it.
 pub fn find(expected: Option<&Version>) -> Result<Candidate, NoCandidate> {
+    find_for(expected, false)
+}
+
+/// Find the `rozi-desktop` binary to relaunch into.
+pub fn find_desktop(expected: Option<&Version>) -> Result<Candidate, NoCandidate> {
+    find_for(expected, true)
+}
+
+fn find_for(expected: Option<&Version>, desktop: bool) -> Result<Candidate, NoCandidate> {
     let running = Version::parse(env!("CARGO_PKG_VERSION")).expect("the package version is semver");
     let platform_env = PlatformEnv::from_process();
     let source_env = SourceEnv::from_platform_env(&platform_env);
@@ -93,7 +102,11 @@ pub fn find(expected: Option<&Version>) -> Result<Candidate, NoCandidate> {
         .as_deref()
         .map(|path| InstallSource::detect(path, &source_env))
         .unwrap_or(InstallSource::Unknown);
-    let on_path = crate::platform::relaunch::on_path();
+    let on_path = if desktop {
+        crate::platform::relaunch::desktop_on_path()
+    } else {
+        crate::platform::relaunch::on_path()
+    };
     let paths = candidate_paths(
         launched.as_deref(),
         source,
@@ -235,8 +248,19 @@ pub fn with_version_moved(path: &Path, from: &Version, to: &Version) -> Option<P
 /// Ask the binary at `path` what it is.
 pub fn describe(path: &Path) -> Result<Candidate, String> {
     let identity = file_identity(path).map_err(|error| error.to_string())?;
-    let output = run_bounded(path, &["api", "describe"])?;
-    let mut described = parse_description(&output)?;
+    let mut described = match run_bounded(path, &["api", "describe"])
+        .and_then(|output| parse_description(&output))
+    {
+        Ok(described) => described,
+        // Older `rozi-desktop` builds predating `api describe` still report release and protocol
+        // bounds via `--version`.
+        Err(api_error) => match run_bounded(path, &["--version"])
+            .and_then(|output| parse_version_description(&output))
+        {
+            Ok(described) => described,
+            Err(_) => return Err(api_error),
+        },
+    };
     if described.release.is_none() {
         // A build from before `api describe` named its release still prints it here.
         described.release = parse_version_banner(&run_bounded(path, &["--version"])?);
@@ -294,6 +318,32 @@ fn parse_version_banner(output: &[u8]) -> Option<Version> {
     let text = std::str::from_utf8(output).ok()?;
     let version = text.lines().next()?.strip_prefix("rozi ")?;
     Version::parse(version.trim()).ok()
+}
+
+/// Release and protocol range from `rozi --version` / `rozi-desktop --version`.
+fn parse_version_description(output: &[u8]) -> Result<Described, String> {
+    let text =
+        std::str::from_utf8(output).map_err(|_| "version output is not UTF-8".to_string())?;
+    let release = parse_version_banner(output);
+    let mut min = None;
+    let mut max = None;
+    for line in text.lines().skip(1) {
+        if let Some(value) = line.strip_prefix("protocol_min=") {
+            min = value.trim().parse::<u32>().ok();
+        } else if let Some(value) = line.strip_prefix("protocol_max=") {
+            max = value.trim().parse::<u32>().ok();
+        }
+    }
+    let (Some(min), Some(max)) = (min, max) else {
+        return Err("does not say which sessions it can attach to".to_string());
+    };
+    if min > max {
+        return Err("describes an empty session protocol range".to_string());
+    }
+    Ok(Described {
+        release,
+        protocol: min..=max,
+    })
 }
 
 /// Run `path args...` with nothing on its input, and return what it printed if it exits

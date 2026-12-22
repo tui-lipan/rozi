@@ -149,6 +149,60 @@ pub(crate) fn run_update_cli(command: UpdateCommand) -> std::result::Result<(), 
                 &result.version.to_string(),
                 styles,
             );
+            crate::platform::install::prune_unused_versions(&installation);
+
+            // When the native desktop app is also installed on this host, keep it updated to the
+            // same release alongside the managed CLI.
+            let env = crate::platform::paths::PlatformEnv::from_process();
+            if crate::platform::install::is_desktop_installed(&env) {
+                let desktop_row = std::sync::Arc::new(crate::platform::progress::StatusRow::new(
+                    "Downloading desktop",
+                ));
+                let desktop = crate::platform::install::desktop_from_platform_env_with_progress(
+                    &env,
+                    desktop_row.clone(),
+                );
+                crate::platform::install::adopt_existing_desktop(&env, &desktop);
+                let desktop_result = desktop
+                    .install_version(result.version.clone())
+                    .inspect(|_| desktop_row.finish())
+                    .inspect_err(|_| desktop_row.finish());
+                match desktop_result {
+                    Ok(desktop_activation) => {
+                        if let Err(error) =
+                            crate::platform::install::finalize_desktop_activation(&env, &desktop)
+                        {
+                            eprintln!(
+                                "{}",
+                                styles.paint(
+                                    &format!("Desktop integration warning: {error}"),
+                                    OutputTone::Warning,
+                                )
+                            );
+                        }
+                        if desktop_activation.changed {
+                            println!(
+                                "{} rozi-desktop to {}",
+                                styles.paint("Updated", OutputTone::Success),
+                                styles.paint(
+                                    &format!("v{}", desktop_activation.version),
+                                    OutputTone::Accent
+                                )
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        let detail = crate::platform::install::describe_desktop_error(&error);
+                        eprintln!(
+                            "{}",
+                            styles.paint(
+                                &format!("Desktop update warning: {detail}"),
+                                OutputTone::Warning,
+                            )
+                        );
+                    }
+                }
+            }
         }
         UpdateCommand::Rollback => {
             let result = installation.rollback().map_err(|error| match error {
@@ -168,9 +222,59 @@ pub(crate) fn run_update_cli(command: UpdateCommand) -> std::result::Result<(), 
                 &result.version.to_string(),
                 styles,
             );
+            rollback_desktop(&result.version, styles);
         }
     }
     Ok(())
+}
+
+/// Bring a managed desktop app to `target`, the release the CLI just rolled back to - never further.
+fn rollback_desktop(target: &semver::Version, styles: OutputStyles) {
+    use crate::platform::install::DesktopRollback;
+    let env = crate::platform::paths::PlatformEnv::from_process();
+    if !crate::platform::install::is_desktop_installed(&env) {
+        return;
+    }
+    let desktop = crate::platform::install::desktop_from_platform_env(&env);
+    let warn = |detail: &str| {
+        eprintln!(
+            "{}",
+            styles.paint(
+                &format!("Desktop rollback warning: {detail}"),
+                OutputTone::Warning
+            )
+        );
+    };
+    let active = match desktop.current_state() {
+        Ok(Some(state)) => state.active,
+        Ok(None) => return,
+        Err(error) => {
+            return warn(&crate::platform::install::describe_desktop_error(&error));
+        }
+    };
+    let Some(active) = active else { return };
+    let retained = desktop.installed_versions().unwrap_or_default();
+    let seed = crate::platform::install::desktop_seed_version(&env);
+    match crate::platform::install::plan_desktop_rollback(&active, target, &retained, seed.as_ref())
+    {
+        DesktopRollback::AlreadyThere => {}
+        DesktopRollback::Keep(reason) => warn(&reason),
+        DesktopRollback::RollBackTo(version) => match desktop.rollback_to(version) {
+            Ok(rolled) => {
+                if let Err(error) =
+                    crate::platform::install::finalize_desktop_activation(&env, &desktop)
+                {
+                    warn(&error);
+                }
+                println!(
+                    "{} rozi-desktop to {}",
+                    styles.paint("Rolled back", OutputTone::Success),
+                    styles.paint(&format!("v{}", rolled.version), OutputTone::Accent)
+                );
+            }
+            Err(error) => warn(&crate::platform::install::describe_desktop_error(&error)),
+        },
+    }
 }
 
 /// `prefix: error`, with being offline read as an instruction rather than nested library errors.

@@ -92,10 +92,11 @@ fn rows(theme: &Theme, run: &SelfUpdateRun) -> Element {
     );
     let gap = HStack::new().height(Length::Px(1));
     match run.channel {
-        UpdateChannel::Managed => {
+        UpdateChannel::Managed | UpdateChannel::ManagedDesktop => {
             rows = rows.child(gap);
             rows = rows.child(download_row(theme, run));
             rows = rows.child(install_row(theme, run));
+            rows = output_rows(theme, rows, run);
         }
         UpdateChannel::Command { command, .. } => {
             rows = rows.child(

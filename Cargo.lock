@@ -1917,9 +1917,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relswap"
-version = "0.0.14"
+version = "0.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73bab226160fe65a96491507a40b0f53e7efd777bb59a05e6d6c68f971b3b377"
+checksum = "fc278551f5d93218ee37d9d75b2c71a07be770f13fc0aca30fdc64586c3263c5"
 dependencies = [
  "base64",
  "chrono",

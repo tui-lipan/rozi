@@ -53,20 +53,45 @@ pub fn executable_name() -> &'static str {
     if cfg!(windows) { "rozi.exe" } else { "rozi" }
 }
 
-/// The `rozi` a shell would run, found on `PATH`.
-#[cfg(windows)]
-pub fn on_path() -> Option<PathBuf> {
-    crate::platform::command::lookup_program("rozi")
+/// The file name a rozi-desktop binary has on this platform.
+pub fn desktop_executable_name() -> &'static str {
+    if cfg!(windows) {
+        "rozi-desktop.exe"
+    } else {
+        "rozi-desktop"
+    }
 }
 
 /// The `rozi` a shell would run, found on `PATH`.
-#[cfg(not(windows))]
 pub fn on_path() -> Option<PathBuf> {
+    on_path_named(if cfg!(windows) {
+        "rozi"
+    } else {
+        executable_name()
+    })
+}
+
+/// The `rozi-desktop` a shell would run, found on `PATH`.
+pub fn desktop_on_path() -> Option<PathBuf> {
+    on_path_named(if cfg!(windows) {
+        "rozi-desktop"
+    } else {
+        desktop_executable_name()
+    })
+}
+
+#[cfg(windows)]
+fn on_path_named(name: &str) -> Option<PathBuf> {
+    crate::platform::command::lookup_program(name)
+}
+
+#[cfg(not(windows))]
+fn on_path_named(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(executable_name()))
+        .map(|dir| dir.join(name))
         .find(|candidate| {
             std::fs::metadata(candidate)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -96,6 +121,25 @@ pub fn replace_process(executable: &Path, args: &[OsString]) -> io::Result<i32> 
     let mut command = std::process::Command::new(executable);
     command.args(args);
     run(command)
+}
+
+/// Replace a native desktop process with `executable` and `args`.
+///
+/// On Unix this execs directly into the new build. On Windows a GUI process has no parent shell
+/// waiting on it, so it spawns the replacement detached and returns `Ok(0)` immediately rather
+/// than keeping the old process alive until the new window closes.
+pub fn replace_desktop_process(executable: &Path, args: &[OsString]) -> io::Result<i32> {
+    let mut command = std::process::Command::new(executable);
+    command.args(args);
+    #[cfg(unix)]
+    {
+        run(command)
+    }
+    #[cfg(not(unix))]
+    {
+        let _child = command.spawn()?;
+        Ok(0)
+    }
 }
 
 #[cfg(unix)]

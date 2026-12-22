@@ -17,17 +17,34 @@ pub(crate) fn bundle_supplies_icon() -> bool {
     }
 }
 
+/// Return the enclosing `<name>.app` bundle directory when `exe` is its `Contents/MacOS/<exe>`.
+pub(crate) fn app_bundle_root(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    if macos.file_name() == Some("MacOS".as_ref())
+        && contents.file_name() == Some("Contents".as_ref())
+        && app.extension().is_some_and(|extension| extension == "app")
+    {
+        Some(app.to_path_buf())
+    } else {
+        None
+    }
+}
+
 /// Whether `exe` is a bundle's executable: `<name>.app/Contents/MacOS/<exe>`.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn in_app_bundle(exe: &std::path::Path) -> bool {
-    let macos = exe.parent();
-    let contents = macos.and_then(std::path::Path::parent);
-    let app = contents.and_then(std::path::Path::parent);
-    macos.and_then(std::path::Path::file_name) == Some("MacOS".as_ref())
-        && contents.and_then(std::path::Path::file_name) == Some("Contents".as_ref())
-        && app
-            .and_then(std::path::Path::extension)
-            .is_some_and(|extension| extension == "app")
+    app_bundle_root(exe).is_some()
+}
+
+/// Whether `exe` is the `rozi-desktop` binary inside a macOS `.app` bundle.
+pub(crate) fn is_desktop_app_bundle(exe: &std::path::Path) -> bool {
+    app_bundle_root(exe).is_some()
+        && exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "rozi-desktop" || name == "rozi-desktop (deleted)")
 }
 
 pub(crate) fn report_startup_error(error: &dyn std::fmt::Display) {

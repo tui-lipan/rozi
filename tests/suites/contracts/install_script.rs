@@ -358,3 +358,18 @@ Write-CommandHint 'C:\\U\\AppData\\Local\\rozi\\bin'";
         "the PATH hint still used the padded Start it with copy:\n{printed}"
     );
 }
+
+/// `irm https://rozi.tui-lipan.dev/install.ps1 | iex` is the advertised Windows install, and `iex`
+/// treats a leading U+FEFF as part of the first token, so a byte-order mark breaks every install.
+/// Editors add one silently; this runs on every platform because the Windows-only tests that
+/// parse the script would not run on the machine where the mark was introduced.
+#[test]
+fn install_ps1_has_no_byte_order_mark() {
+    let script =
+        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("install.ps1"))
+            .expect("read install.ps1");
+    assert!(
+        !script.starts_with(&[0xEF, 0xBB, 0xBF]),
+        "install.ps1 starts with a UTF-8 byte-order mark, which breaks `irm … | iex`"
+    );
+}

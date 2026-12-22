@@ -174,7 +174,7 @@ These actions are available in the command palette, and you can bind them under 
 - `settings`
 - `extensions`
 - `update-rozi` (listed only when a newer release is known)
-- `restart-rozi` (not listed in `rozi-desktop`, which you restart by reopening the window)
+- `restart-rozi`
 - `release-notes` (listed only in builds from a release archive)
 - `tutorial`
 - `power-tutorial` (key binding only; the palette's `tutorial` and the welcome card offer it)

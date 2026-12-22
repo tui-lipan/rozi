@@ -568,9 +568,9 @@ pub(crate) fn pane_alert(
     // An agent's blocked state stays lit on the focused pane, since answering the agent clears it;
     // [`pane_alert_breathes`] holds it still there, and anywhere once the user has acted on it.
     // Only what the pane shows marks its border: a conversation its program keeps behind the one
-    // on screen cannot be seen or answered by looking at the pane, so it marks its row and its
-    // workspace instead. A bare `rozi status blocked` names no agent to answer, and only its producer can
-    // clear it, so it stays a live condition. Error and finished are latches, raised for news the
+    // on screen can only be reached through its row. A bare `rozi status blocked` names no agent
+    // to answer, so it stays a live condition until the producer clears it.
+    // Error and finished are latches, raised for news the
     // user has not read yet, and they stay lit on the focused pane until an input answers them
     // (`acknowledge_pane_if_attended`). A failure can last as long as its thread stays loaded, so
     // a live error mark would come back every time focus left the pane.

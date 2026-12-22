@@ -305,8 +305,8 @@ Colors for pane alert borders and content tints. Each value is a theme role or `
 | `working` | string | `"off"` |
 | `idle` | string | `"off"` |
 
-A pane alert covers what the pane shows. A conversation its program keeps in the background marks
-its sidebar row and its workspace tab instead, since focusing the pane does not show it.
+Pane and workspace alerts cover the conversation each pane shows. Look in
+[Agents](sidebar.md#agents) for alerts from background conversations.
 
 The focused pane still shows a finished run, and an agent waiting on you. That blocked alert holds
 still instead of breathing, and clears once you answer the agent. Once you have focused or used a
@@ -995,8 +995,8 @@ A command segment times out after 5 seconds and keeps at most 64 KiB from each o
 | `mode` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. |
 | `paint` | string | `"background"` | `"background"` or `"text"`. |
 
-A marked tab takes the state's color from [`[pane.alert]`](#pane-alert), so it matches the pane
-border. A bell is marked in the error color.
+A tab uses the colors from [`[pane.alert]`](#pane-alert). You can keep workspace alerts on
+even with pane borders off. A bell uses the error color.
 
 ## `[logging]`
 

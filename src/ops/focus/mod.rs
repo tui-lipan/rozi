@@ -90,7 +90,7 @@ pub(crate) fn acknowledge_pane_input_in_namespace(
     let on_screen = pane.agents_on_screen();
 
     // Only the rows publishers have on screen were actually looked at - one per publisher. The
-    // others are behind a tab the user has not visited, so their pulses stay lit until it opens.
+    // others keep their own unread results in the sidebar.
     let active_rows: Vec<_> = pane
         .terminal
         .published_rows

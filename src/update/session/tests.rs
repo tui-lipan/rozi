@@ -1527,15 +1527,20 @@ fn a_standing_hook_failure_is_not_new_when_its_row_comes_or_goes() {
         vec![AgentRef::for_test(1, 1, slot).into()]
     };
     for (first, then) in [(false, true), (true, false)] {
-        let mut pane = crate::state::Pane::new(1, 100, tui_lipan::FloatRect::default());
-        apply_pane_runtime_state(&mut pane, records(first), runtime(first));
-        assert!(pane.terminal.error_unseen);
-        // Looked at.
-        pane.terminal.error_unseen = false;
-        let moved = apply_pane_runtime_state(&mut pane, records(then), runtime(then));
+        let mut state = crate::state::State::new(
+            crate::config::Config::default(),
+            tui_lipan::Theme::default(),
+        );
+        let pane = &mut state.current_mut().workspaces[0].panes[0];
+        let id = pane.id;
+        apply_pane_runtime_state(pane, records(first), runtime(first));
+        assert!(pane.error_unseen());
+        assert!(crate::ops::focus::acknowledge_pane_input(&mut state, id));
+        let pane = &mut state.current_mut().workspaces[0].panes[0];
+        let moved = apply_pane_runtime_state(pane, records(then), runtime(then));
         assert_eq!(pane.failures().len(), 1);
         assert!(
-            !pane.terminal.error_unseen && !moved.edges.failed && moved.failed_rows.is_empty(),
+            !pane.any_error_unseen() && !moved.edges.failed && moved.failed_rows.is_empty(),
             "listed {first} then {then}: the same failure"
         );
     }
@@ -1665,7 +1670,7 @@ fn a_conversation_two_publishers_list_fails_once() {
     apply_pane_runtime_state(&mut pane, records(), runtime("working"));
     let failed = apply_pane_runtime_state(&mut pane, records(), runtime("error"));
     assert_eq!(pane.failures().len(), 2, "it shows in both places");
-    assert!(pane.terminal.error_unseen);
+    assert!(pane.error_unseen());
     assert!(
         failed.edges.failed && failed.failed_rows.is_empty(),
         "announced once, as the row on screen"

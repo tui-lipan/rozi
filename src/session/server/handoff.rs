@@ -273,6 +273,9 @@ impl SessionServer {
         let reservation = self.handoffs.held.remove(index);
         let departure = reservation.departure?;
         let mut lease_released = Vec::new();
+        if self.stepped_away == Some(reserving) {
+            self.stepped_away = Some(claimer);
+        }
         if departure.held_lease && self.controller == Some(reserving) {
             if self.client_may_hold_lease(claimer) && !departure.parked {
                 self.controller = Some(claimer);
@@ -319,10 +322,13 @@ impl SessionServer {
                     ("count", count),
                 ],
             );
-            if self.controller == Some(reservation.client) {
-                for message in self.release_departed_lease(ControllerChangeReason::Released) {
-                    broadcasts.push((Target::Broadcast, message));
-                }
+            let released = if self.controller == Some(reservation.client) {
+                self.release_departed_lease(ControllerChangeReason::Released)
+            } else {
+                self.forget_stepped_away(reservation.client)
+            };
+            for message in released {
+                broadcasts.push((Target::Broadcast, message));
             }
         }
     }
@@ -355,6 +361,9 @@ impl SessionServer {
             ],
         );
         if self.controller != Some(reservation.client) {
+            for message in self.forget_stepped_away(reservation.client) {
+                self.broadcast_control(&message);
+            }
             return;
         }
         let messages = self.release_departed_lease(ControllerChangeReason::Expired);

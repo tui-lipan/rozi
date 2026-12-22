@@ -64,9 +64,16 @@ The controller can change the running session's policy with **Toggle immediate c
 `allow_takeover` only sets the policy for newly started session servers; it does not change one
 that is already running.
 
-A client that switches the session to the background gives up control. If the controller
-disconnects, the writable client that has been attached longest becomes controller. Background and
-read-only clients are skipped.
+When the controller switches to another session, it gives up control. A client waiting on a
+control request gets it; otherwise nobody receives it automatically. Coming back gives it control
+again if nobody took it meanwhile, so the panes do not resize twice when you only look at another
+session. While control is free, any writable client can take it with `Ctrl+A`, then `g`, without
+approval, and a client that attaches gets it. If you come back after another client took control, a
+notice tells you who holds it.
+
+If the controller disconnects, or disconnects while control is free for its return, the writable
+client that has been attached longest becomes controller. Background and read-only clients are
+skipped.
 
 ## Watching a drag
 
@@ -110,7 +117,7 @@ resized to match. They are resized again when the pane lands.
 
 By default, writable followers can type even though they cannot change the layout. The controller
 can turn on **Input lock** so that only the controller can type into panes. The lock moves with
-layout control.
+layout control. While control is free, nobody can type until a client takes control.
 
 For a viewer who should never type or change the layout, attach read-only:
 

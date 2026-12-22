@@ -3266,6 +3266,68 @@ fn unparking_reclaims_a_free_lease_but_never_steals_one() {
     );
 }
 
+/// A controller that looks at another session and comes back is still the controller, even with a
+/// follower on screen the whole time: parking leaves the lease free instead of handing it to a
+/// client that never asked for it. The follower can still take the free lease without approval.
+#[test]
+fn a_controller_that_steps_away_comes_back_in_control() {
+    let mut server = SessionServer::new_named("dev");
+    server.allow_takeover = false;
+    let (first, _first_stream) = attach_client(&mut server);
+    let (second, _second_stream) = attach_client(&mut server);
+    assert_eq!(server.controller, Some(first));
+
+    server.handle_message(first, ClientMessage::SetParked { parked: true });
+    assert_eq!(server.controller, None, "nobody is handed the lease");
+    server.handle_message(first, ClientMessage::SetParked { parked: false });
+    assert_eq!(server.controller, Some(first), "the lease is still free");
+
+    server.handle_message(first, ClientMessage::SetParked { parked: true });
+    server.handle_message(second, ClientMessage::RequestControl);
+    assert_eq!(
+        server.controller,
+        Some(second),
+        "a free lease is granted without approval, even with takeover off"
+    );
+    server.handle_message(first, ClientMessage::SetParked { parked: false });
+    assert_eq!(server.controller, Some(second));
+}
+
+/// The lease a controller left free for its return is not held for a client that leaves for good:
+/// the client in front of the session gets it, as when a controller disconnects.
+#[test]
+fn a_controller_that_leaves_while_away_hands_on_the_free_lease() {
+    let mut server = SessionServer::new_named("dev");
+    let (first, _first_stream) = attach_client(&mut server);
+    let (second, _second_stream) = attach_client(&mut server);
+    let (third, _third_stream) = attach_client(&mut server);
+    server.handle_message(first, ClientMessage::SetParked { parked: true });
+
+    server.remove_client(third);
+    assert_eq!(
+        server.controller, None,
+        "another client leaving changes nothing"
+    );
+    server.remove_client(first);
+    assert_eq!(server.controller, Some(second));
+}
+
+/// A client already waiting on a control request is the one that wants the lease when the
+/// controller steps away.
+#[test]
+fn a_controller_that_steps_away_answers_a_pending_request() {
+    let mut server = SessionServer::new_named("dev");
+    server.allow_takeover = false;
+    let (first, _first_stream) = attach_client(&mut server);
+    let (second, _second_stream) = attach_client(&mut server);
+    server.handle_message(second, ClientMessage::RequestControl);
+    assert_eq!(server.controller, Some(first));
+
+    server.handle_message(first, ClientMessage::SetParked { parked: true });
+    assert_eq!(server.controller, Some(second));
+    assert!(!server.client(second).unwrap().requesting_control);
+}
+
 /// A leaving controller hands the lease to a client that is actually using the session; a parked
 /// one would take control of a view nobody is watching, locking out the client in front of the user.
 #[test]
@@ -10505,6 +10567,8 @@ fn an_accepted_drop_is_canceled_when_its_owner_loses_input_authority() {
         }
         if transition == "park" {
             server.handle_message(first, ClientMessage::SetParked { parked: true });
+            // Parking leaves the lease free; the locked session takes input again once it is taken.
+            server.handle_message(second, ClientMessage::RequestControl);
         } else {
             server.handle_message(second, ClientMessage::RequestControl);
         }

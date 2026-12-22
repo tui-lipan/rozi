@@ -32,6 +32,7 @@ pub(crate) fn controller_changed(
     // layout instead of hanging over it for the rest of the session.
     snap_cleared_remote_drag(&mut ctx.state, cleared_remote_drag);
     apply_controller_transition(ctx, was_controller, now_controller, controller);
+    crate::ops::session::control_lease::notify_control_lost_while_away(ctx);
     flush_controller_pending_resizes(ctx, was_controller, now_controller);
     ctx.state.commands_dirty = true;
     Update::full()

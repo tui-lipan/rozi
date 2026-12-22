@@ -70,9 +70,13 @@ pub(crate) fn mark_current_parked(ctx: &mut Context<AppRoot>, parked: bool) {
         client.set_parked(parked);
     }
     if parked && let Some(shared) = ctx.state.current_mut().shared.as_mut() {
-        // The server releases the lease as part of this request. Drop cached authority now so a
-        // resize timer racing the reply cannot send geometry that the server will reject.
-        shared.controller = None;
+        shared.left_in_control = shared.controller == Some(shared.client_id);
+        // The server releases a held lease as part of this request. Drop cached authority now so a
+        // resize timer racing the reply cannot send geometry that the server will reject. A
+        // follower's controller is unchanged, and the server sends no controller change to say so.
+        if shared.left_in_control {
+            shared.controller = None;
+        }
     }
 }
 
@@ -137,14 +141,19 @@ pub(crate) fn switch_to_parked(
     let Some(restored_epoch) = ctx.state.unpark(parked, old_epoch) else {
         // The switch did not take: this session is still the one on screen, so undo the parking.
         mark_current_parked(ctx, false);
+        if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
+            shared.left_in_control = false;
+        }
         return Update::none();
     };
     discard_parked_if_disposable(ctx, old_epoch, disposition);
     ctx.state.runtime_epoch = restored_epoch;
     ctx.state.session_view_revision += 1;
-    // Back in the foreground: reclaim the lease, which the server grants outright when the session
-    // has no active controller — the usual case for a session this client left parked.
+    // Back in the foreground: reclaim the lease, which the server grants outright when nobody took
+    // it meanwhile — parking leaves it free. The cached controller is current: a parked attachment
+    // still follows controller changes.
     mark_current_parked(ctx, false);
+    crate::ops::session::control_lease::notify_control_lost_while_away(ctx);
     dismiss_session_pickers(ctx);
     ctx.state.commands_dirty = true;
     // Snap to the restored session's geometry rather than interpolating from the previous view.
@@ -246,12 +255,18 @@ pub(crate) fn apply_pending_background_closes(ctx: &mut Context<AppRoot>) {
         return;
     }
     let pending = std::mem::take(&mut ctx.state.current_mut().pending_background_closes);
-    for (pane_id, generation) in pending {
+    for crate::state::DeferredClose {
+        pane_id,
+        generation,
+        ..
+    } in pending
+    {
         if ctx
             .state
             .current_mut()
             .find_pane_mut(pane_id)
-            .is_some_and(|pane| pane.pty_generation == generation)
+            // A running pane is not the one whose exit or failed spawn was deferred.
+            .is_some_and(|pane| pane.pty_generation == generation && !pane.terminal.is_running())
         {
             crate::pane::lifecycle::remove_pane_after_exit(ctx, pane_id, false);
             // The pane disappeared off screen. Run normal focus/viewport teardown above, then

@@ -80,6 +80,7 @@ pub(crate) fn pane_metadata(
         attachment
             .recent_pane_exits
             .forget_replaced(meta.pane_id, meta.generation);
+        restart_replaced_pane(attachment, meta.pane_id, meta.generation);
         store_pane_metadata(attachment, &meta);
         super::pane_events::apply_or_hold_geometry(
             attachment,
@@ -89,6 +90,32 @@ pub(crate) fn pane_metadata(
         );
     }
     Update::none()
+}
+
+/// The server announces a shared pane only when it creates one. Announced under an id and
+/// generation this client already has, and did not just spawn itself, it replaces that pane, whose
+/// screen and exit status must not carry over. The layout alone cannot tell the two apart.
+fn restart_replaced_pane(
+    attachment: &mut crate::state::Attachment,
+    pane_id: PaneId,
+    generation: u64,
+) {
+    let own_spawn = attachment
+        .shared
+        .as_ref()
+        .and_then(|shared| shared.spawn_in_flight)
+        .is_some_and(|flight| (flight.pane_id, flight.generation) == (pane_id, generation));
+    if own_spawn {
+        return;
+    }
+    // A pane pruned a moment ago is kept for a layout correction that brings it back.
+    drop(attachment.take_retired_pane(pane_id, generation));
+    if let Some(pane) = attachment.find_pane_mut(pane_id)
+        && pane.pty_generation == generation
+        && !matches!(pane.terminal.status, ManagedTerminalStatus::Starting)
+    {
+        pane.restart_on_server(generation);
+    }
 }
 
 fn store_pane_metadata(
@@ -121,6 +148,7 @@ pub(crate) fn layout_committed(
 ) -> Update {
     if let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) {
         confirm_shared_spawn(attachment, rev, author, &layout);
+        attachment.drop_overtaken_closes(&layout);
     }
     if epoch != ctx.state.runtime_epoch {
         background_layout_committed(&mut ctx.state, epoch, rev, author, layout);
@@ -355,6 +383,11 @@ pub(crate) fn layout_rejected(
     current_rev: u64,
     layout: Option<SharedLayout>,
 ) -> Update {
+    if let Some(layout) = &layout
+        && let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch)
+    {
+        attachment.drop_overtaken_closes(layout);
+    }
     if reject_shared_spawn(&mut ctx.state, epoch, current_rev, layout.as_ref()) {
         return Update::full();
     }
@@ -699,14 +732,12 @@ fn background_spawn_result(
         live = reply.ok;
         // Keep the placeholder open until the deferred close can repair focus, Scrollable
         // state, and pane retention when this attachment returns to the foreground in control.
-        if failed_transaction
-            && !attachment
-                .pending_background_closes
-                .contains(&(reply.pane_id, reply.generation))
-        {
-            attachment
-                .pending_background_closes
-                .push((reply.pane_id, reply.generation));
+        if failed_transaction {
+            attachment.defer_close(crate::state::DeferredClose {
+                pane_id: reply.pane_id,
+                generation: reply.generation,
+                placed: false,
+            });
         }
     }
     if !reply.ok && attachment.is_controller() {

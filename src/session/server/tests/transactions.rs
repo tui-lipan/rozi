@@ -698,6 +698,228 @@ fn attaching_to_a_layout_with_a_retained_exit_preserves_its_status() {
     });
 }
 
+/// A shell that exits while the controller is parked elsewhere has nobody to close it. The follower
+/// that takes the free lease closes it then, as `hold_on_exit = false` asks.
+#[test]
+fn a_follower_closes_an_exit_it_saw_while_nobody_held_control() {
+    startup_test(|| {
+        let mut test = StartupSpawns::new(false);
+        while test.step() {}
+        let ui_client = test.controller;
+        test.ui.state_mut().config.pane.hold_on_exit = false;
+        test.ui
+            .dispatch(crate::Msg::SessionControllerChanged {
+                epoch: 0,
+                controller: None,
+                reason: protocol::ControllerChangeReason::Released,
+            })
+            .unwrap();
+        let generation = crate::pane::lifecycle::find_pane(test.ui.state(), 2)
+            .unwrap()
+            .pty_generation;
+        test.ui
+            .dispatch(crate::Msg::SessionExited {
+                epoch: 0,
+                pane_id: 2,
+                local: false,
+                generation,
+                code: 0,
+            })
+            .unwrap();
+        assert!(
+            crate::pane::lifecycle::find_pane(test.ui.state(), 2).is_some(),
+            "a follower does not change the layout"
+        );
+
+        test.ui
+            .dispatch(crate::Msg::SessionControllerChanged {
+                epoch: 0,
+                controller: Some(ui_client),
+                reason: protocol::ControllerChangeReason::Granted,
+            })
+            .unwrap();
+        let state = test.ui.state();
+        assert!(crate::pane::lifecycle::find_pane(state, 2).is_none());
+        assert!(state.current().pending_background_closes.is_empty());
+    });
+}
+
+/// Ids and generations are reused, so a close kept past the exited pane's removal would end the
+/// live pane that took its place.
+#[test]
+fn a_deferred_close_spares_the_pane_that_replaced_the_exited_one() {
+    startup_test(|| {
+        for parked in [false, true] {
+            let mut test = StartupSpawns::new(false);
+            while test.step() {}
+            let ui_client = test.controller;
+            test.ui.state_mut().config.pane.hold_on_exit = false;
+            let controller_changed = |controller| crate::Msg::SessionControllerChanged {
+                epoch: 0,
+                controller,
+                reason: protocol::ControllerChangeReason::Granted,
+            };
+            test.ui.dispatch(controller_changed(None)).unwrap();
+            let generation = crate::pane::lifecycle::find_pane(test.ui.state(), 2)
+                .unwrap()
+                .pty_generation;
+            let before = test.server.layout.clone().unwrap();
+            let rev = test.server.layout_rev;
+            if parked {
+                let mut other = crate::state::Attachment::new();
+                other.epoch = 9;
+                test.ui.state_mut().background.insert(9, other);
+                assert_eq!(test.ui.state_mut().unpark(9, 0), Some(9));
+                test.ui.state_mut().runtime_epoch = 9;
+            }
+            test.ui
+                .dispatch(crate::Msg::SessionExited {
+                    epoch: 0,
+                    pane_id: 2,
+                    local: false,
+                    generation,
+                    code: 0,
+                })
+                .unwrap();
+            let deferred = |test: &StartupSpawns| {
+                let state = test.ui.state();
+                state
+                    .attachment_for_epoch(0)
+                    .unwrap()
+                    .pending_background_closes
+                    .len()
+            };
+            assert_eq!(deferred(&test), 1);
+
+            // Another client takes the lease, closes the exited pane, and a later one opens a pane
+            // that reuses its id and generation.
+            test.ui.dispatch(controller_changed(Some(99))).unwrap();
+            let mut without = before.clone();
+            for workspace in &mut without.workspaces {
+                workspace.panes.retain(|pane| pane.pane_id != 2);
+                workspace.tree = None;
+            }
+            for (step, layout) in [without, before].into_iter().enumerate() {
+                test.ui
+                    .dispatch(crate::Msg::SessionLayoutCommitted {
+                        epoch: 0,
+                        rev: rev + 1 + step as u64,
+                        author: 99,
+                        layout,
+                        live: false,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(deferred(&test), 0, "parked: {parked}");
+            if parked {
+                continue;
+            }
+
+            test.outbound.try_iter().for_each(drop);
+            test.ui
+                .dispatch(controller_changed(Some(ui_client)))
+                .unwrap();
+            let pane = crate::pane::lifecycle::find_pane(test.ui.state(), 2).unwrap();
+            assert!(!pane.closing);
+            assert!(
+                !test.outbound.try_iter().any(|frame| matches!(
+                    frame,
+                    crate::session::client::ClientOutbound::Control(ClientMessage::Kill { .. })
+                )),
+                "the replacement must not be killed"
+            );
+        }
+    });
+}
+
+/// A pane that reuses an exited pane's id and generation is a new process: it must not show the old
+/// one's screen or exit status, whether this client saw the old pane go or was parked.
+#[test]
+fn a_replacement_pane_starts_with_its_own_screen() {
+    startup_test(|| {
+        for parked in [false, true] {
+            let mut test = StartupSpawns::new(false);
+            while test.step() {}
+            let before = test.server.layout.clone().unwrap();
+            let rev = test.server.layout_rev;
+            let generation = crate::pane::lifecycle::find_pane(test.ui.state(), 2)
+                .unwrap()
+                .pty_generation;
+            let output = |text: &str| crate::Msg::SessionOutput {
+                media: None,
+                metadata: Default::default(),
+                epoch: 0,
+                pane_id: 2,
+                local: false,
+                generation,
+                bytes: text.as_bytes().to_vec(),
+            };
+            test.ui.dispatch(output("old shell")).unwrap();
+            test.ui
+                .dispatch(crate::Msg::SessionControllerChanged {
+                    epoch: 0,
+                    controller: Some(99),
+                    reason: protocol::ControllerChangeReason::Granted,
+                })
+                .unwrap();
+            if parked {
+                let mut other = crate::state::Attachment::new();
+                other.epoch = 9;
+                test.ui.state_mut().background.insert(9, other);
+                assert_eq!(test.ui.state_mut().unpark(9, 0), Some(9));
+                test.ui.state_mut().runtime_epoch = 9;
+            }
+            let committed = |rev, layout| crate::Msg::SessionLayoutCommitted {
+                epoch: 0,
+                rev,
+                author: 99,
+                layout,
+                live: false,
+            };
+            let mut without = before.clone();
+            for workspace in &mut without.workspaces {
+                workspace.panes.retain(|pane| pane.pane_id != 2);
+                workspace.tree = None;
+            }
+            for message in [
+                crate::Msg::SessionExited {
+                    epoch: 0,
+                    pane_id: 2,
+                    local: false,
+                    generation,
+                    code: 3,
+                },
+                committed(rev + 1, without),
+                crate::Msg::SessionPaneMetadata {
+                    epoch: 0,
+                    local: false,
+                    meta: protocol::PaneMeta::for_test(2, generation, 1000),
+                    cell_width: 9,
+                    cell_height: 18,
+                },
+                committed(rev + 2, before),
+            ] {
+                test.ui.dispatch(message).unwrap();
+            }
+            let pane = |test: &mut StartupSpawns| {
+                let pane = test
+                    .ui
+                    .state_mut()
+                    .attachment_for_epoch_mut(0)
+                    .unwrap()
+                    .find_pane_mut(2)
+                    .unwrap();
+                (pane.terminal.status.clone(), pane.terminal.capture_text())
+            };
+            let (status, screen) = pane(&mut test);
+            assert_eq!(status, ManagedTerminalStatus::Ready, "parked: {parked}");
+            assert_eq!(screen.trim(), "", "parked: {parked}");
+            test.ui.dispatch(output("new shell")).unwrap();
+            assert_eq!(pane(&mut test).1.trim(), "new shell", "parked: {parked}");
+        }
+    });
+}
+
 #[test]
 fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
     startup_test(|| {
@@ -783,9 +1005,14 @@ fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
                     ))
                     .unwrap();
             }
+            let failed = crate::state::DeferredClose {
+                pane_id: 2,
+                generation,
+                placed: false,
+            };
             let parked = &test.ui.state().background[&0];
             assert!(parked.shared.as_ref().unwrap().spawn_in_flight.is_none());
-            assert_eq!(parked.pending_background_closes, [(2, generation)]);
+            assert_eq!(parked.pending_background_closes, [failed]);
             assert!(
                 !parked.workspaces[0]
                     .panes
@@ -808,7 +1035,7 @@ fn a_parked_failed_spawn_is_removed_and_repairs_scrollable_focus_on_return() {
             if !grant_before_return {
                 assert_eq!(
                     test.ui.state().current().pending_background_closes,
-                    [(2, generation)]
+                    [failed]
                 );
                 test.ui.dispatch(grant).unwrap();
             }

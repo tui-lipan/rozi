@@ -160,8 +160,9 @@ Attached to `backend@workbox`, Sessions opens on the `workbox` tab, so `Ctrl+N` 
 ## Switch sessions
 
 Switching to another session keeps the previous one connected in the background, and its panes keep
-receiving output. A background session gives up layout control; returning to it takes control again
-when no other client has claimed it. `Ctrl+W` in the picker disconnects a background session.
+receiving output. A background session gives up [layout control](shared-sessions.md#layout-control)
+without passing it to another client; returning to it takes control again when no other client has
+taken it meanwhile. `Ctrl+W` in the picker disconnects a background session.
 
 An untouched temporary session is discarded when you switch away. A temporary session you have used
 stays in the background.

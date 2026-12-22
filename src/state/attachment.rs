@@ -21,6 +21,16 @@ use crate::session::naming::is_ephemeral_session_name;
 /// the current attachment keeps [`super::State::runtime_epoch`].
 pub type AttachmentId = u64;
 
+/// A shared pane to close once this client holds layout control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeferredClose {
+    pub pane_id: PaneId,
+    pub generation: u64,
+    /// Whether the server's layout places the pane: an exited pane stays placed until a controller
+    /// closes it, while a failed spawn never was.
+    pub placed: bool,
+}
+
 /// What leaving a session behind should do with it. Produced by [`Attachment::disposition`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionDisposition {
@@ -126,9 +136,9 @@ pub struct Attachment {
     /// Pane whose remote drag was cleared by a controller change. It gets one instant transition
     /// while the tiles around it animate back into the authoritative layout.
     pub remote_drag_snap: Cell<Option<PaneId>>,
-    /// Structural closes deferred while this attachment is parked. Applied after it returns to the
-    /// foreground and regains layout control.
-    pub pending_background_closes: Vec<(PaneId, u64)>,
+    /// Structural closes deferred while this attachment is parked, or follows a session nobody
+    /// controls. Applied once it is in the foreground holding layout control.
+    pub pending_background_closes: Vec<DeferredClose>,
     /// Shared panes that had focus when they exited, whose `pane-exited` has not arrived yet.
     ///
     /// A session event follows the state it describes, and closing an exited pane moves focus, so
@@ -328,6 +338,28 @@ impl Attachment {
             .iter_mut()
             .flat_map(|workspace| workspace.panes.iter_mut())
             .find(|pane| pane.id == id)
+    }
+
+    /// Remember to close a pane once this client holds layout control.
+    pub fn defer_close(&mut self, close: DeferredClose) {
+        if !self.pending_background_closes.contains(&close) {
+            self.pending_background_closes.push(close);
+        }
+    }
+
+    /// Drop deferred closes the server's `layout` has overtaken. An exited pane it no longer places
+    /// was closed by someone else, and a failed spawn it does place is another client's pane. Ids
+    /// and generations are reused, so a close kept past that could end a live replacement. Every
+    /// layout has to be checked: a later one may already place the replacement.
+    pub fn drop_overtaken_closes(&mut self, layout: &crate::layout::shared::SharedLayout) {
+        self.pending_background_closes.retain(|close| {
+            let placed = layout
+                .workspaces
+                .iter()
+                .flat_map(|workspace| &workspace.panes)
+                .any(|pane| (pane.pane_id, pane.generation) == (close.pane_id, close.generation));
+            placed == close.placed
+        });
     }
 
     /// Which out-of-band graphics media the panes of this attachment may read.

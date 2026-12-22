@@ -1708,7 +1708,11 @@ fn parked_non_controller_defers_exit_until_control_returns() {
 
         assert_eq!(
             backend.state().background[&9].pending_background_closes,
-            vec![(4, 7)]
+            [crate::state::DeferredClose {
+                pane_id: 4,
+                generation: 7,
+                placed: true,
+            }]
         );
     });
 }

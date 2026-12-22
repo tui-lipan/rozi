@@ -1,6 +1,10 @@
 """Checks that a lossy or empty replay cannot pass as a reproduced one."""
 import copy
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import pane_replay as replay
 
@@ -15,6 +19,21 @@ def complete_state():
 
 
 class ReplayTests(unittest.TestCase):
+    def test_desktop_must_support_the_requested_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cli, desktop = Path(tmp) / "rozi", Path(tmp) / "rozi-desktop"
+            for binary, engines in ((cli, "alacritty,native"), (desktop, "native")):
+                binary.write_text(f'#!/bin/sh\ntest "$1" = --version || exit 1\n'
+                                  f'echo terminal_engines={engines}\n')
+                binary.chmod(0o700)
+            result = subprocess.run(
+                [sys.executable, replay.__file__, cli, "--clients", "pty,desktop",
+                 "--desktop", desktop, "--engine", "alacritty"],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("rozi-desktop", result.stderr)
+            self.assertIn("alacritty", result.stderr)
+
     def test_lost_history_or_cursor_fails_on_either_side(self):
         self.assertEqual(replay.check_complete(complete_state()), [])
         for side in ("busy/server", "busy/client"):

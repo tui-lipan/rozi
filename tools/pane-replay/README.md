@@ -22,7 +22,7 @@ on a Unix host.
 
 The numbered rows mix ASCII, 16-color, indexed and RGB styles, CJK, emoji sequences, combining
 marks, tabs, blank rows, and rows that wrap at both widths. No row holds a time, path, user name or
-random value. Both panes float, so their terminal sizes do not depend on the client's window size.
+random value. Both panes float at fixed sizes when the client has enough room.
 
 The busy pane waits for its new size, and the resize waits for the first half to arrive on both
 the server and the client. Output therefore never races the resize. The number of frames the client
@@ -48,8 +48,8 @@ python3 tools/pane-replay/pane_replay.py target/debug/rozi --clients pty,manual 
 ```
 
 The first run is the reference, with a client on a pseudo-terminal the tool owns. For the second,
-the tool prints an attach command. Run it in the terminal under test. A window of 120×36 cells
-shows both panes whole; a smaller one clips the view but not the panes. Compare what you see with
+the tool prints an attach command. Run it in the terminal under test. Use a window of at least
+120×36 cells. A smaller window can shrink the panes and cause a timeout. Compare what you see with
 the [expected screen](#expected-screen), then press Enter in the first terminal to finish.
 
 ## Check the desktop client
@@ -61,7 +61,8 @@ python3 tools/pane-replay/pane_replay.py target/debug/rozi --clients pty,desktop
   --desktop target/debug/rozi-desktop --hold
 ```
 
-The tool opens the window itself, at 120×36 cells unless the window manager tiles it.
+The tool requests a 120×36 window. If the window manager tiles it smaller, enlarge it so both
+panes fit. The desktop and command-line builds must both include the requested engine.
 
 ## Expected screen
 

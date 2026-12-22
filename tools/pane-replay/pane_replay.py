@@ -123,7 +123,8 @@ class Lab:
             directory.mkdir(mode=0o700)
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(("ROZI", "XDG_CONFIG", "XDG_STATE", "XDG_DATA", "XDG_CACHE"))}
-        self.env.update(HOME=str(self.home), SHELL="/bin/sh", TERM="xterm-256color")
+        # Skip Rozi's login shell probe, which can source the caller's ENV even with a private HOME.
+        self.env.update(HOME=str(self.home), SHELL="", TERM="xterm-256color")
         self.client = None
         self.master = None
         # JSON strings are valid TOML basic strings for these values.
@@ -250,7 +251,8 @@ def replay(lab, kind, desktop, output, hold):
                      "--rect", rect)
             return all((drawn["width"], drawn["height"]) == size
                        for drawn in (frame(server, name), frame(client, name)))
-        wait_until(placed, f"the {name} pane to be {size[0]}x{size[1]}")
+        wait_until(placed, f"the {name} pane to be {size[0]}x{size[1]}. "
+                   f"Enlarge the client to at least {WINDOW[0]}x{WINDOW[1]} cells and retry")
 
     def wait_for(name, marker):
         for endpoint in (server, client):
@@ -331,10 +333,12 @@ def main():
         parser.error("a desktop run needs --desktop PATH")
     binary = str(Path(args.binary).resolve(strict=True))
     desktop = args.desktop and str(Path(args.desktop).resolve(strict=True))
-    version = subprocess.check_output([binary, "--version"], text=True)
-    engines = next(line for line in version.splitlines() if line.startswith("terminal_engines="))
-    if args.engine not in engines.partition("=")[2].split(","):
-        parser.error(f"this rozi was built without {args.engine} ({engines})")
+    # A client missing the requested engine can silently fall back to another one.
+    for executable in ([binary, desktop] if "desktop" in clients else [binary]):
+        version = subprocess.check_output([executable, "--version"], text=True)
+        engines = next((line for line in version.splitlines() if line.startswith("terminal_engines=")), "")
+        if args.engine not in engines.partition("=")[2].split(","):
+            parser.error(f"{executable} does not advertise the {args.engine} engine")
 
     failed = False
     reference = None

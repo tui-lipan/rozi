@@ -4,9 +4,10 @@
 //! on Rozi's shared `ControlMaster`, so dropping a [`ForwardHandle`] tears down the listener
 //! deterministically without affecting any session attachment.
 
-use std::io::{self, Read};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::io::{self, BufRead, BufReader, Read};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::process::{ChildStderr, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -21,7 +22,6 @@ use super::{
 
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STEADY_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const READY_CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
 const MAX_BIND_RETRIES: u32 = 3;
 const STDERR_CAPTURE_CAP: usize = 16 * 1024;
 
@@ -294,6 +294,9 @@ pub(crate) fn build_forward_command(spec: &ForwardSpec, config: &RemoteConfig) -
         &spec.connect_host,
         spec.remote_port,
     ));
+    // `ListenerWatch` reads the log for proof that this ssh holds the local port. After the host's
+    // own `ssh_args`, so a `-q` or `LogLevel` among them cannot silence it.
+    command.arg("-v");
     append_ssh_destination(&mut command, &resolved);
     command
         .stdin(Stdio::null())
@@ -569,10 +572,17 @@ fn run_single_attempt(
         }
     };
 
-    let stderr_thread = child.stderr.take().map(spawn_stderr_collector);
-    let addr = SocketAddr::from(([127, 0, 0, 1], spec.local_port));
+    let listening = Arc::new(AtomicBool::new(false));
+    let stderr_thread = child.stderr.take().map(|stderr| {
+        spawn_stderr_collector(
+            stderr,
+            ListenerWatch::new(spec.local_port),
+            listening.clone(),
+        )
+    });
 
-    // Phase 1: wait for ssh to bind `local_port` (or exit).
+    // Phase 1: wait for ssh to bind `local_port` (or exit). Connecting to the port would not tell:
+    // another program that took it after the check in `run_forward_loop_with` answers just as well.
     loop {
         if stop.is_stopped() {
             group.terminate(&mut child);
@@ -595,27 +605,8 @@ fn run_single_attempt(
                 };
             }
         }
-        if let Ok(stream) = TcpStream::connect_timeout(&addr, READY_CONNECT_TIMEOUT) {
-            drop(stream);
-            // Confirm our ssh child is still alive and did not lose a bind race right as another
-            // listener answered.
-            match group.reap_if_exited(&mut child) {
-                Ok(None) => break,
-                Ok(Some(status)) => {
-                    let stderr = finish_stderr(stderr_thread, status.code());
-                    return AttemptOutcome::ExitedBeforeReady {
-                        stderr,
-                        spawn_not_found: false,
-                    };
-                }
-                Err(error) => {
-                    group.terminate(&mut child);
-                    return AttemptOutcome::ExitedBeforeReady {
-                        stderr: error.to_string(),
-                        spawn_not_found: false,
-                    };
-                }
-            }
+        if listening.load(Ordering::Acquire) {
+            break;
         }
         if stop.wait_timeout(READY_POLL_INTERVAL) {
             group.terminate(&mut child);
@@ -645,23 +636,95 @@ fn run_single_attempt(
     }
 }
 
-fn spawn_stderr_collector(mut stderr: ChildStderr) -> JoinHandle<String> {
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            match stderr.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let overflow = (buf.len() + n).saturating_sub(STDERR_CAPTURE_CAP);
-                    buf.drain(..overflow);
-                    buf.extend_from_slice(&chunk[..n]);
+/// Follows `ssh -v` output until this ssh holds the forward's local port.
+///
+/// The steps only count in order. ssh names the port before it tries to bind it, and a `ProxyJump`
+/// ssh writes to the same stderr and enters its own session before this one has a forward.
+struct ListenerWatch {
+    naming_line: String,
+    step: ListenerStep,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListenerStep {
+    Connecting,
+    Binding,
+    Bound,
+    Running,
+}
+
+impl ListenerWatch {
+    fn new(local_port: u16) -> Self {
+        Self {
+            naming_line: format!("Local forwarding listening on 127.0.0.1 port {local_port}."),
+            step: ListenerStep::Connecting,
+        }
+    }
+
+    /// Take in the next line. Returns `true` once the port is bound and the session is running.
+    fn observe(&mut self, line: &str) -> bool {
+        if let Some(message) = line.strip_prefix("debug1: ") {
+            self.step = match self.step {
+                ListenerStep::Connecting if message == self.naming_line => ListenerStep::Binding,
+                ListenerStep::Binding if message.contains("[port listener]") => ListenerStep::Bound,
+                // Every other forward the user configured for the host is set up by now too, so
+                // `ExitOnForwardFailure` no longer ends this ssh.
+                ListenerStep::Bound if message == "Entering interactive session." => {
+                    ListenerStep::Running
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                step => step,
+            };
+        }
+        self.step == ListenerStep::Running
+    }
+}
+
+/// Whether ssh printed `line` only because of `-v`, so it does not belong in an error message.
+fn is_verbose_ssh_line(line: &str) -> bool {
+    [
+        "debug1: ",
+        "debug2: ",
+        "debug3: ",
+        "OpenSSH_",
+        "Authenticated to ",
+        "Transferred: sent ",
+        "Bytes per second: sent ",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
+}
+
+/// Collect what ssh reports, without its `-v` log, and set `listening` once `watch` is satisfied.
+fn spawn_stderr_collector(
+    stderr: ChildStderr,
+    mut watch: ListenerWatch,
+    listening: Arc<AtomicBool>,
+) -> JoinHandle<String> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut kept = Vec::new();
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match (&mut reader)
+                .take(STDERR_CAPTURE_CAP as u64)
+                .read_until(b'\n', &mut line)
+            {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let text = String::from_utf8_lossy(&line);
+            let text = text.trim_end();
+            if watch.observe(text) {
+                listening.store(true, Ordering::Release);
+            }
+            if !is_verbose_ssh_line(text) {
+                kept.extend_from_slice(&line);
+                let overflow = kept.len().saturating_sub(STDERR_CAPTURE_CAP);
+                kept.drain(..overflow);
             }
         }
-        String::from_utf8_lossy(&buf).into_owned()
+        String::from_utf8_lossy(&kept).into_owned()
     })
 }
 
@@ -764,6 +827,7 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "ServerAliveInterval=7"));
         assert!(args.iter().any(|arg| arg == "ServerAliveCountMax=4"));
         assert!(args.iter().any(|arg| arg == "BatchMode=yes"));
+        assert!(args.iter().any(|arg| arg == "-v"));
 
         let fwd_pos = args.iter().position(|arg| arg == "-L").expect("-L");
         assert_eq!(args[fwd_pos + 1], "127.0.0.1:49184:127.0.0.1:5173");
@@ -779,6 +843,96 @@ mod tests {
 
         let marker = args.iter().position(|arg| arg == "--").expect("--");
         assert_eq!(args[marker + 1], "alice@workbox.internal");
+    }
+
+    #[test]
+    fn only_this_sshs_own_listener_makes_a_forward_ready() {
+        const JUMP_HOST: [&str; 2] = [
+            "Authenticated to bastion ([192.0.2.1]:22) using \"publickey\".",
+            "debug1: Entering interactive session.",
+        ];
+        const NAMED: &str = "debug1: Local forwarding listening on 127.0.0.1 port 5173.";
+        const RUNNING: &str = "debug1: Entering interactive session.";
+        let ready_after = |lines: &[&str]| {
+            let mut watch = ListenerWatch::new(5173);
+            lines.iter().position(|line| watch.observe(line))
+        };
+
+        // OpenSSH words the listener's channel differently across versions.
+        for channel in [
+            "debug1: channel 0: new [port listener]",
+            "debug1: channel 0: new port-listener [port listener] (inactive timeout: 0)",
+        ] {
+            let lines = [JUMP_HOST[0], JUMP_HOST[1], NAMED, channel, RUNNING];
+            assert_eq!(ready_after(&lines), Some(4), "{channel}");
+        }
+
+        // Another program holds the port and `ssh_args` keep ssh running regardless.
+        assert_eq!(
+            ready_after(&[
+                NAMED,
+                "bind [127.0.0.1]:5173: Address already in use",
+                "channel_setup_fwd_listener_tcpip: cannot listen to port: 5173",
+                "Could not request local forwarding.",
+                RUNNING,
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn another_program_answering_on_the_local_port_is_not_a_ready_forward() {
+        if !crate::platform::command::program_exists("ssh") {
+            eprintln!("skipping: ssh executable is not installed");
+            return;
+        }
+        // A host that accepts the connection and says nothing, so ssh runs without a tunnel. The
+        // other program already has the local port, as if it took it just after rozi's check.
+        let host = TcpListener::bind("127.0.0.1:0").expect("bind silent host");
+        let host_port = host.local_addr().expect("host addr").port();
+        let other_program = TcpListener::bind("127.0.0.1:0").expect("bind other program");
+        let local_port = other_program.local_addr().expect("local addr").port();
+        let config = RemoteConfig {
+            hosts: std::collections::HashMap::from([(
+                "silent".to_string(),
+                crate::config::RemoteHostConfig {
+                    host: Some("127.0.0.1".into()),
+                    port: Some(host_port),
+                    // Leave the developer's own ssh configuration out of it.
+                    ssh_args: vec!["-F".into(), "none".into()],
+                    ..Default::default()
+                },
+            )]),
+            connection_timeout_secs: 10,
+            ..RemoteConfig::default()
+        }
+        .unattended();
+
+        let host = thread::spawn(move || {
+            let (connection, _) = host.accept().expect("ssh connects to the silent host");
+            thread::sleep(READY_POLL_INTERVAL * 20);
+            drop(connection);
+        });
+        let ready = std::cell::Cell::new(false);
+        let outcome = run_single_attempt(
+            &ForwardSpec {
+                target: RemoteTarget::Alias("silent".into()),
+                connect_host: "127.0.0.1".into(),
+                remote_port: 8080,
+                local_port,
+                pin_local_port: true,
+            },
+            &config,
+            &StopSignal::default(),
+            || ready.set(true),
+        );
+
+        assert!(!ready.get(), "ssh never held the port");
+        let AttemptOutcome::ExitedBeforeReady { stderr, .. } = outcome else {
+            panic!("ssh ended without a tunnel");
+        };
+        assert!(!stderr.contains("debug1:"), "ssh's log in: {stderr}");
+        host.join().expect("silent host");
     }
 
     #[test]

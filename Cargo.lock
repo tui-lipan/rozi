@@ -1918,7 +1918,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "relswap"
 version = "0.0.14"
-source = "git+https://github.com/tui-lipan/relswap?rev=d4458bf85eb41e056b228ac52b8f0a1eea76e8bb#d4458bf85eb41e056b228ac52b8f0a1eea76e8bb"
+source = "git+https://github.com/tui-lipan/relswap?rev=1b390ae6ea8cfdec18d36287373e164c775172ba#1b390ae6ea8cfdec18d36287373e164c775172ba"
 dependencies = [
  "base64",
  "chrono",

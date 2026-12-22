@@ -64,7 +64,7 @@ open = "5.4.4"
 # against. A 0.0.x requirement resolves to that version alone, so an upgrade is always deliberate.
 # TEMPORARY: relswap 0.0.15 is unreleased (tui-lipan/relswap#2). Switch back to the registry
 # release before merging.
-relswap = { git = "https://github.com/tui-lipan/relswap", rev = "d4458bf85eb41e056b228ac52b8f0a1eea76e8bb" }
+relswap = { git = "https://github.com/tui-lipan/relswap", rev = "1b390ae6ea8cfdec18d36287373e164c775172ba" }
 # Posts the weekly usage count. The same version and TLS features relswap resolves, so it adds no
 # crate to the build.
 ureq = { version = "3.3", default-features = false, features = ["rustls", "platform-verifier"] }

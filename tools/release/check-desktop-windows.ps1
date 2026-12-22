@@ -37,6 +37,22 @@ function Get-InstalledRozi {
     }
 }
 
+# relswap refuses to adopt an install whose root or bin/ is not private to this user.
+function Assert-PrivateDirectory($Path) {
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = Get-Acl -LiteralPath $Path
+    $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    if (-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user -or
+        $rules[0].IdentityReference -ne $user -or
+        $rules[0].AccessControlType -ne 'Allow' -or
+        $rules[0].FileSystemRights -ne 'FullControl' -or
+        ($rules[0].InheritanceFlags -band $inherit) -ne $inherit) {
+        throw "$Path is not private to the installing user: $($acl.Sddl)"
+    }
+}
+
 if ((Test-Path $installDir) -or (Test-Path $shortcut) -or @(Get-InstalledRozi).Count) {
     throw 'The installer smoke test needs a fresh Windows user account'
 }
@@ -86,6 +102,19 @@ try {
     if ((& "$seedDir/rozi.exe" --version | Select-Object -First 1) -cne "rozi $Version") {
         throw 'The installed CLI could not report its version'
     }
+
+    Assert-PrivateDirectory $installDir
+    Assert-PrivateDirectory $binDir
+
+    # A repair restores a deleted payload file and keeps the directories private.
+    Remove-Item (Join-Path $seedDir 'rozi-desktop.exe')
+    Invoke-Msi '/fa' $installerPath 'repair'
+    if ((Get-FileHash (Join-Path $seedDir 'rozi-desktop.exe')).Hash -ne
+        (Get-FileHash (Join-Path $Payload 'rozi-desktop.exe')).Hash) {
+        throw 'Repair did not restore seed/rozi-desktop.exe'
+    }
+    Assert-PrivateDirectory $installDir
+    Assert-PrivateDirectory $binDir
 
     $shell = New-Object -ComObject Shell.Application
     $link = $shell.NameSpace($startMenu).ParseName('rozi.lnk')

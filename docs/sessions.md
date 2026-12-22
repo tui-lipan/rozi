@@ -85,8 +85,8 @@ Press `Ctrl+A`, then `s` to open **Sessions**, or click the session badge in the
 </CaptureGallery>
 
 Sessions has a **Local** tab, a tab for each remote host you are using, **All**, which lists every
-host's sessions together and labels remote ones `name@host`, and **Hosts**, which lists the
-[remote hosts](remote.md#manage-hosts) you know. It opens on the host of the
+host's sessions together and labels remote ones `name@host`, and, at the right edge, **Hosts**,
+which lists the [remote hosts](remote.md#manage-hosts) you know. It opens on the host of the
 session you are in. To open on **All** every time, choose **Settings → Sessions → Open Sessions on
 → All sessions** or set `session.picker_open_on = "all"`.
 

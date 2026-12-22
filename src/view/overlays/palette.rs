@@ -242,6 +242,7 @@ pub(crate) struct OverlayTabs {
     active: usize,
     select: fn(usize) -> Msg,
     has_all: bool,
+    pin_last: bool,
 }
 
 impl OverlayTabs {
@@ -251,6 +252,7 @@ impl OverlayTabs {
             active,
             select,
             has_all: false,
+            pin_last: false,
         }
     }
 
@@ -258,6 +260,13 @@ impl OverlayTabs {
     /// category pages exist, without relying on their labels.
     pub(crate) fn with_all(mut self) -> Self {
         self.has_all = true;
+        self
+    }
+
+    /// Keep the last page at the right edge, apart from the others and in view while they scroll:
+    /// it lists something else than they do. Stepping through the pages still reaches it last.
+    pub(crate) fn with_last_pinned(mut self) -> Self {
+        self.pin_last = true;
         self
     }
 
@@ -288,15 +297,27 @@ impl OverlayTabs {
     pub(super) fn strip(&self, ctx: &Context<AppRoot>) -> VStack {
         let select = self.select;
         let labels = self.labels.iter().map(String::as_str).collect::<Vec<_>>();
+        let last = labels.len().saturating_sub(1);
+        let (pages, pinned) = labels.split_at(if self.pin_last { last } else { labels.len() });
+        // Each bar counts its own tabs from zero, and highlights none when the page is in the other.
+        let bar = |labels: &[&str], first: usize| {
+            picker_tab_bar(
+                ctx,
+                labels,
+                self.active
+                    .checked_sub(first)
+                    .filter(|tab| *tab < labels.len()),
+                ctx.link()
+                    .callback(move |event: TabsEvent| select(first + event.index)),
+            )
+        };
+        let mut row = HStack::new().height(Length::Px(1)).child(bar(pages, 0));
+        if !pinned.is_empty() {
+            row = row.child(bar(pinned, last).width(Length::Auto));
+        }
         VStack::new()
             .height(Length::Auto)
-            .child(picker_tabs(
-                ctx,
-                &labels,
-                self.active,
-                ctx.link()
-                    .callback(move |event: TabsEvent| select(event.index)),
-            ))
+            .child(row)
             .child(Spacer::new().height(Length::Px(1)))
     }
 }
@@ -832,6 +853,15 @@ pub(super) fn picker_tabs(
     active: usize,
     on_change: Callback<TabsEvent>,
 ) -> Element {
+    picker_tab_bar(ctx, labels, Some(active), on_change).into()
+}
+
+fn picker_tab_bar(
+    ctx: &Context<AppRoot>,
+    labels: &[&str],
+    active: Option<usize>,
+    on_change: Callback<TabsEvent>,
+) -> DraggableTabBar {
     let theme = &ctx.state.theme;
     let host = theme.surface.element;
     let strip = if ctx.state.config.pane.picker_tab_background {
@@ -868,7 +898,6 @@ pub(super) fn picker_tabs(
         })
         .tab_hover_style(Style::new().transform_bg(crate::view::hover_lift()))
         .on_select(on_change)
-        .into()
 }
 
 pub(super) fn picker_divider(theme: &Theme) -> Element {

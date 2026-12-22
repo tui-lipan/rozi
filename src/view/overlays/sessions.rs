@@ -957,9 +957,11 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
         let mut overlay_tabs = OverlayTabs::new(labels, active, Msg::SessionPickerTab);
         // All is the union of the host tabs (remembered rows of a host without a tab never reach
         // the picker), so Local + All alone is redundant and the strip hides.
-        if !tabs.contains(&SessionPickerTab::Hosts) {
-            overlay_tabs = overlay_tabs.with_all();
-        }
+        overlay_tabs = if tabs.contains(&SessionPickerTab::Hosts) {
+            overlay_tabs.with_last_pinned()
+        } else {
+            overlay_tabs.with_all()
+        };
         overlay = overlay.tabs(overlay_tabs);
     }
     if let Some(target) = picker.tab.remote_target() {

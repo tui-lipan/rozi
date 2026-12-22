@@ -6,7 +6,7 @@
                   ╭Sessions──────────────────────────────────────────────────────╮
                   │ Search sessions and hosts…                               2/2 │
                   │──────────────────────────────────────────────────────────────│
-                  │ Local   workbox   All   Hosts                                │
+                  │ Local   workbox   All                                  Hosts │
                   │                                                              │
                   │ ● dev                                                3 panes │
                   │ ○ notes                                               1 pane │

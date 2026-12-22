@@ -667,7 +667,7 @@ fn colliding_remote_targets_have_distinct_session_tabs_rows_search_and_creation(
         assert!(all.contains("dev@workbox (ssh://workbox)"), "{all}");
         let tabs = all
             .lines()
-            .find(|line| line.contains("Local") && line.contains("All"))
+            .find(|line| line.contains("All") && line.contains("Hosts"))
             .unwrap();
         assert!(
             tabs.contains("workbox (workbox)") && tabs.contains("workbox (ssh://workbox)"),
@@ -712,5 +712,79 @@ fn colliding_remote_targets_have_distinct_session_tabs_rows_search_and_creation(
             backend.state().rename_session.as_ref().unwrap().host_target,
             Some(url)
         );
+    });
+}
+
+/// Hosts is drawn apart from the session tabs, so it stays in reach while they scroll and a click on
+/// either side opens the tab under the pointer.
+#[test]
+fn hosts_stays_at_the_right_edge_and_both_sides_take_clicks() {
+    on_a_big_stack(|| {
+        use rozi::state::SessionPickerTab;
+        use tui_lipan::core::event::{MouseButton, MouseKind};
+        let hosts: Vec<_> = (0..9)
+            .map(|index| rozi::session::remote::RemoteTarget::Alias(format!("machine{index}")))
+            .collect();
+        for width in [100, 44] {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                w: width,
+                ..VIEWPORT
+            });
+            disable_background_commands(&mut backend);
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            state
+                .remote
+                .hosts
+                .seed(&state.config.remote, &hosts, &[], &[]);
+            for host in &hosts {
+                state.remote.hosts.get_mut(host).unwrap().probe = rozi::state::HostProbe::Reached;
+            }
+            state.show_session_picker = true;
+            state.session_picker = Some(SessionPickerState::new(vec![session_row("api")]));
+
+            let click = |backend: &mut TestBackend<AppRoot>, label: &str| {
+                let frame = screen(backend);
+                let (y, row) = frame
+                    .lines()
+                    .enumerate()
+                    .find(|(_, row)| row.contains(" Hosts "))
+                    .unwrap_or_else(|| panic!("Hosts is out of view at {width}: {frame}"));
+                assert!(row.contains('❯') || row.contains('❮'), "{frame}");
+                let edge = row.trim_end().trim_end_matches('│').trim_end();
+                assert!(edge.ends_with("Hosts"), "{frame}");
+                let x = row[..row.find(label).expect(label)].chars().count();
+                for kind in [
+                    MouseKind::Down(MouseButton::Left),
+                    MouseKind::Up(MouseButton::Left),
+                ] {
+                    backend
+                        .send_mouse(MouseEvent {
+                            x: x as u16 + 1,
+                            y: y as u16,
+                            kind,
+                            mods: KeyMods::NONE,
+                        })
+                        .unwrap();
+                }
+                let picker = backend.state().session_picker.as_ref().unwrap();
+                picker.tab.clone()
+            };
+            assert_eq!(click(&mut backend, "Hosts"), SessionPickerTab::Hosts);
+            assert_eq!(
+                click(&mut backend, "machine0"),
+                SessionPickerTab::Host(Some(hosts[0].clone()))
+            );
+            assert_eq!(click(&mut backend, "Local"), SessionPickerTab::Host(None));
+
+            // Keys step through both as one row.
+            screen(&mut backend);
+            backend
+                .send_key(KeyEvent::new(KeyCode::BackTab, KeyMods::SHIFT))
+                .unwrap();
+            let picker = backend.state().session_picker.as_ref().unwrap();
+            assert_eq!(picker.tab, SessionPickerTab::Hosts, "wraps to the last tab");
+        }
     });
 }

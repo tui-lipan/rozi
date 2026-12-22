@@ -148,7 +148,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Prompt workers waiting on the UI, by request id. A `Vec` rather than a map: at most a couple of
 /// ssh processes ever prompt at once, and `HashMap::new` is not const.
 static PENDING: Mutex<Vec<(u64, SyncSender<AskpassReply>)>> = Mutex::new(Vec::new());
-/// The masked questions the user answered for each host connection still under way, by its epoch.
+/// The login questions the user answered for each host connection still under way, by its epoch.
 /// The questions only: an answer is never kept.
 static ANSWERED_SECRETS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
 
@@ -340,7 +340,7 @@ pub(crate) fn report_key_login(target: &super::RemoteTarget, outcome: super::Key
     }
 }
 
-/// Take the masked questions answered for host connection `epoch`, which is over.
+/// Take the login questions answered for host connection `epoch`, which is over.
 pub(crate) fn take_answered_secrets(epoch: u64) -> Vec<String> {
     let Ok(mut answered) = ANSWERED_SECRETS.lock() else {
         return Vec::new();
@@ -409,7 +409,10 @@ fn serve(mut conn: IpcConnection, link: CommandLink<Msg>) {
     }
     let secret_of = request
         .connect_epoch
-        .filter(|_| request.kind.is_secret())
+        .filter(|_| {
+            request.kind.is_secret()
+                || (request.kind == AskpassKind::HostKey && !asks_about_host_key(&request.prompt))
+        })
         .map(|epoch| (epoch, request.prompt.clone()));
     link.send(Msg::RemoteAskpassPrompt {
         id,
@@ -503,6 +506,16 @@ pub(crate) fn refuse_prompts(command: &mut Command) {
     command
         .env("SSH_ASKPASS", "rozi-answers-no-prompts")
         .env("SSH_ASKPASS_REQUIRE", "force");
+    // With the way to the UI gone too, nothing ssh starts can ask through it.
+    for name in [
+        ENDPOINT_ENV,
+        TOKEN_ENV,
+        SESSION_ENV,
+        CONNECT_EPOCH_ENV,
+        ATTACH_EPOCH_ENV,
+    ] {
+        command.env_remove(name);
+    }
 }
 
 thread_local! {
@@ -625,6 +638,13 @@ fn kind_for(prompt: &str) -> AskpassKind {
     }
 }
 
+/// Whether a prompt that spells out its answers is OpenSSH's own about a host key, rather than a
+/// server's (`Approve the push (yes/no)?`) that is one more step of the login.
+fn asks_about_host_key(prompt: &str) -> bool {
+    let lowered = prompt.to_ascii_lowercase();
+    lowered.contains("continue connecting") || lowered.contains("or the fingerprint")
+}
+
 /// The fingerprint a host-key prompt is asking the user to compare, if it names one.
 ///
 /// Lifted out so the dialog can repeat it on a line of its own. It is the one string in the prompt
@@ -701,6 +721,34 @@ mod tests {
             SshPrompts::Terminal.allows_prompt_with(false, || panic!("CLI must not probe ssh")),
             "only the UI policy depends on the broker and the ssh version"
         );
+    }
+
+    #[test]
+    fn only_opensshs_host_key_question_is_no_step_of_the_login() {
+        assert!(asks_about_host_key(
+            "The authenticity of host 'h (10.0.0.5)' can't be established.\n\
+             Are you sure you want to continue connecting (yes/no/[fingerprint])? "
+        ));
+        assert!(asks_about_host_key(
+            "Please type 'yes', 'no' or the fingerprint: "
+        ));
+        assert!(!asks_about_host_key(
+            "(dev@h) Approve the push on your phone (yes/no)? "
+        ));
+    }
+
+    #[test]
+    fn refusing_prompts_takes_the_way_to_the_ui_away() {
+        let mut command = Command::new("ssh");
+        for name in [ENDPOINT_ENV, TOKEN_ENV, SESSION_ENV, CONNECT_EPOCH_ENV] {
+            command.env(name, "set");
+        }
+        refuse_prompts(&mut command);
+        let left: Vec<_> = command
+            .get_envs()
+            .filter_map(|(name, value)| value.map(|_| name.to_owned()))
+            .collect();
+        assert_eq!(left, ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"]);
     }
 
     #[test]

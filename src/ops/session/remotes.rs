@@ -505,11 +505,7 @@ pub(crate) fn forget_host(ctx: &mut Context<AppRoot>) -> Update {
     crate::session::forget_recent_remote(&target);
     crate::session::forget_host_sessions(&target);
     crate::session::forget_last_session(Some(&target));
-    crate::session::forget_key_login_choice(&target);
-    ctx.state
-        .remote
-        .key_login_offered
-        .retain(|entry| entry != &target);
+    crate::session::remote::key_login::forget(&target);
     if ctx.state.launcher_scope.as_ref() == Some(&target) {
         ctx.state.launcher_scope = None;
     }
@@ -626,13 +622,12 @@ fn apply_host_answer(
 
 /// Offer to replace the password just typed for `target` with an SSH key, once per run.
 ///
-/// `answered` holds the masked questions of this connection. Whether one of them was this host's
+/// `answered` holds what this connection asked for. Whether one of them was this host's
 /// account password takes asking `ssh`, so that happens off the UI thread.
-fn offer_key_login(ctx: &mut Context<AppRoot>, target: &RemoteTarget, answered: Vec<String>) {
-    if answered.is_empty() || ctx.state.remote.key_login_offered.contains(target) {
+fn offer_key_login(ctx: &Context<AppRoot>, target: &RemoteTarget, answered: Vec<String>) {
+    if answered.is_empty() {
         return;
     }
-    ctx.state.remote.key_login_offered.push(target.clone());
     let target = target.clone();
     let config = ctx.state.config.remote.clone();
     let _ = std::thread::Builder::new()
@@ -941,7 +936,7 @@ fn replace_host(
     crate::session::forget_recent_remote(previous);
     crate::session::forget_host_sessions(previous);
     crate::session::forget_last_session(Some(previous));
-    crate::session::forget_key_login_choice(previous);
+    crate::session::remote::key_login::forget(previous);
     crate::session::remove_cached_host_sessions(&mut ctx.state.remote.session_cache, previous);
     stored
 }

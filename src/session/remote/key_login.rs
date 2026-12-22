@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -29,13 +30,12 @@ const LOCAL_TOOL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_KEY_FILE: u64 = 64 * 1024;
 const NEW_KEY_NAME: &str = "id_ed25519";
 
-/// Adds the key line on stdin to the host's `authorized_keys`, unless it is there already.
+/// Adds the key line in `$key` to the host's `authorized_keys`, unless it is there already.
 ///
 /// A key that is commented out does not count as present. A last line without a newline is ended
 /// first, or the two keys would become one invalid line.
 const AUTHORIZE_SCRIPT: &str = r#"set -e
 umask 077
-IFS= read -r key
 set -f
 set -- $key
 dir="$HOME/.ssh"
@@ -52,6 +52,11 @@ if command -v restorecon >/dev/null 2>&1; then
   restorecon -F "$dir" "$file" >/dev/null 2>&1 || :
 fi
 "#;
+
+/// Hosts offered key login in this run, which is not repeated.
+static OFFERED: Mutex<Vec<RemoteTarget>> = Mutex::new(Vec::new());
+/// Held while a key is created, so two hosts that were offered the same new key share it.
+static CREATING: Mutex<()> = Mutex::new(());
 
 /// How a key login the user agreed to turned out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +84,9 @@ pub(crate) fn run(target: RemoteTarget, config: RemoteConfig, prompts: Vec<Strin
     let Some(offer) = Offer::prepare(&target, &config, &prompts) else {
         return;
     };
+    if !first_offer(&target) {
+        return;
+    }
     let outcome = match super::askpass::offer_key_login(offer.question()).as_deref() {
         Some("yes") => offer.accept(),
         Some("never") => match crate::session::decline_key_login(&target) {
@@ -88,6 +96,26 @@ pub(crate) fn run(target: RemoteTarget, config: RemoteConfig, prompts: Vec<Strin
         _ => return,
     };
     super::askpass::report_key_login(&target, outcome);
+}
+
+/// Claim the one offer `target` gets in a run. Claimed only once there is something to offer, so a
+/// connection that asked for something else leaves the offer to a later one.
+fn first_offer(target: &RemoteTarget) -> bool {
+    let mut offered = OFFERED.lock().unwrap_or_else(|held| held.into_inner());
+    if offered.contains(target) {
+        return false;
+    }
+    offered.push(target.clone());
+    true
+}
+
+/// Treat `target` as a host nobody was asked about, now that it is forgotten or edited.
+pub(crate) fn forget(target: &RemoteTarget) {
+    OFFERED
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .retain(|entry| entry != target);
+    crate::session::forget_key_login_choice(target);
 }
 
 struct Offer {
@@ -161,15 +189,13 @@ impl Offer {
         let mut command = ssh_base_command(&self.resolved, &self.config);
         append_ssh_destination(&mut command, &self.resolved);
         command
-            .arg("sh")
-            .arg("-c")
-            .arg(quote_posix_arg(AUTHORIZE_SCRIPT))
+            .args(["sh", "-s"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let output = run_ssh_command(
             &mut command,
-            Some(Box::new(std::io::Cursor::new(format!("{}\n", public.line)))),
+            Some(Box::new(std::io::Cursor::new(authorize_script(public)))),
             SshDeadline::for_config(&self.config).command(),
         )
         .map_err(|error| error.to_string())?;
@@ -221,6 +247,16 @@ impl Offer {
             Err(error) => KeyLoginOutcome::Unchecked(error.to_string()),
         }
     }
+}
+
+/// The script for the host's `sh` to read on stdin. The login shell sees only `sh -s`, because csh
+/// and fish quote differently. `sh` reads a braced block to its end before running any of it, so a
+/// connection that drops halfway changes nothing.
+fn authorize_script(public: &PublicKey) -> String {
+    format!(
+        "{{\nkey={}\n{AUTHORIZE_SCRIPT}}}\n",
+        quote_posix_arg(&public.line)
+    )
 }
 
 /// What `ssh -G` says it would do for a host, as far as key login is concerned.
@@ -277,7 +313,12 @@ impl SshSettings {
                 "identityagent" => settings.identity_agent = Some(value.to_string()),
                 "identitiesonly" => settings.identities_only = value == "yes",
                 "pubkeyauthentication" => {
-                    settings.pubkey_authentication = !matches!(value, "no" | "false")
+                    settings.pubkey_authentication &= !matches!(value, "no" | "false")
+                }
+                "preferredauthentications" => {
+                    settings.pubkey_authentication &= value
+                        .split(',')
+                        .any(|method| method.trim().eq_ignore_ascii_case("publickey"))
                 }
                 "proxyjump" | "proxycommand" => settings.proxied |= value != "none",
                 _ => {}
@@ -313,7 +354,7 @@ impl SshSettings {
 fn password_logged_in(prompts: &[String], ssh: &SshSettings) -> bool {
     let mut password = false;
     for prompt in prompts {
-        match AccountPrompt::read(prompt) {
+        match AccountPrompt::read(prompt, &ssh.user) {
             AccountPrompt::Password(Some((user, host))) => {
                 password |= user == ssh.user && host.eq_ignore_ascii_case(&ssh.hostname);
             }
@@ -338,26 +379,47 @@ enum AccountPrompt {
 impl AccountPrompt {
     /// OpenSSH writes `user@host's password:` itself. A server that asks through
     /// keyboard-interactive words the question, and OpenSSH puts `(user@host)` in front of it.
-    fn read(prompt: &str) -> Self {
+    ///
+    /// `user` is the account being logged in to: a server that names whose password it wants has to
+    /// name that one, or it is asking for something else.
+    fn read(prompt: &str, user: &str) -> Self {
         let login = |text: &str| {
             text.rsplit_once('@')
                 .map(|(user, host)| (user.to_string(), host.to_string()))
         };
-        let prompt = prompt.trim().trim_end_matches(':').trim_end();
-        if let Some(account) = prompt.strip_suffix("'s password") {
-            return Self::Password(login(account));
-        }
+        let prompt = prompt.trim();
         let (named, question) = match prompt
             .strip_prefix('(')
             .and_then(|rest| rest.split_once(") "))
         {
-            Some((account, question)) => (login(account), question.trim()),
+            Some((account, question)) => (login(account), question),
             None => (None, prompt),
         };
-        let question = question.to_ascii_lowercase();
-        if question.starts_with("enter passphrase for") {
-            Self::Passphrase
-        } else if question == "password" || question.starts_with("password for ") {
+        let question = question.trim().trim_end_matches(':').trim_end();
+        let lowered = question.to_ascii_lowercase();
+        if lowered.starts_with("enter passphrase for") {
+            return Self::Passphrase;
+        }
+        if matches!(
+            lowered.as_str(),
+            "password" | "enter password" | "enter your password" | "unix password"
+        ) {
+            return Self::Password(named);
+        }
+        // Lowering ASCII keeps every byte in place, so the lengths carry over.
+        let account = if lowered.ends_with("'s password") {
+            let account = &question[..question.len() - "'s password".len()];
+            if let (None, Some(login)) = (&named, login(account)) {
+                return Self::Password(Some(login));
+            }
+            account
+        } else if lowered.starts_with("password for ") {
+            &question["password for ".len()..]
+        } else {
+            return Self::Other;
+        };
+        // What follows an `@` here can be a realm rather than the host.
+        if account.split('@').next() == Some(user) {
             Self::Password(named)
         } else {
             Self::Other
@@ -442,6 +504,12 @@ fn choose_key(ssh: &SshSettings, home: &Path) -> Option<OfferedKey> {
                 }
                 locked.get_or_insert(OfferedKey::Passphrase { public, shown });
             }
+            Some(Identity::AgentOnly(public))
+                if !public.needs_touch() && agent.iter().any(|key| key.blob == public.blob) =>
+            {
+                let shown = fold_home(path, home);
+                return Some(OfferedKey::Unattended { public, shown });
+            }
             _ => {}
         }
     }
@@ -486,13 +554,14 @@ enum Identity {
     Usable(PublicKey),
     /// Only its owner's passphrase, or an agent that holds it, can use this key.
     Locked(PublicKey),
+    /// The file is the public half, so the key is of use only while an agent holds it.
+    AgentOnly(PublicKey),
 }
 
 fn read_identity(path: &Path) -> Option<Identity> {
     let text = read_key_file(path)?;
-    // An identity file can be the public half of a key that only an agent holds.
     if let Some(public) = PublicKey::parse(&text) {
-        return Some(Identity::Locked(public));
+        return Some(Identity::AgentOnly(public));
     }
     let output = local_tool("ssh-keygen", &["-y", "-P", "", "-f", path.to_str()?], &[])?;
     // Derived from the private key rather than read from the file beside it, which may be stale.
@@ -529,7 +598,20 @@ fn agent_keys(ssh: &SshSettings, home: &Path) -> Vec<PublicKey> {
         .unwrap_or_default()
 }
 
+/// Create the key at `path`, or take the one that came to be there since it was offered, which can
+/// be another host's answer to the same offer.
 fn create_key(path: &Path) -> Result<PublicKey, String> {
+    let _creating = CREATING.lock().unwrap_or_else(|held| held.into_inner());
+    if !absent(path) {
+        return match read_identity(path) {
+            Some(Identity::Usable(public)) if !public.needs_touch() => Ok(public),
+            _ => Err(format!("{} already exists", path.display())),
+        };
+    }
+    // `ssh-keygen` asks before it replaces a private key, and replaces this one without a word.
+    if !absent(&public_path(path)) {
+        return Err(format!("{} already exists", public_path(path).display()));
+    }
     if let Some(dir) = path.parent() {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -540,7 +622,6 @@ fn create_key(path: &Path) -> Result<PublicKey, String> {
             .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
     }
     let shown = path.display();
-    // It asks before overwriting a file, and gets no answer.
     let output = path
         .to_str()
         .and_then(|path| {
@@ -647,6 +728,22 @@ mod tests {
             &direct
         ));
 
+        for prompt in [
+            "(dev@10.0.0.5) dev@10.0.0.5's password: ",
+            "(dev@10.0.0.5) dev's Password:",
+            "(dev@10.0.0.5) Enter password: ",
+            "Password for dev@EXAMPLE.COM: ",
+        ] {
+            assert!(typed(&[prompt], &direct), "{prompt}");
+        }
+        assert!(!typed(
+            &[
+                "(dev@10.0.0.5) Password: ",
+                "(dev@10.0.0.5) Password for token: "
+            ],
+            &direct
+        ));
+
         // A jump host on the way may be the one that asked without saying who it is.
         let jumped = settings("user dev\nhostname 10.0.0.5\nproxyjump bastion\n");
         assert!(!typed(&["Password:"], &jumped));
@@ -667,6 +764,16 @@ mod tests {
         assert!(!off.pubkey_authentication);
         assert!(off.identities_only);
         assert_eq!(SshSettings::parse("hostname h\n"), None);
+        let prefers = |methods: &str| {
+            settings(&format!(
+                "user dev\nhostname h\npubkeyauthentication true\n\
+                 preferredauthentications {methods}\n"
+            ))
+            .pubkey_authentication
+        };
+        assert!(!prefers("password"));
+        assert!(!prefers("keyboard-interactive,password"));
+        assert!(prefers("password,publickey"));
 
         let home = Path::new("/home/me");
         let agent = |value: &str| {
@@ -735,6 +842,14 @@ mod tests {
         assert!(!dir.exists(), "looking for a key creates nothing");
 
         // Created only on request, where ssh already looks, and never over an existing file.
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(public_path(&new), "appeared since").unwrap();
+        assert!(create_key(&new).is_err());
+        assert_eq!(
+            std::fs::read_to_string(public_path(&new)).unwrap(),
+            "appeared since"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
         let public = create_key(&new).unwrap();
         #[cfg(unix)]
         {
@@ -743,7 +858,11 @@ mod tests {
             assert_eq!((mode(&dir), mode(&new)), (0o700, 0o600));
         }
         let before = std::fs::read(&new).unwrap();
-        assert!(create_key(&new).is_err());
+        assert_eq!(
+            create_key(&new).unwrap().blob,
+            public.blob,
+            "a second host offered the same new key gets that one"
+        );
         assert_eq!(std::fs::read(&new).unwrap(), before);
 
         // The public file beside a key can belong to another one.
@@ -765,9 +884,17 @@ mod tests {
             Some(OfferedKey::Passphrase { public, .. }) if public == locked
         ));
 
+        assert!(create_key(&dir.join("id_rsa")).is_err(), "it is locked");
+
         // The public file is still there, so its name is not free for a new key.
         std::fs::remove_file(dir.join("id_rsa")).unwrap();
         assert_eq!(choose_key(&ssh, home), None);
+
+        // The public half alone is a key only while an agent holds it, and none is running here.
+        let public_only =
+            settings("user dev\nhostname h\nidentityagent none\nidentityfile ~/.ssh/id_rsa.pub\n");
+        assert!(dir.join("id_rsa.pub").exists());
+        assert_eq!(choose_key(&public_only, home), None);
     }
 
     #[cfg(unix)]
@@ -776,14 +903,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join(".ssh/authorized_keys");
         let authorize = |line: &str| {
+            let script = authorize_script(&PublicKey::parse(line).unwrap());
             let output = crate::platform::command::run_bounded_command(
                 std::process::Command::new("sh")
-                    .args(["-c", AUTHORIZE_SCRIPT])
+                    .arg("-s")
                     .env("HOME", root.path())
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped()),
-                Some(Box::new(std::io::Cursor::new(format!("{line}\n")))),
+                Some(Box::new(std::io::Cursor::new(script))),
                 LOCAL_TOOL_TIMEOUT,
                 4096,
             )
@@ -796,7 +924,7 @@ mod tests {
             );
             std::fs::read_to_string(&file).unwrap()
         };
-        let mine = format!("{ED25519} * $(touch pwned) me@laptop");
+        let mine = format!("{ED25519} * $(touch pwned) '; exit 1 # me@laptop");
         assert_eq!(authorize(&mine), format!("{mine}\n"));
         assert_eq!(authorize(&mine), format!("{mine}\n"));
         assert_eq!(
@@ -817,6 +945,17 @@ mod tests {
             authorize(ED25519),
             format!("# {ED25519} off\nssh-rsa other\n{ED25519}\n")
         );
+    }
+
+    #[test]
+    fn a_host_gets_one_offer_until_it_is_forgotten() {
+        let _lock = crate::test_support::lock_persisted_state();
+        let _state = crate::test_support::preserve_persisted_state();
+        let target = RemoteTarget::Alias("one-key-login-offer".into());
+        assert!(first_offer(&target));
+        assert!(!first_offer(&target));
+        forget(&target);
+        assert!(first_offer(&target));
     }
 
     #[test]

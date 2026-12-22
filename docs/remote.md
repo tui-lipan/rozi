@@ -199,8 +199,8 @@ ssh workbox
 ### Log in with a key instead of a password
 
 rozi cannot reconnect to a password host by itself, because nobody is there to type the password.
-When you connect to one from Sessions or the sidebar, or with `rozi --remote <host>`, rozi offers
-to use an SSH key next time:
+When you connect to one from Sessions or the sidebar, or with a `rozi --remote <host>` that opens
+Sessions, rozi offers to use an SSH key next time:
 
 ```text
 ╭Use an SSH key next time?─────────────────────────────────╮
@@ -213,8 +213,10 @@ to use an SSH key next time:
 ```
 
 `Use key` adds your public key to the host, as `ssh-copy-id` does, then logs in once with it to check
-that it works. Nothing changes until you choose it. `Not now` asks again the next time rozi starts,
-and `Never` stops asking about that host until you forget it.
+that it works. It cannot check a key whose passphrase it would have to ask for. Nothing changes until
+you choose `Use key`. `Not now` asks again the next time rozi starts, and `Never` stops asking about
+that host until you forget it. To undo `Never` for a host in your rozi configuration, remove its line
+from `key-login-declined` in the state directory.
 
 rozi picks a key that `ssh` already uses for the host, preferring one that needs no passphrase or is
 loaded in your SSH agent. If you have none, it offers to create `~/.ssh/id_ed25519` without a
@@ -244,8 +246,13 @@ program for rozi's own connections. With an older OpenSSH, rozi cannot show prom
 into your agent, or connect once with `ssh <HOST>` to accept its host key.
 
 Interactive command-line runs keep SSH's ordinary terminal prompt: `rozi sessions list --remote`,
-`rozi sessions new --detach --remote`, `rozi sessions kill --remote`, and `rozi --remote` with a
-session name, which connects before the UI opens.
+`rozi sessions new --detach --remote`, `rozi sessions kill --remote`, and any launch that goes
+straight to a session on the host, which connects before the UI opens. So does every
+`rozi --remote` launch with an OpenSSH older than 8.4.
+
+The dialog shows only the question itself. If the host prints instructions first, such as a numbered
+list of second factors, run `rozi sessions list --remote <HOST>` in a terminal to see them. Except on
+a Windows client, the connection it opens is then shared with the UI.
 
 ## Configure aliases and defaults
 
@@ -614,7 +621,7 @@ finishes.
 | `Install cancelled` | You declined the install prompt. Connect again and choose `Install`, or set `binary_path`. |
 | `Rozi update needed` | The host's rozi does not speak this client's session protocol. Install the matching version on the host. |
 | Incompatible version | The session runs on an older protocol generation. Run `rozi sessions upgrade <NAME> --remote <HOST>`. |
-| `Connection failed` | Any other SSH failure. Run `rozi sessions list --remote <host>` from a shell to see the error. |
+| `Connection failed` | Any other SSH or install failure. Run `rozi sessions list --remote <host>` from a shell to see the error, or `rozi --remote <host> sessions new <NAME>` if installing rozi failed. |
 | Git markers missing | Install `git` on the remote host and check its `PATH`. |
 | Command not found in a remote pane | Check that your login shell on the host sets `PATH` within five seconds, then restart the session. |
 

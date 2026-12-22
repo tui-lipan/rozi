@@ -1781,12 +1781,8 @@ fn a_client_behind_on_one_pane_sheds_it_and_is_resynced_from_the_server_screen()
     for _ in 0..8 {
         broadcast_pane_output(&mut server, 7, 3, &flood);
     }
-    server
-        .panes
-        .get_mut(&7)
-        .unwrap()
-        .screen_mut()
-        .process_bytes(b"latest");
+    // The PTY read that precedes the resync ends halfway through é.
+    feed_replay_pane(&mut server, b"latest \xc3");
 
     assert!(server.client_attached(client_id));
     let client = server.client_mut(client_id).unwrap();
@@ -1854,6 +1850,18 @@ fn a_client_behind_on_one_pane_sheds_it_and_is_resynced_from_the_server_screen()
     let mut restored = crate::pane::engine::screen(5, 20, 100);
     restored.process_bytes(&outbox_pane_bytes(client, 7));
     assert!(restored.snapshot().to_string().contains("latest"));
+
+    // Deliver the next read separately. The replay must carry the missing lead byte,
+    // and completing é must leave the ASCII between the two multibyte characters intact.
+    server.flush_clients();
+    feed_replay_pane(&mut server, b"\xa9a\xc3\x9f");
+    restored.process_bytes(&outbox_pane_bytes(server.client(client_id).unwrap(), 7));
+    let expected = "latest éaß";
+    assert_eq!(
+        server.panes[&7].screen().text_lines(0, 1)[0].trim_end(),
+        expected
+    );
+    assert_eq!(restored.text_lines(0, 1)[0].trim_end(), expected);
 
     let metrics = server.runtime_metrics().client_resync;
     assert_eq!(

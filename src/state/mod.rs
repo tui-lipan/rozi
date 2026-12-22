@@ -1196,6 +1196,59 @@ impl State {
             })
     }
 
+    /// Whether the last attempt to reach `target` succeeded.
+    pub(crate) fn host_is_reached(&self, target: &crate::session::remote::RemoteTarget) -> bool {
+        self.remote
+            .hosts
+            .get(target)
+            .is_some_and(|host| matches!(host.probe, HostProbe::Reached))
+    }
+
+    /// Mark the sessions held on `target` whose connection is down as lost when the host's own
+    /// list no longer has them, and as reconnectable again when it lists them running.
+    ///
+    /// Does nothing without a current list from the host. Sessions a host never lists, temporary
+    /// ones and other accounts', are left alone: their absence says nothing.
+    pub(crate) fn settle_lost_sessions(&mut self, target: &crate::session::remote::RemoteTarget) {
+        // Each list replaces the host's agents and a failed poll drops them, so an entry here
+        // means the live rows are the host's latest answer.
+        if !self.host_is_reached(target) || !self.remote.agents.contains_key(target) {
+            return;
+        }
+        for attachment in std::iter::once(&mut self.attachment).chain(self.background.values_mut())
+        {
+            let Some(name) = attachment.session_name.as_deref() else {
+                continue;
+            };
+            if attachment.remote_target.as_ref() != Some(target)
+                || attachment.session_attached
+                || attachment.pending_session_attach.is_some()
+                || !matches!(
+                    attachment.connection,
+                    ConnectionState::Disconnected | ConnectionState::Unreachable
+                )
+                || attachment.is_ephemeral_session()
+                || crate::session::naming::is_shared_target(name)
+            {
+                continue;
+            }
+            use crate::session::discovery::DiscoveredSessionStatus as Status;
+            let listed = self
+                .remote
+                .live_sessions
+                .iter()
+                .find(|row| row.name == name && row.remote_target.as_ref() == Some(target));
+            match listed.map(|row| &row.status) {
+                None => {
+                    attachment.remote_session_lost = true;
+                    attachment.connection = ConnectionState::Unreachable;
+                }
+                Some(Status::Restorable | Status::Unreadable) => {}
+                Some(_) => attachment.remote_session_lost = false,
+            }
+        }
+    }
+
     /// Whether the foreground session is already this named target. Overlay actions that would
     /// attach or switch here must stay inert: the footer does not advertise them, and repeating
     /// the same destination is not worth a toast.

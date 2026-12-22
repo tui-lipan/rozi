@@ -185,7 +185,7 @@ const MARKER_LOST: &str = "×";
 const MARKER_RECONNECTING: &str = "↻";
 /// Known, with nothing more to say: a remembered, busy, or unreadable session.
 const MARKER_QUIET: &str = "·";
-/// A host the last attempt could not reach. Distinct from the plain ring a merely *disconnected*
+/// A host the last attempt could not reach, or a held session its host no longer has. Distinct from the plain ring a merely *disconnected*
 /// host wears: those are two different pieces of news, and the error colour that used to be the
 /// only thing separating them is lost the moment the row is highlighted.
 pub(crate) const MARKER_FAILED: &str = "!";
@@ -205,6 +205,8 @@ pub(crate) enum SessionPresence {
     Reconnecting,
     /// Held, and the connection was lost.
     Offline,
+    /// Held, and the host no longer has the session.
+    Lost,
     /// A live server this client holds no connection to.
     Running,
     /// Saved, with no server running.
@@ -254,7 +256,7 @@ impl SessionPresence {
     pub(crate) fn picker_group(self) -> u8 {
         match self {
             Self::Current => 0,
-            Self::Background | Self::Reconnecting | Self::Offline => 1,
+            Self::Background | Self::Reconnecting | Self::Offline | Self::Lost => 1,
             Self::Running => 2,
             Self::Restorable => 3,
             Self::Unreadable | Self::LastSeen | Self::Busy | Self::Unavailable => 4,
@@ -265,7 +267,7 @@ impl SessionPresence {
     pub(crate) fn is_held(self) -> bool {
         matches!(
             self,
-            Self::Current | Self::Background | Self::Reconnecting | Self::Offline
+            Self::Current | Self::Background | Self::Reconnecting | Self::Offline | Self::Lost
         )
     }
 
@@ -275,6 +277,7 @@ impl SessionPresence {
             Self::Background => "Background",
             Self::Reconnecting => "Reconnecting",
             Self::Offline => "Offline",
+            Self::Lost => "Session lost",
             Self::Running => "Running",
             Self::Restorable => "Restorable",
             Self::Unreadable => "Unreadable",
@@ -291,6 +294,7 @@ impl SessionPresence {
             Self::Background => MARKER_PARKED,
             Self::Reconnecting => MARKER_RECONNECTING,
             Self::Offline => MARKER_LOST,
+            Self::Lost => MARKER_FAILED,
             Self::Running => MARKER_ABSENT,
             Self::Restorable => MARKER_DORMANT,
             Self::Unreadable | Self::LastSeen | Self::Busy | Self::Unavailable => MARKER_QUIET,
@@ -302,7 +306,7 @@ impl SessionPresence {
             Self::Current => styles.current,
             Self::Background => styles.background,
             Self::Reconnecting => styles.reconnecting,
-            Self::Offline => styles.offline,
+            Self::Offline | Self::Lost => styles.offline,
             Self::Running
             | Self::Restorable
             | Self::Unreadable
@@ -318,6 +322,7 @@ impl SessionPresence {
         match self {
             Self::Current | Self::Unreadable => None,
             Self::Background => Some("switch"),
+            Self::Lost => Some("open"),
             Self::Reconnecting | Self::Offline | Self::LastSeen => Some("connect"),
             Self::Running | Self::Busy | Self::Unavailable => Some("attach"),
             Self::Restorable => Some("restore"),
@@ -497,10 +502,13 @@ pub(crate) fn session_presence_for(
 ) -> SessionPresence {
     let current = state.current().session_name.as_deref() == Some(name)
         && state.current().remote_target.as_ref() == target;
-    let connection = state
-        .attachment_by_identity(name, target)
-        .map(|attachment| attachment.connection);
-    SessionPresence::held(current, connection)
+    let attachment = state.attachment_by_identity(name, target);
+    match SessionPresence::held(current, attachment.map(|attachment| attachment.connection)) {
+        SessionPresence::Offline if attachment.is_some_and(|held| held.remote_session_lost) => {
+            SessionPresence::Lost
+        }
+        presence => presence,
+    }
 }
 
 /// How a discovered session row stands with this client.
@@ -759,11 +767,12 @@ mod tests {
     use super::*;
     use crate::session::protocol::AgentSummary;
 
-    const PRESENCES: [SessionPresence; 10] = [
+    const PRESENCES: [SessionPresence; 11] = [
         SessionPresence::Current,
         SessionPresence::Background,
         SessionPresence::Reconnecting,
         SessionPresence::Offline,
+        SessionPresence::Lost,
         SessionPresence::Running,
         SessionPresence::Restorable,
         SessionPresence::Unreadable,

@@ -82,6 +82,12 @@ pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String)
             .filter(|attachment| attachment.pending_session_attach.is_none());
         if let Some(attachment) = disconnected {
             attachment.mark_disconnected();
+            let target = attachment.remote_target.clone();
+            // The host may have dropped the session from its list before this hang-up arrived, and
+            // it reports only changes.
+            if let Some(target) = target {
+                ctx.state.settle_lost_sessions(&target);
+            }
             ctx.state.sidebar.invalidate_sessions();
         }
         return Update::none();

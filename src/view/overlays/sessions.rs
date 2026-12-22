@@ -287,6 +287,12 @@ pub(crate) fn reconnecting_overlay(ctx: &Context<AppRoot>) -> Element {
         .unwrap_or("session");
     let offline = ctx.state.current().connection == crate::state::ConnectionState::Unreachable;
     let lost = ctx.state.current().remote_session_lost;
+    let host_reached = ctx
+        .state
+        .current()
+        .remote_target
+        .as_ref()
+        .is_some_and(|target| ctx.state.host_is_reached(target));
     let mut modal = styled_modal(ctx, &format!("Session · {name}"), 42).dismiss_on_escape(false);
     if offline && lost {
         modal = crate::view::error_modal_chrome(&ctx.state.theme, modal);
@@ -320,9 +326,15 @@ pub(crate) fn reconnecting_overlay(ctx: &Context<AppRoot>) -> Element {
     };
     let status: Element = if offline {
         let status = &ctx.state.theme.status;
-        Text::new(if lost { "Session lost" } else { "Offline" })
-            .style(Style::new().fg(if lost { status.error } else { status.warning }))
-            .into()
+        Text::new(if lost {
+            "Session lost"
+        } else if host_reached {
+            "Disconnected"
+        } else {
+            "Offline"
+        })
+        .style(Style::new().fg(if lost { status.error } else { status.warning }))
+        .into()
     } else {
         Spinner::new()
             .spinner_style(SpinnerStyle::Dots)
@@ -826,7 +838,8 @@ fn session_description(
     agents: Option<&str>,
 ) -> String {
     let status = match presence {
-        SessionPresence::Restorable
+        SessionPresence::Lost
+        | SessionPresence::Restorable
         | SessionPresence::Unreadable
         | SessionPresence::LastSeen
         | SessionPresence::Busy

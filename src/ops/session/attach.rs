@@ -324,6 +324,23 @@ pub(crate) fn handle_offline_session_key(
     }
 }
 
+/// Stop the worker and any ssh prompt of an in-flight remote reconnect. The caller replaces the
+/// attachment or its epoch, which makes a late result stale.
+pub(crate) fn cancel_pending_reconnect(ctx: &mut Context<AppRoot>) {
+    let Some(epoch) = ctx
+        .state
+        .current()
+        .pending_session_attach
+        .as_ref()
+        .filter(|pending| pending.request.is_reconnect() && pending.request.remote.is_some())
+        .map(|pending| pending.epoch)
+    else {
+        return;
+    };
+    crate::session::bootstrap::cancel_remote_attach(epoch);
+    crate::update::cancel_attach_askpass(ctx, epoch);
+}
+
 /// Drop an in-flight reconnect so the overlay cannot trap the user. A new attachment epoch
 /// makes the pending SSH/preamble result stale; remote sessions stay on screen as offline, local
 /// ones leave the same way a failed reconnect does.
@@ -339,18 +356,8 @@ pub(crate) fn abandon_session_reconnect(ctx: &mut Context<AppRoot>) -> Update {
     if !reconnecting {
         return Update::none();
     }
-    let reconnect_epoch = ctx
-        .state
-        .current()
-        .pending_session_attach
-        .as_ref()
-        .map(|pending| pending.epoch)
-        .expect("reconnecting state checked above");
     let was_remote = ctx.state.current().remote_target.is_some();
-    if was_remote {
-        crate::session::bootstrap::cancel_remote_attach(reconnect_epoch);
-        crate::update::cancel_attach_askpass(ctx, reconnect_epoch);
-    }
+    cancel_pending_reconnect(ctx);
     let epoch = ctx.state.mint_attachment_id();
     ctx.state.runtime_epoch = epoch;
     ctx.state.current_mut().epoch = epoch;
@@ -359,6 +366,9 @@ pub(crate) fn abandon_session_reconnect(ctx: &mut Context<AppRoot>) -> Update {
     let rearmed = crate::pane::lifecycle::rearm_pane_transitions(ctx.link(), &ctx.state);
     if was_remote {
         ctx.state.current_mut().connection = crate::state::ConnectionState::Unreachable;
+        if let Some(target) = ctx.state.current().remote_target.clone() {
+            ctx.state.settle_lost_sessions(&target);
+        }
         crate::ops::session::open_session_picker(ctx).merge(rearmed)
     } else {
         land_on_surviving_session(ctx).merge(rearmed)

@@ -31,10 +31,10 @@ fn real_server_replays_pane_backlog_and_layout_after_reattach() {
     let config_path = test_root.join("config.toml");
     std::fs::write(
         &config_path,
-        crate::common::session_fixture(&format!(
+        format!(
             "{}[session]\nresurrect = false\n",
             crate::common::isolated_shell_config_prefix()
-        )),
+        ),
     )
     .expect("write isolated server config");
     let endpoint = subprocess_endpoint(&runtime_base, &session);

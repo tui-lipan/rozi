@@ -768,12 +768,6 @@ Each switch controls whether rozi asks before a destructive action. They apply t
 | `path` | path string | `session.toml` in the state directory | Autosave file. `~` expands. The default file is private (mode `0600`); a path you choose gets ordinary permissions. |
 | `allow_takeover` | bool | `true` | Lets a writable follower take layout control immediately. |
 | `on_attach` | string | `"ask"` | When another client controls the session: `"ask"` offers Follow, control, or Cancel; `"follow"` and `"take"` choose without prompting. `sessions attach --follow` or `--take-control` overrides it for one attach. |
-| `terminal_engine` | string | `"native"` | Select `"native"`, `"alacritty"` or `"ghostty"` for all panes. If the [build](installation.md#build-from-source) lacks the requested engine, rozi uses Alacritty when available and Native otherwise. |
-
-Each session server and client reads the engine setting at startup. Check `rozi --version`
-for available engines and `rozi context` or `rozi sessions` for the one in use. To switch
-back to the default, remove the setting and start a new client and session. Running sessions
-keep their engine.
 
 See [Sessions](sessions.md).
 

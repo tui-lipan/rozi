@@ -461,7 +461,6 @@ struct SessionFileConfig {
     resurrect_programs: Option<String>,
     allow_takeover: Option<bool>,
     on_attach: Option<String>,
-    terminal_engine: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -879,23 +878,6 @@ fn load_config_from_text(text: &str, path: &Path) -> LoadedConfig {
     )
 }
 
-/// Keep the Alacritty fallback for configs shared with Ghostty builds.
-/// Native-only builds quietly use Native for both known alternatives.
-fn terminal_engine(name: &str, warnings: &mut Vec<String>) -> crate::pane::engine::TerminalEngine {
-    use crate::pane::engine::TerminalEngine;
-    match name {
-        "ghostty" if cfg!(feature = "ghostty-engine") => TerminalEngine::Ghostty,
-        "alacritty" | "ghostty" if cfg!(feature = "alacritty-engine") => TerminalEngine::Alacritty,
-        "native" | "alacritty" | "ghostty" => TerminalEngine::Native,
-        other => {
-            warnings.push(format!(
-                "Ignored session.terminal_engine {other:?} (expected \"ghostty\", \"alacritty\", or \"native\")"
-            ));
-            TerminalEngine::default()
-        }
-    }
-}
-
 /// Out-of-range values warn and keep the built-in default, like `capture.scale`: one bad key must
 /// not take the rest of the file with it.
 fn apply_recording_config(
@@ -1171,9 +1153,6 @@ fn load_config_for_client(
         }
     }
     apply_recording_config(parsed.recording, &mut config.recording, &mut warnings);
-    if let Some(engine) = parsed.session.terminal_engine.as_deref() {
-        config.session.terminal_engine = terminal_engine(engine, &mut warnings);
-    }
 
     let mut input = config.input.clone();
     apply_input_config(
@@ -1886,7 +1865,11 @@ fn parse_file_config(text: &str, path: &Path, warnings: &mut Vec<String>) -> Opt
     match deserialize_dropping_unreadable(value, &mut dropped) {
         Ok(parsed) => {
             for key in unknown {
-                warnings.push(format!("Unknown config key `{key}`; ignored"));
+                if key == "session.terminal_engine" {
+                    warnings.push("Remove `terminal_engine` from [session]. rozi always uses the native terminal engine.".into());
+                } else {
+                    warnings.push(format!("Unknown config key `{key}`; ignored"));
+                }
             }
             warnings.extend(dropped);
             Some(parsed)
@@ -3520,47 +3503,17 @@ on_open = { send = "danger\n" }
     }
 
     #[test]
-    fn a_terminal_engine_this_build_lacks_falls_back_and_unknown_ones_warn() {
-        use crate::pane::engine::TerminalEngine;
-        let path = Path::new("test.toml");
-        let fallback = if cfg!(feature = "alacritty-engine") {
-            TerminalEngine::Alacritty
-        } else {
-            TerminalEngine::Native
-        };
-        let expected = if cfg!(feature = "ghostty-engine") {
-            TerminalEngine::Ghostty
-        } else {
-            fallback
-        };
-        let loaded = load_config_from_text("[session]\nterminal_engine = \"ghostty\"\n", path);
-        assert_eq!(loaded.config.session.terminal_engine, expected);
-        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-
-        let loaded = load_config_from_text("[session]\nterminal_engine = \"alacritty\"\n", path);
-        assert_eq!(loaded.config.session.terminal_engine, fallback);
-        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-
-        let loaded = load_config_from_text("", path);
-        assert_eq!(
-            loaded.config.session.terminal_engine,
-            TerminalEngine::Native
-        );
-        assert!(loaded.warnings.is_empty());
-
-        let loaded = load_config_from_text("[session]\nterminal_engine = \"native\"\n", path);
-        assert_eq!(
-            loaded.config.session.terminal_engine,
-            TerminalEngine::Native
-        );
-        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-
-        let loaded = load_config_from_text("[session]\nterminal_engine = \"wezterm\"\n", path);
-        assert_eq!(
-            loaded.config.session.terminal_engine,
-            TerminalEngine::Native
-        );
-        assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    fn obsolete_terminal_engine_warns_without_losing_other_session_settings() {
+        for engine in ["native", "alacritty", "ghostty", "wezterm"] {
+            let loaded = load_config_from_text(
+                &format!("[session]\nterminal_engine = '{engine}'\nallow_takeover = false\n"),
+                Path::new("test.toml"),
+            );
+            assert!(!loaded.rejected);
+            assert!(!loaded.config.session.allow_takeover);
+            assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+            assert!(loaded.warnings[0].contains("Remove `terminal_engine` from [session]"));
+        }
     }
 
     #[test]

@@ -7630,7 +7630,7 @@
               "type": "string"
             },
             "terminal_engine": {
-              "description": "The emulator engine the server's panes run on (`alacritty`, `ghostty`). Fixed when the\nserver starts, so it can differ from what the config selects now.",
+              "description": "The server's terminal engine. Older servers can report a different engine.",
               "type": [
                 "string",
                 "null"

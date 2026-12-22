@@ -1054,7 +1054,7 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
         // Direct output at every width from 20 to 120 columns, hitting mid-word splits in
         // `usage limit`, `try again at`, `Nov 25th`, `2026`, and `8:11`.
         for cols in 20..=120u16 {
-            let mut terminal = crate::pane::engine::screen(60, cols, 0);
+            let mut terminal = tui_lipan::TerminalScreen::new(60, cols, 0);
             terminal.process_bytes(captured.as_bytes());
             let snapshot = terminal.render_snapshot();
             assert_live(
@@ -1063,7 +1063,7 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
                 screen_block_snapshot(codex, &snapshot, "", LimitClock::now()).is_some(),
             );
 
-            let mut later_terminal = crate::pane::engine::screen(60, cols, 0);
+            let mut later_terminal = tui_lipan::TerminalScreen::new(60, cols, 0);
             later_terminal.process_bytes(later.as_bytes());
             let later_snapshot = later_terminal.render_snapshot();
             assert_historical(
@@ -1077,7 +1077,7 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
         // preserves soft-wrap markers too.
         let bottom_captured = format!("{}{captured}", "\r\n".repeat(40));
         for cols in 20..=80u16 {
-            let mut resized = crate::pane::engine::screen(60, 120, 100);
+            let mut resized = tui_lipan::TerminalScreen::new(60, 120, 100);
             resized.process_bytes(bottom_captured.as_bytes());
             resized.resize(60, cols);
             let snapshot = resized.render_snapshot();
@@ -1163,7 +1163,7 @@ ts
         let screen_bytes = format!(
             "Do you trust the contents of this directory?\r\n{long_paragraph}\r\n› ready\r\n"
         );
-        let mut terminal = crate::pane::engine::screen(30, 30, 0);
+        let mut terminal = tui_lipan::TerminalScreen::new(30, 30, 0);
         terminal.process_bytes(screen_bytes.as_bytes());
         let snapshot = terminal.render_snapshot();
 
@@ -1179,7 +1179,7 @@ ts
             "{}\r\n  ⚠ Usage limit reached · limit resets 2pm\r\n  ⏵⏵ bypass permissions on",
             "─".repeat(30)
         );
-        let mut claude_terminal = crate::pane::engine::screen(12, 30, 0);
+        let mut claude_terminal = tui_lipan::TerminalScreen::new(12, 30, 0);
         claude_terminal.process_bytes(claude_bytes.as_bytes());
         let claude_snapshot = claude_terminal.render_snapshot();
         let observed = observe_snapshot(&catalog, claude, &claude_snapshot, "", LimitClock::now());

@@ -20,7 +20,7 @@ without an attachment.
   endpoint as applicable. Check local and SSH attachments, controller and follower, reconnect
   and restore. Preserve [wire compatibility](dev/wire-compatibility.md) across releases.
 - Put new OS-specific behavior behind `src/platform/`. Consider Linux, macOS, Windows and NetBSD.
-  Check every supported terminal engine when output or replay changes.
+  Check server and client pane state together when output or replay changes.
 - Update user docs with changed behavior, CLI, configuration and workflows. A fix that matches
   existing docs needs no new prose. For a visible UI change, use `rozi-visual` and attach an
   isolated PNG to the PR or handoff. Keep hostnames and personal paths out of it.
@@ -47,7 +47,7 @@ guides below, even for changes outside the subsystem.
 | When changing | Read |
 | --- | --- |
 | Builds, runs or CI | [Development](.agents/instructions/development.md) |
-| Terminal engines or benchmarks | [Engines](dev/terminal-engines.md) or [benchmarks](dev/benchmarks.md) |
+| Terminal replay or benchmarks | [Replay](dev/terminal-engines.md) or [benchmarks](dev/benchmarks.md) |
 | Runtime ownership, sessions, panes or layout | [Architecture](dev/architecture.md) |
 | Session protocol, shared layout document or resurrection format | [Wire compatibility](dev/wire-compatibility.md) |
 | Platform, IPC, clipboard, shell integration or untrusted input | [Platform and security](.agents/instructions/platform-security.md) |

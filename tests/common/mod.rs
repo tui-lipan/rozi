@@ -610,19 +610,3 @@ pub(crate) fn spawn_placement(
         },
     }
 }
-
-// Subprocesses read their own configuration. The library test override
-// alone would leave the real PTY on the default engine.
-pub(crate) fn session_fixture(config: &str) -> String {
-    let engine = std::env::var("ROZI_TEST_TERMINAL_ENGINE");
-    if let Ok(name @ ("alacritty" | "ghostty" | "native")) = engine.as_deref() {
-        assert!(config.contains("[session]"));
-        config.replacen(
-            "[session]",
-            &format!("[session]\nterminal_engine = '{name}'"),
-            1,
-        )
-    } else {
-        config.to_owned()
-    }
-}

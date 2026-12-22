@@ -9,16 +9,13 @@ publish = false
 [workspace]
 
 [dependencies]
-rozi = { path = "..", default-features = false }
-tui-lipan-desktop = "0.7.0"
+rozi = { path = ".." }
+tui-lipan-desktop = "0.8.0"
 
 [build-dependencies]
 embed-resource = "3.0.12"
 
 [features]
-default = ["alacritty-engine"]
-alacritty-engine = ["rozi/alacritty-engine"]
-ghostty-engine = ["rozi/ghostty-engine"]
 native-engine = ["rozi/native-engine"]
 
 # This manifest is its own workspace, so the root profile does not apply here.

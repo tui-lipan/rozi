@@ -103,7 +103,7 @@ pub enum Capability {
     RemoteAskerAddress,
     /// Two-phase viewport-first attach with version-1 native binary scrollback history snapshots
     /// (`TLNH` v1) and per-pane VT replay fallback (`ClientMessage::RequestPaneReplay`). Advertised
-    /// and negotiated only when the peer runs the `native` terminal engine.
+    /// for pane replay only when built with the `native-engine` feature.
     NativePaneSnapshot1,
     /// The shared layout keeps [`crate::layout::shared::SharedPane::minimized`]: a floating pane
     /// tucked away as a pill. An older server drops the unknown field when it re-encodes the
@@ -232,17 +232,14 @@ impl std::fmt::Display for Capability {
 pub struct Capabilities(pub BTreeSet<String>);
 
 impl Capabilities {
-    /// Everything this build can do.
+    /// All capabilities this protocol version recognizes.
     pub fn current() -> Self {
         Self::from_iter(Capability::ALL)
     }
 
-    /// Capabilities this process should advertise for its active terminal engine.
-    ///
-    /// [`Capability::NativePaneSnapshot1`] is advertised only when this process runs the `native`
-    /// terminal engine (`TerminalEngine::Native` with the `native-engine` feature).
-    pub fn for_active_engine() -> Self {
-        if crate::pane::engine::active().supports_native_history_snapshot() {
+    /// Capabilities offered for a pane attachment. Binary history snapshots are opt-in.
+    pub fn for_panes() -> Self {
+        if cfg!(feature = "native-engine") {
             Self::current()
         } else {
             Self::current().without(Capability::NativePaneSnapshot1)
@@ -261,10 +258,9 @@ impl Capabilities {
         )
     }
 
-    /// Negotiate against [`Self::for_active_engine`], so engine-specific capabilities such as
-    /// [`Capability::NativePaneSnapshot1`] are agreed only when both peers run a compatible engine.
-    pub fn negotiated_for_active_engine(peer: Option<&Self>) -> Self {
-        Self::negotiated_with(&Self::for_active_engine(), peer)
+    /// A pane can use binary history only when both peers support it.
+    pub fn negotiated_for_panes(peer: Option<&Self>) -> Self {
+        Self::negotiated_with(&Self::for_panes(), peer)
     }
 
     /// What both ends agreed to: the intersection of this build's set with the peer's.

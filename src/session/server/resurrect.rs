@@ -2162,11 +2162,8 @@ mod tests {
             "panes/3.replay",
         ] {
             let mut expected = fs::read(fixture.join(relative)).unwrap();
-            // The empty Native panes also restore REP and origin mode. Keep the
-            // original v3 bytes as the compatibility input for every engine.
-            if relative.ends_with(".replay")
-                && crate::pane::engine::active() == crate::pane::engine::TerminalEngine::Native
-            {
+            // The historical v3 fixture predates the continuation record for REP and origin mode.
+            if relative.ends_with(".replay") {
                 expected.extend_from_slice(b"\x1bP=1pLIPAN;0;0\x1b\\");
             }
             assert_eq!(
@@ -4951,7 +4948,7 @@ mod tests {
             },
             pty: None,
             pty_resize_pending: false,
-            terminal: crate::pane::engine::screen(5, 40, 100),
+            terminal: tui_lipan::TerminalScreen::new(5, 40, 100),
             content_generation: 0,
             output_sequence: 0,
             output_coalesce_epoch: 0,
@@ -4959,7 +4956,6 @@ mod tests {
             output_ledger: VecDeque::new(),
             output_bytes_sent: 0,
             graphics_pacer: Default::default(),
-            output_seen: false,
             cols: 40,
             rows: 5,
             exited: None,

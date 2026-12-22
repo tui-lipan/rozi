@@ -13,7 +13,7 @@ usernames, or native agent session identifiers. The shell pane records an observ
 foreground command. The normal fixture test compares the production writer's
 metadata and replay bytes with this committed snapshot. For the empty Native panes
 it also expects the exact continuation record for no previous graphic and origin
-mode off. Regenerate the shared fixture with the default engine.
+mode off. Keep the historical replay files as compatibility inputs.
 
 `v2/integrity` uses the same replay files and launch intent, with metadata reduced
 to the format emitted before commit `bf8d01e2` added format 3. Its version is 2,

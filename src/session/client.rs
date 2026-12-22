@@ -548,7 +548,7 @@ impl SessionClient {
                 protocol_min,
                 ..
             } => (
-                protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref()),
+                protocol::Capabilities::negotiated_for_panes(capabilities.as_ref()),
                 rozi_version.clone(),
                 protocol_min
                     .filter(|min| min <= protocol_version)
@@ -3697,7 +3697,7 @@ mod acquisition_tests {
         std::fs::write(source.path(), [image_id as u8, 2, 3, 255]).unwrap();
         let name = base64::engine::general_purpose::STANDARD
             .encode(source.path().to_string_lossy().as_bytes());
-        let mut server = crate::pane::engine::screen(5, 20, 100);
+        let mut server = tui_lipan::TerminalScreen::new(5, 20, 100);
         server.set_image_file_storage_enabled(true);
         server.set_output_transaction_recording(true);
         server.set_image_relay_policy(tui_lipan::GraphicsRelayPolicy::NamedAsFiles);
@@ -4203,12 +4203,7 @@ mod acquisition_tests {
         // 7. S2: valid decoded snapshot charges real byte weight in InboundMailbox.
         #[cfg(feature = "native-engine")]
         {
-            let mut src = tui_lipan::TerminalScreen::with_engine(
-                tui_lipan::TerminalEngineKind::Native,
-                4,
-                40,
-                100,
-            );
+            let mut src = tui_lipan::TerminalScreen::new(4, 40, 100);
             for i in 0..20 {
                 src.process_bytes(format!("weighted row {i:03}\r\n").as_bytes());
             }
@@ -4255,12 +4250,7 @@ mod acquisition_tests {
     #[cfg(feature = "native-engine")]
     #[test]
     fn decoded_snapshot_never_lands_after_later_pane_reset() {
-        let mut src = tui_lipan::TerminalScreen::with_engine(
-            tui_lipan::TerminalEngineKind::Native,
-            4,
-            80,
-            5000,
-        );
+        let mut src = tui_lipan::TerminalScreen::new(4, 80, 5000);
         for i in 0..3000 {
             src.process_bytes(
                 format!("stale history row {i:05} lorem ipsum dolor sit amet\r\n").as_bytes(),

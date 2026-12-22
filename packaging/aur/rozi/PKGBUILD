@@ -35,11 +35,6 @@ build() {
 	cd "$pkgname-$pkgver"
 	export RUSTUP_TOOLCHAIN=stable
 	export CARGO_TARGET_DIR=target
-	# `--bin rozi` for explicitness. The manifest's other binary is the Windows activation launcher,
-	# which is gated behind the non-default `windows-launcher` feature and so would not be built
-	# here in any case. Without the experimental `ghostty-engine` feature, like any default source
-	# build: it would need Zig 0.17. THIRD_PARTY_NOTICES.md covers only that engine's native code,
-	# so this package does not install it.
 	cargo build --frozen --release --bin rozi
 }
 
@@ -53,6 +48,9 @@ package() {
 	install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
 	install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	if [[ -f THIRD_PARTY_NOTICES.md ]]; then
+		install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+	fi
 
 	# Sample configuration and the bundled example extensions, installed non-executable: nothing
 	# under /usr/share/doc should carry the execute bit the extension payloads have in the tree.

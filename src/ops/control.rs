@@ -492,7 +492,7 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
                 held_sessions: held,
                 controls_layout: ctx.state.current().session_attached
                     && ctx.state.current().is_controller(),
-                terminal_engine: Some(crate::pane::engine::active().name().to_string()),
+                terminal_engine: Some(crate::pane::TERMINAL_ENGINE.into()),
             })
         }
         ControlCommand::Invoke { .. }

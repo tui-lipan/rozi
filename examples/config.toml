@@ -485,9 +485,6 @@
 #allow_takeover = true
 # Autosave file location. Defaults under $XDG_STATE_HOME/rozi.
 #path = "~/.local/state/rozi/session.toml"
-# Choose "native" (default), "alacritty" or "ghostty". If Ghostty is unavailable,
-# requesting it selects Alacritty. Running sessions keep their startup engine.
-#terminal_engine = "native"
 
 [remote]
 # SSH attach to a session server on another host. The client and this config stay local;

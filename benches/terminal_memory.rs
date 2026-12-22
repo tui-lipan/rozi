@@ -2,7 +2,7 @@
 //!
 //! This is not a timing benchmark. It brackets construction, server-backend binding, and terminal
 //! ingest with a counting allocator, then reports allocations still owned by the pane. Adjacent
-//! history capacities around Alacritty's 1,000-row growth boundary make accidental spare blocks
+//! history capacities around the default scrollback limit make jumps in retained memory
 //! visible without relying on process RSS or allocator arena release.
 //!
 //! Run with `cargo bench --bench terminal_memory`.

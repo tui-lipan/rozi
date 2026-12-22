@@ -186,19 +186,6 @@ jobs:
           toolchain: "1.96"
           targets: ${{ matrix.target }}
 
-      # The Ghostty terminal engine (`ghostty-engine`) builds libghostty-vt with Zig.
-      # The Linux containers install their own pinned Zig (tools/release/install-zig.sh) and build for
-      # the same glibc ceiling as the rest of the payload. Like the rest of this build, the library
-      # is not cached.
-      - name: Install Zig 0.17.1
-        if: ${{ !matrix.glibc }}
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.17.1
-          use-cache: false
-
-      # Rust and Zig must agree on the oldest macOS, or the link warns about objects built for a
-      # newer one. 13.0 is libghostty-vt's own floor.
       - name: Pin the macOS deployment target
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
@@ -216,7 +203,6 @@ jobs:
               --env ROZI_NIGHTLY_COMMIT \
               --env ROZI_NIGHTLY_BUILT \
               --env CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS \
-              --env GHOSTTY_VT_GLIBC="${{ matrix.glibc }}" \
               --volume "$GITHUB_WORKSPACE:/work" \
               --workdir /work \
               "${{ matrix.linux_builder }}" \
@@ -225,14 +211,11 @@ jobs:
                 curl --proto "=https" --tlsv1.2 -fsSL https://sh.rustup.rs \
                   | sh -s -- -y --profile minimal --default-toolchain 1.96.0 --no-modify-path
                 export PATH=/root/.cargo/bin:$PATH
-                ZIG="$(tools/release/install-zig.sh)"
-                export ZIG
-                cargo build --locked --release --target "${{ matrix.target }}" \
-                  --features ghostty-engine
+                cargo build --locked --release --target "${{ matrix.target }}"
                 chown -R "$BUILD_UID:$BUILD_GID" target
               '
           else
-            cargo build --locked --release --target "${{ matrix.target }}" --features ghostty-engine
+            cargo build --locked --release --target "${{ matrix.target }}"
           fi
 
       - name: Build Windows launcher
@@ -249,7 +232,7 @@ jobs:
           if [[ "${{ matrix.archive }}" == "zip" ]]; then binary="$binary.exe"; fi
           "$binary" --version
           "$binary" --version | grep -Fx "nightly_commit=${{ needs.select.outputs.short }}"
-          "$binary" --version | grep -Fx "terminal_engines=alacritty,ghostty,native"
+          "$binary" --version | grep -Fx "terminal_engines=native"
           "$binary" --help >/dev/null
 
       - name: Enforce Linux glibc compatibility ceiling

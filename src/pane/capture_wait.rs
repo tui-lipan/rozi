@@ -344,7 +344,7 @@ mod tests {
     use super::*;
 
     fn screen() -> TerminalScreen {
-        crate::pane::engine::screen(4, 40, 100)
+        tui_lipan::TerminalScreen::new(4, 40, 100)
     }
 
     fn wait(text: Option<&str>, settle_ms: Option<u64>) -> PaneWait {

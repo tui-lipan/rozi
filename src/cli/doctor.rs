@@ -52,7 +52,7 @@ fn report(desktop: Option<&str>) {
         ("config_warnings".into(), loaded.warnings.len().to_string()),
         (
             "terminal_engine".into(),
-            loaded.config.session.terminal_engine.name().into(),
+            crate::pane::TERMINAL_ENGINE.into(),
         ),
         (
             "ssh_on_path".into(),

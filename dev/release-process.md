@@ -166,7 +166,7 @@ stable release before the signing workflow completes.
    13.0. Each payload embeds the accepted notes through `ROZI_RELEASE_NOTES` and `build.rs` for its
    What's new dialog, unless they are the no-user-facing-changes placeholder. Builds made anywhere
    else embed nothing.
-6. **Payload smoke test.** Each payload reports the tag version and both terminal engines and
+6. **Payload smoke test.** Each payload reports the tag version and `terminal_engines=native`,
    prints help, and `rozi --release-notes` prints exactly the bytes of the notes it was given, or
    nothing when it was given none.
 7. **Archive smoke test.** Each final archive is extracted and smoke-tested. On Windows this also
@@ -200,8 +200,8 @@ rozi-<version>-x86_64-pc-windows-msvc.zip
 
 Each archive has a root directory with the same name. Unix archives contain `rozi`; the Windows
 archive contains `rozi.exe` and `rozi-launcher.exe`. Every archive also contains `README.md`,
-`LICENSE`, `THIRD_PARTY_NOTICES.md`, and `examples/`. Payloads are built with the
-`ghostty-engine` feature; see [Terminal engines](terminal-engines.md).
+`LICENSE`, `THIRD_PARTY_NOTICES.md`, and `examples/`. Keep the notices current when
+changing the bundled palettes or Windows ConPTY binaries.
 
 The publication bundle also contains:
 

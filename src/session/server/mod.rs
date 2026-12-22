@@ -43,8 +43,6 @@ mod graphics;
 mod graphics_pacer;
 mod handoff;
 mod headless;
-#[cfg(feature = "ghostty-engine")]
-mod idle_compression;
 mod invocations;
 mod media;
 mod notifications;
@@ -331,8 +329,6 @@ pub struct SessionServer {
     last_snapshot: Instant,
     last_runtime_poll: Instant,
     pending_process_scan: Option<mpsc::Receiver<crate::platform::process::LazyProcessScan>>,
-    #[cfg(feature = "ghostty-engine")]
-    idle_compression: idle_compression::IdleCompression,
     last_attached_count: u32,
     session_name: String,
     /// The endpoint this server currently listens on. Set by [`run_named_session`]; a rename
@@ -526,12 +522,6 @@ pub struct ServerPane {
     /// that file was written from, which is what lets a session with one busy pane and a dozen
     /// idle ones avoid re-exporting all thirteen.
     content_generation: u64,
-    /// Whether PTY output has reached this terminal since it was created.
-    ///
-    /// Before the first bytes arrive, a controller resize may replace the fallback-sized empty
-    /// parser with one built at the authoritative layout geometry. Afterwards every resize must
-    /// preserve the populated parser and use normal reflow.
-    output_seen: bool,
     pub cols: u16,
     pub rows: u16,
     /// Host cell size in pixels, as reported by the controller and handed to the PTY.
@@ -2457,8 +2447,6 @@ impl SessionServer {
             last_snapshot: Instant::now(),
             last_runtime_poll: Instant::now(),
             pending_process_scan: None,
-            #[cfg(feature = "ghostty-engine")]
-            idle_compression: Default::default(),
             last_attached_count: 0,
             session_name,
             endpoint: None,
@@ -2609,8 +2597,6 @@ impl SessionServer {
         self.pump_agent_requests();
         self.broadcast_agent_request_changes();
         self.pump_recordings();
-        #[cfg(feature = "ghostty-engine")]
-        self.pump_idle_compression();
         self.flush_pending_foreground();
         self.reap_program_resume_records();
         self.adopt_pending_listener(listener);
@@ -2628,26 +2614,6 @@ impl SessionServer {
         self.update_graphics_pacing();
         self.update_ephemeral_lifetime(no_client_since);
         Ok(activity)
-    }
-
-    /// Step quiet panes in turn under one shared budget, at most once per poll interval.
-    #[cfg(feature = "ghostty-engine")]
-    fn pump_idle_compression(&mut self) {
-        let now = Instant::now();
-        let mut due = self.idle_compression.due(now);
-        let mut cursor = self.idle_compression.cursor;
-        crate::pane::idle_compression::poll(&mut due, &mut cursor, |&mut key| {
-            let (owner, id) = key;
-            let Some(pane) = self.pane_mut(owner, id) else {
-                self.idle_compression.finished(key);
-                return;
-            };
-            // Compression changes how history is stored, never what it holds.
-            if !pane.screen_without_change().compress_idle() {
-                self.idle_compression.finished(key);
-            }
-        });
-        self.idle_compression.cursor = cursor;
     }
 
     fn shutdown_listener(&mut self) -> io::Result<()> {
@@ -2977,16 +2943,6 @@ impl ServerPane {
     pub(super) fn screen_mut(&mut self) -> &mut TerminalScreen {
         self.content_generation = self.content_generation.saturating_add(1);
         &mut self.terminal
-    }
-
-    /// Replace a parser which has not consumed PTY output.
-    pub(super) fn replace_empty_screen(&mut self, mut screen: TerminalScreen) {
-        debug_assert!(!self.output_seen);
-        self.content_generation = self.content_generation.saturating_add(1);
-        screen.set_program_status_enabled(true);
-        screen.set_drag_and_drop_enabled(true);
-        screen.set_output_transaction_recording(true);
-        self.terminal = screen;
     }
 
     /// The pane's terminal, for an operation that needs `&mut` but leaves persisted content
@@ -3323,7 +3279,6 @@ pub fn run_named_session_mode_with_nonce(
         .map_err(|err| resurrect::not_started(name, "its socket could not be bound", &err))?;
     let loaded = crate::config::load_config();
     crate::config::log_config_warnings(&loaded.warnings);
-    crate::pane::engine::install(loaded.config.session.terminal_engine);
     let (shell, command_shell) = crate::platform::command::resolve_launch_argv(
         loaded.config.shell.as_deref(),
         loaded.config.command_shell.as_deref(),

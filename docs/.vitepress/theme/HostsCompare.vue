@@ -511,7 +511,7 @@ function say(text: string) {
 /** Konami for a party; a few words typed anywhere get an answer. */
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 const WORDS: Record<string, string> = {
-  ghostty: "Fun fact: rozi runs every pane on Ghostty's terminal engine, window or not.",
+  ghostty: "Ghostty draws the window. rozi runs the panes.",
   exit: "No need. Ctrl+A d detaches, and a named session keeps running.",
   tmux: "Muscle memory? Set [input] prefix = \"ctrl-b\". We won't tell.",
 };

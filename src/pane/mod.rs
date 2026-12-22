@@ -5,10 +5,7 @@
 
 pub(crate) mod capture_wait;
 pub mod chrome;
-pub(crate) mod engine;
 pub mod id;
-#[cfg(feature = "ghostty-engine")]
-pub(crate) mod idle_compression;
 pub mod launch;
 pub mod lifecycle;
 pub mod pty_events;
@@ -194,6 +191,9 @@ use tui_lipan::{
 /// the parser evicts images the producer still expects on screen. Allocation remains on demand.
 pub(crate) const PANE_IMAGE_BUDGET_BYTES: usize = 200 * 1024 * 1024;
 
+/// Engine name reported to clients, including peers that support other engines.
+pub(crate) const TERMINAL_ENGINE: &str = "native";
+
 /// What a pane's programs see as their terminal, in `TERM_PROGRAM` and in the XTVERSION reply.
 ///
 /// It is rozi, whichever terminal rozi itself runs in. A program told it is talking to the outer
@@ -214,29 +214,9 @@ pub(crate) fn terminal_identity() -> String {
     format!("{TERMINAL_PROGRAM} {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Build a pane's terminal screen on this process's [engine](engine::active).
-///
-/// On Alacritty, without crossing its next history allocation boundary.
-///
-/// Alacritty grows history storage in 1,000-row blocks. tui-lipan deliberately gives its eviction
-/// ledger a little headroom beyond the exposed limit, so a saturated limit on that exact boundary
-/// (including Rozi's 5,000-line default) otherwise allocates one whole extra block for the next
-/// line and retains it. Starting one row taller and immediately shrinking leaves one blank storage
-/// row for that ledger step. The logical viewport and full requested scrollback are unchanged.
+/// Apply the same terminal identity and media settings on the client and the server.
 pub(crate) fn new_terminal_screen(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
-    const HISTORY_ALLOCATION_ROWS: usize = 1_000;
-
-    let rows = rows.max(1);
-    let cols = cols.max(1);
-    let alacritty = engine::active() == engine::TerminalEngine::Alacritty;
-    let mut screen =
-        if alacritty && scrollback.is_multiple_of(HISTORY_ALLOCATION_ROWS) && rows < u16::MAX {
-            let mut screen = engine::screen(rows + 1, cols, scrollback);
-            screen.resize(rows, cols);
-            screen
-        } else {
-            engine::screen(rows, cols, scrollback)
-        };
+    let mut screen = TerminalScreen::new(rows.max(1), cols.max(1), scrollback);
     screen.set_prompt_redraw_on_resize(
         crate::platform::paths::PathFamily::local().prompt_redraw_on_resize(),
     );
@@ -248,8 +228,6 @@ pub(crate) fn new_terminal_screen(rows: u16, cols: u16, scrollback: usize) -> Te
 /// A terminal pane. Its screen is a client-side `TerminalScreen` parser fed by raw PTY bytes
 /// broadcast from the session server; the server owns the actual PTY.
 pub struct TerminalPane {
-    #[cfg(feature = "ghostty-engine")]
-    idle_compression: idle_compression::ClientIdleCompression,
     pub pane_id: crate::pane::id::PaneId,
     pub generation: u64,
     pub cols: u16,
@@ -356,11 +334,6 @@ pub struct TerminalPane {
     image_budget_bytes: usize,
     seen_bell_count: u64,
     scrollback_limit: usize,
-    /// Whether this parser has consumed server output since its last backend bind.
-    ///
-    /// A fresh parser may be rebuilt at the authoritative layout size without losing state. Once
-    /// bytes have arrived, ordinary terminal resize/reflow semantics must be preserved.
-    output_seen: bool,
     key_encoder: Option<tui_lipan::TerminalKeyEncoder>,
     /// Orders pane input behind in-flight asynchronous clipboard reads.
     pub(crate) pending_paste_queue: crate::pane::pty_events::PendingPasteQueue,
@@ -576,12 +549,9 @@ impl TerminalPane {
             image_budget_bytes: PANE_IMAGE_BUDGET_BYTES,
             seen_bell_count: 0,
             scrollback_limit: scrollback,
-            output_seen: false,
             pointer_flow: crate::pane::pty_events::pointer_flow::PointerFlow::default(),
             key_encoder: None,
             pending_paste_queue: Default::default(),
-            #[cfg(feature = "ghostty-engine")]
-            idle_compression: Default::default(),
             screen: Rc::new(RefCell::new(screen)),
             pending_history: RefCell::new(None),
             history_loading: std::cell::Cell::new(false),
@@ -643,7 +613,7 @@ impl TerminalPane {
     }
 
     /// Prepend up to `max_work` work units of pending scrollback history. Returns `Ok(true)` if
-    /// rows still remain, `Ok(false)` when finished, or `Err` on width/engine mismatch (dropping
+    /// rows still remain, `Ok(false)` when finished, or `Err` on width mismatch (dropping
     /// the snapshot so the caller can fall back to a per-pane VT replay).
     pub(crate) fn step_history_hydration(&self, max_work: usize) -> std::io::Result<bool> {
         let mut pending = self.pending_history.borrow_mut();
@@ -852,7 +822,6 @@ impl TerminalPane {
         if let Some(palette) = self.last_palette {
             screen.set_palette(palette);
         }
-        self.output_seen = false;
         drop(screen);
     }
 
@@ -886,13 +855,10 @@ impl TerminalPane {
                 .process_prepared_media_input(prepared)
                 .map_err(|_| std::io::Error::other("stale immutable media input"))?
         };
-        self.output_seen = true;
         if self.history_clear_invalidated(screen.history_clear_epoch()) {
             *self.pending_history.borrow_mut() = None;
             self.history_loading.set(false);
         }
-        #[cfg(feature = "ghostty-engine")]
-        self.idle_compression.note_output();
         let _ = screen.drain_responses();
         let clipboard_events = screen.drain_clipboard_events();
         // Runtime metadata comes from the server. Keep the screen's bounded semantic marks, but do
@@ -927,19 +893,6 @@ impl TerminalPane {
             mutation,
             clipboard_events,
         })
-    }
-
-    /// Storage maintenance only; leaves presentation snapshots and repaint scope untouched.
-    #[cfg(feature = "ghostty-engine")]
-    pub(crate) fn poll_idle_compression(&mut self, now: std::time::Instant) {
-        self.idle_compression
-            .poll(&mut self.screen.borrow_mut(), now);
-    }
-
-    /// Whether this pane's history still waits to be compressed.
-    #[cfg(feature = "ghostty-engine")]
-    pub(crate) fn idle_compression_pending(&self) -> bool {
-        self.idle_compression.pending()
     }
 
     pub fn is_ready(&self) -> bool {
@@ -1027,22 +980,7 @@ impl TerminalPane {
         let _ = self.finish_history_hydration();
         self.cols = cols;
         self.rows = rows;
-        if self.output_seen {
-            self.screen.borrow_mut().resize(rows, cols);
-        } else {
-            // Pane construction starts at a fallback 120x32 before layout can report the real
-            // geometry. A width resize rebuilds Alacritty's rows and drops the one spare slot
-            // installed by `new_terminal_screen`, so reconstruct while the parser is still empty.
-            let mut screen = new_terminal_screen(rows, cols, self.scrollback_limit);
-            screen.set_cell_size(self.cell);
-            screen.set_image_media_policy(self.media_policy);
-            screen.set_image_budget(self.image_budget_bytes);
-            if let Some(palette) = self.last_palette {
-                screen.set_palette(palette);
-            }
-            self.seen_bell_count = screen.bell_count();
-            *self.screen.borrow_mut() = screen;
-        }
+        self.screen.borrow_mut().resize(rows, cols);
         true
     }
 
@@ -1594,7 +1532,7 @@ mod tests {
 
     #[test]
     fn capture_screen_trims_the_padding_of_visible_rows() {
-        let mut screen = crate::pane::engine::screen(2, 6, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(2, 6, 100);
         screen.process_bytes(b"\x1b[31mred\x1b[0m");
         assert!(screen.render_snapshot().text.starts_with("red   "));
         let content = capture_screen(&mut screen, None, CaptureRender::Text, None, false)
@@ -1609,7 +1547,7 @@ mod tests {
 
     #[test]
     fn capture_screen_renders_the_visible_grid_as_an_ansi_document() {
-        let mut screen = crate::pane::engine::screen(2, 6, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(2, 6, 100);
         screen.process_bytes(b"\x1b[31mred\x1b[0m");
         let content = capture_screen(&mut screen, None, CaptureRender::Ansi, None, false)
             .expect("ansi capture");
@@ -1627,7 +1565,7 @@ mod tests {
 
     #[test]
     fn a_png_scale_multiplies_its_size_and_other_renders_refuse_one() {
-        let mut screen = crate::pane::engine::screen(3, 10, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(3, 10, 100);
         screen.process_bytes(b"hi");
         let doubled = png_bytes(
             capture_screen(&mut screen, None, CaptureRender::Png, Some(2), false).expect("png"),
@@ -1646,7 +1584,7 @@ mod tests {
 
     #[test]
     fn capture_screen_renders_a_png_in_the_screen_palette() {
-        let mut screen = crate::pane::engine::screen(3, 10, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(3, 10, 100);
         screen.process_bytes(b"hi");
         let plain = png_bytes(
             capture_screen(&mut screen, None, CaptureRender::Png, None, false).expect("png"),
@@ -1724,7 +1662,7 @@ mod tests {
         use base64::Engine as _;
 
         // A solid red two-cell image, sent the way `kitty icat` sends one.
-        let mut screen = crate::pane::engine::screen(2, 6, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(2, 6, 100);
         screen.set_cell_size(TerminalCellSize {
             width: 10,
             height: 20,
@@ -1748,7 +1686,7 @@ mod tests {
         let with_image = png_bytes(
             capture_screen(&mut screen, None, CaptureRender::Png, None, false).expect("png"),
         );
-        let mut blank = crate::pane::engine::screen(2, 6, 100);
+        let mut blank = tui_lipan::TerminalScreen::new(2, 6, 100);
         let without = png_bytes(
             capture_screen(&mut blank, None, CaptureRender::Png, None, false).expect("png"),
         );
@@ -1757,7 +1695,7 @@ mod tests {
 
     #[test]
     fn styled_captures_refuse_scrollback_instead_of_dropping_its_styling() {
-        let mut screen = crate::pane::engine::screen(2, 6, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(2, 6, 100);
         for render in [
             CaptureRender::Ansi,
             CaptureRender::Png,
@@ -1781,38 +1719,13 @@ mod tests {
     }
 
     #[test]
-    fn allocation_boundary_priming_preserves_terminal_semantics_and_capacity() {
-        let mut primed = new_terminal_screen(5, 20, 1_000);
-        let mut direct = crate::pane::engine::screen(5, 20, 1_000);
-        let primed_initial = primed.render_snapshot();
-        let direct_initial = direct.render_snapshot();
-        assert_eq!(primed_initial.text, direct_initial.text);
-        assert_eq!(primed_initial.color_lines, direct_initial.color_lines);
-        assert_eq!(
-            (primed_initial.cursor_row, primed_initial.cursor_col),
-            (direct_initial.cursor_row, direct_initial.cursor_col)
-        );
-        assert_eq!(primed.total_scrollback_rows(), 0);
-
-        for line in 0..1_010 {
-            primed.process_bytes(format!("line-{line}\r\n").as_bytes());
-        }
-        assert_eq!(
-            primed.total_scrollback_rows(),
-            1_000,
-            "priming must not reduce the requested scrollback"
-        );
-    }
-
-    #[test]
-    fn pre_output_resize_rebuilds_at_authoritative_size_even_after_spawn_is_ready() {
+    fn pre_output_resize_preserves_scrollback_capacity_after_spawn_is_ready() {
         let mut pane = TerminalPane::new(1_000);
         pane.bind_server_backend(1, 2);
         // SpawnResult marks the pane ready before its first output frame arrives.
         pane.status = ManagedTerminalStatus::Ready;
 
         assert!(pane.apply_server_resize(253, 64));
-        assert!(!pane.output_seen);
         assert_eq!((pane.cols, pane.rows), (253, 64));
 
         for line in 0..1_070 {

@@ -390,6 +390,10 @@ in place for up to two minutes. It reuses the rozi binary it already found on th
   `Esc` to open Sessions without recreating it.
 - If the host is still unreachable after two minutes, the session stays on screen as **Offline**.
   `Enter` retries and `Esc` opens Sessions.
+- If the host still answers but the session's connection is down, the overlay shows **Disconnected**.
+
+On a connected host, a background session that ends there is marked `Session lost` in Sessions.
+Open it to recreate it, or press `Ctrl+K` twice to remove it.
 
 Dismissing Sessions with `Esc` while the current session is offline shows the launcher. The offline
 session remains available in Sessions with its retained panes.

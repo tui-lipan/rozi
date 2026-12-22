@@ -435,7 +435,14 @@ pub fn kill_remote_session(
     if !crate::session::discovery::valid_attach_target(session) {
         return Err("invalid session name".to_string());
     }
-    run_remote_sessions_command(target, config, "kill", &["sessions", "kill", session]).map(|_| ())
+    run_remote_sessions_command(
+        target,
+        config,
+        "kill",
+        session,
+        &["sessions", "kill", session],
+    )
+    .map(|_| ())
 }
 
 /// Start a named session on the remote host, with no UI, via `rozi sessions new --detach` over ssh.
@@ -456,7 +463,7 @@ pub fn create_remote_detached_session(
     if let Some(cwd) = cwd {
         args.extend(["--cwd", cwd]);
     }
-    run_remote_sessions_command(target, config, "new", &args).map(|_| ())
+    run_remote_sessions_command(target, config, "new", session, &args).map(|_| ())
 }
 
 /// Restart a named session on the remote host via `rozi sessions restart` over ssh.
@@ -475,7 +482,7 @@ pub fn restart_remote_session(
     if !resurrect {
         args.push("--no-resurrect");
     }
-    run_remote_sessions_command(target, config, "restart", &args)
+    run_remote_sessions_command(target, config, "restart", session, &args)
 }
 
 /// Upgrade a named session on the remote host via `rozi sessions upgrade` over ssh.
@@ -488,13 +495,14 @@ pub fn upgrade_remote_session(
         return Err("invalid session name".to_string());
     }
     let args = ["sessions", "upgrade", session];
-    run_remote_sessions_command(target, config, "upgrade", &args)
+    run_remote_sessions_command(target, config, "upgrade", session, &args)
 }
 
 fn run_remote_sessions_command(
     target: &RemoteTarget,
     config: &RemoteConfig,
     verb: &str,
+    session: &str,
     args: &[&str],
 ) -> Result<Vec<u8>, String> {
     validate_remote_target(target)?;
@@ -512,11 +520,13 @@ fn run_remote_sessions_command(
     )
     .map_err(|err| format!("remote sessions {verb} ssh failed: {err}"))?;
     if output.status != Some(0) {
-        super::binary::invalidate(target, config);
-        return Err(super::sessions_command_failure(
-            verb,
-            &String::from_utf8_lossy(&output.stderr),
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A rozi that answered is where it was. Forgetting its path would leave a reconnect to
+        // this host, which never probes for one, retrying until its deadline.
+        if !super::reports_session_not_found(&stderr, session) {
+            super::binary::invalidate(target, config);
+        }
+        return Err(super::sessions_command_failure(verb, &stderr));
     }
     Ok(output.stderr)
 }
@@ -620,6 +630,74 @@ mod tests {
             let error = kill_remote_session(&target, session, &config)
                 .expect_err("hostile session must be rejected before ssh");
             assert_eq!(error, "invalid session name");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_missing_session_process_case() {
+        let Ok(case) = std::env::var("ROZI_KILL_MISSING_CASE") else {
+            return;
+        };
+        let target = RemoteTarget::Alias("kill-missing-fixture".into());
+        let config = RemoteConfig::default();
+        super::super::binary::remember(
+            &target,
+            &config,
+            "rozi".into(),
+            super::super::bootstrap::RemoteFamily::Posix,
+        )
+        .unwrap();
+        let entry = crate::session::discovery::DiscoveredSession {
+            name: "gone".into(),
+            origin: Default::default(),
+            ephemeral: false,
+            host: Some("kill-missing-fixture".into()),
+            remote_target: Some(target.clone()),
+            status: crate::session::discovery::DiscoveredSessionStatus::Busy,
+        };
+        let killed = crate::ops::session::lifecycle::shutdown_discovered_session(&entry, &config);
+        let path = super::super::binary::last_known(&target, &config);
+        if case == "missing" {
+            killed.expect("a session its host does not have is already killed");
+            assert!(path.is_some(), "a reconnect still needs the path");
+        } else {
+            assert!(killed.is_err(), "an unreached host proves nothing");
+            assert!(path.is_none());
+        }
+    }
+
+    /// The host's own "not found" completes a kill and keeps the remembered rozi path, which a
+    /// reconnect to that host cannot look up again. An ssh failure does neither.
+    #[cfg(unix)]
+    #[test]
+    fn killing_a_session_its_host_does_not_have_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+        for case in ["missing", "unreached"] {
+            let root = tempfile::tempdir().unwrap();
+            let ssh = root.path().join("ssh");
+            std::fs::write(
+                &ssh,
+                "#!/bin/sh\nif [ \"$ROZI_KILL_MISSING_CASE\" = missing ]; then\n  echo 'rozi: Session `gone` was not found.' >&2; exit 1\nfi\necho 'ssh: connect to host fixture port 22: Connection timed out' >&2\nexit 255\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "session::remote::connect::tests::kill_missing_session_process_case",
+                    "--nocapture",
+                ])
+                .env("ROZI_KILL_MISSING_CASE", case)
+                .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{case}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
     }
 

@@ -103,6 +103,7 @@ The marker before each name shows how the session stands with this client:
 | `◐` | Held by this client in the background |
 | spinner | Held by this client and reconnecting |
 | `×` | Held by this client, with its connection lost; `Enter` reconnects |
+| `!` | Held by this client, but gone from its host; `Enter` offers to recreate it |
 | `○` | Running, with this client not attached |
 | `◌` | Saved; `Enter` restores it |
 | `·` | Remembered from a host, or not answering |
@@ -111,7 +112,7 @@ Rows are listed in that order: the session you are in, the others this client ho
 sessions, saved sessions, then remembered ones. Within each group, local sessions come first, then
 each host's by name.
 
-A session with nothing running to attach to says so first — `Restorable`, `Unreadable`, `Last seen`,
+A session with nothing running to attach to says so first — `Session lost`, `Restorable`, `Unreadable`, `Last seen`,
 `Busy`, or `Unavailable`. The rest of the row shows its pane count, what its agents are doing, how
 many other clients share it, and the profile it was created from.
 

@@ -398,7 +398,7 @@ pub(crate) fn run_kill_session_cli(name: &str, remote: Option<&str>) -> Result<(
     if !found {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!("Session `{name}` was not found."),
+            session::remote::session_not_found_message(name),
         )
         .into());
     }

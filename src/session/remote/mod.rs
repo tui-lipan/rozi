@@ -94,6 +94,18 @@ pub(crate) fn sessions_command_failure(verb: &str, stderr: &str) -> String {
     }
 }
 
+/// What `rozi sessions kill` prints when nothing runs or is saved under `name`. A client killing a
+/// session over ssh recognizes the answer by this text, so released wording must not change.
+pub(crate) fn session_not_found_message(name: &str) -> String {
+    format!("Session `{name}` was not found.")
+}
+
+/// Whether a failed remote command is the host's own answer that it has no session `name`, rather
+/// than a failure to reach the host or to stop the session.
+pub(crate) fn reports_session_not_found(message: &str, name: &str) -> bool {
+    message.contains(&session_not_found_message(name))
+}
+
 /// Resolved SSH destination after merging CLI target with `[remote]` / `[remote.hosts.*]` config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedRemote {

@@ -3127,3 +3127,205 @@ fn pane_transitions_under_way_finish_on_a_new_epoch() {
         );
     });
 }
+
+/// A session held in the background whose server ended on a host that still answers.
+fn backend_holding_dead_session(
+    on_screen: bool,
+) -> (
+    tui_lipan::TestBackend<crate::AppRoot>,
+    crate::session::remote::RemoteTarget,
+) {
+    let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+    let target = crate::session::remote::RemoteTarget::Alias("workbox".into());
+    let state = backend.state_mut();
+    state.command_link = None;
+    state.sidebar.hide_all();
+    state.remote.hosts.seed(
+        &state.config.remote,
+        std::slice::from_ref(&target),
+        &[],
+        &[],
+    );
+    state.remote.hosts.get_mut(&target).unwrap().probe = crate::state::HostProbe::Reached;
+    state
+        .remote
+        .monitors
+        .push(crate::session::remote::monitor::Monitor::dormant(
+            target.clone(),
+            7,
+        ));
+    let mut held = crate::state::Attachment::new();
+    held.session_name = Some("gone".into());
+    held.remote_host = Some("workbox".into());
+    held.remote_target = Some(target.clone());
+    held.connection = crate::state::ConnectionState::Unreachable;
+    if on_screen {
+        *state.current_mut() = held;
+    } else {
+        *state.current_mut() = crate::state::Attachment::new();
+        held.epoch = 41;
+        held.connection = crate::state::ConnectionState::Connected;
+        held.session_attached = true;
+        state.background.insert(41, held);
+    }
+    (backend, target)
+}
+
+fn host_lists(
+    backend: &mut tui_lipan::TestBackend<crate::AppRoot>,
+    target: &crate::session::remote::RemoteTarget,
+    rows: Vec<DiscoveredSession>,
+) {
+    backend
+        .update_level(crate::Msg::HostMetadata {
+            target: target.clone(),
+            generation: 7,
+            rows: Ok(rows),
+            agents: Vec::new(),
+            projects: Vec::new(),
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_background_session_its_host_no_longer_lists_is_lost_in_either_order() {
+    crate::test_support::on_large_stack(|| {
+        let _persist = crate::test_support::lock_persisted_state();
+        for list_first in [true, false] {
+            let (mut backend, target) = backend_holding_dead_session(false);
+            let hang_up = |backend: &mut tui_lipan::TestBackend<crate::AppRoot>| {
+                backend
+                    .update_level(crate::Msg::SessionDisconnected {
+                        epoch: 41,
+                        name: "gone".into(),
+                    })
+                    .unwrap();
+            };
+            if list_first {
+                host_lists(&mut backend, &target, Vec::new());
+                assert!(
+                    !backend.state().background[&41].remote_session_lost,
+                    "a live connection outranks the host's list"
+                );
+                hang_up(&mut backend);
+            } else {
+                hang_up(&mut backend);
+                assert!(
+                    !backend.state().background[&41].remote_session_lost,
+                    "nothing is known before the host has listed its sessions"
+                );
+                host_lists(&mut backend, &target, Vec::new());
+            }
+            assert!(backend.state().background[&41].remote_session_lost);
+            let row = session_row("gone", Some("workbox"));
+            assert_eq!(
+                crate::view::vocabulary::session_row_presence(backend.state(), &row).label(),
+                "Session lost"
+            );
+
+            // Opening it offers to recreate it, without a reconnect that cannot succeed.
+            let mut opened = backend_holding_dead_session(false).0;
+            opened.state_mut().background = std::mem::take(&mut backend.state_mut().background);
+            opened
+                .update_level(crate::Msg::SidebarSessionActivate(row.clone()))
+                .unwrap();
+            let current = opened.state().current();
+            assert_eq!(current.session_name.as_deref(), Some("gone"));
+            assert!(current.pending_session_attach.is_none());
+            assert!(current.remote_session_lost);
+        }
+
+        // Someone started it again: it is reconnectable, and recreating it would be refused.
+        let (mut backend, target) = backend_holding_dead_session(true);
+        host_lists(&mut backend, &target, Vec::new());
+        assert!(backend.state().current().remote_session_lost);
+        host_lists(
+            &mut backend,
+            &target,
+            vec![session_row("gone", Some("workbox"))],
+        );
+        assert!(!backend.state().current().remote_session_lost);
+    });
+}
+
+/// A host's list omits temporary sessions and other accounts', so it cannot say they ended.
+#[test]
+fn sessions_a_host_never_lists_are_not_lost() {
+    crate::test_support::on_large_stack(|| {
+        let _persist = crate::test_support::lock_persisted_state();
+        for name in ["eph-0123456789abcdef", "alice/dev"] {
+            let (mut backend, target) = backend_holding_dead_session(true);
+            backend.state_mut().current_mut().session_name = Some(name.into());
+            host_lists(&mut backend, &target, Vec::new());
+            assert!(!backend.state().current().remote_session_lost, "{name}");
+        }
+    });
+}
+
+#[test]
+fn killing_a_dead_session_drops_it_from_the_background_and_the_screen() {
+    crate::test_support::on_large_stack(|| {
+        let _persist = crate::test_support::lock_persisted_state();
+        for on_screen in [true, false] {
+            let (mut backend, target) = backend_holding_dead_session(on_screen);
+            backend
+                .update_level(crate::Msg::RemoteSessionKilled {
+                    entry: session_row("gone", Some("workbox")),
+                    result: Ok(()),
+                })
+                .unwrap();
+            assert!(
+                backend
+                    .state()
+                    .attachment_by_identity("gone", Some(&target))
+                    .is_none(),
+                "on screen: {on_screen}"
+            );
+        }
+    });
+}
+
+/// A dead session on screen is killed on its host like any other row: the kill runs and reports
+/// back, rather than leaving the row at "Killing…" for good.
+#[test]
+fn killing_the_dead_session_on_screen_from_the_picker_runs_the_kill() {
+    crate::test_support::on_large_stack(|| {
+        let _persist = crate::test_support::lock_persisted_state();
+        let (mut backend, target) = backend_holding_dead_session(true);
+        let state = backend.state_mut();
+        // Refused before ssh is started, so the kill fails without contacting anything.
+        state.config.remote.hosts.insert(
+            "workbox".into(),
+            crate::config::RemoteHostConfig {
+                binary_path: Some("rozi\nnext".into()),
+                ..Default::default()
+            },
+        );
+        state.show_session_picker = true;
+        state.session_picker = Some(
+            SessionPickerState::new(vec![session_row("gone", Some("workbox"))])
+                .on_tab(Some(target.clone())),
+        );
+        for _ in 0..2 {
+            backend
+                .dispatch(crate::Msg::SessionPickerKillSelected)
+                .unwrap();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !backend.state().remote.killing_sessions.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the kill never reported back"
+            );
+            backend.pump().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            backend
+                .state()
+                .attachment_by_identity("gone", Some(&target))
+                .is_some(),
+            "a kill that never reached the host keeps the session"
+        );
+    });
+}

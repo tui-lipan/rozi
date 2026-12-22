@@ -239,7 +239,8 @@ switches to it. Restorable sessions, and cached rows for offline hosts, stay lis
 
 Session rows show `Current`, `Background` for a connection held by this client, or `Running`
 for a live session this client is not attached to. `Reconnecting` and `Offline` describe retained
-connections that are unavailable. Stopped sessions with saved snapshots show `Restorable`;
+connections that are unavailable, and `Session lost` one whose session no longer exists on its
+host. Stopped sessions with saved snapshots show `Restorable`;
 offline hosts' cached sessions show `Last seen`. When other clients share a session, their
 number follows its state, such as `Current · 󰍺 1`. Agent activity is shown separately.
 
@@ -342,6 +343,7 @@ markers as the [Sessions picker](sessions.md#use-the-session-picker):
 | `◐` | Held by this client in the background |
 | `↻` | Held by this client and reconnecting |
 | `×` | Held by this client, with its connection lost; activating reconnects |
+| `!` | Held by this client, but gone from its host; activating offers to recreate it |
 | `○` | Running on the host; activating attaches to it |
 | `◌` | Saved; activating restores it |
 

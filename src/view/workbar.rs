@@ -891,7 +891,22 @@ fn location_label(state: &crate::state::State) -> Option<String> {
             ConnectionState::Disconnected
             | ConnectionState::AuthRequired
             | ConnectionState::Unreachable
-            | ConnectionState::Incompatible => " · offline",
+            | ConnectionState::Incompatible => {
+                // The badge names the host, so it calls the host offline only when it is: a
+                // session can end, or its connection drop, on a host that still answers.
+                if state.current().remote_session_lost {
+                    " · session lost"
+                } else if state
+                    .current()
+                    .remote_target
+                    .as_ref()
+                    .is_some_and(|target| state.host_is_reached(target))
+                {
+                    " · disconnected"
+                } else {
+                    " · offline"
+                }
+            }
             ConnectionState::Connected => "",
         };
         return Some(format!(" {icon}{host}{suffix} "));
@@ -1817,6 +1832,32 @@ mod tests {
         assert_eq!(location_label(&state).as_deref(), Some(" 󰒍 workbox "));
         state.config.nerd_icons = false;
         assert_eq!(location_label(&state).as_deref(), Some(" ⌁ workbox "));
+
+        // Only an unanswering host reads as offline; a dead session on a live one does not.
+        let target = state.current().remote_target.clone().unwrap();
+        state.current_mut().connection = crate::state::ConnectionState::Unreachable;
+        assert_eq!(
+            location_label(&state).as_deref(),
+            Some(" ⌁ workbox · offline ")
+        );
+        state.remote.hosts.seed(
+            &state.config.remote,
+            std::slice::from_ref(&target),
+            &[],
+            &[],
+        );
+        state.remote.hosts.get_mut(&target).unwrap().probe = crate::state::HostProbe::Reached;
+        assert_eq!(
+            location_label(&state).as_deref(),
+            Some(" ⌁ workbox · disconnected ")
+        );
+        state.current_mut().remote_session_lost = true;
+        assert_eq!(
+            location_label(&state).as_deref(),
+            Some(" ⌁ workbox · session lost ")
+        );
+        state.current_mut().remote_session_lost = false;
+        state.current_mut().connection = crate::state::ConnectionState::Connected;
         state.config.nerd_icons = true;
 
         state.runtime_epoch = 1;

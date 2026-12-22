@@ -889,16 +889,16 @@ pub(crate) fn kill_or_forget_session(
     }
     let last_seen = session_row_is_last_seen(&entry);
     clear_pending_session_arms(ctx);
-    let remote_shutdown =
-        !last_seen && entry.remote_target.is_some() && !session_row_is_current(&ctx.state, &entry);
     let update = if last_seen {
         forget_last_seen_session(ctx, &entry);
         crate::update::sidebar::request_sessions_refresh(ctx);
         Update::full()
     } else {
-        kill_discovered_session(ctx, entry)
+        kill_discovered_session(ctx, entry.clone())
     };
-    if remote_shutdown {
+    // A remote kill finishes later, in the command this update carries. That includes the session
+    // on screen once its connection is lost.
+    if ctx.state.remote.session_is_killing(&entry) {
         return update;
     }
     // Keep the picker open with the row gone and selection clamped, even when it was the last one:
@@ -1091,6 +1091,15 @@ pub(crate) fn remote_session_killed(
         return Update::full();
     }
     detach_parked_instance(ctx, &entry.name, entry.remote_target.as_ref());
+    // The killed session can also be the one on screen with its connection lost: only an attached
+    // one takes the `kill_current_session` path.
+    let left_current = !ctx.state.current().session_attached
+        && ctx.state.current().session_name.as_deref() == Some(entry.name.as_str())
+        && ctx.state.current().remote_target == entry.remote_target;
+    if left_current {
+        super::attach::cancel_pending_reconnect(ctx);
+        super::attach::enter_sessionless(ctx);
+    }
     if let Some(target) = entry.remote_target.as_ref() {
         remove_killed_remote_session(ctx, &entry.name, target);
     }
@@ -1101,6 +1110,9 @@ pub(crate) fn remote_session_killed(
     ctx.state.sidebar.sessions_epoch = ctx.state.sidebar.sessions_epoch.wrapping_add(1);
     if ctx.state.show_session_picker {
         return refresh_session_picker(ctx);
+    }
+    if left_current {
+        return super::attach::offer_session_picker_or_launcher(ctx);
     }
     Update::full()
 }
@@ -1221,8 +1233,16 @@ pub(crate) fn shutdown_discovered_session(
         ));
     }
     if let Some(target) = &entry.remote_target {
-        return crate::session::remote::kill_remote_session(target, &entry.name, remote_config)
-            .map_err(std::io::Error::other);
+        return match crate::session::remote::kill_remote_session(target, &entry.name, remote_config)
+        {
+            // Already gone, which is what a kill is for. A local kill reports the same.
+            Err(message)
+                if crate::session::remote::reports_session_not_found(&message, &entry.name) =>
+            {
+                Ok(())
+            }
+            result => result.map_err(std::io::Error::other),
+        };
     }
     if session_row_is_restorable(entry) {
         return crate::session::server::delete_snapshot(&entry.name);

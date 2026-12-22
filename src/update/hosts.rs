@@ -206,6 +206,7 @@ pub(crate) fn apply(
             if let Some(host) = ctx.state.remote.hosts.get_mut(&target) {
                 host.probe = crate::state::HostProbe::Reached;
             }
+            ctx.state.settle_lost_sessions(&target);
         }
         Err(error) => {
             // The snapshot that would have refreshed these never arrived, and a remembered agent

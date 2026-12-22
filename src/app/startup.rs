@@ -155,26 +155,40 @@ impl StartupTasks {
                     crate::session::bootstrap::run_attach(epoch, request, &remote_config, link)
                 });
             }
-            SessionStart::Picker { epoch } => {
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(1500));
-                    if let Ok((rows, host_status)) =
-                        crate::ops::session::discover_picker_sessions(None)
-                    {
-                        link.send(Msg::SessionsDiscovered {
-                            epoch,
-                            rows,
-                            host_status,
-                        });
-                    }
-                });
-            }
-            SessionStart::RemotePicker { target } => {
-                link.send(Msg::RemoteStartupActivate(target));
+            SessionStart::Picker { epoch } => watch_sessions(epoch, link),
+            SessionStart::RemotePicker {
+                epoch,
+                target,
+                connect_epoch,
+            } => {
+                if let Some(connect_epoch) = connect_epoch {
+                    crate::ops::session::remotes::run_connection(
+                        link.clone(),
+                        connect_epoch,
+                        target,
+                        self.remote_config,
+                    );
+                }
+                watch_sessions(epoch, link);
             }
             SessionStart::Resume => link.send(Msg::RelaunchRestoreNext),
         }
     }
+}
+
+/// Fill in what the startup picker opened without: it is built before anything can report to it.
+fn watch_sessions(epoch: u64, link: CommandLink<Msg>) {
+    crate::ops::session::remotes::read_ssh_config(link.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        if let Ok((rows, host_status)) = crate::ops::session::discover_picker_sessions(None) {
+            link.send(Msg::SessionsDiscovered {
+                epoch,
+                rows,
+                host_status,
+            });
+        }
+    });
 }
 
 /// What the client does first: attach, or open the picker and let the user choose.

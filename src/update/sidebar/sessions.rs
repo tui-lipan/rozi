@@ -170,29 +170,6 @@ pub(crate) fn activate_session(
     crate::ops::session::activate_discovered_session(ctx, entry)
 }
 
-/// Activating an offline host row: bring it online. Mark its probe in flight (so the header reads
-/// "Connecting…" at once) and bump the sessions epoch so the post-update chokepoint re-sweeps with
-/// this host now included, probing it immediately rather than at the next periodic tick.
-pub(crate) fn connect_host(
-    ctx: &mut Context<AppRoot>,
-    target: crate::session::remote::RemoteTarget,
-) -> Update {
-    let Some(entry) = ctx.state.remote.hosts.get_mut(&target) else {
-        return Update::none();
-    };
-    if matches!(entry.probe, crate::state::HostProbe::InFlight) {
-        return Update::none();
-    }
-    entry.probe = crate::state::HostProbe::InFlight;
-    ctx.state.remote.arm_reconnect(&target);
-    ctx.state
-        .remote
-        .monitors
-        .retain(|monitor| monitor.target != target);
-    ctx.state.sidebar.sessions_epoch = ctx.state.sidebar.sessions_epoch.wrapping_add(1);
-    Update::full()
-}
-
 /// Commit the host row's ✕. Arming is the ✕'s own two-step, shared with every other closable row;
 /// by the time this runs the user has confirmed. Disconnecting closes any live attachments to the
 /// host — their servers keep running — and returns it to offline.

@@ -12,6 +12,43 @@ use crate::{control, session};
 
 pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdateOutcome};
 
+/// Remote hosts in the Sessions picker: opening and managing them, and the connections doing so
+/// starts.
+#[derive(Clone, Debug)]
+pub enum HostMsg {
+    /// Show the picker's **Hosts** tab, opening the picker first if needed.
+    Browse,
+    /// Highlight a host row. The host rather than its position, because the list is rebuilt as
+    /// connections settle.
+    Select(crate::session::remote::RemoteTarget),
+    /// Open a host's sessions, connecting it first unless it is connected already.
+    Open(crate::session::remote::RemoteTarget),
+    /// Open the *Add host* form.
+    Add,
+    /// Edit, contact again, forget, or disconnect the host the picker is on.
+    Edit,
+    Reconnect,
+    Forget,
+    Disconnect,
+    /// A keystroke in one line of the host form, named rather than inferred so a stale render
+    /// cannot route it into the line the cursor has already left.
+    FormChanged(crate::state::HostFormField, InputEvent),
+    SubmitForm,
+    CloseForm,
+    /// Connection attempt `epoch` got further.
+    Advanced {
+        epoch: u64,
+        stage: crate::state::ConnectStage,
+    },
+    /// Connection attempt `epoch` was answered.
+    Answered {
+        epoch: u64,
+        rows: std::result::Result<Vec<crate::session::discovery::DiscoveredSession>, String>,
+    },
+    /// The hosts `~/.ssh/config` names, read when the picker opens.
+    SshConfigRead(Vec<crate::session::remote::RemoteTarget>),
+}
+
 #[derive(Clone)]
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
@@ -552,8 +589,6 @@ pub enum Msg {
     /// Go to this client's scratch session from the picker (`Ctrl+T`, or `Enter` with nothing to
     /// pick): start it when there is none, switch to it when there already is.
     SessionPickerEphemeral,
-    /// Try the failed host of the picker's tab again (`Enter` on that tab).
-    SessionPickerConnectHost,
     SessionPickerCreateFromQuery,
     SessionPickerKillSelected,
     RemoteSessionKilled {
@@ -562,9 +597,8 @@ pub enum Msg {
     },
     SessionPickerRestartSelected,
     SessionPickerDisconnectAttachment,
-    SessionPickerDisconnectHost,
-    SessionPickerRemoteHosts,
     SessionPickerNameCurrent,
+    Host(HostMsg),
     CloseAgentPicker,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),
@@ -595,25 +629,6 @@ pub enum Msg {
     /// Ctrl+Enter in the Agents view: switch to a background conversation, or reopen it in a new
     /// pane, whichever Enter does not.
     AgentPickerActivateOther(crate::state::AgentLocation),
-    CloseRemotePicker,
-    RemotePickerHostQueryChanged(String),
-    RemotePickerHostSelect(crate::session::remote::RemoteTarget),
-    RemoteStartupActivate(crate::session::remote::RemoteTarget),
-    RemotePickerHostActivate(crate::session::remote::RemoteTarget),
-    RemotePickerNewHost,
-    RemotePickerEditHost,
-    RemotePickerReconnectHost,
-    RemotePickerForgetHost,
-    /// A keystroke in one line of the host editor, named rather than inferred so a stale render
-    /// cannot route it into the line the cursor has already left.
-    HostFormChanged(crate::state::HostFormField, InputEvent),
-    SubmitHostForm,
-    CloseHostForm,
-    RemoteHostSessionsDiscovered {
-        epoch: u64,
-        target: crate::session::remote::RemoteTarget,
-        rows: std::result::Result<Vec<crate::session::discovery::DiscoveredSession>, String>,
-    },
     /// Rozi started or finished copying itself onto a host, after the user accepted the install
     /// offer. Drives the host's "installing…" status while the copy runs.
     RemoteInstallProgress {
@@ -630,6 +645,9 @@ pub enum Msg {
         session: String,
         /// Reconnect attachment that owns this prompt. A stale epoch is refused automatically.
         attach_epoch: Option<u64>,
+        /// The connection the user asked for that raised this prompt. One that was called off
+        /// since is refused automatically.
+        connect_epoch: Option<u64>,
         kind: session::remote::AskpassKind,
         prompt: String,
     },

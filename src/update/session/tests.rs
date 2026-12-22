@@ -2360,6 +2360,7 @@ fn lost_remote_session_requires_explicit_recreation() {
                     id: u64::MAX - 9,
                     session: "reconnect".to_string(),
                     attach_epoch: Some(epoch),
+                    connect_epoch: None,
                     kind: crate::session::remote::AskpassKind::Secret,
                     prompt: "Password:".to_string(),
                     error: None,

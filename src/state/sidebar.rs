@@ -58,7 +58,7 @@ pub enum RowTarget {
     NewPane {
         workspace: usize,
     },
-    /// The "Connect a host…" action row, opening the remote-host connect prompt.
+    /// The "Connect a host…" action row, opening the Sessions picker on its list of hosts.
     ConnectHost,
     /// A checkout in the Worktrees tab: open its session, or create one there.
     Worktree(String),

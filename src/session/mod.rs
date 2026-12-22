@@ -206,7 +206,7 @@ pub(crate) fn read_recent_remotes() -> Vec<remote::RemoteTarget> {
     })
 }
 
-/// Hosts the user added by hand in **Remote hosts**, in the order they were added.
+/// Hosts the user added by hand or reached for the first time in Sessions, in the order they were added.
 ///
 /// Deliberately separate from the recents list. A recent is a by-product of having reached a
 /// machine; a saved host is a statement that this machine is one of the user's workplaces, and it

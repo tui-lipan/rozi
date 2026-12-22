@@ -2,6 +2,29 @@ use std::collections::HashMap;
 
 use super::HostRegistry;
 
+/// How far a connection the user asked for has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectStage {
+    /// ssh is reaching the host and authenticating.
+    Connecting,
+    /// ssh works, and no known rozi answered: looking for one, or offering to install it.
+    FindingRozi,
+    /// Rozi is there, and is being asked for its sessions.
+    ListingSessions,
+}
+
+/// A connection the user asked for, from the request until the host answers or it is called off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostConnection {
+    pub target: crate::session::remote::RemoteTarget,
+    /// Which attempt this is. An answer or a prompt from one that was called off matches none.
+    pub epoch: u64,
+    pub stage: ConnectStage,
+    /// The session `startup = "last"` remembered on this host. Opened when the host still lists it
+    /// and dropped otherwise: `last` reopens a session, it never revives one.
+    pub resume: Option<String>,
+}
+
 /// Live remote-host monitor, cache, and discovery state.
 ///
 /// These fields are one subsystem: host registry rows, SSH monitors, probe generations, and the
@@ -39,7 +62,15 @@ pub struct RemoteRuntimeState {
         Vec<crate::session::protocol::ProjectSummary>,
     >,
     pub(crate) live_sessions: Vec<crate::session::discovery::DiscoveredSession>,
-    /// Hosts added or edited in **Remote hosts** during this run, merged into the saved roster
+    /// Connections the user asked for that have not been answered yet, one per host. Their hosts
+    /// read as [`super::HostProbe::InFlight`], and no monitor starts on them until they settle.
+    connections: Vec<HostConnection>,
+    /// Hosts typed or picked from `~/.ssh/config` that are saved once they are reached. Until then
+    /// they are listed for this run only, so a mistyped name does not outlive it.
+    pub save_on_reach: Vec<crate::session::remote::RemoteTarget>,
+    /// The hosts `~/.ssh/config` names, as of the last time Sessions opened.
+    pub ssh_config_hosts: Vec<crate::session::remote::RemoteTarget>,
+    /// Hosts added, typed, or edited in Sessions during this run, merged into the saved roster
     /// whenever the registry is reseeded.
     ///
     /// The roster is normally read back from disk, which makes every row depend on a write having
@@ -77,9 +108,90 @@ impl RemoteRuntimeState {
         })
     }
 
-    pub(crate) fn mint_probe_epoch(&mut self) -> u64 {
+    /// Start a connection to `target`, returning the epoch its answer has to carry. `None` when
+    /// one is already under way: a second ssh would only race the first to the same answer.
+    pub(crate) fn begin_connection(
+        &mut self,
+        target: &crate::session::remote::RemoteTarget,
+        resume: Option<String>,
+    ) -> Option<u64> {
+        if self.is_connecting(target) {
+            return None;
+        }
+        // The foreground connection replaces the monitor, whose snapshots would race its answer.
+        self.monitors.retain(|monitor| &monitor.target != target);
+        if let Some(entry) = self.hosts.get_mut(target) {
+            entry.probe = super::HostProbe::InFlight;
+        }
         self.probe_epoch = self.probe_epoch.wrapping_add(1);
-        self.probe_epoch
+        self.connections.push(HostConnection {
+            target: target.clone(),
+            epoch: self.probe_epoch,
+            stage: ConnectStage::Connecting,
+            resume,
+        });
+        Some(self.probe_epoch)
+    }
+
+    pub fn connection(
+        &self,
+        target: &crate::session::remote::RemoteTarget,
+    ) -> Option<&HostConnection> {
+        self.connections
+            .iter()
+            .find(|connection| &connection.target == target)
+    }
+
+    pub fn is_connecting(&self, target: &crate::session::remote::RemoteTarget) -> bool {
+        self.connection(target).is_some()
+    }
+
+    /// The connection attempt `epoch` stands for, unless it was answered or called off.
+    pub(crate) fn connection_at(&self, epoch: u64) -> Option<&HostConnection> {
+        self.connections
+            .iter()
+            .find(|connection| connection.epoch == epoch)
+    }
+
+    /// Note that attempt `epoch` got to `stage`. Returns whether it is still wanted.
+    pub(crate) fn advance_connection(&mut self, epoch: u64, stage: ConnectStage) -> bool {
+        let connection = self
+            .connections
+            .iter_mut()
+            .find(|connection| connection.epoch == epoch);
+        if let Some(connection) = connection {
+            connection.stage = stage;
+            return true;
+        }
+        false
+    }
+
+    /// Take the attempt an answer belongs to. The caller settles the host's probe.
+    pub(crate) fn finish_connection(&mut self, epoch: u64) -> Option<HostConnection> {
+        let index = self
+            .connections
+            .iter()
+            .position(|connection| connection.epoch == epoch)?;
+        Some(self.connections.remove(index))
+    }
+
+    /// Give up on the connection under way to `target`, returning its epoch.
+    ///
+    /// The ssh keeps running to its own conclusion. Its answer matches no attempt by then, so it
+    /// cannot revive a host the user has moved on from.
+    pub(crate) fn cancel_connection(
+        &mut self,
+        target: &crate::session::remote::RemoteTarget,
+    ) -> Option<u64> {
+        let epoch = self.connection(target)?.epoch;
+        self.finish_connection(epoch);
+        self.disarm_reconnect(target);
+        if let Some(entry) = self.hosts.get_mut(target)
+            && entry.probe == super::HostProbe::InFlight
+        {
+            entry.probe = super::HostProbe::Idle;
+        }
+        Some(epoch)
     }
 }
 

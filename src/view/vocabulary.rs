@@ -446,6 +446,23 @@ pub(crate) fn host_status_label(status: HostStatus) -> &'static str {
     }
 }
 
+/// [`host_status_label`], saying how far a connection the user asked for has got.
+pub(crate) fn host_progress_label(
+    state: &State,
+    target: &RemoteTarget,
+    status: HostStatus,
+) -> &'static str {
+    use crate::state::ConnectStage;
+    match (status, state.remote.connection(target)) {
+        (HostStatus::Connecting, Some(connection)) => match connection.stage {
+            ConnectStage::Connecting => host_status_label(status),
+            ConnectStage::FindingRozi => "Looking for rozi…",
+            ConnectStage::ListingSessions => "Listing sessions…",
+        },
+        _ => host_status_label(status),
+    }
+}
+
 /// Picker left gutter for a host row.
 pub(crate) fn host_status_gutter(status: HostStatus, styles: HostStatusStyles) -> ListItemGutter {
     let style = styles.for_status(status);
@@ -460,8 +477,12 @@ pub(crate) fn host_status_gutter(status: HostStatus, styles: HostStatusStyles) -
 }
 
 /// Sidebar badge for a host row: the same marker the picker draws — a real spinner while
-/// connecting, not a static glyph standing in for one — beside the word.
-pub(crate) fn host_status_badge(status: HostStatus, styles: HostStatusStyles) -> Element {
+/// connecting, not a static glyph standing in for one — beside `label`.
+pub(crate) fn host_status_badge(
+    status: HostStatus,
+    label: &'static str,
+    styles: HostStatusStyles,
+) -> Element {
     let style = styles.for_status(status);
     let marker: Element = match status {
         HostStatus::Connecting | HostStatus::Installing => {
@@ -485,11 +506,7 @@ pub(crate) fn host_status_badge(status: HostStatus, styles: HostStatusStyles) ->
         .width(Length::Auto)
         .height(Length::Px(1))
         .child(marker)
-        .child(
-            Text::new(host_status_label(status))
-                .style(styles.label)
-                .height(Length::Px(1)),
-        )
+        .child(Text::new(label).style(styles.label).height(Length::Px(1)))
         .into()
 }
 

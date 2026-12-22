@@ -43,7 +43,10 @@ pub(crate) enum SessionStart {
     /// launcher (Sessions on the host tab) rather than this machine's picker, and contact the host once
     /// the runtime is up.
     RemotePicker {
+        epoch: u64,
         target: crate::session::remote::RemoteTarget,
+        /// The connection the picker already shows as under way.
+        connect_epoch: Option<u64>,
     },
     /// Bring back the sessions a relaunched client held, one after another.
     Resume,

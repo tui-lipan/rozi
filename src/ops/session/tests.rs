@@ -70,21 +70,24 @@ fn session_host_tabs_require_a_current_destination_not_cached_rows() {
     let mut row = session_row("dev", Some("workbox"));
     row.status = crate::session::discovery::DiscoveredSessionStatus::LastSeen { panes: 1 };
     state.session_picker = Some(SessionPickerState::new(vec![row]));
-    let local_all = vec![SessionPickerTab::Host(None), SessionPickerTab::All];
-    assert_eq!(session_picker_tabs(&state), local_all);
+    assert_eq!(session_picker_tabs(&state), [SessionPickerTab::Host(None)]);
 
-    // Known/configured hosts alone are not active destinations either.
+    // Known/configured hosts alone are not active destinations either: they are listed together.
     state.remote.hosts.seed(
         &state.config.remote,
         std::slice::from_ref(&target),
         &[],
         &[],
     );
-    assert_eq!(session_picker_tabs(&state), local_all);
+    assert_eq!(
+        session_picker_tabs(&state),
+        [SessionPickerTab::Host(None), SessionPickerTab::Hosts]
+    );
     let host_tabs = vec![
         SessionPickerTab::Host(None),
         SessionPickerTab::Host(Some(target.clone())),
         SessionPickerTab::All,
+        SessionPickerTab::Hosts,
     ];
     state.remote.hosts.get_mut(&target).unwrap().probe = HostProbe::Reached;
     assert_eq!(session_picker_tabs(&state), host_tabs);
@@ -177,13 +180,14 @@ fn opening_the_picker_leaves_a_cached_only_host_out_but_keeps_its_cache() {
             session_picker_tabs(state),
             [
                 crate::state::SessionPickerTab::Host(None),
-                crate::state::SessionPickerTab::All
-            ]
+                crate::state::SessionPickerTab::Hosts
+            ],
+            "its only way in is the list of hosts"
         );
         assert!(
             crate::session::host_sessions_for(&state.remote.session_cache, &target)
                 .is_some_and(|sessions| sessions.iter().any(|s| s.name == "dev")),
-            "the remembered session is still cached for Remote hosts"
+            "the remembered session is still cached for its own tab"
         );
     });
 }
@@ -390,7 +394,7 @@ fn each_tab_keeps_its_own_selection() {
     });
 }
 
-/// Rebuilding the picker, as a refresh and a return from Remote hosts both do, keeps each tab's row.
+/// Rebuilding the picker, as a refresh and a return from a prompt both do, keeps each tab's row.
 #[test]
 fn a_rebuilt_picker_keeps_each_tabs_selection() {
     use crate::AppRoot;
@@ -421,14 +425,16 @@ fn a_rebuilt_picker_keeps_each_tabs_selection() {
         };
 
         backend
-            .update_level(crate::Msg::SessionPickerRemoteHosts)
+            .update_level(crate::Msg::SessionPickerCreateFromQuery)
             .unwrap();
         assert!(backend.state().overlay_return.is_some());
-        backend.update_level(crate::Msg::CloseRemotePicker).unwrap();
+        backend
+            .update_level(crate::Msg::CloseRenameSession)
+            .unwrap();
         assert_eq!(
             kept(&backend),
             std::slice::from_ref(&remembered),
-            "back from Remote hosts"
+            "back from the create prompt"
         );
 
         // A kill rebuilds the rows too, and closes the picker only when none are left.
@@ -1365,6 +1371,7 @@ fn creating_a_session_with_an_existing_name_keeps_the_prompt_and_shows_an_inline
                 opened_host: None,
                 browse_selected: None,
                 tab_selected: Vec::new(),
+                host: None,
             });
             state.rename_session = Some(SessionRenameState::new("dev", NamingMode::CreateSession));
         }
@@ -2387,7 +2394,7 @@ fn disconnecting_a_host_keeps_named_sessions_and_drops_only_the_disposable_scrat
         }
 
         backend
-            .update_level(Msg::SessionPickerDisconnectHost)
+            .update_level(Msg::Host(crate::msg::HostMsg::Disconnect))
             .expect("disconnect the host from its own picker");
 
         let named_sent: Vec<ClientOutbound> = named_rx.try_iter().collect();
@@ -2458,7 +2465,7 @@ fn backing_out_of_a_host_keeps_the_launcher_scoped_to_it() {
 
         let state = backend.state();
         assert!(
-            state.remote_picker.is_none() && !state.show_session_picker,
+            !state.show_session_picker,
             "Esc closes the shared Sessions picker"
         );
         assert_eq!(
@@ -2492,7 +2499,7 @@ fn disconnecting_the_launcher_picker_host_moves_to_local_before_starting_a_shell
         }
 
         backend
-            .update_level(Msg::SessionPickerDisconnectHost)
+            .update_level(Msg::Host(crate::msg::HostMsg::Disconnect))
             .expect("disconnect the launcher picker's host");
 
         assert!(backend.state().launcher_scope.is_none());
@@ -2556,7 +2563,7 @@ fn a_host_held_only_by_the_launcher_scope_can_still_be_disconnected() {
             );
 
             backend
-                .update_level(Msg::SessionPickerDisconnectHost)
+                .update_level(Msg::Host(crate::msg::HostMsg::Disconnect))
                 .expect("disconnect a host we only point at");
 
             assert!(
@@ -2905,8 +2912,10 @@ fn killing_current_remote_session_removes_its_live_snapshot_immediately() {
                 ));
             state.remote.live_sessions = vec![killed.clone(), sibling.clone()];
             state.show_session_picker = true;
-            state.session_picker =
-                Some(SessionPickerState::new(state.remote.live_sessions.clone()));
+            state.session_picker = Some(
+                SessionPickerState::new(state.remote.live_sessions.clone())
+                    .on_tab(killed.remote_target.clone()),
+            );
         }
         backend
             .dispatch(crate::Msg::SessionPickerKillSelected)

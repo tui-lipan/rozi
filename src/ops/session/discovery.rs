@@ -109,7 +109,7 @@ pub(crate) fn immediate_picker_rows(ctx: &mut Context<AppRoot>) -> Vec<Discovere
 
 /// Drop remembered (`last seen`) rows whose host has no tab in the Sessions picker. Sessions lists
 /// what is reachable through its own tabs, so All is the union of them; remembered sessions of a
-/// host nothing is connected to stay in Remote hosts and the sidebar rather than reading as current
+/// host nothing is connected to stay in the Hosts tab and the sidebar rather than reading as current
 /// inventory.
 #[cfg(test)]
 pub(crate) fn cached_rows_for_tests(
@@ -233,6 +233,7 @@ pub(crate) fn replace_picker_rows(ctx: &mut Context<AppRoot>, mut rows: Vec<Disc
             picker.pending_kill = None;
             picker.pending_restart = None;
         }
+        super::remotes::keep_highlight_visible(ctx);
     }
 }
 

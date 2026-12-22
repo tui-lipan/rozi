@@ -35,11 +35,10 @@ pub use widget_keys::{
     pane_id_from_window_key, pane_terminal_key, peer_form_bridge_key, peer_form_input_key,
     peer_identity_input_key, pick_key, pick_prompt_input_key, port_form_input_key,
     ports_overlay_key, profile_picker_key, recording_mark_input_key, release_notes_key,
-    remote_picker_key, rename_input_key, rename_session_input_key, save_profile_key,
-    search_input_key, session_picker_key, settings_choice_key, settings_number_field_key,
-    settings_number_slider_key, settings_palette_key, sharing_key, sidebar_body_key,
-    sidebar_region_key, theme_picker_key, welcome_key, worktree_form_input_key,
-    worktree_picker_key,
+    rename_input_key, rename_session_input_key, save_profile_key, search_input_key,
+    session_picker_key, settings_choice_key, settings_number_field_key, settings_number_slider_key,
+    settings_palette_key, sharing_key, sidebar_body_key, sidebar_region_key, theme_picker_key,
+    welcome_key, worktree_form_input_key, worktree_picker_key,
 };
 pub(crate) use workbar::{
     UiRecordingChip, ui_recording_chip, ui_recording_label, workspace_tab_shows_recording,
@@ -66,10 +65,10 @@ use overlays::{
     extension_detail_overlay, extension_install_progress_overlay, extension_install_prompt_overlay,
     extensions_overlay, follow_prompt_overlay, help_overlay, keybinding_editor_dialog_overlay,
     layout_picker_overlay, palette_overlay, pick_overlay, pick_prompt_overlay, ports_overlay,
-    profile_picker_overlay, reconnecting_overlay, recording_mark_overlay, remote_picker_overlay,
-    rename_overlay, rename_session_overlay, save_profile_overlay, search_overlay,
-    session_picker_overlay, settings_choice_overlay, settings_number_overlay, settings_overlay,
-    sharing_overlay, theme_picker_overlay, worktree_overlay,
+    profile_picker_overlay, reconnecting_overlay, recording_mark_overlay, rename_overlay,
+    rename_session_overlay, save_profile_overlay, search_overlay, session_picker_overlay,
+    settings_choice_overlay, settings_number_overlay, settings_overlay, sharing_overlay,
+    theme_picker_overlay, worktree_overlay,
 };
 pub(crate) use workbar::{
     connecting_workspace_panel, empty_workspace_panel, launcher_panel, workbar,
@@ -679,9 +678,6 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if ctx.state.show_session_picker && !ctx.state.defer_startup_picker {
         root = root.child(session_picker_overlay(ctx));
     }
-    if ctx.state.remote_picker.is_some() && !ctx.state.defer_startup_picker {
-        root = root.child(remote_picker_overlay(ctx));
-    }
     if ctx.state.ports_overlay.is_some() {
         root = root.child(ports_overlay(ctx));
     }
@@ -1117,6 +1113,7 @@ mod grouped_search_tests {
                     id: 1,
                     session: "reconnect".into(),
                     attach_epoch: Some(state.runtime_epoch),
+                    connect_epoch: None,
                     kind: crate::session::remote::AskpassKind::Secret,
                     prompt: "user@workbox's password:".into(),
                     error: None,

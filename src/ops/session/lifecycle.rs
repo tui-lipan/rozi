@@ -70,6 +70,14 @@ pub(crate) fn session_row_can_disconnect(state: &State, entry: &DiscoveredSessio
 /// reading `REMOTE · workbox` is where the next shell lands, and `Ctrl+X` is the key that says
 /// "I am done with this host". Without it the one state the badge exists to describe would be the
 /// one state that could not be left.
+/// The host `Ctrl+X` disconnects: the highlighted one, or the one whose tab is showing.
+pub(crate) fn session_picker_disconnect_target(
+    state: &State,
+) -> Option<&crate::session::remote::RemoteTarget> {
+    let tab = || state.session_picker.as_ref()?.tab.remote_target();
+    state.session_picker_host().or_else(tab)
+}
+
 pub(crate) fn host_can_disconnect(
     state: &State,
     target: &crate::session::remote::RemoteTarget,
@@ -79,6 +87,7 @@ pub(crate) fn host_can_disconnect(
         .monitors
         .iter()
         .any(|monitor| &monitor.target == target)
+        || state.remote.is_connecting(target)
         || state.remote.reconnect_hosts.contains(target)
         || state.current().remote_target.as_ref() == Some(target)
         || state
@@ -96,6 +105,7 @@ pub(crate) fn clear_pending_kill(ctx: &mut Context<AppRoot>) {
     if let Some(picker) = ctx.state.session_picker.as_mut() {
         picker.pending_kill = None;
         picker.pending_restart = None;
+        picker.pending_forget = None;
     }
 }
 
@@ -123,9 +133,11 @@ fn initial_session_picker_tab(state: &State) -> SessionPickerTab {
     }
 }
 
-/// The Sessions picker's tabs: **Local**, remote hosts by name, then **All**. Hosts come from the
-/// open tab, explicitly opened host, foreground session, launcher scope, connected hosts, and
-/// parked sessions. Cached rows remain discoverable in All without creating historical host tabs.
+/// The Sessions picker's tabs: **Local**, remote hosts by name, **All**, then **Hosts**. Host tabs
+/// come from the open tab, explicitly opened host, foreground session, launcher scope, connected
+/// hosts, and parked sessions. The other known hosts are listed under **Hosts**.
+///
+/// **All** is left out while it would only repeat **Local**, and **Hosts** while there are none.
 pub(crate) fn session_picker_tabs(state: &State) -> Vec<SessionPickerTab> {
     let picker = state.session_picker.as_ref();
     let candidates = picker
@@ -160,13 +172,17 @@ pub(crate) fn session_picker_tabs(state: &State) -> Vec<SessionPickerTab> {
         }
     }
     hosts.sort_by_cached_key(|target| (target.display_label(), target.to_spec()));
+    let open = picker.map(|picker| &picker.tab);
+    let all = !hosts.is_empty() || open == Some(&SessionPickerTab::All);
+    let known = !state.remote.hosts.is_empty() || open == Some(&SessionPickerTab::Hosts);
     std::iter::once(SessionPickerTab::Host(None))
         .chain(
             hosts
                 .into_iter()
                 .map(|host| SessionPickerTab::Host(Some(host))),
         )
-        .chain(std::iter::once(SessionPickerTab::All))
+        .chain(all.then_some(SessionPickerTab::All))
+        .chain(known.then_some(SessionPickerTab::Hosts))
         .collect()
 }
 
@@ -187,13 +203,14 @@ pub(crate) fn select_session_picker_tab(ctx: &mut Context<AppRoot>, index: usize
     {
         ctx.state.launcher_scope = target;
     }
+    super::remotes::keep_highlight_visible(ctx);
     request_session_picker_focus(ctx);
     Update::full()
 }
 
 pub(crate) fn open_session_picker(ctx: &mut Context<AppRoot>) -> Update {
     // Open instantly from local discovery and the last successful remote-host snapshots. The
-    // recurring watcher refreshes local state only; remote discovery is explicit in Remote hosts.
+    // recurring watcher refreshes local state only; contacting a host takes opening it.
     let rows = immediate_picker_rows(ctx);
     let mut picker = SessionPickerState::new(rows);
     picker.tab = initial_session_picker_tab(&ctx.state);
@@ -207,6 +224,9 @@ pub(crate) fn open_session_picker(ctx: &mut Context<AppRoot>) -> Update {
     }
     ctx.state.session_picker = Some(picker);
     ctx.state.show_session_picker = true;
+    if let Some(link) = ctx.state.command_link.clone() {
+        super::remotes::read_ssh_config(link);
+    }
     // A new opening invalidates any in-flight watcher tick from a prior opening.
     ctx.state.session_picker_epoch = ctx.state.session_picker_epoch.wrapping_add(1);
     request_session_picker_focus(ctx);
@@ -247,8 +267,29 @@ pub(crate) fn open_startup_session_picker(
     ctx.state.session_picker_epoch
 }
 
-/// Apply a query and keep selection and row actions on a visible match. Shared by typing and
-/// returning from host management with the original search text.
+/// Open the startup picker on `target`'s tab, on the session `highlight` names. Nothing contacts the
+/// host yet; a launch that named a machine only must not look like one that did not.
+pub(crate) fn open_startup_session_picker_on(
+    ctx: &mut Context<AppRoot>,
+    target: crate::session::remote::RemoteTarget,
+    highlight: Option<String>,
+) -> u64 {
+    // The host's tab is what lists its remembered rows, so it exists before they are gathered.
+    ctx.state.launcher_scope = Some(target.clone());
+    // Listed even when nothing remembers it, so it can carry a failure to act on. Like a host typed
+    // into the picker, it is saved once it is reached.
+    super::seed_host_registry(ctx);
+    super::remotes::list_unsaved_host(ctx, &target);
+    let epoch = open_startup_session_picker(ctx, highlight);
+    if let Some(picker) = ctx.state.session_picker.as_mut() {
+        picker.tab = SessionPickerTab::Host(Some(target.clone()));
+        picker.opened_host = Some(target);
+        picker.keep_selection_in_tab();
+    }
+    epoch
+}
+
+/// Apply a query and keep selection and row actions on a visible match.
 pub(crate) fn set_session_picker_query(ctx: &mut Context<AppRoot>, query: String) -> Update {
     if let Some(picker) = ctx.state.session_picker.as_mut() {
         let was_empty = picker.input.text().trim().is_empty();
@@ -261,6 +302,7 @@ pub(crate) fn set_session_picker_query(ctx: &mut Context<AppRoot>, query: String
         }
         picker.input.set_text(query);
         if is_empty {
+            picker.host = None;
             if let Some((name, target)) = picker.browse_selected.take()
                 && let Some(index) = picker
                     .entries
@@ -274,52 +316,26 @@ pub(crate) fn set_session_picker_query(ctx: &mut Context<AppRoot>, query: String
     }
     // Keep row actions on the visible result even when filtering replaces the first row
     // without moving the palette's numeric cursor.
-    if let Some(picker) = ctx.state.session_picker.as_ref() {
-        let query = picker.input.text().trim().to_ascii_lowercase();
-        let matches = |entry: &crate::session::discovery::DiscoveredSession| {
-            picker.in_tab(entry) && ctx.state.matches_session_query(entry, &query)
-        };
-        if !picker.entries.get(picker.selected).is_some_and(matches)
-            && let Some(index) = picker.entries.iter().position(matches)
-        {
-            ctx.state.session_picker.as_mut().unwrap().selected = index;
-        }
-    }
+    super::remotes::keep_highlight_visible(ctx);
     clear_pending_session_arms(ctx);
     Update::full()
 }
 
 pub(crate) fn refresh_session_picker(ctx: &mut Context<AppRoot>) -> Update {
-    // Carry the typed query and the highlighted row across the rebuild. After a kill the killed row
-    // is gone, so clamping keeps the highlight on the row that slid into its place instead of
-    // snapping back to the top; it also keeps our `selected` in step with the persistent
-    // `SearchPalette` component, which does not re-resolve its keyboard selection when the entry
-    // list changes underneath it. Rebuild from fast local rows and let the async sweep refill.
-    let (query, selected, tab, opened_host, browse_selected, tab_selected) = ctx
+    // Rebuild from fast local rows in place, and let the async sweep refill. After a kill the
+    // killed row is gone, so clamping keeps the highlight on the row that slid into its place
+    // instead of snapping back to the top; it also keeps our `selected` in step with the
+    // persistent `SearchPalette` component, which does not re-resolve its keyboard selection when
+    // the entry list changes underneath it.
+    let rows = immediate_picker_rows(ctx);
+    clear_pending_session_arms(ctx);
+    let picker = ctx
         .state
         .session_picker
-        .as_ref()
-        .map(|p| {
-            (
-                p.input.text().to_string(),
-                p.selected,
-                p.tab.clone(),
-                p.opened_host.clone(),
-                p.browse_selected.clone(),
-                p.tab_selected.clone(),
-            )
-        })
-        .unwrap_or_default();
-    let rows = immediate_picker_rows(ctx);
-    let mut picker = SessionPickerState::new(rows);
-    picker.input.set_text(query);
-    picker.tab = tab;
-    picker.opened_host = opened_host;
-    picker.browse_selected = browse_selected;
-    picker.tab_selected = tab_selected;
-    picker.selected = selected.min(picker.entries.len().saturating_sub(1));
+        .get_or_insert_with(|| SessionPickerState::new(Vec::new()));
+    picker.entries = rows;
+    picker.selected = picker.selected.min(picker.entries.len().saturating_sub(1));
     picker.keep_selection_in_tab();
-    ctx.state.session_picker = Some(picker);
     Update::full_with_command(session_watch_command(
         ctx.link(),
         ctx.state.session_picker_epoch,
@@ -401,6 +417,16 @@ fn activate_discovered_session_in(
     if session_row_is_current(&ctx.state, &entry) {
         return Update::none();
     }
+    // The host is being asked which of these still run, and answers in a moment. A second ssh
+    // would race the first, and an Enter meant for opening the host would attach unasked.
+    if session_row_is_last_seen(&entry)
+        && entry
+            .remote_target
+            .as_ref()
+            .is_some_and(|target| ctx.state.remote.is_connecting(target))
+    {
+        return Update::none();
+    }
     // Starting its server would be refused, since the server will not start over a snapshot it
     // cannot read, so say why here instead.
     if matches!(
@@ -467,11 +493,19 @@ pub(crate) fn session_picker_creation_target(
 
 /// Whether the Sessions picker may create a session where it would put one. Not on a host the last
 /// attempt found down, where it would only wait out the SSH timeout again, and not on one still
-/// connecting. A host never contacted is fine: creating there is the attempt.
+/// connecting. A host never contacted is fine: creating there is the attempt. **Hosts** is a list of
+/// places rather than one of them, so it creates nothing.
 pub(crate) fn session_picker_can_create(state: &State) -> bool {
     // Without the picker, creation is local: the sidebar's own row.
     if state.session_picker.is_none() || !state.show_session_picker {
         return true;
+    }
+    if state
+        .session_picker
+        .as_ref()
+        .is_some_and(|picker| picker.tab == SessionPickerTab::Hosts)
+    {
+        return false;
     }
     session_picker_creation_target(state).is_none_or(|target| {
         !matches!(
@@ -495,15 +529,6 @@ pub(crate) fn session_picker_unreached_host(
         crate::state::HostStatus::Unreachable | crate::state::HostStatus::Offline
     )
     .then(|| target.clone())
-}
-
-/// Connect the host of the Sessions picker's tab. The picker stays open, and the tab fills in once
-/// the host answers.
-pub(crate) fn connect_session_picker_host(ctx: &mut Context<AppRoot>) -> Update {
-    match session_picker_unreached_host(&ctx.state) {
-        Some(target) => crate::update::sidebar::sessions::connect_host(ctx, target),
-        None => Update::none(),
-    }
 }
 
 /// Go to this client's scratch session on the Sessions picker's active tab: its `Ctrl+T`, and its
@@ -619,7 +644,6 @@ fn enter_session_rename(ctx: &mut Context<AppRoot>, rename: SessionRenameState) 
     ctx.state.search = None;
     ctx.state.show_session_picker = false;
     ctx.state.session_picker = None;
-    crate::ops::session::remotes::dismiss_remote_picker(&mut ctx.state);
     ctx.state.mode = crate::state::Mode::Normal;
     request_rename_session_focus(ctx);
     Update::full()
@@ -860,10 +884,10 @@ pub(crate) fn kill_selected_session(ctx: &mut Context<AppRoot>) -> Update {
     let Some(picker) = ctx.state.session_picker.as_ref() else {
         return Update::full();
     };
-    let index = picker.selected.min(picker.entries.len().saturating_sub(1));
-    let Some(entry) = picker.entries.get(index).cloned() else {
+    let Some((index, entry)) = picker.selected_entry() else {
         return Update::full();
     };
+    let entry = entry.clone();
     if ctx.state.remote.session_is_killing(&entry) {
         return Update::none();
     }
@@ -926,10 +950,10 @@ pub(crate) fn restart_selected_session(ctx: &mut Context<AppRoot>) -> Update {
     let Some(picker) = ctx.state.session_picker.as_ref() else {
         return Update::full();
     };
-    let index = picker.selected.min(picker.entries.len().saturating_sub(1));
-    let Some(entry) = picker.entries.get(index).cloned() else {
+    let Some((index, entry)) = picker.selected_entry() else {
         return Update::full();
     };
+    let entry = entry.clone();
     if !can_restart_discovered_session(&ctx.state, &entry) {
         return Update::none();
     }
@@ -1168,10 +1192,10 @@ pub(crate) fn disconnect_selected_attachment(ctx: &mut Context<AppRoot>) -> Upda
     let Some(picker) = ctx.state.session_picker.as_ref() else {
         return Update::full();
     };
-    let index = picker.selected.min(picker.entries.len().saturating_sub(1));
-    let Some(entry) = picker.entries.get(index).cloned() else {
+    let Some((_, entry)) = picker.selected_entry() else {
         return Update::full();
     };
+    let entry = entry.clone();
     disconnect_discovered_attachment(ctx, entry)
 }
 
@@ -1208,12 +1232,7 @@ pub(crate) fn disconnect_discovered_attachment(
 /// session picker or launcher. Non-destructive - the remote sessions can be reattached later.
 pub(crate) fn disconnect_selected_host(ctx: &mut Context<AppRoot>) -> Update {
     clear_pending_session_arms(ctx);
-    let Some(target) = ctx
-        .state
-        .session_picker
-        .as_ref()
-        .and_then(|picker| picker.tab.remote_target().cloned())
-    else {
+    let Some(target) = session_picker_disconnect_target(&ctx.state).cloned() else {
         return Update::none();
     };
     if !host_can_disconnect(&ctx.state, &target) {

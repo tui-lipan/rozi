@@ -122,15 +122,13 @@ fn activate(ctx: &mut Context<AppRoot>, panel: usize, index: usize, alternate: b
         RowTarget::Session(entry) => {
             crate::update::sidebar::sessions::activate_session(ctx, *entry)
         }
-        RowTarget::HostConnect(target) => {
-            crate::update::sidebar::sessions::connect_host(ctx, target)
-        }
+        RowTarget::HostConnect(target) => crate::ops::session::remotes::connect_host(ctx, &target),
         RowTarget::NewSession(None) => crate::ops::session::open_create_session(ctx),
         RowTarget::NewSession(Some(target)) => {
             crate::ops::session::open_create_session_on_host(ctx, target)
         }
         RowTarget::NewPane { workspace } => spawn_new_pane(ctx, workspace),
-        RowTarget::ConnectHost => crate::ops::session::open_new_host_flow(ctx),
+        RowTarget::ConnectHost => crate::ops::session::remotes::browse_hosts(ctx),
         RowTarget::Worktree(path) => crate::ops::worktrees::open_from_sidebar(ctx, path, alternate),
         RowTarget::NewWorktree => crate::ops::worktrees::open_form_from_sidebar(ctx),
         RowTarget::Launcher {

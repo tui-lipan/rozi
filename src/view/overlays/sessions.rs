@@ -1,11 +1,16 @@
 use super::*;
+use crate::msg::HostMsg;
+use crate::state::{SessionPickerRow, SessionPickerTab};
 use tui_lipan::{SearchEntry, SearchHighlight, SearchMatchMode};
 
 pub(crate) fn session_picker_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(picker) = ctx.state.session_picker.as_ref() else {
         return Text::new("").into();
     };
-    session_picker_palette(ctx, picker)
+    match picker.host_form.as_ref() {
+        Some(form) => super::remotes::host_form_overlay(ctx, form),
+        None => session_picker_palette(ctx, picker),
+    }
 }
 
 /// A row in the collaborators roster: one other client, plus what may be done to it from here.
@@ -393,6 +398,10 @@ fn session_picker_actions(ctx: &Context<AppRoot>) -> Vec<OverlayAction> {
     let restorable = selected.is_some_and(crate::ops::session::session_row_is_restorable);
     let last_seen = selected.is_some_and(crate::ops::session::session_row_is_last_seen);
     let mut actions = Vec::new();
+    if picker.tab == SessionPickerTab::Hosts || picker.host.is_some() {
+        push_host_actions(ctx, picker, &mut actions);
+        return actions;
+    }
     push_session_activation(ctx, picker, selected, restorable, last_seen, &mut actions);
     push_session_creation_actions(ctx, picker, &mut actions);
     push_session_management_actions(ctx, picker, selected, restorable, last_seen, &mut actions);
@@ -426,11 +435,12 @@ fn push_session_activation(
                 Msg::SessionPickerEphemeral,
                 true,
             ));
-        } else if crate::ops::session::session_picker_unreached_host(&ctx.state).is_some() {
+        } else if let Some(target) = crate::ops::session::session_picker_unreached_host(&ctx.state)
+        {
             actions.push(OverlayAction::new(
                 "enter",
                 "connect",
-                Msg::SessionPickerConnectHost,
+                Msg::Host(HostMsg::Open(target)),
                 true,
             ));
         }
@@ -438,6 +448,15 @@ fn push_session_activation(
     let Some(entry) = selected else {
         return;
     };
+    // The host is saying which of its remembered sessions still run.
+    if last_seen
+        && entry
+            .remote_target
+            .as_ref()
+            .is_some_and(|target| ctx.state.remote.is_connecting(target))
+    {
+        return;
+    }
     if restorable {
         // A snapshot this build cannot read offers no restore; Enter explains why.
         let readable = !matches!(
@@ -484,6 +503,90 @@ fn push_session_activation(
         if last_seen {
             actions.push(session_forget_action(ctx, picker));
         }
+    }
+}
+
+/// Actions on a highlighted host, or on the list of hosts with nothing highlighted. A host found by
+/// a search keeps the search's own actions beside its own: the name typed may be a new session's.
+fn push_host_actions(
+    ctx: &Context<AppRoot>,
+    picker: &SessionPickerState,
+    actions: &mut Vec<OverlayAction>,
+) {
+    let listing = picker.tab == SessionPickerTab::Hosts;
+    let host = ctx.state.session_picker_host();
+    let connected =
+        host.is_some_and(|host| crate::ops::session::remotes::host_is_connected(&ctx.state, host));
+    if let Some(host) = host {
+        actions.push(
+            OverlayAction::new(
+                "enter",
+                if connected || ctx.state.remote.is_connecting(host) {
+                    "open"
+                } else {
+                    "connect"
+                },
+                Msg::Host(HostMsg::Open(host.clone())),
+                true,
+            )
+            .hint_only(),
+        );
+    }
+    if listing {
+        actions.push(OverlayAction::new(
+            "ctrl-n",
+            "add host",
+            Msg::Host(HostMsg::Add),
+            true,
+        ));
+    } else {
+        push_session_creation_actions(ctx, picker, actions);
+    }
+    if listing {
+        actions.push(OverlayAction::new(
+            "ctrl-r",
+            "reconnect",
+            Msg::Host(HostMsg::Reconnect),
+            connected,
+        ));
+    }
+    push_host_management_actions(ctx, picker, actions);
+}
+
+/// Editing, forgetting, and disconnecting the host the picker is on.
+fn push_host_management_actions(
+    ctx: &Context<AppRoot>,
+    picker: &SessionPickerState,
+    actions: &mut Vec<OverlayAction>,
+) {
+    if let Some(host) = ctx.state.session_picker_host() {
+        actions.push(OverlayAction::new(
+            "ctrl-e",
+            "edit",
+            Msg::Host(HostMsg::Edit),
+            crate::ops::session::remotes::host_can_edit(&ctx.state, host),
+        ));
+        actions.push(OverlayAction::destructive(
+            ctx,
+            "forget",
+            Msg::Host(HostMsg::Forget),
+            crate::ops::session::remotes::host_can_forget(&ctx.state, host),
+            picker.pending_forget.as_ref() == Some(host),
+        ));
+    }
+    if let Some(target) = crate::ops::session::session_picker_disconnect_target(&ctx.state)
+        .filter(|target| crate::ops::session::host_can_disconnect(&ctx.state, target))
+    {
+        actions.push(OverlayAction::new(
+            "ctrl-x",
+            if ctx.state.remote.is_connecting(target) {
+                "stop connecting"
+            } else {
+                "disconnect host"
+            },
+            Msg::Host(HostMsg::Disconnect),
+            true,
+        ));
     }
 }
 
@@ -541,8 +644,8 @@ fn push_session_creation_actions(
     }
     actions.push(OverlayAction::new(
         "ctrl-r",
-        "remote hosts",
-        Msg::SessionPickerRemoteHosts,
+        "hosts",
+        Msg::Host(HostMsg::Browse),
         true,
     ));
 }
@@ -589,18 +692,7 @@ fn push_session_management_actions(
             picker.pending_kill == Some(picker.selected),
         ));
     }
-    if picker
-        .tab
-        .remote_target()
-        .is_some_and(|target| crate::ops::session::host_can_disconnect(&ctx.state, target))
-    {
-        actions.push(OverlayAction::new(
-            "ctrl-x",
-            "disconnect host",
-            Msg::SessionPickerDisconnectHost,
-            true,
-        ));
-    }
+    push_host_management_actions(ctx, picker, actions);
 }
 
 use crate::view::vocabulary::{self, SessionPresence};
@@ -612,9 +704,9 @@ fn selected_session<'a>(
 ) -> Option<&'a crate::session::discovery::DiscoveredSession> {
     let query_lower = picker.input.text().trim().to_ascii_lowercase();
     picker
-        .entries
-        .get(picker.selected)
-        .filter(|entry| picker.in_tab(entry) && state.matches_session_query(entry, &query_lower))
+        .selected_entry()
+        .map(|(_, entry)| entry)
+        .filter(|entry| state.matches_session_query(entry, &query_lower))
 }
 
 /// Whether the active tab is showing no session at all — nothing discovered, or nothing left by the
@@ -651,20 +743,20 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
         .enumerate()
         .filter_map(|(index, entry)| entry.ephemeral.then_some(index))
         .collect::<Vec<_>>();
-    let mut entries = Vec::new();
+    let rows = ctx.state.session_picker_rows(picker);
     // The palette's highlight is a position among the rows it draws, which on a tab is not the
     // row's index into every host's entries.
-    let selected_position = picker
-        .entries
-        .iter()
-        .take(picker.selected)
-        .filter(|entry| picker.in_tab(entry) && ctx.state.matches_session_query(entry, &query))
-        .count();
-    for (index, entry) in
-        picker.entries.iter().enumerate().filter(|(_, entry)| {
-            picker.in_tab(entry) && ctx.state.matches_session_query(entry, &query)
-        })
-    {
+    let selected_position = rows.iter().position(|row| match &picker.host {
+        Some(host) => row.host() == Some(host),
+        None => *row == SessionPickerRow::Session(picker.selected),
+    });
+    let mut entries = Vec::new();
+    for row in &rows {
+        let SessionPickerRow::Session(index) = row else {
+            entries.push(SearchEntry::Item(host_item(ctx, picker, row)));
+            continue;
+        };
+        let (index, entry) = (*index, &picker.entries[*index]);
         // Ephemeral sessions carry an ugly generated `eph-<id>` name shown as "ephemeral" (they
         // stay reattachable - activation is by row index, not this label).
         let name = if entry.ephemeral {
@@ -695,8 +787,9 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
         }
         let agents = vocabulary::host_agent_label(&ctx.state, entry);
         entries.push(SearchEntry::Item(
-            SearchItem::new(label, index)
+            SearchItem::new(label, SessionPickerRow::Session(index))
                 .aliases(aliases)
+                .priority(SESSION_PRIORITY)
                 .description(picker_description(session_description(
                     entry,
                     statuses[index],
@@ -710,10 +803,24 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
         .and_then(|target| ctx.state.remote.hosts.get(&target))
         .and_then(|host| host.probe.error())
         .map(crate::session::discovery::probe_failure_reason);
-    let empty_text = if !query.is_empty() {
-        format!("No sessions match `{}`", picker.input.text().trim())
+    let connecting = picker.tab.remote_target().and_then(|target| {
+        let status = vocabulary::host_connection_status(&ctx.state, target, false);
+        matches!(
+            status,
+            crate::state::HostStatus::Connecting | crate::state::HostStatus::Installing
+        )
+        .then(|| vocabulary::host_progress_label(&ctx.state, target, status))
+    });
+    let empty_text = if let Some(refusal) = ctx.state.session_picker_refusal(picker) {
+        refusal
+    } else if !query.is_empty() {
+        format!("Nothing matches `{}`", picker.input.text().trim())
+    } else if let Some(progress) = connecting {
+        progress.to_string()
     } else if let Some(reason) = failure {
         reason.to_string()
+    } else if picker.tab == SessionPickerTab::Hosts {
+        "No known hosts".to_string()
     } else {
         "No sessions".to_string()
     };
@@ -734,21 +841,28 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
         }
     });
     let render_item = (!ephemeral_entries.is_empty() || !killing_entries.is_empty()).then(|| {
-        Arc::new(move |item: &SearchItem<usize>, _hl: &SearchHighlight| {
-            if killing_entries.contains(&item.value) {
-                return Some(
-                    ListItem::from_spans([Span::new(item.label.to_string())])
-                        .description(vocabulary::KILLING)
-                        .description_style(description_style)
-                        .description_spinner(vocabulary::picker_circle_spinner(description_style)),
-                );
-            }
-            ephemeral_entries.contains(&item.value).then(|| {
-                render_ephemeral_session_item(item, &ephemeral_style, &description_style)
-                    .primary_truncate_description_first(false)
-                    .primary_min_label_width(Length::Percent(SESSION_LABEL_SHARE))
-            })
-        }) as OverlayItemRenderer<usize>
+        Arc::new(
+            move |item: &SearchItem<SessionPickerRow>, _hl: &SearchHighlight| {
+                let SessionPickerRow::Session(index) = &item.value else {
+                    return None;
+                };
+                if killing_entries.contains(index) {
+                    return Some(
+                        ListItem::from_spans([Span::new(item.label.to_string())])
+                            .description(vocabulary::KILLING)
+                            .description_style(description_style)
+                            .description_spinner(vocabulary::picker_circle_spinner(
+                                description_style,
+                            )),
+                    );
+                }
+                ephemeral_entries.contains(index).then(|| {
+                    render_ephemeral_session_item(item, &ephemeral_style, &description_style)
+                        .primary_truncate_description_first(false)
+                        .primary_min_label_width(Length::Percent(SESSION_LABEL_SHARE))
+                })
+            },
+        ) as OverlayItemRenderer<SessionPickerRow>
     });
 
     let tabs = crate::ops::session::session_picker_tabs(&ctx.state);
@@ -761,36 +875,78 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
     .entries(entries)
     .description_wins(Length::Percent(SESSION_LABEL_SHARE))
     .actions(session_picker_actions(ctx))
-    .armed_row(pending_kill.or(pending_restart))
-    .placeholder("Search sessions…")
+    .armed_row(
+        pending_kill
+            .or(pending_restart)
+            .map(SessionPickerRow::Session)
+            .or_else(|| picker.pending_forget.clone().map(SessionPickerRow::Host)),
+    )
+    .placeholder(if picker.tab == SessionPickerTab::Hosts {
+        "Search hosts, or type user@host…"
+    } else {
+        "Search sessions and hosts…"
+    })
     .initial_query(picker.input.text().to_string())
-    .selected(Some(selected_position))
+    .selected(selected_position)
     .empty_text(empty_text)
     .fallback_interceptor(fallback)
     .on_query_change(
         ctx.link()
             .callback(|query: Arc<str>| Msg::SessionPickerQueryChanged(query.to_string())),
     )
-    .on_select(
-        ctx.link()
-            .callback(|event: SearchEvent<usize>| Msg::SessionPickerSelect(event.item.value)),
-    )
-    .on_activate(
-        ctx.link()
-            .callback(|event: SearchEvent<usize>| Msg::SessionPickerActivate(event.item.value)),
-    )
+    .on_select(ctx.link().callback(
+        |event: SearchEvent<SessionPickerRow>| match &event.item.value {
+            SessionPickerRow::Session(index) => Msg::SessionPickerSelect(*index),
+            row => host_message(row, HostMsg::Select),
+        },
+    ))
+    .on_activate(ctx.link().callback(
+        |event: SearchEvent<SessionPickerRow>| match &event.item.value {
+            SessionPickerRow::Session(index) => Msg::SessionPickerActivate(*index),
+            row => host_message(row, HostMsg::Open),
+        },
+    ))
     .on_context_menu(
         ctx,
-        ctx.link()
-            .callback(|(event, mouse): (SearchEvent<usize>, MouseEvent)| {
-                Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SessionRow {
-                    index: event.item.value,
-                    anchor: (mouse.x, mouse.y),
-                })
-            }),
+        ctx.link().callback(
+            |(event, mouse): (SearchEvent<SessionPickerRow>, MouseEvent)| {
+                match &event.item.value {
+                    SessionPickerRow::Session(index) => {
+                        Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SessionRow {
+                            index: *index,
+                            anchor: (mouse.x, mouse.y),
+                        })
+                    }
+                    // Hosts have no menu. Their actions are the footer's, on the highlighted row.
+                    row => host_message(row, HostMsg::Select),
+                }
+            },
+        ),
     )
-    .item_gutter(Arc::new(move |item: &SearchItem<usize>, _hl| {
-        Some(statuses.get(item.value)?.gutter(status_styles))
+    .item_gutter(Arc::new({
+        let host_styles = vocabulary::HostStatusStyles::from_theme(theme);
+        let hosts: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                SessionPickerRow::Host(target) => Some((
+                    target.clone(),
+                    vocabulary::host_connection_status(&ctx.state, target, false),
+                )),
+                _ => None,
+            })
+            .collect();
+        move |item: &SearchItem<SessionPickerRow>, _hl| match &item.value {
+            SessionPickerRow::Session(index) => Some(statuses.get(*index)?.gutter(status_styles)),
+            row => {
+                let status = hosts
+                    .iter()
+                    .find(|(target, _)| row.host() == Some(target))
+                    .map_or(crate::state::HostStatus::Disconnected, |(_, status)| {
+                        *status
+                    });
+                Some(vocabulary::host_status_gutter(status, host_styles))
+            }
+        }
     }));
     if let Some(render_item) = render_item {
         overlay = overlay.render_item(render_item);
@@ -798,9 +954,14 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
     if tabs.len() > 1 {
         let active = tabs.iter().position(|tab| *tab == picker.tab).unwrap_or(0);
         let labels = tabs.iter().map(|tab| tab.label(&ctx.state)).collect();
+        let mut overlay_tabs = OverlayTabs::new(labels, active, Msg::SessionPickerTab);
         // All is the union of the host tabs (remembered rows of a host without a tab never reach
         // the picker), so Local + All alone is redundant and the strip hides.
-        let overlay_tabs = OverlayTabs::new(labels, active, Msg::SessionPickerTab).with_all();
+        overlay_tabs = if tabs.contains(&SessionPickerTab::Hosts) {
+            overlay_tabs.with_last_pinned()
+        } else {
+            overlay_tabs.with_all()
+        };
         overlay = overlay.tabs(overlay_tabs);
     }
     if let Some(target) = picker.tab.remote_target() {
@@ -824,7 +985,71 @@ fn remote_tab_status(
     target: &crate::session::remote::RemoteTarget,
 ) -> String {
     let status = vocabulary::host_connection_status(&ctx.state, target, false);
-    vocabulary::host_status_label(status).to_string()
+    vocabulary::host_progress_label(&ctx.state, target, status).to_string()
+}
+
+/// A search ranks sessions among themselves and hosts among themselves, but never a host over a
+/// session: `Enter` on a name both share has to go to the session.
+const SESSION_PRIORITY: i32 = 4;
+
+fn host_item(
+    ctx: &Context<AppRoot>,
+    picker: &SessionPickerState,
+    row: &SessionPickerRow,
+) -> SearchItem<SessionPickerRow> {
+    let typed = picker.input.text().trim().to_string();
+    let (label, description, priority) = match row {
+        SessionPickerRow::Host(target) => {
+            let entry = ctx.state.remote.hosts.get(target);
+            (
+                super::remotes::remote_host_label(
+                    ctx,
+                    entry.map_or(target.host(), |entry| &entry.alias),
+                    target,
+                ),
+                entry.map(|entry| super::remotes::remote_host_description(ctx, entry)),
+                2,
+            )
+        }
+        SessionPickerRow::SshConfig(target) => (
+            target.display_label(),
+            Some(picker_description("SSH config")),
+            1,
+        ),
+        SessionPickerRow::Typed(target) => {
+            (format!("Connect to `{}`", target.display_label()), None, 0)
+        }
+        SessionPickerRow::Session(_) => unreachable!("sessions are drawn as sessions"),
+    };
+    // The query decided which rows these are, including ones it only names in ssh's own syntax, so
+    // the palette must not filter them again.
+    let mut aliases = vec![typed];
+    aliases.extend(
+        row.host()
+            .map(crate::session::remote::RemoteTarget::to_spec),
+    );
+    let priority = if ctx.state.is_spelled_out(picker, row) {
+        SESSION_PRIORITY - 1
+    } else {
+        priority
+    };
+    let item = SearchItem::new(label, row.clone())
+        .aliases(aliases)
+        .priority(priority);
+    match description {
+        Some(description) => item.description(description),
+        None => item,
+    }
+}
+
+fn host_message(
+    row: &SessionPickerRow,
+    message: fn(crate::session::remote::RemoteTarget) -> HostMsg,
+) -> Msg {
+    match row.host() {
+        Some(target) => Msg::Host(message(target.clone())),
+        None => Msg::Host(HostMsg::Browse),
+    }
 }
 
 /// How much of a session row its name keeps when the description wins the row.

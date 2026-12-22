@@ -94,6 +94,7 @@ fn header_row(state: &State, label: &str, host: Option<(&HostEntry, HostStatus)>
     };
     row = row.badge(vocabulary::host_status_badge(
         status,
+        vocabulary::host_progress_label(state, &host.target, status),
         vocabulary::HostStatusStyles::from_theme(theme),
     ));
     match status {
@@ -261,8 +262,8 @@ pub(super) fn sessions_rows(state: &State) -> Vec<SidebarRow> {
         }
     }
 
-    // A discoverable path to the connect-remote-host prompt, so a host that is not yet configured or
-    // recent can still be reached without knowing the Ctrl+R binding.
+    // A discoverable path to the list of hosts, where typing one connects it, so a host that is not
+    // yet configured or recent can be reached without knowing the Ctrl+R binding.
     rows.push(
         SidebarRow::action(state, "Connect a host…", RowTarget::ConnectHost)
             .apart()

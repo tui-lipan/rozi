@@ -511,11 +511,10 @@ pub(crate) fn release_background_for_exit(ctx: &mut Context<AppRoot>, close_temp
     }
 }
 
-/// Drop the session, remote, and profile pickers that led into a session switch or attach.
+/// Drop the session and profile pickers that led into a session switch or attach.
 pub(crate) fn dismiss_session_pickers(ctx: &mut Context<AppRoot>) {
     ctx.state.show_session_picker = false;
     ctx.state.session_picker = None;
-    crate::ops::session::remotes::dismiss_remote_picker(&mut ctx.state);
     ctx.state.agent_picker = None;
     ctx.state.agent_conversations = None;
     ctx.state.sharing = None;
@@ -1109,7 +1108,6 @@ pub(crate) fn attach_startup_ephemeral(
 ) -> Update {
     ctx.state.show_session_picker = false;
     ctx.state.session_picker = None;
-    crate::ops::session::remotes::dismiss_remote_picker(&mut ctx.state);
     ctx.state.commands_dirty = true;
     // Set when this session had to be seeded here rather than from the parked launcher seed, which
     // already carries the launch's own `deferred_profile_seed`.
@@ -1292,6 +1290,7 @@ pub(crate) fn disconnect_host(
     ctx: &mut Context<AppRoot>,
     target: &crate::session::remote::RemoteTarget,
 ) -> Update {
+    super::remotes::cancel_host_connection(ctx, target);
     super::remotes::forget_reconnect_host(ctx, target);
     crate::ops::ports::close_target(&mut ctx.state, target);
     ctx.state.remote.agents.remove(target);

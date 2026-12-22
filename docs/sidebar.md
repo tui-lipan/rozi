@@ -246,15 +246,15 @@ number follows its state, such as `Current · 󰍺 1`. Agent activity is shown s
 
 Remote hosts add these rows:
 
-- An offline host has a connect row.
+- An offline host has a connect row. While it connects, its heading shows how far it has got.
 - An online host has a disconnect row and a new-session row. Disconnecting detaches this client but
   leaves named sessions on the host running.
 - A session on a connected host that you are not attached to shows what its agents are doing, such as
   `4 panes · 2 blocked`. See
   [Agents on a machine you are not in](remote.md#agents-on-a-machine-you-are-not-in).
 
-The last row, **+ Connect a host…**, opens the same prompt as `Ctrl+N` in **Sessions → Remote
-hosts**. rozi remembers a new host only after it connects successfully.
+The last row, **+ Connect a host…**, opens the **Hosts** tab of Sessions, where you can pick a host or
+[type an address](remote.md#connect-from-inside-rozi).
 
 To kill a session, hover its row and click `x` twice, or select it in a focused sidebar and press
 `x` twice. Killing the session you are in leaves you in the session picker or the sessionless

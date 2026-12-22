@@ -1222,6 +1222,7 @@ mod tests {
                 host.expect("the host is listed").probe.clone()
             };
             assert_eq!(probe(&backend), state::HostProbe::InFlight);
+            assert!(backend.state().remote.save_on_reach.contains(&target));
             backend.update_level(Msg::SessionPickerEphemeral).unwrap();
             let current = backend.state().current();
             assert!(current.pending_session_attach.is_none());

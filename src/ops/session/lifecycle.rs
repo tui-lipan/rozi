@@ -276,10 +276,10 @@ pub(crate) fn open_startup_session_picker_on(
 ) -> u64 {
     // The host's tab is what lists its remembered rows, so it exists before they are gathered.
     ctx.state.launcher_scope = Some(target.clone());
-    // Listed for this run even when nothing remembers it, so it can carry a failure to act on.
-    if !ctx.state.remote.added_hosts.contains(&target) {
-        ctx.state.remote.added_hosts.push(target.clone());
-    }
+    // Listed even when nothing remembers it, so it can carry a failure to act on. Like a host typed
+    // into the picker, it is saved once it is reached.
+    super::seed_host_registry(ctx);
+    super::remotes::list_unsaved_host(ctx, &target);
     let epoch = open_startup_session_picker(ctx, highlight);
     if let Some(picker) = ctx.state.session_picker.as_mut() {
         picker.tab = SessionPickerTab::Host(Some(target.clone()));

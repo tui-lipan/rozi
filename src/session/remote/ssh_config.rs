@@ -73,9 +73,10 @@ impl Reader<'_> {
         if self.hosts.len() >= MAX_HOSTS || name.contains(['*', '?', '!']) {
             return;
         }
-        // `Host dev@box` can only match that literal name, so it stays one instead of being split
-        // into a login and a host.
-        let Ok(target @ RemoteTarget::Alias(_)) = super::parse_typed_target(name) else {
+        // `Host dev@box` is skipped: rozi would split it into a login and a host, which that block
+        // does not match. Read as an argument of `ssh`, so a host may be called `ssh` too.
+        let typed = format!("ssh {name}");
+        let Ok(target @ RemoteTarget::Alias(_)) = super::parse_typed_target(&typed) else {
             return;
         };
         if !self.hosts.contains(&target) {
@@ -185,7 +186,7 @@ mod tests {
              Include conf.d/*.conf missing ~/work/hosts\n\
              Host workbox build?? !blocked *.internal\n\
              \tHostName 192.0.2.7 # Host not-a-host\n\
-             HOST=\"quoted\" workbox\n\
+             HOST=\"quoted\" workbox ssh\n\
              Host -oProxyCommand=evil dev@login $(id)\n\
              Match host other exec \"touch ran\"\n\
              Host \"open\n",
@@ -203,7 +204,7 @@ mod tests {
 
         assert_eq!(
             names(home.path()),
-            ["first", "second", "from-home", "workbox", "quoted"]
+            ["first", "second", "from-home", "workbox", "quoted", "ssh"]
         );
     }
 

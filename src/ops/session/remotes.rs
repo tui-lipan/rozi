@@ -132,11 +132,16 @@ pub(crate) fn run_connection(
         let advance = |stage| link.send(crate::Msg::Host(HostMsg::Advanced { epoch, stage }));
         // A rozi found on this host before answers in one command. Without one, or once it
         // stopped working, the host is probed, and offered an install when it has none.
-        let assumed =
+        let known = crate::session::remote::binary::assumed(&target, &remote_config).is_some();
+        let answered =
             crate::session::discovery::discover_with_assumed_binary(&target, &remote_config);
-        let rows = assumed
+        let rows = answered
             .unwrap_or_else(|| {
-                advance(ConnectStage::FindingRozi);
+                // Only a rozi that stopped working shows that ssh gets through. On a new host the
+                // probe is also the first connection, which may never be made.
+                if known {
+                    advance(ConnectStage::FindingRozi);
+                }
                 crate::session::remote::ensure_remote_binary_in_ui(
                     &target,
                     &remote_config,
@@ -271,7 +276,7 @@ fn select_host(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
 
 /// List a host nobody saved, for this run. Reaching it is what saves it, so a mistyped name can be
 /// retried and corrected but is gone after a restart.
-fn list_unsaved_host(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
+pub(super) fn list_unsaved_host(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
     if ctx.state.remote.hosts.get(target).is_some() {
         return;
     }

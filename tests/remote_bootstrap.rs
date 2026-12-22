@@ -52,6 +52,7 @@ if [ "$ROZI_BOOTSTRAP_CASE" = unreachable ] || [ -e "$HOME/offline" ]; then
     echo 'ssh: connect to host fixture port 22: Connection timed out' >&2
     exit 255
 fi
+[ "$ROZI_BOOTSTRAP_CASE" = tui_connecting ] && exec sleep 30
 while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
 shift
 shift
@@ -185,6 +186,12 @@ exec /bin/sh -c "$*"
                 "host discovery opens the shared Sessions picker: {frame}"
             );
         }
+        if case == "tui_connecting" {
+            assert!(
+                frame.contains("Connecting…") && !frame.contains("Looking for rozi"),
+                "nothing shows yet that ssh gets through: {frame}"
+            );
+        }
         if case == "tui_always" {
             assert_eq!(
                 std::fs::read(home.join(".local/bin/rozi")).unwrap(),
@@ -231,6 +238,8 @@ fn tui_command(root: &Path, case: &str) -> Command {
         format!("{PROMPT}; type:yes; key:enter; {PICKER}")
     } else if case == "tui_always" {
         PICKER.to_string()
+    } else if case == "tui_connecting" {
+        "wait-for:exists,text~stop connecting,30000; sleep:500".to_string()
     } else {
         format!("{PROMPT}; key:esc; sleep:2000")
     };
@@ -267,6 +276,11 @@ fn tui_confirmation_installs_and_finishes_host_discovery() {
 #[test]
 fn tui_cancellation_leaves_the_host_untouched() {
     run_case("tui_decline");
+}
+
+#[test]
+fn a_new_host_is_connecting_until_ssh_gets_through() {
+    run_case("tui_connecting");
 }
 
 #[test]

@@ -16,7 +16,7 @@
   "devDependencies": {
     "vitepress": "^1.5",
     "vue": "^3.5",
-    "wrangler": "^4.131.2"
+    "wrangler": "^4.176.2"
   },
   "overrides": {
     "vite": "^6.4.6"

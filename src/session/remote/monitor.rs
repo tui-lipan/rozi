@@ -394,7 +394,8 @@ fn watch(
     let peer = match handshake(&mut connection) {
         Ok(peer) => peer,
         Err(error) => {
-            super::binary::invalidate(target, config);
+            let status = connection.child_exit_code(super::connect::EXIT_REPORT_GRACE);
+            super::binary::invalidate_after_failure(target, config, status);
             let _ = connection.shutdown(std::net::Shutdown::Both);
             let detail = stderr.join().unwrap_or_default();
             return Err(handshake_error(error, &detail));

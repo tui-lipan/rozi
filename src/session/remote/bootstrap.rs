@@ -158,9 +158,16 @@ pub enum InstallDecision {
 /// Fixed probe script run over ssh. Emits machine-readable lines; never trusts output as argv.
 ///
 /// Used for POSIX remotes. Windows sshd uses the PowerShell counterpart below.
+///
+/// A `sh` that belongs to Git for Windows or Cygwin names its platform and stops: the PowerShell
+/// probe is the one that finds a Windows binary.
 const PROBE_SCRIPT: &str = r#"
 set -e
-printf 'platform=%s\n' "$(uname -s 2>/dev/null || echo unknown)"
+platform=$(uname -s 2>/dev/null || echo unknown)
+printf 'platform=%s\n' "$platform"
+case "$platform" in
+  MINGW*|MSYS*|CYGWIN*|Windows*) exit 0 ;;
+esac
 printf 'machine=%s\n' "$(uname -m 2>/dev/null || echo unknown)"
 try_bin() {
   bin="$1"
@@ -212,7 +219,12 @@ done
 printf 'probe_done=1\n'
 "#;
 
-const WINDOWS_FAMILY_PROBE_SCRIPT: &str = "if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { Write-Output 'rozi_family=windows' }";
+/// [`PROBE_SCRIPT`] for a host whose `binary_path` is configured, which only needs its shell family.
+const FAMILY_PROBE_SCRIPT: &str =
+    "printf 'platform=%s\\nprobe_done=1\\n' \"$(uname -s 2>/dev/null || echo unknown)\"\n";
+
+/// PowerShell counterpart of [`FAMILY_PROBE_SCRIPT`].
+const WINDOWS_FAMILY_PROBE_SCRIPT: &str = "if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { Write-Output 'platform=windows' }";
 
 /// PowerShell counterpart of [`PROBE_SCRIPT`] for a Windows remote host. Emits the same fixed keys
 /// the POSIX probe does; [`parse_probe_output`] handles both. Never treats binary output as code.
@@ -513,10 +525,14 @@ fn probe_remote_report_with_connect_timeout(
     let resolved = ResolvedRemote::resolve(target, config);
     if let Some(path) = &resolved.binary_path {
         validate_remote_executable_token(path)?;
-        if !program_exists("ssh") {
-            return Err("ssh was not found on PATH (required for --remote)".to_string());
-        }
-        let family = detect_remote_family(&resolved, config, connect_timeout_secs)?;
+    }
+    if !program_exists("ssh") {
+        return Err("ssh was not found on PATH (required for --remote)".to_string());
+    }
+    let probe =
+        |posix, windows| run_host_probe(&resolved, config, connect_timeout_secs, posix, windows);
+    if let Some(path) = &resolved.binary_path {
+        let family = probe(FAMILY_PROBE_SCRIPT, WINDOWS_FAMILY_PROBE_SCRIPT)?.remote_family();
         return Ok(configured_binary_path_report(
             path.clone(),
             family,
@@ -524,40 +540,7 @@ fn probe_remote_report_with_connect_timeout(
             local_uname_machine(),
         ));
     }
-    if !program_exists("ssh") {
-        return Err("ssh was not found on PATH (required for --remote)".to_string());
-    }
-    // The remote sshd default shell is not always POSIX (Windows defaults to `cmd.exe`). Detect the
-    // family with one fixed, shell-agnostic probe, then feed the matching script to the matching
-    // interpreter. Probe output is still parsed with fixed keys and never treated as argv.
-    let family = detect_remote_family(&resolved, config, connect_timeout_secs)?;
-    let stdout = match family {
-        // PowerShell's `-Command -` truncates a multi-line script read from stdin (only the first
-        // statements run) over OpenSSH-for-Windows; pass the script as a base64 `-EncodedCommand`
-        // instead, which runs the whole thing and needs no stdin.
-        RemoteFamily::Windows => run_probe_command(
-            &resolved,
-            config,
-            connect_timeout_secs,
-            &[
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-EncodedCommand",
-                &encode_powershell_command(WINDOWS_PROBE_SCRIPT),
-            ],
-        )?,
-        RemoteFamily::Posix => run_probe_script(
-            &resolved,
-            config,
-            connect_timeout_secs,
-            &["sh", "-s"],
-            PROBE_SCRIPT,
-        )?,
-    };
-    let mut report = parse_probe_output(&stdout);
-    report.family = Some(family);
-    Ok(report)
+    probe(PROBE_SCRIPT, WINDOWS_PROBE_SCRIPT)
 }
 
 fn configured_binary_path_report(
@@ -590,175 +573,104 @@ fn configured_binary_path_report(
 
 /// Remote sshd default-shell family, chosen up front so the probe/install scripts target the right
 /// interpreter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum RemoteFamily {
     Posix,
     Windows,
 }
 
-/// Detect the remote shell family by explicitly invoking each platform interpreter. This does not
-/// depend on whether OpenSSH-for-Windows was configured with cmd.exe or PowerShell as its default
-/// shell.
-fn detect_remote_family(
+/// Run `posix` with the host's `sh`, or `windows` with its PowerShell when the host is Windows.
+///
+/// Each interpreter is named explicitly, so the login shell never matters: not the one a POSIX user
+/// picked, nor whether OpenSSH for Windows starts cmd.exe or PowerShell. `sh` goes first, so a POSIX
+/// host answers everything in a single command; on Windows it is normally unknown and fails at once.
+/// Output is parsed with fixed keys and never treated as argv.
+fn run_host_probe(
     resolved: &ResolvedRemote,
     config: &RemoteConfig,
     connect_timeout_secs: u64,
-) -> Result<RemoteFamily, String> {
-    let powershell_probe = encode_powershell_command(WINDOWS_FAMILY_PROBE_SCRIPT);
-    match run_family_probe(
-        resolved,
-        config,
-        connect_timeout_secs,
-        &[
-            "powershell",
-            "-NoProfile",
-            "-NonInteractive",
-            "-EncodedCommand",
-            &powershell_probe,
-        ],
-    ) {
-        Ok(stdout)
-            if stdout
-                .lines()
-                .any(|line| line.trim() == "rozi_family=windows") =>
-        {
-            return Ok(RemoteFamily::Windows);
+    posix: &str,
+    windows: &str,
+) -> Result<ProbeReport, String> {
+    let deadline = SshDeadline::new(config, connect_timeout_secs);
+    let run = |argv: &[&str], input, timeout| {
+        run_probe_command(resolved, config, connect_timeout_secs, argv, input, timeout)
+    };
+    let posix_failure = match run(&["sh", "-s"], Some(posix), deadline.command()) {
+        Ok(stdout) => {
+            let mut report = parse_probe_output(&stdout);
+            let finished = stdout.lines().any(|line| line.trim() == "probe_done=1");
+            if finished && report.remote_family() == RemoteFamily::Posix {
+                report.family = Some(RemoteFamily::Posix);
+                return Ok(report);
+            }
+            None
         }
-        // ssh itself failed, so nothing ran on the host: the POSIX probe would only wait out the
-        // same connection timeout a second time.
-        Err(FamilyProbeError {
-            message,
-            ssh_failed: true,
-        }) => return Err(message),
-        _ => {}
+        // ssh itself failed or timed out: PowerShell would only wait out the same timeout again.
+        Err(error) if error.ssh_failed => return Err(error.message),
+        Err(error) => Some(error.message),
+    };
+    // PowerShell's `-Command -` truncates a multi-line script read from stdin (only the first
+    // statements run) over OpenSSH-for-Windows; `-EncodedCommand` runs the whole thing and needs no
+    // stdin.
+    let encoded = encode_powershell_command(windows);
+    let argv = [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        &encoded,
+    ];
+    let powershell =
+        run(&argv, None, deadline.powershell()).map(|stdout| parse_probe_output(&stdout));
+    match powershell {
+        Ok(report) if report.family == Some(RemoteFamily::Windows) => Ok(report),
+        Err(error) if error.ssh_failed => Err(error.message),
+        _ => Err(posix_failure.unwrap_or_else(|| {
+            format!(
+                "remote shell probe of {} found neither PowerShell nor a POSIX shell",
+                resolved.host
+            )
+        })),
     }
-
-    let stdout = run_family_probe(
-        resolved,
-        config,
-        connect_timeout_secs,
-        &["sh", "-c", "'echo rozi_family=posix'"],
-    )
-    .map_err(|error| error.message)?;
-    if stdout
-        .lines()
-        .any(|line| line.trim() == "rozi_family=posix")
-    {
-        return Ok(RemoteFamily::Posix);
-    }
-    Err(format!(
-        "remote shell probe of {} found neither PowerShell nor a POSIX shell",
-        resolved.host
-    ))
 }
 
-struct FamilyProbeError {
+struct ProbeError {
     message: String,
-    /// ssh exited 255, its own failure (connect, auth, host key) rather than the probed command's.
+    /// ssh is at fault rather than the probed command: it exited 255 (connect, auth, host key), or
+    /// never came back.
     ssh_failed: bool,
 }
 
-fn run_family_probe(
-    resolved: &ResolvedRemote,
-    config: &RemoteConfig,
-    connect_timeout_secs: u64,
-    argv: &[&str],
-) -> Result<String, FamilyProbeError> {
-    let mut command = ssh_base_command_with_connect_timeout(resolved, config, connect_timeout_secs);
-    append_ssh_destination(&mut command, resolved);
-    command
-        .args(argv)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let deadline = SshDeadline::new(config, connect_timeout_secs);
-    let timeout = if argv.first() == Some(&"powershell") {
-        deadline.powershell()
-    } else {
-        deadline.command()
-    };
-    let output = run_ssh_command(&mut command, None, timeout).map_err(|err| FamilyProbeError {
-        message: format!(
-            "failed to probe remote shell family for {}: {err}",
-            resolved.host
-        ),
-        ssh_failed: false,
-    })?;
-    if output.status != Some(0) {
-        return Err(FamilyProbeError {
-            message: format!(
-                "remote shell probe of {} failed: {}",
-                resolved.host,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-            ssh_failed: output.status == Some(255),
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Pipe `script` to a remote `interpreter` over ssh stdin and return its stdout (POSIX probe).
-fn run_probe_script(
-    resolved: &ResolvedRemote,
-    config: &RemoteConfig,
-    connect_timeout_secs: u64,
-    interpreter: &[&str],
-    script: &str,
-) -> Result<String, String> {
-    let mut command = ssh_base_command_with_connect_timeout(resolved, config, connect_timeout_secs);
-    append_ssh_destination(&mut command, resolved);
-    for arg in interpreter {
-        command.arg(arg);
-    }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let output = run_ssh_command(
-        &mut command,
-        Some(Box::new(io::Cursor::new(script.as_bytes().to_vec()))),
-        SshDeadline::new(config, connect_timeout_secs).command(),
-    )
-    .map_err(|err| format!("probe ssh failed: {err}"))?;
-    if output.status != Some(0) {
-        return Err(format!(
-            "probe of {} failed: {}",
-            resolved.host,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Run a self-contained remote `argv` over ssh with no stdin and return its stdout (Windows probe,
-/// whose script is carried in the argv as an `-EncodedCommand` rather than piped on stdin).
+/// Run a remote `argv` over ssh, with `input` as its stdin, and return its stdout.
 fn run_probe_command(
     resolved: &ResolvedRemote,
     config: &RemoteConfig,
     connect_timeout_secs: u64,
     argv: &[&str],
-) -> Result<String, String> {
+    input: Option<&str>,
+    timeout: std::time::Duration,
+) -> Result<String, ProbeError> {
     let mut command = ssh_base_command_with_connect_timeout(resolved, config, connect_timeout_secs);
     append_ssh_destination(&mut command, resolved);
-    for arg in argv {
-        command.arg(arg);
-    }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let output = run_ssh_command(
-        &mut command,
-        None,
-        SshDeadline::new(config, connect_timeout_secs).powershell(),
-    )
-    .map_err(|err| format!("failed to probe {}: {err}", resolved.host))?;
+    command.args(argv);
+    let input = input.map(|script| {
+        Box::new(io::Cursor::new(script.as_bytes().to_vec())) as Box<dyn Read + Send>
+    });
+    let output = run_ssh_command(&mut command, input, timeout).map_err(|err| ProbeError {
+        message: format!("failed to probe {}: {err}", resolved.host),
+        ssh_failed: true,
+    })?;
     if output.status != Some(0) {
-        return Err(format!(
-            "probe of {} failed: {}",
-            resolved.host,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(ProbeError {
+            message: format!(
+                "probe of {} failed: {}",
+                resolved.host,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+            ssh_failed: output.status == Some(crate::platform::command::SSH_FAILURE_STATUS),
+        });
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -901,7 +813,8 @@ fn ensure_with_confirmation(
     let ask = match decision {
         InstallDecision::Use { path } => {
             let family = report.remote_family();
-            return super::binary::remember(target, config, path, family).map(|binary| binary.path);
+            return super::binary::remember_probed(target, config, path, family)
+                .map(|binary| binary.path);
         }
         InstallDecision::Fail { message } => return Err(message),
         InstallDecision::Install => false,
@@ -940,7 +853,7 @@ fn verify_installed(
     };
     match select_compatible(&installed) {
         ProbeResult::Found { path, .. } => {
-            super::binary::remember(target, config, path, family).map(|binary| binary.path)
+            super::binary::remember_probed(target, config, path, family).map(|binary| binary.path)
         }
         ProbeResult::Missing { detail } => Err(format!(
             "installed Rozi at {path:?} could not be verified on the remote host: {detail}; probe candidates: {candidates:?}"
@@ -2561,7 +2474,7 @@ protocol_max={beyond}
         let encoded = encode_powershell_command(WINDOWS_FAMILY_PROBE_SCRIPT);
         assert_eq!(
             decode_powershell_command(&encoded),
-            "if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { Write-Output 'rozi_family=windows' }"
+            "if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { Write-Output 'platform=windows' }"
         );
     }
 

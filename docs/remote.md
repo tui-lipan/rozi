@@ -249,6 +249,9 @@ commands leave them out. To open a forward over rozi's connection, add it to the
 
 Windows clients do not share SSH connections and authenticate for each command.
 
+For a day after finding rozi on a host, rozi uses it without searching again. If it moved, or the day
+is over, the next connection searches once more. `Ctrl+R` in Remote hosts searches at once.
+
 ## Choose an install policy
 
 Before connecting, rozi checks the host for a compatible rozi binary, whether you open the host

@@ -99,15 +99,23 @@ fn host_discovery_command(
     crate::ops::session::discovery::note_remote_probe_request(&target);
     link.command(move |link: CommandLink<crate::Msg>| {
         std::thread::spawn(move || {
-            let rows = crate::session::remote::ensure_remote_binary_in_ui(
-                &target,
-                &remote_config,
-                Some(epoch),
-            )
-            .and_then(|_| {
-                crate::ops::session::discover_remote_host_sessions(&target, &remote_config)
-                    .map_err(|error| error.to_string())
-            });
+            // A rozi found on this host before answers in one command. Without one, or once it
+            // stopped working, the host is probed, and offered an install when it has none.
+            let assumed =
+                crate::session::discovery::discover_with_assumed_binary(&target, &remote_config);
+            let rows = assumed
+                .unwrap_or_else(|| {
+                    crate::session::remote::ensure_remote_binary_in_ui(
+                        &target,
+                        &remote_config,
+                        Some(epoch),
+                    )
+                    .map_err(std::io::Error::other)
+                    .and_then(|_| {
+                        crate::ops::session::discover_remote_host_sessions(&target, &remote_config)
+                    })
+                })
+                .map_err(|error| error.to_string());
             link.send(crate::Msg::RemoteHostSessionsDiscovered {
                 epoch,
                 target,
@@ -501,6 +509,8 @@ pub(crate) fn reconnect_host(ctx: &mut Context<AppRoot>) -> Update {
         return Update::none();
     };
     remember_host(ctx, &target);
+    // An explicit reconnect looks the host over again, rozi installed there since included.
+    crate::session::remote::binary::invalidate(&target, &ctx.state.config.remote);
     connect_host(ctx, target, false)
 }
 

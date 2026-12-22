@@ -143,6 +143,30 @@ impl PipedConnection {
         )
     }
 
+    /// The child's exit code, waiting up to `grace` for it to exit. `None` when it is still running,
+    /// a signal ended it, or there is no child.
+    pub(crate) fn child_exit_code(&self, grace: Duration) -> Option<i32> {
+        let deadline = Instant::now() + grace;
+        loop {
+            let status = self
+                .child
+                .as_ref()?
+                .child
+                .lock()
+                .ok()?
+                .as_mut()?
+                .try_wait()
+                .ok()?;
+            if let Some(status) = status {
+                return status.code();
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Test / local helper: any reader/writer pair (for example [`std::io::pipe`]).
     pub fn from_reader_writer(
         writer: impl Write + Send + 'static,

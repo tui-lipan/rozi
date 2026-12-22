@@ -75,6 +75,46 @@ pub enum KeyLoginOutcome {
     ChoiceNotSaved(String),
 }
 
+impl KeyLoginOutcome {
+    /// What to do about it, where there is something, with names to type in backticks.
+    pub fn hint(&self) -> Option<&'static str> {
+        match self {
+            Self::AsksPassphrase => Some("Load it with `ssh-add`, or SSH asks for its passphrase"),
+            Self::Refused => Some("Check who can write to your home directory and `~/.ssh` there"),
+            _ => None,
+        }
+    }
+}
+
+/// One thing done for a key login, in the order they happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeyLoginStep {
+    Create,
+    Authorize,
+    Check,
+}
+
+/// Which steps accepting an offer takes, known before it is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeyLoginPlan {
+    /// There is no key yet.
+    pub creates: bool,
+    /// The key can be tried without anyone typing its passphrase.
+    pub checks: bool,
+}
+
+impl KeyLoginPlan {
+    pub fn steps(self) -> impl Iterator<Item = KeyLoginStep> {
+        [
+            (self.creates, KeyLoginStep::Create),
+            (true, KeyLoginStep::Authorize),
+            (self.checks, KeyLoginStep::Check),
+        ]
+        .into_iter()
+        .filter_map(|(taken, step)| taken.then_some(step))
+    }
+}
+
 /// Offer key login on `target`, whose connection asked the questions in `prompts`, and set it up
 /// if the user agrees. Blocks until they answer, so it runs on a thread of its own.
 pub(crate) fn run(target: RemoteTarget, config: RemoteConfig, prompts: Vec<String>) {
@@ -87,15 +127,18 @@ pub(crate) fn run(target: RemoteTarget, config: RemoteConfig, prompts: Vec<Strin
     if !first_offer(&target) {
         return;
     }
-    let outcome = match super::askpass::offer_key_login(offer.question()).as_deref() {
-        Some("yes") => offer.accept(),
+    let Some(asked) = super::askpass::offer_key_login(offer.question(), offer.plan()) else {
+        return;
+    };
+    let outcome = match asked.answer.as_deref() {
+        Some("yes") => offer.accept(|step| asked.advanced(step)),
         Some("never") => match crate::session::decline_key_login(&target) {
             Ok(()) => return,
             Err(error) => KeyLoginOutcome::ChoiceNotSaved(error),
         },
         _ => return,
     };
-    super::askpass::report_key_login(&target, outcome);
+    asked.finished(&target, outcome);
 }
 
 /// Claim the one offer `target` gets in a run. Claimed only once there is something to offer, so a
@@ -166,7 +209,15 @@ impl Offer {
         )
     }
 
-    fn accept(&self) -> KeyLoginOutcome {
+    fn plan(&self) -> KeyLoginPlan {
+        KeyLoginPlan {
+            creates: matches!(self.key, OfferedKey::New(_)),
+            checks: !matches!(self.key, OfferedKey::Passphrase { .. }),
+        }
+    }
+
+    /// Set key login up, saying which step is reached through `advanced`.
+    fn accept(&self, advanced: impl Fn(KeyLoginStep)) -> KeyLoginOutcome {
         let public = match &self.key {
             OfferedKey::Unattended { public, .. } | OfferedKey::Passphrase { public, .. } => {
                 public.clone()
@@ -176,12 +227,14 @@ impl Offer {
                 Err(error) => return KeyLoginOutcome::Failed(error),
             },
         };
+        advanced(KeyLoginStep::Authorize);
         if let Err(error) = self.authorize(&public) {
             return KeyLoginOutcome::Failed(error);
         }
         if matches!(self.key, OfferedKey::Passphrase { .. }) {
             return KeyLoginOutcome::AsksPassphrase;
         }
+        advanced(KeyLoginStep::Check);
         self.verify()
     }
 

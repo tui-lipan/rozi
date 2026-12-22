@@ -5,9 +5,20 @@
 //! frame a capture or a screen share would pick up.
 
 use rozi::AppRoot;
-use rozi::session::remote::AskpassKind;
+use rozi::msg::HostMsg;
+use rozi::session::remote::{
+    AskpassKind, KeyLoginOutcome, KeyLoginPlan, KeyLoginStep, RemoteTarget,
+};
 use tui_lipan::TestBackend;
 use tui_lipan::{KeyCode, KeyEvent, KeyMods, Rect};
+
+/// The offer to create a key, add it and try it.
+const KEY_LOGIN: AskpassKind = AskpassKind::KeyLogin {
+    plan: KeyLoginPlan {
+        creates: true,
+        checks: true,
+    },
+};
 
 fn askpass_backend(kind: AskpassKind, prompt: &str) -> TestBackend<AppRoot> {
     rozi::test_support::isolate_user_dirs();
@@ -623,7 +634,7 @@ fn the_key_login_offer_changes_nothing_unless_a_key_is_chosen() {
     rozi::test_support::on_large_stack(|| {
         let facts = "Host: dev@workbox\nKey: ~/.ssh/id_ed25519 (new, without a passphrase)\n\
                      Added to: ~/.ssh/authorized_keys on the host";
-        let mut backend = askpass_backend(AskpassKind::KeyLogin, facts);
+        let mut backend = askpass_backend(KEY_LOGIN, facts);
         let frame = rendered_lines(&mut backend);
         for shown in [
             "Use an SSH key next time?",
@@ -658,5 +669,188 @@ fn the_key_login_offer_changes_nothing_unless_a_key_is_chosen() {
         let mut other = askpass_backend(AskpassKind::Confirm, "Allow use of key?");
         other.dispatch(rozi::Msg::NeverOfferKeyLogin).unwrap();
         assert!(other.state().askpass.is_some());
+    });
+}
+
+const OFFER: &str = "Host: dev@workbox\nKey: ~/.ssh/id_ed25519 (new, without a passphrase)\n\
+                     Added to: ~/.ssh/authorized_keys on the host";
+
+/// Sessions with the offer over it, answered with **Use key**.
+fn accepted_offer() -> TestBackend<AppRoot> {
+    let mut backend = picker_backend();
+    raise(&mut backend, 7, "offer", KEY_LOGIN, OFFER);
+    backend
+        .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+        .unwrap();
+    backend.render();
+    backend
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+        .unwrap();
+    backend
+}
+
+fn raise(
+    backend: &mut TestBackend<AppRoot>,
+    id: u64,
+    session: &str,
+    kind: AskpassKind,
+    prompt: &str,
+) {
+    backend
+        .dispatch(rozi::Msg::RemoteAskpassPrompt {
+            id,
+            session: session.into(),
+            attach_epoch: None,
+            connect_epoch: None,
+            kind,
+            prompt: prompt.into(),
+        })
+        .unwrap();
+    backend.render();
+}
+
+fn finish(backend: &mut TestBackend<AppRoot>, outcome: KeyLoginOutcome) {
+    backend
+        .dispatch(rozi::Msg::Host(HostMsg::KeyLogin {
+            session: "offer".into(),
+            target: RemoteTarget::Alias("workbox".into()),
+            outcome,
+        }))
+        .unwrap();
+}
+
+fn line_with<'a>(frame: &'a str, needle: &str) -> &'a str {
+    frame
+        .lines()
+        .find(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("`{needle}` is on screen:\n{frame}"))
+}
+
+#[test]
+fn an_accepted_key_login_shows_each_step_and_closes_itself_once_it_works() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = accepted_offer();
+        assert!(backend.state().askpass.is_none());
+        let frame = rendered_lines(&mut backend);
+        let top = row_of(&frame, "Setting up key login");
+        assert!(line_with(&frame, "Create the key").contains("Creating…"));
+        assert!(line_with(&frame, "Add it to the host").contains('○'));
+
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::KeyLoginAdvanced {
+                session: "offer".into(),
+                step: KeyLoginStep::Check,
+            }))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(line_with(&frame, "Add it to the host").contains("Done"));
+        assert!(line_with(&frame, "Log in with it").contains("Checking…"));
+        let answer = row_of(&frame, "Run in background");
+
+        // A timer that fires early closes nothing.
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::KeyLoginSettled {
+                session: "offer".into(),
+            }))
+            .unwrap();
+        assert!(backend.state().key_login.is_some(), "nothing settled yet");
+
+        finish(&mut backend, KeyLoginOutcome::Works);
+        let frame = rendered_lines(&mut backend);
+        assert_eq!(row_of(&frame, "Key login works"), top, "{frame}");
+        assert!(line_with(&frame, "Log in with it").contains("Done"));
+        assert!(frame.contains("dev@workbox now logs you in"), "{frame}");
+        assert_eq!(row_of(&frame, "Close"), answer, "the answer stays put");
+
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::KeyLoginSettled {
+                session: "offer".into(),
+            }))
+            .unwrap();
+        assert!(backend.state().key_login.is_none());
+        backend.render();
+        type_text(&mut backend, "box");
+        let frame = rendered_lines(&mut backend);
+        assert!(line_with(&frame, "box").contains("box"), "{frame}");
+        assert!(
+            !frame.contains("Search sessions and hosts"),
+            "typing reaches Sessions again:\n{frame}"
+        );
+    });
+}
+
+#[test]
+fn a_key_login_that_stopped_stays_until_it_is_closed() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = accepted_offer();
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::KeyLoginAdvanced {
+                session: "offer".into(),
+                step: KeyLoginStep::Authorize,
+            }))
+            .unwrap();
+        finish(
+            &mut backend,
+            KeyLoginOutcome::Failed("No space left on device".into()),
+        );
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::KeyLoginSettled {
+                session: "offer".into(),
+            }))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Could not set up key login"), "{frame}");
+        assert!(line_with(&frame, "Create the key").contains("Done"));
+        assert!(line_with(&frame, "Add it to the host").contains("Failed"));
+        assert!(line_with(&frame, "Log in with it").contains('○'));
+        assert!(frame.contains("No space left on device"), "{frame}");
+        backend
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.state().key_login.is_none());
+    });
+}
+
+/// Whoever put the card away, or is busy with another prompt, still hears how it ended.
+#[test]
+fn a_key_login_out_of_sight_ends_in_a_toast() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = accepted_offer();
+        backend.render();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.state().key_login.is_none(), "put away");
+        finish(&mut backend, KeyLoginOutcome::Works);
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("now logs you in"), "{frame}");
+
+        // An SSH prompt takes the card's place, and gives it back while the work goes on.
+        let mut backend = accepted_offer();
+        raise(&mut backend, 8, "other", AskpassKind::Confirm, "Allow it?");
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Allow it?"), "{frame}");
+        assert!(!frame.contains("Setting up key login"), "{frame}");
+        backend
+            .dispatch(rozi::Msg::AnswerRemoteAskpass(true))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Setting up key login"), "{frame}");
+        assert!(
+            backend
+                .focused_key()
+                .is_some_and(|key| key.as_ref().ends_with("-0")),
+            "the card has focus again"
+        );
+
+        raise(&mut backend, 9, "third", AskpassKind::Confirm, "Again?");
+        finish(&mut backend, KeyLoginOutcome::Refused);
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Again?"), "{frame}");
+        assert!(frame.contains("still asks for a password"), "{frame}");
+        backend
+            .dispatch(rozi::Msg::AnswerRemoteAskpass(true))
+            .unwrap();
+        assert!(backend.state().key_login.is_none());
     });
 }

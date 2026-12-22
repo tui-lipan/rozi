@@ -96,7 +96,7 @@ pub enum AskpassKind {
     /// Installation requested by a connection. A picker epoch rejects abandoned attempts.
     Install { probe_epoch: Option<u64> },
     /// Rozi's own offer to log in with a key next time, on a host that just took a password.
-    KeyLogin,
+    KeyLogin { plan: super::KeyLoginPlan },
 }
 
 impl AskpassKind {
@@ -107,7 +107,10 @@ impl AskpassKind {
     /// Whether the answer is one of two words rather than something typed. Decides whether the
     /// modal shows a button row or a field.
     pub fn is_choice(self) -> bool {
-        matches!(self, Self::Confirm | Self::Install { .. } | Self::KeyLogin)
+        matches!(
+            self,
+            Self::Confirm | Self::Install { .. } | Self::KeyLogin { .. }
+        )
     }
 }
 
@@ -293,6 +296,7 @@ pub(crate) fn confirm_install(prompt: String, probe_epoch: Option<u64>) -> Resul
         .ok_or("remote installation requires an interactive UI")?;
     let answer = ask(
         broker,
+        own_session(),
         AskpassKind::Install { probe_epoch },
         probe_epoch,
         prompt,
@@ -300,17 +304,58 @@ pub(crate) fn confirm_install(prompt: String, probe_epoch: Option<u64>) -> Resul
     Ok(answer.is_some_and(|text| matches!(text.trim().to_ascii_lowercase().as_str(), "y" | "yes")))
 }
 
-/// Ask whether to set up key login: `yes`, `no`, or `never`. `None` when the question was closed
-/// or there is no UI to ask it.
-pub(crate) fn offer_key_login(question: String) -> Option<String> {
-    ask(BROKER.get()?, AskpassKind::KeyLogin, None, question)
-        .ok()
-        .flatten()
+/// The key login offer as the UI knows it. What comes of it is reported under the same name.
+pub(crate) struct KeyLoginOffer {
+    session: String,
+    /// `yes`, `no`, or `never`. `None` when the question was closed.
+    pub(crate) answer: Option<String>,
+}
+
+/// Ask whether to set up key login. `None` when there is no UI to ask it.
+pub(crate) fn offer_key_login(
+    question: String,
+    plan: super::KeyLoginPlan,
+) -> Option<KeyLoginOffer> {
+    let session = own_session();
+    let kind = AskpassKind::KeyLogin { plan };
+    let answer = ask(BROKER.get()?, session.clone(), kind, None, question).ok()?;
+    Some(KeyLoginOffer { session, answer })
+}
+
+impl KeyLoginOffer {
+    /// Tell the UI which step the key login it agreed to has reached.
+    pub(crate) fn advanced(&self, step: super::KeyLoginStep) {
+        self.send(crate::msg::HostMsg::KeyLoginAdvanced {
+            session: self.session.clone(),
+            step,
+        });
+    }
+
+    /// Tell the UI how it turned out.
+    pub(crate) fn finished(&self, target: &super::RemoteTarget, outcome: super::KeyLoginOutcome) {
+        self.send(crate::msg::HostMsg::KeyLogin {
+            session: self.session.clone(),
+            target: target.clone(),
+            outcome,
+        });
+    }
+
+    fn send(&self, msg: crate::msg::HostMsg) {
+        if let Some(broker) = BROKER.get() {
+            broker.link.send(Msg::Host(msg));
+        }
+    }
+}
+
+/// Names a question rozi asks itself, where a prompt of `ssh` carries its invocation's name.
+fn own_session() -> String {
+    format!("rozi-{}", fresh_token())
 }
 
 /// Queue a question of rozi's own with the prompts ssh raises, and wait for the answer.
 fn ask(
     broker: &Broker,
+    session: String,
     kind: AskpassKind,
     connect_epoch: Option<u64>,
     prompt: String,
@@ -318,7 +363,7 @@ fn ask(
     let helper = Helper {
         endpoint: broker.endpoint.clone(),
         token: broker.token.clone(),
-        session: format!("rozi-{}", fresh_token()),
+        session,
         attach_epoch: None,
         connect_epoch,
         kind,
@@ -327,16 +372,6 @@ fn ask(
     match helper.request().map_err(|error| error.to_string())? {
         AskpassReply::Answer { text } => Ok(Some(text)),
         AskpassReply::Cancel => Ok(None),
-    }
-}
-
-/// Tell the UI how the key login it agreed to turned out.
-pub(crate) fn report_key_login(target: &super::RemoteTarget, outcome: super::KeyLoginOutcome) {
-    if let Some(broker) = BROKER.get() {
-        broker.link.send(Msg::Host(crate::msg::HostMsg::KeyLogin {
-            target: target.clone(),
-            outcome,
-        }));
     }
 }
 

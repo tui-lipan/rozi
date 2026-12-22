@@ -20,6 +20,7 @@ pub(crate) mod focus;
 pub(crate) mod git_diff;
 pub(crate) mod hints;
 pub(crate) mod identity;
+pub(crate) mod key_login;
 pub(crate) mod last_output;
 pub(crate) mod layout_picker;
 pub(crate) mod links;

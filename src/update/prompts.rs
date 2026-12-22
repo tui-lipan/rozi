@@ -448,13 +448,23 @@ pub(super) fn submit_askpass(ctx: &mut Context<AppRoot>) -> Update {
 /// no and fails on its own terms, instead of the whole connection being called off.
 pub(super) fn answer_askpass(ctx: &mut Context<AppRoot>, affirmative: bool) -> Update {
     let answer = if affirmative { "yes" } else { "no" };
+    if affirmative
+        && let Some(offer) = ctx.state.askpass.as_ref().map(|askpass| &askpass.current)
+        && let crate::session::remote::AskpassKind::KeyLogin { plan } = offer.kind
+    {
+        let (session, question) = (offer.session.clone(), offer.prompt.clone());
+        crate::ops::key_login::start(ctx, session, &question, plan);
+    }
     send_askpass_answer(ctx, answer.to_string())
 }
 
 /// "Never" to the key login offer, the one question here with a third answer.
 pub(super) fn never_offer_key_login(ctx: &mut Context<AppRoot>) -> Update {
     let offered = ctx.state.askpass.as_ref().is_some_and(|askpass| {
-        askpass.current.kind == crate::session::remote::AskpassKind::KeyLogin
+        matches!(
+            askpass.current.kind,
+            crate::session::remote::AskpassKind::KeyLogin { .. }
+        )
     });
     if !offered {
         return Update::none();
@@ -535,6 +545,16 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
     }
     ctx.state.askpass = None;
     ctx.state.commands_dirty = true;
+    if ctx.state.key_login.is_some() {
+        crate::ops::focus::request_dialog_answer_focus(ctx, crate::view::DIALOG_REFUSE);
+    } else {
+        focus_beneath_ssh_prompts(ctx);
+    }
+    Update::full()
+}
+
+/// Hand focus to the dialog an SSH prompt or the key login card was covering, or to the pane.
+pub(crate) fn focus_beneath_ssh_prompts(ctx: &mut Context<AppRoot>) {
     if ctx.state.show_release_notes {
         crate::ops::focus::request_release_notes_focus(ctx);
     } else if ctx
@@ -583,7 +603,6 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
     } else {
         request_current_pane_focus(ctx);
     }
-    Update::full()
 }
 
 pub(super) fn follow_prompt_select(ctx: &mut Context<AppRoot>, index: usize) -> Update {

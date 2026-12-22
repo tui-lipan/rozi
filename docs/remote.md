@@ -213,8 +213,11 @@ Sessions, rozi offers to use an SSH key next time:
 ```
 
 `Use key` adds your public key to the host, as `ssh-copy-id` does, then logs in once with it to check
-that it works. It cannot check a key whose passphrase it would have to ask for. Nothing changes until
-you choose `Use key`. `Not now` asks again the next time rozi starts, and `Never` stops asking about
+that it works. It cannot check a key whose passphrase it would have to ask for. The dialog shows each
+step and closes by itself once the login works; if a step fails, it stays and says why. `Run in
+background` or `Esc` puts it away without stopping the work, and a notification reports the result.
+
+Nothing changes until you choose `Use key`. `Not now` asks again the next time rozi starts, and `Never` stops asking about
 that host until you forget it. To undo `Never` for a host in your rozi configuration, remove its line
 from `key-login-declined` in the state directory.
 

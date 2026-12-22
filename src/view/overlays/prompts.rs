@@ -613,7 +613,7 @@ fn askpass_choice_overlay(
                 ("Install", Msg::AnswerRemoteAskpass(true)),
             ],
         ),
-        AskpassKind::KeyLogin => (
+        AskpassKind::KeyLogin { .. } => (
             "Use an SSH key next time?",
             &[
                 ("Never", Msg::NeverOfferKeyLogin),
@@ -654,8 +654,9 @@ fn askpass_choice_overlay(
             dim_behind: true,
             parent_reserve_percent,
             layers,
-            key: None,
+            key: matches!(kind, AskpassKind::KeyLogin { .. }).then_some(super::key_login::CARD_KEY),
             tone: None,
+            light: None,
         },
         Msg::CancelRemoteAskpass,
         &buttons,
@@ -664,7 +665,7 @@ fn askpass_choice_overlay(
 
 /// An SSH prompt arrives over whatever is open. Over other dialogs it is a stacked card and drops
 /// one row per dialog below the bottom dialog's top; over the panes it is centred like any other.
-fn askpass_stack(ctx: &Context<AppRoot>) -> (Option<u16>, u16) {
+pub(super) fn askpass_stack(ctx: &Context<AppRoot>) -> (Option<u16>, u16) {
     let depth = ctx.state.askpass_stack_depth();
     if depth > 0 {
         (Some(ACTION_PALETTE_MAX_HEIGHT_PERCENT), depth)

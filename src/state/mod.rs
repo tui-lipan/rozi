@@ -22,6 +22,7 @@ mod extension_runtime;
 mod extension_workers;
 pub(crate) mod git_diff;
 mod identity;
+mod key_login;
 mod keybindings;
 mod menu_streams;
 mod mode;
@@ -58,6 +59,7 @@ pub use drag_and_drop::*;
 pub use extension_runtime::*;
 pub use extension_workers::*;
 pub use identity::*;
+pub use key_login::*;
 pub use keybindings::*;
 pub use menu_streams::*;
 pub use mode::*;
@@ -448,6 +450,8 @@ pub struct State {
     pub askpass: Option<AskpassState>,
     /// Outlives the modal, because reading the next prompt needs to know what became of the last.
     pub askpass_history: AskpassHistory,
+    /// The key login the user agreed to, while its card is up. An SSH prompt covers it.
+    pub key_login: Option<KeyLoginCard>,
     /// Where the open nested dialog was raised from, so cancelling or finishing it returns there
     /// rather than to the focused pane. Assigned by every child-dialog opener (to `None` when the
     /// child was raised standalone, which is what keeps it from going stale) and consumed by
@@ -917,6 +921,7 @@ impl State {
             follow_prompt: None,
             askpass: None,
             askpass_history: AskpassHistory::default(),
+            key_login: None,
             overlay_return: None,
             replaceable_toasts: HashMap::new(),
             newest_toast: None,
@@ -1630,15 +1635,22 @@ impl State {
         self.modal_overlays().next()
     }
 
-    /// How many open modal dialogs sit beneath an SSH prompt (`0` when it is over the panes or is
-    /// not open), so it drops one row per dialog below the bottom dialog's top edge.
+    /// Whether the key login card is on screen. It stands where the offer did, so an SSH prompt
+    /// takes its place rather than stacking on it.
+    pub fn key_login_visible(&self) -> bool {
+        self.key_login.is_some() && self.askpass.is_none()
+    }
+
+    /// How many open modal dialogs sit beneath an SSH prompt or the key login card (`0` when it is
+    /// over the panes or is not open), so it drops one row per dialog below the bottom dialog's top
+    /// edge.
     pub fn askpass_stack_depth(&self) -> u16 {
-        if self.askpass.is_none() {
+        if self.askpass.is_none() && self.key_login.is_none() {
             return 0;
         }
         u16::try_from(
             self.modal_overlays()
-                .skip_while(|&name| name != "askpass")
+                .skip_while(|&name| !matches!(name, "askpass" | "key-login"))
                 .skip(1)
                 .count(),
         )
@@ -1687,6 +1699,7 @@ impl State {
     pub(crate) fn modal_overlays(&self) -> impl Iterator<Item = &'static str> {
         [
             (self.askpass.is_some(), "askpass"),
+            (self.key_login_visible(), "key-login"),
             (self.relaunch.dialog.is_some(), "relaunch"),
             (self.self_update.visible(), "self-update"),
             (self.show_release_notes, "release-notes"),

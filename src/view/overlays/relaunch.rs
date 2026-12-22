@@ -87,6 +87,7 @@ pub(crate) fn relaunch_overlay(ctx: &Context<AppRoot>) -> Element {
                 .is_some()
                 .then_some(super::self_update::CARD_KEY),
             tone: None,
+            light: None,
         },
         Msg::RelaunchCancel,
         &buttons,

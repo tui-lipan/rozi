@@ -124,7 +124,8 @@ pub(crate) fn request_palette_focus(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn request_session_picker_focus(ctx: &mut Context<AppRoot>) {
-    if ctx.state.askpass.is_some() || ctx.state.show_release_notes {
+    if ctx.state.askpass.is_some() || ctx.state.key_login.is_some() || ctx.state.show_release_notes
+    {
         return;
     }
     if crate::ops::session::remotes::host_form_is_open(&ctx.state) {

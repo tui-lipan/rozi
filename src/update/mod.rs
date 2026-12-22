@@ -10,7 +10,9 @@ pub(crate) use overlays::discard_settings_choice;
 mod panes;
 mod ports;
 mod prompts;
-pub(crate) use prompts::{cancel_attach_askpass, cancel_connect_askpass};
+pub(crate) use prompts::{
+    cancel_attach_askpass, cancel_connect_askpass, focus_beneath_ssh_prompts,
+};
 mod services;
 pub(crate) mod session;
 pub(crate) mod sharing;

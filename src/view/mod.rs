@@ -719,6 +719,8 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // ssh's schedule, over whatever the user had open, and returns them to it.
     if ctx.state.askpass.is_some() {
         root = root.child(askpass_overlay(ctx));
+    } else if ctx.state.key_login_visible() {
+        root = root.child(overlays::key_login_overlay(ctx));
     }
 
     let content: Element = root.into();

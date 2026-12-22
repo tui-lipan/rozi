@@ -117,10 +117,20 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: HostMsg) -> Update {
             keep_highlight_visible(ctx);
             Update::full()
         }
-        HostMsg::KeyLogin { target, outcome } => {
-            report_key_login(ctx, &target, outcome);
+        HostMsg::KeyLoginAdvanced { session, step } => {
+            crate::ops::key_login::advanced(ctx, &session, step)
+        }
+        HostMsg::KeyLoginSettled { session } => crate::ops::key_login::settled(ctx, &session),
+        HostMsg::KeyLoginClose => crate::ops::key_login::close(ctx),
+        HostMsg::KeyLoginFocus => {
+            crate::ops::focus::request_dialog_answer_focus(ctx, crate::view::DIALOG_REFUSE);
             Update::full()
         }
+        HostMsg::KeyLogin {
+            session,
+            target,
+            outcome,
+        } => crate::ops::key_login::finished(ctx, &session, &target, outcome),
     }
 }
 
@@ -633,53 +643,6 @@ fn offer_key_login(ctx: &Context<AppRoot>, target: &RemoteTarget, answered: Vec<
     let _ = std::thread::Builder::new()
         .name("rozi-key-login".to_string())
         .spawn(move || crate::session::remote::key_login::run(target, config, answered));
-}
-
-fn report_key_login(
-    ctx: &mut Context<AppRoot>,
-    target: &RemoteTarget,
-    outcome: crate::session::remote::KeyLoginOutcome,
-) {
-    use crate::pane::pty_events::{ToastBody, notify_error, notify_info, notify_warning};
-    use crate::session::remote::KeyLoginOutcome;
-    let label = target.display_label();
-    match outcome {
-        KeyLoginOutcome::Works => {
-            notify_info(ctx, format!("`{label}` now logs you in with your SSH key"));
-        }
-        KeyLoginOutcome::AsksPassphrase => {
-            notify_info(
-                ctx,
-                ToastBody::new(format!("Your SSH key was added to `{label}`"))
-                    .hint("Load it with `ssh-add`, or SSH asks for its passphrase"),
-            );
-        }
-        KeyLoginOutcome::Refused => {
-            notify_warning(
-                ctx,
-                format!("{label} still asks for a password"),
-                ToastBody::new("Your SSH key was added, but the host turned it down")
-                    .hint("Check who can write to your home directory and `~/.ssh` there"),
-            );
-        }
-        KeyLoginOutcome::Unchecked(reason) => {
-            notify_warning(
-                ctx,
-                format!("SSH key added to {label}, but not tested"),
-                ToastBody::verbatim(reason),
-            );
-        }
-        KeyLoginOutcome::Failed(reason) => {
-            notify_error(
-                ctx,
-                format!("Could not set up key login on {label}"),
-                ToastBody::verbatim(reason),
-            );
-        }
-        KeyLoginOutcome::ChoiceNotSaved(reason) => {
-            notify_warning(ctx, "Choice not saved", ToastBody::verbatim(reason));
-        }
-    }
 }
 
 /// Record a host that answered with `rows`, and list them.

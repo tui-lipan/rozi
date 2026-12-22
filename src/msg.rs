@@ -47,8 +47,20 @@ pub enum HostMsg {
     },
     /// The hosts `~/.ssh/config` names, read when the picker opens.
     SshConfigRead(Vec<crate::session::remote::RemoteTarget>),
+    /// The key login accepted on offer `session` reached `step`.
+    KeyLoginAdvanced {
+        session: String,
+        step: crate::session::remote::KeyLoginStep,
+    },
+    /// That key login's card has shown long enough that it worked.
+    KeyLoginSettled {
+        session: String,
+    },
+    KeyLoginClose,
+    KeyLoginFocus,
     /// A key login the user agreed to was set up, or was not.
     KeyLogin {
+        session: String,
         target: crate::session::remote::RemoteTarget,
         outcome: crate::session::remote::KeyLoginOutcome,
     },

@@ -374,6 +374,16 @@ pub(crate) fn preserve_persisted_state() -> PersistedStateSnapshot {
     )
 }
 
+/// [`preserve_persisted_state`], starting the scenario without what earlier tests left behind.
+#[cfg(test)]
+pub(crate) fn empty_persisted_state() -> PersistedStateSnapshot {
+    let snapshot = preserve_persisted_state();
+    for (path, _) in &snapshot.0 {
+        let _ = std::fs::remove_file(path);
+    }
+    snapshot
+}
+
 #[cfg(test)]
 impl Drop for PersistedStateSnapshot {
     fn drop(&mut self) {

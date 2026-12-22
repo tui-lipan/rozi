@@ -1,7 +1,7 @@
 //! The host dimension of the unified Sessions view.
 //!
 //! A remote host is *known* — and therefore listed in the Sessions view even while disconnected —
-//! when it is configured (`[remote.hosts.*]` or `default_host`), saved by hand in **Remote hosts**,
+//! when it is configured (`[remote.hosts.*]` or `default_host`), saved from Sessions,
 //! a recently used ad-hoc `--remote` target, or currently/previously attached. Keeping known hosts
 //! visible is the whole point: a user's remote workplaces are locations they return to, so a host
 //! must not vanish from the tree just because its link is down or it happens to have no live
@@ -25,7 +25,7 @@ use crate::session::remote::{RemoteTarget, parse_remote_target};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HostOrigin {
     Configured,
-    /// Added by hand in **Remote hosts**. Durable and editable; rozi owns it, so rozi can forget it.
+    /// Added by hand in Sessions, or saved on first reaching it. Durable and editable; rozi owns it, so rozi can forget it.
     Saved,
     Recent,
     Attached,

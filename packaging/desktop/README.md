@@ -11,8 +11,9 @@ Partial configuration or failed signing stops the release. A platform with no si
 ships installer filenames ending in `-unsigned`.
 
 The workflow hashes the final installers after platform signing. GitHub build provenance signs
-the installers and `rozi-desktop-installers.sha256`. The two Linux desktop archives use the
-relswap desktop manifest. [Installation and updates](../../docs/installation.md#install-the-native-window).
+the installers and `rozi-desktop-installers.sha256`. All five desktop archives (Linux x64/ARM64,
+macOS ARM64/x64, and Windows x64) use the signed relswap desktop manifest (`rozi-desktop-release.json`).
+[Installation and updates](../../docs/installation.md#install-the-native-window).
 
 ## macOS signing
 
@@ -50,7 +51,7 @@ in the GitHub `release` environment. Set these Actions variables in the same env
 | --- | --- |
 | `SIGNPATH_PROJECT` | Project slug. |
 | `SIGNPATH_POLICY` | Signing policy slug. |
-| `SIGNPATH_PAYLOAD_CONFIGURATION` | Configuration that Authenticode-signs `rozi.exe` and `rozi-desktop.exe` inside the uploaded artifact. |
+| `SIGNPATH_PAYLOAD_CONFIGURATION` | Configuration that Authenticode-signs `rozi.exe`, `rozi-desktop.exe`, and `rozi-desktop-launcher.exe` inside the uploaded artifact. |
 | `SIGNPATH_INSTALLER_CONFIGURATION` | Configuration that Authenticode-signs the single `.msi` inside the uploaded artifact. |
 
 The MSI includes the signed executables. The existing Microsoft ConPTY files keep their

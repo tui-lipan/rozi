@@ -37,6 +37,12 @@ pub struct SourceEnv {
     pub managed_root: Option<PathBuf>,
     /// The stable command a managed install keeps pointing at its active version.
     pub managed_command: Option<PathBuf>,
+    /// Rozi desktop's own managed data root (`~/.local/share/rozi-desktop` or
+    /// `%LOCALAPPDATA%\rozi-desktop`).
+    pub managed_desktop_root: Option<PathBuf>,
+    /// The stable entry point a managed desktop install activates (`~/.local/bin/rozi-desktop`,
+    /// `<Applications>/rozi.app`, or `%LOCALAPPDATA%\rozi-desktop\bin\rozi-desktop.exe`).
+    pub managed_desktop_command: Option<PathBuf>,
 }
 
 impl SourceEnv {
@@ -49,6 +55,8 @@ impl SourceEnv {
             homebrew_prefix: absolute_env("HOMEBREW_PREFIX"),
             managed_root: Some(paths::data_dir(env)),
             managed_command: Some(paths::managed_command_path(env)),
+            managed_desktop_root: Some(paths::desktop_data_dir(env)),
+            managed_desktop_command: Some(paths::resolve_desktop_command_path(env)),
         }
     }
 }
@@ -65,6 +73,8 @@ fn absolute_env(key: &str) -> Option<PathBuf> {
 pub enum InstallSource {
     /// Installed by rozi itself, into the `relswap` managed layout.
     Managed,
+    /// Installed as the native desktop app (`rozi-desktop`), updated via `relswap`.
+    ManagedDesktop,
     /// `cargo install rozi --locked`, or `cargo binstall`.
     Cargo,
     Mise,
@@ -85,9 +95,22 @@ impl InstallSource {
     /// uses.
     pub fn detect(executable: &Path, env: &SourceEnv) -> Self {
         if let Some(root) = &env.managed_root
-            && executable.starts_with(root)
+            && path_within(executable, root)
         {
             return Self::Managed;
+        }
+        if let Some(root) = &env.managed_desktop_root
+            && path_within(executable, root)
+        {
+            return Self::ManagedDesktop;
+        }
+        if let Some(command) = &env.managed_desktop_command
+            && path_within(executable, command)
+        {
+            return Self::ManagedDesktop;
+        }
+        if crate::platform::desktop_identity::is_desktop_app_bundle(executable) {
+            return Self::ManagedDesktop;
         }
         if within_any(executable, [cargo_bin(env)]) {
             return Self::Cargo;
@@ -131,7 +154,7 @@ impl InstallSource {
             Self::Scoop => Some("scoop update rozi"),
             Self::WinGet => Some("winget upgrade rozi"),
             // A managed install updates itself, and no single command covers every distribution.
-            Self::Managed | Self::SystemPackage | Self::Unknown => None,
+            Self::Managed | Self::ManagedDesktop | Self::SystemPackage | Self::Unknown => None,
         }
     }
 
@@ -147,6 +170,24 @@ impl InstallSource {
         let mut entries = Vec::new();
         match self {
             Self::Managed => entries.extend(env.managed_command.clone()),
+            Self::ManagedDesktop => {
+                if let Some(bundle) = crate::platform::desktop_identity::app_bundle_root(running) {
+                    entries.push(bundle.join("Contents/MacOS/rozi-desktop"));
+                }
+                if let Some(command) = &env.managed_desktop_command {
+                    let entry = if command
+                        .extension()
+                        .is_some_and(|extension| extension == "app")
+                    {
+                        command.join("Contents/MacOS/rozi-desktop")
+                    } else {
+                        command.clone()
+                    };
+                    if !entries.contains(&entry) {
+                        entries.push(entry);
+                    }
+                }
+            }
             Self::Cargo => entries.extend(cargo_bin(env).map(|bin| bin.join(name))),
             Self::Homebrew => {
                 entries
@@ -171,6 +212,7 @@ impl InstallSource {
     pub fn label(self) -> &'static str {
         match self {
             Self::Managed => "managed",
+            Self::ManagedDesktop => "managed desktop",
             Self::Cargo => "cargo",
             Self::Mise => "mise",
             Self::Homebrew => "homebrew",
@@ -287,6 +329,28 @@ fn scoop_current(running: &Path) -> Option<PathBuf> {
     Some(current)
 }
 
+fn path_within(path: &Path, base: &Path) -> bool {
+    if cfg!(windows) {
+        let mut path = path.components();
+        let mut base = base.components();
+        loop {
+            match base.next() {
+                None => return true,
+                Some(expected) => match path.next() {
+                    Some(actual)
+                        if actual
+                            .as_os_str()
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy()) => {}
+                    _ => return false,
+                },
+            }
+        }
+    } else {
+        path.starts_with(base)
+    }
+}
+
 fn within_any<I>(path: &Path, bases: I) -> bool
 where
     I: IntoIterator<Item = Option<PathBuf>>,
@@ -319,6 +383,8 @@ mod tests {
         SourceEnv {
             home: Some(PathBuf::from("/home/dev")),
             managed_root: Some(PathBuf::from("/home/dev/.local/share/rozi")),
+            managed_desktop_root: Some(PathBuf::from("/home/dev/.local/share/rozi-desktop")),
+            managed_desktop_command: Some(PathBuf::from("/home/dev/.local/bin/rozi-desktop")),
             ..SourceEnv::default()
         }
     }
@@ -477,7 +543,49 @@ mod tests {
         let exe = Path::new("/home/dev/Projects/rozi/target/release/rozi");
         let source = InstallSource::detect(exe, &env());
         assert_eq!(source, InstallSource::Unknown);
-        assert_eq!(source.upgrade_command(), None);
+        assert!(source.upgrade_command().is_none());
+    }
+
+    #[test]
+    fn managed_desktop_installs_are_recognised_across_platforms() {
+        let linux_exe =
+            Path::new("/home/dev/.local/share/rozi-desktop/versions/0.4.0/rozi-desktop");
+        assert_eq!(
+            InstallSource::detect(linux_exe, &env()),
+            InstallSource::ManagedDesktop
+        );
+        let linux_link = Path::new("/home/dev/.local/bin/rozi-desktop");
+        assert_eq!(
+            InstallSource::detect(linux_link, &env()),
+            InstallSource::ManagedDesktop
+        );
+        let macos_bundle = Path::new("/Applications/rozi.app/Contents/MacOS/rozi-desktop");
+        assert_eq!(
+            InstallSource::detect(macos_bundle, &env()),
+            InstallSource::ManagedDesktop
+        );
+        assert_eq!(
+            InstallSource::ManagedDesktop.relaunch_entries(macos_bundle, &env())[0],
+            PathBuf::from("/Applications/rozi.app/Contents/MacOS/rozi-desktop")
+        );
+        let win_env = SourceEnv {
+            managed_desktop_root: Some(PathBuf::from("C:/Users/dev/AppData/Local/rozi-desktop")),
+            managed_desktop_command: Some(PathBuf::from(
+                "C:/Users/dev/AppData/Local/rozi-desktop/bin/rozi-desktop.exe",
+            )),
+            ..SourceEnv::default()
+        };
+        let win_seed = Path::new("C:/Users/dev/AppData/Local/rozi-desktop/seed/rozi-desktop.exe");
+        assert_eq!(
+            InstallSource::detect(win_seed, &win_env),
+            InstallSource::ManagedDesktop
+        );
+        let win_version =
+            Path::new("C:/Users/dev/AppData/Local/rozi-desktop/versions/0.4.1/rozi-desktop.exe");
+        assert_eq!(
+            InstallSource::detect(win_version, &win_env),
+            InstallSource::ManagedDesktop
+        );
     }
 
     #[test]

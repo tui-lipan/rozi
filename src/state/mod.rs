@@ -37,6 +37,7 @@ mod search;
 mod self_update;
 mod services;
 mod session;
+mod session_rows;
 mod sessions_view;
 mod settings;
 mod sidebar;
@@ -71,6 +72,7 @@ pub use search::*;
 pub use self_update::*;
 pub use services::*;
 pub use session::*;
+pub use session_rows::*;
 pub use sessions_view::*;
 pub use settings::*;
 pub use sidebar::*;
@@ -412,7 +414,6 @@ pub struct State {
     pub worktree_tick_armed: bool,
     pub show_session_picker: bool,
     pub session_picker: Option<SessionPickerState>,
-    pub remote_picker: Option<RemotePickerState>,
     pub ports_overlay: Option<PortsOverlayState>,
     pub agent_peers_overlay: Option<AgentPeersOverlayState>,
     /// The global Agents view, listing every agent this client knows about across every machine it
@@ -597,7 +598,7 @@ pub struct State {
     ///
     /// A launcher scope is not a connection. `rozi --remote workbox` with `startup = "picker"`
     /// lands here — scoped to `workbox`, holding no SSH link and having created no session — and so
-    /// does opening a host in the remote picker from a sessionless client. Only meaningful while
+    /// does opening a host in Sessions from a sessionless client. Only meaningful while
     /// [`State::is_launcher`]; every attach overwrites it with that session's own host, so killing
     /// a session leaves the user in the scope they were working in.
     pub launcher_scope: Option<crate::session::remote::RemoteTarget>,
@@ -899,7 +900,6 @@ impl State {
             worktree_tick_armed: false,
             show_session_picker: false,
             session_picker: None,
-            remote_picker: None,
             agent_picker: None,
             agent_conversations: None,
             local_agent_snapshot: None,
@@ -1196,6 +1196,59 @@ impl State {
             })
     }
 
+    /// Whether the last attempt to reach `target` succeeded.
+    pub(crate) fn host_is_reached(&self, target: &crate::session::remote::RemoteTarget) -> bool {
+        self.remote
+            .hosts
+            .get(target)
+            .is_some_and(|host| matches!(host.probe, HostProbe::Reached))
+    }
+
+    /// Mark the sessions held on `target` whose connection is down as lost when the host's own
+    /// list no longer has them, and as reconnectable again when it lists them running.
+    ///
+    /// Does nothing without a current list from the host. Sessions a host never lists, temporary
+    /// ones and other accounts', are left alone: their absence says nothing.
+    pub(crate) fn settle_lost_sessions(&mut self, target: &crate::session::remote::RemoteTarget) {
+        // Each list replaces the host's agents and a failed poll drops them, so an entry here
+        // means the live rows are the host's latest answer.
+        if !self.host_is_reached(target) || !self.remote.agents.contains_key(target) {
+            return;
+        }
+        for attachment in std::iter::once(&mut self.attachment).chain(self.background.values_mut())
+        {
+            let Some(name) = attachment.session_name.as_deref() else {
+                continue;
+            };
+            if attachment.remote_target.as_ref() != Some(target)
+                || attachment.session_attached
+                || attachment.pending_session_attach.is_some()
+                || !matches!(
+                    attachment.connection,
+                    ConnectionState::Disconnected | ConnectionState::Unreachable
+                )
+                || attachment.is_ephemeral_session()
+                || crate::session::naming::is_shared_target(name)
+            {
+                continue;
+            }
+            use crate::session::discovery::DiscoveredSessionStatus as Status;
+            let listed = self
+                .remote
+                .live_sessions
+                .iter()
+                .find(|row| row.name == name && row.remote_target.as_ref() == Some(target));
+            match listed.map(|row| &row.status) {
+                None => {
+                    attachment.remote_session_lost = true;
+                    attachment.connection = ConnectionState::Unreachable;
+                }
+                Some(Status::Restorable | Status::Unreadable) => {}
+                Some(_) => attachment.remote_session_lost = false,
+            }
+        }
+    }
+
     /// Whether the foreground session is already this named target. Overlay actions that would
     /// attach or switch here must stay inert: the footer does not advertise them, and repeating
     /// the same destination is not worth a toast.
@@ -1254,10 +1307,6 @@ impl State {
     fn next_parked_seq(&mut self) -> u64 {
         self.next_parked_seq = self.next_parked_seq.wrapping_add(1);
         self.next_parked_seq
-    }
-
-    pub(crate) fn mint_remote_probe_epoch(&mut self) -> u64 {
-        self.remote.mint_probe_epoch()
     }
 
     /// Parked sessions worth returning to, most recently used first.
@@ -1603,7 +1652,7 @@ impl State {
     }
 
     /// Whether the release notes modal is stacked on another dialog beneath it (such as the
-    /// startup session or remote-host picker) rather than on the panes.
+    /// startup session picker) rather than on the panes.
     pub fn release_notes_is_stacked(&self) -> bool {
         self.show_release_notes
             && self
@@ -1646,10 +1695,6 @@ impl State {
             (self.sharing.is_some(), "sharing"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),
-            (
-                self.remote_picker.is_some() && !self.defer_startup_picker,
-                "remote-picker",
-            ),
             (self.ports_overlay.is_some(), "ports"),
             (self.agent_peers_overlay.is_some(), "agent-peers"),
             (

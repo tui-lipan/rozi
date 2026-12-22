@@ -11,6 +11,7 @@ pub const ROZI: App = App {
     repository_url: "https://github.com/tui-lipan/rozi/",
     trust_anchor: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/release-keys.json")),
     windows_companions: &["OpenConsole.exe", "conpty.dll"],
+    macos_bundle: None,
     activation: ActivationStrategy::WindowsLauncher {
         launcher_name: "rozi-launcher.exe",
         protocol: 1,
@@ -32,10 +33,15 @@ pub const ROZI: App = App {
     }),
 };
 
-#[cfg(target_os = "linux")]
-pub(crate) const ROZI_DESKTOP: App = App {
+/// Compiled product identity for `rozi-desktop` managed releases across Linux, macOS, and Windows.
+pub const ROZI_DESKTOP: App = App {
     name: "rozi-desktop",
-    activation: ActivationStrategy::UnixSymlink,
+    windows_companions: &["rozi.exe", "OpenConsole.exe", "conpty.dll"],
+    macos_bundle: Some("rozi.app"),
+    activation: ActivationStrategy::WindowsLauncher {
+        launcher_name: "rozi-desktop-launcher.exe",
+        protocol: 1,
+    },
     ..ROZI
 };
 

@@ -197,7 +197,7 @@ Usage:
   install.sh [--version VERSION] [--desktop]
 
 The default version is the current GitHub release. --version selects an exact release archive.
-On Linux, --desktop installs the native window and its matching CLI for your user account.
+On Linux and macOS, --desktop installs the native window and its matching CLI for your user account.
 ROZI_RELEASE_BASE_URL may point at an HTTPS release mirror, and ROZI_RELEASE_LATEST_URL
 selects an HTTPS /releases/latest redirect endpoint whose final URL must contain a v-prefixed tag.
 
@@ -566,7 +566,12 @@ install_version() {
   # in the wordmark's own gradient so the result reads as the same object the banner announced.
   printf '%s%s%s %s\n' "$C_OK" '✓' "$C_RESET" "$(format_gradient "Installed $version")"
   if [[ "$desktop" == true ]]; then
-    printf '  Open Rozi from your application launcher.\n'
+    if [[ "$target" == *-apple-darwin ]]; then
+      printf '  Open Rozi from Applications or Spotlight.\n'
+    else
+      printf '  Open Rozi from your application launcher, or run rozi-desktop.\n'
+    fi
+    command_hint
   else
     command_hint
   fi
@@ -597,8 +602,8 @@ main() {
   done
 
   target="$(target_triple)"
-  if [[ "$desktop" == true && "$target" != *-linux-gnu ]]; then
-    usage_error 'desktop installation through this script requires Linux. Download the DMG from https://github.com/tui-lipan/rozi/releases/latest'
+  if [[ "$desktop" == true && "$target" != *-linux-gnu && "$target" != *-apple-darwin ]]; then
+    usage_error 'desktop installation through this script requires Linux or macOS. See https://github.com/tui-lipan/rozi/releases/latest'
   fi
   require_command curl
   require_command tar

@@ -354,18 +354,14 @@ impl Pane {
             .collect()
     }
 
-    /// Arm the pane's `error_unseen` when something fails that had not already failed before this
-    /// update, and drop it once nothing has. Returns what newly failed, once each: the failures a
-    /// notification announces.
+    /// Mark each new failure on its conversation or on the pane itself. Return each new failure
+    /// once for notifications.
     ///
     /// Several publishers can list one conversation, so one failure can show in several places at
     /// once. It is announced where it is on screen, if it is anywhere: the pane's own occupant or a
     /// row its publisher shows.
     pub(crate) fn note_failures(&mut self, before: &[Failure]) -> Vec<Failure> {
         let mut failures = self.failures();
-        if failures.is_empty() {
-            self.terminal.error_unseen = false;
-        }
         // A row that no longer fails has nothing left to look at.
         for (key, ui) in &mut self.terminal.published_row_ui {
             if !failures
@@ -376,15 +372,21 @@ impl Pane {
             }
         }
         let rows = &self.terminal.published_rows;
-        // Only an agent's conversations can be behind the one on screen; an activity row has no
-        // screen of its own, so its failure is the pane's.
-        let shown = |failure: &Failure| {
-            failure.slot.as_ref().is_none_or(|key| {
-                rows.iter()
-                    .any(|row| row.has_key(key) && (row.active || !row.is_agent()))
-            })
+        let conversation = |failure: &Failure| {
+            failure
+                .slot
+                .as_ref()
+                .and_then(|key| rows.iter().find(|row| row.has_key(key) && row.is_agent()))
         };
-        failures.sort_by_key(|failure| !shown(failure));
+        // A generic activity belongs to the pane. An agent's failure follows its row even
+        // when the publisher switches conversations before the user visits the pane.
+        if failures
+            .iter()
+            .all(|failure| conversation(failure).is_some())
+        {
+            self.terminal.error_unseen = false;
+        }
+        failures.sort_by_key(|failure| conversation(failure).is_some_and(|row| !row.active));
         let mut new: Vec<Failure> = Vec::new();
         for failure in failures {
             if !before
@@ -395,22 +397,16 @@ impl Pane {
                 new.push(failure);
             }
         }
-        // The pane's alert is for what it shows. A failure behind it is its row's, so focusing the
-        // pane, which cannot show that row, is not asked to clear it.
-        let background: Vec<_> = new
-            .iter()
-            .filter(|failure| !shown(failure))
-            .filter_map(|failure| failure.slot.clone())
-            .collect();
-        if new.len() > background.len() {
-            self.terminal.error_unseen = true;
-        }
-        for key in background {
-            self.terminal
-                .published_row_ui
-                .entry(key)
-                .or_default()
-                .error_unseen = true;
+        for failure in &new {
+            if let Some(row) = conversation(failure) {
+                self.terminal
+                    .published_row_ui
+                    .entry(row.key())
+                    .or_default()
+                    .error_unseen = true;
+            } else {
+                self.terminal.error_unseen = true;
+            }
         }
         new
     }
@@ -437,11 +433,20 @@ impl Pane {
             .collect()
     }
 
+    fn active_row_ui(&self) -> impl Iterator<Item = &crate::pane::PublishedRowUiState> {
+        self.terminal
+            .published_rows
+            .iter()
+            .filter(|row| row.active)
+            .filter_map(|row| self.terminal.published_row_ui.get(&row.key()))
+    }
+
     /// Whether this pane finished something nobody has looked at: an agent it shows, by
     /// `attention`, or its own activity status. Drives the pane's finished border and its
     /// workspace's marker.
     pub fn finished_unseen(&self, attention: &crate::state::AgentAttention) -> bool {
         self.terminal.finished_unseen
+            || self.active_row_ui().any(|ui| ui.finished_unseen)
             || self
                 .agents_on_screen()
                 .iter()
@@ -464,11 +469,11 @@ impl Pane {
     /// Drives the pane's error alert.
     pub fn error_unseen(&self) -> bool {
         self.terminal.error_unseen
+            || self.active_row_ui().any(|ui| ui.error_unseen)
             || self.unseen_program_status() == Some(tui_lipan::ProgramStatusState::Error)
     }
 
-    /// [`Self::error_unseen`], or a run behind the pane that failed unseen. Drives its workspace's
-    /// marker, which says where to go, not what is on screen there.
+    /// Include unseen failures in conversations the program keeps in the background.
     pub fn any_error_unseen(&self) -> bool {
         self.error_unseen()
             || self
@@ -478,8 +483,7 @@ impl Pane {
                 .any(|ui| ui.error_unseen)
     }
 
-    /// [`Self::finished_unseen`], or a run behind the pane that finished unseen. Drives its
-    /// workspace's marker.
+    /// Include unseen finishes in conversations the program keeps in the background.
     pub fn any_finished_unseen(&self, attention: &crate::state::AgentAttention) -> bool {
         self.finished_unseen(attention)
             || self

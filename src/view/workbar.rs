@@ -891,7 +891,22 @@ fn location_label(state: &crate::state::State) -> Option<String> {
             ConnectionState::Disconnected
             | ConnectionState::AuthRequired
             | ConnectionState::Unreachable
-            | ConnectionState::Incompatible => " · offline",
+            | ConnectionState::Incompatible => {
+                // The badge names the host, so it calls the host offline only when it is: a
+                // session can end, or its connection drop, on a host that still answers.
+                if state.current().remote_session_lost {
+                    " · session lost"
+                } else if state
+                    .current()
+                    .remote_target
+                    .as_ref()
+                    .is_some_and(|target| state.host_is_reached(target))
+                {
+                    " · disconnected"
+                } else {
+                    " · offline"
+                }
+            }
             ConnectionState::Connected => "",
         };
         return Some(format!(" {icon}{host}{suffix} "));
@@ -1461,6 +1476,9 @@ fn live_pane(pane: &Pane) -> bool {
 /// actionable and therefore win, then an unseen error, finished, and the ambient working/idle markers - the same
 /// order as pane alerts.
 ///
+/// Use the same on-screen conversations as the pane alerts, even when borders are disabled.
+/// A background conversation is reached through its sidebar row, not by visiting the workspace.
+///
 /// `mode` is checked here rather than at the call sites so `off` suppresses the glyph, its color,
 /// and the pulse arming together - one switch, no surface left half-marked.
 pub(crate) fn workspace_marker(
@@ -1477,20 +1495,16 @@ pub(crate) fn workspace_marker(
     }
     if alert.blocked
         && panes.clone().any(|pane| {
-            pane.awaits_input()
+            pane.awaits_input_on_screen()
                 || pane.unseen_program_status() == Some(tui_lipan::ProgramStatusState::Blocked)
         })
     {
         return Some(WorkspaceMarker::Blocked);
     }
-    if alert.error && panes.clone().any(Pane::any_error_unseen) {
+    if alert.error && panes.clone().any(Pane::error_unseen) {
         return Some(WorkspaceMarker::Error);
     }
-    if alert.finished
-        && panes
-            .clone()
-            .any(|pane| pane.any_finished_unseen(attention))
-    {
+    if alert.finished && panes.clone().any(|pane| pane.finished_unseen(attention)) {
         return Some(WorkspaceMarker::Finished);
     }
     if alert.working && panes.clone().any(|pane| pane.terminal.is_working()) {
@@ -1817,6 +1831,32 @@ mod tests {
         assert_eq!(location_label(&state).as_deref(), Some(" 󰒍 workbox "));
         state.config.nerd_icons = false;
         assert_eq!(location_label(&state).as_deref(), Some(" ⌁ workbox "));
+
+        // Only an unanswering host reads as offline; a dead session on a live one does not.
+        let target = state.current().remote_target.clone().unwrap();
+        state.current_mut().connection = crate::state::ConnectionState::Unreachable;
+        assert_eq!(
+            location_label(&state).as_deref(),
+            Some(" ⌁ workbox · offline ")
+        );
+        state.remote.hosts.seed(
+            &state.config.remote,
+            std::slice::from_ref(&target),
+            &[],
+            &[],
+        );
+        state.remote.hosts.get_mut(&target).unwrap().probe = crate::state::HostProbe::Reached;
+        assert_eq!(
+            location_label(&state).as_deref(),
+            Some(" ⌁ workbox · disconnected ")
+        );
+        state.current_mut().remote_session_lost = true;
+        assert_eq!(
+            location_label(&state).as_deref(),
+            Some(" ⌁ workbox · session lost ")
+        );
+        state.current_mut().remote_session_lost = false;
+        state.current_mut().connection = crate::state::ConnectionState::Connected;
         state.config.nerd_icons = true;
 
         state.runtime_epoch = 1;
@@ -1910,11 +1950,12 @@ mod tests {
         )
     }
 
-    /// A run its program keeps behind the one on screen cannot be seen by looking at the pane, so
-    /// its finish marks the workspace and leaves the pane's border alone.
+    /// Visiting the workspace should show what raised the alert. Switching conversations
+    /// inside the program can reveal an unseen result without another status transition.
     #[test]
-    fn a_background_run_finishing_marks_its_workspace_but_not_its_pane() {
-        use crate::session::protocol::{AgentRecord, AgentRef, RowKey};
+    fn workspace_alerts_follow_the_conversation_the_pane_shows() {
+        use crate::session::protocol::{AgentRecord, AgentRef, PaneRuntimeState, RowKey};
+        use crate::update::session::status::apply_pane_runtime_state;
         let row = |id: &str, status: &str, active: bool| {
             serde_json::from_value(serde_json::json!({
                 "id": id, "publisher": "sessions", "kind": "agent", "title": id,
@@ -1922,31 +1963,48 @@ mod tests {
             }))
             .unwrap()
         };
-        let mut workspace = Workspace::new(0);
-        let mut pane = marker_pane(1);
-        let _ = pane.terminal.apply_rows(
-            vec![row("shown", "idle", true), row("behind", "done", false)],
-            None,
-            &[],
-        );
-        pane.agents = ["shown", "behind"]
-            .into_iter()
-            .map(|id| AgentRecord {
-                completions: u64::from(id == "behind"),
-                ..AgentRef::for_test(1, 0, Some(RowKey::new("sessions", id))).into()
-            })
-            .collect();
-        let mut attention = crate::state::AgentAttention::default();
-        attention.observe_records(&pane.agents, crate::state::FirstSighting::New);
-        assert_eq!(
-            crate::view::pane_alert(&pane, false, &Default::default(), &attention),
-            None
-        );
-        workspace.panes.push(pane);
-        assert_eq!(
-            workspace_marker(&workspace, &WorkbarAlertConfig::default(), &attention),
-            Some(WorkspaceMarker::Finished)
-        );
+        let alert = WorkbarAlertConfig::default();
+        for (status, marker, initially_active) in [
+            ("done", WorkspaceMarker::Finished, false),
+            ("blocked", WorkspaceMarker::Blocked, false),
+            ("error", WorkspaceMarker::Error, false),
+            ("error", WorkspaceMarker::Error, true),
+        ] {
+            let mut workspace = Workspace::new(0);
+            workspace.panes.push(marker_pane(1));
+            let mut attention = crate::state::AgentAttention::default();
+            let key = RowKey::new("sessions", "other");
+            let mut other = AgentRecord::from(AgentRef::for_test(1, 0, Some(key.clone())));
+            other.reference.incarnation = 2;
+            other.completions = u64::from(status == "done");
+            let current = AgentRef::for_test(1, 0, Some(RowKey::new("sessions", "current")));
+            for active in [initially_active, !initially_active, initially_active] {
+                let pane = &mut workspace.panes[0];
+                let records = vec![current.clone().into(), other.clone()];
+                let runtime = PaneRuntimeState {
+                    rows: vec![
+                        row("current", "working", !active),
+                        row("other", status, active),
+                    ],
+                    ..Default::default()
+                };
+                apply_pane_runtime_state(pane, records, runtime);
+                attention.observe_records(&pane.agents, crate::state::FirstSighting::New);
+                if status == "done" {
+                    assert!(pane.row_finished_unseen(&key, &attention));
+                }
+                assert_eq!(
+                    crate::view::pane_alert(pane, false, &Default::default(), &attention).is_some(),
+                    active,
+                    "{status}"
+                );
+                assert_eq!(
+                    workspace_marker(&workspace, &alert, &attention),
+                    active.then_some(marker),
+                    "{status}"
+                );
+            }
+        }
     }
 
     #[test]

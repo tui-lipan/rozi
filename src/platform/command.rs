@@ -214,8 +214,32 @@ pub(crate) fn run_bounded_command(
     run_observed_command(command, input, timeout, capture_limit, None, None)
 }
 
-/// As [`run_bounded_command`], for a command that may ask its question on this process's
-/// controlling terminal, as `ssh` does for a host key or a password.
+/// What sets one supervised command apart from an ordinary one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Supervision {
+    /// Lend this process's controlling terminal to the command while it runs.
+    lend_terminal: bool,
+    /// Leave the command's process group alone once `ssh` finished a remote command in it.
+    keep_shared_connection: bool,
+}
+
+/// `ssh`'s own failures exit with this; anything else is the remote command's status.
+pub(crate) const SSH_FAILURE_STATUS: i32 = 255;
+
+/// How long output may stay open behind a command that has exited and left its group running.
+/// Everything the command itself wrote is in the pipe by then.
+const LEFTOVER_OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// As [`run_bounded_command`], for an `ssh` that may leave a shared connection behind and, with
+/// `ask_on_terminal`, may ask for a host key or a password on this process's controlling terminal.
+///
+/// An `ssh` with `ControlPersist` hands its connection to a master in a session of its own, which
+/// outlives the process group. The `ProxyCommand` that connection runs through, which is also how
+/// OpenSSH implements `ProxyJump`, stays in the group. Killing it with the group ends the shared
+/// connection, so every later command would log in again, through every hop. The group is
+/// therefore spared once `ssh` has finished a remote command, whatever that command's status. On a
+/// timeout or a failure of `ssh` itself it is killed as usual, and an `ssh` that shares nothing
+/// ends its own `ProxyCommand` on the way out.
 ///
 /// A bounded command runs in a process group of its own, so that everything it starts can be
 /// stopped with it. A terminal belongs to one foreground group at a time, and the kernel stops any
@@ -223,13 +247,25 @@ pub(crate) fn run_bounded_command(
 /// prompt that was never drawn. This lends the terminal to the command's group while it runs and
 /// takes it back afterwards, the way a shell runs a foreground job. Only a caller that is itself in
 /// the foreground lends anything, so a background run still gets no prompt.
-pub(crate) fn run_bounded_terminal_command(
+pub(crate) fn run_bounded_ssh_command(
     command: &mut std::process::Command,
     input: Option<Box<dyn std::io::Read + Send>>,
     timeout: std::time::Duration,
     capture_limit: usize,
+    ask_on_terminal: bool,
 ) -> std::io::Result<CommandOutput> {
-    run_grouped_command(command, input, timeout, capture_limit, None, None, true)
+    run_grouped_command(
+        command,
+        input,
+        timeout,
+        capture_limit,
+        None,
+        None,
+        Supervision {
+            lend_terminal: ask_on_terminal,
+            keep_shared_connection: true,
+        },
+    )
 }
 
 fn run_observed_command(
@@ -247,7 +283,7 @@ fn run_observed_command(
         capture_limit,
         observer,
         stop,
-        false,
+        Supervision::default(),
     )
 }
 
@@ -258,7 +294,7 @@ fn run_grouped_command(
     capture_limit: usize,
     observer: Option<OutputObserver>,
     stop: Option<&CommandStop>,
-    lend_terminal: bool,
+    supervision: Supervision,
 ) -> std::io::Result<CommandOutput> {
     use std::io::Read;
     use std::process::Stdio;
@@ -282,7 +318,10 @@ fn run_grouped_command(
         }
     };
     // Held until the command is reaped or killed, then the terminal comes back to this process.
-    let terminal = lend_terminal.then(|| TerminalLoan::to(&group)).flatten();
+    let terminal = supervision
+        .lend_terminal
+        .then(|| TerminalLoan::to(&group))
+        .flatten();
     let sender = input.map(|mut input| {
         let mut stdin = child.stdin.take().expect("piped stdin");
         std::thread::spawn(move || std::io::copy(&mut input, &mut stdin))
@@ -291,8 +330,11 @@ fn run_grouped_command(
     let stderr = child.stderr.take().expect("piped stderr");
     let capture = |mut stream: Box<dyn Read + Send>, label: OutputStream| {
         let observer = observer.clone();
-        std::thread::spawn(move || {
-            let mut retained = Vec::with_capacity(capture_limit.min(8192));
+        let retained = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(
+            capture_limit.min(8192),
+        )));
+        let sink = std::sync::Arc::clone(&retained);
+        let reader = std::thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             loop {
                 match stream.read(&mut buffer) {
@@ -301,22 +343,30 @@ fn run_grouped_command(
                         if let Some(observer) = &observer {
                             observer(label, &buffer[..read]);
                         }
+                        let mut retained = sink.lock().unwrap_or_else(|held| held.into_inner());
                         let keep = capture_limit.saturating_sub(retained.len()).min(read);
                         retained.extend_from_slice(&buffer[..keep]);
                     }
                 }
             }
-            retained
-        })
+        });
+        CapturedStream { retained, reader }
     };
-    let stdout_thread = capture(Box::new(stdout), OutputStream::Stdout);
-    let stderr_thread = capture(Box::new(stderr), OutputStream::Stderr);
+    let stdout = capture(Box::new(stdout), OutputStream::Stdout);
+    let stderr = capture(Box::new(stderr), OutputStream::Stderr);
 
     let started = std::time::Instant::now();
+    // Whether the group outlived the command, which can hold its output open indefinitely.
+    let mut spared = false;
     let (status, timed_out) = loop {
         // Reaping here also stops descendants deliberately backgrounded by a command whose shell
         // already exited, and does it before the pid is released rather than after.
-        match group.reap_if_exited(&mut child) {
+        let reaped = group.reap_if_exited_unless(&mut child, |code| {
+            spared = supervision.keep_shared_connection
+                && code.is_some_and(|code| code != SSH_FAILURE_STATUS);
+            spared
+        });
+        match reaped {
             Ok(Some(status)) => break (Some(status), false),
             Ok(None) => {}
             Err(error) => {
@@ -345,14 +395,41 @@ fn run_grouped_command(
             sent?;
         }
     }
-    let stdout = stdout_thread.join().unwrap_or_default();
-    let stderr = stderr_thread.join().unwrap_or_default();
+    let output_deadline = spared.then(|| std::time::Instant::now() + LEFTOVER_OUTPUT_GRACE);
     Ok(CommandOutput {
-        stdout,
-        stderr,
+        stdout: stdout.collect(output_deadline),
+        stderr: stderr.collect(output_deadline),
         status: status.and_then(|status| status.code()),
         timed_out,
     })
+}
+
+/// One output stream being drained in the background.
+struct CapturedStream {
+    retained: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl CapturedStream {
+    /// What the stream held once it closed, or by `deadline` when something still holds it open.
+    fn collect(self, deadline: Option<std::time::Instant>) -> Vec<u8> {
+        match deadline {
+            None => {
+                let _ = self.reader.join();
+            }
+            Some(deadline) => {
+                while !self.reader.is_finished() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        std::mem::take(
+            &mut *self
+                .retained
+                .lock()
+                .unwrap_or_else(|held| held.into_inner()),
+        )
+    }
 }
 
 /// Spawn, retrying briefly while the executable reports as busy.
@@ -488,6 +565,16 @@ impl CommandGroup {
         &self,
         child: &mut std::process::Child,
     ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.reap_if_exited_unless(child, |_| false)
+    }
+
+    /// As [`Self::reap_if_exited`], leaving the rest of the group running when `spare` says so for
+    /// the child's exit code, which is `None` for a child a signal ended.
+    fn reap_if_exited_unless(
+        &self,
+        child: &mut std::process::Child,
+        spare: impl FnOnce(Option<i32>) -> bool,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
         // `WNOWAIT` is a `waitid` flag; `waitpid` rejects it with `EINVAL`. Zero `si_pid` first,
         // because a `WNOHANG` call that finds nothing leaves it untouched rather than clearing it.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -505,8 +592,11 @@ impl CommandGroup {
         if unsafe { info.si_pid() } == 0 {
             return Ok(None);
         }
-        unsafe {
-            libc::kill(-self.0, libc::SIGKILL);
+        let code = (info.si_code == libc::CLD_EXITED).then(|| unsafe { info.si_status() });
+        if !spare(code) {
+            unsafe {
+                libc::kill(-self.0, libc::SIGKILL);
+            }
         }
         child.wait().map(Some)
     }
@@ -740,6 +830,16 @@ impl CommandGroup {
             windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
         }
         Ok(Some(status))
+    }
+
+    /// As [`Self::reap_if_exited`]. Nothing is spared: OpenSSH for Windows shares no connections,
+    /// and closing the job ends whatever is left in it anyway.
+    fn reap_if_exited_unless(
+        &self,
+        child: &mut std::process::Child,
+        _spare: impl FnOnce(Option<i32>) -> bool,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.reap_if_exited(child)
     }
 }
 
@@ -1772,6 +1872,66 @@ mod tests {
         .unwrap();
         assert!(output.timed_out);
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// Stands in for the `ProxyCommand` of a connection `ssh` left open: it stays in the group and
+    /// holds the inherited output open.
+    #[cfg(unix)]
+    #[test]
+    fn an_ssh_that_ran_its_command_keeps_the_helper_of_its_shared_connection() {
+        let root = tempfile::tempdir().unwrap();
+        let helper_after = |exit: i32, timeout: std::time::Duration| {
+            let pid_file = root.path().join(format!("helper-{exit}"));
+            let mut command = std::process::Command::new("/bin/sh");
+            command
+                .args([
+                    "-c",
+                    "sleep 20 & echo $! > \"$0\"; echo answer; [ \"$1\" = -1 ] && wait; exit \"$1\"",
+                ])
+                .arg(&pid_file)
+                .arg(exit.to_string());
+            let started = std::time::Instant::now();
+            let output = run_bounded_ssh_command(&mut command, None, timeout, 1024, false).unwrap();
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "waited for a helper that outlives the command"
+            );
+            assert_eq!(output.stdout, b"answer\n");
+            let pid: libc::pid_t = std::fs::read_to_string(pid_file)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let alive = !process_is_gone(pid);
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            (output, alive)
+        };
+        let patient = std::time::Duration::from_secs(10);
+        // The first probe of a POSIX host fails there, after ssh opened the shared connection.
+        for exit in [0, 127] {
+            let (output, alive) = helper_after(exit, patient);
+            assert_eq!(output.status, Some(exit));
+            assert!(alive, "the shared connection died after status {exit}");
+        }
+        let (output, alive) = helper_after(255, patient);
+        assert_eq!(output.status, Some(255));
+        assert!(!alive, "a failed ssh left its helper running");
+        let (output, alive) = helper_after(-1, std::time::Duration::from_millis(200));
+        assert!(output.timed_out);
+        assert!(!alive, "a timed out ssh left its helper running");
+    }
+
+    /// Whether `pid` stops running soon: a killed process stays visible until init reaps it.
+    #[cfg(unix)]
+    fn process_is_gone(pid: libc::pid_t) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            if !process_is_alive(pid as u32) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
     }
 
     #[test]

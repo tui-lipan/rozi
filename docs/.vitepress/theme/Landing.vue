@@ -99,7 +99,7 @@ const showcase = [
       src: clipSessions,
       poster: posterSessions,
       label: "Remote",
-      alt: "A live session with a server log, btop, and test watchers. Remote hosts connects to workbox and attaches to its api session over SSH, with lazygit and a git log running on that host. Sessions then switches to a local notes session: yazi, the README in an editor, and a guide.",
+      alt: "A live session with a server log, btop, and test watchers. Typing workbox in Sessions finds the host in the SSH config, Enter connects and lists its sessions, and Enter again attaches to backend, with lazygit and a git log running on that host. Sessions then restores a local notes session: yazi, the README in an editor, and a guide.",
     },
   },
   {

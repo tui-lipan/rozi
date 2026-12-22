@@ -174,7 +174,7 @@ These actions are available in the command palette, and you can bind them under 
 - `settings`
 - `extensions`
 - `update-rozi` (listed only when a newer release is known)
-- `restart-rozi` (not listed in `rozi-desktop`, which you restart by reopening the window)
+- `restart-rozi`
 - `release-notes` (listed only in builds from a release archive)
 - `tutorial`
 - `power-tutorial` (key binding only; the palette's `tutorial` and the welcome card offer it)
@@ -297,7 +297,7 @@ than going to it, or the reverse with `[sidebar.settings.agents] open = "pane"`.
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Connect, switch, or restore |
+| `Enter` | Connect, switch, or restore; on a host, connect it and open its tab |
 | `Ctrl+Enter` | Open the session in a new window (`rozi-desktop`) |
 | `Ctrl+N` | Create a named session on the active tab's host |
 | `Ctrl+T` | Open the temporary shell on the active tab's host |
@@ -305,31 +305,28 @@ than going to it, or the reverse with `[sidebar.settings.agents] open = "pane"`.
 | `Ctrl+E` twice | Restart a live session, or upgrade one on an incompatible rozi version |
 | `Ctrl+W` | Disconnect a background attachment |
 | `Ctrl+X` | Disconnect the active tab's remote host |
-| `Tab` / `Shift+Tab`, `→` / `←` | Show the next or previous host's tab |
-| `Ctrl+R` | Open **Remote hosts** |
+| `Tab` / `Shift+Tab`, `→` / `←` | Show the next or previous tab |
+| `Ctrl+R` | Show the **Hosts** tab |
+| `Esc` | Stop connecting to the tab's host, or close the picker when it is not connecting |
 
 Opening **Sessions** does not probe remote hosts. See
 [Sessions](sessions.md#use-the-session-picker).
 
-### Remote hosts
+### Hosts
+
+On the **Hosts** tab of Sessions:
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Connect the selected host and stay on the list; press again to open a connected host |
+| `Enter` | Open the selected host's tab, connecting it first if needed |
 | `Ctrl+N` | Add a host |
 | `Ctrl+E` | Edit the selected host |
 | `Ctrl+R` | Reconnect a connected host and refresh its sessions |
 | `Ctrl+K` twice | Forget the selected host |
-| `Esc` | Cancel the connection in progress, or close **Remote hosts** when none is running |
+| `Ctrl+X` | Disconnect the selected host, or stop connecting to it |
 
-Only one host connects at a time. While it does, `Enter` and `Ctrl+R` wait for it, but navigation,
-`Ctrl+E`, and `Ctrl+K` still work on the other rows. In the host editor, `Tab` and `Shift+Tab` move
-between lines.
-
-A host's own **Sessions** view uses `Enter` to attach, `Ctrl+N` for a named session, `Ctrl+T` for a
-temporary session, `Ctrl+K` twice to kill a live session or forget a last-seen cache entry, `Ctrl+E`
-twice to restart, `Ctrl+W` to disconnect a retained attachment, and `Ctrl+X` to disconnect from the
-host. `Esc` goes back to **Remote hosts**, then to **Sessions**.
+In the host editor, `Tab` and `Shift+Tab` move between lines. See
+[Manage hosts](remote.md#manage-hosts).
 
 ### Ports
 

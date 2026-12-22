@@ -50,6 +50,8 @@ const TOKEN_ENV: &str = "ROZI_ASKPASS_TOKEN";
 /// a repeated question means the last answer was rejected. A pid would say the same thing, but
 /// there is no cross-platform way to read one, and a nonce set before the spawn needs no OS.
 const SESSION_ENV: &str = "ROZI_ASKPASS_SESSION";
+/// The host connection an ssh belongs to, so its prompts go away with that connection and no other.
+const CONNECT_EPOCH_ENV: &str = "ROZI_ASKPASS_CONNECT_EPOCH";
 /// Attachment epoch for a reconnect-owned ssh process. Lets the UI reject a prompt that arrives
 /// after Esc abandoned that reconnect.
 const ATTACH_EPOCH_ENV: &str = "ROZI_ASKPASS_ATTACH_EPOCH";
@@ -113,6 +115,8 @@ struct AskpassRequest {
     session: String,
     #[serde(default)]
     attach_epoch: Option<u64>,
+    #[serde(default)]
+    connect_epoch: Option<u64>,
     kind: AskpassKind,
     prompt: String,
 }
@@ -287,6 +291,7 @@ pub(crate) fn confirm_install(prompt: String, probe_epoch: Option<u64>) -> Resul
         token: broker.token.clone(),
         session: format!("install-{}", fresh_token()),
         attach_epoch: None,
+        connect_epoch: probe_epoch,
         kind: AskpassKind::Install { probe_epoch },
         prompt,
     };
@@ -358,6 +363,7 @@ fn serve(mut conn: IpcConnection, link: CommandLink<Msg>) {
         id,
         session: request.session,
         attach_epoch: request.attach_epoch,
+        connect_epoch: request.connect_epoch,
         kind: request.kind,
         prompt: request.prompt,
     });
@@ -426,6 +432,20 @@ pub(crate) fn configure(command: &mut Command) {
         .env(ENDPOINT_ENV, broker.endpoint.path())
         .env(TOKEN_ENV, &broker.token)
         .env(SESSION_ENV, fresh_token());
+    match CONNECT_EPOCH.get() {
+        Some(epoch) => command.env(CONNECT_EPOCH_ENV, epoch.to_string()),
+        None => command.env_remove(CONNECT_EPOCH_ENV),
+    };
+}
+
+thread_local! {
+    static CONNECT_EPOCH: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Mark every ssh this thread starts from now on as part of host connection `epoch`. Reaching a
+/// host takes several commands in a row, on a thread that does nothing else.
+pub(crate) fn scope_thread_to_connection(epoch: u64) {
+    CONNECT_EPOCH.set(Some(epoch));
 }
 
 /// Scope prompts from one reconnect so a later epoch can reject them without putting a stale SSH
@@ -445,6 +465,7 @@ pub struct Helper {
     token: String,
     session: String,
     attach_epoch: Option<u64>,
+    connect_epoch: Option<u64>,
     kind: AskpassKind,
     prompt: String,
 }
@@ -460,6 +481,9 @@ pub fn helper_invocation() -> Option<Helper> {
         token,
         session: std::env::var(SESSION_ENV).unwrap_or_default(),
         attach_epoch: std::env::var(ATTACH_EPOCH_ENV)
+            .ok()
+            .and_then(|epoch| epoch.parse().ok()),
+        connect_epoch: std::env::var(CONNECT_EPOCH_ENV)
             .ok()
             .and_then(|epoch| epoch.parse().ok()),
         kind: kind_for(&prompt),
@@ -506,6 +530,7 @@ impl Helper {
                 token: self.token.clone(),
                 session: self.session.clone(),
                 attach_epoch: self.attach_epoch,
+                connect_epoch: self.connect_epoch,
                 kind: self.kind,
                 prompt: self.prompt.clone(),
             },

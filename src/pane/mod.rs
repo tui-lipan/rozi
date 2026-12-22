@@ -290,8 +290,8 @@ pub struct TerminalPane {
     /// both focused). An agent's finishes are [`crate::state::AgentAttention`]'s instead; read both
     /// through [`crate::state::Pane::finished_unseen`].
     pub finished_unseen: bool,
-    /// Set when something in this pane fails - its own agent or status, or one of its published
-    /// rows - and cleared once the pane is looked at. A failure is news once: the sidebar keeps
+    /// Set when the pane's own agent, status or a published activity fails, and cleared once
+    /// the pane is looked at. Agent rows keep their own marks. The sidebar keeps
     /// showing the failed row, but the pane's alert does not come back every time focus leaves it.
     /// Another failure arms it again.
     pub error_unseen: bool,
@@ -482,8 +482,8 @@ pub struct PublishedRowUiState {
     /// which means the pane is focused *and* the publisher has this row on screen. An agent row's
     /// finishes are [`crate::state::AgentAttention`]'s instead.
     pub finished_unseen: bool,
-    /// This row failed off screen and nobody has looked at it since. Cleared the same way as
-    /// `finished_unseen`; a failure on screen is the pane's own `error_unseen` instead.
+    /// This agent conversation failed and nobody has looked at it since. Like a finish,
+    /// it marks the pane while the publisher shows this row.
     pub error_unseen: bool,
     /// How long this row's last run lasted, captured as it ended.
     pub last_run: Option<std::time::Duration>,

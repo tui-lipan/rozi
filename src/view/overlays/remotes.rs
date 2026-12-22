@@ -1,26 +1,22 @@
 use super::*;
-use tui_lipan::{ItemDescription, SearchEntry};
+use crate::msg::HostMsg;
+use tui_lipan::ItemDescription;
 
-/// This surface lists remembered session *counts*, not live rows, so it never lets a cached count
-/// stand in for having reached the host.
-fn remote_host_status(
-    ctx: &Context<AppRoot>,
-    target: &crate::session::remote::RemoteTarget,
-) -> crate::state::HostStatus {
-    crate::view::vocabulary::host_connection_status(&ctx.state, target, false)
-}
-
-fn remote_host_description(
+/// What a host's row says about it, beside its marker.
+///
+/// The row lists a remembered session *count*, not live rows, so it never lets that count stand in
+/// for having reached the host.
+pub(super) fn remote_host_description(
     ctx: &Context<AppRoot>,
     entry: &crate::state::HostEntry,
 ) -> ItemDescription {
     let cached = crate::session::host_sessions_for(&ctx.state.remote.session_cache, &entry.target)
         .map(|sessions| sessions.len())
         .unwrap_or_default();
-    let status = remote_host_status(ctx, &entry.target);
+    let status = crate::view::vocabulary::host_connection_status(&ctx.state, &entry.target, false);
     // A failure is the one thing worth more than a session count: the row has to say why the last
     // attempt did not land, or the user is left retrying something they cannot diagnose. The short
-    // phrase comes from the shared vocabulary; the raw ssh output stays in the toast.
+    // phrase comes from the shared vocabulary.
     if matches!(
         status,
         crate::state::HostStatus::Unreachable | crate::state::HostStatus::Offline
@@ -39,11 +35,14 @@ fn remote_host_description(
             | crate::state::HostStatus::Unreachable
             | crate::state::HostStatus::Offline,
             _,
-        ) => crate::view::vocabulary::host_status_label(status).to_string(),
+        ) => crate::view::vocabulary::host_progress_label(&ctx.state, &entry.target, status)
+            .to_string(),
         (count, _, _) if count > 0 => crate::view::vocabulary::count(count, "session"),
         (_, crate::state::HostStatus::Connected | crate::state::HostStatus::Reachable, _) => {
             crate::view::vocabulary::host_status_label(status).to_string()
         }
+        // Listed for this run, and saved once it is reached.
+        _ if ctx.state.remote.save_on_reach.contains(&entry.target) => "Not saved".to_string(),
         (_, _, crate::state::HostOrigin::Configured) => "Configured".to_string(),
         (_, _, crate::state::HostOrigin::Saved) => "Saved".to_string(),
         (_, _, crate::state::HostOrigin::Recent) => "Recent".to_string(),
@@ -52,7 +51,7 @@ fn remote_host_description(
     picker_description(label)
 }
 
-fn remote_host_label(
+pub(super) fn remote_host_label(
     ctx: &Context<AppRoot>,
     alias: &str,
     target: &crate::session::remote::RemoteTarget,
@@ -70,158 +69,6 @@ fn remote_host_label(
     } else {
         alias.to_string()
     }
-}
-
-fn remote_hosts_overlay(
-    ctx: &Context<AppRoot>,
-    picker: &crate::state::RemotePickerState,
-) -> Element {
-    let connecting_target = matches!(picker.host_probe, crate::state::HostProbe::InFlight)
-        .then(|| picker.probe_target.clone())
-        .flatten();
-    let selected_entry = remote_selected_host(ctx, picker);
-    let selected_target = selected_entry.map(|entry| entry.target.clone());
-    // Navigation stays free while a host connects — the user can read their other machines instead
-    // of watching one spinner. What waits is starting a *second* connection: this picker tracks one
-    // in-flight target, so a second ssh would strand the first host spinning with no answer coming.
-    let connecting = connecting_target.is_some();
-    let can_forget = selected_target
-        .as_ref()
-        .is_some_and(|target| crate::ops::session::remotes::host_can_forget(&ctx.state, target));
-    let can_edit = selected_target
-        .as_ref()
-        .is_some_and(|target| crate::ops::session::remotes::host_can_edit(&ctx.state, target));
-    let entries = ctx
-        .state
-        .remote
-        .hosts
-        .iter()
-        .map(|entry| {
-            SearchEntry::item(
-                remote_host_label(ctx, &entry.alias, &entry.target),
-                entry.target.clone(),
-            )
-            .description(remote_host_description(ctx, entry))
-        })
-        .collect::<Vec<_>>();
-    let selected = picker.selected_host.as_ref().and_then(|selected| {
-        entries.iter().enumerate().find_map(|(index, entry)| {
-            matches!(entry, SearchEntry::Item(item) if &item.value == selected).then_some(index)
-        })
-    });
-    let fallback = ctx
-        .link()
-        .key_handler(|key| key.is(KeyCode::Esc).then_some(Msg::CloseRemotePicker));
-    let empty_text = if picker.host_input.text().trim().is_empty() {
-        "No known remote hosts".to_string()
-    } else {
-        format!("No hosts match `{}`", picker.host_input.text().trim())
-    };
-    let pending_forget = picker.pending_forget.clone();
-    // `Enter` connects a host that is not connected and opens one that is, so the hint says which
-    // of the two the highlighted row will get. Reconnecting only means something once a host is
-    // connected; before that it would be `Enter` under a second name.
-    let selected_connected = selected_target
-        .as_ref()
-        .is_some_and(|target| crate::ops::session::remotes::host_is_connected(&ctx.state, target));
-    let actions = vec![
-        OverlayAction::new(
-            "enter",
-            "open",
-            selected_target
-                .clone()
-                .map(Msg::RemotePickerHostActivate)
-                .unwrap_or(Msg::CloseRemotePicker),
-            selected_target.is_some() && !connecting,
-        )
-        .hint_only(),
-        OverlayAction::new("ctrl-n", "add host", Msg::RemotePickerNewHost, true),
-        OverlayAction::new("ctrl-e", "edit", Msg::RemotePickerEditHost, can_edit),
-        OverlayAction::new(
-            "ctrl-r",
-            "reconnect",
-            Msg::RemotePickerReconnectHost,
-            selected_connected && !connecting,
-        ),
-        OverlayAction::destructive(
-            ctx,
-            "forget",
-            Msg::RemotePickerForgetHost,
-            can_forget,
-            pending_forget.is_some(),
-        ),
-    ];
-    let overlay = OverlayPalette::new(
-        "Remote hosts",
-        remote_picker_key(),
-        Msg::CloseRemotePicker,
-        64,
-    )
-    .entries(entries)
-    .description_wins(Length::Percent(40))
-    .actions(actions)
-    .armed_row(pending_forget)
-    .placeholder("Search hosts…")
-    .initial_query(picker.host_input.text().to_string())
-    .selected(selected)
-    .empty_text(empty_text)
-    .fallback_interceptor(fallback)
-    .item_gutter(Arc::new({
-        let styles = crate::view::vocabulary::HostStatusStyles::from_theme(&ctx.state.theme);
-        let statuses: Vec<(
-            crate::session::remote::RemoteTarget,
-            crate::state::HostStatus,
-        )> = ctx
-            .state
-            .remote
-            .hosts
-            .iter()
-            .map(|entry| (entry.target.clone(), remote_host_status(ctx, &entry.target)))
-            .collect();
-        move |item: &SearchItem<crate::session::remote::RemoteTarget>, _hl| {
-            let known = statuses
-                .iter()
-                .find(|(target, _)| target == &item.value)
-                .map(|(_, status)| *status);
-            let status = match known {
-                Some(crate::state::HostStatus::Installing) => crate::state::HostStatus::Installing,
-                _ if connecting_target.as_ref() == Some(&item.value) => {
-                    crate::state::HostStatus::Connecting
-                }
-                known => known?,
-            };
-            Some(crate::view::vocabulary::host_status_gutter(status, styles))
-        }
-    }))
-    .on_query_change(
-        ctx.link()
-            .callback(|query: Arc<str>| Msg::RemotePickerHostQueryChanged(query.to_string())),
-    )
-    .on_select(
-        ctx.link()
-            .callback(|event: SearchEvent<crate::session::remote::RemoteTarget>| {
-                Msg::RemotePickerHostSelect(event.item.value.clone())
-            }),
-    )
-    .on_activate(ctx.link().callback(
-        |event: SearchEvent<crate::session::remote::RemoteTarget>| {
-            Msg::RemotePickerHostActivate(event.item.value.clone())
-        },
-    ));
-    overlay.render(ctx)
-}
-
-fn remote_selected_host<'a>(
-    ctx: &'a Context<AppRoot>,
-    picker: &crate::state::RemotePickerState,
-) -> Option<&'a crate::state::HostEntry> {
-    let selected = picker.selected_host.as_ref()?;
-    let query = picker.host_input.text().trim().to_ascii_lowercase();
-    ctx.state.remote.hosts.get(selected).filter(|entry| {
-        query.is_empty()
-            || entry.alias.to_ascii_lowercase().contains(&query)
-            || entry.target.to_spec().to_ascii_lowercase().contains(&query)
-    })
 }
 
 /// Width of the host editor's label column, so `Host`, `Username`, and `Port` line their fields up.
@@ -249,54 +96,54 @@ fn host_form_row(
     } else {
         fg_only(&theme.muted)
     };
-    let input: Element = if focused {
-        Input::bound(form.input(field))
-            .placeholder(field.placeholder())
-            .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-            .focus_style(
-                Style::new()
-                    .fg(theme.border_active)
-                    .bg(theme.surface.element),
-            )
-            .selection_style(theme.text_selection)
-            .width(Length::Flex(1))
-            .border(false)
-            .padding((0, 0))
-            .on_change(
-                ctx.link()
-                    .callback(move |event: InputEvent| Msg::HostFormChanged(field, event)),
-            )
-            .on_key(ctx.link().key_handler(|key| {
-                if key.is(KeyCode::Esc) {
-                    Some(Msg::CloseHostForm)
-                } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
-                    Some(Msg::SubmitHostForm)
-                } else {
-                    None
-                }
-            }))
-            .key(crate::view::host_form_input_key())
-    } else {
-        // A locked *Username* shows the host line's login rather than the user's own text, and says
-        // so by reading as derived: clearing the `user@` gives the line and its contents back.
-        let (text, derived) = if locked {
-            (form.shown_user(), true)
+    let input: Element =
+        if focused {
+            Input::bound(form.input(field))
+                .placeholder(field.placeholder())
+                .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
+                .focus_style(
+                    Style::new()
+                        .fg(theme.border_active)
+                        .bg(theme.surface.element),
+                )
+                .selection_style(theme.text_selection)
+                .width(Length::Flex(1))
+                .border(false)
+                .padding((0, 0))
+                .on_change(ctx.link().callback(move |event: InputEvent| {
+                    Msg::Host(HostMsg::FormChanged(field, event))
+                }))
+                .on_key(ctx.link().key_handler(|key| {
+                    if key.is(KeyCode::Esc) {
+                        Some(Msg::Host(HostMsg::CloseForm))
+                    } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
+                        Some(Msg::Host(HostMsg::SubmitForm))
+                    } else {
+                        None
+                    }
+                }))
+                .key(crate::view::host_form_input_key())
         } else {
-            (form.input(field).text(), false)
+            // A locked *Username* shows the host line's login rather than the user's own text, and says
+            // so by reading as derived: clearing the `user@` gives the line and its contents back.
+            let (text, derived) = if locked {
+                (form.shown_user(), true)
+            } else {
+                (form.input(field).text(), false)
+            };
+            let (text, style) = if text.is_empty() {
+                (field.placeholder(), fg_only(&theme.muted).italic())
+            } else if derived {
+                (text, fg_only(&theme.muted))
+            } else {
+                (text, fg_only(&theme.primary))
+            };
+            Text::new(text)
+                .overflow(Overflow::Clip)
+                .width(Length::Flex(1))
+                .style(style)
+                .into()
         };
-        let (text, style) = if text.is_empty() {
-            (field.placeholder(), fg_only(&theme.muted).italic())
-        } else if derived {
-            (text, fg_only(&theme.muted))
-        } else {
-            (text, fg_only(&theme.primary))
-        };
-        Text::new(text)
-            .overflow(Overflow::Clip)
-            .width(Length::Flex(1))
-            .style(style)
-            .into()
-    };
     HStack::new()
         .height(Length::Auto)
         .padding((0, 1, 0, 0))
@@ -324,7 +171,10 @@ fn host_form_row(
 /// Adding and editing show the same shape. A form that reveals its fields as it goes hides what it
 /// is going to ask for, and the answer to "what does rozi store about a host" should be legible
 /// from the dialog itself rather than discovered one `Enter` at a time.
-fn host_form_overlay(ctx: &Context<AppRoot>, form: &crate::state::HostFormState) -> Element {
+pub(super) fn host_form_overlay(
+    ctx: &Context<AppRoot>,
+    form: &crate::state::HostFormState,
+) -> Element {
     let theme = &ctx.state.theme;
     let mut body = VStack::new().height(Length::Auto).padding((1, 0, 0, 0));
     for field in crate::state::HostFormField::ORDER {
@@ -347,22 +197,17 @@ fn host_form_overlay(ctx: &Context<AppRoot>, form: &crate::state::HostFormState)
     // convention spends a pill saying what every dialog already does.
     body = body.child(
         hint_row()
-            .child(hint_button(ctx, "save", "enter", Msg::SubmitHostForm))
+            .child(hint_button(
+                ctx,
+                "save",
+                "enter",
+                Msg::Host(HostMsg::SubmitForm),
+            ))
             .child(hint_pill(theme, "next field", "tab")),
     );
 
     action_palette_modal(ctx, form.title())
-        .on_close(ctx.link().callback(|_| Msg::CloseHostForm))
+        .on_close(ctx.link().callback(|_| Msg::Host(HostMsg::CloseForm)))
         .child(body)
         .key("rozi-host-form-modal")
-}
-
-pub(crate) fn remote_picker_overlay(ctx: &Context<AppRoot>) -> Element {
-    let Some(picker) = ctx.state.remote_picker.as_ref() else {
-        return Text::new("").into();
-    };
-    if let Some(form) = picker.host_form.as_ref() {
-        return host_form_overlay(ctx, form);
-    }
-    remote_hosts_overlay(ctx, picker)
 }

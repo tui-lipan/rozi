@@ -153,36 +153,59 @@ The macOS and Windows installers include the matching `rozi` command.
 curl -fsSL https://rozi.tui-lipan.dev/install | bash -s -- --desktop
 ```
 
-Open **Rozi** from your application launcher. The installer verifies and installs the native window
-and its matching CLI together for your user account. The Linux desktop builds require x86-64 or
-ARM64 and glibc 2.39 or later. Run the same command to update, then close and reopen the window.
-Run the installer outside an isolated rozi runtime.
+Open **Rozi** from your application launcher or run `rozi-desktop`. The installer verifies and
+installs `rozi-desktop` into `${XDG_DATA_HOME:-~/.local/share}/rozi-desktop` with a symlink at
+`~/.local/bin/rozi-desktop`, and installs the matching `rozi` CLI into `~/.local/bin/rozi` when no
+other command occupies that path. The Linux desktop builds require x86-64 or ARM64 and glibc 2.39
+or later. Run **Update rozi** inside the app or `rozi update` in a terminal to update, then use
+**Restart rozi** to switch onto the new build without dropping your sessions. Run the installer
+outside an isolated rozi runtime.
 
-To install from an archive, extract the `rozi-desktop` build and put the matching `rozi` CLI
-beside it or on `PATH`. To remove the script installation, close its windows, stop its sessions,
-and remove `rozi-desktop/` and `applications/dev.tui_lipan.rozi.desktop` from your user data
-directory (`${XDG_DATA_HOME:-~/.local/share}`).
+To install from an archive, extract the `rozi-desktop` build and put a compatible `rozi` CLI on
+`PATH` or beside it. To remove the script installation, close its windows, stop its sessions, and
+remove `rozi-desktop/`, `icons/hicolor/scalable/apps/dev.tui_lipan.rozi.svg`, and
+`applications/dev.tui_lipan.rozi.desktop` from your user data directory
+(`${XDG_DATA_HOME:-~/.local/share}`), plus `~/.local/bin/rozi-desktop`.
 
 ### macOS
 
-On macOS 13 or later, choose the Apple Silicon (`aarch64`) or Intel (`x86_64`) DMG. Open it,
-drag `rozi.app` to Applications, then launch it from Finder. For an `-unsigned` download,
-verify provenance first. If Gatekeeper blocks launch, open System Settings, go to Privacy &
-Security, and choose **Open Anyway** for rozi. Drop a folder or file onto the rozi app icon
-to start a session there. A file opens its parent directory.
+On macOS 13 or later, choose the Apple Silicon (`aarch64`) or Intel (`x86_64`) DMG, or install from
+a terminal with:
 
-To update, quit rozi and replace the app with the copy from the new DMG. To uninstall, quit
-rozi and move `rozi.app` to the Trash.
+```bash
+curl -fsSL https://rozi.tui-lipan.dev/install | bash -s -- --desktop
+```
+
+With the DMG, open it, drag `rozi.app` to Applications, and launch it from Finder. For an
+`-unsigned` download, verify provenance first. If Gatekeeper blocks launch, open System Settings,
+go to Privacy & Security, and choose **Open Anyway** for rozi. Drop a folder or file onto the rozi
+app icon to start a session there. A file opens its parent directory.
+
+To update, run **Update rozi** inside the app (which atomically swaps `rozi.app` after Ed25519
+signature verification) and then **Restart rozi**; or run `rozi update` when your terminal has App
+Management access, or replace `rozi.app` from a new DMG. To uninstall, quit rozi and move
+`rozi.app` to the Trash (and remove `~/.local/share/rozi-desktop` if present).
 
 ### Windows
 
-Run the x64 MSI and open **rozi** from Start. The installer uses your Windows account and needs
-no administrator access. For an `-unsigned` download, verify provenance first. If SmartScreen
-shows a warning and your device allows overrides, choose **More info**, then **Run anyway**.
+Run the x64 MSI and open **rozi** from Start, or install from PowerShell with:
 
-To update, quit rozi, stop any running rozi sessions, then run the new MSI. To uninstall,
-open **Settings → Apps → Installed apps**, find **rozi**, and choose **Uninstall**. The app
-and companion are in `%LOCALAPPDATA%\rozi-desktop`.
+```powershell
+& ([scriptblock]::Create((irm https://rozi.tui-lipan.dev/install.ps1))) -Desktop
+```
+
+The installer uses your Windows account and needs no administrator access. For an `-unsigned`
+download, verify provenance first. If SmartScreen shows a warning and your device allows overrides,
+choose **More info**, then **Run anyway**.
+
+To update, run **Update rozi** inside the app (or `rozi update` in a terminal) and then
+**Restart rozi**. The MSI owns the stable launcher (`%LOCALAPPDATA%\rozi-desktop\bin\rozi-desktop.exe`),
+the offline seed payload, and the Start shortcut, while managed updates install into
+`%LOCALAPPDATA%\rozi-desktop\versions\` without conflicting with running sessions or MSI repairs.
+`rozi update --rollback` cannot take the app below the release the MSI installed, because the
+launcher starts the MSI's copy whenever it is newer; install the older MSI instead.
+To uninstall, open **Settings → Apps → Installed apps**, find **rozi**, and choose **Uninstall**
+(and remove `%LOCALAPPDATA%\rozi-desktop` if managed versions remain).
 
 ### Verify a desktop installer
 
@@ -204,8 +227,9 @@ cargo build --manifest-path desktop/Cargo.toml --target-dir target
 target/debug/rozi-desktop
 ```
 
-The desktop package is built separately. `rozi-desktop` looks for the matching `rozi` binary
-beside itself, then on `PATH`.
+The desktop package is built separately. `rozi-desktop` prefers any protocol-compatible `rozi`
+binary on `PATH` (including managed, Homebrew, cargo, or mise installs) and falls back to the
+bundled `rozi` copy beside itself.
 
 Use `rozi-desktop sessions attach NAME` to attach, or `rozi-desktop sessions new NAME` to
 start a named session. Closing the window detaches. Reattach to a named session from either
@@ -227,8 +251,8 @@ launcher started in the filesystem root. Explicit session directories take prece
 - `rozi-desktop doctor` identifies the native window host. Use `rozi doctor` to inspect a
   terminal.
 - `$EDITOR` for config and scrollback still opens inside a pane. Use the window manager to
-  move, resize, or close the client. To restart the native client, close the window and
-  relaunch it.
+  move, resize, or close the client. To restart the native client in place, run **Restart rozi**
+  (close extra windows first when more than one window is open).
 - Pane graphics and mouse input use the desktop frontend. Clipboard writes, URLs, and
   notifications from remote panes follow the same Rozi permissions as local panes.
 
@@ -252,8 +276,9 @@ After a successful update or rollback, rozi also refreshes unchanged agent skill
 a warning; see [Agent skill](agent-skill.md#check-refresh-or-remove).
 
 If an install or activation fails, the previously active version stays available. The installer
-refuses to replace a command it does not own. It keeps every installed version and does not prune
-old ones automatically.
+refuses to replace a command it does not own. During an update, old versions beyond the active
+version, the previous version (kept for rollback), and any version still used by a running local
+session server are removed automatically.
 
 ### What an update restarts
 

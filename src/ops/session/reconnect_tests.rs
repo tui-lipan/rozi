@@ -1,5 +1,6 @@
+use crate::msg::HostMsg;
 use crate::session::remote::RemoteTarget;
-use crate::state::{HostProbe, RemotePickerState};
+use crate::state::{HostProbe, SessionPickerState, SessionPickerTab};
 use crate::{AppRoot, Msg};
 use tui_lipan::TestBackend;
 
@@ -21,7 +22,16 @@ fn picker(backend: &mut TestBackend<AppRoot>, target: &RemoteTarget, probe: Host
         .hosts
         .seed(&state.config.remote, std::slice::from_ref(target), &[], &[]);
     state.remote.hosts.get_mut(target).unwrap().probe = probe;
-    state.remote_picker = Some(RemotePickerState::new(Some(target.clone())));
+    let mut picker = SessionPickerState::new(Vec::new());
+    picker.tab = SessionPickerTab::Hosts;
+    picker.host = Some(target.clone());
+    state.session_picker = Some(picker);
+    state.show_session_picker = true;
+}
+
+fn epoch(backend: &TestBackend<AppRoot>, target: &RemoteTarget) -> u64 {
+    let connection = backend.state().remote.connection(target);
+    connection.expect("a connection under way").epoch
 }
 
 fn stored(target: &RemoteTarget) -> bool {
@@ -29,17 +39,16 @@ fn stored(target: &RemoteTarget) -> bool {
 }
 
 fn probe_result(backend: &mut TestBackend<AppRoot>, target: &RemoteTarget, success: bool) {
-    let epoch = backend.state().remote_picker.as_ref().unwrap().probe_epoch;
+    let epoch = epoch(backend, target);
     backend
-        .update_level(Msg::RemoteHostSessionsDiscovered {
+        .update_level(Msg::Host(HostMsg::Answered {
             epoch,
-            target: target.clone(),
             rows: if success {
                 Ok(Vec::new())
             } else {
                 Err("Connection timed out".into())
             },
-        })
+        }))
         .unwrap();
 }
 
@@ -70,7 +79,7 @@ fn explicit_connection_persists_after_probe_or_after_a_failed_probe_then_monitor
             let target = RemoteTarget::Alias(format!("intent-success-{through_monitor}.invalid"));
             picker(backend, &target, HostProbe::Idle);
             backend
-                .update_level(Msg::RemotePickerHostActivate(target.clone()))
+                .update_level(Msg::Host(HostMsg::Open(target.clone())))
                 .unwrap();
             assert!(backend.state().remote.remember_on_reach.contains(&target));
             assert!(!stored(&target));
@@ -96,9 +105,9 @@ fn connected_enter_and_refresh_store_immediately() {
             picker(backend, &target, HostProbe::Reached);
             backend
                 .update_level(if refresh {
-                    Msg::RemotePickerReconnectHost
+                    Msg::Host(HostMsg::Reconnect)
                 } else {
-                    Msg::RemotePickerHostActivate(target.clone())
+                    Msg::Host(HostMsg::Open(target.clone()))
                 })
                 .unwrap();
             assert!(stored(&target));
@@ -112,9 +121,8 @@ fn startup_activation_and_background_success_never_create_intent() {
     with_backend(|backend| {
         let target = RemoteTarget::Alias("intent-command-line.invalid".into());
         picker(backend, &target, HostProbe::Idle);
-        backend
-            .update_level(Msg::RemoteStartupActivate(target.clone()))
-            .unwrap();
+        let remote = &mut backend.state_mut().remote;
+        remote.begin_connection(&target, None).unwrap();
         assert!(!backend.state().remote.remember_on_reach.contains(&target));
         probe_result(backend, &target, true);
         assert!(!stored(&target));
@@ -133,18 +141,17 @@ fn cancellation_disarms_but_keeps_a_stored_entry() {
             }
             picker(backend, &target, HostProbe::Idle);
             backend
-                .update_level(Msg::RemotePickerHostActivate(target.clone()))
+                .update_level(Msg::Host(HostMsg::Open(target.clone())))
                 .unwrap();
-            let epoch = backend.state().remote_picker.as_ref().unwrap().probe_epoch;
-            backend.update_level(Msg::CloseRemotePicker).unwrap();
+            let epoch = epoch(backend, &target);
+            backend.update_level(Msg::CloseSessionPicker).unwrap();
             assert!(!backend.state().remote.remember_on_reach.contains(&target));
             assert_eq!(stored(&target), remembered);
             backend
-                .update_level(Msg::RemoteHostSessionsDiscovered {
+                .update_level(Msg::Host(HostMsg::Answered {
                     epoch,
-                    target: target.clone(),
                     rows: Ok(Vec::new()),
-                })
+                }))
                 .unwrap();
             assert_eq!(
                 stored(&target),
@@ -163,11 +170,13 @@ fn adding_and_editing_move_intent_without_remembering_an_unreached_host() {
         picker(backend, &old, HostProbe::Idle);
         backend
             .state_mut()
-            .remote_picker
+            .session_picker
             .as_mut()
             .unwrap()
             .host_form = Some(crate::state::HostFormState::add(old.to_spec()));
-        backend.update_level(Msg::SubmitHostForm).unwrap();
+        backend
+            .update_level(Msg::Host(HostMsg::SubmitForm))
+            .unwrap();
         assert!(backend.state().remote.remember_on_reach.contains(&old));
         assert!(!stored(&old));
         probe_result(backend, &old, false);
@@ -177,11 +186,13 @@ fn adding_and_editing_move_intent_without_remembering_an_unreached_host() {
         form.host.set_text(new.to_spec());
         backend
             .state_mut()
-            .remote_picker
+            .session_picker
             .as_mut()
             .unwrap()
             .host_form = Some(form);
-        backend.update_level(Msg::SubmitHostForm).unwrap();
+        backend
+            .update_level(Msg::Host(HostMsg::SubmitForm))
+            .unwrap();
         assert!(!stored(&old));
         assert!(stored(&new));
         assert!(!backend.state().remote.remember_on_reach.contains(&old));
@@ -203,8 +214,8 @@ fn forgetting_removes_and_disarms_intent() {
             .reconnect_hosts
             .push(target.clone());
         backend.state_mut().remote.arm_reconnect(&target);
-        backend.update_level(Msg::RemotePickerForgetHost).unwrap();
-        backend.update_level(Msg::RemotePickerForgetHost).unwrap();
+        backend.update_level(Msg::Host(HostMsg::Forget)).unwrap();
+        backend.update_level(Msg::Host(HostMsg::Forget)).unwrap();
         assert!(!stored(&target));
         assert!(!backend.state().remote.remember_on_reach.contains(&target));
         assert!(!backend.state().remote.reconnect_hosts.contains(&target));
@@ -218,7 +229,6 @@ fn forgetting_removes_and_disarms_intent() {
 fn a_disconnect_whose_removal_cannot_be_saved_warns_and_still_disconnects() {
     use std::os::unix::fs::PermissionsExt;
     with_backend(|backend| {
-        use crate::state::{SessionPickerState, SessionPickerTab};
         let target = RemoteTarget::Alias("intent-unsaved.invalid".into());
         // A link into a directory that refuses new files: the entry stays readable, and the
         // atomic replace, which writes a sibling of the link's target, fails.
@@ -237,7 +247,6 @@ fn a_disconnect_whose_removal_cannot_be_saved_warns_and_still_disconnects() {
         let refused = std::fs::File::create(locked.path().join("probe")).is_err();
 
         picker(backend, &target, HostProbe::Reached);
-        backend.state_mut().remote_picker = None;
         backend
             .state_mut()
             .remote
@@ -251,7 +260,7 @@ fn a_disconnect_whose_removal_cannot_be_saved_warns_and_still_disconnects() {
             crate::session::remote::monitor::Monitor::dormant(target.clone(), 91),
         );
         backend
-            .update_level(Msg::SessionPickerDisconnectHost)
+            .update_level(Msg::Host(HostMsg::Disconnect))
             .unwrap();
 
         if refused {
@@ -288,12 +297,11 @@ fn a_disconnect_whose_removal_cannot_be_saved_warns_and_still_disconnects() {
 fn sidebar_connect_arms_and_monitor_only_disconnect_removes_intent() {
     with_backend(|backend| {
         use crate::config::SidebarTab;
-        use crate::state::{RowTarget, SessionPickerState, SessionPickerTab};
+        use crate::state::RowTarget;
         for use_sidebar in [false, true] {
             let target = RemoteTarget::Alias(format!("intent-sidebar-{use_sidebar}.invalid"));
             crate::session::save_host(&target).unwrap();
             picker(backend, &target, HostProbe::Idle);
-            backend.state_mut().remote_picker = None;
             backend.state_mut().sidebar.panels[0].active_tab =
                 Some(crate::config::SidebarTabId::new("sessions"));
             let rows = backend.state().sidebar_rows(&SidebarTab::Sessions);
@@ -341,7 +349,7 @@ fn sidebar_connect_arms_and_monitor_only_disconnect_removes_intent() {
                 backend.state_mut().session_picker = Some(sessions);
                 backend.state_mut().show_session_picker = true;
                 backend
-                    .update_level(Msg::SessionPickerDisconnectHost)
+                    .update_level(Msg::Host(HostMsg::Disconnect))
                     .unwrap();
             }
             assert!(!stored(&target));
@@ -368,14 +376,12 @@ fn sidebar_connect_arms_and_monitor_only_disconnect_removes_intent() {
 #[test]
 fn a_session_picker_tab_creates_only_on_a_host_that_answered() {
     with_backend(|backend| {
-        use crate::state::{SessionPickerState, SessionPickerTab};
         let target = RemoteTarget::Alias("create-gate.invalid".into());
         picker(
             backend,
             &target,
             HostProbe::Failed("ssh: connect to host gate port 22: Connection timed out".into()),
         );
-        backend.state_mut().remote_picker = None;
         backend.state_mut().current_mut().pending_session_attach = None;
         let mut sessions = SessionPickerState::new(Vec::new());
         sessions.tab = SessionPickerTab::Host(Some(target.clone()));
@@ -391,7 +397,9 @@ fn a_session_picker_tab_creates_only_on_a_host_that_answered() {
         };
 
         assert!(!attempt(backend), "an offline host creates nothing");
-        backend.update_level(Msg::SessionPickerConnectHost).unwrap();
+        backend
+            .update_level(Msg::Host(HostMsg::Open(target.clone())))
+            .unwrap();
         assert_eq!(
             backend.state().remote.hosts.get(&target).unwrap().probe,
             HostProbe::InFlight

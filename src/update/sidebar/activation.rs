@@ -122,15 +122,13 @@ fn activate(ctx: &mut Context<AppRoot>, panel: usize, index: usize, alternate: b
         RowTarget::Session(entry) => {
             crate::update::sidebar::sessions::activate_session(ctx, *entry)
         }
-        RowTarget::HostConnect(target) => {
-            crate::update::sidebar::sessions::connect_host(ctx, target)
-        }
+        RowTarget::HostConnect(target) => crate::ops::session::remotes::connect_host(ctx, &target),
         RowTarget::NewSession(None) => crate::ops::session::open_create_session(ctx),
         RowTarget::NewSession(Some(target)) => {
             crate::ops::session::open_create_session_on_host(ctx, target)
         }
         RowTarget::NewPane { workspace } => spawn_new_pane(ctx, workspace),
-        RowTarget::ConnectHost => crate::ops::session::open_new_host_flow(ctx),
+        RowTarget::ConnectHost => crate::ops::session::remotes::browse_hosts(ctx),
         RowTarget::Worktree(path) => crate::ops::worktrees::open_from_sidebar(ctx, path, alternate),
         RowTarget::NewWorktree => crate::ops::worktrees::open_form_from_sidebar(ctx),
         RowTarget::Launcher {
@@ -347,12 +345,13 @@ pub(crate) fn activate_published_row(
     row: crate::session::protocol::RowKey,
 ) -> Update {
     let update = focus_pane(ctx, pane_id);
-    // Looking at a row acknowledges its finish, exactly as focusing a pane acknowledges the
+    // Looking at a row acknowledges its result, exactly as focusing a pane acknowledges the
     // pane's. The pane-wide chokepoint cannot do this: it does not know which row was asked for.
     let mut agent = None;
     if let Some(pane) = crate::pane::lifecycle::find_pane_mut(&mut ctx.state, pane_id) {
         if let Some(ui) = pane.terminal.published_row_ui.get_mut(&row) {
             ui.finished_unseen = false;
+            ui.error_unseen = false;
         }
         agent = pane
             .agent_runtimes()

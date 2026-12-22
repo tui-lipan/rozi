@@ -354,7 +354,7 @@ pub(crate) fn start(
                 io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
             );
             let message = if unsupported {
-                format!("{error}; reconnect from Remote hosts to resolve this failure")
+                format!("{error}; reconnect the host in Sessions to resolve this failure")
             } else {
                 error.to_string()
             };
@@ -394,7 +394,8 @@ fn watch(
     let peer = match handshake(&mut connection) {
         Ok(peer) => peer,
         Err(error) => {
-            super::binary::invalidate(target, config);
+            let status = connection.child_exit_code(super::connect::EXIT_REPORT_GRACE);
+            super::binary::invalidate_after_failure(target, config, status);
             let _ = connection.shutdown(std::net::Shutdown::Both);
             let detail = stderr.join().unwrap_or_default();
             return Err(handshake_error(error, &detail));
@@ -475,13 +476,13 @@ mod tests {
             .unwrap()
             .unwrap_err();
         if case.starts_with("auth") {
-            assert!(first.contains("reconnect from Remote hosts"), "{first}");
+            assert!(first.contains("reconnect the host in Sessions"), "{first}");
             assert!(matches!(
                 receive.recv_timeout(Duration::from_secs(2)),
                 Err(mpsc::RecvTimeoutError::Disconnected)
             ));
         } else {
-            assert!(!first.contains("reconnect from Remote hosts"), "{first}");
+            assert!(!first.contains("reconnect the host in Sessions"), "{first}");
             assert!(
                 receive
                     .recv_timeout(Duration::from_secs(5))

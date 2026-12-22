@@ -9,8 +9,8 @@
 //! starts or stops listing it does not make its finished runs news again.
 //!
 //! An agent whose latest finished run has not been seen is "done, not yet looked at": the filled
-//! dot in the sidebar, the finished pane border, and the workspace marker. Every count here is of
-//! [`AgentRecord::noticed_runs`]: a run that answered another agent's request went to that agent,
+//! dot in the sidebar and, when the pane shows that agent, the pane and workspace alerts.
+//! Counts use [`AgentRecord::noticed_runs`]. A run that answered another agent went to that agent,
 //! so it never asks for the user's attention. Generic activities
 //! (`rozi status`, activity rows) have no agent identity and keep their own per-pane flags.
 

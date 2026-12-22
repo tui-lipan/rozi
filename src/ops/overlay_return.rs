@@ -27,12 +27,6 @@ pub(crate) fn picker_origin(state: &State) -> Option<OverlayOrigin> {
             apply_mode: picker.apply_mode,
         });
     }
-    if let Some(picker) = state.remote_picker.as_ref() {
-        return Some(OverlayOrigin::RemoteHosts {
-            query: picker.host_input.text().to_string(),
-            selected_target: picker.selected_host.clone(),
-        });
-    }
     state
         .session_picker
         .as_ref()
@@ -46,8 +40,9 @@ pub(crate) fn picker_origin(state: &State) -> Option<OverlayOrigin> {
                 .map(|entry| (entry.name.clone(), entry.remote_target.clone())),
             tab: picker.tab.clone(),
             opened_host: picker.opened_host.clone().map(Box::new),
-            browse_selected: picker.browse_selected.clone(),
+            browse_selected: picker.browse_selected.clone().map(Box::new),
             tab_selected: picker.tab_selected.clone(),
+            host: picker.host.clone().map(Box::new),
         })
 }
 
@@ -102,10 +97,11 @@ pub(crate) fn restore(ctx: &mut Context<AppRoot>) -> Option<Update> {
             opened_host,
             browse_selected,
             tab_selected,
+            host,
         } => {
             // Rebuilding the rows filters remembered ones by which hosts have a tab, and that reads
             // the picker's tab and explicitly opened host. Seed them first so a disconnected host
-            // opened from Remote hosts keeps its rows instead of losing them until the next sweep.
+            // opened from Hosts keeps its rows instead of losing them until the next sweep.
             let mut seed = crate::state::SessionPickerState::new(Vec::new());
             seed.tab = tab.clone();
             seed.opened_host = opened_host.as_deref().cloned();
@@ -123,8 +119,9 @@ pub(crate) fn restore(ctx: &mut Context<AppRoot>) -> Option<Update> {
                 picker.input.set_anchor(None);
                 picker.tab = tab;
                 picker.opened_host = opened_host.map(|target| *target);
-                picker.browse_selected = browse_selected;
+                picker.browse_selected = browse_selected.map(|identity| *identity);
                 picker.tab_selected = tab_selected;
+                picker.host = host.map(|target| *target);
                 picker.selected = selected_session
                     .and_then(|(name, target)| {
                         picker
@@ -137,14 +134,6 @@ pub(crate) fn restore(ctx: &mut Context<AppRoot>) -> Option<Update> {
             }
             Some(update)
         }
-        OverlayOrigin::RemoteHosts {
-            query,
-            selected_target,
-        } => Some(crate::ops::session::remotes::restore_remote_hosts(
-            ctx,
-            query,
-            selected_target,
-        )),
     }
 }
 
@@ -324,7 +313,6 @@ mod tests {
                 .expect("close create prompt");
             assert!(backend.state().rename_session.is_none());
             assert!(backend.state().show_session_picker);
-            assert!(backend.state().remote_picker.is_none());
             assert_eq!(
                 backend
                     .state()
@@ -339,12 +327,11 @@ mod tests {
             );
             backend.dispatch(Msg::CloseSessionPicker).unwrap();
             assert!(!backend.state().show_session_picker);
-            assert!(backend.state().remote_picker.is_none());
         });
     }
 
     #[test]
-    fn remote_hosts_restores_remembered_rows_of_a_disconnected_opened_host() {
+    fn a_prompt_restores_remembered_rows_of_a_disconnected_opened_host() {
         with_backend(|backend| {
             let _persist = crate::test_support::lock_persisted_state();
             crate::test_support::isolate_user_dirs();
@@ -379,10 +366,10 @@ mod tests {
             state.show_session_picker = true;
 
             backend
-                .dispatch(Msg::SessionPickerRemoteHosts)
-                .expect("open remote hosts");
+                .dispatch(Msg::SessionPickerCreateFromQuery)
+                .expect("open the create prompt");
             backend
-                .dispatch(Msg::CloseRemotePicker)
+                .dispatch(Msg::CloseRenameSession)
                 .expect("return to sessions");
 
             let picker = backend.state().session_picker.as_ref().unwrap();
@@ -398,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_hosts_restores_the_browsed_session_identity_after_rows_change() {
+    fn a_prompt_restores_the_browsed_session_identity_after_rows_change() {
         with_backend(|backend| {
             let attached = crate::session::remote::RemoteTarget::Alias("host-a".into());
             let browsed = crate::session::remote::RemoteTarget::Alias("host-b".into());
@@ -430,8 +417,8 @@ mod tests {
             backend.state_mut().show_session_picker = true;
 
             backend
-                .dispatch(Msg::SessionPickerRemoteHosts)
-                .expect("open remote hosts");
+                .dispatch(Msg::SessionPickerCreateFromQuery)
+                .expect("open the create prompt");
             // Discovery adds an earlier row on the browsed host and a same-name session on the
             // attached host. Neither the old index nor the name alone identifies the selection.
             let mut earlier = row.clone();
@@ -442,7 +429,7 @@ mod tests {
             backend.state_mut().remote.live_sessions =
                 vec![earlier.clone(), other_host, row.clone()];
             backend
-                .dispatch(Msg::CloseRemotePicker)
+                .dispatch(Msg::CloseRenameSession)
                 .expect("return to sessions");
 
             assert!(backend.state().show_session_picker);
@@ -458,13 +445,13 @@ mod tests {
             assert!(picker.in_tab(selected));
 
             backend
-                .dispatch(Msg::SessionPickerRemoteHosts)
-                .expect("open remote hosts again");
+                .dispatch(Msg::SessionPickerCreateFromQuery)
+                .expect("open the create prompt again");
             // Search stays on the restored host. Clearing it falls back to that host's
             // first row if the old selection disappeared.
             backend.state_mut().remote.live_sessions = vec![earlier];
             backend
-                .dispatch(Msg::CloseRemotePicker)
+                .dispatch(Msg::CloseRenameSession)
                 .expect("return after the selected session disappears");
             let picker = backend.state().session_picker.as_ref().unwrap();
             assert_eq!(

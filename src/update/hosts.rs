@@ -30,20 +30,13 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
             )
         })
         .filter(|host| {
-            !ctx.state
-                .remote_picker
-                .as_ref()
-                .is_some_and(|picker| picker.is_connecting(&host.target))
+            // The user's own connection reports first; the monitor starts once it has.
+            !ctx.state.remote.is_connecting(&host.target)
         })
         .map(|host| host.target.clone())
         .collect();
     for (target, _) in held {
-        if ctx
-            .state
-            .remote_picker
-            .as_ref()
-            .is_some_and(|picker| picker.is_connecting(&target))
-        {
+        if ctx.state.remote.is_connecting(&target) {
             continue;
         }
         if !targets.contains(&target) {
@@ -206,6 +199,7 @@ pub(crate) fn apply(
             if let Some(host) = ctx.state.remote.hosts.get_mut(&target) {
                 host.probe = crate::state::HostProbe::Reached;
             }
+            ctx.state.settle_lost_sessions(&target);
         }
         Err(error) => {
             // The snapshot that would have refreshed these never arrived, and a remembered agent
@@ -225,10 +219,22 @@ pub(crate) fn apply(
             }
         }
     }
+    publish_rows(ctx, &target);
+    if reached
+        && let Some(update) = crate::ops::session::remotes::resume_startup_session(ctx, &target)
+    {
+        return update;
+    }
+    Update::full()
+}
+
+/// Show what is now known about `target`'s sessions in the sidebar and an open Sessions picker:
+/// its live rows, the ones this client holds, and the remembered ones where nothing newer exists.
+pub(crate) fn publish_rows(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
     ctx.state
         .sidebar
         .sessions
-        .retain(|row| row.remote_target.as_ref() != Some(&target));
+        .retain(|row| row.remote_target.as_ref() != Some(target));
     for row in crate::ops::session::attached_session_rows(&ctx.state)
         .into_iter()
         .chain(ctx.state.remote.live_sessions.clone())
@@ -253,7 +259,7 @@ pub(crate) fn apply(
         let mut rows: Vec<_> = picker
             .entries
             .iter()
-            .filter(|row| row.remote_target.as_ref() != Some(&target))
+            .filter(|row| row.remote_target.as_ref() != Some(target))
             .cloned()
             .collect();
         rows.extend(
@@ -261,18 +267,12 @@ pub(crate) fn apply(
                 .sidebar
                 .sessions
                 .iter()
-                .filter(|row| row.remote_target.as_ref() == Some(&target))
+                .filter(|row| row.remote_target.as_ref() == Some(target))
                 .cloned(),
         );
         crate::ops::session::discovery::sort_session_rows(&mut rows);
         crate::ops::session::discovery::replace_picker_rows(ctx, rows);
     }
-    if reached
-        && let Some(update) = crate::ops::session::remotes::resume_startup_session(ctx, &target)
-    {
-        return update;
-    }
-    Update::full()
 }
 
 /// Fold a host monitor's semantic agent snapshot into app state, alerting for anything that

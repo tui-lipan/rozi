@@ -436,7 +436,10 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "Print a privacy-safe diagnostic report",
             ),
             row("install", "Install this binary as a managed `rozi`"),
-            row("install --desktop", "Install the native window on Linux"),
+            row(
+                "install --desktop",
+                "Install the native window and matching CLI",
+            ),
             row(
                 "update [--check|--rollback]",
                 "Update in place, check, or roll back",

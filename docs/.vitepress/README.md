@@ -57,8 +57,8 @@ page renamed out from under a cross-reference.
 
 The landing hero plays `assets/captures/hero.mp4`, a recording of the real rozi. It is the
 `tiling` scene of the promo video, recorded with rozi's recorder, with the window's title bar
-stacked on top. The `agents`, `sessions`, and `worktrees` showcase clips come from the same
-recordings. The `hero` clip in `tools/docs-captures/` still records a stand-in. The video is the window
+stacked on top. The `agents` and `worktrees` showcase clips come from the same recordings, and
+`sessions` from the promo kit's `landing-sessions` scene. The `hero` clip in `tools/docs-captures/` still records a stand-in. The video is the window
 alone — title bar and terminal — and `ClipGallery`'s `bare` mode gives it the rounded corners,
 border, shadow, and glow in CSS, so the glow can spread past the video's edges. The repository README's `assets/demo.gif` is the same recording as a GIF.
 

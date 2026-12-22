@@ -9,6 +9,8 @@ $installerPath = (Resolve-Path $Installer).Path
 $scratch = Join-Path $env:RUNNER_TEMP ("rozi-msi-" + [Guid]::NewGuid().ToString('N'))
 $older = Join-Path $scratch 'older.msi'
 $installDir = Join-Path $env:LOCALAPPDATA 'rozi-desktop'
+$binDir = Join-Path $installDir 'bin'
+$seedDir = Join-Path $installDir 'seed'
 $startMenu = [Environment]::GetFolderPath('Programs')
 $shortcut = Join-Path $startMenu 'rozi.lnk'
 $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
@@ -35,6 +37,22 @@ function Get-InstalledRozi {
     }
 }
 
+# relswap refuses to adopt an install whose root or bin/ is not private to this user.
+function Assert-PrivateDirectory($Path) {
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = Get-Acl -LiteralPath $Path
+    $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    if (-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user -or
+        $rules[0].IdentityReference -ne $user -or
+        $rules[0].AccessControlType -ne 'Allow' -or
+        $rules[0].FileSystemRights -ne 'FullControl' -or
+        ($rules[0].InheritanceFlags -band $inherit) -ne $inherit) {
+        throw "$Path is not private to the installing user: $($acl.Sddl)"
+    }
+}
+
 if ((Test-Path $installDir) -or (Test-Path $shortcut) -or @(Get-InstalledRozi).Count) {
     throw 'The installer smoke test needs a fresh Windows user account'
 }
@@ -50,7 +68,7 @@ try {
     tools/release/package-desktop-windows.ps1 -Version '0.0.0' -Payload $olderPayload -Output $older
     Invoke-Msi '/i' $older 'install-older'
     foreach ($name in 'rozi.exe', 'rozi-desktop.exe') {
-        $installedHash = (Get-FileHash (Join-Path $installDir $name)).Hash
+        $installedHash = (Get-FileHash (Join-Path $seedDir $name)).Hash
         $expectedHash = (Get-FileHash (Join-Path $Payload $name)).Hash
         if ($installedHash -eq $expectedHash) {
             throw "The older MSI payload is not distinguishable for $name"
@@ -66,20 +84,43 @@ try {
     if ($installed.Count -ne 1 -or $installed[0].Version -cne $Version) {
         throw 'The upgrade did not replace the per-user installation'
     }
-    foreach ($name in 'rozi.exe', 'rozi-desktop.exe', 'conpty.dll', 'OpenConsole.exe') {
-        $installedHash = (Get-FileHash (Join-Path $installDir $name)).Hash
-        $expectedHash = (Get-FileHash (Join-Path $Payload $name)).Hash
-        if ($installedHash -ne $expectedHash) { throw "Wrong installed bytes for $name" }
+    if ((Get-FileHash (Join-Path $binDir 'rozi-desktop.exe')).Hash -ne
+        (Get-FileHash (Join-Path $Payload 'rozi-desktop-launcher.exe')).Hash) {
+        throw 'Wrong installed bytes for bin/rozi-desktop.exe launcher'
     }
-    if ((& "$installDir/rozi.exe" --version | Select-Object -First 1) -cne "rozi $Version") {
+    foreach ($name in 'rozi.exe', 'rozi-desktop.exe', 'conpty.dll', 'OpenConsole.exe') {
+        $installedHash = (Get-FileHash (Join-Path $seedDir $name)).Hash
+        $expectedHash = (Get-FileHash (Join-Path $Payload $name)).Hash
+        if ($installedHash -ne $expectedHash) { throw "Wrong installed bytes for seed/$name" }
+    }
+    if ([IO.File]::ReadAllText((Join-Path $seedDir 'version')) -cne $Version) {
+        throw 'Seed version marker does not match installed version'
+    }
+    if ((& "$binDir/rozi-desktop.exe" --version | Select-Object -First 1) -cne "rozi $Version") {
+        throw 'The installed desktop launcher could not execute the seeded payload'
+    }
+    if ((& "$seedDir/rozi.exe" --version | Select-Object -First 1) -cne "rozi $Version") {
         throw 'The installed CLI could not report its version'
     }
+
+    Assert-PrivateDirectory $installDir
+    Assert-PrivateDirectory $binDir
+
+    # A repair restores a deleted payload file and keeps the directories private.
+    Remove-Item (Join-Path $seedDir 'rozi-desktop.exe')
+    Invoke-Msi '/fa' $installerPath 'repair'
+    if ((Get-FileHash (Join-Path $seedDir 'rozi-desktop.exe')).Hash -ne
+        (Get-FileHash (Join-Path $Payload 'rozi-desktop.exe')).Hash) {
+        throw 'Repair did not restore seed/rozi-desktop.exe'
+    }
+    Assert-PrivateDirectory $installDir
+    Assert-PrivateDirectory $binDir
 
     $shell = New-Object -ComObject Shell.Application
     $link = $shell.NameSpace($startMenu).ParseName('rozi.lnk')
     if ($link.ExtendedProperty('System.AppUserModel.ID') -cne 'dev.tui_lipan.rozi' -or
-        $link.GetLink.Path -ne (Join-Path $installDir 'rozi-desktop.exe')) {
-        throw 'The installed Start shortcut does not identify the desktop window'
+        $link.GetLink.Path -ne (Join-Path $binDir 'rozi-desktop.exe')) {
+        throw 'The installed Start shortcut does not identify the desktop launcher'
     }
 
     Invoke-Msi '/x' $installerPath 'uninstall'

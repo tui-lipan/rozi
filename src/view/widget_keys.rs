@@ -54,10 +54,6 @@ pub fn session_picker_key() -> &'static str {
     "rozi-session-picker"
 }
 
-pub fn remote_picker_key() -> &'static str {
-    "rozi-remote-picker"
-}
-
 pub fn ports_overlay_key() -> &'static str {
     "rozi-ports-overlay"
 }

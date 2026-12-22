@@ -236,7 +236,7 @@ fn claim(version: &Version) -> bool {
         .is_some_and(|state_dir| record(&state_dir.join(NOTES_DIR).join(SHOWN_DIR), version))
 }
 
-/// Open the notes at startup (before the startup session or remote-host picker) or once an
+/// Open the notes at startup (before the startup session picker) or once an
 /// interrupting dialog closes.
 ///
 /// Checked at startup and after every update, so it costs one flag test until it fires, and fires
@@ -264,8 +264,7 @@ pub(crate) fn show_if_due(ctx: &mut Context<AppRoot>) -> bool {
         return false;
     }
     let _ = open(ctx);
-    ctx.state.defer_startup_picker =
-        ctx.state.show_session_picker || ctx.state.remote_picker.is_some();
+    ctx.state.defer_startup_picker = ctx.state.show_session_picker;
     true
 }
 
@@ -304,12 +303,6 @@ pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.commands_dirty = true;
     if ctx.state.follow_prompt.is_some() {
         ctx.request_focus(crate::view::follow_prompt_key());
-    } else if let Some(picker) = ctx.state.remote_picker.as_ref() {
-        if picker.host_form.is_some() {
-            crate::ops::focus::request_host_form_focus(ctx);
-        } else {
-            crate::ops::focus::request_remote_picker_focus(ctx);
-        }
     } else if ctx.state.show_session_picker {
         crate::ops::focus::request_session_picker_focus(ctx);
     } else {
@@ -844,21 +837,24 @@ mod app_tests {
     }
 
     #[test]
-    fn due_notes_precede_startup_remote_picker() {
+    fn due_notes_precede_the_startup_picker_on_a_remote_host() {
         crate::test_support::on_large_stack(|| {
             let mut backend = backend_with("9.9.6");
-            backend.state_mut().release_notes_due = true;
-            backend.state_mut().remote_picker = Some(crate::state::RemotePickerState::new(None));
+            let state = backend.state_mut();
+            state.release_notes_due = true;
+            let target = crate::session::remote::RemoteTarget::Alias("workbox".into());
+            state.session_picker =
+                Some(crate::state::SessionPickerState::new(Vec::new()).on_tab(Some(target)));
+            state.show_session_picker = true;
             backend.dispatch(Msg::RefreshPaintLayers).unwrap();
             assert!(!backend.state().release_notes_is_stacked());
             let shown = frame(&mut backend);
-            assert!(!shown.contains("Remote hosts"), "{shown}");
+            assert!(!shown.contains("Search sessions"), "{shown}");
             press(&mut backend, KeyCode::Enter);
-            assert_eq!(backend.state().modal_overlay(), Some("remote-picker"));
-            assert!(backend.state().remote_picker.is_some());
+            assert_eq!(backend.state().modal_overlay(), Some("session-picker"));
             assert_eq!(
                 backend.focused_key().map(|key| key.as_ref()),
-                Some(crate::view::remote_picker_key())
+                Some(crate::view::session_picker_key())
             );
         });
     }
@@ -886,6 +882,7 @@ mod app_tests {
                     id: 1,
                     session: "ssh-1".into(),
                     attach_epoch: None,
+                    connect_epoch: None,
                     kind: crate::session::remote::AskpassKind::Secret,
                     prompt: "dev@workbox's password: ".into(),
                 })

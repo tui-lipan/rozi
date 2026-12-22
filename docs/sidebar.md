@@ -126,7 +126,8 @@ runs by state, such as `▲1 ⠋2 ✓1`, leaving idle ones out.
 
 A run that its program keeps in the background, such as a background session of Claude Code, has an
 italic title and `⧉` on its second line. Focusing its pane does not show it; selecting the row does.
-When it finishes, fails, or waits on you, it marks its row and workspace tab, not its pane's border.
+When it finishes, fails, or waits on you, the alert stays on its row. The pane and workspace tab
+track the conversation the pane shows.
 
 Each row shows `Blocked`, `Working`, `Done`, `Error`, or `Idle` in its configured status colour.
 Blocked rows use `▲` in the warning colour and failed ones `×` in the error colour. A finished run
@@ -239,21 +240,22 @@ switches to it. Restorable sessions, and cached rows for offline hosts, stay lis
 
 Session rows show `Current`, `Background` for a connection held by this client, or `Running`
 for a live session this client is not attached to. `Reconnecting` and `Offline` describe retained
-connections that are unavailable. Stopped sessions with saved snapshots show `Restorable`;
+connections that are unavailable, and `Session lost` one whose session no longer exists on its
+host. Stopped sessions with saved snapshots show `Restorable`;
 offline hosts' cached sessions show `Last seen`. When other clients share a session, their
 number follows its state, such as `Current · 󰍺 1`. Agent activity is shown separately.
 
 Remote hosts add these rows:
 
-- An offline host has a connect row.
+- An offline host has a connect row. While it connects, its heading shows how far it has got.
 - An online host has a disconnect row and a new-session row. Disconnecting detaches this client but
   leaves named sessions on the host running.
 - A session on a connected host that you are not attached to shows what its agents are doing, such as
   `4 panes · 2 blocked`. See
   [Agents on a machine you are not in](remote.md#agents-on-a-machine-you-are-not-in).
 
-The last row, **+ Connect a host…**, opens the same prompt as `Ctrl+N` in **Sessions → Remote
-hosts**. rozi remembers a new host only after it connects successfully.
+The last row, **+ Connect a host…**, opens the **Hosts** tab of Sessions, where you can pick a host or
+[type an address](remote.md#connect-from-inside-rozi).
 
 To kill a session, hover its row and click `x` twice, or select it in a focused sidebar and press
 `x` twice. Killing the session you are in leaves you in the session picker or the sessionless
@@ -342,6 +344,7 @@ markers as the [Sessions picker](sessions.md#use-the-session-picker):
 | `◐` | Held by this client in the background |
 | `↻` | Held by this client and reconnecting |
 | `×` | Held by this client, with its connection lost; activating reconnects |
+| `!` | Held by this client, but gone from its host; activating offers to recreate it |
 | `○` | Running on the host; activating attaches to it |
 | `◌` | Saved; activating restores it |
 

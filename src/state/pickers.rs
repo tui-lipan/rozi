@@ -412,7 +412,10 @@ pub enum WorktreeOperationKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionPickerTab {
     All,
+    /// The sessions of one machine, `None` for this one.
     Host(Option<crate::session::remote::RemoteTarget>),
+    /// The known remote hosts themselves, to open or manage.
+    Hosts,
 }
 
 impl Default for SessionPickerTab {
@@ -425,12 +428,13 @@ impl SessionPickerTab {
     pub fn remote_target(&self) -> Option<&crate::session::remote::RemoteTarget> {
         match self {
             Self::Host(target) => target.as_ref(),
-            Self::All => None,
+            Self::All | Self::Hosts => None,
         }
     }
     pub fn label(&self, state: &super::State) -> String {
         match self {
             Self::All => "All".into(),
+            Self::Hosts => "Hosts".into(),
             Self::Host(None) => "Local".into(),
             Self::Host(Some(target)) => state.remote_target_label(target),
         }
@@ -454,6 +458,25 @@ pub struct SessionPickerState {
     pub browse_selected: Option<(String, Option<crate::session::remote::RemoteTarget>)>,
     /// The row each tab was left on, by identity because a refresh reorders rows.
     pub tab_selected: Vec<(SessionPickerTab, SessionIdentity)>,
+    /// The host row under the highlight, which is on [`Self::selected`] when there is none.
+    pub host: Option<crate::session::remote::RemoteTarget>,
+    /// The host awaiting a second `Ctrl+K` to be forgotten.
+    pub pending_forget: Option<crate::session::remote::RemoteTarget>,
+    /// The *Add host* / *Edit host* form, drawn in place of the list while it is open.
+    pub host_form: Option<HostFormState>,
+    /// Where the host whose tab is showing was opened from, so calling off its connection goes
+    /// back to the search that led there.
+    pub visit: Option<HostVisit>,
+}
+
+/// A host's tab opened by picking the host, and the view it was picked from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostVisit {
+    pub target: crate::session::remote::RemoteTarget,
+    pub from: SessionPickerTab,
+    pub query: String,
+    /// The launcher's scope before the visit, which opening the host moved to it.
+    pub launcher_scope: Option<crate::session::remote::RemoteTarget>,
 }
 
 /// A session's name and host, which stay the same as its row moves.
@@ -827,57 +850,6 @@ impl HostFormState {
     }
 }
 
-/// Host management and its explicit, cancellable connection probe. Sessions use the shared picker.
-pub struct RemotePickerState {
-    pub host_input: TextInput,
-    pub selected_host: Option<crate::session::remote::RemoteTarget>,
-    pub probe_epoch: u64,
-    pub host_probe: super::HostProbe,
-    /// The host the in-flight probe is contacting, which is *not* necessarily the highlighted one:
-    /// connecting no longer freezes the list, so the user is free to read the other rows while one
-    /// machine is being reached. The result is matched against this rather than against the
-    /// selection, or moving the cursor would orphan the answer.
-    pub probe_target: Option<crate::session::remote::RemoteTarget>,
-    pub host_form: Option<HostFormState>,
-    pub pending_forget: Option<crate::session::remote::RemoteTarget>,
-    /// The session `startup = "last"` remembered on this host, waiting on discovery to say whether
-    /// the host still has it. Attached when the first successful probe lists it, dropped otherwise —
-    /// `last` reopens a session, it never revives one, so a name the host does not report leaves the
-    /// user on this picker.
-    ///
-    /// Consumed by that first probe whatever it finds, so a host reopened by hand later is a plain
-    /// browse rather than a second, surprising auto-attach.
-    pub startup_resume: Option<String>,
-    /// Whether the next successful probe should open Sessions on the host tab instead of
-    /// staying on the host list.
-    ///
-    /// Set by opening a host with Enter or `--remote`. Reconnecting or adding a host stays
-    /// on the management list.
-    pub auto_open: bool,
-}
-
-impl RemotePickerState {
-    pub fn new(selected_host: Option<crate::session::remote::RemoteTarget>) -> Self {
-        Self {
-            host_input: TextInput::new(""),
-            selected_host,
-            probe_epoch: 0,
-            host_probe: super::HostProbe::Idle,
-            probe_target: None,
-            host_form: None,
-            pending_forget: None,
-            startup_resume: None,
-            auto_open: false,
-        }
-    }
-
-    /// Whether a probe this picker started is still out at `target`.
-    pub fn is_connecting(&self, target: &crate::session::remote::RemoteTarget) -> bool {
-        matches!(self.host_probe, super::HostProbe::InFlight)
-            && self.probe_target.as_ref() == Some(target)
-    }
-}
-
 /// The open *Collaborators* dialog: the roster of everyone else on the session. The
 /// session-wide controls it sits beside (request control, input lock, takeover) are ordinary
 /// command-palette entries, not part of this dialog.
@@ -1007,6 +979,8 @@ pub struct AskpassPrompt {
     /// Reconnect attachment that owns this prompt. Used to dismiss a prompt already on screen when
     /// that attempt is cancelled or reaches its deadline.
     pub attach_epoch: Option<u64>,
+    /// The connection the user asked for that raised this prompt, by its epoch.
+    pub connect_epoch: Option<u64>,
     pub kind: crate::session::remote::AskpassKind,
     /// Verbatim prompt text from ssh, multi-line for host-key verification.
     pub prompt: String,
@@ -1028,36 +1002,47 @@ pub struct AskpassPrompt {
 /// get a prompt, not a silent refusal.
 #[derive(Default)]
 pub struct AskpassHistory {
-    /// The connection whose prompts are declined unasked, because one of them already was.
-    refused: Option<String>,
-    /// The connection and question last answered, so its repeat can be recognized.
-    answered: Option<(String, String)>,
+    /// Connections whose prompts are declined unasked, because one of them already was.
+    refused: Vec<String>,
+    /// The question each connection was last answered, so its repeat can be recognized.
+    answered: Vec<(String, String)>,
 }
 
 impl AskpassHistory {
+    /// Several hosts can connect at once, and each raises at most a handful of prompts.
+    const KEPT: usize = 16;
+
     /// Whether this connection has already been refused, so the prompt should be declined unasked.
     pub fn refuses(&self, session: &str) -> bool {
-        self.refused.as_deref() == Some(session)
+        self.refused.iter().any(|refused| refused == session)
     }
 
     pub fn refused(&mut self, session: &str) {
-        self.refused = Some(session.to_string());
-        self.answered = None;
+        self.answered.retain(|(answered, _)| answered != session);
+        if !self.refuses(session) {
+            self.refused.push(session.to_string());
+        }
+        if self.refused.len() > Self::KEPT {
+            self.refused.remove(0);
+        }
     }
 
     pub fn answered(&mut self, session: &str, prompt: &str) {
-        self.refused = None;
-        self.answered = Some((session.to_string(), prompt.to_string()));
+        self.refused.retain(|refused| refused != session);
+        self.answered.retain(|(answered, _)| answered != session);
+        self.answered
+            .push((session.to_string(), prompt.to_string()));
+        if self.answered.len() > Self::KEPT {
+            self.answered.remove(0);
+        }
     }
 
     /// Whether `prompt` is one connection asking again for something already answered — that is,
     /// whether the answer was rejected.
     pub fn is_retry_of(&self, session: &str, prompt: &str) -> bool {
         self.answered
-            .as_ref()
-            .is_some_and(|(last_session, last_prompt)| {
-                last_session == session && last_prompt == prompt
-            })
+            .iter()
+            .any(|(last_session, last_prompt)| last_session == session && last_prompt == prompt)
     }
 }
 
@@ -1123,12 +1108,9 @@ pub enum OverlayOrigin {
         selected_session: Option<(String, Option<crate::session::remote::RemoteTarget>)>,
         tab: SessionPickerTab,
         opened_host: Option<Box<crate::session::remote::RemoteTarget>>,
-        browse_selected: Option<(String, Option<crate::session::remote::RemoteTarget>)>,
+        browse_selected: Option<Box<SessionIdentity>>,
         tab_selected: Vec<(SessionPickerTab, SessionIdentity)>,
-    },
-    RemoteHosts {
-        query: String,
-        selected_target: Option<crate::session::remote::RemoteTarget>,
+        host: Option<Box<crate::session::remote::RemoteTarget>>,
     },
 }
 
@@ -1178,6 +1160,10 @@ impl SessionPickerState {
             opened_host: None,
             browse_selected: None,
             tab_selected: Vec::new(),
+            host: None,
+            pending_forget: None,
+            host_form: None,
+            visit: None,
         }
     }
 
@@ -1194,7 +1180,20 @@ impl SessionPickerState {
         match &self.tab {
             SessionPickerTab::All => true,
             SessionPickerTab::Host(target) => &entry.remote_target == target,
+            SessionPickerTab::Hosts => false,
         }
+    }
+
+    /// The highlighted session's index and row, on a tab that lists it. Row actions go through
+    /// here: `selected` keeps its last value while a host is highlighted.
+    pub fn selected_entry(&self) -> Option<(usize, &DiscoveredSession)> {
+        if self.host.is_some() {
+            return None;
+        }
+        self.entries
+            .get(self.selected)
+            .filter(|entry| self.in_tab(entry))
+            .map(|entry| (self.selected, entry))
     }
 
     /// Index of the active tab's first row.
@@ -1206,11 +1205,11 @@ impl SessionPickerState {
     /// in progress does not count: the tab is left on the row the search started from.
     pub fn switch_tab(&mut self, tab: SessionPickerTab) {
         let leaving = self.browse_selected.take().or_else(|| {
-            self.entries
-                .get(self.selected)
-                .filter(|entry| self.in_tab(entry))
-                .map(|entry| (entry.name.clone(), entry.remote_target.clone()))
+            self.selected_entry()
+                .map(|(_, entry)| (entry.name.clone(), entry.remote_target.clone()))
         });
+        self.host = None;
+        self.visit = None;
         let previous = std::mem::replace(&mut self.tab, tab);
         self.tab_selected.retain(|(tab, _)| *tab != previous);
         if let Some(identity) = leaving {

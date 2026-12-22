@@ -26,6 +26,9 @@ impl SelfUpdateState {
 pub enum UpdateChannel {
     /// rozi's own installer, run in this process: a real download, then the switch.
     Managed,
+    /// rozi-desktop's own installer, run in this process: downloads and activates the desktop
+    /// release (and updates a managed CLI alongside it when one is present).
+    ManagedDesktop,
     /// The package manager that owns this install, run as `command`. `source` is that channel,
     /// which is where the update looks for what it installed, and nowhere else.
     Command {

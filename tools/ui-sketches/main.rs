@@ -26,7 +26,7 @@ use tui_lipan::TestBackend;
 use tui_lipan::core::event::{MouseEvent, MouseKind};
 use tui_lipan::{FloatRect, KeyMods, Rect};
 
-const SCENARIOS: [(&str, &str, fn()); 25] = [
+const SCENARIOS: [(&str, &str, fn()); 26] = [
     (
         "dialogs",
         "one real example of each shared dialog, written beside the rozi-ui skill",
@@ -51,6 +51,11 @@ const SCENARIOS: [(&str, &str, fn()); 25] = [
         "session-picker",
         "All, host browsing, and tab-scoped session search",
         session_picker,
+    ),
+    (
+        "session-picker-hosts",
+        "the Hosts tab, a search across sessions and hosts, a connecting, a failed, and an edited host",
+        session_picker_hosts,
     ),
     (
         "session-picker-cached-hosts",
@@ -171,6 +176,10 @@ fn main() {
         }
     }
     rozi::test_support::isolate_user_dirs();
+    // Showing a host as connected or connecting starts a real ssh to it, and the names in the
+    // sketches may exist on somebody's network. With nothing on PATH none can start.
+    // SAFETY: no other thread is running yet.
+    unsafe { std::env::set_var("PATH", "") };
     for (name, _, run) in SCENARIOS {
         if all || requested.iter().any(|requested| requested == name) {
             // Rendering the full app tree needs more stack than a default thread has.
@@ -287,6 +296,10 @@ fn dialogs() {
     write(&mut picker, "search-picker");
 
     let mut tabs = backend();
+    // Without a command link no monitor starts on the connected host, whose failure would disarm
+    // the row. The first message installs it.
+    tabs.dispatch(Msg::RefreshPaintLayers).unwrap();
+    tabs.state_mut().command_link = None;
     session_picker(&mut tabs);
     write(&mut tabs, "tabbed-picker");
     tabs.send_key(key(KeyCode::Down)).unwrap();
@@ -699,6 +712,120 @@ fn sidebar_worktrees_fixture() -> TestBackend<AppRoot> {
 
 /// The shape of a real repository with agent worktrees nested inside it, one of them carrying a
 /// session that can be restored.
+/// Keys come before any host is opened, and `update_level` after: a key would also deliver the
+/// failure of the connection opening a host starts.
+fn session_picker_hosts() {
+    use rozi::msg::HostMsg;
+    use rozi::session::remote::RemoteTarget;
+    use rozi::state::{ConnectStage, HostProbe, SessionPickerState};
+
+    let alias = |name: &str| RemoteTarget::Alias(name.into());
+    let mut backend = TestBackend::new(AppRoot::default());
+    backend.set_viewport(viewport(100, 30));
+    let state = backend.state_mut();
+    state.config.animations.enabled = false;
+    state.config.animations.picker = rozi::layout::anim::PickerAnimationStyle::Off;
+    state.current_mut().session_name = Some("dev".into());
+    let hosts = ["workbox", "buildbox", "laptop"].map(alias);
+    state.remote.added_hosts = hosts.to_vec();
+    state
+        .remote
+        .hosts
+        .seed(&state.config.remote, &hosts, &[], &[]);
+    state.remote.ssh_config_hosts = ["worklab", "staging"].map(alias).to_vec();
+    let session = |name: &str, host: Option<&str>, panes| DiscoveredSession {
+        name: name.into(),
+        host: host.map(str::to_string),
+        remote_target: host.map(alias),
+        origin: Default::default(),
+        ephemeral: false,
+        status: DiscoveredSessionStatus::Running {
+            terminal_engine: None,
+            panes,
+            clients: 0,
+            has_layout: true,
+            effective_protocol: None,
+            rozi_version: None,
+        },
+    };
+    let open = |backend: &mut TestBackend<AppRoot>, target: &RemoteTarget| {
+        backend
+            .update_level(Msg::Host(HostMsg::Open(target.clone())))
+            .unwrap();
+        backend.state().remote.connection(target).unwrap().epoch
+    };
+    let shot = |backend: &mut TestBackend<AppRoot>, name: &str| {
+        backend.render();
+        write_png(backend, &format!("session-picker-hosts-{name}"));
+    };
+
+    let state = backend.state_mut();
+    state.show_session_picker = true;
+    state.session_picker = Some(SessionPickerState::new(vec![
+        session("dev", None, 3),
+        session("workspace-notes", None, 1),
+    ]));
+    // Typed rather than set: the search field owns its text while its tab stays open.
+    for (query, name) in [
+        ("work", "search"),
+        ("ssh -p 2222 dev@10.0.0.5", "typed"),
+        ("ssh -J jump dev", "refused"),
+    ] {
+        backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+        backend.render();
+        backend.update_level(Msg::SessionPickerTab(0)).unwrap();
+        backend.render();
+        for character in query.chars() {
+            backend
+                .send_key(tui_lipan::KeyEvent::new(
+                    tui_lipan::KeyCode::Char(character),
+                    KeyMods::NONE,
+                ))
+                .unwrap();
+        }
+        shot(&mut backend, name);
+    }
+    // Without a command link no monitor starts on a reached host.
+    backend.state_mut().command_link = None;
+    backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+    let epoch = open(&mut backend, &hosts[2]);
+    backend
+        .update_level(Msg::Host(HostMsg::Answered {
+            epoch,
+            rows: Err("connect to host laptop port 22: Connection timed out".into()),
+        }))
+        .unwrap();
+    shot(&mut backend, "failed");
+    let epoch = open(&mut backend, &hosts[0]);
+    backend
+        .update_level(Msg::Host(HostMsg::Answered {
+            epoch,
+            rows: Ok(vec![
+                session("api", Some("workbox"), 2),
+                session("review", Some("workbox"), 4),
+            ]),
+        }))
+        .unwrap();
+    assert_eq!(
+        backend.state().remote.hosts.get(&hosts[0]).unwrap().probe,
+        HostProbe::Reached
+    );
+    shot(&mut backend, "opened");
+    let epoch = open(&mut backend, &hosts[1]);
+    backend
+        .update_level(Msg::Host(HostMsg::Advanced {
+            epoch,
+            stage: ConnectStage::FindingRozi,
+        }))
+        .unwrap();
+    shot(&mut backend, "connecting");
+    backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+    shot(&mut backend, "tab");
+    backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+    backend.update_level(Msg::Host(HostMsg::Add)).unwrap();
+    shot(&mut backend, "form");
+}
+
 fn worktree_picker() {
     let mut backend = TestBackend::new(AppRoot::default());
     backend.state_mut().config.animations.picker = rozi::layout::anim::PickerAnimationStyle::Off;
@@ -1279,36 +1406,6 @@ fn session_picker() {
         write_png(
             &mut backend,
             &format!("session-picker-local-{width}x{height}"),
-        );
-    }
-    // Exercise the actual host-management route into the shared tabbed picker.
-    let target = RemoteTarget::Alias("workbox".into());
-    let mut remote = backend.state().session_picker.as_ref().unwrap().entries[0].clone();
-    remote.remote_target = Some(target.clone());
-    remote.host = Some(target.display_label());
-    backend.state_mut().remote.added_hosts.push(target.clone());
-    backend.dispatch(Msg::SessionPickerRemoteHosts).unwrap();
-    backend.state_mut().command_link = None;
-    let picker = backend.state_mut().remote_picker.as_mut().unwrap();
-    picker.probe_epoch = 1;
-    picker.host_probe = rozi::state::HostProbe::InFlight;
-    picker.probe_target = Some(target.clone());
-    backend
-        .update_level(Msg::RemoteHostSessionsDiscovered {
-            epoch: 1,
-            target: target.clone(),
-            rows: Ok(vec![remote]),
-        })
-        .unwrap();
-    backend
-        .update_level(Msg::RemotePickerHostActivate(target))
-        .unwrap();
-    for (width, height) in [(64, 22), (100, 30)] {
-        backend.set_viewport(viewport(width, height));
-        backend.render();
-        write_png(
-            &mut backend,
-            &format!("session-picker-from-host-{width}x{height}"),
         );
     }
 }

@@ -46,6 +46,14 @@ impl IpcConnection {
             Self::Local(_) => None,
         }
     }
+
+    /// [`PipedConnection::child_exit_code`]; `None` for a socket.
+    pub(crate) fn child_exit_code(&self, grace: std::time::Duration) -> Option<i32> {
+        match self {
+            Self::Piped(piped) => piped.child_exit_code(grace),
+            Self::Local(_) => None,
+        }
+    }
 }
 
 // `BoundEndpoint` is part of the plan's public abstraction surface and every call site that binds

@@ -12,7 +12,7 @@ use crate::state::State;
 const FALLBACK: &str = "rozi";
 
 pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
-    if ctx.state.config.window_title.is_empty() {
+    if ctx.state.placing_window || ctx.state.config.window_title.is_empty() {
         return;
     }
     let title = window_title(&ctx.state);

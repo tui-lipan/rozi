@@ -184,6 +184,15 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             crate::ops::workspace_drag::tab_drag_ended(&mut ctx.state);
             Update::none()
         }
+        Msg::WindowPlaced(title) => {
+            ctx.state.placing_window = false;
+            if ctx.state.config.window_title.is_empty() {
+                let _ = ctx.host().for_pane().set_title(&title);
+            } else {
+                host_title::sync(ctx);
+            }
+            Update::none()
+        }
         Msg::WindowOpened(result) => match result {
             Ok(_) => Update::none(),
             Err(error) => crate::pane::pty_events::notify_error(

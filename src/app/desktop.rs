@@ -90,6 +90,7 @@ pub unsafe fn run_desktop(
     apply_config_path(cli.config_path.clone());
     platform::server_lifecycle::check_host_supported().map_err(io::Error::other)?;
     platform::desktop_identity::set()?;
+    platform::desktop_drop::init();
 
     let companion = platform::paths::find_desktop_companion()?;
     let environment_warning = platform::login_environment::prepare_desktop_environment(&companion)

@@ -10,6 +10,7 @@ for its purpose, with its tests beside it.
 | `ci/` | Which pull requests run macOS, and retries of jobs GitHub left without a runner |
 | `conformance/` | Agent guide checks and cross-checks against other rozi repositories |
 | `docs-captures/` | The sandbox and scenes behind the website's screenshots and clips |
+| [pane-replay/](pane-replay/README.md) | A repeatable two-pane workload for renderer investigations, in a terminal or the desktop client |
 | `release/` | Release notes, third-party notices, and the pinned Zig install used by CI |
 | `ui-sketches/` | Headless renders of rozi chrome for visual review (`--example ui_sketches`) |
 

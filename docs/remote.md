@@ -39,47 +39,67 @@ rozi supports Linux, macOS, and Windows as both client and remote host. The loca
 `ssh` on `PATH`; installing rozi automatically onto a Windows host also needs `scp`. rozi downloads
 and verifies release files itself, so installing does not need `curl`, `tar`, or `unzip`.
 
-For a host you use regularly, add it in [Remote hosts](#manage-remote-hosts) instead of typing it
-each time. Use [`[remote.hosts.*]`](#configure-aliases-and-defaults) for a host that needs more
-settings, such as an identity file, extra `ssh` arguments, or a fixed binary path.
+rozi remembers each host it reaches, so you type an address once. Use
+[`[remote.hosts.*]`](#configure-aliases-and-defaults) for a host that needs more settings, such as an
+identity file, extra `ssh` arguments, or a fixed binary path.
 
-## Manage remote hosts
+## Connect from inside rozi
 
-Open **Sessions** (`Ctrl+A`, then `s`) and press `Ctrl+R` to open **Remote hosts**. It lists
-configured hosts, hosts you added, recently used hosts, hosts remembered for reconnecting, and hosts
-with a live attachment. Opening or
-returning to this list does not contact any machine.
+Open **Sessions** (`Ctrl+A`, then `s`), type a host, and press `Enter`:
 
-`Enter` opens **Sessions** with that host’s tab selected.
+```text
+╭Sessions───────────────────────────────────────────────╮
+│ work                                              4/4 │
+├───────────────────────────────────────────────────────┤
+│ Local   workbox   All   Hosts                         │
+│                                                       │
+│ ○ workspace-notes                              1 pane │
+│ ● workbox                                  2 sessions │
+│ ○ worklab                                  SSH config │
+│ ○ Connect to `work`                                   │
+```
 
-| Key | Remote hosts |
+A search lists matching sessions first, then hosts you have used, hosts named in `~/.ssh/config`, and
+the address you typed. An address can be an alias, `user@host`, `host:2222`, `ssh://user@host:2222`,
+or a pasted `ssh -p 2222 user@host`. Other `ssh` options are refused by name: put them in
+`~/.ssh/config`, which rozi's connections use.
+
+`Enter` opens the host's own tab and connects it. The tab shows how far the connection is
+(`Connecting…`, `Looking for rozi…`, `Listing sessions…`), then lists the host's sessions with the
+one you last used there selected. Press `Enter` again to attach to it, or to start a temporary shell
+when the host has no sessions. Opening a host never attaches to a session or starts one by itself.
+
+`Esc` while a host is connecting stops the attempt and goes back to your search. Hosts connect
+independently: you can open another one, or work in a session, while the first is still connecting.
+
+A host you typed is saved when rozi first reaches it. Until then it is listed only until rozi exits,
+so you can retry or correct it.
+
+`rozi --remote <host>` opens Sessions on the host's tab in the same way.
+
+## Manage hosts
+
+The **Hosts** tab in Sessions lists every host rozi knows: configured hosts, hosts you added or
+recently used, hosts remembered for reconnecting, and hosts with a live attachment. Press `Ctrl+R` in
+Sessions to go there. Opening it does not contact any machine.
+
+| Key | Hosts |
 | --- | --- |
-| `Enter` | Open the selected host’s Sessions tab, connecting first if needed |
+| `Enter` | Open the selected host's tab, connecting it first if needed |
 | `Ctrl+N` | Add a host |
 | `Ctrl+E` | Edit the selected host |
 | `Ctrl+R` | Reconnect a connected host and refresh its sessions |
 | `Ctrl+K` twice | Forget the selected host |
-| `Esc` | Cancel a connection in progress, otherwise return to the previous picker |
+| `Ctrl+X` | Disconnect the selected host, or stop connecting to it |
 
-The [Sessions picker](sessions.md#use-the-session-picker) provides session creation, switching,
-restart, kill, and disconnect actions. `Esc` closes Sessions; `Ctrl+R` opens host management.
-
-### Connect and open a host
-
-Press `Enter` on a host to open **Sessions** on its tab. A disconnected host connects first;
-a connected host opens immediately. Connection failures leave the host list open with the error
-on its row so you can retry or edit the host. Opening a host does not attach a session or start a
-shell; choose or create a session in Sessions.
-
-While a host is connecting, its row shows a spinner and `Connecting…`, and `Esc` cancels the
-attempt. One host connects at a time.
-
-`rozi --remote <host>` also opens Sessions on the host’s tab as soon as it connects.
-`Ctrl+R` reconnects and refreshes the host while staying on Remote hosts.
+`Ctrl+E`, `Ctrl+K`, and `Ctrl+X` also work on a host found by a search, and on a host's own tab while
+it lists no sessions. The [Sessions picker](sessions.md#use-the-session-picker) covers creating,
+switching, restarting, and killing sessions.
 
 ### Add a host
 
-Press `Ctrl+N`. The form has the same three fields as the host editor:
+Typing the host in a search is usually enough. To save one with its login and port spelled out,
+press `Ctrl+N` on the **Hosts** tab. The form has the same three fields as the host editor:
 
 ```text
 › Host       adam@10.0.0.5
@@ -93,7 +113,7 @@ Typing a login in the host field, as in `adam@10.0.0.5` or `ssh://adam@workbox:2
 
 `Tab` and `Shift+Tab` move between fields, `Enter` saves, and `Esc` cancels.
 
-rozi saves the host before it tries to connect, and keeps it whether or not the connection
+rozi saves a host added here before it tries to connect, and keeps it whether or not the connection
 succeeds. rozi never stores passwords; OpenSSH asks for one when needed.
 
 Added hosts are saved to `saved-hosts` in the state directory, which only you can read. If saving
@@ -101,21 +121,21 @@ fails, the host is still usable until rozi exits, and a warning explains why.
 
 ### When a connection fails
 
-The row stays in the list, marked `!` in the error colour with a short reason, and a toast shows the
-same message:
+The host stays listed with a short reason, on its own tab and in **Hosts**:
 
 ```text
 !  workbox                                       SSH login rejected
 ```
 
-The error stays on the row until the host connects or you retry, edit, or forget it. `Enter`
-retries, `Ctrl+E` edits the host, and `Ctrl+K` twice forgets it. See
+If you have moved on to something else, a toast reports the failure. The reason stays until the host
+connects or you retry, edit, or forget it. `Enter` retries, `Ctrl+E` edits the host, and `Ctrl+K`
+twice forgets it. See
 [Troubleshooting](#troubleshooting) for what each message means.
 
 ### Edit or forget a host
 
 `Ctrl+E` opens the host editor with the saved host, username, and port. Saving updates the entry in
-place and returns to the list without connecting. For aliases, keys, SSH agents, `ProxyJump`, and
+place. From the host's own tab it then connects the corrected host; from a list it does not. For aliases, keys, SSH agents, `ProxyJump`, and
 other advanced options, use `~/.ssh/config`.
 
 `Ctrl+K` twice forgets a host you added or one rozi remembers from a past connection. Forgetting
@@ -250,7 +270,8 @@ commands leave them out. To open a forward over rozi's connection, add it to the
 Windows clients do not share SSH connections and authenticate for each command.
 
 For a day after finding rozi on a host, rozi uses it without searching again. If it moved, or the day
-is over, the next connection searches once more. `Ctrl+R` in Remote hosts searches at once.
+is over, the next connection searches once more. `Ctrl+R` on a connected
+host in the **Hosts** tab searches at once.
 
 ## Choose an install policy
 
@@ -417,8 +438,8 @@ a connection. rozi never automatically contacts a host you haven't connected.
 By default, hosts you deliberately connected reconnect when rozi starts. Their tabs and last-seen sessions appear immediately while the connections happen in the
 background. rozi displays no SSH prompts and installs nothing during automatic reconnects.
 Configuring a host or launching with `--remote` alone does not add it to future launches. Adding
-and successfully connecting a host, opening it from Remote hosts, or connecting it from the
-Sessions sidebar does. A failed attempt is remembered only after that host connects successfully.
+and successfully connecting a host, opening it from Sessions, or connecting it from the
+sidebar does. A failed attempt is remembered only after that host connects successfully.
 
 Disconnect a host with `Ctrl+X` in Sessions or its sidebar close button to stop reconnecting it on
 future launches. Other windows keep their own connections until you disconnect them. Set
@@ -430,8 +451,8 @@ background, and its last session list stays visible with rows marked `Last seen`
 it without contacting the host; if the host still reports the session later, it is listed again.
 
 Background reconnects never prompt. SSH login and host-key failures wait for you to reconnect.
-If a host needs a password or host-key approval, select it in
-Remote hosts and reconnect with `Enter`, or `Ctrl+R` if it still shows connected; unless
+If a host needs a password or host-key approval, select it in the
+**Hosts** tab and reconnect with `Enter`, or `Ctrl+R` if it still shows connected; unless
 `[remote] batch_mode = true`, the SSH dialog then handles the prompt.
 
 If the host's rozi is too old to be monitored, the host shows an error until you update rozi there

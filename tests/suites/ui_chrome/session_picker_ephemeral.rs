@@ -110,7 +110,7 @@ fn nothing_to_pick_puts_the_scratch_session_on_enter() {
 }
 
 #[test]
-fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
+fn unmatched_queries_offer_a_host_to_connect_and_the_session_actions() {
     on_a_big_stack(|| {
         for target in [
             None,
@@ -125,30 +125,25 @@ fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
                     Some(rozi::session::naming::ephemeral_session_name());
                 state.current_mut().session_attached = true;
                 state.show_session_picker = true;
-                let mut picker =
-                    SessionPickerState::new(vec![session_row("dev")]).on_tab(target.clone());
-                picker.input.set_text("Efefef");
-                state.session_picker = Some(picker);
+                state.session_picker =
+                    Some(SessionPickerState::new(vec![session_row("dev")]).on_tab(target.clone()));
             }
+            backend
+                .dispatch(Msg::SessionPickerQueryChanged("Efefef".into()))
+                .unwrap();
             let rendered = screen(&mut backend);
-            assert!(
-                rendered.contains("No sessions match `Efefef`"),
-                "{rendered}"
-            );
+            assert!(rendered.contains("Connect to `Efefef`"), "{rendered}");
             let host = target.as_ref().map_or("Local", |_| "workbox");
             for hint in [
                 format!("new on {host} Ctrl+N"),
                 format!("ephemeral shell on {host} Ctrl+T"),
                 "name current Ctrl+S".into(),
-                "remote hosts Ctrl+R".into(),
+                "hosts Ctrl+R".into(),
+                "connect Enter".into(),
             ] {
                 assert!(rendered.contains(&hint), "missing {hint}: {rendered}");
             }
             assert!(!rendered.contains("shell Enter"), "{rendered}");
-            backend
-                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
-                .unwrap();
-            assert!(backend.state().show_session_picker);
             assert!(backend.state().current().pending_session_attach.is_none());
             assert!(backend.state().rename_session.is_none());
             assert_eq!(
@@ -185,12 +180,10 @@ fn unmatched_queries_offer_recovery_actions_and_leave_enter_inactive() {
             backend
                 .send_key(KeyEvent::new(KeyCode::Char('r'), KeyMods::CTRL))
                 .unwrap();
-            assert!(backend.state().remote_picker.is_some());
-            backend.dispatch(Msg::CloseRemotePicker).unwrap();
             let picker = backend.state().session_picker.as_ref().unwrap();
-            assert_eq!(picker.input.text(), "Efefef");
-            assert_eq!(picker.tab.remote_target(), target.as_ref());
+            assert_eq!(picker.tab, rozi::state::SessionPickerTab::Hosts);
             if target.is_none() {
+                backend.dispatch(Msg::SessionPickerTab(0)).unwrap();
                 screen(&mut backend);
                 backend
                     .send_key(KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL))
@@ -526,7 +519,7 @@ fn search_filters_only_the_selected_host_or_all() {
         let found = screen(&mut backend);
         let picker = backend.state().session_picker.as_ref().unwrap();
         assert_eq!(picker.tab, SessionPickerTab::Host(None));
-        assert!(found.contains("No sessions match"), "{found}");
+        assert!(found.contains("Connect to `dev@workbox`"), "{found}");
         for _ in "dev@workbox".chars() {
             backend
                 .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
@@ -545,7 +538,7 @@ fn search_filters_only_the_selected_host_or_all() {
             .unwrap();
         let scoped = screen(&mut backend);
         assert!(!scoped.contains("api@buildbox"), "{scoped}");
-        assert!(scoped.contains("No sessions match"), "{scoped}");
+        assert!(scoped.contains("Connect to `api`"), "{scoped}");
         assert_eq!(
             backend
                 .state()

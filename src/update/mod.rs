@@ -1,7 +1,7 @@
 mod attach;
 pub(crate) mod drag_and_drop;
 pub(crate) mod host_title;
-mod hosts;
+pub(crate) mod hosts;
 mod local_agents;
 pub(crate) use attach::spawn_state_panes_on_session;
 pub(crate) mod keybindings;
@@ -10,7 +10,7 @@ pub(crate) use overlays::discard_settings_choice;
 mod panes;
 mod ports;
 mod prompts;
-pub(crate) use prompts::cancel_attach_askpass;
+pub(crate) use prompts::{cancel_attach_askpass, cancel_connect_askpass};
 mod services;
 pub(crate) mod session;
 pub(crate) mod sharing;
@@ -548,7 +548,6 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         }
         Msg::SessionPickerTab(index) => crate::ops::session::select_session_picker_tab(ctx, index),
         Msg::SessionPickerEphemeral => crate::ops::session::open_ephemeral_session(ctx),
-        Msg::SessionPickerConnectHost => crate::ops::session::connect_session_picker_host(ctx),
         Msg::SessionPickerCreateFromQuery => prompts::session_picker_create_from_query(ctx),
         Msg::RemoteSessionKilled { entry, result } => {
             crate::ops::session::lifecycle::remote_session_killed(ctx, entry, result)
@@ -558,8 +557,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SessionPickerDisconnectAttachment => {
             prompts::session_picker_disconnect_attachment(ctx)
         }
-        Msg::SessionPickerDisconnectHost => prompts::session_picker_disconnect_host(ctx),
-        Msg::SessionPickerRemoteHosts => prompts::session_picker_remote_hosts(ctx),
+        Msg::Host(msg) => crate::ops::session::remotes::handle(ctx, msg),
         Msg::SessionPickerNameCurrent => prompts::session_picker_name_current(ctx),
         Msg::AgentPickerTab(index) => crate::ops::agents::select_tab(ctx, index),
         Msg::CloseAgentPicker => crate::ops::agents::close_agent_picker(ctx),
@@ -609,33 +607,6 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::AgentPickerActivateOther(location) => {
             crate::ops::agents::activate(ctx, location, true)
         }
-        Msg::CloseRemotePicker => crate::ops::session::remotes::close_remote_picker(ctx),
-        Msg::RemotePickerHostQueryChanged(query) => {
-            crate::ops::session::remotes::host_query_changed(ctx, query)
-        }
-        Msg::RemotePickerHostSelect(target) => {
-            crate::ops::session::remotes::host_selected(ctx, target)
-        }
-        Msg::RemoteStartupActivate(target) => {
-            crate::ops::session::remotes::startup_activate_host(ctx, target)
-        }
-        Msg::RemotePickerHostActivate(target) => {
-            crate::ops::session::remotes::activate_host(ctx, target)
-        }
-        Msg::RemotePickerNewHost => crate::ops::session::remotes::open_add_host_form(ctx),
-        Msg::RemotePickerEditHost => crate::ops::session::remotes::open_edit_host_form(ctx),
-        Msg::RemotePickerReconnectHost => crate::ops::session::remotes::reconnect_host(ctx),
-        Msg::RemotePickerForgetHost => crate::ops::session::remotes::forget_host(ctx),
-        Msg::HostFormChanged(field, event) => {
-            crate::ops::session::remotes::host_form_changed(ctx, field, event)
-        }
-        Msg::SubmitHostForm => crate::ops::session::remotes::submit_host_form(ctx),
-        Msg::CloseHostForm => crate::ops::session::remotes::close_host_form(ctx),
-        Msg::RemoteHostSessionsDiscovered {
-            epoch,
-            target,
-            rows,
-        } => crate::ops::session::remotes::apply_host_discovery(ctx, epoch, target, rows),
         Msg::RemoteInstallProgress { target, installing } => {
             ctx.state.remote.hosts.set_installing(&target, installing);
             Update::full()
@@ -650,9 +621,21 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             id,
             session,
             attach_epoch,
+            connect_epoch,
             kind,
             prompt,
-        } => prompts::askpass_prompt(ctx, id, session, attach_epoch, kind, prompt),
+        } => prompts::askpass_prompt(
+            ctx,
+            crate::state::AskpassPrompt {
+                id,
+                session,
+                attach_epoch,
+                connect_epoch,
+                kind,
+                prompt,
+                error: None,
+            },
+        ),
         Msg::RemoteAskpassExpired { id } => prompts::askpass_expired(ctx, id),
         Msg::RemoteAskpassChanged(event) => prompts::askpass_changed(ctx, event),
         Msg::SubmitRemoteAskpass => prompts::submit_askpass(ctx),

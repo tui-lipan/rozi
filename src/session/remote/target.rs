@@ -171,6 +171,72 @@ fn looks_like_endpoint(raw: &str) -> bool {
         })
 }
 
+/// Why text typed where a host is expected names none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TypedTargetError {
+    /// Not an address, or not one yet, which is all there is to say about a half-typed line.
+    NotAHost,
+    /// Something was asked for that rozi will not do, and dropping it silently would connect to
+    /// something else than was typed.
+    Refused(String),
+}
+
+/// Read a host the way people type or paste one: an alias, `[user@]host[:port]`, `ssh://…`, or an
+/// `ssh` command line with nothing but `-p PORT` and a destination.
+///
+/// Not an ssh argument parser. Every other option belongs in `~/.ssh/config`, which rozi's
+/// connections read, so it is refused by name rather than ignored.
+pub(crate) fn parse_typed_target(raw: &str) -> Result<RemoteTarget, TypedTargetError> {
+    use TypedTargetError::{NotAHost, Refused};
+
+    if raw.chars().any(char::is_control) {
+        return Err(NotAHost);
+    }
+    let mut words = raw.split_whitespace().peekable();
+    let command = words.next_if(|word| *word == "ssh").is_some();
+    let mut port = None;
+    let mut destination = None;
+    while let Some(word) = words.next() {
+        if let Some(attached) = word.strip_prefix("-p") {
+            let value = match attached {
+                "" => words.next().ok_or(NotAHost)?,
+                attached => attached,
+            };
+            let parsed = value.parse::<u16>().ok().filter(|port| *port != 0);
+            port = Some(parsed.ok_or_else(|| Refused(format!("Invalid port `{value}`")))?);
+        } else if word.starts_with('-') {
+            return Err(if command {
+                Refused(format!("Set `{word}` in ~/.ssh/config, not here"))
+            } else {
+                NotAHost
+            });
+        } else if destination.replace(word).is_some() {
+            return Err(if command {
+                Refused("Type only the host, without a command to run".to_string())
+            } else {
+                NotAHost
+            });
+        }
+    }
+    let destination = destination.ok_or(NotAHost)?;
+    let plain = |ch: char| ch.is_alphanumeric() || "._-+~%:@[]/".contains(ch);
+    if !destination.chars().all(plain) {
+        return Err(NotAHost);
+    }
+    let target = parse_remote_target(destination).map_err(|_| NotAHost)?;
+    // `ssh` would read either as an option, or resolve it to nothing.
+    if target.host().starts_with('-') || target.user().is_some_and(|user| user.starts_with('-')) {
+        return Err(NotAHost);
+    }
+    match port {
+        None => Ok(target),
+        Some(_) if target.port().is_some() => Err(Refused("The port is given twice".to_string())),
+        Some(port) => {
+            RemoteTarget::from_parts(target.host(), target.user(), Some(port)).map_err(|_| NotAHost)
+        }
+    }
+}
+
 /// Validate a target assembled by a caller rather than parsed from the CLI. Target components are
 /// passed to local `ssh` as arguments and may legitimately contain punctuation used by normal host
 /// aliases, but control characters must never cross a remote-command boundary or reach a terminal.
@@ -451,5 +517,76 @@ mod tests {
             parse_remote_target("workbox").unwrap().display_label(),
             "workbox"
         );
+    }
+
+    #[test]
+    fn typed_hosts_read_the_way_people_write_them() {
+        let url = |user: Option<&str>, host: &str, port| RemoteTarget::Url {
+            user: user.map(str::to_string),
+            host: host.to_string(),
+            port,
+        };
+        for (typed, expected) in [
+            ("workbox", RemoteTarget::Alias("workbox".into())),
+            ("ssh workbox", RemoteTarget::Alias("workbox".into())),
+            ("dev@workbox", url(Some("dev"), "workbox", None)),
+            ("workbox:2222", url(None, "workbox", Some(2222))),
+            ("  ssh  dev@workbox ", url(Some("dev"), "workbox", None)),
+            (
+                "ssh -p 2222 dev@workbox",
+                url(Some("dev"), "workbox", Some(2222)),
+            ),
+            (
+                "dev@workbox -p2222",
+                url(Some("dev"), "workbox", Some(2222)),
+            ),
+            (
+                "ssh://dev@workbox:22",
+                url(Some("dev"), "workbox", Some(22)),
+            ),
+            ("[::1]:2222", url(None, "::1", Some(2222))),
+        ] {
+            assert_eq!(parse_typed_target(typed), Ok(expected), "{typed}");
+        }
+    }
+
+    /// An option dropped in silence would connect somewhere other than where the user asked, and a
+    /// word ssh reads as an option must never become a destination.
+    #[test]
+    fn typed_ssh_options_are_refused_and_half_typed_lines_are_not() {
+        for typed in [
+            "ssh -L 80:db:80 workbox",
+            "ssh -oProxyCommand=evil workbox",
+            "ssh workbox uptime",
+            "ssh -p 0 workbox",
+            "ssh -p many workbox",
+            "ssh -p 22 workbox:23",
+        ] {
+            assert!(
+                matches!(parse_typed_target(typed), Err(TypedTargetError::Refused(_))),
+                "{typed}"
+            );
+        }
+        for typed in [
+            "",
+            "ssh",
+            "ssh -p",
+            "dev@",
+            "two words",
+            "-oProxyCommand=evil",
+            "-l@workbox",
+            "ssh://-oProxyCommand=evil",
+            "ssh://dev@-workbox",
+            "work*",
+            "$(id)",
+            "http://workbox",
+            "work\u{1b}box",
+        ] {
+            assert_eq!(
+                parse_typed_target(typed),
+                Err(TypedTargetError::NotAHost),
+                "{typed}"
+            );
+        }
     }
 }

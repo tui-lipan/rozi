@@ -24,6 +24,7 @@ fn askpass_backend(kind: AskpassKind, prompt: &str) -> TestBackend<AppRoot> {
             id: 7,
             session: "ssh-1".to_string(),
             attach_epoch: None,
+            connect_epoch: None,
             kind,
             prompt: prompt.to_string(),
         })
@@ -51,12 +52,13 @@ fn prompt_msg(id: u64, session: &str, prompt: &str) -> rozi::Msg {
         id,
         session: session.to_string(),
         attach_epoch: None,
+        connect_epoch: None,
         kind: AskpassKind::Secret,
         prompt: prompt.to_string(),
     }
 }
 
-/// A backend with the remote host picker open, which is where an ssh prompt is raised from.
+/// A backend with the picker's Hosts tab open, which is where an ssh prompt is raised from.
 fn picker_backend() -> TestBackend<AppRoot> {
     rozi::test_support::isolate_user_dirs();
     let mut backend = TestBackend::new(AppRoot::default());
@@ -68,8 +70,8 @@ fn picker_backend() -> TestBackend<AppRoot> {
         h: 30,
     });
     backend
-        .dispatch(rozi::Msg::SessionPickerRemoteHosts)
-        .expect("open the remote picker");
+        .dispatch(rozi::Msg::Host(rozi::msg::HostMsg::Browse))
+        .expect("open the hosts tab");
     backend
 }
 
@@ -197,11 +199,11 @@ fn an_expired_prompt_is_dropped_without_disturbing_the_queue() {
 /// The prompt stacks on the picker that provoked it and fades it back, rather than replacing it:
 /// the picker keeps its state and the user returns to exactly what they left.
 #[test]
-fn the_prompt_stacks_on_the_remote_picker_and_leaves_it_mounted() {
+fn the_prompt_stacks_on_the_session_picker_and_leaves_it_mounted() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = picker_backend();
         let frame = rendered_lines(&mut backend);
-        assert!(frame.contains("Remote hosts"), "picker is up:\n{frame}");
+        assert!(frame.contains("Search hosts"), "picker is up:\n{frame}");
 
         backend
             .dispatch(prompt_msg(7, "ssh-1", "dev@workbox's password: "))
@@ -215,7 +217,7 @@ fn the_prompt_stacks_on_the_remote_picker_and_leaves_it_mounted() {
             "the picker's frame is still drawn behind it:\n{frame}"
         );
         assert!(
-            backend.state().remote_picker.is_some(),
+            backend.state().session_picker.is_some(),
             "and its state is untouched"
         );
 
@@ -223,7 +225,7 @@ fn the_prompt_stacks_on_the_remote_picker_and_leaves_it_mounted() {
             .dispatch(rozi::Msg::CancelRemoteAskpass)
             .expect("refuse the prompt");
         let frame = rendered_lines(&mut backend);
-        assert!(frame.contains("Remote hosts"), "picker returns:\n{frame}");
+        assert!(frame.contains("Search hosts"), "picker returns:\n{frame}");
         assert!(!frame.contains("dev@workbox"), "prompt is gone:\n{frame}");
     });
 }
@@ -255,49 +257,57 @@ fn refusing_one_prompt_silences_the_retries_behind_it() {
     });
 }
 
-/// Refusing gives up on the probe that raised the prompt, so the picker stops spinning on a
-/// connection the user has just called off.
+/// Refusing gives up on the connection that raised the prompt and on no other, so the picker stops
+/// spinning on a host the user has just called off while the rest carry on.
 #[test]
-fn refusing_a_prompt_gives_up_on_the_host_probe() {
+fn refusing_a_prompt_gives_up_on_that_host_only() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = picker_backend();
-        // `update_level` throughout, not `dispatch`: activating starts a real SSH probe of
-        // `workbox`, and `dispatch` keeps draining replies. Whenever that probe failed fast enough,
-        // its failure ended the probe before the refusal could, and the test passed or failed on
-        // the race. `update_level` never reads the reply, so only the refusal can end it.
-        backend
-            .update_level(rozi::Msg::RemotePickerHostActivate(
-                rozi::session::remote::RemoteTarget::Alias("workbox".to_string()),
-            ))
-            .expect("activate the host");
-        assert!(
+        // `update_level` throughout, not `dispatch`: opening a host starts a real SSH probe, and
+        // `dispatch` keeps draining replies. Whenever that probe failed fast enough, its failure
+        // ended the probe before the refusal could, and the test passed or failed on the race.
+        // `update_level` never reads the reply, so only the refusal can end it.
+        let mut prompts = Vec::new();
+        for (id, name) in [(7, "workbox"), (8, "buildbox")] {
+            let target = rozi::session::remote::RemoteTarget::Alias(name.to_string());
             backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .is_some_and(|picker| {
-                    matches!(picker.host_probe, rozi::state::HostProbe::InFlight)
-                }),
-            "the probe is in flight"
-        );
-
-        backend
-            .update_level(prompt_msg(7, "ssh-1", "dev@workbox's password: "))
-            .expect("dispatch prompt");
+                .update_level(rozi::Msg::Host(rozi::msg::HostMsg::Open(target.clone())))
+                .expect("open the host");
+            let connection = backend.state().remote.connection(&target);
+            let epoch = connection.expect("the host is connecting").epoch;
+            let prompt = rozi::Msg::RemoteAskpassPrompt {
+                id,
+                session: format!("ssh-{name}"),
+                attach_epoch: None,
+                connect_epoch: Some(epoch),
+                kind: AskpassKind::Secret,
+                prompt: format!("dev@{name}'s password: "),
+            };
+            backend.update_level(prompt.clone()).expect("ask");
+            prompts.push((target, prompt));
+        }
         backend
             .update_level(rozi::Msg::CancelRemoteAskpass)
-            .expect("refuse");
+            .expect("refuse the first");
 
-        assert!(
-            backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .is_some_and(|picker| {
-                    !matches!(picker.host_probe, rozi::state::HostProbe::InFlight)
-                }),
-            "the picker is no longer connecting"
-        );
+        let (refused, late) = &prompts[0];
+        let (other, _) = &prompts[1];
+        assert!(!backend.state().remote.is_connecting(refused));
+        assert!(backend.state().remote.is_connecting(other));
+        let shown = backend.state().askpass.as_ref().map(|open| open.current.id);
+        assert_eq!(shown, Some(8), "the other host's question comes up");
+
+        // The refused host's next ssh belongs to a connection that is over.
+        backend.update_level(late.clone()).expect("ask late");
+        assert!(backend.state().askpass.as_ref().unwrap().queued.is_empty());
+
+        // Stopping a connection takes the question it is waiting on along.
+        backend
+            .update_level(rozi::Msg::CloseSessionPicker)
+            .expect("Esc on the connecting host");
+        assert!(!backend.state().remote.is_connecting(other));
+        assert!(backend.state().askpass.is_none());
+        assert!(backend.state().show_session_picker);
     });
 }
 
@@ -425,8 +435,8 @@ fn an_accepted_install_shows_the_host_as_installing() {
             .hosts
             .insert("workbox".into(), rozi::config::RemoteHostConfig::default());
         backend
-            .dispatch(rozi::Msg::SessionPickerRemoteHosts)
-            .expect("open the remote picker");
+            .dispatch(rozi::Msg::Host(rozi::msg::HostMsg::Browse))
+            .expect("open the hosts tab");
         let target = rozi::session::remote::RemoteTarget::Alias("workbox".into());
         backend
             .dispatch(rozi::Msg::RemoteInstallProgress {
@@ -537,6 +547,7 @@ fn remote_install_policy_and_abandoned_probes_do_not_open_a_modal() {
                     id: 100,
                     session: "install-policy".into(),
                     attach_epoch: None,
+                    connect_epoch: None,
                     kind: AskpassKind::Install { probe_epoch: None },
                     prompt: "Host: workbox".into(),
                 })
@@ -549,6 +560,7 @@ fn remote_install_policy_and_abandoned_probes_do_not_open_a_modal() {
                 id: 101,
                 session: "abandoned-install".into(),
                 attach_epoch: None,
+                connect_epoch: None,
                 kind: AskpassKind::Install {
                     probe_epoch: Some(u64::MAX),
                 },
@@ -567,18 +579,19 @@ fn row_of(frame: &str, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("`{needle}` is on screen:\n{frame}"))
 }
 
-/// Raised over Remote hosts, the install offer is a card stacked on that list and drops one row
+/// Raised over Sessions, the install offer is a card stacked on that list and drops one row
 /// below its top, the way every stacked card does. Over the panes it is centred like any dialog.
 #[test]
 fn an_ssh_prompt_over_a_dialog_sits_one_row_below_its_top() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = picker_backend();
-        let parent_top = row_of(&rendered_lines(&mut backend), "Remote hosts");
+        let parent_top = row_of(&rendered_lines(&mut backend), "Sessions");
         backend
             .dispatch(rozi::Msg::RemoteAskpassPrompt {
                 id: 9,
                 session: "ssh-1".into(),
                 attach_epoch: None,
+                connect_epoch: None,
                 kind: AskpassKind::Install { probe_epoch: None },
                 prompt: "Host: dev@workbox".into(),
             })

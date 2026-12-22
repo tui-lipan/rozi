@@ -219,8 +219,8 @@ fn selected_profile(picker: &ProfilePickerState) -> Option<&crate::config::Profi
         .filter(|entry| query.is_empty() || entry.name.to_ascii_lowercase().contains(&query))
 }
 
-pub(super) fn render_ephemeral_session_item(
-    item: &SearchItem<usize>,
+pub(super) fn render_ephemeral_session_item<T: Clone + PartialEq + 'static>(
+    item: &SearchItem<T>,
     label_style: &Style,
     description_style: &Style,
 ) -> ListItem {

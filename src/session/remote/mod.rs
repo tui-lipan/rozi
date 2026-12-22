@@ -17,6 +17,7 @@ pub(crate) mod peer_bridge;
 mod preamble;
 mod proxy;
 pub(crate) use proxy::fresh_server_nonce;
+pub(crate) mod ssh_config;
 mod target;
 pub mod worktrees;
 
@@ -40,7 +41,9 @@ pub use target::{
     MAX_PEER_IDENTITY_LEN, RemoteTarget, parse_remote_target, valid_peer_identity,
     valid_peer_remote,
 };
-pub(crate) use target::{validate_remote_executable_token, validate_remote_target};
+pub(crate) use target::{
+    TypedTargetError, parse_typed_target, validate_remote_executable_token, validate_remote_target,
+};
 
 use crate::config::{RemoteConfig, RemoteHostConfig};
 

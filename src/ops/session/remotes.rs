@@ -1,8 +1,9 @@
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
+use crate::msg::HostMsg;
 use crate::session::remote::RemoteTarget;
-use crate::state::{RemotePickerState, SessionPickerTab};
+use crate::state::{ConnectStage, HostProbe, HostVisit, SessionPickerRow, SessionPickerTab};
 
 /// Record only a deliberate connection that reached its host, never background reconnects.
 pub(crate) fn remember_host(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
@@ -90,165 +91,332 @@ fn move_reconnect_host(ctx: &mut Context<AppRoot>, old: &RemoteTarget, new: &Rem
     }
 }
 
-fn host_discovery_command(
-    link: &tui_lipan::Link<crate::Msg>,
+pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: HostMsg) -> Update {
+    match msg {
+        HostMsg::Browse => browse_hosts(ctx),
+        HostMsg::Select(target) => select_host(ctx, target),
+        HostMsg::Open(target) => open_host(ctx, target),
+        HostMsg::Add => open_add_host_form(ctx),
+        HostMsg::Edit => open_edit_host_form(ctx),
+        HostMsg::Reconnect => reconnect_host(ctx),
+        HostMsg::Forget => forget_host(ctx),
+        HostMsg::Disconnect => super::disconnect_selected_host(ctx),
+        HostMsg::FormChanged(field, event) => host_form_changed(ctx, field, event),
+        HostMsg::SubmitForm => submit_host_form(ctx),
+        HostMsg::CloseForm => close_host_form(ctx),
+        HostMsg::Advanced { epoch, stage } => {
+            if ctx.state.remote.advance_connection(epoch, stage) {
+                Update::full()
+            } else {
+                Update::none()
+            }
+        }
+        HostMsg::Answered { epoch, rows } => apply_host_answer(ctx, epoch, rows),
+        HostMsg::SshConfigRead(hosts) => {
+            ctx.state.remote.ssh_config_hosts = hosts;
+            keep_highlight_visible(ctx);
+            Update::full()
+        }
+    }
+}
+
+/// Reach `target` and list its sessions, reporting each step as attempt `epoch`.
+pub(crate) fn run_connection(
+    link: CommandLink<crate::Msg>,
     epoch: u64,
     target: RemoteTarget,
     remote_config: crate::config::RemoteConfig,
-) -> Command {
-    crate::ops::session::discovery::note_remote_probe_request(&target);
-    link.command(move |link: CommandLink<crate::Msg>| {
-        std::thread::spawn(move || {
-            // A rozi found on this host before answers in one command. Without one, or once it
-            // stopped working, the host is probed, and offered an install when it has none.
-            let assumed =
-                crate::session::discovery::discover_with_assumed_binary(&target, &remote_config);
-            let rows = assumed
-                .unwrap_or_else(|| {
-                    crate::session::remote::ensure_remote_binary_in_ui(
-                        &target,
-                        &remote_config,
-                        Some(epoch),
-                    )
-                    .map_err(std::io::Error::other)
-                    .and_then(|_| {
-                        crate::ops::session::discover_remote_host_sessions(&target, &remote_config)
-                    })
-                })
-                .map_err(|error| error.to_string());
-            link.send(crate::Msg::RemoteHostSessionsDiscovered {
-                epoch,
-                target,
-                rows,
-            });
-        });
-    })
-}
-
-fn install_remote_hosts(ctx: &mut Context<AppRoot>, query: String, selected: Option<RemoteTarget>) {
-    crate::ops::session::seed_host_registry(ctx);
-    let selected = selected
-        .filter(|target| ctx.state.remote.hosts.get(target).is_some())
-        .or_else(|| {
-            ctx.state
-                .remote
-                .hosts
-                .iter()
-                .next()
-                .map(|entry| entry.target.clone())
-        });
-    let mut picker = RemotePickerState::new(selected);
-    let cursor = query.len();
-    picker.host_input.set_text(query);
-    picker.host_input.set_cursor(cursor);
-    picker.host_input.set_anchor(None);
-    ctx.state.remote_picker = Some(picker);
-    ctx.state.show_session_picker = false;
-    ctx.state.session_picker = None;
-    ctx.state.commands_dirty = true;
-    crate::ops::focus::request_remote_picker_focus(ctx);
-}
-
-fn abandon_remote_probe(state: &mut crate::state::State) {
-    let target = state.remote_picker.as_ref().and_then(|picker| {
-        matches!(picker.host_probe, crate::state::HostProbe::InFlight)
-            .then(|| picker.probe_target.clone())
-            .flatten()
-    });
-    if let Some(target) = &target {
-        state.remote.disarm_reconnect(target);
-    }
-    if let Some(target) = target
-        && matches!(
-            state.remote.hosts.get(&target).map(|entry| &entry.probe),
-            Some(crate::state::HostProbe::InFlight)
-        )
-        && let Some(entry) = state.remote.hosts.get_mut(&target)
-    {
-        entry.probe = crate::state::HostProbe::Idle;
-    }
-    if let Some(picker) = state.remote_picker.as_mut() {
-        picker.host_probe = crate::state::HostProbe::Idle;
-        picker.probe_target = None;
-    }
-}
-
-pub(crate) fn dismiss_remote_picker(state: &mut crate::state::State) {
-    abandon_remote_probe(state);
-    state.remote_picker = None;
-}
-
-/// Open the local known-host registry. This deliberately schedules no discovery; contacting a
-/// machine is an explicit consequence of activating its row.
-pub(crate) fn open_remote_hosts(ctx: &mut Context<AppRoot>) -> Update {
-    ctx.state.overlay_return = crate::ops::overlay_return::picker_origin(&ctx.state);
-    install_remote_hosts(ctx, String::new(), None);
-    Update::full()
-}
-
-/// Open the remote picker at launch with `target` selected, ready for the activation the startup
-/// command sends next.
-///
-/// Installed synchronously so `--remote <host>` is already showing that host's row while the first
-/// probe is still in flight — a launch that named a machine must never look like a generic host
-/// list. No discovery is scheduled here; the activation does that, on the same path an Enter on the
-/// row takes.
-pub(crate) fn open_startup_remote_picker(
-    ctx: &mut Context<AppRoot>,
-    target: RemoteTarget,
-    resume: Option<String>,
 ) {
-    install_remote_hosts(ctx, String::new(), Some(target));
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        picker.startup_resume = resume;
+    std::thread::spawn(move || {
+        crate::session::remote::askpass::scope_thread_to_connection(epoch);
+        let advance = |stage| link.send(crate::Msg::Host(HostMsg::Advanced { epoch, stage }));
+        // A rozi found on this host before answers in one command. Without one, or once it
+        // stopped working, the host is probed, and offered an install when it has none.
+        let assumed =
+            crate::session::discovery::discover_with_assumed_binary(&target, &remote_config);
+        let rows = assumed
+            .unwrap_or_else(|| {
+                advance(ConnectStage::FindingRozi);
+                crate::session::remote::ensure_remote_binary_in_ui(
+                    &target,
+                    &remote_config,
+                    Some(epoch),
+                )
+                .map_err(std::io::Error::other)
+                .and_then(|_| {
+                    advance(ConnectStage::ListingSessions);
+                    crate::ops::session::discover_remote_host_sessions(&target, &remote_config)
+                })
+            })
+            .map_err(|error| error.to_string());
+        link.send(crate::Msg::Host(HostMsg::Answered { epoch, rows }));
+    });
+}
+
+/// Read the hosts `~/.ssh/config` names, off the UI thread: a home directory can be a network
+/// mount. The names already known stay on offer until the answer arrives.
+pub(crate) fn read_ssh_config(link: CommandLink<crate::Msg>) {
+    let env = crate::platform::paths::PlatformEnv::from_process();
+    let Some(home) = env
+        .home
+        .or_else(|| crate::platform::paths::home_directory().map(Into::into))
+    else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let hosts = crate::session::remote::ssh_config::hosts(&home);
+        link.send(crate::Msg::Host(HostMsg::SshConfigRead(hosts)));
+    });
+}
+
+/// Contact `target`, unless a connection to it is already under way. Hosts connect independently,
+/// so another one being slow holds nothing up.
+fn connect(ctx: &mut Context<AppRoot>, target: &RemoteTarget) -> Update {
+    let Some(epoch) = ctx.state.remote.begin_connection(target, None) else {
+        return Update::full();
+    };
+    crate::ops::session::discovery::note_remote_probe_request(target);
+    let target = target.clone();
+    let remote_config = ctx.state.config.remote.clone();
+    Update::full_with_command(ctx.link().command(move |link: CommandLink<crate::Msg>| {
+        run_connection(link, epoch, target, remote_config);
+    }))
+}
+
+/// Connect a host without going anywhere: its sidebar row.
+pub(crate) fn connect_host(ctx: &mut Context<AppRoot>, target: &RemoteTarget) -> Update {
+    ctx.state.remote.arm_reconnect(target);
+    connect(ctx, target)
+}
+
+/// Whether the Sessions picker is open on `target`'s own tab, where the connection's progress and
+/// outcome are already on screen.
+fn picker_shows(state: &crate::state::State, target: &RemoteTarget) -> bool {
+    state.show_session_picker
+        && state.session_picker.as_ref().is_some_and(|picker| {
+            picker.host_form.is_none() && picker.tab.remote_target() == Some(target)
+        })
+}
+
+/// Show the picker's **Hosts** tab, which contacts nothing: that takes picking a host.
+pub(crate) fn browse_hosts(ctx: &mut Context<AppRoot>) -> Update {
+    let update = if ctx.state.show_session_picker && ctx.state.session_picker.is_some() {
+        Update::full()
+    } else {
+        super::open_session_picker(ctx)
+    };
+    let from = ctx
+        .state
+        .session_picker
+        .as_ref()
+        .and_then(|picker| picker.tab.remote_target().cloned());
+    show_hosts_tab(ctx, from);
+    update
+}
+
+/// Switch the open picker to **Hosts**, on `highlight` when it is listed.
+fn show_hosts_tab(ctx: &mut Context<AppRoot>, highlight: Option<RemoteTarget>) {
+    super::clear_pending_session_arms(ctx);
+    let Some(picker) = ctx.state.session_picker.as_mut() else {
+        return;
+    };
+    picker.switch_tab(SessionPickerTab::Hosts);
+    picker.input.set_text(String::new());
+    picker.host = highlight;
+    keep_highlight_visible(ctx);
+    crate::ops::focus::request_session_picker_focus(ctx);
+}
+
+/// Keep the picker's highlight on a row it lists: where it is, or else the first row.
+pub(crate) fn keep_highlight_visible(ctx: &mut Context<AppRoot>) {
+    let Some(picker) = ctx.state.session_picker.as_ref() else {
+        return;
+    };
+    let rows = ctx.state.session_picker_rows(picker);
+    let highlighted = match &picker.host {
+        Some(host) => rows.iter().any(|row| row.host() == Some(host)),
+        None => rows.contains(&SessionPickerRow::Session(picker.selected)),
+    };
+    if highlighted {
+        return;
+    }
+    let first = rows.into_iter().next();
+    let Some(picker) = ctx.state.session_picker.as_mut() else {
+        return;
+    };
+    match first {
+        Some(SessionPickerRow::Session(index)) => {
+            picker.host = None;
+            picker.selected = index;
+        }
+        Some(row) => picker.host = row.host().cloned(),
+        None => picker.host = None,
     }
 }
 
-pub(crate) fn restore_remote_hosts(
-    ctx: &mut Context<AppRoot>,
-    query: String,
-    selected: Option<RemoteTarget>,
-) -> Update {
-    install_remote_hosts(ctx, query, selected);
+fn select_host(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
+    let moved = ctx
+        .state
+        .session_picker
+        .as_ref()
+        .is_some_and(|picker| picker.host.as_ref() != Some(&target));
+    if moved {
+        super::clear_pending_session_arms(ctx);
+    }
+    if let Some(picker) = ctx.state.session_picker.as_mut() {
+        picker.host = Some(target);
+    }
     Update::full()
 }
 
-pub(crate) fn close_remote_picker(ctx: &mut Context<AppRoot>) -> Update {
-    if ctx.state.remote_picker.is_none() {
-        return Update::none();
+/// List a host nobody saved, for this run. Reaching it is what saves it, so a mistyped name can be
+/// retried and corrected but is gone after a restart.
+fn list_unsaved_host(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
+    if ctx.state.remote.hosts.get(target).is_some() {
+        return;
     }
-    if cancel_host_probe(ctx) {
-        crate::ops::focus::request_remote_picker_focus(ctx);
-        return Update::full();
+    ctx.state.remote.added_hosts.push(target.clone());
+    if !ctx.state.remote.save_on_reach.contains(target) {
+        ctx.state.remote.save_on_reach.push(target.clone());
     }
-    dismiss_remote_picker(&mut ctx.state);
-    ctx.state.commands_dirty = true;
-    crate::ops::overlay_return::finish(ctx)
+    crate::ops::session::seed_host_registry(ctx);
 }
 
-/// Give up on the host probe in flight, if there is one, and report whether there was.
-///
-/// Minting a fresh epoch is what makes it a give-up rather than a pause: the ssh keeps running to
-/// its own conclusion, and its late answer no longer matches, so it cannot revive a picker the
-/// user has moved on from. Used both by Esc on the picker and by refusing an ssh prompt, which is
-/// the same decision reached from the other end.
-pub(crate) fn cancel_host_probe(ctx: &mut Context<AppRoot>) -> bool {
-    let in_flight = ctx
-        .state
-        .remote_picker
-        .as_ref()
-        .is_some_and(|picker| matches!(picker.host_probe, crate::state::HostProbe::InFlight));
-    if !in_flight {
+fn save_reached_host(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
+    let before = ctx.state.remote.save_on_reach.len();
+    ctx.state
+        .remote
+        .save_on_reach
+        .retain(|entry| entry != target);
+    if ctx.state.remote.save_on_reach.len() != before
+        && let Err(error) = crate::session::save_host(target)
+    {
+        notify_host_not_saved(ctx, target, error);
+    }
+}
+
+fn notify_host_not_saved(ctx: &mut Context<AppRoot>, target: &RemoteTarget, error: String) {
+    crate::pane::pty_events::notify_warning(
+        ctx,
+        format!("{} not saved for next time", target.display_label()),
+        error,
+    );
+}
+
+/// Open a host: show its sessions, connecting it first unless it is connected already. Opening
+/// never attaches to a session or starts one.
+pub(crate) fn open_host(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
+    list_unsaved_host(ctx, &target);
+    let update = if host_is_connected(&ctx.state, &target) {
+        remember_host(ctx, &target);
+        Update::full()
+    } else {
+        connect_host(ctx, &target)
+    };
+    show_host_tab(ctx, &target);
+    update
+}
+
+/// Move the open picker to `target`'s tab, remembering the view it was opened from.
+fn show_host_tab(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
+    super::clear_pending_session_arms(ctx);
+    let Some(picker) = ctx.state.session_picker.as_mut() else {
+        return;
+    };
+    if picker.tab.remote_target() != Some(target) {
+        let visit = HostVisit {
+            target: target.clone(),
+            from: picker.tab.clone(),
+            query: picker.input.text().to_string(),
+            launcher_scope: ctx.state.launcher_scope.clone(),
+        };
+        picker.switch_tab(SessionPickerTab::Host(Some(target.clone())));
+        picker.visit = Some(visit);
+    }
+    picker.input.set_text(String::new());
+    picker.opened_host = Some(target.clone());
+    let listed = picker.selected_entry().is_some();
+    scope_launcher_to(ctx, target);
+    // Its remembered sessions had no tab to be listed on until now.
+    crate::update::hosts::publish_rows(ctx, target);
+    if !listed {
+        highlight_likely_session(ctx, target);
+    }
+    ctx.state.commands_dirty = true;
+    crate::ops::focus::request_session_picker_focus(ctx);
+}
+
+/// Put the highlight where the user most likely wants to go on `target`: the session they last used
+/// there, or else the first one running.
+fn highlight_likely_session(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
+    let last = crate::session::read_last_session(Some(target));
+    let Some(picker) = ctx.state.session_picker.as_mut() else {
+        return;
+    };
+    let on_host = |entry: &crate::session::discovery::DiscoveredSession| {
+        entry.remote_target.as_ref() == Some(target)
+    };
+    let index = picker
+        .entries
+        .iter()
+        .position(|entry| on_host(entry) && Some(&entry.name) == last.as_ref())
+        .or_else(|| {
+            picker.entries.iter().position(|entry| {
+                on_host(entry)
+                    && matches!(
+                        entry.status,
+                        crate::session::discovery::DiscoveredSessionStatus::Running { .. }
+                    )
+            })
+        });
+    if let Some(index) = index {
+        picker.selected = index;
+    }
+}
+
+/// Give up on the connection under way to `target`, if there is one, and report whether there was.
+/// Its prompts go with it.
+pub(crate) fn cancel_host_connection(ctx: &mut Context<AppRoot>, target: &RemoteTarget) -> bool {
+    let Some(epoch) = call_off(ctx, target) else {
         return false;
-    }
-    abandon_remote_probe(&mut ctx.state);
-    let epoch = ctx.state.mint_remote_probe_epoch();
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        picker.auto_open = false;
-        picker.startup_resume = None;
-        picker.probe_epoch = epoch;
-    }
+    };
+    crate::update::cancel_connect_askpass(ctx, epoch);
     true
+}
+
+/// [`cancel_host_connection`] for a caller that settles the prompts itself, returning the
+/// connection's epoch. A picker waiting on the host goes back to the view it was opened from.
+pub(crate) fn call_off(ctx: &mut Context<AppRoot>, target: &RemoteTarget) -> Option<u64> {
+    let epoch = ctx.state.remote.cancel_connection(target)?;
+    if !picker_shows(&ctx.state, target) {
+        return Some(epoch);
+    }
+    let visit = ctx
+        .state
+        .session_picker
+        .as_mut()
+        .and_then(|picker| picker.visit.take())
+        .filter(|visit| &visit.target == target);
+    match visit {
+        Some(visit) => {
+            super::clear_pending_session_arms(ctx);
+            if let Some(picker) = ctx.state.session_picker.as_mut() {
+                picker.switch_tab(visit.from);
+                picker.input.set_text(visit.query);
+                picker.host = Some(target.clone());
+            }
+            ctx.state.launcher_scope = visit.launcher_scope;
+            keep_highlight_visible(ctx);
+            crate::ops::focus::request_session_picker_focus(ctx);
+        }
+        None => {
+            if ctx.state.launcher_scope.as_ref() == Some(target) {
+                ctx.state.launcher_scope = None;
+            }
+            show_hosts_tab(ctx, Some(target.clone()));
+        }
+    }
+    Some(epoch)
 }
 
 /// Point a *sessionless* client's launcher at `target`, so dismissing Sessions on the host tab leaves it
@@ -264,36 +432,6 @@ fn scope_launcher_to(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
     }
 }
 
-/// One host being contacted no longer holds the whole list still: reading the other machines while
-/// `workbox` connects is ordinary browsing, and freezing it bought nothing. What stays refused is a
-/// *second* act on the row already in flight, which is guarded per action.
-pub(crate) fn host_query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update {
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        picker.host_input.set_text(query);
-        picker.pending_forget = None;
-    }
-    Update::full()
-}
-
-pub(crate) fn host_selected(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        if picker.selected_host.as_ref() != Some(&target) {
-            picker.pending_forget = None;
-        }
-        picker.selected_host = Some(target);
-    }
-    Update::full()
-}
-
-/// Whether the selected host is the one currently being reached, which is the only row the list
-/// refuses to act on.
-fn host_is_connecting(state: &crate::state::State, target: &RemoteTarget) -> bool {
-    state
-        .remote_picker
-        .as_ref()
-        .is_some_and(|picker| picker.is_connecting(target))
-}
-
 /// Whether this host is rozi's to edit: one the user saved or last reached, not one the config file
 /// defines and not one that only exists because something is attached to it.
 pub(crate) fn host_can_edit(state: &crate::state::State, target: &RemoteTarget) -> bool {
@@ -302,7 +440,7 @@ pub(crate) fn host_can_edit(state: &crate::state::State, target: &RemoteTarget) 
         .hosts
         .get(target)
         .is_some_and(|entry| entry.origin.is_user_owned())
-        && !host_is_connecting(state, target)
+        && !state.remote.is_connecting(target)
 }
 
 pub(crate) fn host_can_forget(state: &crate::state::State, target: &RemoteTarget) -> bool {
@@ -326,12 +464,7 @@ pub(crate) fn host_can_forget(state: &crate::state::State, target: &RemoteTarget
 }
 
 pub(crate) fn forget_host(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(target) = ctx
-        .state
-        .remote_picker
-        .as_ref()
-        .and_then(|picker| picker.selected_host.clone())
-    else {
+    let Some(target) = ctx.state.session_picker_host().cloned() else {
         return Update::none();
     };
     if !host_can_forget(&ctx.state, &target) {
@@ -339,11 +472,12 @@ pub(crate) fn forget_host(ctx: &mut Context<AppRoot>) -> Update {
     }
     let armed = ctx
         .state
-        .remote_picker
+        .session_picker
         .as_ref()
         .is_some_and(|picker| picker.pending_forget.as_ref() == Some(&target));
+    super::clear_pending_session_arms(ctx);
     if !armed {
-        if let Some(picker) = ctx.state.remote_picker.as_mut() {
+        if let Some(picker) = ctx.state.session_picker.as_mut() {
             picker.pending_forget = Some(target);
         }
         return crate::ops::confirm::arm(ctx);
@@ -351,6 +485,10 @@ pub(crate) fn forget_host(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state
         .remote
         .added_hosts
+        .retain(|entry| entry != &target);
+    ctx.state
+        .remote
+        .save_on_reach
         .retain(|entry| entry != &target);
     crate::ops::ports::close_target(&mut ctx.state, &target);
     forget_reconnect_host(ctx, &target);
@@ -368,115 +506,22 @@ pub(crate) fn forget_host(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.remote.projects.remove(&target);
     ctx.state.prune_agent_attention();
     crate::ops::session::seed_host_registry(ctx);
-    let selected = ctx
-        .state
-        .remote
-        .hosts
-        .iter()
-        .next()
-        .map(|entry| entry.target.clone());
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        picker.selected_host = selected;
-        picker.pending_forget = None;
-    }
+    leave_host_tab(ctx, &target);
+    keep_highlight_visible(ctx);
     ctx.state.sidebar.invalidate_sessions();
     Update::full()
 }
 
-/// Open the shared Sessions picker on a reached host, replacing the host-management flow.
-fn open_host_sessions(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
-    let query = match ctx.state.overlay_return.as_ref() {
-        Some(crate::state::OverlayOrigin::SessionPicker { query, .. }) => Some(query.clone()),
-        _ => None,
+/// Move the picker off the tab of a host that is no longer listed.
+fn leave_host_tab(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
+    let Some(picker) = ctx.state.session_picker.as_mut() else {
+        return;
     };
-    scope_launcher_to(ctx, &target);
-    dismiss_remote_picker(&mut ctx.state);
-    crate::ops::overlay_return::leave(ctx);
-    let update = crate::ops::session::open_session_picker(ctx);
-    if let Some(picker) = ctx.state.session_picker.as_mut() {
-        picker.opened_host = Some(target.clone());
-        picker.tab = SessionPickerTab::Host(Some(target));
-        picker.keep_selection_in_tab();
+    if picker.opened_host.as_ref() == Some(target) {
+        picker.opened_host = None;
     }
-    if let Some(query) = query {
-        crate::ops::session::set_session_picker_query(ctx, query);
-    }
-    ctx.state.commands_dirty = true;
-    update
-}
-
-/// Whether a probe this picker started is still outstanding, on any host.
-///
-/// One at a time, deliberately. Navigation is free while a host connects, so without this the user
-/// can highlight another machine and start a second ssh whose answer would land on a picker that
-/// tracks exactly one in-flight target — the first host would be left spinning forever with nothing
-/// coming for it. Genuinely parallel connections want per-host probe state, which is more machinery
-/// than this surface needs.
-fn probe_in_flight(state: &crate::state::State) -> bool {
-    state
-        .remote_picker
-        .as_ref()
-        .is_some_and(|picker| matches!(picker.host_probe, crate::state::HostProbe::InFlight))
-}
-
-/// Contact `target` and leave the user on the host list while it happens.
-///
-/// A no-op while another host is being reached: the caller has already done its own persisting, and
-/// the row it added stays exactly where it is, ready for an `Enter` once the outstanding probe
-/// settles.
-fn connect_host(ctx: &mut Context<AppRoot>, target: RemoteTarget, auto_open: bool) -> Update {
-    if probe_in_flight(&ctx.state) {
-        return Update::full();
-    }
-    ctx.state
-        .remote
-        .monitors
-        .retain(|monitor| monitor.target != target);
-    let epoch = ctx.state.mint_remote_probe_epoch();
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        picker.selected_host = Some(target.clone());
-        picker.auto_open = auto_open;
-        picker.probe_epoch = epoch;
-        picker.host_probe = crate::state::HostProbe::InFlight;
-        picker.probe_target = Some(target.clone());
-        picker.pending_forget = None;
-    } else {
-        return Update::none();
-    }
-    if let Some(entry) = ctx.state.remote.hosts.get_mut(&target) {
-        entry.probe = crate::state::HostProbe::InFlight;
-    }
-    crate::ops::focus::request_remote_picker_focus(ctx);
-    Update::full_with_command(host_discovery_command(
-        ctx.link(),
-        epoch,
-        target,
-        ctx.state.config.remote.clone(),
-    ))
-}
-
-/// Open the host's Sessions tab, connecting first if needed.
-pub(crate) fn activate_host(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
-    if probe_in_flight(&ctx.state) {
-        return Update::none();
-    }
-    if host_is_connected(&ctx.state, &target) {
-        remember_host(ctx, &target);
-    } else {
-        ctx.state.remote.arm_reconnect(&target);
-    }
-    startup_activate_host(ctx, target)
-}
-
-/// The command line selects a host without adding durable reconnect intent.
-pub(crate) fn startup_activate_host(ctx: &mut Context<AppRoot>, target: RemoteTarget) -> Update {
-    if probe_in_flight(&ctx.state) {
-        return Update::none();
-    }
-    if host_is_connected(&ctx.state, &target) {
-        open_host_sessions(ctx, target)
-    } else {
-        connect_host(ctx, target, true)
+    if picker.tab.remote_target() == Some(target) {
+        show_hosts_tab(ctx, None);
     }
 }
 
@@ -491,194 +536,180 @@ pub(crate) fn host_is_connected(state: &crate::state::State, target: &RemoteTarg
     )
 }
 
-/// `Ctrl+R`: contact a connected host again — the way back from a host that went away under
-/// a connection this client still believes in, and the refresh for a session list that has moved on
-/// since the last probe. A host that is not connected has only one way in, `Enter`, so this does
-/// nothing there rather than offering the same connection under a second name.
-pub(crate) fn reconnect_host(ctx: &mut Context<AppRoot>) -> Update {
-    if probe_in_flight(&ctx.state) {
-        return Update::none();
-    }
+/// `Ctrl+R` on a connected host: contact it again. The way back from a host that went away under a
+/// connection this client still believes in, and the refresh for a session list that has moved on.
+/// A host that is not connected has only one way in, `Enter`, so this does nothing there rather
+/// than offering the same connection under a second name.
+fn reconnect_host(ctx: &mut Context<AppRoot>) -> Update {
     let Some(target) = ctx
         .state
-        .remote_picker
-        .as_ref()
-        .and_then(|picker| picker.selected_host.clone())
+        .session_picker_host()
         .filter(|target| host_is_connected(&ctx.state, target))
+        .cloned()
     else {
         return Update::none();
     };
+    if ctx.state.remote.is_connecting(&target) {
+        return Update::none();
+    }
     remember_host(ctx, &target);
     // An explicit reconnect looks the host over again, rozi installed there since included.
     crate::session::remote::binary::invalidate(&target, &ctx.state.config.remote);
-    connect_host(ctx, target, false)
+    connect(ctx, &target)
 }
 
-pub(crate) fn apply_host_discovery(
+fn apply_host_answer(
     ctx: &mut Context<AppRoot>,
     epoch: u64,
-    target: RemoteTarget,
     rows: std::result::Result<Vec<crate::session::discovery::DiscoveredSession>, String>,
 ) -> Update {
-    let current = ctx
-        .state
-        .remote_picker
-        .as_ref()
-        .is_some_and(|picker| picker.probe_epoch == epoch && picker.is_connecting(&target));
-    if !current {
+    // Nothing waits for an attempt that was called off.
+    let Some(connection) = ctx.state.remote.finish_connection(epoch) else {
         return Update::none();
-    }
-    let label = target.display_label();
+    };
+    let target = connection.target;
+    // Its tab says how the connection went, and so does the sidebar. Anywhere else a toast has to.
+    let shown = picker_shows(&ctx.state, &target)
+        || (!ctx.state.show_session_picker && crate::update::sidebar::sessions_active(ctx));
     match rows {
-        Ok(mut rows) => {
-            remember_reached_host(ctx, &target);
-            for attached in crate::ops::session::attached_session_rows(&ctx.state)
-                .into_iter()
-                .filter(|session| session.remote_target.as_ref() == Some(&target))
-            {
-                crate::ops::session::discovery::merge_current_session_row(&mut rows, attached);
-            }
-            let cached = crate::ops::session::discovery::cached_sessions_for_target(&rows, &target);
-            crate::session::record_host_sessions(&target, cached.clone());
-            crate::session::set_cached_host_sessions(
-                &mut ctx.state.remote.session_cache,
-                &target,
-                cached,
-            );
-            crate::session::record_recent_remote(&target);
-            crate::ops::session::seed_host_registry(ctx);
-            if let Some(entry) = ctx.state.remote.hosts.get_mut(&target) {
-                entry.probe = crate::state::HostProbe::Reached;
-            }
-            // Keep the fresh probe result live in the shared picker, including an empty snapshot
-            // that replaces stale rows. Host monitors will update it from here.
-            ctx.state
-                .remote
-                .live_sessions
-                .retain(|row| row.remote_target.as_ref() != Some(&target));
-            ctx.state.remote.live_sessions.extend(rows);
-            let mut auto_open = false;
-            if let Some(picker) = ctx.state.remote_picker.as_mut() {
-                picker.host_probe = crate::state::HostProbe::Reached;
-                picker.probe_target = None;
-                picker.selected_host = Some(target.clone());
-                picker.pending_forget = None;
-                auto_open = std::mem::take(&mut picker.auto_open);
-                if !auto_open {
-                    picker.startup_resume = None;
-                }
-            }
-            if !auto_open {
+        Ok(rows) => {
+            host_reached(ctx, &target, rows);
+            if !shown {
+                let label = target.display_label();
                 crate::pane::pty_events::notify_info(ctx, format!("Connected to `{label}`"));
-                return Update::full();
             }
-            let resume = ctx
-                .state
-                .remote_picker
-                .as_mut()
-                .and_then(|picker| picker.startup_resume.take());
-            let update = open_host_sessions(ctx, target.clone());
-            // Resume only a session the successful probe still lists. Never recreate a remembered
-            // name that disappeared from this host.
-            let session = resume.and_then(|name| {
-                ctx.state
-                    .session_picker
-                    .as_ref()?
-                    .entries
-                    .iter()
-                    .find(|session| {
-                        session.name == name && session.remote_target.as_ref() == Some(&target)
-                    })
-                    .cloned()
-            });
-            match session {
-                Some(session) => crate::ops::session::activate_discovered_session(ctx, session),
-                None => update,
-            }
+            connection
+                .resume
+                .and_then(|name| resume_on_open_tab(ctx, &target, &name))
+                .unwrap_or_else(Update::full)
         }
         Err(error) => {
-            // Reconnecting stopped the old monitor. Its snapshots are no longer trustworthy,
-            // just as after a monitor failure; live attachments retain their own work and agents.
+            // Connecting stopped the old monitor. Its snapshots are no longer trustworthy, just as
+            // after a monitor failure; live attachments retain their own work and agents.
             ctx.state.remote.agents.remove(&target);
             ctx.state.remote.projects.remove(&target);
             ctx.state.prune_agent_attention();
-            // The row stays, carrying the failure. A host is listed because the user said it is one
-            // of their machines; a sleeping laptop, a VPN that is down, or a login typed wrong is
-            // not that statement being withdrawn. `Enter` retries, `Ctrl+E` corrects, `Ctrl+K`
-            // forgets — and none of those exist if the row disappears.
-            if let Some(picker) = ctx.state.remote_picker.as_mut() {
-                picker.host_probe = crate::state::HostProbe::Failed(error.clone());
-                picker.probe_target = None;
-                // An unreachable host answers nothing, so it cannot answer these either.
-                picker.startup_resume = None;
-                picker.auto_open = false;
-            }
+            // The host stays listed, carrying the failure. It is listed because the user said it
+            // is one of their machines; a sleeping laptop, a VPN that is down, or a login typed
+            // wrong is not that statement being withdrawn. `Enter` retries, `Ctrl+E` corrects,
+            // `Ctrl+K` forgets, and none of those exist if the row disappears.
             if let Some(entry) = ctx.state.remote.hosts.get_mut(&target) {
-                entry.probe = crate::state::HostProbe::Failed(error.clone());
+                entry.probe = HostProbe::Failed(error.clone());
             }
-            let reason = crate::session::discovery::probe_failure_reason(&error);
-            crate::pane::pty_events::notify_error(
-                ctx,
-                format!("Could not connect to {label}"),
-                reason,
-            );
+            if !shown {
+                crate::pane::pty_events::notify_error(
+                    ctx,
+                    format!("Could not connect to {}", target.display_label()),
+                    crate::session::discovery::probe_failure_reason(&error),
+                );
+            }
             Update::full()
         }
     }
 }
 
-pub(crate) fn open_add_host_form(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(picker) = ctx.state.remote_picker.as_mut() else {
+/// Record a host that answered with `rows`, and list them.
+fn host_reached(
+    ctx: &mut Context<AppRoot>,
+    target: &RemoteTarget,
+    mut rows: Vec<crate::session::discovery::DiscoveredSession>,
+) {
+    remember_reached_host(ctx, target);
+    save_reached_host(ctx, target);
+    for attached in crate::ops::session::attached_session_rows(&ctx.state)
+        .into_iter()
+        .filter(|session| session.remote_target.as_ref() == Some(target))
+    {
+        crate::ops::session::discovery::merge_current_session_row(&mut rows, attached);
+    }
+    let cached = crate::ops::session::discovery::cached_sessions_for_target(&rows, target);
+    crate::session::record_host_sessions(target, cached.clone());
+    crate::session::set_cached_host_sessions(&mut ctx.state.remote.session_cache, target, cached);
+    crate::session::record_recent_remote(target);
+    crate::ops::session::seed_host_registry(ctx);
+    if let Some(entry) = ctx.state.remote.hosts.get_mut(target) {
+        entry.probe = HostProbe::Reached;
+    }
+    // This answer is live, an empty one included, and replaces stale rows. The host's monitor
+    // updates it from here.
+    ctx.state
+        .remote
+        .live_sessions
+        .retain(|row| row.remote_target.as_ref() != Some(target));
+    ctx.state.remote.live_sessions.extend(rows);
+    // A tab with nothing remembered had nothing to highlight until now.
+    let first_look = picker_shows(&ctx.state, target)
+        && ctx
+            .state
+            .session_picker
+            .as_ref()
+            .is_some_and(|picker| picker.selected_entry().is_none());
+    crate::update::hosts::publish_rows(ctx, target);
+    if first_look {
+        highlight_likely_session(ctx, target);
+    }
+}
+
+/// Reopen the session `startup = "last"` remembered, if the host still lists it and the user is
+/// still where the launch put them.
+fn resume_on_open_tab(
+    ctx: &mut Context<AppRoot>,
+    target: &RemoteTarget,
+    name: &str,
+) -> Option<Update> {
+    if !ctx.state.is_launcher() || !picker_shows(&ctx.state, target) {
+        return None;
+    }
+    let session = ctx
+        .state
+        .remote
+        .live_sessions
+        .iter()
+        .find(|session| session.name == name && session.remote_target.as_ref() == Some(target))
+        .cloned()?;
+    Some(crate::ops::session::activate_discovered_session(
+        ctx, session,
+    ))
+}
+
+fn open_add_host_form(ctx: &mut Context<AppRoot>) -> Update {
+    super::clear_pending_session_arms(ctx);
+    let Some(picker) = ctx.state.session_picker.as_mut() else {
         return Update::none();
     };
-    let initial = picker.host_input.text().trim().to_string();
-    // Editing takes precedence over the pending navigation; the connection can still finish.
-    picker.auto_open = false;
-    picker.startup_resume = None;
+    let initial = picker.input.text().trim().to_string();
     picker.host_form = Some(crate::state::HostFormState::add(initial));
-    picker.pending_forget = None;
     crate::ops::focus::request_host_form_focus(ctx);
     Update::full()
 }
 
-pub(crate) fn open_new_host_flow(ctx: &mut Context<AppRoot>) -> Update {
-    let _ = open_remote_hosts(ctx);
-    open_add_host_form(ctx)
-}
-
-pub(crate) fn open_edit_host_form(ctx: &mut Context<AppRoot>) -> Update {
+fn open_edit_host_form(ctx: &mut Context<AppRoot>) -> Update {
     let Some(target) = ctx
         .state
-        .remote_picker
-        .as_ref()
-        .and_then(|picker| picker.selected_host.clone())
+        .session_picker_host()
+        .filter(|target| host_can_edit(&ctx.state, target))
+        .cloned()
     else {
         return Update::none();
     };
-    if !host_can_edit(&ctx.state, &target) {
-        return Update::none();
-    }
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
-        picker.auto_open = false;
-        picker.startup_resume = None;
+    super::clear_pending_session_arms(ctx);
+    if let Some(picker) = ctx.state.session_picker.as_mut() {
         picker.host_form = Some(crate::state::HostFormState::edit(&target));
-        picker.pending_forget = None;
     }
     crate::ops::focus::request_host_form_focus(ctx);
     Update::full()
 }
 
-pub(crate) fn host_form_changed(
+fn host_form_mut(ctx: &mut Context<AppRoot>) -> Option<&mut crate::state::HostFormState> {
+    ctx.state.session_picker.as_mut()?.host_form.as_mut()
+}
+
+fn host_form_changed(
     ctx: &mut Context<AppRoot>,
     field: crate::state::HostFormField,
     event: InputEvent,
 ) -> Update {
-    if let Some(form) = ctx
-        .state
-        .remote_picker
-        .as_mut()
-        .and_then(|picker| picker.host_form.as_mut())
-    {
+    if let Some(form) = host_form_mut(ctx) {
         form.focus = field;
         event.apply_to(form.input_mut(field));
         form.error = None;
@@ -688,10 +719,11 @@ pub(crate) fn host_form_changed(
 
 /// Whether the host editor is open, and therefore owns `Tab`.
 pub(crate) fn host_form_is_open(state: &crate::state::State) -> bool {
-    state
-        .remote_picker
-        .as_ref()
-        .is_some_and(|picker| picker.host_form.is_some())
+    state.show_session_picker
+        && state
+            .session_picker
+            .as_ref()
+            .is_some_and(|picker| picker.host_form.is_some())
 }
 
 /// `Tab` / `Shift+Tab` between the editor's lines.
@@ -700,33 +732,23 @@ pub(crate) fn host_form_is_open(state: &crate::state::State) -> bool {
 /// dialog's three inputs in its own order, which ran host → port → username — not the order they
 /// are drawn in, and not the order anyone reads them.
 pub(crate) fn host_form_cycle_focus(ctx: &mut Context<AppRoot>, forward: bool) -> Update {
-    if let Some(form) = ctx
-        .state
-        .remote_picker
-        .as_mut()
-        .and_then(|picker| picker.host_form.as_mut())
-    {
+    if let Some(form) = host_form_mut(ctx) {
         form.cycle_focus(forward);
     }
     crate::ops::focus::request_host_form_focus(ctx);
     Update::full()
 }
 
-pub(crate) fn close_host_form(ctx: &mut Context<AppRoot>) -> Update {
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
+fn close_host_form(ctx: &mut Context<AppRoot>) -> Update {
+    if let Some(picker) = ctx.state.session_picker.as_mut() {
         picker.host_form = None;
     }
-    crate::ops::focus::request_remote_picker_focus(ctx);
+    crate::ops::focus::request_session_picker_focus(ctx);
     Update::full()
 }
 
 fn reject_host_form(ctx: &mut Context<AppRoot>, error: String) -> Update {
-    if let Some(form) = ctx
-        .state
-        .remote_picker
-        .as_mut()
-        .and_then(|picker| picker.host_form.as_mut())
-    {
+    if let Some(form) = host_form_mut(ctx) {
         form.error = Some(error);
     }
     crate::ops::focus::request_host_form_focus(ctx);
@@ -739,15 +761,11 @@ fn reject_host_form(ctx: &mut Context<AppRoot>, error: String) -> Update {
 /// `~/.ssh/config` stays the advanced layer, and rozi stores only enough to make its own targets
 /// convenient.
 ///
-/// Whatever the form describes is saved **before** the connection is attempted, and stays saved
-/// however that attempt ends.
-pub(crate) fn submit_host_form(ctx: &mut Context<AppRoot>) -> Update {
-    let Some((mode, target)) = ctx
-        .state
-        .remote_picker
-        .as_ref()
-        .and_then(|picker| picker.host_form.as_ref())
-        .map(|form| (form.mode.clone(), form.target()))
+/// Whatever the form describes is saved **before** a connection is attempted, and stays saved
+/// however that attempt ends. Submitting from the host's own tab, which it was opened from to be
+/// used, connects it; correcting a row in a list leaves the user in that list.
+fn submit_host_form(ctx: &mut Context<AppRoot>) -> Update {
+    let Some((mode, target)) = host_form_mut(ctx).map(|form| (form.mode.clone(), form.target()))
     else {
         return Update::none();
     };
@@ -756,71 +774,96 @@ pub(crate) fn submit_host_form(ctx: &mut Context<AppRoot>) -> Update {
         Err(error) => return reject_host_form(ctx, error),
     };
 
-    let stored = match &mode {
-        crate::state::HostFormMode::Add => crate::session::save_host(&target),
-        crate::state::HostFormMode::Edit(previous) if previous == &target => Ok(()),
-        crate::state::HostFormMode::Edit(previous) => {
-            move_reconnect_host(ctx, previous, &target);
-            if ctx.state.launcher_scope.as_ref() == Some(previous) {
-                ctx.state.launcher_scope = None;
-            }
-            ctx.state
-                .remote
-                .added_hosts
-                .retain(|entry| entry != previous);
-            // An edited host that was only a recent becomes a saved one: correcting an entry is
-            // the user deliberately configuring it, and the result should outlive the MRU it came
-            // from. `replace_saved_host` adds it when the old identity was never in the roster.
-            let stored = crate::session::replace_saved_host(previous, &target);
-            crate::session::forget_recent_remote(previous);
-            crate::session::forget_host_sessions(previous);
-            crate::session::forget_last_session(Some(previous));
-            crate::session::remove_cached_host_sessions(
-                &mut ctx.state.remote.session_cache,
-                previous,
-            );
-            stored
-        }
+    let connect = match &mode {
+        crate::state::HostFormMode::Add => true,
+        crate::state::HostFormMode::Edit(previous) => ctx
+            .state
+            .session_picker
+            .as_ref()
+            .is_some_and(|picker| picker.tab.remote_target() == Some(previous)),
     };
+    let stored = match &mode {
+        crate::state::HostFormMode::Edit(previous) if previous != &target => {
+            replace_host(ctx, previous, &target)
+        }
+        // A host listed for this run only is saved by submitting it unchanged too.
+        crate::state::HostFormMode::Edit(_)
+            if !ctx.state.remote.save_on_reach.contains(&target) =>
+        {
+            Ok(())
+        }
+        _ => crate::session::save_host(&target),
+    };
+    ctx.state
+        .remote
+        .save_on_reach
+        .retain(|entry| entry != &target);
     // Held for this run whatever the disk did, so the row exists to retry, correct, or forget even
     // when it could not be written.
     if !ctx.state.remote.added_hosts.contains(&target) {
         ctx.state.remote.added_hosts.push(target.clone());
     }
     crate::ops::session::seed_host_registry(ctx);
-    if let Some(picker) = ctx.state.remote_picker.as_mut() {
+    if let Some(picker) = ctx.state.session_picker.as_mut() {
         picker.host_form = None;
-        picker.selected_host = Some(target.clone());
     }
     ctx.state.sidebar.invalidate_sessions();
     if let Err(error) = stored {
         // The host is listed and usable; what it will not do is survive a restart. Saying so beats
         // both silence and refusing to continue.
-        crate::pane::pty_events::notify_warning(
-            ctx,
-            format!("{} not saved for next time", target.display_label()),
-            error,
-        );
+        notify_host_not_saved(ctx, &target, error);
     }
-    // Editing is about the stored entry, not about going somewhere: leave the corrected row
-    // selected and let the user decide when to try it. Adding one is a request to reach it.
-    if matches!(mode, crate::state::HostFormMode::Edit(_)) {
-        crate::ops::focus::request_remote_picker_focus(ctx);
-        return Update::full();
+    if connect {
+        return open_host(ctx, target);
     }
-    ctx.state.remote.arm_reconnect(&target);
-    if probe_in_flight(&ctx.state) {
-        // Only one connection at a time, and one is already out. The row is here and selected;
-        // saying so beats appearing to do nothing with the `Enter` that just added it.
-        let label = target.display_label();
-        crate::pane::pty_events::notify_info(
-            ctx,
-            format!("Added `{label}` — press Enter to open once the current host answers"),
-        );
-        crate::ops::focus::request_remote_picker_focus(ctx);
-        return Update::full();
+    show_hosts_tab(ctx, Some(target));
+    Update::full()
+}
+
+/// Make `previous` into `target` everywhere it is remembered.
+fn replace_host(
+    ctx: &mut Context<AppRoot>,
+    previous: &RemoteTarget,
+    target: &RemoteTarget,
+) -> std::result::Result<(), String> {
+    move_reconnect_host(ctx, previous, target);
+    if ctx.state.launcher_scope.as_ref() == Some(previous) {
+        ctx.state.launcher_scope = None;
     }
-    connect_host(ctx, target, false)
+    ctx.state
+        .remote
+        .added_hosts
+        .retain(|entry| entry != previous);
+    ctx.state
+        .remote
+        .save_on_reach
+        .retain(|entry| entry != previous);
+    if let Some(picker) = ctx.state.session_picker.as_mut() {
+        if picker.opened_host.as_ref() == Some(previous) {
+            picker.opened_host = None;
+        }
+        // Its tab goes with it. What it was opened from is where the new one is opened from.
+        if picker.tab.remote_target() == Some(previous) {
+            let visit = picker.visit.take();
+            picker.switch_tab(
+                visit
+                    .as_ref()
+                    .map_or(SessionPickerTab::Hosts, |visit| visit.from.clone()),
+            );
+            picker
+                .input
+                .set_text(visit.map(|visit| visit.query).unwrap_or_default());
+        }
+    }
+    // An edited host that was only a recent becomes a saved one: correcting an entry is the user
+    // deliberately configuring it, and the result should outlive the MRU it came from.
+    // `replace_saved_host` adds it when the old identity was never in the roster.
+    let stored = crate::session::replace_saved_host(previous, target);
+    crate::session::forget_recent_remote(previous);
+    crate::session::forget_host_sessions(previous);
+    crate::session::forget_last_session(Some(previous));
+    crate::session::remove_cached_host_sessions(&mut ctx.state.remote.session_cache, previous);
+    stored
 }
 
 #[cfg(test)]
@@ -831,16 +874,15 @@ mod tests {
 
     use crate::{AppRoot, Msg};
 
-    fn state() -> crate::state::State {
-        crate::state::State::new(
-            crate::config::Config::default(),
-            tui_lipan::Theme::default(),
-        )
-    }
-
     fn with_backend(body: impl FnOnce(&mut TestBackend<AppRoot>) + Send + 'static) {
         crate::test_support::on_large_stack(move || {
+            crate::test_support::isolate_user_dirs();
+            // Taken before anything records a host probe, which has a lock of its own.
+            let _persist = crate::test_support::lock_persisted_state();
+            let _restore = crate::test_support::empty_persisted_state();
             let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
             backend.set_viewport(Rect {
                 x: 0,
                 y: 0,
@@ -851,45 +893,90 @@ mod tests {
         });
     }
 
-    fn primed_connecting_picker(
-        backend: &mut TestBackend<AppRoot>,
-        target: &RemoteTarget,
-        epoch: u64,
-    ) {
+    /// The picker as opening a known host leaves it: on the host's tab, with the connection under
+    /// way. Returns the epoch its answer has to carry.
+    fn open_connecting_host(backend: &mut TestBackend<AppRoot>, target: &RemoteTarget) -> u64 {
         let state = backend.state_mut();
+        state.command_link = None;
+        *state.current_mut() = crate::state::Attachment::new();
         state.config.remote.hosts.insert(
             target.display_label(),
             crate::config::RemoteHostConfig::default(),
         );
         state.remote.hosts.seed(&state.config.remote, &[], &[], &[]);
-        state.remote.hosts.get_mut(target).unwrap().probe = crate::state::HostProbe::InFlight;
-        let mut picker = RemotePickerState::new(Some(target.clone()));
-        picker.host_probe = crate::state::HostProbe::InFlight;
-        picker.probe_target = Some(target.clone());
-        picker.probe_epoch = epoch;
-        state.remote_picker = Some(picker);
-        state.remote.probe_epoch = epoch;
+        backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+        open(backend, target)
+    }
+
+    fn open(backend: &mut TestBackend<AppRoot>, target: &RemoteTarget) -> u64 {
+        backend
+            .update_level(Msg::Host(HostMsg::Open(target.clone())))
+            .unwrap();
+        epoch_of(backend, target).expect("opening the host connects it")
+    }
+
+    fn epoch_of(backend: &TestBackend<AppRoot>, target: &RemoteTarget) -> Option<u64> {
+        let connection = backend.state().remote.connection(target)?;
+        Some(connection.epoch)
+    }
+
+    fn answer(
+        backend: &mut TestBackend<AppRoot>,
+        epoch: u64,
+        rows: std::result::Result<Vec<crate::session::discovery::DiscoveredSession>, String>,
+    ) {
+        backend
+            .update_level(Msg::Host(HostMsg::Answered { epoch, rows }))
+            .unwrap();
+    }
+
+    fn running(target: &RemoteTarget, name: &str) -> crate::session::discovery::DiscoveredSession {
+        crate::session::discovery::DiscoveredSession {
+            name: name.into(),
+            origin: Default::default(),
+            ephemeral: false,
+            host: Some(target.display_label()),
+            remote_target: Some(target.clone()),
+            status: crate::session::discovery::DiscoveredSessionStatus::Running {
+                terminal_engine: None,
+                panes: 1,
+                clients: 0,
+                has_layout: true,
+                effective_protocol: None,
+                rozi_version: None,
+            },
+        }
+    }
+
+    fn picker(backend: &TestBackend<AppRoot>) -> &crate::state::SessionPickerState {
+        assert!(backend.state().show_session_picker);
+        backend.state().session_picker.as_ref().expect("Sessions")
+    }
+
+    fn probe(backend: &TestBackend<AppRoot>, target: &RemoteTarget) -> HostProbe {
+        let host = backend.state().remote.hosts.get(target);
+        host.expect("the host is listed").probe.clone()
     }
 
     #[test]
     fn only_explicit_host_activation_records_a_probe_request() {
-        let _observer = crate::ops::session::discovery::remote_probe_observer_guard();
-        let target = RemoteTarget::Alias("workbox".into());
-        let _ = crate::ops::session::discovery::take_remote_probe_requests();
-        let _picker = RemotePickerState::new(Some(target.clone()));
-        assert!(crate::ops::session::discovery::take_remote_probe_requests().is_empty());
+        with_backend(|backend| {
+            let _observer = crate::ops::session::discovery::remote_probe_observer_guard();
+            let target = RemoteTarget::Alias("workbox".into());
+            backend.state_mut().remote.added_hosts.push(target.clone());
+            let _ = crate::ops::session::discovery::take_remote_probe_requests();
+            backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+            backend
+                .update_level(Msg::Host(HostMsg::Select(target.clone())))
+                .unwrap();
+            assert!(crate::ops::session::discovery::take_remote_probe_requests().is_empty());
 
-        let backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
-        let _command = host_discovery_command(
-            &backend.link(),
-            1,
-            target.clone(),
-            crate::config::RemoteConfig::default(),
-        );
-        assert_eq!(
-            crate::ops::session::discovery::take_remote_probe_requests(),
-            vec![target]
-        );
+            open(backend, &target);
+            assert_eq!(
+                crate::ops::session::discovery::take_remote_probe_requests(),
+                vec![target]
+            );
+        });
     }
 
     #[test]
@@ -1092,445 +1179,227 @@ mod tests {
         assert!(!host_can_forget(&state, &recent));
     }
 
+    /// A refresh from the list of hosts updates the row without navigating away.
     #[test]
-    fn probe_epochs_survive_picker_replacement() {
-        let mut state = state();
-        let first = state.mint_remote_probe_epoch();
-        state.remote_picker = None;
-        let second = state.mint_remote_probe_epoch();
-
-        assert_ne!(first, second);
-    }
-
-    #[test]
-    fn remote_picker_counts_as_a_modal_overlay() {
-        let mut state = state();
-        state.remote_picker = Some(RemotePickerState::new(None));
-
-        assert!(state.has_modal_overlay());
-    }
-
-    #[test]
-    fn dismissing_picker_clears_abandoned_probe_state() {
-        let target = RemoteTarget::Alias("workbox".into());
-        let mut state = state();
-        state
-            .config
-            .remote
-            .hosts
-            .insert("workbox".into(), crate::config::RemoteHostConfig::default());
-        state.remote.hosts.seed(&state.config.remote, &[], &[], &[]);
-        state.remote.hosts.get_mut(&target).unwrap().probe = crate::state::HostProbe::InFlight;
-        let mut picker = RemotePickerState::new(Some(target.clone()));
-        picker.host_probe = crate::state::HostProbe::InFlight;
-        picker.probe_target = Some(target.clone());
-        state.remote_picker = Some(picker);
-
-        dismiss_remote_picker(&mut state);
-
-        assert!(state.remote_picker.is_none());
-        assert_eq!(
-            state.remote.hosts.get(&target).map(|entry| &entry.probe),
-            Some(&crate::state::HostProbe::Idle)
-        );
-    }
-
-    #[test]
-    fn cancelling_an_in_flight_probe_unlocks_the_hosts_list() {
-        let target = RemoteTarget::Alias("workbox".into());
-        let mut state = state();
-        state
-            .config
-            .remote
-            .hosts
-            .insert("workbox".into(), crate::config::RemoteHostConfig::default());
-        state.remote.hosts.seed(&state.config.remote, &[], &[], &[]);
-        state.remote.hosts.get_mut(&target).unwrap().probe = crate::state::HostProbe::InFlight;
-        let mut picker = RemotePickerState::new(Some(target.clone()));
-        picker.host_probe = crate::state::HostProbe::InFlight;
-        picker.probe_target = Some(target.clone());
-        picker.probe_epoch = 3;
-        state.remote_picker = Some(picker);
-
-        abandon_remote_probe(&mut state);
-
-        assert!(state.remote_picker.is_some());
-        assert_eq!(
-            state
-                .remote_picker
-                .as_ref()
-                .map(|picker| &picker.host_probe),
-            Some(&crate::state::HostProbe::Idle)
-        );
-        assert_eq!(
-            state.remote.hosts.get(&target).map(|entry| &entry.probe),
-            Some(&crate::state::HostProbe::Idle)
-        );
-    }
-
-    /// A refresh from host management updates the row without navigating away.
-    #[test]
-    fn a_successful_reconnect_stays_on_remote_hosts() {
+    fn a_successful_reconnect_stays_on_the_hosts_tab() {
         with_backend(|backend| {
-            let _persist = crate::test_support::lock_persisted_state();
             let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 4);
-            backend.state_mut().command_link = None;
-            backend
-                .state_mut()
-                .remote
-                .hosts
-                .get_mut(&target)
-                .unwrap()
-                .probe = crate::state::HostProbe::Reached;
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .unwrap()
-                .host_probe = crate::state::HostProbe::Reached;
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .unwrap()
-                .auto_open = true;
-            backend
-                .update_level(Msg::RemotePickerReconnectHost)
-                .unwrap();
-            let epoch = backend.state().remote_picker.as_ref().unwrap().probe_epoch;
-            assert!(!backend.state().remote_picker.as_ref().unwrap().auto_open);
-            backend
-                .update_level(Msg::RemoteHostSessionsDiscovered {
-                    epoch,
-                    target: target.clone(),
-                    rows: Ok(Vec::new()),
-                })
-                .expect("apply successful probe");
+            let epoch = open_connecting_host(backend, &target);
+            answer(backend, epoch, Ok(Vec::new()));
+            backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+            assert_eq!(picker(backend).host.as_ref(), Some(&target));
 
-            let state = backend.state();
-            let picker = state.remote_picker.as_ref().expect("remote picker");
-            assert_eq!(picker.host_probe, crate::state::HostProbe::Reached);
-            assert_eq!(picker.selected_host.as_ref(), Some(&target));
-            assert_eq!(
-                state.remote.hosts.get(&target).map(|entry| &entry.probe),
-                Some(&crate::state::HostProbe::Reached),
-                "the row itself reports the host as reached"
-            );
-            assert!(
-                state.launcher_scope.is_none(),
-                "reaching a machine is not yet a request to work on it"
-            );
+            backend.update_level(Msg::Host(HostMsg::Reconnect)).unwrap();
+            assert_eq!(probe(backend, &target), HostProbe::InFlight);
+            let epoch = epoch_of(backend, &target).unwrap();
+            answer(backend, epoch, Ok(Vec::new()));
+            assert_eq!(probe(backend, &target), HostProbe::Reached);
+            assert_eq!(picker(backend).tab, SessionPickerTab::Hosts);
+            assert_eq!(picker(backend).host.as_ref(), Some(&target));
         });
     }
 
+    /// Esc on a host that is still connecting gives up on it and puts back the search it was found
+    /// with. The answer that arrives anyway belongs to nothing.
     #[test]
-    fn cancelling_host_open_ignores_the_late_success() {
+    fn closing_a_connecting_host_returns_to_the_search_and_ignores_the_answer() {
         with_backend(|backend| {
-            let _persist = crate::test_support::lock_persisted_state();
             let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 9);
             backend.state_mut().command_link = None;
-            backend.state_mut().show_session_picker = false;
-            backend.state_mut().session_picker = None;
+            *backend.state_mut().current_mut() = crate::state::Attachment::new();
+            backend.state_mut().remote.added_hosts.push(target.clone());
             backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .unwrap()
-                .auto_open = true;
-            backend.update_level(Msg::CloseRemotePicker).unwrap();
-            let picker = backend.state().remote_picker.as_ref().unwrap();
-            assert!(!picker.auto_open);
-            assert_eq!(picker.host_probe, crate::state::HostProbe::Idle);
-            backend
-                .update_level(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 9,
-                    target,
-                    rows: Ok(Vec::new()),
-                })
+                .update_level(Msg::RunAction(crate::input::Action::OpenSessionPicker))
                 .unwrap();
-            assert!(backend.state().remote_picker.is_some());
+            let from = picker(backend).tab.clone();
+            assert!(backend.state().is_launcher());
+            backend
+                .update_level(Msg::SessionPickerQueryChanged("work".into()))
+                .unwrap();
+            assert_eq!(picker(backend).host.as_ref(), Some(&target));
+            let epoch = open(backend, &target);
+            assert_eq!(picker(backend).tab.remote_target(), Some(&target));
+            assert_eq!(picker(backend).input.text(), "");
+
+            backend.update_level(Msg::CloseSessionPicker).unwrap();
+            assert_eq!(picker(backend).tab, from);
+            assert_eq!(picker(backend).input.text(), "work");
+            assert_eq!(picker(backend).host.as_ref(), Some(&target));
+            assert_eq!(probe(backend, &target), HostProbe::Idle);
+            assert_eq!(
+                backend.state().active_launcher_scope(),
+                None,
+                "a shell started now belongs where it did before"
+            );
+
+            answer(backend, epoch, Ok(vec![running(&target, "dev")]));
+            assert_eq!(probe(backend, &target), HostProbe::Idle);
+            assert!(backend.state().remote.live_sessions.is_empty());
+            backend.update_level(Msg::CloseSessionPicker).unwrap();
             assert!(!backend.state().show_session_picker);
+        });
+    }
+
+    /// Hosts connect independently, and Enter again on one under way starts no second ssh.
+    #[test]
+    fn two_hosts_connect_at_once_and_each_only_once() {
+        with_backend(|backend| {
+            let slow = RemoteTarget::Alias("slow".into());
+            let fast = RemoteTarget::Alias("fast".into());
+            backend.state_mut().remote.added_hosts.push(fast.clone());
+            let slow_epoch = open_connecting_host(backend, &slow);
+            assert_eq!(open(backend, &slow), slow_epoch);
+            let fast_epoch = open(backend, &fast);
+            assert_ne!(slow_epoch, fast_epoch);
+
+            answer(backend, fast_epoch, Ok(vec![running(&fast, "api")]));
+            assert_eq!(probe(backend, &fast), HostProbe::Reached);
+            assert_eq!(probe(backend, &slow), HostProbe::InFlight);
+            assert_eq!(picker(backend).tab.remote_target(), Some(&fast));
+            answer(backend, slow_epoch, Ok(vec![running(&slow, "dev")]));
+            assert_eq!(probe(backend, &slow), HostProbe::Reached);
             assert_eq!(
-                backend.state().remote_picker.as_ref().unwrap().host_probe,
-                crate::state::HostProbe::Idle
+                picker(backend).tab.remote_target(),
+                Some(&fast),
+                "a host that answers late does not take over the picker"
             );
+            let (_, entry) = picker(backend).selected_entry().expect("a session");
+            assert_eq!(entry.name, "api");
+        });
+    }
+
+    /// The remembered row of a host being contacted is not an attach yet: a second Enter meant for
+    /// opening the host would otherwise land in a session nobody chose.
+    #[test]
+    fn enter_on_a_remembered_session_waits_for_its_host() {
+        with_backend(|backend| {
+            let target = RemoteTarget::Alias("workbox".into());
+            crate::session::set_cached_host_sessions(
+                &mut backend.state_mut().remote.session_cache,
+                &target,
+                vec![crate::session::CachedHostSession {
+                    name: "dev".into(),
+                    origin: Default::default(),
+                    ephemeral: false,
+                    panes: 1,
+                }],
+            );
+            let epoch = open_connecting_host(backend, &target);
+            let (index, entry) = picker(backend).selected_entry().expect("remembered row");
+            assert_eq!(entry.name, "dev");
+            backend
+                .update_level(Msg::SessionPickerActivate(index))
+                .unwrap();
+            let pending = |backend: &TestBackend<AppRoot>| {
+                let attach = backend.state().current().pending_session_attach.as_ref();
+                attach.map(|attach| attach.request.name.clone())
+            };
+            assert_eq!(pending(backend), None);
+
+            answer(backend, epoch, Ok(vec![running(&target, "dev")]));
+            assert_eq!(pending(backend), None, "nor is the key kept for later");
+            let (index, _) = picker(backend).selected_entry().expect("live row");
+            backend
+                .update_level(Msg::SessionPickerActivate(index))
+                .unwrap();
+            assert_eq!(pending(backend).as_deref(), Some("dev"));
         });
     }
 
     #[test]
-    fn opening_a_host_form_cancels_navigation_but_preserves_the_connection() {
+    fn an_answer_leaves_an_open_host_form_alone() {
         for edit in [false, true] {
             with_backend(move |backend| {
-                let _persist = crate::test_support::lock_persisted_state();
                 let target = RemoteTarget::Alias("workbox".into());
                 let other = RemoteTarget::Alias("other".into());
-                primed_connecting_picker(backend, &target, 9);
-                let state = backend.state_mut();
-                state.command_link = None;
-                state.show_session_picker = false;
-                state.session_picker = None;
-                state.remote.hosts.seed(
-                    &state.config.remote,
-                    std::slice::from_ref(&other),
-                    &[],
-                    &[],
-                );
-                let picker = state.remote_picker.as_mut().unwrap();
-                picker.auto_open = true;
-                picker.startup_resume = Some("dev".into());
+                backend.state_mut().remote.added_hosts.push(other.clone());
+                let epoch = open_connecting_host(backend, &target);
+                backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
                 backend
-                    .update_level(Msg::RemotePickerHostSelect(other.clone()))
+                    .update_level(Msg::Host(HostMsg::Select(other.clone())))
                     .unwrap();
                 backend
-                    .update_level(if edit {
-                        Msg::RemotePickerEditHost
-                    } else {
-                        Msg::RemotePickerNewHost
-                    })
+                    .update_level(Msg::Host(if edit { HostMsg::Edit } else { HostMsg::Add }))
                     .unwrap();
-                let picker = backend.state_mut().remote_picker.as_mut().unwrap();
-                assert!(!picker.auto_open);
-                assert!(picker.startup_resume.is_none());
-                assert!(picker.is_connecting(&target));
-                assert_eq!(picker.probe_epoch, 9);
-                let form = picker.host_form.as_mut().expect("host form opened");
+                let form = backend.state_mut().session_picker.as_mut().unwrap();
+                let form = form.host_form.as_mut().expect("host form opened");
                 form.host.set_text("unsaved-host");
                 form.user.set_text("alice");
-                form.port.set_text("2222");
 
-                backend
-                    .update_level(Msg::RemoteHostSessionsDiscovered {
-                        epoch: 9,
-                        target: target.clone(),
-                        rows: Ok(Vec::new()),
-                    })
-                    .unwrap();
-
-                let state = backend.state();
-                let picker = state
-                    .remote_picker
-                    .as_ref()
-                    .expect("host management stays open");
-                assert!(matches!(
-                    picker.host_probe,
-                    crate::state::HostProbe::Reached
-                ));
-                let form = picker
-                    .host_form
-                    .as_ref()
-                    .expect("unsaved form survives success");
-                if edit {
-                    assert!(
-                        matches!(&form.mode, crate::state::HostFormMode::Edit(original) if original == &other)
-                    );
-                } else {
-                    assert!(matches!(form.mode, crate::state::HostFormMode::Add));
-                }
+                answer(backend, epoch, Ok(vec![running(&target, "dev")]));
+                assert_eq!(probe(backend, &target), HostProbe::Reached);
+                let form = picker(backend).host_form.as_ref();
+                let form = form.expect("the unsaved form survives");
+                assert_eq!(
+                    form.mode,
+                    if edit {
+                        crate::state::HostFormMode::Edit(other)
+                    } else {
+                        crate::state::HostFormMode::Add
+                    }
+                );
                 assert_eq!(form.host.text(), "unsaved-host");
                 assert_eq!(form.user.text(), "alice");
-                assert_eq!(form.port.text(), "2222");
-                assert!(!state.show_session_picker);
-                assert!(state.session_picker.is_none());
-                assert!(matches!(
-                    state.remote.hosts.get(&target).unwrap().probe,
-                    crate::state::HostProbe::Reached
-                ));
             });
         }
     }
 
+    /// One Enter connects a host and shows its sessions as they are, not as they were remembered.
     #[test]
-    fn cancelling_startup_resume_does_not_attach_on_another_host() {
+    fn opening_a_disconnected_host_connects_and_lists_its_sessions() {
         with_backend(|backend| {
-            let _persist = crate::test_support::lock_persisted_state();
-            let target = RemoteTarget::Alias("workbox".into());
-            let other = RemoteTarget::Alias("buildbox".into());
-            primed_connecting_picker(backend, &target, 9);
-            let state = backend.state_mut();
-            state.command_link = None;
-            *state.current_mut() = crate::state::Attachment::new();
-            state.show_session_picker = false;
-            state.session_picker = None;
-            state.remote.added_hosts.push(other.clone());
-            state
-                .remote
-                .hosts
-                .seed(&state.config.remote, &state.remote.added_hosts, &[], &[]);
-            let picker = state.remote_picker.as_mut().unwrap();
-            picker.auto_open = true;
-            picker.startup_resume = Some("dev".into());
-
-            backend.update_level(Msg::CloseRemotePicker).unwrap();
-            let picker = backend.state().remote_picker.as_ref().unwrap();
-            assert!(!picker.auto_open);
-            assert!(picker.startup_resume.is_none());
-            backend
-                .update_level(Msg::RemotePickerHostActivate(other.clone()))
-                .unwrap();
-            let picker = backend.state().remote_picker.as_ref().unwrap();
-            assert!(picker.auto_open);
-            assert!(picker.is_connecting(&other));
-            let epoch = picker.probe_epoch;
-            backend
-                .update_level(Msg::RemoteHostSessionsDiscovered {
-                    epoch,
-                    target: other.clone(),
-                    rows: Ok(vec![crate::session::discovery::DiscoveredSession {
-                        name: "dev".into(),
-                        origin: Default::default(),
-                        ephemeral: false,
-                        host: Some("buildbox".into()),
-                        remote_target: Some(other.clone()),
-                        status: crate::session::discovery::DiscoveredSessionStatus::Running {
-                            terminal_engine: None,
-                            panes: 1,
-                            clients: 0,
-                            has_layout: false,
-                            effective_protocol: None,
-                            rozi_version: None,
-                        },
-                    }]),
-                })
-                .unwrap();
-
-            let state = backend.state();
-            assert!(state.remote_picker.is_none());
-            assert!(state.show_session_picker);
-            let picker = state
-                .session_picker
-                .as_ref()
-                .expect("buildbox Sessions opens");
-            assert_eq!(picker.tab.remote_target(), Some(&other));
-            assert!(picker.entries.iter().any(|row| row.name == "dev"));
-            assert!(state.current().pending_session_attach.is_none());
-            crate::session::forget_recent_remote(&other);
-            crate::session::forget_host_sessions(&other);
-        });
-    }
-
-    /// One Enter connects and opens the requested host with fresh rows.
-    #[test]
-    fn activating_a_disconnected_host_connects_and_opens_its_sessions() {
-        with_backend(|backend| {
-            let _persist = crate::test_support::lock_persisted_state();
-            let target = RemoteTarget::Alias("workbox".into());
-            backend.state_mut().remote.added_hosts.push(target.clone());
-            let mut sessions = crate::state::SessionPickerState::new(Vec::new());
-            sessions.input.set_text("API");
-            backend.state_mut().session_picker = Some(sessions);
-            backend.state_mut().show_session_picker = true;
-            backend.update_level(Msg::SessionPickerRemoteHosts).unwrap();
-            backend.state_mut().command_link = None;
             backend.state_mut().config.animations.enabled = false;
-            backend.state_mut().config.session.picker_open_on =
-                crate::config::SessionPickerOpenOn::All;
+            let target = RemoteTarget::Alias("workbox".into());
+            let epoch = open_connecting_host(backend, &target);
             backend
-                .state_mut()
-                .remote
-                .hosts
-                .get_mut(&target)
-                .unwrap()
-                .probe = crate::state::HostProbe::Idle;
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .unwrap()
-                .host_probe = crate::state::HostProbe::Idle;
-            backend
-                .update_level(Msg::RemotePickerHostActivate(target.clone()))
-                .unwrap();
-            let epoch = backend.state().remote_picker.as_ref().unwrap().probe_epoch;
-            assert!(backend.state().remote_picker.as_ref().unwrap().auto_open);
-            let fresh = crate::session::discovery::DiscoveredSession {
-                name: "api".into(),
-                origin: Default::default(),
-                ephemeral: false,
-                host: Some(target.display_label()),
-                remote_target: Some(target.clone()),
-                status: crate::session::discovery::DiscoveredSessionStatus::Running {
-                    terminal_engine: None,
-                    panes: 2,
-                    clients: 0,
-                    has_layout: true,
-                    effective_protocol: None,
-                    rozi_version: None,
-                },
-            };
-            backend
-                .update_level(Msg::RemoteHostSessionsDiscovered {
+                .update_level(Msg::Host(HostMsg::Advanced {
                     epoch,
-                    target: target.clone(),
-                    rows: Ok(vec![fresh.clone()]),
-                })
-                .expect("apply successful probe");
+                    stage: ConnectStage::FindingRozi,
+                }))
+                .unwrap();
+            backend.render();
+            let frame = backend.capture_frame().plain_text();
+            assert!(frame.contains("Looking for rozi…"), "{frame}");
 
-            let state = backend.state();
-            assert!(state.remote_picker.is_none());
-            assert!(state.show_session_picker);
-            assert_eq!(
-                state.session_picker.as_ref().unwrap().tab.remote_target(),
-                Some(&target)
+            crate::session::record_last_session(Some(&target), "dev");
+            let fresh = running(&target, "dev");
+            answer(
+                backend,
+                epoch,
+                Ok(vec![running(&target, "api"), fresh.clone()]),
             );
-            let picker = state.session_picker.as_ref().unwrap();
-            assert_eq!(picker.input.text(), "API");
-            assert_eq!(picker.entries[picker.selected], fresh);
+            let (_, selected) = picker(backend).selected_entry().expect("a session");
+            assert_eq!(selected, &fresh, "the session last used there leads");
             assert!(
-                picker.entries.contains(&fresh),
-                "fresh rows must not become last-seen on opening: {:?}",
-                picker.entries
+                backend.state().current().pending_session_attach.is_none(),
+                "opening a host attaches to nothing"
             );
             backend.render();
             let frame = backend.capture_frame().plain_text();
             assert!(
-                frame.lines().any(|line| line.contains("Local")
-                    && line.contains("workbox")
-                    && line.contains("All")),
+                frame
+                    .lines()
+                    .any(|line| ["Local", "workbox", "All", "Hosts"]
+                        .iter()
+                        .all(|tab| line.contains(tab))),
                 "{frame}"
             );
-            assert!(
-                !frame.contains("Sessions ·"),
-                "the duplicate host picker is gone"
-            );
+
             backend.update_level(Msg::SessionPickerTab(0)).unwrap();
-            assert!(
-                crate::ops::session::session_picker_tabs(backend.state())
-                    .iter()
-                    .any(|tab| tab.remote_target() == Some(&target))
-            );
-            backend.update_level(Msg::SessionPickerTab(1)).unwrap();
+            let tabs = crate::ops::session::session_picker_tabs(backend.state());
+            let own = tabs
+                .iter()
+                .position(|tab| tab.remote_target() == Some(&target));
+            backend
+                .update_level(Msg::SessionPickerTab(own.expect("the host keeps its tab")))
+                .unwrap();
             backend
                 .update_level(Msg::SessionPickerCreateFromQuery)
                 .unwrap();
-            assert_eq!(
-                backend
-                    .state()
-                    .rename_session
-                    .as_ref()
-                    .unwrap()
-                    .host_target
-                    .as_ref(),
-                Some(&target)
-            );
+            let rename = backend.state().rename_session.as_ref().unwrap();
+            assert_eq!(rename.host_target.as_ref(), Some(&target));
             backend.update_level(Msg::CloseRenameSession).unwrap();
-            assert_eq!(
-                backend
-                    .state()
-                    .session_picker
-                    .as_ref()
-                    .unwrap()
-                    .tab
-                    .remote_target(),
-                Some(&target)
-            );
-            let state = backend.state();
-            assert!(state.overlay_return.is_none());
-            assert_eq!(
-                state.remote.hosts.get(&target).unwrap().probe,
-                crate::state::HostProbe::Reached
-            );
+            assert_eq!(picker(backend).tab.remote_target(), Some(&target));
         });
     }
 
@@ -1538,30 +1407,15 @@ mod tests {
     fn an_empty_connected_host_keeps_its_tab_after_switching_to_local() {
         with_backend(|backend| {
             let target = RemoteTarget::Alias("workbox".into());
-            *backend.state_mut().current_mut() = crate::state::Attachment::new();
-            primed_connecting_picker(backend, &target, 10);
-            backend.state_mut().command_link = None;
-            backend
-                .update_level(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 10,
-                    target: target.clone(),
-                    rows: Ok(Vec::new()),
-                })
-                .unwrap();
-            backend
-                .update_level(Msg::RemotePickerHostActivate(target.clone()))
-                .unwrap();
+            let epoch = open_connecting_host(backend, &target);
+            answer(backend, epoch, Ok(Vec::new()));
             assert_eq!(backend.state().active_launcher_scope(), Some(&target));
             backend.update_level(Msg::SessionPickerTab(0)).unwrap();
             assert!(backend.state().active_launcher_scope().is_none());
-            assert_eq!(
-                crate::ops::session::session_picker_tabs(backend.state()).len(),
-                3
-            );
             backend.update_level(Msg::SessionPickerTab(1)).unwrap();
             assert_eq!(backend.state().active_launcher_scope(), Some(&target));
             backend.update_level(Msg::CloseSessionPicker).unwrap();
-            assert!(backend.state().remote_picker.is_none());
+            assert!(!backend.state().show_session_picker);
             assert_eq!(backend.state().active_launcher_scope(), Some(&target));
         });
     }
@@ -1569,152 +1423,84 @@ mod tests {
     /// `startup = "last"` under `--remote` resumes a session, it never revives one. The host's own
     /// discovery is the authority — the launch never blocks on an SSH probe before the first frame —
     /// so a session still listed is attached, and one killed while rozi was away stays dead with the
-    /// user on the host tab of Sessions.
+    /// user on the host tab of Sessions. Giving up on the host gives up on the session too.
     #[test]
     fn a_remembered_session_is_resumed_only_when_the_host_still_lists_it() {
-        with_backend(|backend| {
-            let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 7);
-            // The default launch queues its own ephemeral attach; this test is about what the
-            // probe does, so clear it and let any attach below be the probe's doing.
-            backend.state_mut().current_mut().pending_session_attach = None;
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .expect("remote picker")
-                .startup_resume = Some("backend".into());
-            // `--remote <host>` is the only caller that carries a resume, and it is the caller that
-            // goes on into the host rather than stopping on the list.
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .expect("remote picker")
-                .auto_open = true;
+        for (listed, cancelled, resumed) in [
+            ("api", false, None),
+            ("backend", false, Some("backend")),
+            ("backend", true, None),
+        ] {
+            with_backend(move |backend| {
+                let target = RemoteTarget::Alias("workbox".into());
+                backend.state_mut().remote.added_hosts.push(target.clone());
+                backend.state_mut().command_link = None;
+                *backend.state_mut().current_mut() = crate::state::Attachment::new();
+                let mut start = |target: RemoteTarget| {
+                    let mut picker = crate::state::SessionPickerState::new(Vec::new());
+                    picker.tab = SessionPickerTab::Host(Some(target.clone()));
+                    backend.state_mut().session_picker = Some(picker);
+                    backend.state_mut().show_session_picker = true;
+                    let config = backend.state().config.remote.clone();
+                    backend.state_mut().remote.hosts.seed(
+                        &config,
+                        std::slice::from_ref(&target),
+                        &[],
+                        &[],
+                    );
+                    let resume = Some("backend".into());
+                    let remote = &mut backend.state_mut().remote;
+                    remote.begin_connection(&target, resume).unwrap();
+                };
+                start(target.clone());
+                let mut epoch = epoch_of(backend, &target).unwrap();
+                if cancelled {
+                    backend.update_level(Msg::CloseSessionPicker).unwrap();
+                    epoch = open(backend, &target);
+                }
+                answer(backend, epoch, Ok(vec![running(&target, listed)]));
 
-            backend
-                .dispatch(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 7,
-                    target: target.clone(),
-                    rows: Ok(vec![crate::session::discovery::DiscoveredSession {
-                        name: "api".into(),
-                        origin: Default::default(),
-                        ephemeral: false,
-                        host: Some("workbox".into()),
-                        remote_target: Some(target.clone()),
-                        status: crate::session::discovery::DiscoveredSessionStatus::Running {
-                            terminal_engine: None,
-                            panes: 1,
-                            clients: 0,
-                            has_layout: false,
-                            effective_protocol: None,
-                            rozi_version: None,
-                        },
-                    }]),
-                })
-                .expect("apply a probe that does not list the remembered session");
-
-            let state = backend.state();
-            assert!(
-                state.remote_picker.is_none(),
-                "host management gave way to Sessions"
-            );
-            let picker = state
-                .session_picker
-                .as_ref()
-                .expect("shared Sessions picker");
-            assert_eq!(picker.tab.remote_target(), Some(&target));
-            assert!(
-                state.current().pending_session_attach.is_none(),
-                "and nothing is recreated under the remembered name"
-            );
-        });
-
-        with_backend(|backend| {
-            let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 8);
-            backend.state_mut().current_mut().pending_session_attach = None;
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .expect("remote picker")
-                .startup_resume = Some("backend".into());
-            // `--remote <host>` is the only caller that carries a resume, and it is the caller that
-            // goes on into the host rather than stopping on the list.
-            backend
-                .state_mut()
-                .remote_picker
-                .as_mut()
-                .expect("remote picker")
-                .auto_open = true;
-
-            backend
-                .dispatch(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 8,
-                    target: target.clone(),
-                    rows: Ok(vec![crate::session::discovery::DiscoveredSession {
-                        name: "backend".into(),
-                        origin: Default::default(),
-                        ephemeral: false,
-                        host: Some("workbox".into()),
-                        remote_target: Some(target.clone()),
-                        status: crate::session::discovery::DiscoveredSessionStatus::Running {
-                            terminal_engine: None,
-                            panes: 2,
-                            clients: 0,
-                            has_layout: false,
-                            effective_protocol: None,
-                            rozi_version: None,
-                        },
-                    }]),
-                })
-                .expect("apply a probe that still lists the remembered session");
-
-            let state = backend.state();
-            let pending = state
-                .current()
-                .pending_session_attach
-                .as_ref()
-                .expect("the remembered session is attached");
-            assert_eq!(pending.request.name, "backend");
-            assert_eq!(pending.request.remote_label().as_deref(), Some("workbox"));
-        });
+                let state = backend.state();
+                let pending = state.current().pending_session_attach.as_ref();
+                assert_eq!(
+                    pending.map(|pending| pending.request.name.as_str()),
+                    resumed
+                );
+                if resumed.is_none() {
+                    assert_eq!(picker(backend).tab.remote_target(), Some(&target));
+                }
+            });
+        }
     }
 
-    /// A failure has to leave something behind to act on. The row stays, holding the reason, so
-    /// `Enter` can retry it and `Ctrl+E` can correct it.
+    /// A failure has to leave something behind to act on. The host stays, holding the reason, so
+    /// `Enter` can retry it and `Ctrl+E` can correct it, while `Ctrl+R` is only for a host that is
+    /// connected and must not become a second name for connecting.
     #[test]
-    fn a_failed_host_probe_leaves_the_row_carrying_the_reason() {
+    fn a_failed_connection_keeps_the_host_with_its_reason() {
         with_backend(|backend| {
             let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 5);
-            backend
-                .dispatch(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 5,
-                    target: target.clone(),
-                    rows: Err("Permission denied (publickey,password)".into()),
-                })
-                .expect("apply failed probe");
-
-            let state = backend.state();
-            let picker = state.remote_picker.as_ref().expect("remote picker");
-            assert!(matches!(
-                &picker.host_probe,
-                crate::state::HostProbe::Failed(_)
-            ));
-            let entry = state
-                .remote
-                .hosts
-                .get(&target)
-                .expect("the host that could not be reached is still listed");
+            let epoch = open_connecting_host(backend, &target);
+            answer(
+                backend,
+                epoch,
+                Err("Permission denied (publickey,password)".into()),
+            );
+            let failure = probe(backend, &target);
             assert_eq!(
                 crate::session::discovery::probe_failure_reason(
-                    entry.probe.error().expect("the row carries the failure")
+                    failure.error().expect("the host carries the failure")
                 ),
                 "SSH login rejected"
             );
+            backend.render();
+            let frame = backend.capture_frame().plain_text();
+            assert!(frame.contains("SSH login rejected"), "{frame}");
+
+            backend.update_level(Msg::Host(HostMsg::Reconnect)).unwrap();
+            assert_eq!(probe(backend, &target), failure);
+            open(backend, &target);
+            assert_eq!(probe(backend, &target), HostProbe::InFlight);
         });
     }
 
@@ -1729,7 +1515,7 @@ mod tests {
                 use crate::state::{ConnectionState, FirstSighting, HostProbe, Pane};
 
                 let target = RemoteTarget::Alias("workbox".into());
-                primed_connecting_picker(backend, &target, 4);
+                let first = open_connecting_host(backend, &target);
                 let stale = AgentSummary {
                     session: "backend".into(),
                     reference: AgentRef::for_test(8, 1, None),
@@ -1752,8 +1538,9 @@ mod tests {
                     state.sidebar.hide_all();
                     state.current_mut().workspaces[0].panes.clear();
                     state.current_mut().session_name = None;
+                    state.remote.finish_connection(first);
                     state.remote.hosts.get_mut(&target).unwrap().probe = HostProbe::Reached;
-                    state.remote_picker.as_mut().unwrap().host_probe = HostProbe::Reached;
+                    state.show_session_picker = true;
                     state
                         .remote
                         .monitors
@@ -1821,30 +1608,20 @@ mod tests {
                         .agent_attention
                         .summary_finished_unseen(&stale)
                 );
+                backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
                 backend
-                    .update_level(Msg::RemotePickerReconnectHost)
+                    .update_level(Msg::Host(HostMsg::Select(target.clone())))
                     .unwrap();
+                backend.update_level(Msg::Host(HostMsg::Reconnect)).unwrap();
                 assert!(backend.state().remote.monitors.is_empty());
-                let epoch = backend.state().remote_picker.as_ref().unwrap().probe_epoch;
-                assert_ne!(epoch, 4);
+                let epoch = epoch_of(backend, &target).unwrap();
+                assert_ne!(epoch, first);
                 // An obsolete result must not invalidate a newer connection attempt's snapshot.
-                backend
-                    .update_level(Msg::RemoteHostSessionsDiscovered {
-                        epoch: 4,
-                        target: target.clone(),
-                        rows: Err("old probe failed".into()),
-                    })
-                    .unwrap();
+                answer(backend, first, Err("old probe failed".into()));
                 assert!(backend.state().remote.projects.contains_key(&target));
                 assert!(backend.state().remote.agents.contains_key(&target));
 
-                backend
-                    .update_level(Msg::RemoteHostSessionsDiscovered {
-                        epoch,
-                        target: target.clone(),
-                        rows: Err("Connection refused".into()),
-                    })
-                    .unwrap();
+                answer(backend, epoch, Err("Connection refused".into()));
 
                 let state = backend.state();
                 assert!(!state.remote.projects.contains_key(&target));
@@ -1890,49 +1667,6 @@ mod tests {
         }
     }
 
-    /// A host that is not connected has one way in, `Enter`. `Ctrl+R` is the reconnect for a
-    /// connected host, so on any other row it must not become a second name for connecting.
-    #[test]
-    fn reconnect_waits_for_a_connected_host() {
-        with_backend(|backend| {
-            let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 7);
-            backend
-                .dispatch(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 7,
-                    target: target.clone(),
-                    rows: Err("Connection refused".into()),
-                })
-                .expect("apply failed probe");
-
-            backend
-                .dispatch(Msg::RemotePickerReconnectHost)
-                .expect("Ctrl+R on a host that is not reached");
-            let picker = backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .expect("remote picker");
-            assert!(
-                matches!(picker.host_probe, crate::state::HostProbe::Failed(_)),
-                "Ctrl+R starts no connection on a host that is not reached"
-            );
-
-            backend
-                .dispatch(Msg::RemotePickerHostActivate(target.clone()))
-                .expect("Enter on the failed host");
-            let picker = backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .expect("remote picker");
-            assert!(
-                matches!(picker.host_probe, crate::state::HostProbe::InFlight),
-                "Enter is the way to connect it"
-            );
-        });
-    }
-
     /// A live attachment keeps a host connected even when its metadata monitor fails and marks the
     /// probe failed. The row still reads `connected`, so the keys follow the row: `Ctrl+R` reconnects
     /// it and `Enter` is offered as `open`, not `connect`.
@@ -1942,112 +1676,28 @@ mod tests {
             backend.state_mut().config.animations.picker =
                 crate::layout::anim::PickerAnimationStyle::Off;
             let target = RemoteTarget::Alias("workbox".into());
-            primed_connecting_picker(backend, &target, 8);
-            backend
-                .dispatch(Msg::RemoteHostSessionsDiscovered {
-                    epoch: 8,
-                    target: target.clone(),
-                    rows: Err("Connection reset".into()),
-                })
-                .expect("apply failed probe");
+            let epoch = open_connecting_host(backend, &target);
+            answer(backend, epoch, Err("Connection reset".into()));
             {
                 let current = backend.state_mut().current_mut();
                 current.remote_target = Some(target.clone());
                 current.session_name = Some("backend".into());
                 current.connection = crate::state::ConnectionState::Connected;
             }
-            assert!(matches!(
-                backend
-                    .state()
-                    .remote
-                    .hosts
-                    .get(&target)
-                    .map(|entry| &entry.probe),
-                Some(crate::state::HostProbe::Failed(_))
-            ));
+            assert!(probe(backend, &target).error().is_some());
             assert!(
                 host_is_connected(backend.state(), &target),
                 "the row reads connected"
             );
-
+            backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
             backend.render();
             let footer = backend.capture_frame().plain_text();
             assert!(
                 footer.contains("open Enter") && footer.contains("reconnect Ctrl+R"),
                 "the footer offers what the row's state allows:\n{footer}"
             );
-
-            backend
-                .dispatch(Msg::RemotePickerReconnectHost)
-                .expect("Ctrl+R on the connected host");
-            let picker = backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .expect("remote picker");
-            assert!(
-                matches!(picker.host_probe, crate::state::HostProbe::InFlight),
-                "Ctrl+R contacts the host again"
-            );
-        });
-    }
-
-    /// One machine being contacted is no reason to freeze the other rows — but it is a reason to
-    /// refuse a *second* connection. This picker tracks one in-flight target, so a probe started on
-    /// another row would strand the first host spinning with no answer coming for it.
-    #[test]
-    fn connecting_leaves_navigation_free_but_starts_no_second_probe() {
-        with_backend(|backend| {
-            let target = RemoteTarget::Alias("workbox".into());
-            let other = RemoteTarget::Alias("other".into());
-            primed_connecting_picker(backend, &target, 6);
-            backend
-                .dispatch(Msg::RemotePickerHostSelect(other.clone()))
-                .expect("move the highlight while connecting");
-
-            let picker = backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .expect("remote picker");
-            assert_eq!(picker.selected_host.as_ref(), Some(&other));
-            assert!(matches!(
-                picker.host_probe,
-                crate::state::HostProbe::InFlight
-            ));
-            assert_eq!(
-                picker.probe_target.as_ref(),
-                Some(&target),
-                "the answer still belongs to the host that was asked, not to the highlight"
-            );
-
-            // A probe that started would mint a fresh epoch and claim `probe_target` for its own
-            // host, so the pair being unchanged is the evidence that none did.
-            let epoch = picker.probe_epoch;
-            backend
-                .dispatch(Msg::RemotePickerHostActivate(other))
-                .expect("Enter on another row while one host connects");
-            backend
-                .dispatch(Msg::RemotePickerHostActivate(target.clone()))
-                .expect("Enter on the connecting row itself");
-            backend
-                .dispatch(Msg::RemotePickerReconnectHost)
-                .expect("Ctrl+R while one host connects");
-
-            let picker = backend
-                .state()
-                .remote_picker
-                .as_ref()
-                .expect("remote picker");
-            assert_eq!(
-                picker.probe_target.as_ref(),
-                Some(&target),
-                "no key starts a second connection while one is outstanding"
-            );
-            assert_eq!(
-                picker.probe_epoch, epoch,
-                "and the outstanding one is untouched"
-            );
+            backend.update_level(Msg::Host(HostMsg::Reconnect)).unwrap();
+            assert_eq!(probe(backend, &target), HostProbe::InFlight);
         });
     }
 
@@ -2056,81 +1706,149 @@ mod tests {
     /// The entry is written *before* the connection is attempted, so a first attempt that fails
     /// leaves a row to retry rather than nothing at all. A login left empty is a real answer, and
     /// one spelled into the host line is taken from there.
-    ///
-    /// Both halves live in one test because the saved-host file is process-wide under
-    /// [`crate::test_support::isolate_user_dirs`], and two tests writing it would race.
     #[test]
     fn adding_a_host_saves_it_before_connecting() {
         with_backend(|backend| {
-            let _persist = crate::test_support::lock_persisted_state();
-            crate::test_support::isolate_user_dirs();
-            backend
-                .dispatch(Msg::SessionPickerRemoteHosts)
-                .expect("open remote hosts");
-
+            backend.state_mut().command_link = None;
             // A bare alias with the login left empty: OpenSSH keeps deciding.
             let alias = RemoteTarget::Alias("workbox".into());
-            backend
-                .dispatch(Msg::RemotePickerNewHost)
-                .expect("open the add form");
-            backend.render();
-            backend.send_paste("workbox").expect("type the host");
-            backend
-                .dispatch(Msg::SubmitHostForm)
-                .expect("submit the form");
-            assert_eq!(crate::session::read_saved_hosts(), vec![alias.clone()]);
-            assert!(
-                backend
-                    .state()
-                    .remote_picker
-                    .as_ref()
-                    .expect("remote picker")
-                    .is_connecting(&alias),
-                "and the connection is attempted after the entry exists, not before"
-            );
-
             // A host line that names a login carries it into the target on its own.
-            let endpoint = crate::session::remote::parse_remote_target("adam@10.0.0.5")
+            let endpoint = crate::session::remote::parse_remote_target("dev@10.0.0.5")
                 .expect("a login and a host is a valid target");
-            backend
-                .dispatch(Msg::RemotePickerNewHost)
-                .expect("open the add form again");
-            backend.render();
-            backend
-                .send_paste("adam@10.0.0.5")
-                .expect("type the endpoint");
-            backend
-                .dispatch(Msg::SubmitHostForm)
-                .expect("submit the form");
-
-            assert_eq!(
-                crate::session::read_saved_hosts(),
-                vec![alias, endpoint.clone()]
-            );
-            let state = backend.state();
-            assert_eq!(
-                state.remote.hosts.get(&endpoint).map(|entry| entry.origin),
-                Some(crate::state::HostOrigin::Saved),
-                "the row exists before the probe has answered anything"
-            );
-            let picker = state.remote_picker.as_ref().expect("remote picker");
-            assert!(picker.host_form.is_none());
-            assert_eq!(picker.selected_host.as_ref(), Some(&endpoint));
-            // Whether this one connects depends on the first probe having answered, which is a real
-            // ssh and not this test's to time. `connecting_leaves_navigation_free_but_starts_no_
-            // second_probe` covers the guard on a probe held in flight deliberately.
+            for (typed, target) in [("workbox", &alias), ("dev@10.0.0.5", &endpoint)] {
+                backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+                backend.update_level(Msg::Host(HostMsg::Add)).unwrap();
+                if typed == "workbox" {
+                    backend.render();
+                    backend.send_paste(typed).expect("type the host");
+                } else {
+                    // Input would also run the ssh the first host queued.
+                    let picker = backend.state_mut().session_picker.as_mut().unwrap();
+                    picker.host_form.as_mut().unwrap().host.set_text(typed);
+                }
+                backend
+                    .update_level(Msg::Host(HostMsg::SubmitForm))
+                    .unwrap();
+                assert!(crate::session::read_saved_hosts().contains(target));
+                assert_eq!(
+                    backend.state().remote.hosts.get(target).unwrap().origin,
+                    crate::state::HostOrigin::Saved
+                );
+                assert!(epoch_of(backend, target).is_some());
+                assert!(picker(backend).host_form.is_none());
+                assert_eq!(picker(backend).tab.remote_target(), Some(target));
+            }
 
             // Editing a host rozi only *remembered* is the user configuring it on purpose, so the
             // corrected entry joins the roster rather than staying an MRU byproduct.
             let remembered = RemoteTarget::Alias("scratch".into());
-            let corrected = crate::session::remote::parse_remote_target("adam@scratch")
+            let corrected = crate::session::remote::parse_remote_target("dev@scratch")
                 .expect("a login and a host is a valid target");
             crate::session::replace_saved_host(&remembered, &corrected)
                 .expect("promote a remembered host into the roster");
-            assert!(
-                crate::session::read_saved_hosts().contains(&corrected),
-                "an edited recent becomes a saved host"
-            );
+            assert!(crate::session::read_saved_hosts().contains(&corrected));
+        });
+    }
+
+    /// A host typed into the search is listed for this run and saved by being reached, or by the
+    /// user confirming it in the editor. A typo is retried and corrected, and never outlives rozi.
+    #[test]
+    fn a_typed_host_is_saved_once_it_is_reached_or_confirmed() {
+        with_backend(|backend| {
+            backend.state_mut().command_link = None;
+            *backend.state_mut().current_mut() = crate::state::Attachment::new();
+            let saved = |target: &RemoteTarget| crate::session::read_saved_hosts().contains(target);
+            let type_and_open = |backend: &mut TestBackend<AppRoot>, typed: &str| {
+                backend
+                    .update_level(Msg::RunAction(crate::input::Action::OpenSessionPicker))
+                    .unwrap();
+                backend
+                    .update_level(Msg::SessionPickerQueryChanged(typed.into()))
+                    .unwrap();
+                let target = picker(backend)
+                    .host
+                    .clone()
+                    .expect("the address is offered");
+                let epoch = open(backend, &target);
+                (target, epoch)
+            };
+
+            let (reached, epoch) = type_and_open(backend, "ssh -p 2222 dev@reached.invalid");
+            assert_eq!(reached.to_spec(), "ssh://dev@reached.invalid:2222");
+            assert!(!saved(&reached));
+            answer(backend, epoch, Ok(Vec::new()));
+            assert!(saved(&reached));
+
+            let (typo, epoch) = type_and_open(backend, "dev@typo.invalid");
+            answer(backend, epoch, Err("Could not resolve hostname".into()));
+            assert!(!saved(&typo));
+            assert!(host_can_forget(backend.state(), &typo));
+            backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+            assert_eq!(picker(backend).host.as_ref(), Some(&typo));
+
+            // Confirming it unchanged saves it.
+            backend.update_level(Msg::Host(HostMsg::Edit)).unwrap();
+            backend
+                .update_level(Msg::Host(HostMsg::SubmitForm))
+                .unwrap();
+            assert!(saved(&typo));
+            assert_eq!(epoch_of(backend, &typo), None, "a row's edit only saves");
+        });
+    }
+
+    /// Correcting a host from its own tab is part of getting into it, so the corrected one is
+    /// opened, and Esc still leads back to where the first attempt started.
+    #[test]
+    fn correcting_a_host_on_its_own_tab_connects_the_corrected_one() {
+        with_backend(|backend| {
+            backend.state_mut().command_link = None;
+            *backend.state_mut().current_mut() = crate::state::Attachment::new();
+            backend
+                .update_level(Msg::RunAction(crate::input::Action::OpenSessionPicker))
+                .unwrap();
+            let from = picker(backend).tab.clone();
+            backend
+                .update_level(Msg::SessionPickerQueryChanged("wrokbox".into()))
+                .unwrap();
+            let wrong = RemoteTarget::Alias("wrokbox".into());
+            let epoch = open(backend, &wrong);
+            answer(backend, epoch, Err("Could not resolve hostname".into()));
+
+            backend.update_level(Msg::Host(HostMsg::Edit)).unwrap();
+            let form = backend.state_mut().session_picker.as_mut().unwrap();
+            let form = form.host_form.as_mut().expect("the editor");
+            form.host.set_text("workbox");
+            backend
+                .update_level(Msg::Host(HostMsg::SubmitForm))
+                .unwrap();
+            let right = RemoteTarget::Alias("workbox".into());
+            assert_eq!(picker(backend).tab.remote_target(), Some(&right));
+            assert!(epoch_of(backend, &right).is_some());
+            assert!(backend.state().remote.hosts.get(&wrong).is_none());
+
+            backend.update_level(Msg::CloseSessionPicker).unwrap();
+            assert_eq!(picker(backend).tab, from);
+        });
+    }
+
+    #[test]
+    fn forgetting_a_host_asks_twice_and_leaves_its_tab() {
+        with_backend(|backend| {
+            backend.state_mut().command_link = None;
+            *backend.state_mut().current_mut() = crate::state::Attachment::new();
+            let target = RemoteTarget::Alias("workbox".into());
+            crate::session::save_host(&target).unwrap();
+            backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
+            let epoch = open(backend, &target);
+            answer(backend, epoch, Err("Connection refused".into()));
+
+            backend.update_level(Msg::Host(HostMsg::Forget)).unwrap();
+            assert!(crate::session::read_saved_hosts().contains(&target));
+            backend.update_level(Msg::Host(HostMsg::Forget)).unwrap();
+            assert!(!crate::session::read_saved_hosts().contains(&target));
+            assert!(backend.state().remote.hosts.get(&target).is_none());
+            assert_eq!(picker(backend).tab, SessionPickerTab::Hosts);
+            assert_eq!(picker(backend).host, None);
         });
     }
 
@@ -2142,9 +1860,7 @@ mod tests {
         with_backend(|backend| {
             let target = RemoteTarget::Alias("unwritable".into());
             backend.state_mut().remote.added_hosts.push(target.clone());
-            backend
-                .dispatch(Msg::SessionPickerRemoteHosts)
-                .expect("open remote hosts");
+            backend.update_level(Msg::Host(HostMsg::Browse)).unwrap();
 
             let state = backend.state();
             assert_eq!(
@@ -2162,7 +1878,6 @@ mod tests {
     #[test]
     fn a_last_seen_host_session_is_forgotten_locally() {
         with_backend(|backend| {
-            let _persist = crate::test_support::lock_persisted_state();
             let target = RemoteTarget::Alias("winvm".into());
             let session = crate::session::discovery::DiscoveredSession {
                 name: "test".into(),

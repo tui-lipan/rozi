@@ -127,14 +127,10 @@ pub(crate) fn request_session_picker_focus(ctx: &mut Context<AppRoot>) {
     if ctx.state.askpass.is_some() || ctx.state.show_release_notes {
         return;
     }
-    focus_key(ctx, view::session_picker_key());
-}
-
-pub(crate) fn request_remote_picker_focus(ctx: &mut Context<AppRoot>) {
-    if ctx.state.askpass.is_some() || ctx.state.show_release_notes {
-        return;
+    if crate::ops::session::remotes::host_form_is_open(&ctx.state) {
+        return request_host_form_focus(ctx);
     }
-    focus_key(ctx, view::remote_picker_key());
+    focus_key(ctx, view::session_picker_key());
 }
 
 /// Focus the Agent conversations list, or the chain diagram when one is showing.

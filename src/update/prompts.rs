@@ -188,6 +188,18 @@ pub(super) fn select_profile(ctx: &mut Context<AppRoot>, index: usize) -> Update
 }
 
 pub(super) fn close_session_picker(ctx: &mut Context<AppRoot>) -> Update {
+    // While the tab waits for its host, closing calls that off first, so nothing asks for a
+    // password on behalf of a connection the user has turned away from.
+    let connecting = ctx
+        .state
+        .session_picker
+        .as_ref()
+        .and_then(|picker| picker.tab.remote_target().cloned());
+    if let Some(target) = connecting
+        && crate::ops::session::remotes::cancel_host_connection(ctx, &target)
+    {
+        return Update::full();
+    }
     crate::ops::session::close_session_picker(ctx)
 }
 
@@ -206,6 +218,8 @@ pub(super) fn session_picker_query_changed(ctx: &mut Context<AppRoot>, query: St
 
 pub(super) fn session_picker_select(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     if let Some(picker) = ctx.state.session_picker.as_mut() {
+        picker.host = None;
+        picker.pending_forget = None;
         picker.selected = index.min(picker.entries.len().saturating_sub(1));
     }
     // Moving the highlight off an armed kill/restart row cancels its confirmation.
@@ -241,14 +255,6 @@ pub(super) fn session_picker_restart_selected(ctx: &mut Context<AppRoot>) -> Upd
 
 pub(super) fn session_picker_disconnect_attachment(ctx: &mut Context<AppRoot>) -> Update {
     crate::ops::session::disconnect_selected_attachment(ctx)
-}
-
-pub(super) fn session_picker_disconnect_host(ctx: &mut Context<AppRoot>) -> Update {
-    crate::ops::session::disconnect_selected_host(ctx)
-}
-
-pub(super) fn session_picker_remote_hosts(ctx: &mut Context<AppRoot>) -> Update {
-    crate::ops::session::open_remote_hosts(ctx)
 }
 
 pub(super) fn session_picker_name_current(ctx: &mut Context<AppRoot>) -> Update {
@@ -306,12 +312,7 @@ pub(super) fn collaboration_kick(ctx: &mut Context<AppRoot>, index: usize) -> Up
 /// whatever the helper says, so showing it again would make Esc mean "ask me a fourth time".
 fn install_attempt_is_current(state: &crate::state::State, probe_epoch: Option<u64>) -> bool {
     state.config.remote.install != crate::config::RemoteInstallPolicy::Never
-        && probe_epoch.is_none_or(|epoch| {
-            state.remote_picker.as_ref().is_some_and(|picker| {
-                picker.probe_epoch == epoch
-                    && matches!(picker.host_probe, crate::state::HostProbe::InFlight)
-            })
-        })
+        && probe_epoch.is_none_or(|epoch| state.remote.connection_at(epoch).is_some())
 }
 
 fn attach_attempt_is_current(state: &crate::state::State, attach_epoch: Option<u64>) -> bool {
@@ -328,17 +329,18 @@ fn attach_attempt_is_current(state: &crate::state::State, attach_epoch: Option<u
 
 pub(super) fn askpass_prompt(
     ctx: &mut Context<AppRoot>,
-    id: u64,
-    session: String,
-    attach_epoch: Option<u64>,
-    kind: crate::session::remote::AskpassKind,
-    prompt: String,
+    mut entry: crate::state::AskpassPrompt,
 ) -> Update {
-    if !attach_attempt_is_current(&ctx.state, attach_epoch) {
+    let id = entry.id;
+    let wanted = attach_attempt_is_current(&ctx.state, entry.attach_epoch)
+        && entry
+            .connect_epoch
+            .is_none_or(|epoch| ctx.state.remote.connection_at(epoch).is_some());
+    if !wanted {
         crate::session::remote::askpass::cancel(id);
         return Update::none();
     }
-    if let crate::session::remote::AskpassKind::Install { probe_epoch } = kind {
+    if let crate::session::remote::AskpassKind::Install { probe_epoch } = entry.kind {
         if !install_attempt_is_current(&ctx.state, probe_epoch) {
             crate::session::remote::askpass::cancel(id);
             return Update::none();
@@ -348,22 +350,15 @@ pub(super) fn askpass_prompt(
             return Update::none();
         }
     }
-    if ctx.state.askpass_history.refuses(&session) {
+    if ctx.state.askpass_history.refuses(&entry.session) {
         crate::session::remote::askpass::cancel(id);
         return Update::none();
     }
-    let entry = crate::state::AskpassPrompt {
-        error: ctx
-            .state
-            .askpass_history
-            .is_retry_of(&session, &prompt)
-            .then(|| "Rejected - try again".to_string()),
-        id,
-        session,
-        attach_epoch,
-        kind,
-        prompt,
-    };
+    entry.error = ctx
+        .state
+        .askpass_history
+        .is_retry_of(&entry.session, &entry.prompt)
+        .then(|| "Rejected - try again".to_string());
     match ctx.state.askpass.as_mut() {
         Some(askpass) => askpass.queued.push_back(entry),
         None => {
@@ -379,26 +374,40 @@ pub(super) fn askpass_prompt(
 /// prompts already visible as well as queued ones; future arrivals are rejected by
 /// [`attach_attempt_is_current`].
 pub(crate) fn cancel_attach_askpass(ctx: &mut Context<AppRoot>, epoch: u64) {
-    let Some(askpass) = ctx.state.askpass.as_mut() else {
+    cancel_askpass_where(ctx, |prompt| prompt.attach_epoch == Some(epoch));
+}
+
+/// Cancel the prompts of a host connection that was called off.
+pub(crate) fn cancel_connect_askpass(ctx: &mut Context<AppRoot>, epoch: u64) {
+    cancel_askpass_where(ctx, |prompt| prompt.connect_epoch == Some(epoch));
+}
+
+fn cancel_askpass_where(
+    ctx: &mut Context<AppRoot>,
+    cancelled: impl Fn(&crate::state::AskpassPrompt) -> bool,
+) {
+    cancel_queued_askpass_where(ctx, &cancelled);
+    let Some(current) = ctx.state.askpass.as_ref().map(|askpass| &askpass.current) else {
         return;
     };
-    let current_matches = askpass.current.attach_epoch == Some(epoch);
-    let mut cancelled = Vec::new();
-    askpass.queued.retain(|prompt| {
-        let matches = prompt.attach_epoch == Some(epoch);
-        if matches {
-            cancelled.push(prompt.id);
-        }
-        !matches
-    });
-    if current_matches {
-        cancelled.push(askpass.current.id);
-    }
-    for id in cancelled {
-        crate::session::remote::askpass::cancel(id);
-    }
-    if current_matches {
+    if cancelled(current) {
+        crate::session::remote::askpass::cancel(current.id);
         let _ = close_or_advance_askpass(ctx);
+    }
+}
+
+fn cancel_queued_askpass_where(
+    ctx: &mut Context<AppRoot>,
+    cancelled: impl Fn(&crate::state::AskpassPrompt) -> bool,
+) {
+    if let Some(askpass) = ctx.state.askpass.as_mut() {
+        askpass.queued.retain(|prompt| {
+            let cancel = cancelled(prompt);
+            if cancel {
+                crate::session::remote::askpass::cancel(prompt.id);
+            }
+            !cancel
+        });
     }
 }
 
@@ -474,28 +483,30 @@ fn send_askpass_answer(ctx: &mut Context<AppRoot>, answer: String) -> Update {
 /// The refusal is the end of the whole attempt, not of one dialog: it silences the prompts `ssh`
 /// will keep raising, and gives up on the host probe that raised them, so the picker stops
 /// spinning on a connection the user has just called off. The ssh itself still runs to its own
-/// conclusion; its answer no longer matches the picker's epoch, so it lands nowhere.
+/// conclusion; its answer no longer matches a connection, so it lands nowhere.
 pub(super) fn cancel_askpass(ctx: &mut Context<AppRoot>) -> Update {
     let Some(askpass) = ctx.state.askpass.as_ref() else {
         return Update::none();
     };
     let id = askpass.current.id;
     let session = askpass.current.session.clone();
+    let connection = askpass
+        .current
+        .connect_epoch
+        .and_then(|epoch| ctx.state.remote.connection_at(epoch))
+        .map(|connection| connection.target.clone());
+    let connect_epoch = askpass.current.connect_epoch;
     crate::session::remote::askpass::cancel(id);
     ctx.state.askpass_history.refused(&session);
     // Anything queued from the same connection is that connection's retries arriving early, so it
     // goes with the refusal. A prompt from some other connection is a different question and stays.
-    if let Some(askpass) = ctx.state.askpass.as_mut() {
-        let queued = std::mem::take(&mut askpass.queued);
-        for prompt in queued {
-            if prompt.session == session {
-                crate::session::remote::askpass::cancel(prompt.id);
-            } else {
-                askpass.queued.push_back(prompt);
-            }
-        }
+    cancel_queued_askpass_where(ctx, |prompt| {
+        prompt.session == session
+            || (connect_epoch.is_some() && prompt.connect_epoch == connect_epoch)
+    });
+    if let Some(target) = connection {
+        crate::ops::session::remotes::call_off(ctx, &target);
     }
-    crate::ops::session::remotes::cancel_host_probe(ctx);
     close_or_advance_askpass(ctx)
 }
 
@@ -515,8 +526,6 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.commands_dirty = true;
     if ctx.state.show_release_notes {
         crate::ops::focus::request_release_notes_focus(ctx);
-    } else if ctx.state.remote_picker.is_some() {
-        crate::ops::focus::request_remote_picker_focus(ctx);
     } else if ctx
         .state
         .ports_overlay

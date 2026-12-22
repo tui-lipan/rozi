@@ -84,16 +84,19 @@ Press `Ctrl+A`, then `s` to open **Sessions**, or click the session badge in the
 <img src="./assets/captures/session-picker.webp" alt="The session picker listing the running sessions api, docs, and infra with their pane counts" data-caption="Sessions lists every running and restorable session. Type to filter, Enter to attach, or type a new name and press Ctrl+N.">
 </CaptureGallery>
 
-Sessions has a **Local** tab, a tab for each remote host you are using, and **All**, which lists
-every host's sessions together and labels remote ones `name@host`. It opens on the host of the
+Sessions has a **Local** tab, a tab for each remote host you are using, **All**, which lists every
+host's sessions together and labels remote ones `name@host`, and **Hosts**, which lists the
+[remote hosts](remote.md#manage-hosts) you know. It opens on the host of the
 session you are in. To open on **All** every time, choose **Settings → Sessions → Open Sessions on
 → All sessions** or set `session.picker_open_on = "all"`.
 
-Type to filter the selected tab, and press `Enter` to attach. To create a session, type a name and
+Type to filter the selected tab, and press `Enter` to attach. A search also finds hosts, after the
+sessions: `Enter` on one connects it and opens its tab. See
+[Connect from inside rozi](remote.md#connect-from-inside-rozi). To create a session, type a name and
 press `Ctrl+N`; the footer shows which host it will be created on, such as **new on workbox**.
 `Ctrl+T` starts a temporary shell, and with an empty list `Enter` does the same. In a temporary
-session, `Ctrl+S` names it. `Ctrl+R` opens **Remote hosts**, and `Ctrl+X` disconnects the selected
-host.
+session, `Ctrl+S` names it. `Ctrl+R` shows the **Hosts** tab, and `Ctrl+X` disconnects the
+tab's host.
 
 The marker before each name shows how the session stands with this client:
 
@@ -124,9 +127,9 @@ count the host last reported:
 
 ```text
 ╭Sessions────────────────────────────────────Disconnected╮
-│ Search sessions…                                   1/1 │
+│ Search sessions and hosts…                         1/1 │
 ├───────────────────────────────────────────────────────┤
-│ Local   workbox                                        │
+│ Local   workbox   All   Hosts                          │
 │                                                       │
 │ · dev                              Last seen · 3 panes │
 ```
@@ -137,13 +140,14 @@ instead of creating a session.
 
 On a `Last seen` row:
 
-- `Enter` connects the host and attaches to the session.
+- `Enter` connects the host and attaches to the session. While the host is already connecting, it
+  waits for the host to say whether the session still runs.
 - `Ctrl+E` is unavailable, because rozi cannot confirm the session is still running.
 - `Ctrl+K` twice forgets the entry locally, without contacting the host. If the host still reports
   the session later, it is listed again.
 
-To kill or restart a session on a remote host, connect the host first: press `Ctrl+R`, then connect
-the host and open its Sessions tab, or expand it in the Sessions sidebar.
+To kill or restart a session on a remote host, connect the host first: open it from **Hosts**
+(`Ctrl+R`) or a search, or connect it in the Sessions sidebar.
 
 ## Scope: where an action happens
 
@@ -152,11 +156,11 @@ Each picker names the scope it acts in, and its keys act only in that scope.
 | Surface | Scope | `Ctrl+N` | `Ctrl+T` |
 | --- | --- | --- | --- |
 | **Sessions** | The browsing host; on All, the foreground or launcher host | New named session on that host | Temporary shell on that host |
-| **Remote hosts** | Host management | Add a host | — |
+| **Sessions → Hosts** | Host management | Add a host | — |
 
 Attached to `backend@workbox`, Sessions opens on the `workbox` tab, so `Ctrl+N` creates a session on
 `workbox`. Switch to **Local** to create one on this machine. See
-[Manage remote hosts](remote.md#manage-remote-hosts).
+[Manage hosts](remote.md#manage-hosts).
 
 ## Switch sessions
 

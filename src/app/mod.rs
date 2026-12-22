@@ -317,13 +317,11 @@ impl AppRoot {
             StartupSession::RemoteLast { target, name } => {
                 let seed = std::mem::take(ctx.state.current_mut());
                 ctx.state.launcher_seed = Some(seed);
-                ctx.state.launcher_scope = Some(target.clone());
-                let epoch = ops::session::open_startup_session_picker(ctx, Some(name.clone()));
-                if let Some(picker) = ctx.state.session_picker.as_mut() {
-                    picker.tab = state::SessionPickerTab::Host(Some(target.clone()));
-                    picker.opened_host = Some(target.clone());
-                    picker.keep_selection_in_tab();
-                }
+                let epoch = ops::session::open_startup_session_picker_on(
+                    ctx,
+                    target.clone(),
+                    Some(name.clone()),
+                );
                 ctx.state.remote.startup_resume = Some((target, name));
                 return SessionStart::Picker { epoch };
             }
@@ -342,9 +340,20 @@ impl AppRoot {
                 ctx.state.launcher_seed = Some(seed);
                 return match remote {
                     Some(target) => {
-                        ctx.state.launcher_scope = Some(target.clone());
-                        ops::session::open_startup_remote_picker(ctx, target.clone(), last_session);
-                        SessionStart::RemotePicker { target }
+                        let epoch = ops::session::open_startup_session_picker_on(
+                            ctx,
+                            target.clone(),
+                            last_session.clone(),
+                        );
+                        // Under way from the first frame: a key pressed before the startup job
+                        // runs must not start a shell on a host nobody has reached yet.
+                        let connect_epoch =
+                            ctx.state.remote.begin_connection(&target, last_session);
+                        SessionStart::RemotePicker {
+                            epoch,
+                            target,
+                            connect_epoch,
+                        }
                     }
                     None => {
                         let epoch = ops::session::open_startup_session_picker(ctx, last_session);
@@ -1189,6 +1198,44 @@ mod tests {
             last_session: None,
         };
         root
+    }
+
+    /// The first frame of `--remote` already belongs to a connection: `Enter` must not start a shell
+    /// on a host nobody has reached, and a host that is not known yet has a row to carry a failure.
+    #[test]
+    fn a_remote_launch_is_connecting_from_the_first_frame() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let _persist = crate::test_support::lock_persisted_state();
+            let _restore = crate::test_support::empty_persisted_state();
+            let target = crate::session::remote::RemoteTarget::Alias("launchbox".into());
+            let mut root = reconnect_root(true);
+            // The job would run ssh.
+            root.startup_tasks = false;
+            root.startup_session = StartupSession::Picker {
+                remote: Some(target.clone()),
+                last_session: None,
+            };
+            let mut backend = TestBackend::new(root);
+            let probe = |backend: &TestBackend<AppRoot>| {
+                let host = backend.state().remote.hosts.get(&target);
+                host.expect("the host is listed").probe.clone()
+            };
+            assert_eq!(probe(&backend), state::HostProbe::InFlight);
+            backend.update_level(Msg::SessionPickerEphemeral).unwrap();
+            let current = backend.state().current();
+            assert!(current.pending_session_attach.is_none());
+
+            let connection = backend.state().remote.connection(&target);
+            let epoch = connection.expect("the launch connects").epoch;
+            backend
+                .update_level(Msg::Host(crate::msg::HostMsg::Answered {
+                    epoch,
+                    rows: Err("Permission denied".into()),
+                }))
+                .unwrap();
+            assert!(probe(&backend).error().is_some());
+        });
     }
 
     #[test]
@@ -3217,9 +3264,7 @@ mod tests {
                 "{joined}"
             );
             assert!(
-                lines
-                    .iter()
-                    .any(|line| line.contains("remote hosts Ctrl+R")),
+                lines.iter().any(|line| line.contains("hosts Ctrl+R")),
                 "{joined}"
             );
             assert!(

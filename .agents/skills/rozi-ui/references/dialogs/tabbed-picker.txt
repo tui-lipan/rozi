@@ -4,13 +4,13 @@
 
 
                   ╭Sessions──────────────────────────────────────────────────────╮
-                  │ Search sessions…                                         2/2 │
+                  │ Search sessions and hosts…                               2/2 │
                   │──────────────────────────────────────────────────────────────│
-                  │ Local   workbox   All                                        │
+                  │ Local   workbox   All   Hosts                                │
                   │                                                              │
                   │ ● dev                                                3 panes │
                   │ ○ notes                                               1 pane │
                   │                                                              │
-                  │ new Ctrl+N   ephemeral shell Ctrl+T   remote hosts Ctrl+R    │
+                  │ new Ctrl+N   ephemeral shell Ctrl+T   hosts Ctrl+R           │
                   │ restart Ctrl+E   kill Ctrl+K                                 │
                   ╰──────────────────────────────────────────────────────────────╯

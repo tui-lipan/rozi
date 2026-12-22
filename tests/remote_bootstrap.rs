@@ -181,7 +181,7 @@ exec /bin/sh -c "$*"
         assert!(!frame.contains("Install Rozi on remote"), "{frame}");
         if installed {
             assert!(
-                frame.contains("title: `Sessions`") && !frame.contains("title: `Remote hosts`"),
+                frame.contains("title: `Sessions`"),
                 "host discovery opens the shared Sessions picker: {frame}"
             );
         }
@@ -223,8 +223,8 @@ fn tui_command(root: &Path, case: &str) -> Command {
     )
     .unwrap();
     // A slow runner can take seconds to connect and install, so each step waits for the screen it
-    // needs rather than for a fixed time. The Sessions picker is already open under the host list
-    // at startup, so only its footer for a connected host says discovery has finished.
+    // needs rather than for a fixed time. The Sessions picker shows the host's tab as soon as it is
+    // opened, so only the footer for a connected host says discovery has finished.
     const PROMPT: &str = "wait-for:exists,text~Install Rozi on remote,30000";
     const PICKER: &str = "wait-for:exists,text~disconnect host,30000";
     let answer = if case == "tui_accept" {
@@ -233,6 +233,12 @@ fn tui_command(root: &Path, case: &str) -> Command {
         PICKER.to_string()
     } else {
         format!("{PROMPT}; key:esc; sleep:2000")
+    };
+    // A host is opened from its own list, or from a search in the list of sessions.
+    let find = if case == "tui_always" {
+        "wait-for:exists,text~Search sessions,30000; type:fixt; wait-for:exists,text~connect,30000"
+    } else {
+        "key:ctrl+r; wait-for:exists,text~Search hosts,30000"
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_rozi"));
     command
@@ -243,9 +249,7 @@ fn tui_command(root: &Path, case: &str) -> Command {
         .env("TUI_LIPAN_SNAPSHOT_SETTLE_MS", "500")
         .env(
             "TUI_LIPAN_SNAPSHOT_SCRIPT",
-            format!(
-                "key:ctrl+r; wait-for:exists,text~Search hosts,30000; key:enter; {answer}; wait:500"
-            ),
+            format!("{find}; key:enter; {answer}; wait:500"),
         );
     command
 }

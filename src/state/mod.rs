@@ -37,6 +37,7 @@ mod search;
 mod self_update;
 mod services;
 mod session;
+mod session_rows;
 mod sessions_view;
 mod settings;
 mod sidebar;
@@ -71,6 +72,7 @@ pub use search::*;
 pub use self_update::*;
 pub use services::*;
 pub use session::*;
+pub use session_rows::*;
 pub use sessions_view::*;
 pub use settings::*;
 pub use sidebar::*;
@@ -412,7 +414,6 @@ pub struct State {
     pub worktree_tick_armed: bool,
     pub show_session_picker: bool,
     pub session_picker: Option<SessionPickerState>,
-    pub remote_picker: Option<RemotePickerState>,
     pub ports_overlay: Option<PortsOverlayState>,
     pub agent_peers_overlay: Option<AgentPeersOverlayState>,
     /// The global Agents view, listing every agent this client knows about across every machine it
@@ -597,7 +598,7 @@ pub struct State {
     ///
     /// A launcher scope is not a connection. `rozi --remote workbox` with `startup = "picker"`
     /// lands here — scoped to `workbox`, holding no SSH link and having created no session — and so
-    /// does opening a host in the remote picker from a sessionless client. Only meaningful while
+    /// does opening a host in Sessions from a sessionless client. Only meaningful while
     /// [`State::is_launcher`]; every attach overwrites it with that session's own host, so killing
     /// a session leaves the user in the scope they were working in.
     pub launcher_scope: Option<crate::session::remote::RemoteTarget>,
@@ -899,7 +900,6 @@ impl State {
             worktree_tick_armed: false,
             show_session_picker: false,
             session_picker: None,
-            remote_picker: None,
             agent_picker: None,
             agent_conversations: None,
             local_agent_snapshot: None,
@@ -1309,10 +1309,6 @@ impl State {
         self.next_parked_seq
     }
 
-    pub(crate) fn mint_remote_probe_epoch(&mut self) -> u64 {
-        self.remote.mint_probe_epoch()
-    }
-
     /// Parked sessions worth returning to, most recently used first.
     ///
     /// This is the candidate order for landing the client somewhere when the current session is
@@ -1656,7 +1652,7 @@ impl State {
     }
 
     /// Whether the release notes modal is stacked on another dialog beneath it (such as the
-    /// startup session or remote-host picker) rather than on the panes.
+    /// startup session picker) rather than on the panes.
     pub fn release_notes_is_stacked(&self) -> bool {
         self.show_release_notes
             && self
@@ -1699,10 +1695,6 @@ impl State {
             (self.sharing.is_some(), "sharing"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),
-            (
-                self.remote_picker.is_some() && !self.defer_startup_picker,
-                "remote-picker",
-            ),
             (self.ports_overlay.is_some(), "ports"),
             (self.agent_peers_overlay.is_some(), "agent-peers"),
             (

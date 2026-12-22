@@ -23,6 +23,8 @@ use super::{
 pub enum RemoteConnectError {
     Io(io::Error),
     Message(String),
+    /// The rozi that should have answered is no longer at the path it was started from.
+    BinaryGone(String),
     /// Remote session server protocol could not be negotiated; caller may offer a restart.
     ProtocolSkew(String),
 }
@@ -37,7 +39,9 @@ impl std::fmt::Display for RemoteConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(err) => write!(f, "{err}"),
-            Self::Message(msg) | Self::ProtocolSkew(msg) => write!(f, "{msg}"),
+            Self::Message(msg) | Self::BinaryGone(msg) | Self::ProtocolSkew(msg) => {
+                write!(f, "{msg}")
+            }
         }
     }
 }
@@ -98,22 +102,42 @@ pub(crate) fn connect_remote_within(
         ));
     }
 
-    let remote_bin = resolve_attach_binary(target, config, budget, cancel_epoch, may_install)?;
-    validate_remote_executable_token(&remote_bin.path).map_err(RemoteConnectError::Message)?;
-
-    let proxy = spawn_remote_proxy(
-        &resolved,
-        session,
-        &remote_bin,
-        config,
-        budget,
-        cancel_epoch,
-        existing_only,
-    )?;
-    let (conn, preamble) =
-        read_remote_preamble(proxy, target, &resolved, config, budget, cancel_epoch)?;
-    validate_remote_preamble(&preamble)?;
-    Ok((conn, preamble))
+    let started = Instant::now();
+    let remaining = || budget.map(|budget| budget.saturating_sub(started.elapsed()));
+    let attach = |binary: &super::binary::RemoteBinary| {
+        validate_remote_executable_token(&binary.path).map_err(RemoteConnectError::Message)?;
+        let proxy = spawn_remote_proxy(
+            &resolved,
+            session,
+            binary,
+            config,
+            remaining(),
+            cancel_epoch,
+            existing_only,
+        )?;
+        let answer =
+            read_remote_preamble(proxy, target, &resolved, config, remaining(), cancel_epoch)?;
+        validate_remote_preamble(&answer.1)?;
+        Ok(answer)
+    };
+    // A rozi an earlier run found is started without probing the host again. When the remote shell
+    // says it is not there any more, nothing ran, and the host is probed after all.
+    if cancel_epoch.is_none()
+        && let Some(binary) = super::binary::assumed(target, config)
+        && binary.family == super::bootstrap::RemoteFamily::Posix
+    {
+        match attach(&binary) {
+            Err(RemoteConnectError::BinaryGone(_)) => {}
+            result => {
+                if result.is_ok() {
+                    let _ = super::binary::remember(target, config, binary.path, binary.family);
+                }
+                return result;
+            }
+        }
+    }
+    let binary = resolve_attach_binary(target, config, remaining(), cancel_epoch, may_install)?;
+    attach(&binary)
 }
 
 struct SpawnedRemoteProxy {
@@ -216,6 +240,10 @@ fn read_remote_preamble(
             if cancel_epoch.is_none() {
                 super::binary::invalidate(target, config);
             }
+            let gone = super::binary::never_started(
+                super::bootstrap::RemoteFamily::Posix,
+                connection.child_exit_code(EXIT_REPORT_GRACE),
+            );
             // Kill the proxy, then give its stderr collector a moment, never longer. ssh's own
             // report is what tells a host that is down from anything else, and the collector
             // may not have read it yet. An askpass helper can outlive the killed ssh process while
@@ -228,10 +256,15 @@ fn read_remote_preamble(
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| format!(" ({})", s.trim()))
                 .unwrap_or_default();
-            return Err(RemoteConnectError::Message(format!(
+            let message = format!(
                 "remote proxy on {} did not send a valid preamble: {err}{detail}",
                 resolved.host
-            )));
+            );
+            return Err(if gone {
+                RemoteConnectError::BinaryGone(message)
+            } else {
+                RemoteConnectError::Message(message)
+            });
         }
     };
     let _ = connection.set_read_timeout(None);
@@ -554,6 +587,9 @@ pub(super) fn spawn_stderr_collector(mut stderr: ChildStderr) -> thread::JoinHan
         String::from_utf8_lossy(&buf[start..]).into_owned()
     })
 }
+
+/// How long a proxy that closed its output gets to exit, for its status to say why.
+const EXIT_REPORT_GRACE: Duration = Duration::from_millis(100);
 
 /// How long a failed proxy waits for ssh's stderr after ssh has gone.
 const STDERR_REPORT_GRACE: Duration = Duration::from_millis(300);

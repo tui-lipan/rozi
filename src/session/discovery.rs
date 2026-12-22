@@ -1160,21 +1160,67 @@ fn discover_remote_sessions(
     target: &crate::session::remote::RemoteTarget,
     config: &crate::config::RemoteConfig,
 ) -> std::io::Result<Vec<DiscoveredSession>> {
-    use std::process::Stdio;
-
     crate::session::remote::validate_remote_target(target).map_err(std::io::Error::other)?;
-    let resolved = crate::session::remote::ResolvedRemote::resolve(target, config);
-    let host_label = target.display_label();
     if !crate::platform::command::program_exists("ssh") {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "ssh was not found on PATH",
         ));
     }
-    let remote_bin = crate::session::remote::binary::resolve(target, config)
+    if let Some(rows) = discover_with_assumed_binary(target, config) {
+        return rows;
+    }
+    let binary = crate::session::remote::binary::resolve(target, config)
         .map_err(|error| std::io::Error::other(error.message))?;
-    crate::session::remote::validate_remote_executable_token(&remote_bin.path)
-        .map_err(std::io::Error::other)?;
+    list_remote_sessions(target, config, &binary).map_err(|failure| {
+        if !failure.ssh_failed {
+            crate::session::remote::binary::invalidate(target, config);
+        }
+        failure.error
+    })
+}
+
+/// List `target`'s sessions in one command, through the rozi an earlier run found there.
+///
+/// `None` when there is none to assume or it no longer works, which is for a probe to settle.
+pub(crate) fn discover_with_assumed_binary(
+    target: &crate::session::remote::RemoteTarget,
+    config: &crate::config::RemoteConfig,
+) -> Option<std::io::Result<Vec<DiscoveredSession>>> {
+    use crate::session::remote::binary;
+    let assumed = binary::assumed(target, config)?;
+    match list_remote_sessions(target, config, &assumed) {
+        Ok(rows) => {
+            let _ = binary::remember(target, config, assumed.path, assumed.family);
+            Some(Ok(rows))
+        }
+        Err(failure) if failure.ssh_failed => Some(Err(failure.error)),
+        Err(_) => {
+            binary::invalidate(target, config);
+            None
+        }
+    }
+}
+
+struct RemoteListFailure {
+    error: std::io::Error,
+    /// ssh could not run the command, which says nothing about the rozi on the host.
+    ssh_failed: bool,
+}
+
+fn list_remote_sessions(
+    target: &crate::session::remote::RemoteTarget,
+    config: &crate::config::RemoteConfig,
+    binary: &crate::session::remote::binary::RemoteBinary,
+) -> Result<Vec<DiscoveredSession>, RemoteListFailure> {
+    let resolved = crate::session::remote::ResolvedRemote::resolve(target, config);
+    let host_label = target.display_label();
+    let refused = |error| RemoteListFailure {
+        error,
+        ssh_failed: false,
+    };
+    crate::session::remote::validate_remote_executable_token(&binary.path)
+        .map_err(|error| refused(std::io::Error::other(error)))?;
     // `ssh_base_command` applies `ConnectTimeout`, so an unreachable configured host fails fast
     // rather than stalling the picker's recurring discovery sweep on a TCP connect. The deadline
     // covers a connected ssh whose remote shell or listing never finishes.
@@ -1182,28 +1228,31 @@ fn discover_remote_sessions(
     crate::session::remote::append_ssh_destination(&mut command, &resolved);
     crate::session::remote::append_remote_rozi_command(
         &mut command,
-        &remote_bin.path,
+        &binary.path,
         &["sessions", "list", "--format", "json"],
-        remote_bin.family,
+        binary.family,
     );
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let output = crate::session::remote::run_ssh_command_capturing(
         &mut command,
         None,
         crate::session::remote::SshDeadline::for_config(config).command(),
         REMOTE_LIST_LIMIT + 1,
-    )?;
+    )
+    .map_err(|error| RemoteListFailure {
+        error,
+        ssh_failed: true,
+    })?;
     if output.status != Some(0) {
-        crate::session::remote::binary::invalidate(target, config);
-        return Err(std::io::Error::other(
-            crate::session::remote::sessions_command_failure(
+        return Err(RemoteListFailure {
+            error: std::io::Error::other(crate::session::remote::sessions_command_failure(
                 "list",
                 &String::from_utf8_lossy(&output.stderr),
-            ),
-        ));
+            )),
+            ssh_failed: output.status == Some(crate::platform::command::SSH_FAILURE_STATUS),
+        });
     }
-    check_remote_list_size(&output.stdout, &host_label)?;
-    let mut rows = parse_remote_list_json(&output.stdout, Some(host_label))?;
+    check_remote_list_size(&output.stdout, &host_label).map_err(refused)?;
+    let mut rows = parse_remote_list_json(&output.stdout, Some(host_label)).map_err(refused)?;
     for row in &mut rows {
         row.remote_target = Some(target.clone());
     }

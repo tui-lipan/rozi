@@ -49,10 +49,108 @@ struct CachedBinary {
     checked: Instant,
 }
 
-// Short-lived hints, never persisted. Failed commands invalidate them, and changed SSH settings
+// What this run has checked. Failed commands invalidate them, and changed SSH settings
 // select a different entry. Bounding the roster avoids retaining every host visited forever.
 static CACHE: Mutex<Vec<CachedBinary>> = Mutex::new(Vec::new());
 const MAX_AGE: Duration = Duration::from_secs(60);
+
+/// Paths that probes found, kept between runs so a new one can use a host without probing it first.
+///
+/// Read only through [`assumed`], whose callers fall back to a probe. A day bounds how long a host
+/// keeps using a path after a better one was installed beside it.
+const RECORDS_FILE: &str = "remote-binaries.json";
+const RECORD_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_ENTRIES: usize = 128;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Record {
+    destination: String,
+    path: String,
+    family: bootstrap::RemoteFamily,
+    /// Unix seconds of the probe.
+    probed: u64,
+}
+
+/// Names a destination as this release reaches it. An upgraded client prefers another binary, and
+/// changed connection settings can mean another machine or account. Hashed, so the file does not
+/// list the hosts.
+fn record_key(remote: &ResolvedRemote) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(format!("{}\n{remote:?}", env!("CARGO_PKG_VERSION")));
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn records_path() -> Option<std::path::PathBuf> {
+    crate::platform::paths::state_dir_if_available(
+        &crate::platform::paths::PlatformEnv::from_process(),
+    )
+    .map(|dir| dir.join(RECORDS_FILE))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn read_records() -> Vec<Record> {
+    records_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Rewrite the records without `remote`'s, adding `record` in its place. Best effort: a lost write
+/// only costs a later run its shortcut.
+fn replace_record(remote: &ResolvedRemote, record: Option<Record>) {
+    let destination = record_key(remote);
+    crate::session::persist_io(|| {
+        let mut records = read_records();
+        let before = records.len();
+        records.retain(|entry| entry.destination != destination);
+        if record.is_none() && records.len() == before {
+            return;
+        }
+        records.extend(record);
+        let excess = records.len().saturating_sub(MAX_ENTRIES);
+        records.drain(..excess);
+        let env = crate::platform::paths::PlatformEnv::from_process();
+        if let Some(path) = records_path()
+            && crate::platform::paths::private_state_dir(&env).is_ok()
+            && let Ok(text) = serde_json::to_vec(&records)
+        {
+            let _ = crate::platform::persist::replace_file(&path, &text);
+        }
+    });
+}
+
+/// The path an earlier run found on this host, when this run has not checked one itself.
+///
+/// It may be gone or replaced by now, so the caller must fall back to a probe when it does not
+/// work, and call [`remember`] once it does.
+pub(crate) fn assumed(target: &RemoteTarget, config: &RemoteConfig) -> Option<RemoteBinary> {
+    // An upload override is meant to replace whatever the host has.
+    if cached(target, config).is_some() || std::env::var_os("ROZI_REMOTE_BINARY").is_some() {
+        return None;
+    }
+    let remote = ResolvedRemote::resolve(target, config);
+    let destination = record_key(&remote);
+    let record = crate::session::persist_io(read_records)
+        .into_iter()
+        .find(|entry| entry.destination == destination)?;
+    let age = unix_now().checked_sub(record.probed)?;
+    (age < RECORD_MAX_AGE.as_secs() && validate_remote_executable_token(&record.path).is_ok())
+        .then_some(RemoteBinary {
+            path: record.path,
+            family: record.family,
+        })
+}
+
+/// Whether a remote command's exit status says its executable was never started, so the command
+/// can be sent again without doing anything twice. Only a POSIX shell says so unambiguously.
+pub(crate) fn never_started(family: bootstrap::RemoteFamily, status: Option<i32>) -> bool {
+    family == bootstrap::RemoteFamily::Posix && matches!(status, Some(126 | 127))
+}
 
 pub(super) fn cached(target: &RemoteTarget, config: &RemoteConfig) -> Option<RemoteBinary> {
     cached_matching(target, config, true)
@@ -81,7 +179,27 @@ fn cached_matching(
         .map(|entry| entry.binary.clone())
 }
 
-pub(super) fn remember(
+/// [`remember`] a path a probe just selected, for later runs too.
+pub(super) fn remember_probed(
+    target: &RemoteTarget,
+    config: &RemoteConfig,
+    path: String,
+    family: bootstrap::RemoteFamily,
+) -> Result<RemoteBinary, String> {
+    let binary = remember(target, config, path, family)?;
+    let remote = ResolvedRemote::resolve(target, config);
+    let record = Record {
+        destination: record_key(&remote),
+        path: binary.path.clone(),
+        family,
+        probed: unix_now(),
+    };
+    replace_record(&remote, Some(record));
+    Ok(binary)
+}
+
+/// Note for this run that the binary at `path` works.
+pub(crate) fn remember(
     target: &RemoteTarget,
     config: &RemoteConfig,
     path: String,
@@ -95,7 +213,7 @@ pub(super) fn remember(
         // stale hints, so refreshing one destination must not discard another destination's last
         // known executable. The roster remains bounded below.
         cache.retain(|entry| entry.remote != remote);
-        if cache.len() >= 128 {
+        if cache.len() >= MAX_ENTRIES {
             cache.remove(0);
         }
         cache.push(CachedBinary {
@@ -112,6 +230,7 @@ pub(crate) fn invalidate(target: &RemoteTarget, config: &RemoteConfig) {
     if let Ok(mut cache) = CACHE.lock() {
         cache.retain(|entry| entry.remote != remote);
     }
+    replace_record(&remote, None);
 }
 
 /// Find a compatible executable without ever installing or honoring an upload override.
@@ -143,7 +262,8 @@ fn resolve_report(
 ) -> Result<RemoteBinary, ResolveError> {
     match bootstrap::select_compatible(report) {
         bootstrap::ProbeResult::Found { path, .. } => {
-            remember(target, config, path, report.remote_family()).map_err(ResolveError::stop)
+            remember_probed(target, config, path, report.remote_family())
+                .map_err(ResolveError::stop)
         }
         bootstrap::ProbeResult::Missing { detail } => Err(ResolveError::stop(detail)),
     }
@@ -209,6 +329,62 @@ mod tests {
             .is_err()
         );
         assert!(cached(&target, &config).is_none());
+    }
+
+    /// Forget what this process checked, as a new one starts.
+    fn restart() {
+        CACHE.lock().unwrap().clear();
+    }
+
+    #[test]
+    fn a_later_run_assumes_a_recent_probe_of_the_same_destination() {
+        let _persist = crate::test_support::lock_persisted_state();
+        let _restore = crate::test_support::preserve_persisted_state();
+        let target = RemoteTarget::Alias("assumed-binary-fixture".into());
+        let mut config = RemoteConfig::default();
+        let probe = |config: &RemoteConfig, path: &str| {
+            remember_probed(&target, config, path.into(), bootstrap::RemoteFamily::Posix).unwrap()
+        };
+        let found = probe(&config, "/home/u/.local/bin/rozi");
+        assert_eq!(
+            assumed(&target, &config),
+            None,
+            "this run checked it itself"
+        );
+        restart();
+        assert_eq!(assumed(&target, &config), Some(found));
+
+        config.hosts.insert(
+            "assumed-binary-fixture".into(),
+            crate::config::RemoteHostConfig {
+                host: Some("elsewhere".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(assumed(&target, &config), None, "another machine");
+        config.hosts.clear();
+
+        let rewrite = |change: &dyn Fn(&mut Record)| {
+            probe(&config, "/home/u/.local/bin/rozi");
+            restart();
+            crate::session::persist_io(|| {
+                let mut records = read_records();
+                records.iter_mut().for_each(change);
+                let text = serde_json::to_vec(&records).unwrap();
+                std::fs::write(records_path().unwrap(), text).unwrap();
+            });
+        };
+        rewrite(&|record| record.probed -= RECORD_MAX_AGE.as_secs() + 1);
+        assert_eq!(assumed(&target, &config), None, "too old");
+        rewrite(&|record| record.probed += 3600);
+        assert_eq!(assumed(&target, &config), None, "from the future");
+        rewrite(&|record| record.path = "/bin/rozi\nnext".into());
+        assert_eq!(assumed(&target, &config), None, "not one executable");
+
+        probe(&config, "/home/u/.local/bin/rozi");
+        restart();
+        invalidate(&target, &config);
+        assert_eq!(assumed(&target, &config), None, "it did not work");
     }
 
     #[test]

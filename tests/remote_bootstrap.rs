@@ -61,7 +61,7 @@ printf '%s\n' "$*" >> "$ROZI_TEST_SSH_LOG"
 exec /bin/sh -c "$*"
 "##,
     );
-    if matches!(case, "discovery" | "tui_attach_missing") {
+    if matches!(case, "discovery" | "tui_attach_missing" | "moved") {
         let cargo = home.join(".cargo/bin");
         std::fs::create_dir_all(&cargo).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_rozi"), cargo.join("rozi")).unwrap();
@@ -308,6 +308,11 @@ fn an_unreachable_host_is_tried_once() {
 }
 
 #[test]
+fn a_known_host_answers_in_one_command_and_a_moved_binary_is_probed_for_again() {
+    run_case("moved");
+}
+
+#[test]
 fn bootstrap_child() {
     let Ok(case) = std::env::var("ROZI_BOOTSTRAP_CASE") else {
         return;
@@ -403,6 +408,39 @@ fn bootstrap_child() {
                 .unwrap(),
                 b"previous managed runtime"
             );
+        }
+        "moved" => {
+            let source = SessionSource::Remote(target.clone());
+            let log = std::path::PathBuf::from(std::env::var_os("ROZI_TEST_SSH_LOG").unwrap());
+            // Each run is a new process: what this one checked must not answer for it.
+            let list = |context: &str| {
+                let _ = std::fs::remove_file(&log);
+                let output = Command::new(env!("CARGO_BIN_EXE_rozi"))
+                    .args(["--remote", "fixture", "sessions", "list"])
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{context}: {output:?}");
+                std::fs::read_to_string(&log)
+                    .unwrap()
+                    .lines()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            };
+            let first = list("first contact");
+            assert_eq!(first.len(), 2, "one probe, then the list: {first:?}");
+            assert_eq!(first[0], "sh -s");
+            let known = list("known host");
+            assert_eq!(known.len(), 1, "{known:?}");
+            assert!(known[0].contains("'sessions' 'list'"), "{known:?}");
+
+            let old = home.join(".cargo/bin/rozi");
+            std::fs::create_dir_all(home.join("bin")).unwrap();
+            std::fs::rename(&old, home.join("bin/rozi")).unwrap();
+            let moved = list("moved binary");
+            assert_eq!(moved.len(), 3, "the old path, a probe, the list: {moved:?}");
+            assert!(moved[2].contains("/bin/rozi"), "{moved:?}");
+            assert_eq!(list("found again").len(), 1);
+            assert!(discover_sessions_from(&source, &config).unwrap().is_empty());
         }
         "unreachable" => {
             let error = ensure_remote_binary(&target, &config, false).unwrap_err();

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use serde::{Serialize, de::DeserializeOwned};
 
+use super::binary::RemoteBinary;
+use super::bootstrap::RemoteFamily;
 use super::{
     RemoteTarget, ResolvedRemote, append_remote_rozi_command, append_ssh_destination,
     ssh_base_command, validate_remote_executable_token, validate_remote_target,
@@ -80,18 +82,37 @@ fn forward_over<Request: Serialize, Reply: DeserializeOwned>(
     request: &Request,
     after_request: AfterRequest,
 ) -> Result<Reply, TransportError> {
-    let mut command = runner_command(target, config, runner_args)?;
     let payload = serde_json::to_vec(request).map_err(TransportError::Encode)?;
-    let result = exchange(&mut command, &payload, after_request).and_then(|output| {
-        if !output.status.success() {
-            return Err(TransportError::Failed(output));
+    let run = |binary: &RemoteBinary| {
+        let mut command = runner_command(target, config, binary, runner_args)?;
+        let result = exchange(&mut command, &payload, after_request).and_then(|output| {
+            if !output.status.success() {
+                return Err(TransportError::Failed(output));
+            }
+            parse_answer(&output.stdout).map_err(TransportError::Answer)
+        });
+        if result.is_err() {
+            super::binary::invalidate(target, config);
         }
-        parse_answer(&output.stdout).map_err(TransportError::Answer)
-    });
-    if result.is_err() {
-        super::binary::invalidate(target, config);
+        result
+    };
+    // The host is only probed first when no earlier run found its rozi. A request is sent again
+    // only when the remote shell says that rozi was never started: most must not run twice.
+    if let Some(binary) = super::binary::assumed(target, config)
+        && binary.family == RemoteFamily::Posix
+    {
+        match run(&binary) {
+            Err(TransportError::Failed(output))
+                if super::binary::never_started(binary.family, output.status.code()) => {}
+            result => {
+                if result.is_ok() {
+                    let _ = super::binary::remember(target, config, binary.path, binary.family);
+                }
+                return result;
+            }
+        }
     }
-    result
+    run(&resolve_runner(target, config)?)
 }
 
 /// Send one request, read its JSON answer, and hand that answer and the lines after it to
@@ -107,7 +128,8 @@ pub(crate) fn stream_forward<Request: Serialize, Reply: DeserializeOwned, T>(
     request: &Request,
     handle_stream: impl FnOnce(Reply, StreamLines) -> Result<T, String>,
 ) -> Result<T, TransportError> {
-    let mut command = runner_command(target, config, runner_args)?;
+    let binary = resolve_runner(target, config)?;
+    let mut command = runner_command(target, config, &binary, runner_args)?;
     let mut payload = serde_json::to_vec(request).map_err(TransportError::Encode)?;
     payload.push(b'\n');
     let (mut runner, mut lines) = StreamRunner::spawn(&mut command)?;
@@ -236,16 +258,22 @@ impl StreamRunner {
     }
 }
 
+fn resolve_runner(
+    target: &RemoteTarget,
+    config: &RemoteConfig,
+) -> Result<RemoteBinary, TransportError> {
+    super::binary::resolve(target, config).map_err(|error| TransportError::Preflight(error.message))
+}
+
 /// The ssh command that runs rozi with `runner_args` on the far host.
 fn runner_command(
     target: &RemoteTarget,
     config: &RemoteConfig,
+    binary: &RemoteBinary,
     runner_args: &[&str],
 ) -> Result<Command, TransportError> {
     validate_remote_target(target).map_err(TransportError::Preflight)?;
     let resolved = ResolvedRemote::resolve(target, config);
-    let binary = super::binary::resolve(target, config)
-        .map_err(|error| TransportError::Preflight(error.message))?;
     validate_remote_executable_token(&binary.path).map_err(TransportError::Preflight)?;
     let mut command = ssh_base_command(&resolved, config);
     append_ssh_destination(&mut command, &resolved);

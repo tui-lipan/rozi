@@ -224,7 +224,7 @@ struct Supervision {
 }
 
 /// `ssh`'s own failures exit with this; anything else is the remote command's status.
-const SSH_FAILURE_STATUS: i32 = 255;
+pub(crate) const SSH_FAILURE_STATUS: i32 = 255;
 
 /// How long output may stay open behind a command that has exited and left its group running.
 /// Everything the command itself wrote is in the pipe by then.

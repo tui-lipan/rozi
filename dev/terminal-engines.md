@@ -52,6 +52,9 @@ ROZI_TEST_TERMINAL_ENGINE=alacritty cargo test --lib
 ROZI_TEST_TERMINAL_ENGINE=ghostty cargo test --features ghostty-engine --lib
 ```
 
+To compare engines on one repeatable pane state, or to reproduce a drawing problem in a terminal and
+the desktop client, use [the pane replay](../tools/pane-replay/README.md).
+
 ## Third-party notices
 
 Builds with `ghostty-engine` link libghostty-vt and its bundled dependencies. `THIRD_PARTY_NOTICES.md`,

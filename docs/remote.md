@@ -244,6 +244,9 @@ rozi manages this connection itself, so its own `ControlMaster` and `ControlPath
 the place of yours for rozi's commands. The connection is shared by every rozi window on your
 machine, and closes about a minute after the last command using it finishes.
 
+Port forwards and a `RemoteCommand` in your SSH configuration belong to your own logins, so rozi's
+commands leave them out. To open a forward over rozi's connection, add it to the host's `ssh_args`.
+
 Windows clients do not share SSH connections and authenticate for each command.
 
 ## Choose an install policy

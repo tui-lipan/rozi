@@ -111,16 +111,13 @@ pub(crate) fn run_ssh_command_capturing(
     let asks_on_terminal = super::askpass::SshPrompts::interactive()
         == super::askpass::SshPrompts::Terminal
         && command.get_args().any(|arg| arg == "BatchMode=no");
-    let output = if asks_on_terminal {
-        crate::platform::command::run_bounded_terminal_command(
-            command,
-            input,
-            timeout,
-            capture_limit,
-        )?
-    } else {
-        crate::platform::command::run_bounded_command(command, input, timeout, capture_limit)?
-    };
+    let output = crate::platform::command::run_bounded_ssh_command(
+        command,
+        input,
+        timeout,
+        capture_limit,
+        asks_on_terminal,
+    )?;
     if output.timed_out {
         return Err(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -1438,7 +1435,16 @@ pub(crate) fn ssh_base_command_with(
     command.arg("-T");
     super::askpass::configure(&mut command);
     match multiplexing {
-        SshMultiplexing::Shared => apply_multiplexing(&mut command),
+        SshMultiplexing::Shared => {
+            // Rozi only runs commands over this connection. Forwards the user's ssh configuration
+            // opens for a login would be requested again by each command, and with
+            // `ExitOnForwardFailure` a port another ssh already holds refuses the connection.
+            // Forwards named in this host's own `ssh_args` were meant for rozi and stay.
+            if !requests_forwards(&resolved.ssh_args) {
+                command.arg("-o").arg("ClearAllForwardings=yes");
+            }
+            apply_multiplexing(&mut command);
+        }
         SshMultiplexing::Disabled => {
             // Explicit CLI options override any `ControlMaster` in the user's `~/.ssh/config` so
             // independently owned forwards never attach to a shared multiplex master.
@@ -1449,6 +1455,8 @@ pub(crate) fn ssh_base_command_with(
                 .arg("ControlPath=none");
         }
     }
+    // ssh refuses to run a command for a host whose configuration already names one.
+    command.arg("-o").arg("RemoteCommand=none");
     // On every invocation, not just the attach: with multiplexing the *first* connection to a host
     // becomes the master that all the others ride on, and a client's keepalive settings are ignored
     // in favour of the master's. Setting them only on the attach would leave a session whose
@@ -1480,6 +1488,21 @@ pub(crate) fn ssh_base_command_with(
         command.arg(arg);
     }
     command
+}
+
+/// Whether `[remote.hosts.*] ssh_args` ask for a port forward of their own.
+fn requests_forwards(ssh_args: &[String]) -> bool {
+    ssh_args.iter().any(|arg| {
+        ["-L", "-R", "-D"].iter().any(|flag| arg.starts_with(flag)) || {
+            let option = arg
+                .trim_start_matches("-o")
+                .trim_start()
+                .to_ascii_lowercase();
+            ["localforward", "remoteforward", "dynamicforward"]
+                .iter()
+                .any(|name| option.starts_with(name))
+        }
+    })
 }
 
 /// How long a shared connection outlives the command that opened it. Long enough to carry a probe
@@ -2684,6 +2707,43 @@ protocol_max={beyond}
             args.iter()
                 .any(|arg| arg.starts_with("ServerAliveCountMax="))
         );
+    }
+
+    #[test]
+    fn a_login_only_ssh_configuration_does_not_refuse_rozi_commands() {
+        let mut resolved = ResolvedRemote {
+            alias: Some("workbox".into()),
+            host: "workbox".into(),
+            user: None,
+            port: None,
+            identity_file: None,
+            ssh_args: Vec::new(),
+            binary_path: None,
+        };
+        let has = |resolved: &ResolvedRemote, multiplexing, option: &str| {
+            ssh_base_command_with(resolved, &RemoteConfig::default(), 5, multiplexing)
+                .get_args()
+                .any(|arg| arg == option)
+        };
+        const CLEAR: &str = "ClearAllForwardings=yes";
+        assert!(has(
+            &resolved,
+            SshMultiplexing::Shared,
+            "RemoteCommand=none"
+        ));
+        assert!(has(&resolved, SshMultiplexing::Shared, CLEAR));
+        // ssh clears forwards named on the command line too, and a tunnel is nothing but one.
+        assert!(!has(&resolved, SshMultiplexing::Disabled, CLEAR));
+        for args in [
+            vec!["-L", "8080:localhost:80"],
+            vec!["-R9000:localhost:9000"],
+            vec!["-o", "RemoteForward=/run/agent.sock /run/agent.sock"],
+        ] {
+            resolved.ssh_args = args.into_iter().map(String::from).collect();
+            assert!(!has(&resolved, SshMultiplexing::Shared, CLEAR));
+        }
+        resolved.ssh_args = vec!["-J".into(), "bastion".into()];
+        assert!(has(&resolved, SshMultiplexing::Shared, CLEAR));
     }
 
     /// `[remote] batch_mode` is the one switch deciding whether ssh may prompt, so it has to reach

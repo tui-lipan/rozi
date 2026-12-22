@@ -615,3 +615,48 @@ fn an_ssh_prompt_over_a_dialog_sits_one_row_below_its_top() {
         );
     });
 }
+
+/// The offer follows a connection the user was waiting for, so it opens on the answer that changes
+/// nothing, and has one more answer than the other questions.
+#[test]
+fn the_key_login_offer_changes_nothing_unless_a_key_is_chosen() {
+    rozi::test_support::on_large_stack(|| {
+        let facts = "Host: dev@workbox\nKey: ~/.ssh/id_ed25519 (new, without a passphrase)\n\
+                     Added to: ~/.ssh/authorized_keys on the host";
+        let mut backend = askpass_backend(AskpassKind::KeyLogin, facts);
+        let frame = rendered_lines(&mut backend);
+        for shown in [
+            "Use an SSH key next time?",
+            "dev@workbox",
+            "~/.ssh/id_ed25519 (new, without a passphrase)",
+            "~/.ssh/authorized_keys on the host",
+            "Never",
+            "Not now",
+            "Use key",
+        ] {
+            assert!(frame.contains(shown), "{shown}: {frame}");
+        }
+        let focused = |backend: &TestBackend<AppRoot>| {
+            backend
+                .focused_key()
+                .and_then(|key| key.as_ref().rsplit('-').next()?.parse::<usize>().ok())
+        };
+        assert_eq!(focused(&backend), Some(1), "opens on Not now");
+        for expected in [2, 0, 1] {
+            backend
+                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(focused(&backend), Some(expected));
+        }
+        backend
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.state().askpass.is_none());
+
+        // "Never" belongs to this question alone.
+        let mut other = askpass_backend(AskpassKind::Confirm, "Allow use of key?");
+        other.dispatch(rozi::Msg::NeverOfferKeyLogin).unwrap();
+        assert!(other.state().askpass.is_some());
+    });
+}

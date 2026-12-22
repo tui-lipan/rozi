@@ -47,6 +47,11 @@ pub enum HostMsg {
     },
     /// The hosts `~/.ssh/config` names, read when the picker opens.
     SshConfigRead(Vec<crate::session::remote::RemoteTarget>),
+    /// A key login the user agreed to was set up, or was not.
+    KeyLogin {
+        target: crate::session::remote::RemoteTarget,
+        outcome: crate::session::remote::KeyLoginOutcome,
+    },
 }
 
 #[derive(Clone)]
@@ -662,6 +667,8 @@ pub enum Msg {
     /// [`Msg::CancelRemoteAskpass`]: a refusal is an answer this ssh gets, while cancelling gives
     /// up on the connection that raised it and silences the retries it would ask for.
     AnswerRemoteAskpass(bool),
+    /// Turn down key login on this host for good.
+    NeverOfferKeyLogin,
     /// Move focus onto the `index`-th chip of that prompt's answer row.
     RemoteAskpassFocusAnswer(usize),
     CancelRemoteAskpass,

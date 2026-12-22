@@ -590,10 +590,10 @@ pub(crate) fn askpass_overlay(ctx: &Context<AppRoot>) -> Element {
     )
 }
 
-/// The two-answer form of the ssh modal: a permission question, or rozi's own offer to install
-/// itself on the far side.
+/// The chosen-answer form of the ssh modal: a permission question, or rozi's own offer to install
+/// itself on the far side or to log in there with a key.
 ///
-/// Both are questions the user answers by picking, not by typing, so they get the button row
+/// All are questions the user answers by picking, not by typing, so they get the button row
 /// instead of a field. The labels differ because the questions do: OpenSSH asks something ending
 /// in a question mark, while the install prompt is a fact sheet about what is about to be written
 /// where — which is named by the button rather than by a "yes" that names nothing.
@@ -604,28 +604,43 @@ fn askpass_choice_overlay(
     fingerprint: Option<&str>,
     caption: Option<PromptCaption<'_>>,
 ) -> Element {
-    let install = matches!(kind, crate::session::remote::AskpassKind::Install { .. });
-    let (title, affirm) = if install {
-        ("Install Rozi on remote", "Install")
-    } else {
-        ("SSH confirmation", "Yes")
+    use crate::session::remote::AskpassKind;
+    let (title, answers): (_, &[_]) = match kind {
+        AskpassKind::Install { .. } => (
+            "Install Rozi on remote",
+            &[
+                ("Cancel", Msg::AnswerRemoteAskpass(false)),
+                ("Install", Msg::AnswerRemoteAskpass(true)),
+            ],
+        ),
+        AskpassKind::KeyLogin => (
+            "Use an SSH key next time?",
+            &[
+                ("Never", Msg::NeverOfferKeyLogin),
+                ("Not now", Msg::AnswerRemoteAskpass(false)),
+                ("Use key", Msg::AnswerRemoteAskpass(true)),
+            ],
+        ),
+        _ => (
+            "SSH confirmation",
+            &[
+                ("No", Msg::AnswerRemoteAskpass(false)),
+                ("Yes", Msg::AnswerRemoteAskpass(true)),
+            ],
+        ),
     };
-    let refuse = if install { "Cancel" } else { "No" };
-    let buttons = [
-        DialogButton::new(
-            refuse,
-            Msg::AnswerRemoteAskpass(false),
-            Msg::RemoteAskpassFocusAnswer(DIALOG_REFUSE),
-        ),
-        DialogButton::new(
-            affirm,
-            Msg::AnswerRemoteAskpass(true),
-            Msg::RemoteAskpassFocusAnswer(DIALOG_AFFIRM),
-        ),
-    ];
-    // The install offer arrives as `Label: value` lines. Shown as rows, so the host it is about to
+    let buttons: Vec<_> = answers
+        .iter()
+        .enumerate()
+        .map(|(index, (label, answer))| {
+            DialogButton::new(label, answer.clone(), Msg::RemoteAskpassFocusAnswer(index))
+        })
+        .collect();
+    // Rozi's own offers arrive as `Label: value` lines. Shown as rows, so the host one is about to
     // write to reads at a glance instead of drowning in one grey paragraph.
-    let facts = install.then(|| install_facts(question)).flatten();
+    let facts = (kind != AskpassKind::Confirm)
+        .then(|| offer_facts(question))
+        .flatten();
     let (parent_reserve_percent, layers) = askpass_stack(ctx);
     dialog_overlay(
         ctx,
@@ -658,8 +673,8 @@ fn askpass_stack(ctx: &Context<AppRoot>) -> (Option<u16>, u16) {
     }
 }
 
-/// The `Label: value` lines of rozi's install offer, or `None` when any line is not one.
-fn install_facts(question: &str) -> Option<Vec<(&str, &str)>> {
+/// The `Label: value` lines of an offer rozi makes itself, or `None` when any line is not one.
+fn offer_facts(question: &str) -> Option<Vec<(&str, &str)>> {
     question
         .lines()
         .map(|line| {

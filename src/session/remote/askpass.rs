@@ -95,6 +95,8 @@ pub enum AskpassKind {
     HostKey,
     /// Installation requested by a connection. A picker epoch rejects abandoned attempts.
     Install { probe_epoch: Option<u64> },
+    /// Rozi's own offer to log in with a key next time, on a host that just took a password.
+    KeyLogin,
 }
 
 impl AskpassKind {
@@ -105,7 +107,7 @@ impl AskpassKind {
     /// Whether the answer is one of two words rather than something typed. Decides whether the
     /// modal shows a button row or a field.
     pub fn is_choice(self) -> bool {
-        matches!(self, Self::Confirm | Self::Install { .. })
+        matches!(self, Self::Confirm | Self::Install { .. } | Self::KeyLogin)
     }
 }
 
@@ -146,6 +148,9 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Prompt workers waiting on the UI, by request id. A `Vec` rather than a map: at most a couple of
 /// ssh processes ever prompt at once, and `HashMap::new` is not const.
 static PENDING: Mutex<Vec<(u64, SyncSender<AskpassReply>)>> = Mutex::new(Vec::new());
+/// The masked questions the user answered for each host connection still under way, by its epoch.
+/// The questions only: an answer is never kept.
+static ANSWERED_SECRETS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
 
 /// Who may answer an OpenSSH prompt raised by one ssh or scp invocation.
 ///
@@ -203,7 +208,7 @@ impl SshPrompts {
 /// An older client ignores it and asks on the terminal the UI is drawing on, so it gets no prompts
 /// at all. Asked once per process; an `ssh -V` that fails or names no OpenSSH version counts as
 /// too old.
-fn ssh_redirects_prompts() -> bool {
+pub(crate) fn ssh_redirects_prompts() -> bool {
     static REDIRECTS: OnceLock<bool> = OnceLock::new();
     *REDIRECTS.get_or_init(|| {
         crate::platform::command::run_bounded_argv_command(
@@ -286,22 +291,65 @@ pub(crate) fn confirm_install(prompt: String, probe_epoch: Option<u64>) -> Resul
     let broker = BROKER
         .get()
         .ok_or("remote installation requires an interactive UI")?;
+    let answer = ask(
+        broker,
+        AskpassKind::Install { probe_epoch },
+        probe_epoch,
+        prompt,
+    )?;
+    Ok(answer.is_some_and(|text| matches!(text.trim().to_ascii_lowercase().as_str(), "y" | "yes")))
+}
+
+/// Ask whether to set up key login: `yes`, `no`, or `never`. `None` when the question was closed
+/// or there is no UI to ask it.
+pub(crate) fn offer_key_login(question: String) -> Option<String> {
+    ask(BROKER.get()?, AskpassKind::KeyLogin, None, question)
+        .ok()
+        .flatten()
+}
+
+/// Queue a question of rozi's own with the prompts ssh raises, and wait for the answer.
+fn ask(
+    broker: &Broker,
+    kind: AskpassKind,
+    connect_epoch: Option<u64>,
+    prompt: String,
+) -> Result<Option<String>, String> {
     let helper = Helper {
         endpoint: broker.endpoint.clone(),
         token: broker.token.clone(),
-        session: format!("install-{}", fresh_token()),
+        session: format!("rozi-{}", fresh_token()),
         attach_epoch: None,
-        connect_epoch: probe_epoch,
-        kind: AskpassKind::Install { probe_epoch },
+        connect_epoch,
+        kind,
         prompt,
     };
     match helper.request().map_err(|error| error.to_string())? {
-        AskpassReply::Answer { text } => Ok(matches!(
-            text.trim().to_ascii_lowercase().as_str(),
-            "y" | "yes"
-        )),
-        AskpassReply::Cancel => Ok(false),
+        AskpassReply::Answer { text } => Ok(Some(text)),
+        AskpassReply::Cancel => Ok(None),
     }
+}
+
+/// Tell the UI how the key login it agreed to turned out.
+pub(crate) fn report_key_login(target: &super::RemoteTarget, outcome: super::KeyLoginOutcome) {
+    if let Some(broker) = BROKER.get() {
+        broker.link.send(Msg::Host(crate::msg::HostMsg::KeyLogin {
+            target: target.clone(),
+            outcome,
+        }));
+    }
+}
+
+/// Take the masked questions answered for host connection `epoch`, which is over.
+pub(crate) fn take_answered_secrets(epoch: u64) -> Vec<String> {
+    let Ok(mut answered) = ANSWERED_SECRETS.lock() else {
+        return Vec::new();
+    };
+    let (taken, kept) = std::mem::take(&mut *answered)
+        .into_iter()
+        .partition(|(asked_for, _)| *asked_for == epoch);
+    *answered = kept;
+    taken.into_iter().map(|(_, question)| question).collect()
 }
 
 /// Tell the UI an accepted install on `target` started or finished, so the host can read as
@@ -359,6 +407,10 @@ fn serve(mut conn: IpcConnection, link: CommandLink<Msg>) {
     } else {
         return;
     }
+    let secret_of = request
+        .connect_epoch
+        .filter(|_| request.kind.is_secret())
+        .map(|epoch| (epoch, request.prompt.clone()));
     link.send(Msg::RemoteAskpassPrompt {
         id,
         session: request.session,
@@ -379,6 +431,13 @@ fn serve(mut conn: IpcConnection, link: CommandLink<Msg>) {
         Err(RecvTimeoutError::Disconnected) => AskpassReply::Cancel,
     };
     forget(id);
+    // Before ssh gets the answer, so it is on record by the time the connection succeeds.
+    if matches!(reply, AskpassReply::Answer { .. })
+        && let Some(question) = secret_of
+        && let Ok(mut answered) = ANSWERED_SECRETS.lock()
+    {
+        answered.push(question);
+    }
 
     let _ = conn.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = write_frame(&mut conn, &reply);
@@ -436,6 +495,14 @@ pub(crate) fn configure(command: &mut Command) {
         Some(epoch) => command.env(CONNECT_EPOCH_ENV, epoch.to_string()),
         None => command.env_remove(CONNECT_EPOCH_ENV),
     };
+}
+
+/// Make `command` fail at a prompt instead of showing it, prompts of a jump host's own `ssh`
+/// included: `BatchMode` does not reach that one, and it inherits this environment.
+pub(crate) fn refuse_prompts(command: &mut Command) {
+    command
+        .env("SSH_ASKPASS", "rozi-answers-no-prompts")
+        .env("SSH_ASKPASS_REQUIRE", "force");
 }
 
 thread_local! {

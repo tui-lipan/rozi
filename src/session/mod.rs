@@ -329,6 +329,35 @@ pub(crate) fn replace_reconnect_host(
     })
 }
 
+/// Hosts the user never wants to set up key login on.
+const KEY_LOGIN_DECLINED_FILE: &str = "key-login-declined";
+
+pub(crate) fn key_login_declined(target: &remote::RemoteTarget) -> bool {
+    read_hosts(KEY_LOGIN_DECLINED_FILE).contains(target)
+}
+
+pub(crate) fn decline_key_login(target: &remote::RemoteTarget) -> Result<(), String> {
+    persist_io(|| {
+        let mut entries = read_hosts(KEY_LOGIN_DECLINED_FILE);
+        if entries.contains(target) {
+            return Ok(());
+        }
+        entries.push(target.clone());
+        write_hosts(KEY_LOGIN_DECLINED_FILE, &entries)
+    })
+}
+
+/// Ask again about a host that is forgotten, should it come back.
+pub(crate) fn forget_key_login_choice(target: &remote::RemoteTarget) {
+    persist_io(|| {
+        let mut entries = read_hosts(KEY_LOGIN_DECLINED_FILE);
+        if entries.contains(target) {
+            entries.retain(|entry| entry != target);
+            let _ = write_hosts(KEY_LOGIN_DECLINED_FILE, &entries);
+        }
+    });
+}
+
 /// Add a host the user typed. Appends rather than promoting: this list is a roster, not a history,
 /// so a host does not jump around under the cursor for having been touched.
 pub(crate) fn save_host(target: &remote::RemoteTarget) -> Result<(), String> {

@@ -165,7 +165,9 @@ pub(crate) fn request_host_form_focus(ctx: &mut Context<AppRoot>) {
 /// into whatever was focused when ssh asked.
 ///
 /// A prompt answered by choosing has no field to focus; its answer row carries the cursor instead,
-/// and opens on the affirmative.
+/// and opens on the affirmative. The key login offer opens on "Not now", which sits in the same
+/// place: it follows a connection the user was waiting for, so an `Enter` meant for the session
+/// list must not add a key to a host.
 pub(crate) fn request_askpass_focus(ctx: &mut Context<AppRoot>) {
     let choice = ctx
         .state

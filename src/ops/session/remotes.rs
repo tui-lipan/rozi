@@ -117,6 +117,10 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: HostMsg) -> Update {
             keep_highlight_visible(ctx);
             Update::full()
         }
+        HostMsg::KeyLogin { target, outcome } => {
+            report_key_login(ctx, &target, outcome);
+            Update::full()
+        }
     }
 }
 
@@ -501,6 +505,11 @@ pub(crate) fn forget_host(ctx: &mut Context<AppRoot>) -> Update {
     crate::session::forget_recent_remote(&target);
     crate::session::forget_host_sessions(&target);
     crate::session::forget_last_session(Some(&target));
+    crate::session::forget_key_login_choice(&target);
+    ctx.state
+        .remote
+        .key_login_offered
+        .retain(|entry| entry != &target);
     if ctx.state.launcher_scope.as_ref() == Some(&target) {
         ctx.state.launcher_scope = None;
     }
@@ -568,6 +577,7 @@ fn apply_host_answer(
     epoch: u64,
     rows: std::result::Result<Vec<crate::session::discovery::DiscoveredSession>, String>,
 ) -> Update {
+    let answered = crate::session::remote::askpass::take_answered_secrets(epoch);
     // Nothing waits for an attempt that was called off.
     let Some(connection) = ctx.state.remote.finish_connection(epoch) else {
         return Update::none();
@@ -579,6 +589,7 @@ fn apply_host_answer(
     match rows {
         Ok(rows) => {
             host_reached(ctx, &target, rows);
+            offer_key_login(ctx, &target, answered);
             if !shown {
                 let label = target.display_label();
                 crate::pane::pty_events::notify_info(ctx, format!("Connected to `{label}`"));
@@ -609,6 +620,69 @@ fn apply_host_answer(
                 );
             }
             Update::full()
+        }
+    }
+}
+
+/// Offer to replace the password just typed for `target` with an SSH key, once per run.
+///
+/// `answered` holds the masked questions of this connection. Whether one of them was this host's
+/// account password takes asking `ssh`, so that happens off the UI thread.
+fn offer_key_login(ctx: &mut Context<AppRoot>, target: &RemoteTarget, answered: Vec<String>) {
+    if answered.is_empty() || ctx.state.remote.key_login_offered.contains(target) {
+        return;
+    }
+    ctx.state.remote.key_login_offered.push(target.clone());
+    let target = target.clone();
+    let config = ctx.state.config.remote.clone();
+    let _ = std::thread::Builder::new()
+        .name("rozi-key-login".to_string())
+        .spawn(move || crate::session::remote::key_login::run(target, config, answered));
+}
+
+fn report_key_login(
+    ctx: &mut Context<AppRoot>,
+    target: &RemoteTarget,
+    outcome: crate::session::remote::KeyLoginOutcome,
+) {
+    use crate::pane::pty_events::{ToastBody, notify_error, notify_info, notify_warning};
+    use crate::session::remote::KeyLoginOutcome;
+    let label = target.display_label();
+    match outcome {
+        KeyLoginOutcome::Works => {
+            notify_info(ctx, format!("`{label}` now logs you in with your SSH key"));
+        }
+        KeyLoginOutcome::AsksPassphrase => {
+            notify_info(
+                ctx,
+                ToastBody::new(format!("Your SSH key was added to `{label}`"))
+                    .hint("Load it with `ssh-add`, or SSH asks for its passphrase"),
+            );
+        }
+        KeyLoginOutcome::Refused => {
+            notify_warning(
+                ctx,
+                format!("{label} still asks for a password"),
+                ToastBody::new("Your SSH key was added, but the host turned it down")
+                    .hint("Check who can write to your home directory and `~/.ssh` there"),
+            );
+        }
+        KeyLoginOutcome::Unchecked(reason) => {
+            notify_warning(
+                ctx,
+                format!("SSH key added to {label}, but not tested"),
+                ToastBody::verbatim(reason),
+            );
+        }
+        KeyLoginOutcome::Failed(reason) => {
+            notify_error(
+                ctx,
+                format!("Could not set up key login on {label}"),
+                ToastBody::verbatim(reason),
+            );
+        }
+        KeyLoginOutcome::ChoiceNotSaved(reason) => {
+            notify_warning(ctx, "Choice not saved", ToastBody::verbatim(reason));
         }
     }
 }
@@ -867,6 +941,7 @@ fn replace_host(
     crate::session::forget_recent_remote(previous);
     crate::session::forget_host_sessions(previous);
     crate::session::forget_last_session(Some(previous));
+    crate::session::forget_key_login_choice(previous);
     crate::session::remove_cached_host_sessions(&mut ctx.state.remote.session_cache, previous);
     stored
 }

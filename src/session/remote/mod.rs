@@ -12,6 +12,7 @@ pub mod control;
 pub mod files;
 pub mod forward;
 pub(crate) mod json_transport;
+pub(crate) mod key_login;
 pub(crate) mod monitor;
 pub(crate) mod peer_bridge;
 mod preamble;
@@ -35,6 +36,7 @@ pub use connect::{
     connect_remote, create_remote_detached_session, kill_remote_session, restart_remote_session,
     upgrade_remote_session,
 };
+pub use key_login::KeyLoginOutcome;
 pub use preamble::{RemotePreamble, read_preamble};
 pub use proxy::run_remote_serve;
 pub use target::{

@@ -640,6 +640,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::RemoteAskpassChanged(event) => prompts::askpass_changed(ctx, event),
         Msg::SubmitRemoteAskpass => prompts::submit_askpass(ctx),
         Msg::AnswerRemoteAskpass(affirmative) => prompts::answer_askpass(ctx, affirmative),
+        Msg::NeverOfferKeyLogin => prompts::never_offer_key_login(ctx),
         Msg::RemoteAskpassFocusAnswer(index) => prompts::askpass_focus_answer(ctx, index),
         Msg::CancelRemoteAskpass => prompts::cancel_askpass(ctx),
         Msg::FollowPromptSelect(index) => prompts::follow_prompt_select(ctx, index),

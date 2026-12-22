@@ -451,6 +451,17 @@ pub(super) fn answer_askpass(ctx: &mut Context<AppRoot>, affirmative: bool) -> U
     send_askpass_answer(ctx, answer.to_string())
 }
 
+/// "Never" to the key login offer, the one question here with a third answer.
+pub(super) fn never_offer_key_login(ctx: &mut Context<AppRoot>) -> Update {
+    let offered = ctx.state.askpass.as_ref().is_some_and(|askpass| {
+        askpass.current.kind == crate::session::remote::AskpassKind::KeyLogin
+    });
+    if !offered {
+        return Update::none();
+    }
+    send_askpass_answer(ctx, "never".to_string())
+}
+
 /// Move focus within the answer row of the prompt on screen. Focus is the selection, so this is
 /// the whole of its cursor movement.
 pub(super) fn askpass_focus_answer(ctx: &mut Context<AppRoot>, index: usize) -> Update {

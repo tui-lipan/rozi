@@ -68,6 +68,8 @@ pub struct RemoteRuntimeState {
     /// Hosts typed or picked from `~/.ssh/config` that are saved once they are reached. Until then
     /// they are listed for this run only, so a mistyped name does not outlive it.
     pub save_on_reach: Vec<crate::session::remote::RemoteTarget>,
+    /// Hosts that were offered key login in this run, which is not repeated.
+    pub(crate) key_login_offered: Vec<crate::session::remote::RemoteTarget>,
     /// The hosts `~/.ssh/config` names, as of the last time Sessions opened.
     pub ssh_config_hosts: Vec<crate::session::remote::RemoteTarget>,
     /// Hosts added, typed, or edited in Sessions during this run, merged into the saved roster

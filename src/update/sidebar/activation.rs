@@ -345,12 +345,13 @@ pub(crate) fn activate_published_row(
     row: crate::session::protocol::RowKey,
 ) -> Update {
     let update = focus_pane(ctx, pane_id);
-    // Looking at a row acknowledges its finish, exactly as focusing a pane acknowledges the
+    // Looking at a row acknowledges its result, exactly as focusing a pane acknowledges the
     // pane's. The pane-wide chokepoint cannot do this: it does not know which row was asked for.
     let mut agent = None;
     if let Some(pane) = crate::pane::lifecycle::find_pane_mut(&mut ctx.state, pane_id) {
         if let Some(ui) = pane.terminal.published_row_ui.get_mut(&row) {
             ui.finished_unseen = false;
+            ui.error_unseen = false;
         }
         agent = pane
             .agent_runtimes()

@@ -138,13 +138,6 @@ cargo build --release
 
 The binary is `target/release/rozi`, or `target\release\rozi.exe` on Windows.
 
-All builds default to Native. Plain source builds also include Alacritty. For a smaller
-Native-only binary, run `cargo build --release --no-default-features`.
-
-Release and nightly builds include all three engines. To add Ghostty to a source build,
-install Zig 0.17 and pass `--features ghostty-engine`. Select an engine with
-[`[session] terminal_engine`](configuration.md#session).
-
 Cargo fetches the pinned tui-lipan revision automatically. You do not need a separate checkout.
 
 ## Install the native window
@@ -203,7 +196,7 @@ it lists for your download.
 The separate Arch package recipe installs the app launcher, icon and
 AppStream metadata alongside the matching `rozi` or `rozi-bin` package.
 For a source build, build both binaries into the same directory. `tui-lipan-desktop` comes from
-crates.io. For Native only, add `--no-default-features` to both build commands.
+crates.io.
 
 ```sh
 cargo build --bin rozi
@@ -212,8 +205,7 @@ target/debug/rozi-desktop
 ```
 
 The desktop package is built separately. `rozi-desktop` looks for the matching `rozi` binary
-beside itself, then on `PATH`. If you enable `ghostty-engine`, build both binaries with that
-feature.
+beside itself, then on `PATH`.
 
 Use `rozi-desktop sessions attach NAME` to attach, or `rozi-desktop sessions new NAME` to
 start a named session. Closing the window detaches. Reattach to a named session from either

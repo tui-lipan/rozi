@@ -2,8 +2,6 @@ mod attach;
 pub(crate) mod drag_and_drop;
 pub(crate) mod host_title;
 mod hosts;
-#[cfg(feature = "ghostty-engine")]
-mod idle_compression;
 mod local_agents;
 pub(crate) use attach::spawn_state_panes_on_session;
 pub(crate) mod keybindings;
@@ -63,10 +61,6 @@ pub(crate) fn handle_msg(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot
 }
 
 fn post_update_kind(msg: &Msg) -> PostUpdateKind {
-    #[cfg(feature = "ghostty-engine")]
-    if matches!(msg, Msg::IdleCompressionTick) {
-        return PostUpdateKind::Passive;
-    }
     if matches!(msg, Msg::SessionOutput { .. }) {
         PostUpdateKind::SessionOutputOnly
     } else if matches!(
@@ -91,8 +85,6 @@ fn post_update_kind(msg: &Msg) -> PostUpdateKind {
 
 fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) -> Update {
     match msg {
-        #[cfg(feature = "ghostty-engine")]
-        Msg::IdleCompressionTick => idle_compression::tick(ctx),
         Msg::TerminalPresented(reports) => session::presentation::presented(ctx, reports),
         Msg::HostMetadata {
             target,
@@ -1495,8 +1487,6 @@ fn post_update_sync(
     is_layout_flush: bool,
     post_update: PostUpdateKind,
 ) -> Update {
-    #[cfg(feature = "ghostty-engine")]
-    idle_compression::arm_if_output_noted(ctx);
     // PTY bytes cannot change pane topology, focus, sidebar visibility/configuration, the session
     // refresh epoch, terminal-palette inputs, help focus, or shared layout. Keep their hot-path
     // epilogue to the cheap command-dirty guard, preserving that chokepoint if output-side behavior

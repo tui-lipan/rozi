@@ -33,7 +33,7 @@ pub(super) fn test_pane(generation: u64) -> ServerPane {
         palette: test_palette(),
         pty: None,
         pty_resize_pending: false,
-        terminal: crate::pane::engine::screen(5, 20, 100),
+        terminal: tui_lipan::TerminalScreen::new(5, 20, 100),
         content_generation: 0,
         output_sequence: 0,
         output_coalesce_epoch: 0,
@@ -41,7 +41,6 @@ pub(super) fn test_pane(generation: u64) -> ServerPane {
         output_ledger: VecDeque::new(),
         output_bytes_sent: 0,
         graphics_pacer: Default::default(),
-        output_seen: false,
         cols: 20,
         rows: 5,
         exited: None,
@@ -265,18 +264,7 @@ pub(super) fn attach_client(server: &mut SessionServer) -> (ClientId, UnixStream
     let (id, stream) = add_client(server);
     server.handle_message(
         id,
-        ClientMessage::Attach {
-            capabilities: Some(protocol::Capabilities::current()),
-            session: server.session_name.clone(),
-            protocol_version: PROTOCOL_VERSION,
-            min_protocol_version: PROTOCOL_VERSION,
-            label: format!("client-{id}"),
-            read_only: false,
-            shares_filesystem: true,
-            expected_server_nonce: None,
-            handoff_token: None,
-            window: None,
-        },
+        protocol::attach_message(&server.session_name, format!("client-{id}"), false, true),
     );
     assert!(matches!(
         attached_reply(server, id),
@@ -619,7 +607,7 @@ fn a_file_frame_reaches_a_remote_client_as_inline_pixels() {
         !text.contains("t=f"),
         "a path reached the remote client: {text}"
     );
-    let mut receiver = crate::pane::engine::screen(5, 20, 100);
+    let mut receiver = tui_lipan::TerminalScreen::new(5, 20, 100);
     receiver.set_image_media_policy(GraphicsMediaPolicy::NONE);
     receiver.process_bytes(&forwarded);
     let capture = receiver.capture_frame();
@@ -802,7 +790,7 @@ fn pending_pane_output_is_represented_only_by_its_future_snapshot() {
         })
         .flatten()
         .collect();
-    let mut restored = crate::pane::engine::screen(5, 20, 100);
+    let mut restored = tui_lipan::TerminalScreen::new(5, 20, 100);
     restored.process_bytes(&replay);
     assert!(restored.snapshot().to_string().contains("before snapshot"));
 }
@@ -818,7 +806,7 @@ fn feed_replay_pane(server: &mut SessionServer, bytes: &[u8]) {
 
 fn replay_first_line(server: &mut SessionServer, id: ClientId) -> String {
     let bytes = outbox_pane_bytes(server.client_mut(id).unwrap(), 7);
-    let mut restored = crate::pane::engine::screen(5, 20, 100);
+    let mut restored = tui_lipan::TerminalScreen::new(5, 20, 100);
     restored.process_bytes(&bytes);
     restored.text_lines(0, 1)[0].trim_end().to_owned()
 }
@@ -1244,7 +1232,7 @@ fn attach_replay_restores_retained_kitty_images() {
         })
         .flatten()
         .collect();
-    let mut restored = crate::pane::engine::screen(5, 20, 100);
+    let mut restored = tui_lipan::TerminalScreen::new(5, 20, 100);
     restored.process_bytes(&replay);
     let snapshot = restored.render_snapshot();
     assert_eq!(snapshot.images.len(), 1);
@@ -1357,10 +1345,9 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
     let mut pane = test_pane(1);
     pane.cols = 120;
     pane.rows = 32;
-    pane.terminal = crate::pane::engine::screen(pane.rows, pane.cols, 5_000);
+    pane.terminal = tui_lipan::TerminalScreen::new(pane.rows, pane.cols, 5_000);
     let mut input = Vec::new();
-    // Use distinct lines so engines that deduplicate repeated rows (such as Native's patch-row
-    // compression) still export more than `SEED_MEMORY_SPOOL_LIMIT`.
+    // Use distinct lines so the replay exceeds `SEED_MEMORY_SPOOL_LIMIT` after compression.
     for row in 0..3_000u32 {
         let prefix = format!("{row:06}-");
         input.extend_from_slice(prefix.as_bytes());
@@ -1377,7 +1364,7 @@ fn large_pane_replay_spills_to_file_and_round_trips_exactly() {
     let mut server = SessionServer::new_named("dev");
     server.panes.insert(1, pane);
     let (client_id, _stream) = attach_client(&mut server);
-    // Exercise the full-VT replay spool path even when running tests under the Native engine.
+    // Exercise full VT replay even when both peers support history snapshots.
     server
         .client_mut(client_id)
         .unwrap()
@@ -1847,7 +1834,7 @@ fn a_client_behind_on_one_pane_sheds_it_and_is_resynced_from_the_server_screen()
             .iter()
             .all(|frame| !matches!(frame, DecodedOutboxFrame::Pane { pane_id: 7, .. }))
     );
-    let mut restored = crate::pane::engine::screen(5, 20, 100);
+    let mut restored = tui_lipan::TerminalScreen::new(5, 20, 100);
     restored.process_bytes(&outbox_pane_bytes(client, 7));
     assert!(restored.snapshot().to_string().contains("latest"));
 
@@ -2374,6 +2361,16 @@ fn attach_negotiates_capabilities_and_serves_only_the_agreed_ones() {
     assert!(
         matches!(replies.as_slice(), [ServerMessage::RuntimeMetrics { .. }]),
         "{replies:?}"
+    );
+
+    // A snapshot-capable peer cannot opt this server into binary history on its own.
+    let (snapshots, _stream) = add_client(&mut server);
+    server.handle_message(snapshots, attach(Some(protocol::Capabilities::current())));
+    assert_eq!(
+        agreed(&server, snapshots)
+            .unwrap()
+            .supports(protocol::Capability::NativePaneSnapshot1),
+        cfg!(feature = "native-engine")
     );
 
     // An explicit empty set is a client declining the optional work.
@@ -3012,7 +3009,7 @@ fn disconnect_drops_pending_browse_requests_but_not_submitted_jobs() {
 
 #[test]
 fn resurrected_fullscreen_state_becomes_shell_safe_scrollback() {
-    let mut source = crate::pane::engine::screen(6, 30, 100);
+    let mut source = tui_lipan::TerminalScreen::new(6, 30, 100);
     source.process_bytes(b"shell before app\r\n");
     source.process_bytes(
         b"\x1b[?1049h\x1b[H\x1b[1;38;2;12;34;56;48;5;22mdead app\x1b[0m\r\nwaiting for input\x1b[3;9H\
@@ -3020,7 +3017,7 @@ fn resurrected_fullscreen_state_becomes_shell_safe_scrollback() {
     );
     let replay = source.export_replay_bytes();
 
-    let mut restored = crate::pane::engine::screen(6, 30, 100);
+    let mut restored = tui_lipan::TerminalScreen::new(6, 30, 100);
     super::panes::recover_restored_screen(&mut restored, &replay);
     let snapshot = restored.render_snapshot();
 
@@ -3064,12 +3061,12 @@ fn resurrected_fullscreen_state_becomes_shell_safe_scrollback() {
 
 #[test]
 fn resurrected_alternate_screen_keeps_style_only_changes() {
-    let mut source = crate::pane::engine::screen(4, 12, 100);
+    let mut source = tui_lipan::TerminalScreen::new(4, 12, 100);
     source.process_bytes(b"same text");
     source.process_bytes(b"\x1b[?1049h\x1b[H\x1b[1;31msame text\x1b[0m");
     let replay = source.export_replay_bytes();
 
-    let mut restored = crate::pane::engine::screen(4, 12, 100);
+    let mut restored = tui_lipan::TerminalScreen::new(4, 12, 100);
     super::panes::recover_restored_screen(&mut restored, &replay);
     let frame = restored.capture_frame();
     let retained = frame
@@ -3084,7 +3081,7 @@ fn resurrected_alternate_screen_keeps_style_only_changes() {
 #[test]
 fn resurrected_scrollback_keeps_styles_after_new_output() {
     for alternate in [false, true] {
-        let mut source = crate::pane::engine::screen(4, 12, 100);
+        let mut source = tui_lipan::TerminalScreen::new(4, 12, 100);
         if alternate {
             source.process_bytes(b"\x1b[?1049h");
         }
@@ -3092,7 +3089,7 @@ fn resurrected_scrollback_keeps_styles_after_new_output() {
         source.process_bytes(b"\x1b[3;32m123456789012\x1b[0m\r\n");
         source.process_bytes("\x1b[38;5;200m界 colored\x1b[0m".as_bytes());
         let replay = source.export_replay_bytes();
-        let mut restored = crate::pane::engine::screen(4, 12, 100);
+        let mut restored = tui_lipan::TerminalScreen::new(4, 12, 100);
         super::panes::recover_restored_screen(&mut restored, &replay);
         restored.process_bytes(b"new\r\nnew\r\nnew\r\nnew\r\n");
 
@@ -5208,7 +5205,6 @@ fn unchanged_resize_preserves_server_content_before_and_after_output() {
             let mut server = SessionServer::new_named("dev");
             let (controller, _stream) = attach_client(&mut server);
             let mut pane = test_pane(2);
-            pane.output_seen = output_seen;
             if output_seen {
                 pane.terminal.process_bytes(b"kept");
             }
@@ -5256,7 +5252,6 @@ fn failed_pty_resize_retries_without_changing_server_content_or_broadcasting() {
                 let mut server = SessionServer::new_named("dev");
                 let (controller, _stream) = attach_client(&mut server);
                 let mut pane = test_pane(2);
-                pane.output_seen = output_seen;
                 if output_seen {
                     pane.terminal.process_bytes(b"kept");
                 }
@@ -5374,31 +5369,28 @@ fn pending_pty_resize_obeys_authorization_generation_and_latest_geometry() {
 
 #[test]
 fn pixel_only_resize_updates_cell_size_without_reflowing_the_grid() {
-    for output_seen in [false, true] {
-        let mut server = SessionServer::new_named("dev");
-        let (controller, _stream) = attach_client(&mut server);
-        let mut pane = test_pane(2);
-        pane.output_seen = output_seen;
-        let content_generation = pane.content_generation;
-        server.panes.insert(1, pane);
-        let resize = |width, height| ClientMessage::Resize {
-            pane_id: 1,
-            local: false,
-            generation: 2,
-            cols: 20,
-            rows: 5,
-            cell_width: width,
-            cell_height: height,
-        };
-        assert!(!server.handle_message(controller, resize(9, 18)).is_empty());
-        let pane = &server.panes[&1];
-        assert_eq!(pane.cell, tui_lipan::TerminalCellSize::new(9, 18));
-        assert_eq!(pane.screen().cell_size(), pane.cell);
-        assert_eq!(pane.content_generation, content_generation + 1);
-        assert!(server.handle_message(controller, resize(0, 0)).is_empty());
-        assert!(server.handle_message(controller, resize(9, 18)).is_empty());
-        assert_eq!(server.panes[&1].content_generation, content_generation + 1);
-    }
+    let mut server = SessionServer::new_named("dev");
+    let (controller, _stream) = attach_client(&mut server);
+    let pane = test_pane(2);
+    let content_generation = pane.content_generation;
+    server.panes.insert(1, pane);
+    let resize = |width, height| ClientMessage::Resize {
+        pane_id: 1,
+        local: false,
+        generation: 2,
+        cols: 20,
+        rows: 5,
+        cell_width: width,
+        cell_height: height,
+    };
+    assert!(!server.handle_message(controller, resize(9, 18)).is_empty());
+    let pane = &server.panes[&1];
+    assert_eq!(pane.cell, tui_lipan::TerminalCellSize::new(9, 18));
+    assert_eq!(pane.screen().cell_size(), pane.cell);
+    assert_eq!(pane.content_generation, content_generation + 1);
+    assert!(server.handle_message(controller, resize(0, 0)).is_empty());
+    assert!(server.handle_message(controller, resize(9, 18)).is_empty());
+    assert_eq!(server.panes[&1].content_generation, content_generation + 1);
 }
 
 #[test]
@@ -5482,7 +5474,6 @@ fn resize_after_output_reflows_without_replacing_server_content() {
         2,
         TerminalPtyEvent::Output(b"content-before-resize".to_vec().into()),
     ));
-    assert!(server.panes[&1].output_seen);
 
     server.handle_message(
         controller,
@@ -5527,7 +5518,7 @@ fn exited_pane_can_be_respawned() {
             palette: test_palette(),
             pty: None,
             pty_resize_pending: false,
-            terminal: crate::pane::engine::screen(5, 20, 100),
+            terminal: tui_lipan::TerminalScreen::new(5, 20, 100),
             content_generation: 0,
             output_sequence: 0,
             output_coalesce_epoch: 0,
@@ -5535,7 +5526,6 @@ fn exited_pane_can_be_respawned() {
             output_ledger: VecDeque::new(),
             output_bytes_sent: 0,
             graphics_pacer: Default::default(),
-            output_seen: false,
             cols: 20,
             rows: 5,
             exited: None,
@@ -5754,7 +5744,7 @@ fn attach_reports_layout_and_panes() {
         palette: test_palette(),
         pty: None,
         pty_resize_pending: false,
-        terminal: crate::pane::engine::screen(5, 20, 100),
+        terminal: tui_lipan::TerminalScreen::new(5, 20, 100),
         content_generation: 0,
         output_sequence: 0,
         output_coalesce_epoch: 0,
@@ -5762,7 +5752,6 @@ fn attach_reports_layout_and_panes() {
         output_ledger: VecDeque::new(),
         output_bytes_sent: 0,
         graphics_pacer: Default::default(),
-        output_seen: false,
         cols: 20,
         rows: 5,
         exited: None,
@@ -5939,7 +5928,7 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
             palette: test_palette(),
             pty: None,
             pty_resize_pending: false,
-            terminal: crate::pane::engine::screen(5, 20, 100),
+            terminal: tui_lipan::TerminalScreen::new(5, 20, 100),
             content_generation: 0,
             output_sequence: 0,
             output_coalesce_epoch: 0,
@@ -5947,7 +5936,6 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
             output_ledger: VecDeque::new(),
             output_bytes_sent: 0,
             graphics_pacer: Default::default(),
-            output_seen: false,
             cols: 20,
             rows: 5,
             exited: None,
@@ -6013,7 +6001,7 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
         (2, Some(0)),
         (crate::pane::id::POPUP_PANE_ID, None),
     ] {
-        let mut screen = crate::pane::engine::screen(5, 20, 100);
+        let mut screen = tui_lipan::TerminalScreen::new(5, 20, 100);
         screen.process_bytes(format!("marker-{id}").as_bytes());
         server.panes.insert(
             id,
@@ -6047,7 +6035,6 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
                 output_ledger: VecDeque::new(),
                 output_bytes_sent: 0,
                 graphics_pacer: Default::default(),
-                output_seen: true,
                 cols: 20,
                 rows: 5,
                 exited,
@@ -8473,7 +8460,6 @@ fn resize_flushes_incomplete_output_and_creates_a_coalescing_barrier() {
     let mut pane = test_pane(2);
     pane.screen_without_change()
         .set_output_transaction_recording(true);
-    pane.output_seen = true;
     server.panes.insert(7, pane);
     let (id, _stream) = attach_client(&mut server);
     server.controller = Some(id);
@@ -8830,7 +8816,7 @@ fn pump_until_transport_closed(server: &mut SessionServer, client: ClientId) {
 
 fn assert_inline_pixel(bytes: &[u8], expected: &[u8]) {
     assert!(!bytes.windows(3).any(|key| key == b"t=t" || key == b"t=s"));
-    let mut receiver = crate::pane::engine::screen(5, 20, 100);
+    let mut receiver = tui_lipan::TerminalScreen::new(5, 20, 100);
     receiver.set_image_media_policy(GraphicsMediaPolicy::NONE);
     receiver.process_bytes(bytes);
     let capture = receiver.capture_frame();
@@ -8854,7 +8840,7 @@ fn assert_snapshot_pixel(bytes: &[u8], source: &std::path::Path, expected: &[u8]
             .any(|name| name == source.as_bytes())
     );
     for _ in 0..2 {
-        let mut receiver = crate::pane::engine::screen(5, 20, 100);
+        let mut receiver = tui_lipan::TerminalScreen::new(5, 20, 100);
         receiver.set_image_media_policy(GraphicsMediaPolicy::SHARED);
         receiver.process_bytes(bytes);
         let capture = receiver.capture_frame();
@@ -9096,7 +9082,7 @@ fn large_relay_emission_allows_text_between_its_chunks_and_keeps_the_next_source
     assert!(server.pump_media_output());
     let first_chunk = sent_pane_output(&mut server, local);
     assert!(first_chunk.len() <= 256 * 1024);
-    let mut receiver = crate::pane::engine::screen(5, 20, 100);
+    let mut receiver = tui_lipan::TerminalScreen::new(5, 20, 100);
     receiver.process_bytes(&first_chunk);
     assert!(
         !receiver.has_images(),
@@ -11002,34 +10988,29 @@ fn request_pane_replay_schedules_single_pane_full_vt_resync_without_disconnect()
 #[cfg(feature = "native-engine")]
 #[test]
 fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_and_images() {
-    let make_native_pane = |generation: u64, rows: u16, cols: u16| {
+    let make_pane = |generation: u64, rows: u16, cols: u16| {
         let mut pane = test_pane(generation);
         pane.cols = cols;
         pane.rows = rows;
-        pane.terminal = tui_lipan::TerminalScreen::with_engine(
-            tui_lipan::TerminalEngineKind::Native,
-            rows,
-            cols,
-            500,
-        );
+        pane.terminal = tui_lipan::TerminalScreen::new(rows, cols, 500);
         pane
     };
 
     let mut server = SessionServer::new_named("dev");
-    let mut pane1 = make_native_pane(1, 6, 40);
+    let mut pane1 = make_pane(1, 6, 40);
     for i in 0..30 {
         pane1
             .screen_mut()
             .process_bytes(format!("p1-line-{i:03} 漢字\r\n").as_bytes());
     }
-    let mut pane2 = make_native_pane(1, 6, 40);
+    let mut pane2 = make_pane(1, 6, 40);
     for i in 0..30 {
         pane2
             .screen_mut()
             .process_bytes(format!("p2-line-{i:03} 🚀\r\n").as_bytes());
     }
     // Pane 3 retains a Kitty image with zero scrollback -> must fall back to full VT replay.
-    let mut pane3 = make_native_pane(1, 6, 40);
+    let mut pane3 = make_pane(1, 6, 40);
     pane3
         .screen_mut()
         .process_bytes(b"\x1b[2;3H\x1b_Ga=T,f=24,s=1,v=1,t=d,i=9,c=2,r=2,q=2;gICA\x1b\\");
@@ -11038,7 +11019,7 @@ fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_a
 
     // Pane 4 is on the alternate screen while retaining primary scrollback -> Phase 2 must still
     // queue and ship its primary scrollback even though active `total_scrollback_rows()` is 0.
-    let mut pane4 = make_native_pane(1, 6, 40);
+    let mut pane4 = make_pane(1, 6, 40);
     for i in 0..30 {
         pane4
             .screen_mut()
@@ -11058,12 +11039,6 @@ fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_a
     server.panes.insert(4, pane4);
 
     let (client_id, _stream) = attach_client(&mut server);
-    // Explicitly enable NativePaneSnapshot1 on this connection to exercise the two-phase server path.
-    server.client_mut(client_id).unwrap().capabilities.0.insert(
-        protocol::Capability::NativePaneSnapshot1
-            .as_str()
-            .to_string(),
-    );
     server.enqueue_attach_seeds(client_id);
 
     // Pump Phase 1 viewports (4 panes) before Phase 2 history begins.
@@ -11111,14 +11086,10 @@ fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_a
     );
 
     // Reconstruct pane 1 and raced pane 2 on fresh Native screens and verify exact full-grid parity.
-    let mut dst1 =
-        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
-    let mut dst2 =
-        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
-    let mut dst3 =
-        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
-    let mut dst4 =
-        tui_lipan::TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 6, 40, 500);
+    let mut dst1 = tui_lipan::TerminalScreen::new(6, 40, 500);
+    let mut dst2 = tui_lipan::TerminalScreen::new(6, 40, 500);
+    let mut dst3 = tui_lipan::TerminalScreen::new(6, 40, 500);
+    let mut dst4 = tui_lipan::TerminalScreen::new(6, 40, 500);
     let mut raw1 = Vec::new();
     let mut raw2 = Vec::new();
     let mut raw4 = Vec::new();
@@ -11134,29 +11105,14 @@ fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_a
                 {
                     match *pane_id {
                         1 => {
-                            dst1 = tui_lipan::TerminalScreen::with_engine(
-                                tui_lipan::TerminalEngineKind::Native,
-                                *rows,
-                                *cols,
-                                500,
-                            );
+                            dst1 = tui_lipan::TerminalScreen::new(*rows, *cols, 500);
                         }
                         2 => {
-                            dst2 = tui_lipan::TerminalScreen::with_engine(
-                                tui_lipan::TerminalEngineKind::Native,
-                                *rows,
-                                *cols,
-                                500,
-                            );
+                            dst2 = tui_lipan::TerminalScreen::new(*rows, *cols, 500);
                             raw2.clear();
                         }
                         3 => {
-                            dst3 = tui_lipan::TerminalScreen::with_engine(
-                                tui_lipan::TerminalEngineKind::Native,
-                                *rows,
-                                *cols,
-                                500,
-                            );
+                            dst3 = tui_lipan::TerminalScreen::new(*rows, *cols, 500);
                         }
                         _ => {}
                     }
@@ -11248,21 +11204,16 @@ fn two_phase_viewport_first_streams_viewports_before_history_and_handles_races_a
 #[cfg(feature = "native-engine")]
 #[test]
 fn live_output_preempts_own_phase2_history_and_shed_resync_reuses_binary_history() {
-    let make_native_pane = |generation: u64, rows: u16, cols: u16| {
+    let make_pane = |generation: u64, rows: u16, cols: u16| {
         let mut pane = test_pane(generation);
         pane.cols = cols;
         pane.rows = rows;
-        pane.terminal = tui_lipan::TerminalScreen::with_engine(
-            tui_lipan::TerminalEngineKind::Native,
-            rows,
-            cols,
-            5_000,
-        );
+        pane.terminal = tui_lipan::TerminalScreen::new(rows, cols, 5_000);
         pane
     };
 
     let mut server = SessionServer::new_named("dev");
-    let mut pane1 = make_native_pane(1, 6, 80);
+    let mut pane1 = make_pane(1, 6, 80);
     // Generate enough non-repetitive history to span multiple 64 KiB TLNH chunks.
     for i in 0..2_500u32 {
         pane1.screen_mut().process_bytes(
@@ -11277,11 +11228,6 @@ fn live_output_preempts_own_phase2_history_and_shed_resync_reuses_binary_history
     server.panes.insert(1, pane1);
 
     let (client_id, _stream) = attach_client(&mut server);
-    server.client_mut(client_id).unwrap().capabilities.0.insert(
-        protocol::Capability::NativePaneSnapshot1
-            .as_str()
-            .to_string(),
-    );
     server.enqueue_attach_seeds(client_id);
 
     // Phase 1 completes pane 1's viewport replay and marks history_pending = true.
@@ -11395,12 +11341,7 @@ fn rows_only_resize_aborts_in_flight_phase2_history_and_resyncs() {
     let mut pane1 = test_pane(1);
     pane1.cols = 80;
     pane1.rows = 6;
-    pane1.terminal = tui_lipan::TerminalScreen::with_engine(
-        tui_lipan::TerminalEngineKind::Native,
-        6,
-        80,
-        10_000,
-    );
+    pane1.terminal = tui_lipan::TerminalScreen::new(6, 80, 10_000);
     for i in 0..8_000u32 {
         // Distinct 50-byte rows (~400 KiB > SEED_TICK_BUDGET) so Phase 2 spans multiple pump ticks.
         pane1.screen_mut().process_bytes(
@@ -11418,11 +11359,6 @@ fn rows_only_resize_aborts_in_flight_phase2_history_and_resyncs() {
     server.panes.insert(1, pane1);
 
     let (client_id, _stream) = attach_client(&mut server);
-    server.client_mut(client_id).unwrap().capabilities.0.insert(
-        protocol::Capability::NativePaneSnapshot1
-            .as_str()
-            .to_string(),
-    );
     server.enqueue_attach_seeds(client_id);
 
     // First pump completes Phase 1 viewport replay; constrain outbox window to one SEED_CHUNK
@@ -11483,12 +11419,7 @@ fn remote_phase2_history_is_paced_by_ping_pong_and_preempted_by_live_output() {
     let mut pane1 = test_pane(1);
     pane1.cols = 80;
     pane1.rows = 6;
-    pane1.terminal = tui_lipan::TerminalScreen::with_engine(
-        tui_lipan::TerminalEngineKind::Native,
-        6,
-        80,
-        10_000,
-    );
+    pane1.terminal = tui_lipan::TerminalScreen::new(6, 80, 10_000);
     for i in 0..8_000u32 {
         pane1.screen_mut().process_bytes(
             format!(
@@ -11504,11 +11435,10 @@ fn remote_phase2_history_is_paced_by_ping_pong_and_preempted_by_live_output() {
     }
     server.panes.insert(1, pane1);
 
-    let (client_id, _stream) = attach_remote_client(&mut server);
-    server.client_mut(client_id).unwrap().capabilities.0.insert(
-        protocol::Capability::NativePaneSnapshot1
-            .as_str()
-            .to_string(),
+    let (client_id, _stream) = add_client(&mut server);
+    server.handle_message(
+        client_id,
+        protocol::attach_message("dev", "over-ssh", false, false),
     );
     server.enqueue_attach_seeds(client_id);
 

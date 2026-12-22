@@ -62,7 +62,7 @@ python3 tools/pane-replay/pane_replay.py target/debug/rozi --clients pty,desktop
 ```
 
 The tool requests a 120×36 window. If the window manager tiles it smaller, enlarge it so both
-panes fit. The desktop and command-line builds must both include the requested engine.
+panes fit.
 
 ## Expected screen
 
@@ -78,8 +78,7 @@ panes fit. The desktop and command-line builds must both include the requested e
 | Option | Effect |
 | --- | --- |
 | `--clients LIST` | One client per run: `pty`, `manual` or `desktop`. Default `pty,pty`. |
-| `--engine NAME` | `native` (default), `alacritty` or `ghostty`, for the server and the client. The binary must [include it](../../dev/terminal-engines.md#building). |
-| `--output DIR` | Saves each run's `state.json`, `scrollback.txt` and `ui.png`. To compare two engines or builds, diff their `state.json`. |
+| `--output DIR` | Saves each run's `state.json`, `scrollback.txt` and `ui.png`. To compare two builds, diff their `state.json`. |
 | `--hold` | Keeps a manual or desktop client open until you press Enter. |
 
 Every run has its own `HOME`, config, state and runtime directory under `/tmp/rzr.*`. No shell

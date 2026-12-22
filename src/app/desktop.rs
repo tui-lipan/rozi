@@ -122,7 +122,6 @@ pub unsafe fn run_desktop(
 
     let mut plan = StartupPlan::resolve(&cli, loaded);
     plan.messages.extend(environment_warning);
-    crate::pane::engine::install(plan.config.session.terminal_engine);
     // Bring SSH prompts into the client. The startup task prepares the askpass broker before
     // launching an attach, including when the window was opened without a terminal.
     crate::session::remote::askpass::claim_terminal();

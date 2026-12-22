@@ -1478,7 +1478,7 @@ impl SessionServer {
             session: Some(CallerSession {
                 name: self.session_name.clone(),
                 instance: self.instance_id.clone(),
-                terminal_engine: Some(crate::pane::engine::active().name().to_string()),
+                terminal_engine: Some(crate::pane::TERMINAL_ENGINE.into()),
             }),
             pane: reference,
             agent,

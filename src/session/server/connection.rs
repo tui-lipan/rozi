@@ -569,7 +569,6 @@ impl SessionServer {
         if self.defer_history_resize(client_id, request) {
             return Vec::new();
         }
-        let image_media = self.image_media();
         let boundary = self.pane(owner, pane_id).is_some_and(|pane| {
             pane.generation == generation
                 && (pane.cols != cols.max(1)
@@ -618,26 +617,10 @@ impl SessionServer {
             if let Some(cell) = reported_cell {
                 pane.cell = cell;
             }
-            if pane.output_seen {
-                if dimensions_changed {
-                    pane.screen_mut().resize(rows, cols);
-                }
-                if cell_changed {
-                    let cell = pane.cell;
-                    pane.screen_mut().set_cell_size(cell);
-                }
-            } else if dimensions_changed {
-                // The spawn request uses a fallback geometry before the client's layout is
-                // available. Rebuild the still-empty parser at its authoritative size so a
-                // width reflow cannot discard the spare history-allocation slot.
-                let mut screen = crate::pane::new_terminal_screen(rows, cols, pane.scrollback);
-                screen.set_cell_size(pane.cell);
-                screen.set_image_storage_enabled(true);
-                screen.set_image_budget(crate::pane::PANE_IMAGE_BUDGET_BYTES);
-                image_media.apply(&mut screen);
-                screen.set_palette(pane.palette.into());
-                pane.replace_empty_screen(screen);
-            } else if cell_changed {
+            if dimensions_changed {
+                pane.screen_mut().resize(rows, cols);
+            }
+            if cell_changed {
                 let cell = pane.cell;
                 pane.screen_mut().set_cell_size(cell);
             }
@@ -1797,8 +1780,7 @@ impl SessionServer {
         while self.media.has_reader_specific_output() {
             self.emit_media_batch();
         }
-        let capabilities =
-            protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref());
+        let capabilities = protocol::Capabilities::negotiated_for_panes(capabilities.as_ref());
         let mut joined_label = None;
         if let Some(client) = self.client_mut(client_id) {
             let was_attached = client.attached;
@@ -2031,8 +2013,7 @@ impl SessionServer {
             .values()
             .filter(|pane| pane.exited.is_none())
             .count();
-        let capabilities =
-            protocol::Capabilities::negotiated_for_active_engine(capabilities.as_ref());
+        let capabilities = protocol::Capabilities::negotiated_for_panes(capabilities.as_ref());
         let agents = if capabilities.supports(protocol::Capability::AgentSummaries) {
             self.agent_summaries()
         } else {
@@ -2057,7 +2038,7 @@ impl SessionServer {
                 origin: self.origin.clone(),
                 instance: Some(self.instance_id.clone()),
                 rozi_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-                terminal_engine: Some(crate::pane::engine::active().name().to_string()),
+                terminal_engine: Some(crate::pane::TERMINAL_ENGINE.into()),
             },
         )]
     }

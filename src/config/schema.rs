@@ -600,8 +600,6 @@ pub struct SessionConfig {
     pub allow_takeover: bool,
     /// Policy for a writable attach to an occupied session.
     pub on_attach: SessionOnAttach,
-    /// Read once at process start ([`crate::pane::engine::install`]); a reload does not switch it.
-    pub terminal_engine: crate::pane::engine::TerminalEngine,
 }
 
 impl Default for SessionConfig {
@@ -618,7 +616,6 @@ impl Default for SessionConfig {
             resurrect_programs: RestoreMode::Hold,
             allow_takeover: true,
             on_attach: SessionOnAttach::default(),
-            terminal_engine: crate::pane::engine::TerminalEngine::default(),
         }
     }
 }

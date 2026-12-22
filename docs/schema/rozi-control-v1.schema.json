@@ -1275,7 +1275,7 @@
           "type": "string"
         },
         "terminal_engine": {
-          "description": "The emulator engine the session server's panes run on (`alacritty`, `ghostty`), fixed\nwhen the server started.",
+          "description": "The session server's terminal engine. Older servers can report a different engine.",
           "type": [
             "string",
             "null"

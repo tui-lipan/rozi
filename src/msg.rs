@@ -24,8 +24,6 @@ pub enum Msg {
     /// A workspace tab drag ended in the window.
     WorkspaceTabDragEnded,
     GitDiff(crate::ops::git_diff::Message),
-    #[cfg(feature = "ghostty-engine")]
-    IdleCompressionTick,
     CommandLinkReady(CommandLink<Msg>),
     /// Capture the UI after the invoking picker has finished closing.
     UiScreenshotFrameReady,

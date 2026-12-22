@@ -336,6 +336,12 @@ with the entry it skipped, such as `` `rules[1]` ignored `` for the second `[[ru
 A flat `[hooks]` table, such as `[hooks] pane-exited = "…"`, is skipped this way too. Write each
 hook as a `[[hooks]]` entry with `event` and `run` keys instead; see [Hooks](hooks.md).
 
+### ``Remove `terminal_engine` from [session]``
+
+Delete that line from your [config file](configuration.md#file-location), even if its value is
+`"native"`. rozi always uses the native terminal engine and ignores this setting. You can keep
+using your preferred outer terminal.
+
 ### `Unknown config key …; ignored`
 
 rozi skipped one setting and applied the rest of the file. The key is misspelled, placed in the

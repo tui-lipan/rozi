@@ -3432,8 +3432,7 @@ pub struct CallerContext {
 pub struct CallerSession {
     pub name: String,
     pub instance: crate::session::protocol::SessionInstanceId,
-    /// The emulator engine the session server's panes run on (`alacritty`, `ghostty`), fixed
-    /// when the server started.
+    /// The session server's terminal engine. Older servers can report a different engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_engine: Option<String>,
 }

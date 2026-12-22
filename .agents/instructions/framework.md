@@ -30,7 +30,6 @@ publishing rozi. See [blocked PRs](git-contributions.md#pull-requests).
   Run `cargo check --locked` in `desktop/` and verify the intended sources in both locks.
 - Run the [dependency checks](../../CONTRIBUTING.md#dependency-changes) for licenses, sources,
   advisories and bans.
-- After a tui-lipan bump, regenerate [third-party notices](../../dev/terminal-engines.md#third-party-notices).
-  After a bump and before a rozi release, run the browser case of the
+- After a tui-lipan bump and before a rozi release, run the browser case of the
   [owned Ghostty graphics benchmark](../../dev/benchmarks.md) on Linux. Compare `graphics_direct`
   and `frames_composed` to the previous release. Most frames switching to composition is a regression.

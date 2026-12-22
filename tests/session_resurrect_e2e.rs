@@ -64,7 +64,7 @@ fn restart_restores_layout_and_pane_replay(migrate_v2: bool) {
     let config_path = config_base.join("config.toml");
     fs::write(
         &config_path,
-        common::session_fixture("scrollback = 100\n\n[session]\nresurrect = true\n"),
+        "scrollback = 100\n\n[session]\nresurrect = true\n",
     )
     .expect("write test config");
     let endpoint = subprocess_endpoint(&runtime_base, &session);
@@ -190,7 +190,7 @@ fn restart_restores_layout_and_pane_replay(migrate_v2: bool) {
     }
     fs::write(
         &config_path,
-        common::session_fixture("scrollback = 3\n\n[session]\nresurrect = true\n"),
+        "scrollback = 3\n\n[session]\nresurrect = true\n",
     )
     .expect("lower scrollback before restart");
     let restarted = spawn_server(

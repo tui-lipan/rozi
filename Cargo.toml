@@ -92,10 +92,6 @@ schemars = { version = "1.2.2", features = ["semver1"], optional = true }
 jsonschema = { version = "0.56", default-features = false }
 
 [features]
-# Keep plain source builds compatible. Use --no-default-features for Native only.
-default = ["alacritty-engine"]
-alacritty-engine = ["tui-lipan/terminal"]
-
 # Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
 # for `capture-pane --render png`; this only turns those tests on. Rozi captures run the built
 # binary; see the `rozi-ui-snapshot` skill.
@@ -109,10 +105,6 @@ ui-snapshot = ["tui-lipan/ui-snapshot-png"]
 # the callers that need it ask for it - `.github/workflows/release.yml` when packaging the zip, and
 # CI's check and lint steps, which keep type-checking it on all three hosts.
 windows-launcher = []
-
-# Include Ghostty as a selectable engine. Release and nightly builds enable this
-# feature and require Zig 0.17. Native remains the default in all builds.
-ghostty-engine = ["alacritty-engine", "tui-lipan/terminal-ghostty"]
 
 # Native is always available. This feature enables native history snapshots.
 native-engine = []

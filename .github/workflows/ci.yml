@@ -50,8 +50,8 @@ jobs:
             echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
           fi
 
-  native-terminal:
-    name: Native session on ${{ matrix.os }}
+  native-history:
+    name: Native history snapshots on ${{ matrix.os }}
     needs: scope
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -68,7 +68,7 @@ jobs:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Native replay, real shell reattachment and server restoration
-        run: cargo test --locked --no-fail-fast --lib --test doctor_cli --test session_suite --test session_resurrect_e2e --test session_resurrect_e2e_windows
+        run: cargo test --locked --no-fail-fast --features native-engine --lib --test session_suite --test session_resurrect_e2e --test session_resurrect_e2e_windows
 
   test:
     name: ${{ matrix.os }}
@@ -87,9 +87,6 @@ jobs:
           toolchain: "1.96"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # Release builds include Ghostty alongside Native and Alacritty.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Test graphics workload file retention
@@ -99,7 +96,7 @@ jobs:
       # while Clippy lints every target. The release-profile step below leaves it out, which is the
       # point of the gate.
       - name: Lint
-        run: cargo clippy --locked --all-targets --features windows-launcher,ghostty-engine -- -D warnings
+        run: cargo clippy --locked --all-targets --features windows-launcher -- -D warnings
       # This includes extension argv/path probes and service child/grandchild termination tests;
       # keep it native rather than replacing the matrix with cross-compilation.
       #
@@ -115,18 +112,13 @@ jobs:
       # about the thing the matrix is for.
       - name: Test (including native process integration)
         if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: cargo test --locked --no-fail-fast --features ghostty-engine
+        run: cargo test --locked --no-fail-fast
       # Parallel PTY-heavy tests on macOS intermittently fail in openpty with ENXIO.
       - name: Test on macOS (including native process integration)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         env:
           RUST_TEST_THREADS: '1'
-        run: cargo test --locked --no-fail-fast --features ghostty-engine
-      - name: Exercise explicit Ghostty selection
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
-        env:
-          ROZI_TEST_TERMINAL_ENGINE: ghostty
-        run: cargo test --locked --features ghostty-engine --lib --test session_suite --test session_resurrect_e2e
+        run: cargo test --locked --no-fail-fast
       # The published control API schema and the session wire schema are generated from the types
       # that serialize them, so they can only be trusted if regenerating them is a no-op. One
       # platform is enough: the documents do not vary by host.
@@ -142,10 +134,22 @@ jobs:
       # publication. In particular, do not make Windows repeat its expensive MSVC ThinLTO link here.
       - name: Check release profile
         if: github.event_name == 'pull_request'
-        run: cargo check --locked --release --features ghostty-engine
+        run: cargo check --locked --release
       - name: Release build
         if: github.event_name != 'pull_request' && matrix.os == 'ubuntu-latest'
-        run: cargo build --locked --release --features ghostty-engine
+        run: cargo build --locked --release
+
+      # Builds the sketch tool, which nothing else compiles: a change that breaks it fails here.
+      # A gallery grid that no longer matches only warns. It shows agents what the dialogs look
+      # like, and a new command or setting on master would otherwise fail every open pull request.
+      - name: Check the dialog gallery
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
+        run: |
+          cargo run --locked --features ui-snapshot --example ui_sketches -- dialogs
+          if ! git diff --quiet -- '.agents/skills/rozi-ui/references/dialogs/*.txt'; then
+            git diff --stat -- '.agents/skills/rozi-ui/references/dialogs/*.txt'
+            echo "::warning title=Dialog gallery is out of date::Regenerate it with: cargo run --features ui-snapshot --example ui_sketches -- dialogs"
+          fi
 
   # The required check for the test matrix, whichever platforms it ran on. A per-platform required
   # check would wait forever on a pull request that skips macOS.
@@ -160,39 +164,6 @@ jobs:
           SCOPE: ${{ needs.scope.result }}
           TEST: ${{ needs.test.result }}
         run: test "$SCOPE" = success && test "$TEST" = success
-
-  # Exercise explicit Alacritty selection in the plain source build.
-  alacritty-engine:
-    name: alacritty engine
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@f50ab1ce44b2f120b2531407517fcbfb1d610fa5 # 1.96
-        with:
-          toolchain: "1.96"
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Lint
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test on the Alacritty engine
-        env:
-          ROZI_TEST_TERMINAL_ENGINE: alacritty
-        if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast
-      - name: Check THIRD_PARTY_NOTICES.md is current
-        if: ${{ !cancelled() }}
-        run: python3 tools/release/third_party_notices.py --check
-      # Builds the sketch tool, which nothing else compiles: a change that breaks it fails here.
-      # A gallery grid that no longer matches only warns. It shows agents what the dialogs look
-      # like, and a new command or setting on master would otherwise fail every open pull request.
-      - name: Check the dialog gallery
-        if: ${{ !cancelled() }}
-        run: |
-          cargo run --locked --features ui-snapshot --example ui_sketches -- dialogs
-          if ! git diff --quiet -- '.agents/skills/rozi-ui/references/dialogs/*.txt'; then
-            git diff --stat -- '.agents/skills/rozi-ui/references/dialogs/*.txt'
-            echo "::warning title=Dialog gallery is out of date::Regenerate it with: cargo run --features ui-snapshot --example ui_sketches -- dialogs"
-          fi
 
   desktop:
     name: desktop ${{ matrix.os }}

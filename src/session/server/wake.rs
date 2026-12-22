@@ -5,8 +5,7 @@
 //! connection the next iteration would read or write. Everything else that happens on a clock
 //! either contributes a deadline here or is coarse enough for [`SERVER_WOKEN_IDLE_WAIT_MAX`]:
 //!
-//! - pane runtime polling, title settling, sleep policy, idle compression: the runtime poll
-//!   deadline, which they already run at.
+//! - pane runtime polling, title settling and sleep policy use the runtime poll deadline.
 //! - program status coalescing, held prompt Enters, agent and pane waits, agent request awaits,
 //!   recording frames and limits, heartbeats: their own deadlines below.
 //! - graphics pacing and media: their own wait handling in the loop.

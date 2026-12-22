@@ -219,12 +219,6 @@ pub struct State {
     /// app has selected: a selected pane is only attended while the host window is focused too.
     pub window_focused: bool,
     pub runtime_epoch: u64,
-    /// Next client pane to visit for bounded idle history compression.
-    #[cfg(feature = "ghostty-engine")]
-    pub(crate) idle_compression_cursor: usize,
-    /// Whether the client's history compression timer is running.
-    #[cfg(feature = "ghostty-engine")]
-    pub(crate) idle_compression_timer: bool,
     /// Bumped whenever the session shown in the foreground actually changes: switching to a
     /// parked session, a fresh attach landing, or dropping to the launcher. Deliberately not
     /// `runtime_epoch`, which a pending attach allocates before the Connecting scene - keying the
@@ -807,10 +801,6 @@ impl State {
             extension_runtime: ExtensionRuntimeState::default(),
             window_focused: true,
             runtime_epoch: 0,
-            #[cfg(feature = "ghostty-engine")]
-            idle_compression_cursor: 0,
-            #[cfg(feature = "ghostty-engine")]
-            idle_compression_timer: false,
             session_view_revision: 0,
             next_attachment_id: 1,
             command_link: None,
@@ -2249,7 +2239,7 @@ mod retention_tests {
         std::fs::write(source.path(), [1, 2, 3, 255]).unwrap();
         let name = base64::engine::general_purpose::STANDARD
             .encode(source.path().to_string_lossy().as_bytes());
-        let mut server = crate::pane::engine::screen(5, 20, 100);
+        let mut server = tui_lipan::TerminalScreen::new(5, 20, 100);
         server.set_image_file_storage_enabled(true);
         server.set_output_transaction_recording(true);
         server.set_image_relay_policy(tui_lipan::GraphicsRelayPolicy::NamedAsFiles);

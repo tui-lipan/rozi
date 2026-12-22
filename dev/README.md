@@ -13,6 +13,6 @@ checks, and sign-off.
 | [Performance archive](performance/README.md) | Dated performance audits and their recorded verdicts |
 | [Performance audit playbook](performance/audit-playbook.md) | Running and recording a new audit |
 | [Session wire compatibility](wire-compatibility.md) | Wire generations, capabilities, the send gate, and the rules for changing the session protocol, layout document, or snapshot |
-| [Terminal engines](terminal-engines.md) | Native, Alacritty and Ghostty, engine selection, tests and licence notices |
+| [Terminal replay](terminal-engines.md) | Native screen state, attachment and binary history snapshots |
 | [Release process](release-process.md) | Preparing, signing, publishing, and checking a release |
 | [Image and file paste over SSH](ssh-clipboard-investigation.md) | Clipboard failure trace, Herdr comparison, and a proposed attachment transfer design |

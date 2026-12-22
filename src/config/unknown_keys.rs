@@ -100,7 +100,6 @@ const SESSION_KEYS: &[&str] = &[
     "resurrect_agents",
     "allow_takeover",
     "on_attach",
-    "terminal_engine",
 ];
 
 const REMOTE_KEYS: &[&str] = &[

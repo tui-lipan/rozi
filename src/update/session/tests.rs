@@ -4862,38 +4862,26 @@ fn search_started_while_history_pending_shows_loading_and_rescans_when_history_l
             );
         }
 
-        // Deliver the history either via TLNH (when running on Native) or fallback PaneReset.
         #[cfg(feature = "native-engine")]
-        let delivered_native =
-            if crate::pane::engine::active() == crate::pane::engine::TerminalEngine::Native {
-                let mut src = tui_lipan::TerminalScreen::with_engine(
-                    tui_lipan::TerminalEngineKind::Native,
-                    8,
-                    60,
-                    200,
-                );
-                for i in 0..40 {
-                    src.process_bytes(format!("history row needle-{i:05}\r\n").as_bytes());
-                }
-                let mut raw = Vec::new();
-                assert!(src.write_history_snapshot(&mut raw).unwrap());
-                let decoded = tui_lipan::TerminalHistorySnapshot::decode(&raw).unwrap();
-                backend
-                    .dispatch(Msg::SessionPaneHistorySnapshot {
-                        epoch,
-                        pane_id: target,
-                        generation,
-                        snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(decoded))),
-                    })
-                    .expect("deliver history snapshot");
-                true
-            } else {
-                false
-            };
+        {
+            let mut src = tui_lipan::TerminalScreen::new(8, 60, 200);
+            for i in 0..40 {
+                src.process_bytes(format!("history row needle-{i:05}\r\n").as_bytes());
+            }
+            let mut raw = Vec::new();
+            assert!(src.write_history_snapshot(&mut raw).unwrap());
+            let decoded = tui_lipan::TerminalHistorySnapshot::decode(&raw).unwrap();
+            backend
+                .dispatch(Msg::SessionPaneHistorySnapshot {
+                    epoch,
+                    pane_id: target,
+                    generation,
+                    snapshot: std::sync::Arc::new(std::sync::Mutex::new(Some(decoded))),
+                })
+                .expect("deliver history snapshot");
+        }
         #[cfg(not(feature = "native-engine"))]
-        let delivered_native = false;
-
-        if !delivered_native {
+        {
             backend
                 .dispatch(Msg::SessionPaneReset {
                     epoch,
@@ -4934,15 +4922,7 @@ fn search_started_while_history_pending_shows_loading_and_rescans_when_history_l
 #[test]
 fn clear_ed3_and_ris_before_or_during_hydration_never_resurrect_history() {
     crate::test_support::on_large_stack(|| {
-        if crate::pane::engine::active() != crate::pane::engine::TerminalEngine::Native {
-            return;
-        }
-        let mut src = tui_lipan::TerminalScreen::with_engine(
-            tui_lipan::TerminalEngineKind::Native,
-            8,
-            60,
-            20_000,
-        );
+        let mut src = tui_lipan::TerminalScreen::new(8, 60, 20_000);
         for i in 0..9_000 {
             src.process_bytes(format!("old-history-row-{i:05}\r\n").as_bytes());
         }
@@ -5156,20 +5136,12 @@ fn pane_exit_during_phase2_clears_history_loading_for_search() {
 #[test]
 fn rows_only_grow_while_history_pending_triggers_fallback_instead_of_diverging() {
     crate::test_support::on_large_stack(|| {
-        if crate::pane::engine::active() != crate::pane::engine::TerminalEngine::Native {
-            return;
-        }
         // Reproduces B2: 5x30 native screen with 40 history lines exports Phase 1 viewport + TLNH.
         // Both sides then grow rows-only to 9x30 while TLNH is still in flight/decoding.
         // Client must NOT prepend the stale 5x30 snapshot onto the grown 9x30 screen (which would
         // leave 4 blank viewport rows and 36 history rows vs server's 32 history rows); it must
         // drop the stale snapshot and fall back cleanly via RequestPaneReplay.
-        let mut src = tui_lipan::TerminalScreen::with_engine(
-            tui_lipan::TerminalEngineKind::Native,
-            5,
-            30,
-            200,
-        );
+        let mut src = tui_lipan::TerminalScreen::new(5, 30, 200);
         for i in 0..40 {
             src.process_bytes(format!("hist {i:03}\r\n").as_bytes());
         }

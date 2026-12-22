@@ -104,7 +104,7 @@ def guest(role, gates):
                 time.sleep(.01)
             # The marker is the last write and the cursor rests on its end, so a capture that
             # shows the whole marker also has the final cursor. Before the resize it is on the
-            # bottom row, like a shell's: engines drop rows below the cursor when a pane shrinks.
+            # bottom row, like a shell's: the terminal drops rows below the cursor when a pane shrinks.
             last = phase == len(BUSY_SIZES) - 1
             write(("\x1b[4 q\x1b[5;7H\x1b[K" if last else "\r\n") + f"{MARKER}{phase}")
     while True:
@@ -114,7 +114,7 @@ def guest(role, gates):
 class Lab:
     """One private session. Closing it stops only what it started."""
 
-    def __init__(self, binary, engine):
+    def __init__(self, binary):
         self.binary = binary
         self.root = Path(tempfile.mkdtemp(prefix="rzr.", dir="/tmp")).resolve()
         self.home = self.root / "home"
@@ -135,7 +135,6 @@ mode = "off"
 [session]
 autosave = false
 resurrect = false
-terminal_engine = {json.dumps(engine)}
 [animations]
 enabled = false
 [updates]
@@ -320,8 +319,6 @@ def main():
                         help="comma-separated client per run: pty, manual or desktop "
                              "(default: pty,pty)")
     parser.add_argument("--desktop", help="built rozi-desktop, for desktop runs")
-    parser.add_argument("--engine", default="native", choices=["native", "alacritty", "ghostty"],
-                        help="terminal engine for the server and client (default: native)")
     parser.add_argument("--output", type=Path, help="save each run's state, scrollback and UI PNG")
     parser.add_argument("--hold", action="store_true",
                         help="keep manual and desktop clients open until you press Enter")
@@ -333,17 +330,11 @@ def main():
         parser.error("a desktop run needs --desktop PATH")
     binary = str(Path(args.binary).resolve(strict=True))
     desktop = args.desktop and str(Path(args.desktop).resolve(strict=True))
-    # A client missing the requested engine can silently fall back to another one.
-    for executable in ([binary, desktop] if "desktop" in clients else [binary]):
-        version = subprocess.check_output([executable, "--version"], text=True)
-        engines = next((line for line in version.splitlines() if line.startswith("terminal_engines=")), "")
-        if args.engine not in engines.partition("=")[2].split(","):
-            parser.error(f"{executable} does not advertise the {args.engine} engine")
 
     failed = False
     reference = None
     for number, kind in enumerate(clients, 1):
-        lab = Lab(binary, args.engine)
+        lab = Lab(binary)
         try:
             output = args.output and args.output / f"run{number}-{kind}"
             state = replay(lab, kind, desktop, output, args.hold and kind != "pty")
@@ -359,7 +350,7 @@ def main():
             problems += differences(reference[key], state[key], (f"run 1 {key}", f"run {number} {key}"))
         digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
         busy = state["busy/client"]
-        print(json.dumps({"run": number, "client": kind, "engine": args.engine, "sha256": digest,
+        print(json.dumps({"run": number, "client": kind, "sha256": digest,
                           "busy_size": busy["size"], "busy_cursor": busy["cursor"],
                           "busy_lines": len(busy["scrollback"]), "ok": not problems}), flush=True)
         for problem in problems:

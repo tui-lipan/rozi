@@ -159,7 +159,7 @@ mod tests {
     fn recording() -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("play.rozirec");
-        let mut screen = crate::pane::engine::screen(2, 10, 0);
+        let mut screen = tui_lipan::TerminalScreen::new(2, 10, 0);
         let palette =
             crate::pane::spans::span_frame(&screen.capture_frame(), screen.palette(), false)
                 .unwrap()

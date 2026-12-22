@@ -382,7 +382,6 @@ impl SessionServer {
                         output_ledger: VecDeque::new(),
                         output_bytes_sent: 0,
                         graphics_pacer: Default::default(),
-                        output_seen: seed.is_some(),
                         cols: cols.max(1),
                         rows: rows.max(1),
                         cell,
@@ -444,7 +443,6 @@ impl SessionServer {
                             output_ledger: VecDeque::new(),
                             output_bytes_sent: 0,
                             graphics_pacer: Default::default(),
-                            output_seen: seed.is_some(),
                             cols: cols.max(1),
                             rows: rows.max(1),
                             cell,
@@ -721,11 +719,6 @@ impl SessionServer {
                 if owner.is_none() && matches!(&event, TerminalPtyEvent::Output(_)) {
                     self.note_history_output(id, generation);
                 }
-                #[cfg(feature = "ghostty-engine")]
-                if matches!(&event, TerminalPtyEvent::Output(_)) {
-                    self.idle_compression
-                        .note_output((owner, id), std::time::Instant::now());
-                }
                 let prepared = self.media.take_ready((owner, id, generation));
                 let pane = self.pane_mut(owner, id)?;
                 if pane.generation != generation {
@@ -738,7 +731,6 @@ impl SessionServer {
                         if logging_error.is_some() {
                             pane.log = None;
                         }
-                        pane.output_seen = true;
                         if let Some(prepared) = prepared {
                             if pane
                                 .screen_mut()

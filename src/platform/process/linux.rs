@@ -383,13 +383,14 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let executable = dir.join("sh (deleted)");
         std::fs::copy("/bin/sh", &executable).unwrap();
-        let mut child = Command::new(&executable)
+        let mut command = Command::new(&executable);
+        command
             .arg0("sh")
             .args(["-c", "printf .; read -r line"])
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::piped());
+        // Another test's fork can still hold the copy open for writing.
+        let mut child = crate::platform::command::spawn_retrying_on_busy(&mut command).unwrap();
         child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
         let before = process_executable(child.id());
         std::fs::remove_file(&executable).unwrap();

@@ -49,8 +49,8 @@ struct CachedBinary {
     checked: Instant,
 }
 
-// What this run has checked. Failed commands invalidate them, and changed SSH settings
-// select a different entry. Bounding the roster avoids retaining every host visited forever.
+// What this run has checked. Commands that fail on the host invalidate them, and changed SSH
+// settings select a different entry. Bounding the roster avoids retaining every host visited forever.
 static CACHE: Mutex<Vec<CachedBinary>> = Mutex::new(Vec::new());
 const MAX_AGE: Duration = Duration::from_secs(60);
 
@@ -61,6 +61,8 @@ const MAX_AGE: Duration = Duration::from_secs(60);
 const RECORDS_FILE: &str = "remote-binaries.json";
 const RECORD_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ENTRIES: usize = 128;
+/// Held while the records are rewritten: hosts connect in parallel, and each replaces the file.
+static RECORDS: Mutex<()> = Mutex::new(());
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Record {
@@ -105,6 +107,7 @@ fn read_records() -> Vec<Record> {
 fn replace_record(remote: &ResolvedRemote, record: Option<Record>) {
     let destination = record_key(remote);
     crate::session::persist_io(|| {
+        let _writing = RECORDS.lock().unwrap_or_else(|held| held.into_inner());
         let mut records = read_records();
         let before = records.len();
         records.retain(|entry| entry.destination != destination);
@@ -231,6 +234,21 @@ pub(crate) fn invalidate(target: &RemoteTarget, config: &RemoteConfig) {
         cache.retain(|entry| entry.remote != remote);
     }
     replace_record(&remote, None);
+}
+
+/// Forget the binary after a command through it failed with `status`, unless ssh was what failed.
+///
+/// An offline host or a refused login says nothing about the rozi there, and a reconnect cannot
+/// look its path up again. Any other failure may come from a rozi too old for the command, which
+/// exits the way a refused command does, so the next use probes the host.
+pub(crate) fn invalidate_after_failure(
+    target: &RemoteTarget,
+    config: &RemoteConfig,
+    status: Option<i32>,
+) {
+    if status != Some(crate::platform::command::SSH_FAILURE_STATUS) {
+        invalidate(target, config);
+    }
 }
 
 /// Find a compatible executable without ever installing or honoring an upload override.

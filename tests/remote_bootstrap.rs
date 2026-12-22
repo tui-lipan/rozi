@@ -47,7 +47,7 @@ fn run_case(case: &str) {
     executable(
         &bin.join("ssh"),
         br##"#!/bin/sh
-if [ "$ROZI_BOOTSTRAP_CASE" = unreachable ]; then
+if [ "$ROZI_BOOTSTRAP_CASE" = unreachable ] || [ -e "$HOME/offline" ]; then
     echo connect >> "$ROZI_TEST_SSH_LOG"
     echo 'ssh: connect to host fixture port 22: Connection timed out' >&2
     exit 255
@@ -61,7 +61,10 @@ printf '%s\n' "$*" >> "$ROZI_TEST_SSH_LOG"
 exec /bin/sh -c "$*"
 "##,
     );
-    if matches!(case, "discovery" | "tui_attach_missing" | "moved") {
+    if matches!(
+        case,
+        "discovery" | "tui_attach_missing" | "moved" | "failures"
+    ) {
         let cargo = home.join(".cargo/bin");
         std::fs::create_dir_all(&cargo).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_rozi"), cargo.join("rozi")).unwrap();
@@ -313,6 +316,45 @@ fn a_known_host_answers_in_one_command_and_a_moved_binary_is_probed_for_again() 
 }
 
 #[test]
+fn only_a_failure_of_the_known_binary_costs_the_next_command_a_probe() {
+    run_case("failures");
+}
+
+/// Run `rozi --remote fixture` with `args`, as a process of its own: what this one checked must not
+/// answer for it. Returns its output and the commands that reached the host.
+fn remote_rozi(args: &[&str]) -> (std::process::Output, Vec<String>) {
+    let log = std::path::PathBuf::from(std::env::var_os("ROZI_TEST_SSH_LOG").unwrap());
+    let _ = std::fs::remove_file(&log);
+    let output = Command::new(env!("CARGO_BIN_EXE_rozi"))
+        .args(["--remote", "fixture"])
+        .args(args)
+        .output()
+        .unwrap();
+    let commands = std::fs::read_to_string(&log).unwrap_or_default();
+    (output, commands.lines().map(String::from).collect())
+}
+
+/// A rozi whose attach proxy speaks only a protocol from the future.
+fn incompatible_proxy(path: &Path) {
+    let real = Command::new(env!("CARGO_BIN_EXE_rozi"))
+        .args(["--remote-serve-existing", "missing"])
+        .output()
+        .unwrap()
+        .stdout;
+    // One kind byte and a four-byte length come before the JSON.
+    let mut preamble: serde_json::Value = serde_json::from_slice(&real[5..]).unwrap();
+    preamble["protocol_min"] = 60_000.into();
+    preamble["protocol_max"] = 60_000.into();
+    let body = serde_json::to_vec(&preamble).unwrap();
+    let mut answer = vec![real[0]];
+    answer.extend((body.len() as u32).to_be_bytes());
+    answer.extend(body);
+    std::fs::write(format!("{}.preamble", path.display()), answer).unwrap();
+    std::fs::remove_file(path).unwrap();
+    executable(path, b"#!/bin/sh\ncat \"$0.preamble\"\n");
+}
+
+#[test]
 fn bootstrap_child() {
     let Ok(case) = std::env::var("ROZI_BOOTSTRAP_CASE") else {
         return;
@@ -411,20 +453,10 @@ fn bootstrap_child() {
         }
         "moved" => {
             let source = SessionSource::Remote(target.clone());
-            let log = std::path::PathBuf::from(std::env::var_os("ROZI_TEST_SSH_LOG").unwrap());
-            // Each run is a new process: what this one checked must not answer for it.
             let list = |context: &str| {
-                let _ = std::fs::remove_file(&log);
-                let output = Command::new(env!("CARGO_BIN_EXE_rozi"))
-                    .args(["--remote", "fixture", "sessions", "list"])
-                    .output()
-                    .unwrap();
+                let (output, commands) = remote_rozi(&["sessions", "list"]);
                 assert!(output.status.success(), "{context}: {output:?}");
-                std::fs::read_to_string(&log)
-                    .unwrap()
-                    .lines()
-                    .map(String::from)
-                    .collect::<Vec<_>>()
+                commands
             };
             let first = list("first contact");
             assert_eq!(first.len(), 2, "one probe, then the list: {first:?}");
@@ -441,6 +473,42 @@ fn bootstrap_child() {
             assert!(moved[2].contains("/bin/rozi"), "{moved:?}");
             assert_eq!(list("found again").len(), 1);
             assert!(discover_sessions_from(&source, &config).unwrap().is_empty());
+        }
+        "failures" => {
+            let list = |context: &str| {
+                let (output, commands) = remote_rozi(&["sessions", "list"]);
+                assert!(output.status.success(), "{context}: {output:?}");
+                commands.len()
+            };
+            assert_eq!(list("first contact"), 2);
+
+            let control = ["--session", "missing", "list-panes"];
+            let (output, commands) = remote_rozi(&control);
+            assert!(!output.status.success(), "{output:?}");
+            assert_eq!(commands.len(), 1, "{commands:?}");
+            assert_eq!(list("after a session the host does not have"), 1);
+
+            let attach = || rozi::session::remote::connect_remote(&target, "attached", &config);
+            let offline = home.join("offline");
+            std::fs::write(&offline, "").unwrap();
+            assert!(!remote_rozi(&control).0.status.success());
+            assert!(attach().is_err());
+            std::fs::remove_file(&offline).unwrap();
+            assert_eq!(list("back online"), 1);
+
+            // The path still answers, but as a rozi this client cannot attach through.
+            let known = home.join(".cargo/bin/rozi");
+            std::fs::create_dir_all(home.join("bin")).unwrap();
+            std::fs::copy(&known, home.join("bin/rozi")).unwrap();
+            incompatible_proxy(&known);
+            let attached = attach().map(|(_, preamble)| preamble);
+            // Before any assertion: the attach started this server.
+            Command::new(env!("CARGO_BIN_EXE_rozi"))
+                .args(["sessions", "kill", "attached"])
+                .output()
+                .unwrap();
+            let preamble = attached.expect("the compatible rozi beside it answers");
+            assert!(preamble.server_started);
         }
         "unreachable" => {
             let error = ensure_remote_binary(&target, &config, false).unwrap_err();

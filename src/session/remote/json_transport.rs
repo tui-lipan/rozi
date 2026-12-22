@@ -91,8 +91,8 @@ fn forward_over<Request: Serialize, Reply: DeserializeOwned>(
             }
             parse_answer(&output.stdout).map_err(TransportError::Answer)
         });
-        if result.is_err() {
-            super::binary::invalidate(target, config);
+        if let Err(error) = &result {
+            forget_binary_at_fault(target, config, error);
         }
         result
     };
@@ -151,10 +151,27 @@ pub(crate) fn stream_forward<Request: Serialize, Reply: DeserializeOwned, T>(
             Err(TransportError::Ssh(error))
         }
     };
-    if matches!(result, Err(TransportError::Failed(_))) {
-        super::binary::invalidate(target, config);
+    if let Err(error) = &result {
+        forget_binary_at_fault(target, config, error);
     }
     result
+}
+
+/// Forget the host's rozi when `error` could be its doing.
+fn forget_binary_at_fault(target: &RemoteTarget, config: &RemoteConfig, error: &TransportError) {
+    match error {
+        // The rozi that says a session cannot be reached is itself in order.
+        TransportError::Failed(output)
+            if output.status.code() == Some(super::control::UNREACHABLE_EXIT) => {}
+        TransportError::Failed(output) => {
+            super::binary::invalidate_after_failure(target, config, output.status.code());
+        }
+        TransportError::Answer(_) => super::binary::invalidate(target, config),
+        TransportError::Preflight(_)
+        | TransportError::Encode(_)
+        | TransportError::Ssh(_)
+        | TransportError::Send(_) => {}
+    }
 }
 
 type StreamLines = io::Lines<io::BufReader<std::process::ChildStdout>>;
@@ -395,8 +412,8 @@ if [ -e "$0" ]; then echo closed; else echo held; fi"#;
     }
 
     #[test]
-    fn ssh_failure_invalidates_the_resolved_binary() {
-        let target = RemoteTarget::Alias("json-transport-invalidation-fixture".into());
+    fn ssh_failure_keeps_the_resolved_binary() {
+        let target = RemoteTarget::Alias("json-transport-ssh-failure-fixture".into());
         let mut config = RemoteConfig::default();
         config.hosts.insert(
             target.display_label(),
@@ -426,7 +443,7 @@ if [ -e "$0" ]; then echo closed; else echo held; fi"#;
             ),
             "{result:?}"
         );
-        assert!(super::super::binary::last_known(&target, &config).is_none());
+        assert!(super::super::binary::last_known(&target, &config).is_some());
     }
 
     #[cfg(unix)]

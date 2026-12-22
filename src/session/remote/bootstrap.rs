@@ -607,8 +607,7 @@ fn run_host_probe(
             }
             None
         }
-        // ssh itself failed, so nothing ran on the host: PowerShell would only wait out the same
-        // connection timeout a second time.
+        // ssh itself failed or timed out: PowerShell would only wait out the same timeout again.
         Err(error) if error.ssh_failed => return Err(error.message),
         Err(error) => Some(error.message),
     };
@@ -639,7 +638,8 @@ fn run_host_probe(
 
 struct ProbeError {
     message: String,
-    /// ssh exited 255, its own failure (connect, auth, host key) rather than the probed command's.
+    /// ssh is at fault rather than the probed command: it exited 255 (connect, auth, host key), or
+    /// never came back.
     ssh_failed: bool,
 }
 
@@ -660,7 +660,7 @@ fn run_probe_command(
     });
     let output = run_ssh_command(&mut command, input, timeout).map_err(|err| ProbeError {
         message: format!("failed to probe {}: {err}", resolved.host),
-        ssh_failed: false,
+        ssh_failed: true,
     })?;
     if output.status != Some(0) {
         return Err(ProbeError {

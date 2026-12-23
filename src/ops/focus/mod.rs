@@ -111,12 +111,14 @@ pub(crate) fn acknowledge_pane_input_in_namespace(
         || pane.terminal.finished_unseen
         || pane.terminal.error_unseen
         || row_cleared
-        || pane.terminal.program_status_attention;
+        || pane.terminal.program_status_attention
+        || pane.terminal.command_unseen;
     pane.activity.has_unseen_output = false;
     pane.activity.bell = false;
     pane.terminal.finished_unseen = false;
     pane.terminal.error_unseen = false;
     pane.terminal.program_status_attention = false;
+    pane.terminal.command_unseen = false;
     // A blocked agent stays blocked until it is answered, so its mark stays; it only stops pulsing.
     let blocked_seen = pane.see_blockers();
     let mut agent_cleared = false;

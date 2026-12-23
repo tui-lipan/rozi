@@ -66,6 +66,8 @@ fn apply_pane_meta(
     pane.terminal.detected_agent = meta.runtime.detected_agent.clone();
     pane.terminal.agent_launch = meta.runtime.agent_launch;
     pane.terminal.work_started_at = meta.runtime.work_started_at;
+    pane.terminal.command = meta.runtime.command.clone();
+    pane.terminal.command_unseen = false;
     pane.terminal.command_phase = meta.runtime.command_phase;
     pane.terminal.last_exit_status = meta.runtime.last_exit_status;
     pane.terminal.runtime_sequence = meta.runtime.sequence;

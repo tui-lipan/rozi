@@ -873,7 +873,7 @@ mod tests {
         let (config, warnings) = parse("[settings.activity]\nagents = true\n");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(matches!(
-            config.tabs[0],
+            config.tabs[1],
             SidebarTab::Activity {
                 config: crate::config::SidebarActivityConfig { agents: true, .. },
             }
@@ -888,7 +888,7 @@ mod tests {
         // The default tab list still reads its settings.
         let (config, _) = parse("[settings.activity]\nworktrees = \"repository\"\n");
         assert!(matches!(
-            config.tabs[0],
+            config.tabs[1],
             SidebarTab::Activity {
                 config: crate::config::SidebarActivityConfig {
                     worktrees: crate::config::WorktreeLayout::Repository,

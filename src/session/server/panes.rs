@@ -391,6 +391,7 @@ impl SessionServer {
                         env: request.env,
                         runtime: protocol::PaneRuntimeState::default(),
                         program_status_sync: Default::default(),
+                        command: Default::default(),
                         drag_and_drop: Default::default(),
                         agent: AgentScratch::default(),
                         program_on_path: None,
@@ -452,6 +453,7 @@ impl SessionServer {
                             env: request.env,
                             runtime: protocol::PaneRuntimeState::default(),
                             program_status_sync: Default::default(),
+                            command: Default::default(),
                             drag_and_drop: Default::default(),
                             agent: AgentScratch::default(),
                             program_on_path: None,
@@ -578,6 +580,7 @@ impl SessionServer {
             return;
         };
         let semantic_events = pane.screen_without_change().drain_semantic_events();
+        pane.command.observe(&semantic_events);
         // Clipboard policy belongs to each attached client. The server parser exists
         // for replay/runtime metadata, so never retain or apply its duplicate events.
         pane.screen_without_change().drain_clipboard_events();
@@ -751,6 +754,7 @@ impl SessionServer {
                             .flush_output_transaction_boundary();
                         pane.output_coalesce_epoch = pane.output_coalesce_epoch.saturating_add(1);
                         pane.screen_without_change().program_status_process_exited();
+                        pane.command.finish(Some(code));
                         Self::forget_pane_drag_and_drop(pane);
                         pane.pty = None;
                         pane.pty_resize_pending = false;

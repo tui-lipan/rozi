@@ -706,7 +706,9 @@ pub(crate) fn resolve_cursor(cursor: usize, rows: &[row::SidebarRow]) -> Option<
 fn empty_text<'a>(ctx: &'a Context<AppRoot>, tab: &SidebarTab) -> &'a str {
     match tab {
         SidebarTab::Panes => "No panes",
-        SidebarTab::Activity { .. } => "No activity",
+        SidebarTab::Activity { .. } => {
+            "Nothing running. A command shows up here after 10 seconds, or once it reports progress."
+        }
         SidebarTab::Agents { .. } => "No agents",
         SidebarTab::Projects => "No sessions in Git",
         SidebarTab::Sessions => "No sessions discovered",

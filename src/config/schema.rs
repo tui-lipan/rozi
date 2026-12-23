@@ -2569,8 +2569,8 @@ impl Default for SidebarDockLayout {
                     SidebarDockPanel {
                         weight: 0.4,
                         tabs: vec![
-                            "activity".into(),
                             "agents".into(),
+                            "activity".into(),
                             "panes".into(),
                             "sessions".into(),
                         ],
@@ -2787,12 +2787,12 @@ impl SidebarConfig {
 
 impl Default for SidebarConfig {
     fn default() -> Self {
-        // Two panels out of the box: the session's own state and every agent on top, the
+        // Two panels out of the box: every agent and the session's own state on top, the
         // repository below. The trees cost nothing until their tab is the active one, so carrying
         // them by default only spends sidebar rows, not work.
         let mut tabs = vec![
-            SidebarTab::activity(),
             SidebarTab::agents(),
+            SidebarTab::activity(),
             SidebarTab::Panes,
             SidebarTab::Sessions,
             SidebarTab::tree(SidebarTreeView::Files),

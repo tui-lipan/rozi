@@ -193,7 +193,7 @@ On Windows, pass the discovery-entry path to the CLI. Do not read the entry or c
 name yourself.
 
 Every pane receives `ROZI=1`, `ROZI_PANE`, `ROZI_TERMINAL=1`, `TERM_PROGRAM=rozi`,
-`TERM_PROGRAM_VERSION`, and `ROZI_BIN`, the path to a `rozi` on the machine the pane runs on.
+`TERM_PROGRAM_VERSION`, `TERM_FEATURES`, and `ROZI_BIN`, the path to a `rozi` on the machine the pane runs on.
 A local pane also receives `ROZI_SOCKET` when control is available. A session pane also receives `ROZI_SESSION_INSTANCE`, an opaque id of the session
 server it runs in, so a UI holding several sessions can tell whose pane is asking. It is empty in
 a scratch or popup pane. Remote panes do not receive the local client's `ROZI_SOCKET`, and

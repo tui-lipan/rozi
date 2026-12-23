@@ -2,6 +2,7 @@
 //! answer waits, or participate in the receiving server's request-id namespace.
 use super::*;
 use crate::control::{AgentDestination, ControlCommand, ControlRequest};
+use crate::session::headless::{SessionControlConnection, SessionControlError};
 
 const MAX_COPIES: usize = 128;
 const MAX_SUMMARY_BYTES: usize = 2048;
@@ -26,11 +27,28 @@ enum Refresh {
 }
 
 impl SentRequest {
+    /// A history fetch started before the last broadcast must not restore the waiting state.
+    fn stop_tracking(&mut self) -> bool {
+        if !self.destination.tracking {
+            return false;
+        }
+        self.destination.tracking = false;
+        self.info.updated_at_unix_ms = self.info.updated_at_unix_ms.saturating_add(1);
+        self.bytes = super::super::headless::serialized_json_len(&self.info);
+        true
+    }
+
     fn summary(&self) -> AgentRequestSummary {
         let mut summary = AgentRequestSummary::from(&self.info);
         summary.to_session = Some(self.destination.clone());
         summary
     }
+}
+
+fn valid_request_id(id: &str) -> bool {
+    id.strip_prefix("rq_").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 // Request and conversation ids are unique only on the server that minted them.
@@ -56,8 +74,8 @@ impl SessionServer {
             || instance.len() > MAX_SESSION_INSTANCE_CHARS
             || !instance.bytes().all(|c| c.is_ascii_hexdigit())
             || !crate::session::naming::valid_bare_name(&session)
-            || !info.id.starts_with("rq_")
-            || info.id.contains('/')
+            || !valid_request_id(&info.id)
+            || !valid_request_id(info.conversation())
             || info.from.is_some()
             || info.parent.is_some()
             || info.root != info.id
@@ -74,6 +92,11 @@ impl SessionServer {
                 return invalid("the asking agent left");
             };
             info.to_label = outside_asker_label(info.to_label);
+            info.to_handle = info
+                .to_handle
+                .as_deref()
+                .and_then(protocol::parse_agent_handle)
+                .map(str::to_owned);
             info.from = Some(caller);
             info.from_label = Some(runtime.label);
             info.from_handle = runtime.handle;
@@ -173,12 +196,25 @@ impl Outgoing {
             info,
             bytes: 0,
         };
-        let previous = self.copies.remove(index);
+        let mut previous = self.copies.remove(index);
         if self.insert(updated) {
             true
         } else {
+            // The final answer will never shrink. Keep the prompt without polling forever.
+            let changed = next.state.is_resolved() && previous.stop_tracking();
             self.copies.insert(index, previous);
-            false
+            changed
+        }
+    }
+
+    fn apply_refresh(&mut self, next: Refresh) -> bool {
+        match next {
+            Refresh::Found(info) => self.update(*info),
+            Refresh::Gone(id) => self
+                .copies
+                .iter_mut()
+                .find(|copy| copy.info.id == id)
+                .is_some_and(SentRequest::stop_tracking),
         }
     }
 
@@ -190,15 +226,7 @@ impl Outgoing {
             && let Some(job) = self.refresh.take()
         {
             for next in job.join().unwrap_or_default() {
-                match next {
-                    Refresh::Found(info) => changed |= self.update(*info),
-                    Refresh::Gone(id) => {
-                        if let Some(copy) = self.copies.iter_mut().find(|c| c.info.id == id) {
-                            copy.destination.tracking = false;
-                            changed = true;
-                        }
-                    }
-                }
+                changed |= self.apply_refresh(next);
             }
         }
         if self.copies.is_empty()
@@ -230,9 +258,18 @@ impl Outgoing {
             self.refresh = std::thread::Builder::new()
                 .name("sent-requests".into())
                 .spawn(move || {
+                    // Each read opens its own stream, but only the first one per destination
+                    // needs to probe the server's capabilities.
+                    let mut connections = HashMap::new();
                     batch
                         .into_iter()
-                        .filter_map(|(session, instance, id)| refresh(&session, instance, id))
+                        .filter_map(|(session, instance, key)| {
+                            let connection =
+                                connections.entry(session).or_insert_with_key(|session| {
+                                    SessionControlConnection::new(session)
+                                });
+                            refresh(connection, instance, key)
+                        })
                         .collect()
                 })
                 .ok();
@@ -243,8 +280,16 @@ impl Outgoing {
 
 /// A missing server or evicted request ends tracking. A transient transport error can be retried.
 /// The instance fence keeps a replacement server with the same name from supplying a reply.
-fn refresh(session: &str, instance: protocol::SessionInstanceId, key: String) -> Option<Refresh> {
-    use crate::session::headless::{SessionControlError, run_session_control};
+fn refresh(
+    connection: &mut std::result::Result<SessionControlConnection, SessionControlError>,
+    instance: protocol::SessionInstanceId,
+    key: String,
+) -> Option<Refresh> {
+    let connection = match connection {
+        Ok(connection) => connection,
+        Err(SessionControlError::Transport(_)) => return None,
+        Err(_) => return Some(Refresh::Gone(key)),
+    };
     let id = key.rsplit_once('/')?.1.to_string();
     let request = ControlRequest {
         command: ControlCommand::AgentRequest { id },
@@ -254,9 +299,96 @@ fn refresh(session: &str, instance: protocol::SessionInstanceId, key: String) ->
         extension: None,
         credential: None,
     };
-    match run_session_control(session, request) {
+    match connection.run(request) {
         Ok(answer) if answer.ok => Some(Refresh::Found(serde_json::from_value(answer.data?).ok()?)),
         Err(SessionControlError::Transport(_)) => None,
         _ => Some(Refresh::Gone(key)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tracked(n: usize) -> SentRequest {
+        let id = format!("sent/abcd/rq_{n:06x}");
+        let mut to = protocol::AgentRef::for_test(1, 1, None);
+        to.pane.session_instance = protocol::SessionInstanceId::for_test("abcd");
+        SentRequest {
+            destination: AgentDestination {
+                session: "review".into(),
+                host: None,
+                tracking: true,
+            },
+            info: serde_json::from_value(serde_json::json!({
+                "id": id, "root": id, "to": to, "prompt": "review",
+                "state": "queued", "created_at_unix_ms": 10, "updated_at_unix_ms": 10
+            }))
+            .unwrap(),
+            bytes: 0,
+        }
+    }
+
+    #[test]
+    fn a_lost_destination_supersedes_in_flight_history_only_once() {
+        let mut outgoing = Outgoing::default();
+        assert!(outgoing.insert(tracked(1)));
+        let before = outgoing.summaries().next().unwrap();
+        assert!(before.waiting());
+        assert!(outgoing.apply_refresh(Refresh::Gone(before.id.clone())));
+        let after = outgoing.summaries().next().unwrap();
+        assert!(after.sent_only());
+        assert!(after.updated_at_unix_ms > before.updated_at_unix_ms);
+        assert!(!outgoing.apply_refresh(Refresh::Gone(before.id)));
+        assert_eq!(outgoing.summaries().next(), Some(after));
+    }
+
+    #[test]
+    fn an_oversized_failure_keeps_the_prompt_and_ends_tracking() {
+        let mut outgoing = Outgoing::default();
+        assert!(outgoing.insert(tracked(1)));
+        let mut failure = tracked(1).info;
+        failure.id = "rq_000001".into();
+        failure.state = AgentRequestState::Failed;
+        failure.reason = Some("x".repeat(MAX_SUMMARY_BYTES));
+        assert!(outgoing.update(failure));
+        let summary = outgoing.summaries().next().unwrap();
+        assert!(summary.sent_only());
+        assert_eq!(outgoing.read(&summary.id).unwrap().prompt, "review");
+    }
+
+    #[test]
+    fn sent_history_evicts_the_oldest_copy_under_either_limit() {
+        let mut outgoing = Outgoing::default();
+        for n in 0..=MAX_COPIES {
+            assert!(outgoing.insert(tracked(n)));
+        }
+        assert_eq!(outgoing.summaries().count(), MAX_COPIES);
+        assert!(outgoing.read(&tracked(0).info.id).is_none());
+        assert!(outgoing.read(&tracked(1).info.id).is_some());
+
+        // Full-size answers exhaust the byte budget well before the count limit.
+        let mut outgoing = Outgoing::default();
+        let count = MAX_RESOLVED_BYTES / MAX_RESPONSE_BYTES;
+        for n in 0..count {
+            let mut copy = tracked(n);
+            copy.destination.tracking = false;
+            copy.info.state = AgentRequestState::Answered;
+            copy.info.response = Some(AgentResponse {
+                response_id: 1,
+                content: AgentResponsePayload {
+                    text: "x".repeat(MAX_RESPONSE_BYTES),
+                    turn_id: None,
+                    source: AgentResponseSource::AgentCli,
+                    fidelity: AgentResponseFidelity::Semantic,
+                    complete: true,
+                    truncated: false,
+                },
+            });
+            assert!(outgoing.insert(copy));
+        }
+        assert_eq!(outgoing.summaries().count(), count - 1);
+        assert!(outgoing.read(&tracked(0).info.id).is_none());
+        assert!(outgoing.read(&tracked(count - 1).info.id).is_some());
     }
 }

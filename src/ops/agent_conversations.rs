@@ -877,6 +877,122 @@ mod tests {
     }
 
     #[test]
+    fn losing_the_receiver_while_loading_history_clears_the_senders_wait() {
+        use crate::session::protocol::{
+            AgentIdentity, AgentRecord, DetectedAgent, DetectedAgentState, SessionInstanceId,
+        };
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 140,
+                h: 40,
+            });
+            let (client, outbound) = SessionClient::test_channel();
+            let state = backend.state_mut();
+            let epoch = state.runtime_epoch;
+            let source = state.focused_pane().unwrap();
+            let mut sent = request(
+                "sent/abcd/rq_111111",
+                "sent/abcd/rq_111111",
+                10,
+                AgentRequestState::Active,
+            );
+            sent.from = Some(AgentRef::for_test(source, 1, None));
+            sent.from_label = Some("Claude Code".into());
+            sent.to.pane.session_instance = SessionInstanceId::for_test("abcd");
+            sent.to_label = Some("Claude Code".into());
+            sent.to_handle = Some("claude-2".into());
+            sent.to_session = Some(crate::control::AgentDestination {
+                session: "review".into(),
+                host: None,
+                tracking: true,
+            });
+            let pane = crate::pane::lifecycle::find_pane_mut(state, source).unwrap();
+            pane.terminal.detected_agent = Some(DetectedAgent {
+                blocker: None,
+                agent: AgentIdentity::new("claude", "Claude Code").into(),
+                state: DetectedAgentState::Idle,
+            });
+            let mut record = AgentRecord::from(sent.from.clone().unwrap());
+            record.handle = sent.from_handle.clone();
+            pane.agents.push(record);
+            state.current_mut().session_attached = true;
+            state.current_mut().session_client = Some(client);
+            state.current_mut().agent_requests = vec![sent.clone()];
+            let asking = |state: &crate::state::State| {
+                let pane = crate::pane::lifecycle::find_pane(state, source).unwrap();
+                crate::view::agent_requests::pane_links(state, pane).asking
+            };
+            assert_eq!(asking(state), 1);
+            backend
+                .dispatch(crate::Msg::RunAction(Action::OpenAgentConversations))
+                .unwrap();
+            let history = outbound
+                .try_iter()
+                .find_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::AttachedControl {
+                        request_id,
+                        request,
+                    }) if matches!(request.command, ControlCommand::AgentRequests { .. }) => {
+                        Some(request_id)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+
+            let mut gone = sent.clone();
+            gone.to_session.as_mut().unwrap().tracking = false;
+            gone.updated_at_unix_ms += 1;
+            backend
+                .dispatch(crate::Msg::AgentRequestsChanged {
+                    epoch,
+                    requests: vec![gone],
+                    server_now_unix_ms: 11,
+                })
+                .unwrap();
+            backend
+                .dispatch(crate::Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id: history,
+                    response: ControlResponse::ok(AgentRequestList(vec![sent])),
+                })
+                .unwrap();
+            assert_eq!(asking(backend.state()), 0);
+            let screen = |backend: &mut TestBackend<AppRoot>| {
+                backend.render();
+                backend.advance(std::time::Duration::from_secs(1));
+                backend.render();
+                backend.capture_frame().to_fixed_grid_lines().join("\n")
+            };
+            let list = screen(&mut backend);
+            // The recipient's handle must not cause the single local agent to be numbered.
+            assert!(
+                list.contains("→ Claude Code → Claude Code (2 · review)") && list.contains("Sent"),
+                "{list}"
+            );
+            assert!(
+                list.contains("History") && !list.contains("Settled"),
+                "{list}"
+            );
+            assert!(list.contains("go to Ctrl+G"), "{list}");
+            backend
+                .send_key(tui_lipan::KeyEvent::new(
+                    KeyCode::Enter,
+                    tui_lipan::KeyMods::NONE,
+                ))
+                .unwrap();
+            let transcript = screen(&mut backend);
+            assert!(
+                transcript.contains("Sent · no live updates"),
+                "{transcript}"
+            );
+        });
+    }
+
+    #[test]
     fn conversations_list_matches_agents_by_handle() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();

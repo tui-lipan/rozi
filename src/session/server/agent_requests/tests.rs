@@ -3562,7 +3562,12 @@ fn sent_requests_follow_their_destination_without_becoming_local_requests() {
     };
     // Reading someone else's request cannot make it appear as ours.
     assert!(!report(&mut origin.server, false, &ask));
-    assert!(report(&mut origin.server, true, &ask));
+    let mut invalid_thread = ask.clone();
+    invalid_thread.conversation = Some("rq_bad/other".into());
+    assert!(!report(&mut origin.server, true, &invalid_thread));
+    let mut invalid_handle = ask.clone();
+    invalid_handle.to_handle = Some("other/review:claude-1".into());
+    assert!(report(&mut origin.server, true, &invalid_handle));
     origin.server.broadcast_agent_request_changes();
     let ids = request_lists(&origin.server, ui);
     let id = &ids[0][0];
@@ -3596,6 +3601,7 @@ fn sent_requests_follow_their_destination_without_becoming_local_requests() {
     let first = history(&mut origin.server).pop().unwrap();
     assert_eq!(first.from.as_ref(), Some(&sender));
     assert_eq!(first.to, other.agent(2));
+    assert!(first.to_handle.is_none());
     assert_eq!(first.to_session.as_ref().unwrap().session, "review");
     assert!(first.sent_only());
     let answered = info(other.reply(2, &ask.id, "looks good"));

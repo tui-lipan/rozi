@@ -306,7 +306,7 @@ struct Row {
     delivered: bool,
     /// The panes of its agents, kept lit while it is highlighted.
     panes: Vec<Key>,
-    /// Where `ctrl-g` goes: the pane of the agent its first request was sent to.
+    /// `Ctrl+G` focuses the first recipient’s pane, falling back to the sender’s pane.
     go_to: Option<crate::pane::id::PaneId>,
 }
 

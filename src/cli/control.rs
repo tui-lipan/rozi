@@ -1782,6 +1782,7 @@ fn remember_sent(
     answer: &serde_json::Value,
 ) {
     use control::ControlCommand;
+    use serde::Deserialize;
     let original = &command.request;
     let Some(instance) = original.source_session.as_ref() else {
         return;
@@ -1798,25 +1799,25 @@ fn remember_sent(
         | ControlCommand::AgentCancel { .. } => None,
         _ => return,
     };
-    let (session, host) = match &command.endpoint {
-        ControlEndpoint::Session(session) => (session, None),
-        ControlEndpoint::Remote { target, session } => (session, Some(target.clone())),
-        ControlEndpoint::Peer { peer, session } => (session, Some(peer.clone())),
-        _ => return,
-    };
-    if answer["ok"] != true || crate::session::naming::is_shared_target(session) {
+    if answer["ok"] != true
+        || matches!(
+            command.endpoint,
+            ControlEndpoint::Ui(_) | ControlEndpoint::OwnSession(_)
+        )
+    {
         return;
     }
-    let Ok(info) = serde_json::from_value::<control::AgentRequestInfo>(answer["data"].clone())
+    let Ok(info) = control::AgentRequestInfo::deserialize(&answer["data"]) else {
+        return;
+    };
+    let Some((session, host)) =
+        sent_destination(&command.endpoint, instance, &info.to.pane.session_instance)
     else {
         return;
     };
-    if info.to.pane.session_instance == *instance {
-        return;
-    }
     let report = control::ControlRequest {
         command: ControlCommand::AgentSent {
-            session: session.clone(),
+            session: session.to_owned(),
             host,
             sender,
             request: Box::new(info),
@@ -1828,6 +1829,27 @@ fn remember_sent(
     } else {
         let _ = ask_own_session_endpoint(instance, report);
     }
+}
+
+/// Only copies for another session of our own account belong in the sender's history.
+fn sent_destination<'a>(
+    endpoint: &'a ControlEndpoint,
+    source: &crate::session::protocol::SessionInstanceId,
+    target_instance: &crate::session::protocol::SessionInstanceId,
+) -> Option<(&'a str, Option<String>)> {
+    if source == target_instance {
+        return None;
+    }
+    let (session, host) = match endpoint {
+        ControlEndpoint::Session(session) => (session, None),
+        ControlEndpoint::Remote { target, session } => {
+            let target = crate::session::remote::parse_remote_target(target).ok()?;
+            (session, Some(target.display_label()))
+        }
+        ControlEndpoint::Peer { peer, session } => (session, Some(peer.clone())),
+        _ => return None,
+    };
+    (!crate::session::naming::is_shared_target(session)).then_some((session, host))
 }
 
 fn human_output(command: &ControlCli) -> bool {
@@ -1925,6 +1947,29 @@ pub(super) fn read_socket_line(reader: &mut impl BufRead) -> std::io::Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sent_destinations_exclude_shared_and_own_sessions_and_use_the_ssh_label() {
+        use crate::session::protocol::SessionInstanceId;
+        let here = SessionInstanceId::for_test("here");
+        let other = SessionInstanceId::for_test("other");
+        let session = ControlEndpoint::Session("review".into());
+        assert_eq!(sent_destination(&session, &here, &here), None);
+        assert_eq!(
+            sent_destination(&session, &here, &other),
+            Some(("review", None))
+        );
+        let shared = ControlEndpoint::Session("other/review".into());
+        assert_eq!(sent_destination(&shared, &here, &other), None);
+        let remote = ControlEndpoint::Remote {
+            session: "review".into(),
+            target: "ssh://alice@workbox:2222".into(),
+        };
+        assert_eq!(
+            sent_destination(&remote, &here, &other),
+            Some(("review", Some("alice@workbox:2222".into())))
+        );
+    }
 
     #[test]
     fn an_outside_asker_names_its_pane_and_only_a_session_or_host_worth_reading() {

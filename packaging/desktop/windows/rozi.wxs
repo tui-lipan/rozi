@@ -27,12 +27,14 @@
               </Shortcut>
               <!-- relswap only adopts a root and bin/ that are private to this user: a protected
                    DACL with one inheritable full-control entry, owned by the user. Applied on
-                   install, upgrade and repair. FA rather than GA keeps it one entry. -->
+                   install, upgrade and repair. FA rather than GA keeps it one entry.
+                   FormattedSDDLText resolves domain-qualified accounts in angle brackets.
+                   It does not expand MSI properties such as [UserSID]. -->
               <CreateFolder>
-                <PermissionEx Sddl="O:[UserSID]D:P(A;OICI;FA;;;[UserSID])" />
+                <PermissionEx Sddl="O:&lt;[%USERDOMAIN]\[%USERNAME]&gt;D:P(A;OICI;FA;;;&lt;[%USERDOMAIN]\[%USERNAME]&gt;)" />
               </CreateFolder>
               <CreateFolder Directory="INSTALLFOLDER">
-                <PermissionEx Sddl="O:[UserSID]D:P(A;OICI;FA;;;[UserSID])" />
+                <PermissionEx Sddl="O:&lt;[%USERDOMAIN]\[%USERNAME]&gt;D:P(A;OICI;FA;;;&lt;[%USERDOMAIN]\[%USERNAME]&gt;)" />
               </CreateFolder>
               <RemoveFolder Id="RemoveBinFolder" On="uninstall" />
               <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />

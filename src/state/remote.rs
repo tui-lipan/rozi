@@ -23,6 +23,8 @@ pub struct HostConnection {
     /// The session `startup = "last"` remembered on this host. Opened when the host still lists it
     /// and dropped otherwise: `last` reopens a session, it never revives one.
     pub resume: Option<String>,
+    /// The user already saw why it fails, such as an install that did not work out.
+    pub failure_told: bool,
 }
 
 /// Live remote-host monitor, cache, and discovery state.
@@ -129,6 +131,7 @@ impl RemoteRuntimeState {
             epoch: self.probe_epoch,
             stage: ConnectStage::Connecting,
             resume,
+            failure_told: false,
         });
         Some(self.probe_epoch)
     }
@@ -161,6 +164,20 @@ impl RemoteRuntimeState {
             .find(|connection| connection.epoch == epoch);
         if let Some(connection) = connection {
             connection.stage = stage;
+            return true;
+        }
+        false
+    }
+
+    /// Note that the user is being told why attempt `epoch` fails, so its answer need not repeat it.
+    /// Returns whether it is still wanted.
+    pub(crate) fn tell_failure(&mut self, epoch: u64) -> bool {
+        let connection = self
+            .connections
+            .iter_mut()
+            .find(|connection| connection.epoch == epoch);
+        if let Some(connection) = connection {
+            connection.failure_told = true;
             return true;
         }
         false

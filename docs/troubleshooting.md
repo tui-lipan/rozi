@@ -259,7 +259,7 @@ up to two minutes. After that the session shows **Offline**; if the remote sessi
 **Session lost**. Background reconnects to a connected host never prompt, so a host that needs a
 password or host-key answer keeps failing until you reconnect it yourself.
 
-1. Test with `ssh <HOST>`, or run `rozi --remote <HOST>` in a shell to see the SSH error.
+1. Test with `ssh <HOST>`, or run `rozi sessions list --remote <HOST>` in a shell to see the SSH error.
 2. Select the host in the **Hosts** tab (`Ctrl+R` in Sessions) and press `Enter`, or `Ctrl+R` if it still
    shows connected.
 3. On a network that drops idle connections, tune `[remote] server_alive_interval_secs` and

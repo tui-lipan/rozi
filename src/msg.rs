@@ -47,6 +47,36 @@ pub enum HostMsg {
     },
     /// The hosts `~/.ssh/config` names, read when the picker opens.
     SshConfigRead(Vec<crate::session::remote::RemoteTarget>),
+    /// What the user agreed to in question `session` reached its step number `step`.
+    TaskAdvanced {
+        session: String,
+        step: usize,
+    },
+    /// That step is `done` bytes of `total` through.
+    TaskProgressed {
+        session: String,
+        done: u64,
+        total: u64,
+    },
+    /// Its card has shown long enough that it worked.
+    TaskSettled {
+        session: String,
+    },
+    TaskClose,
+    TaskFocus,
+    /// Rozi was installed on a host, or was not, for the connection `connect_epoch` if there is one.
+    Installed {
+        session: String,
+        target: crate::session::remote::RemoteTarget,
+        connect_epoch: Option<u64>,
+        result: std::result::Result<(), String>,
+    },
+    /// A key login the user agreed to was set up, or was not.
+    KeyLogin {
+        session: String,
+        target: crate::session::remote::RemoteTarget,
+        outcome: crate::session::remote::KeyLoginOutcome,
+    },
 }
 
 #[derive(Clone)]
@@ -662,6 +692,8 @@ pub enum Msg {
     /// [`Msg::CancelRemoteAskpass`]: a refusal is an answer this ssh gets, while cancelling gives
     /// up on the connection that raised it and silences the retries it would ask for.
     AnswerRemoteAskpass(bool),
+    /// Turn down key login on this host for good.
+    NeverOfferKeyLogin,
     /// Move focus onto the `index`-th chip of that prompt's answer row.
     RemoteAskpassFocusAnswer(usize),
     CancelRemoteAskpass,

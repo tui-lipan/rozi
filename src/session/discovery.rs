@@ -1083,11 +1083,14 @@ pub fn probe_failure_reason(error: &str) -> &'static str {
     let error = error.to_ascii_lowercase();
     let says = |needle: &str| error.contains(needle);
 
+    // What the host's own commands printed, where "Permission denied" is about a folder there.
+    if says("remote install failed") || says("remote install finalize failed") {
+        "Install failed"
     // A key that *changed* is a different piece of news from one that was never seen, and the more
     // urgent of the two: OpenSSH refuses it outright rather than offering the yes/no prompt an
-    // unknown key gets, precisely because it can mean somebody is in the middle. Checked first, so
-    // the generic verification failure below cannot swallow it.
-    if says("remote host identification has changed") || says("host key has changed") {
+    // unknown key gets, precisely because it can mean somebody is in the middle. Checked
+    // before the generic verification failure below, which would swallow it.
+    } else if says("remote host identification has changed") || says("host key has changed") {
         "Host key changed"
     } else if says("host key verification failed") {
         "Host key not trusted"
@@ -1628,6 +1631,11 @@ mod tests {
             "Connection failed"
         );
         assert_eq!(reason(""), "Connection failed");
+        // About a folder on the host, not about the login.
+        assert_eq!(
+            reason("remote install failed: mkdir: Permission denied"),
+            "Install failed"
+        );
 
         // An authentication failure mentions no file, but a missing binary does; the specific
         // match has to win so the two do not collapse onto one phrase.

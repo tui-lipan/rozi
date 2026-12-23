@@ -177,6 +177,9 @@ pub(super) struct DialogChrome<'a> {
     /// A status colour for the frame and title, for a dialog that reports an outcome rather than
     /// asks a question. An armed caption still wins with the error colour.
     pub(super) tone: Option<Color>,
+    /// Light to play over everything inside the frame. A dialog that will want some passes an empty
+    /// list until then, so its content is not remounted when the light starts.
+    pub(super) light: Option<Vec<tui_lipan::style::VisualEffect>>,
 }
 
 /// Shared chrome for the dialogs answered by choosing rather than typing: the palette modal every
@@ -200,6 +203,7 @@ pub(super) fn dialog_overlay(
         layers,
         key,
         tone,
+        light,
     } = chrome;
     let theme = &ctx.state.theme;
     let mut body = VStack::new().height(Length::Auto).padding((1, 0, 0, 0));
@@ -224,6 +228,14 @@ pub(super) fn dialog_overlay(
     // highlight says what `Enter` does, the second chip says the other answer is reachable, and
     // `cancel esc` would put a second name on what the refusal chip is already offering.
     body = body.child(dialog_button_row(ctx, &close, buttons));
+    let body: Element = match light {
+        Some(light) => light
+            .into_iter()
+            .fold(EffectScope::new(), EffectScope::effect)
+            .child(body)
+            .into(),
+        None => body.into(),
+    };
 
     let mut modal = match parent_reserve_percent {
         Some(parent) => {

@@ -305,6 +305,13 @@ impl ProbeReport {
         self.family
             .unwrap_or_else(|| family_from_os(&normalize_os(&self.platform)))
     }
+
+    fn install_plan(&self) -> InstallPlan {
+        InstallPlan {
+            downloads: normalize_os(&self.platform) != normalize_os(std::env::consts::OS)
+                || normalize_arch(&self.machine) != normalize_arch(std::env::consts::ARCH),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -683,7 +690,7 @@ pub fn ensure_remote_binary(
 ) -> Result<String, String> {
     ensure_with_confirmation(target, config, interactive, |report, ask| {
         if !ask {
-            return Ok(true);
+            return Ok(Some(InstallReport::unseen(report)));
         }
         let host = ResolvedRemote::resolve(target, config).ssh_destination();
         let destination = install_destination(report);
@@ -698,11 +705,105 @@ pub fn ensure_remote_binary(
         io::stdin()
             .read_line(&mut answer)
             .map_err(|error| error.to_string())?;
-        Ok(matches!(
-            answer.trim().to_ascii_lowercase().as_str(),
-            "y" | "yes"
-        ))
+        let accepted = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+        Ok(accepted.then(|| InstallReport::unseen(report)))
     })
+}
+
+/// One thing done to install rozi on a host, in the order they happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallStep {
+    Download,
+    Copy,
+    Check,
+}
+
+/// Which steps an install takes, known before it is agreed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InstallPlan {
+    /// The host runs another platform, so this machine's own rozi will not do.
+    pub downloads: bool,
+}
+
+impl InstallPlan {
+    pub fn steps(self) -> impl Iterator<Item = InstallStep> {
+        self.downloads
+            .then_some(InstallStep::Download)
+            .into_iter()
+            .chain([InstallStep::Copy, InstallStep::Check])
+    }
+}
+
+/// Tells the dialog an install was accepted in how far it has got.
+#[derive(Clone)]
+struct InstallReport {
+    asked: super::askpass::Asked,
+    plan: InstallPlan,
+}
+
+impl InstallReport {
+    /// For an install that no dialog shows.
+    fn unseen(report: &ProbeReport) -> Self {
+        Self {
+            asked: super::askpass::Asked::unasked(),
+            plan: report.install_plan(),
+        }
+    }
+
+    fn reached(&self, step: InstallStep) {
+        self.asked
+            .advanced(self.plan.steps().position(|taken| taken == step));
+    }
+
+    fn meter(&self) -> TransferMeter {
+        TransferMeter {
+            asked: self.asked.clone(),
+            told: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+/// Reports the bytes of one transfer, no more often than a bar can show.
+struct TransferMeter {
+    asked: super::askpass::Asked,
+    told: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+const TRANSFER_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+impl relswap::ProgressObserver for TransferMeter {
+    fn advance(&self, done: u64, total: Option<u64>) {
+        let Some(total) = total.filter(|_| crate::platform::progress::worth_drawing(total)) else {
+            return;
+        };
+        let mut told = self
+            .told
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if done < total && told.is_some_and(|told| told.elapsed() < TRANSFER_REPORT_INTERVAL) {
+            return;
+        }
+        *told = Some(std::time::Instant::now());
+        self.asked.progressed(done, total);
+    }
+}
+
+/// A file on its way to a host. What was read of it is what ssh has taken, which runs ahead of
+/// what arrived by no more than ssh buffers.
+struct MeteredFile {
+    file: std::fs::File,
+    meter: TransferMeter,
+    done: u64,
+    total: u64,
+}
+
+impl Read for MeteredFile {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.file.read(buffer)?;
+        self.done += read as u64;
+        relswap::ProgressObserver::advance(&self.meter, self.done, Some(self.total));
+        Ok(read)
+    }
 }
 
 /// Explicit TUI connections may install; background discovery uses the read-only resolver.
@@ -711,30 +812,35 @@ pub(crate) fn ensure_remote_binary_in_ui(
     config: &RemoteConfig,
     probe_epoch: Option<u64>,
 ) -> Result<String, String> {
-    let mut installing = false;
+    let mut installing = None;
     let result = ensure_with_confirmation(target, config, true, |report, ask| {
         let accepted = if ask {
             let host = ResolvedRemote::resolve(target, config).ssh_destination();
-            super::askpass::confirm_install(
+            let plan = report.install_plan();
+            let asked = super::askpass::confirm_install(
                 format!(
                     "Host: {host}\nDestination: {}\nVersion: {}",
                     install_destination(report),
                     env!("CARGO_PKG_VERSION")
                 ),
                 probe_epoch,
-            )?
+                plan,
+            )?;
+            asked.accepted().then_some(InstallReport { asked, plan })
         } else {
-            true
+            Some(InstallReport::unseen(report))
         };
         // The copy that follows can take a while on a slow link; the host says so meanwhile.
-        if accepted {
-            installing = true;
+        if accepted.is_some() {
+            installing.clone_from(&accepted);
             super::askpass::report_install(target, true);
         }
         Ok(accepted)
     });
-    if installing {
+    if let Some(report) = installing {
         super::askpass::report_install(target, false);
+        let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
+        report.asked.installed(target, probe_epoch, outcome);
     }
     result
 }
@@ -792,7 +898,7 @@ fn ensure_with_confirmation(
     target: &RemoteTarget,
     config: &RemoteConfig,
     interactive: bool,
-    confirm: impl FnOnce(&ProbeReport, bool) -> Result<bool, String>,
+    confirm: impl FnOnce(&ProbeReport, bool) -> Result<Option<InstallReport>, String>,
 ) -> Result<String, String> {
     if let Ok(path) = std::env::var("ROZI_REMOTE_BINARY") {
         let local = Path::new(&path);
@@ -802,7 +908,8 @@ fn ensure_with_confirmation(
         let report = probe_remote_report(target, config)?;
         verify_override_targets_remote(local, &report)?;
         let family = report.remote_family();
-        let path = install_bytes(target, config, local, &[], family)?;
+        let unseen = InstallReport::unseen(&report);
+        let path = install_bytes(target, config, local, &[], family, &unseen)?;
         return verify_installed(target, config, path);
     }
     if let Some(path) = super::binary::cached(target, config) {
@@ -820,13 +927,20 @@ fn ensure_with_confirmation(
         InstallDecision::Install => false,
         InstallDecision::Ask => true,
     };
-    if !confirm(&report, ask)? {
+    let Some(progress) = confirm(&report, ask)? else {
         return Err(format!(
             "remote installation cancelled for {}",
             target.display_label()
         ));
-    }
-    let path = install_for_platforms(target, config, &report)?;
+    };
+    let path = install_for_platforms(target, config, &report, &progress).map_err(|error| {
+        if error.starts_with("remote install") {
+            error
+        } else {
+            format!("remote install failed: {error}")
+        }
+    })?;
+    progress.reached(InstallStep::Check);
     verify_installed(target, config, path)
 }
 
@@ -874,9 +988,8 @@ fn install_for_platforms(
     target: &RemoteTarget,
     config: &RemoteConfig,
     report: &ProbeReport,
+    progress: &InstallReport,
 ) -> Result<String, String> {
-    let local_os = normalize_os(std::env::consts::OS);
-    let local_arch = normalize_arch(std::env::consts::ARCH);
     let remote_os = normalize_os(&report.platform);
     let remote_arch = normalize_arch(&report.machine);
 
@@ -888,7 +1001,7 @@ fn install_for_platforms(
     }
 
     let family = family_from_os(&remote_os);
-    if local_os == remote_os && local_arch == remote_arch {
+    if !report.install_plan().downloads {
         let local = crate::platform::paths::rozi_executable()
             .map_err(|err| format!("cannot locate local rozi for install: {err}"))?;
         let companions = if family == RemoteFamily::Windows {
@@ -896,7 +1009,7 @@ fn install_for_platforms(
         } else {
             Vec::new()
         };
-        return install_bytes(target, config, &local, &companions, family);
+        return install_bytes(target, config, &local, &companions, family, progress);
     }
 
     let triple = rustc_target(&remote_os, &remote_arch).ok_or_else(|| {
@@ -905,13 +1018,21 @@ fn install_for_platforms(
         )
     })?;
     let version = env!("CARGO_PKG_VERSION");
-    let (_download_dir, local_artifact) = download_release_binary(triple, version)?;
+    let (_download_dir, local_artifact) =
+        download_release_binary(triple, version, progress.meter())?;
     let companions = if family == RemoteFamily::Windows {
         windows_companions_beside(&local_artifact)?
     } else {
         Vec::new()
     };
-    install_bytes(target, config, &local_artifact, &companions, family)
+    install_bytes(
+        target,
+        config,
+        &local_artifact,
+        &companions,
+        family,
+        progress,
+    )
 }
 
 pub(crate) fn family_from_os(os: &str) -> RemoteFamily {
@@ -932,7 +1053,9 @@ fn install_bytes(
     local: &Path,
     companions: &[PathBuf],
     family: RemoteFamily,
+    progress: &InstallReport,
 ) -> Result<String, String> {
+    progress.reached(InstallStep::Copy);
     if !local.is_file() {
         return Err(format!(
             "refusing to install non-regular file {}",
@@ -944,16 +1067,22 @@ fn install_bytes(
         return Err("ssh was not found on PATH (required for --remote install)".to_string());
     }
     match family {
-        RemoteFamily::Posix => install_bytes_posix(&resolved, config, local),
-        RemoteFamily::Windows => install_bytes_windows(&resolved, config, local, companions),
+        RemoteFamily::Posix => install_bytes_posix(&resolved, config, local, progress),
+        RemoteFamily::Windows => {
+            install_bytes_windows(&resolved, config, local, companions, progress)
+        }
     }
 }
+
+/// How the reasons begin for which a copy that arrived was turned down.
+const COPY_UNUSABLE: &str = "the copied rozi";
 
 /// Stream the binary onto a POSIX remote, validate it in place, then atomically activate it.
 fn install_bytes_posix(
     resolved: &ResolvedRemote,
     config: &RemoteConfig,
     local: &Path,
+    progress: &InstallReport,
 ) -> Result<String, String> {
     let version = env!("CARGO_PKG_VERSION");
     let script = format!(
@@ -967,26 +1096,26 @@ dir="$data_home/rozi/remote/{version}"
 final="$dir/{INSTALL_NAME}"
 mkdir -p "$dir"
 if [ -L "$final" ] || {{ [ -e "$final" ] && [ ! -f "$final" ]; }}; then
-  printf 'refuse_non_regular=%s\n' "$final" >&2
+  printf '%s is not a regular file\n' "$final" >&2
   exit 1
 fi
 tmp=$(mktemp "$dir/.rozi.install.XXXXXX")
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 cat > "$tmp"
 chmod 755 "$tmp"
-out=$("$tmp" --version 2>/dev/null) || {{ printf 'staged_binary_failed=%s\n' "$tmp" >&2; exit 1; }}
+out=$("$tmp" --version 2>/dev/null) || {{ printf '{COPY_UNUSABLE} does not run on the host\n' >&2; exit 1; }}
 protocol_min=$(printf '%s\n' "$out" | sed -n 's/^protocol_min=//p' | sed -n '1p')
 protocol_max=$(printf '%s\n' "$out" | sed -n 's/^protocol_max=//p' | sed -n '1p')
 case "$protocol_min:$protocol_max" in *[!0-9:]*|:|*:|:*)
-  printf 'staged_binary_has_no_protocol_range=%s\n' "$tmp" >&2
+  printf '{COPY_UNUSABLE} does not say which protocols it speaks\n' >&2
   exit 1
 esac
 if [ "$protocol_max" -lt {MIN_SUPPORTED_PROTOCOL} ] || [ "$protocol_min" -gt {PROTOCOL_VERSION} ]; then
-  printf 'staged_binary_protocol_mismatch=%s:%s\n' "$protocol_min" "$protocol_max" >&2
+  printf '{COPY_UNUSABLE} speaks protocols %s to %s, which this one does not\n' "$protocol_min" "$protocol_max" >&2
   exit 1
 fi
 if ! "$tmp" --help 2>/dev/null | grep -q -- '--remote'; then
-  printf 'staged_binary_has_no_remote_support=%s\n' "$tmp" >&2
+  printf '{COPY_UNUSABLE} does not support remote connections\n' >&2
   exit 1
 fi
 mv -f "$tmp" "$final"
@@ -1008,17 +1137,24 @@ printf 'installed=%s\n' "$final"
         .metadata()
         .map_err(|err| format!("cannot stat {}: {err}", local.display()))?
         .len();
+    let upload = MeteredFile {
+        file,
+        meter: progress.meter(),
+        done: 0,
+        total: payload_bytes,
+    };
     let output = run_ssh_command(
         &mut command,
-        Some(Box::new(file)),
+        Some(Box::new(upload)),
         SshDeadline::for_config(config).transfer(payload_bytes),
     )
     .map_err(|err| format!("remote install failed: {err}"))?;
     if output.status != Some(0) {
-        return Err(format!(
-            "remote install failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        let reason = String::from_utf8_lossy(&output.stderr);
+        if reason.contains(COPY_UNUSABLE) {
+            progress.reached(InstallStep::Check);
+        }
+        return Err(format!("remote install failed: {}", reason.trim()));
     }
     parse_installed_path(&String::from_utf8_lossy(&output.stdout))
 }
@@ -1035,6 +1171,7 @@ fn install_bytes_windows(
     config: &RemoteConfig,
     local: &Path,
     companions: &[PathBuf],
+    progress: &InstallReport,
 ) -> Result<String, String> {
     if !program_exists("scp") {
         return Err("scp was not found on PATH (required to install onto a Windows remote)".into());
@@ -1090,6 +1227,7 @@ fn install_bytes_windows(
 
     let version = env!("CARGO_PKG_VERSION");
     let hashes = hashes.join(";");
+    progress.reached(InstallStep::Check);
     let script = format!(
         r#"$ErrorActionPreference = 'Stop'
 $installer = Join-Path $env:USERPROFILE '{temp_name}\install.ps1'
@@ -1203,8 +1341,10 @@ fn encode_powershell_command(script: &str) -> String {
 fn download_release_binary(
     triple: &str,
     version: &str,
+    meter: TransferMeter,
 ) -> Result<(tempfile::TempDir, PathBuf), String> {
-    download_release_binary_with(&relswap::UreqDownloader::new(), triple, version)
+    let downloader = relswap::UreqDownloader::with_progress(std::sync::Arc::new(meter));
+    download_release_binary_with(&downloader, triple, version)
 }
 
 fn download_release_binary_with(

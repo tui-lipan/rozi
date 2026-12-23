@@ -50,6 +50,8 @@ mod self_update;
 mod sessions;
 mod settings;
 mod sharing;
+mod steps;
+mod task_card;
 mod welcome;
 mod worktrees;
 
@@ -82,6 +84,7 @@ pub(crate) use settings::{
     theme_picker_overlay,
 };
 pub(crate) use sharing::sharing_overlay;
+pub(crate) use task_card::task_card_overlay;
 pub(crate) use welcome::{tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay};
 pub(crate) use worktrees::worktree_overlay;
 

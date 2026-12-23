@@ -5,9 +5,26 @@
 //! frame a capture or a screen share would pick up.
 
 use rozi::AppRoot;
-use rozi::session::remote::AskpassKind;
+use rozi::msg::HostMsg;
+use rozi::session::remote::{
+    AskpassKind, InstallPlan, KeyLoginOutcome, KeyLoginPlan, RemoteTarget,
+};
 use tui_lipan::TestBackend;
 use tui_lipan::{KeyCode, KeyEvent, KeyMods, Rect};
+
+/// The offer to create a key, add it and try it.
+const KEY_LOGIN: AskpassKind = AskpassKind::KeyLogin {
+    plan: KeyLoginPlan {
+        creates: true,
+        checks: true,
+    },
+};
+
+/// The offer to install rozi on a host of another platform.
+const INSTALL: AskpassKind = AskpassKind::Install {
+    probe_epoch: None,
+    plan: InstallPlan { downloads: true },
+};
 
 fn askpass_backend(kind: AskpassKind, prompt: &str) -> TestBackend<AppRoot> {
     rozi::test_support::isolate_user_dirs();
@@ -379,11 +396,11 @@ fn channel_sum(color: tui_lipan::Color) -> u32 {
 fn remote_install_names_what_it_would_write_and_offers_the_two_answers() {
     rozi::test_support::on_large_stack(|| {
         let mut backend = askpass_backend(
-            AskpassKind::Install { probe_epoch: None },
+            INSTALL,
             "Host: dev@workbox\nDestination: ~/.local/share/rozi/remote/0.0.17/rozi\nVersion: 0.0.17",
         );
         let frame = rendered_lines(&mut backend);
-        assert!(frame.contains("Install Rozi on remote"), "{frame}");
+        assert!(frame.contains("Install rozi on remote"), "{frame}");
         assert!(frame.contains("dev@workbox"), "{frame}");
         assert!(
             frame.contains("~/.local/share/rozi/remote/0.0.17/rozi"),
@@ -548,7 +565,7 @@ fn remote_install_policy_and_abandoned_probes_do_not_open_a_modal() {
                     session: "install-policy".into(),
                     attach_epoch: None,
                     connect_epoch: None,
-                    kind: AskpassKind::Install { probe_epoch: None },
+                    kind: INSTALL,
                     prompt: "Host: workbox".into(),
                 })
                 .unwrap();
@@ -563,6 +580,7 @@ fn remote_install_policy_and_abandoned_probes_do_not_open_a_modal() {
                 connect_epoch: None,
                 kind: AskpassKind::Install {
                     probe_epoch: Some(u64::MAX),
+                    plan: InstallPlan { downloads: true },
                 },
                 prompt: "Host: abandoned".into(),
             })
@@ -592,26 +610,348 @@ fn an_ssh_prompt_over_a_dialog_sits_one_row_below_its_top() {
                 session: "ssh-1".into(),
                 attach_epoch: None,
                 connect_epoch: None,
-                kind: AskpassKind::Install { probe_epoch: None },
+                kind: INSTALL,
                 prompt: "Host: dev@workbox".into(),
             })
             .expect("dispatch install offer");
         let frame = rendered_lines(&mut backend);
         assert_eq!(
-            row_of(&frame, "Install Rozi on remote"),
+            row_of(&frame, "Install rozi on remote"),
             parent_top + 1,
             "{frame}"
         );
 
-        let mut alone = askpass_backend(
-            AskpassKind::Install { probe_epoch: None },
-            "Host: dev@workbox",
-        );
+        let mut alone = askpass_backend(INSTALL, "Host: dev@workbox");
         let frame = rendered_lines(&mut alone);
         assert_eq!(
-            row_of(&frame, "Install Rozi on remote"),
+            row_of(&frame, "Install rozi on remote"),
             parent_top,
             "with nothing beneath it the prompt keeps the ordinary dialog position:\n{frame}"
         );
+    });
+}
+
+/// The offer follows a connection the user was waiting for, so it opens on the answer that changes
+/// nothing, and has one more answer than the other questions.
+#[test]
+fn the_key_login_offer_changes_nothing_unless_a_key_is_chosen() {
+    rozi::test_support::on_large_stack(|| {
+        let facts = "Host: dev@workbox\nKey: ~/.ssh/id_ed25519 (new, without a passphrase)\n\
+                     Added to: ~/.ssh/authorized_keys on the host";
+        let mut backend = askpass_backend(KEY_LOGIN, facts);
+        let frame = rendered_lines(&mut backend);
+        for shown in [
+            "Use an SSH key next time?",
+            "dev@workbox",
+            "~/.ssh/id_ed25519 (new, without a passphrase)",
+            "~/.ssh/authorized_keys on the host",
+            "Never",
+            "Not now",
+            "Use key",
+        ] {
+            assert!(frame.contains(shown), "{shown}: {frame}");
+        }
+        let focused = |backend: &TestBackend<AppRoot>| {
+            backend
+                .focused_key()
+                .and_then(|key| key.as_ref().rsplit('-').next()?.parse::<usize>().ok())
+        };
+        assert_eq!(focused(&backend), Some(1), "opens on Not now");
+        for expected in [2, 0, 1] {
+            backend
+                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(focused(&backend), Some(expected));
+        }
+        backend
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.state().askpass.is_none());
+
+        // "Never" belongs to this question alone.
+        let mut other = askpass_backend(AskpassKind::Confirm, "Allow use of key?");
+        other.dispatch(rozi::Msg::NeverOfferKeyLogin).unwrap();
+        assert!(other.state().askpass.is_some());
+    });
+}
+
+const OFFER: &str = "Host: dev@workbox\nKey: ~/.ssh/id_ed25519 (new, without a passphrase)\n\
+                     Added to: ~/.ssh/authorized_keys on the host";
+
+/// Sessions with the offer over it, answered with **Use key**.
+fn accepted_offer() -> TestBackend<AppRoot> {
+    let mut backend = picker_backend();
+    raise(&mut backend, 7, "offer", KEY_LOGIN, OFFER);
+    backend
+        .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+        .unwrap();
+    backend.render();
+    backend
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+        .unwrap();
+    backend
+}
+
+fn raise(
+    backend: &mut TestBackend<AppRoot>,
+    id: u64,
+    session: &str,
+    kind: AskpassKind,
+    prompt: &str,
+) {
+    backend
+        .dispatch(rozi::Msg::RemoteAskpassPrompt {
+            id,
+            session: session.into(),
+            attach_epoch: None,
+            connect_epoch: None,
+            kind,
+            prompt: prompt.into(),
+        })
+        .unwrap();
+    backend.render();
+}
+
+fn finish(backend: &mut TestBackend<AppRoot>, outcome: KeyLoginOutcome) {
+    backend
+        .dispatch(rozi::Msg::Host(HostMsg::KeyLogin {
+            session: "offer".into(),
+            target: RemoteTarget::Alias("workbox".into()),
+            outcome,
+        }))
+        .unwrap();
+}
+
+fn line_with<'a>(frame: &'a str, needle: &str) -> &'a str {
+    frame
+        .lines()
+        .find(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("`{needle}` is on screen:\n{frame}"))
+}
+
+#[test]
+fn an_accepted_key_login_shows_each_step_and_closes_itself_once_it_works() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = accepted_offer();
+        assert!(backend.state().askpass.is_none());
+        let frame = rendered_lines(&mut backend);
+        let top = row_of(&frame, "Setting up key login");
+        assert!(line_with(&frame, "Create the key").contains("Creating…"));
+        assert!(line_with(&frame, "Add it to the host").contains('○'));
+
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskAdvanced {
+                session: "offer".into(),
+                step: 2,
+            }))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(line_with(&frame, "Add it to the host").contains("Done"));
+        assert!(line_with(&frame, "Log in with it").contains("Checking…"));
+        let answer = row_of(&frame, "Run in background");
+
+        // A timer that fires early closes nothing.
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskSettled {
+                session: "offer".into(),
+            }))
+            .unwrap();
+        assert!(backend.state().task_card.is_some(), "nothing settled yet");
+
+        finish(&mut backend, KeyLoginOutcome::Works);
+        let frame = rendered_lines(&mut backend);
+        assert_eq!(row_of(&frame, "Key login works"), top, "{frame}");
+        assert!(line_with(&frame, "Log in with it").contains("Done"));
+        assert!(frame.contains("dev@workbox now logs you in"), "{frame}");
+        assert_eq!(row_of(&frame, "Close"), answer, "the answer stays put");
+
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskSettled {
+                session: "offer".into(),
+            }))
+            .unwrap();
+        assert!(backend.state().task_card.is_none());
+        backend.render();
+        type_text(&mut backend, "box");
+        let frame = rendered_lines(&mut backend);
+        assert!(line_with(&frame, "box").contains("box"), "{frame}");
+        assert!(
+            !frame.contains("Search sessions and hosts"),
+            "typing reaches Sessions again:\n{frame}"
+        );
+    });
+}
+
+#[test]
+fn a_key_login_that_stopped_stays_until_it_is_closed() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = accepted_offer();
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskAdvanced {
+                session: "offer".into(),
+                step: 1,
+            }))
+            .unwrap();
+        finish(
+            &mut backend,
+            KeyLoginOutcome::Failed("No space left on device".into()),
+        );
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskSettled {
+                session: "offer".into(),
+            }))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Could not set up key login"), "{frame}");
+        assert!(line_with(&frame, "Create the key").contains("Done"));
+        assert!(line_with(&frame, "Add it to the host").contains("Failed"));
+        assert!(line_with(&frame, "Log in with it").contains('○'));
+        assert!(frame.contains("No space left on device"), "{frame}");
+        backend
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.state().task_card.is_none());
+    });
+}
+
+/// Whoever put the card away, or is busy with another prompt, still hears how it ended.
+#[test]
+fn a_key_login_out_of_sight_ends_in_a_toast() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = accepted_offer();
+        backend.render();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.state().task_card.is_none(), "put away");
+        finish(&mut backend, KeyLoginOutcome::Works);
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("now logs you in"), "{frame}");
+
+        // An SSH prompt takes the card's place, and gives it back while the work goes on.
+        let mut backend = accepted_offer();
+        raise(&mut backend, 8, "other", AskpassKind::Confirm, "Allow it?");
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Allow it?"), "{frame}");
+        assert!(!frame.contains("Setting up key login"), "{frame}");
+        backend
+            .dispatch(rozi::Msg::AnswerRemoteAskpass(true))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Setting up key login"), "{frame}");
+        assert!(
+            backend
+                .focused_key()
+                .is_some_and(|key| key.as_ref().ends_with("-0")),
+            "the card has focus again"
+        );
+
+        raise(&mut backend, 9, "third", AskpassKind::Confirm, "Again?");
+        finish(&mut backend, KeyLoginOutcome::Refused);
+        let frame = rendered_lines(&mut backend);
+        assert!(frame.contains("Again?"), "{frame}");
+        assert!(frame.contains("still asks for a password"), "{frame}");
+        backend
+            .dispatch(rozi::Msg::AnswerRemoteAskpass(true))
+            .unwrap();
+        assert!(backend.state().task_card.is_none());
+    });
+}
+
+const INSTALL_QUESTION: &str =
+    "Host: dev@workbox\nDestination: ~/.local/share/rozi/remote/0.0.17/rozi\nVersion: 0.0.17";
+
+fn installed(
+    backend: &mut TestBackend<AppRoot>,
+    connect_epoch: Option<u64>,
+    result: Result<(), String>,
+) {
+    backend
+        .dispatch(rozi::Msg::Host(HostMsg::Installed {
+            session: "install".into(),
+            target: RemoteTarget::Alias("workbox".into()),
+            connect_epoch,
+            result,
+        }))
+        .unwrap();
+}
+
+#[test]
+fn an_accepted_install_shows_its_progress_until_the_waiting_attach_takes_over() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = picker_backend();
+        raise(&mut backend, 7, "install", INSTALL, INSTALL_QUESTION);
+        let question = rendered_lines(&mut backend);
+        backend
+            .dispatch(rozi::Msg::AnswerRemoteAskpass(true))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert_eq!(
+            row_of(&frame, "Installing rozi"),
+            row_of(&question, "Install rozi on remote"),
+            "the dialog changes where it is:\n{frame}"
+        );
+        assert!(line_with(&frame, "Download").contains("Downloading…"));
+
+        // What is reported for another question changes nothing here.
+        for (session, step) in [("other", 2), ("install", 1)] {
+            backend
+                .dispatch(rozi::Msg::Host(HostMsg::TaskAdvanced {
+                    session: session.into(),
+                    step,
+                }))
+                .unwrap();
+        }
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskProgressed {
+                session: "install".into(),
+                done: 5 * 1024 * 1024,
+                total: 10 * 1024 * 1024,
+            }))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(line_with(&frame, "Download").contains("Done"), "{frame}");
+        assert!(line_with(&frame, "Copy").contains("50%"), "{frame}");
+        assert!(line_with(&frame, "Copy").contains("5.0 MB"), "{frame}");
+
+        // The next step starts without the last one's bytes.
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskAdvanced {
+                session: "install".into(),
+                step: 2,
+            }))
+            .unwrap();
+        let frame = rendered_lines(&mut backend);
+        assert!(line_with(&frame, "Check that it runs").contains("Checking…"));
+        assert!(!frame.contains("5.0 MB"), "{frame}");
+
+        installed(&mut backend, None, Ok(()));
+        assert!(backend.state().task_card.is_none());
+    });
+}
+
+/// An offer raised as the card says it worked would cover that, so it waits for its turn.
+#[test]
+fn the_key_login_offer_waits_for_the_install_card_to_close() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = picker_backend();
+        raise(&mut backend, 7, "install", INSTALL, INSTALL_QUESTION);
+        backend
+            .dispatch(rozi::Msg::AnswerRemoteAskpass(true))
+            .unwrap();
+        raise(&mut backend, 8, "offer", KEY_LOGIN, OFFER);
+        raise(&mut backend, 9, "gone", KEY_LOGIN, OFFER);
+        assert!(backend.state().askpass.is_none(), "both wait");
+        backend
+            .dispatch(rozi::Msg::RemoteAskpassExpired { id: 9 })
+            .unwrap();
+
+        backend
+            .dispatch(rozi::Msg::Host(HostMsg::TaskClose))
+            .unwrap();
+        let askpass = backend.state().askpass.as_ref().expect("the offer is up");
+        assert_eq!(askpass.current.id, 8);
+        assert!(askpass.queued.is_empty(), "nobody waits for the other");
     });
 }

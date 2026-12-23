@@ -56,10 +56,7 @@ fn server_panes(pane: &Pane) -> Vec<PaneRef> {
 }
 
 pub(crate) fn pane_links(state: &State, pane: &Pane) -> PaneLinks {
-    if !requests(state)
-        .iter()
-        .any(|request| !request.state.is_resolved())
-    {
+    if !requests(state).iter().any(|request| request.waiting()) {
         return PaneLinks::default();
     }
     links(requests(state), &server_panes(pane))
@@ -89,10 +86,7 @@ fn links(requests: &[AgentRequestSummary], panes: &[PaneRef]) -> PaneLinks {
     if panes.is_empty() {
         return links;
     }
-    for request in requests
-        .iter()
-        .filter(|request| !request.state.is_resolved())
-    {
+    for request in requests.iter().filter(|request| request.waiting()) {
         let asked = request
             .from
             .as_ref()
@@ -246,7 +240,7 @@ impl<'a> Conversation<'a> {
         self.requests
             .iter()
             .copied()
-            .filter(|request| !request.state.is_resolved())
+            .filter(|request| request.waiting())
             .max_by_key(|request| {
                 let rank = match request.state {
                     AgentRequestState::Active if !request.answering_later() => 2u8,
@@ -260,9 +254,7 @@ impl<'a> Conversation<'a> {
 
     /// Whether any request in it still waits.
     pub(crate) fn waiting(&self) -> bool {
-        self.requests
-            .iter()
-            .any(|request| !request.state.is_resolved())
+        self.requests.iter().any(|request| request.waiting())
     }
 
     /// Whether older messages of this conversation were evicted from the session server's
@@ -405,6 +397,7 @@ pub(crate) fn state_word(request: &AgentRequestSummary) -> &'static str {
         REQUEST_LATER, REQUEST_QUEUED,
     };
     match request.state {
+        _ if request.sent_only() => "Sent",
         AgentRequestState::Queued => REQUEST_QUEUED,
         AgentRequestState::Active if request.answering_later() => REQUEST_LATER,
         AgentRequestState::Active => REQUEST_ACTIVE,
@@ -447,6 +440,7 @@ mod tests {
             updated_at_unix_ms: 0,
             delivered_at_unix_ms: None,
             no_reply: false,
+            to_session: None,
             earlier_evicted: false,
         }
     }

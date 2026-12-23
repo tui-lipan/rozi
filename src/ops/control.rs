@@ -220,6 +220,7 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
         // The CLI sends these from a pane to its own session server; reaching a UI means the
         // caller is outside any session.
         ControlCommand::AgentAsk { .. }
+        | ControlCommand::AgentSent { .. }
         | ControlCommand::AgentReply { .. }
         | ControlCommand::AgentReplyLater { .. }
         | ControlCommand::AgentAwait { .. }

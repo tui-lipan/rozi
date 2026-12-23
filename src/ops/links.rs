@@ -1554,6 +1554,7 @@ mod tests {
                 created_at_unix_ms: 1000,
                 updated_at_unix_ms: 1000,
                 delivered_at_unix_ms: Some(1000),
+                to_session: None,
                 earlier_evicted: false,
             };
             // An earlier settled request in the same conversation that fell past the broadcast cap
@@ -2066,6 +2067,7 @@ mod tests {
                 created_at_unix_ms: 1000,
                 updated_at_unix_ms: 1000,
                 delivered_at_unix_ms: Some(1000),
+                to_session: None,
                 earlier_evicted: false,
             });
             (left, top_right, bottom_right)

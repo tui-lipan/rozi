@@ -92,6 +92,29 @@
       ],
       "type": "object"
     },
+    "AgentDestination": {
+      "description": "Where a request in the sending session's conversation view went.",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "tracking": {
+          "description": "Whether the sender is watching the request for changes.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "tracking"
+      ],
+      "type": "object"
+    },
     "AgentIdentity": {
       "description": "Who a detected agent is.\n\nOpen rather than an enum of the tools Rozi happens to know: `id` and `label` both come from the\n[`AgentDefinition`](crate::agent_detection::AgentDefinition) that matched, and a definition\ndeclared in `config.toml` or shipped by an extension produces one of these exactly as a built-in\ndoes. Nothing downstream may branch on a known set of ids - the sidebar renders `label`.",
       "properties": {
@@ -634,6 +657,17 @@
             "string",
             "null"
           ]
+        },
+        "to_session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentDestination"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Destination shown on a read-only copy in the sending session's conversation view."
         },
         "updated_at_unix_ms": {
           "format": "uint64",
@@ -3065,6 +3099,43 @@
           "type": "object"
         },
         {
+          "description": "Record a cross-session ask in the sending agent's conversation view. Only the original\nask names the sender. Later reads can refresh an existing copy but cannot create one.",
+          "properties": {
+            "cmd": {
+              "const": "agent-sent",
+              "type": "string"
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "$ref": "#/$defs/AgentRequestInfo"
+            },
+            "sender": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd",
+            "session",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read one request.",
           "properties": {
             "cmd": {
@@ -5357,6 +5428,43 @@
           "required": [
             "cmd",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Record a cross-session ask in the sending agent's conversation view. Only the original\nask names the sender. Later reads can refresh an existing copy but cannot create one.",
+          "properties": {
+            "cmd": {
+              "const": "agent-sent",
+              "type": "string"
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "$ref": "#/$defs/AgentRequestInfo"
+            },
+            "sender": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd",
+            "session",
+            "request"
           ],
           "type": "object"
         },

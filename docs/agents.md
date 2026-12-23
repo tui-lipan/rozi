@@ -579,7 +579,7 @@ the receiving agent to write back with `rozi --peer <PEER> --session <NAME> agen
 --ref '<AGENT>' -- <TEXT>`. The reference reaches only that agent: if its session was recreated
 under the same name or its pane runs another agent, the reply is refused rather than delivered to
 whichever agent has the same handle now, and if the session was renamed, the old name is not
-found. A reply to a request stays in the session that was asked, where the asker collects it with
+found. Collect the reply from the session that was asked with
 `rozi --session <NAME> agents await <ID>`. The address is the asker's own claim: rozi shows it but
 never routes by it, and drops one that names the receiving session or does not fit in a command as
 it is.
@@ -598,9 +598,19 @@ the pane that sent it, then inward into the marks of the pane that received it. 
 the two panes is on screen, it lights at once. Turn this off with `animations.agent_handoff`. A run that answered a request leaves no
 Done mark, sound, or notification, since its answer went to the agent that asked.
 
-**Agent conversations…** in the command palette (`agent-conversations`) lists the session's
-conversations, the ones still waiting first, each with its agents and how its first request began.
-The agents of the highlighted one stay lit while the rest of the screen dims. `Enter` reads it as a
+**Agent conversations…** in the command palette (`agent-conversations`) shows requests sent and
+received by this session's agents, with waiting conversations first. Search for a session name
+to find the exchanges with its agents. For an outgoing request, `Ctrl+G` in the list takes you
+to the sending pane.
+
+When an agent uses `rozi --session <NAME> agents ask` within your account, you can watch the
+answer arrive from the sending session. It keeps up to 128 outgoing requests in memory, including
+their replies, until it restarts. For `--remote` and `--peer`, the sender shows **Sent** until the
+asking agent collects the result with `--wait`, `agents await`, or `agents request`. Opening the
+view never starts an SSH connection. Requests to another local account appear only in the
+receiving session.
+
+The agents in the highlighted conversation stay lit while the rest of the screen dims. `Enter` reads it as a
 chat: every request and answer in the order they were sent, rendered as Markdown, with
 what each agent asked on the conversation's behalf set in under it. `Up` and `Down` move between
 messages and light the pane of the agent who sent the highlighted one; `Ctrl+G` goes to it. A long

@@ -113,6 +113,7 @@ const NO_REPLY_PAYLOAD: &[&str] = &[
     "agent-go",
     "agent-release",
     "agent-report",
+    "agent-sent",
     "agent-session",
     "command-visibility",
     "focus",

@@ -742,7 +742,7 @@ gains no authority an attached client would not have.
 
 A session server answers `list-panes`, `layout-get`, `layout-set`, `pane-set`, `pane-move`,
 `pane-swap`, `pane-close`, `context`, `agents-list`, `agent-get`, `agent-read`, `agent-response`, `agent-wait`,
-`agent-prompt`, `agent-ask`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`,
+`agent-prompt`, `agent-ask`, `agent-sent`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`,
 `agent-cancel`, `agent-report`, `agent-release`, `agent-session`, `metrics`, `capture-pane`,
 `send-text`, `send-keys`, `send-mouse`, `new-pane`, `set-status`, `pane-logging`, `record-start`,
 `record-stop`, `record-list`, `record-mark`, `share-grant`, `share-revoke`, `share-list`,
@@ -762,6 +762,7 @@ These requests behave differently than against a UI:
 | `new-pane` | While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). Otherwise `focus` must be `false`, and the server reads `[[rules]]` and the shell from its own config, picks the pane id, appends the pane to the resolved workspace (default 1) in the shared layout, and broadcasts the new revision as client `0`. `pty_ready` reports whether the pane's process started. |
 | `send-text`, `send-keys`, `send-mouse` | Refused while the session's input lock is on, which only an attached client can release. |
 | `agent-ask`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`, `agent-cancel` | Answered only by a session server. The calling agent is the one `source_pane` names, when `source_session` is this server; otherwise the caller is not an agent. |
+| `agent-sent` | Owner only. The CLI reports a cross-session ask to the sending agent’s server for [Agent conversations](agents.md#watch-agents-talk). This copy is visible to attached clients. Scripts still list, await and cancel requests on the receiving server. |
 | Any request with `extension` provenance | Refused. The generation is minted per UI process, so a server cannot check it. |
 
 ### Layout writes while a client holds control

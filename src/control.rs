@@ -151,7 +151,8 @@ impl ControlCommand {
             | Self::PaneClose { .. }
             | Self::NewPane { .. } => Permission::Layout,
             // Run the owner's automation, or write the owner's files outside a pane.
-            Self::Invoke { .. }
+            Self::AgentSent { .. }
+            | Self::Invoke { .. }
             | Self::InvocationCancel { .. }
             | Self::ExtensionsDeploy { .. }
             | Self::ExtensionsUndeploy { .. }
@@ -269,6 +270,7 @@ impl ControlCommand {
             Self::NewPane {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
+            Self::AgentSent { .. } => Some(crate::session::protocol::Capability::AgentSent),
             Self::AgentAsk {
                 asker_address: Some(address),
                 ..
@@ -1098,6 +1100,16 @@ pub enum ControlCommand {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
+    },
+    /// Record a cross-session ask in the sending agent's conversation view. Only the original
+    /// ask names the sender. Later reads can refresh an existing copy but cannot create one.
+    AgentSent {
+        session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<Box<crate::session::protocol::AgentRef>>,
+        request: Box<AgentRequestInfo>,
     },
     /// Read one request.
     AgentRequest { id: String },
@@ -3292,6 +3304,17 @@ pub struct AgentRequestInfo {
     pub delivered_at_unix_ms: Option<u64>,
 }
 
+/// Where a request in the sending session's conversation view went.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentDestination {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Whether the sender is watching the request for changes.
+    pub tracking: bool,
+}
+
 /// A request without its prompt and answer, as `agent-requests` lists it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -3336,6 +3359,9 @@ pub struct AgentRequestSummary {
     pub updated_at_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at_unix_ms: Option<u64>,
+    /// Destination shown on a read-only copy in the sending session's conversation view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_session: Option<AgentDestination>,
     /// Earlier requests of this conversation were evicted from the session server's history.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub earlier_evicted: bool,
@@ -3352,6 +3378,15 @@ impl AgentRequestInfo {
 pub const REPLY_LATER_REASON: &str = "the agent will reply later";
 
 impl AgentRequestSummary {
+    /// An accepted ask for which the sender has no live delivery or reply status.
+    pub fn sent_only(&self) -> bool {
+        !self.state.is_resolved() && self.to_session.as_ref().is_some_and(|dest| !dest.tracking)
+    }
+
+    pub fn waiting(&self) -> bool {
+        !self.state.is_resolved() && !self.sent_only()
+    }
+
     /// The conversation this request belongs to; a request from an older server is its chain's.
     pub fn conversation(&self) -> &str {
         self.conversation.as_deref().unwrap_or(&self.root)
@@ -3396,6 +3431,7 @@ impl From<&AgentRequestInfo> for AgentRequestSummary {
             created_at_unix_ms: request.created_at_unix_ms,
             updated_at_unix_ms: request.updated_at_unix_ms,
             delivered_at_unix_ms: request.delivered_at_unix_ms,
+            to_session: None,
             earlier_evicted: false,
         }
     }
@@ -4027,7 +4063,8 @@ mod tests {
                 | crate::session::protocol::Capability::RemoteAskerAddress
                 | crate::session::protocol::Capability::NativePaneSnapshot1
                 | crate::session::protocol::Capability::MinimizedPanes => "0.3.2",
-                crate::session::protocol::Capability::ControllerRelay => "0.4.1",
+                crate::session::protocol::Capability::AgentSent
+                | crate::session::protocol::Capability::ControllerRelay => "0.4.1",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

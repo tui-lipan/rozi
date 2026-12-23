@@ -133,6 +133,7 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::Subscribe { .. }
         | ControlCommand::Publish { .. }
         | ControlCommand::AgentAsk { .. }
+        | ControlCommand::AgentSent { .. }
         | ControlCommand::AgentReply { .. }
         | ControlCommand::AgentReplyLater { .. }
         | ControlCommand::AgentAwait { .. }
@@ -275,6 +276,7 @@ pub fn attached_control_refusal(
         // The server derives who asks or answers from the calling pane, which a UI cannot vouch
         // for; the CLI sends these to the pane's own session.
         ControlCommand::AgentAsk { .. }
+        | ControlCommand::AgentSent { .. }
         | ControlCommand::AgentReply { .. }
         | ControlCommand::AgentReplyLater { .. }
         | ControlCommand::AgentAwait { .. }
@@ -320,7 +322,7 @@ pub(super) enum ReplyTo {
 /// Measure the exact serialized JSON byte length of `value` without allocating an intermediate
 /// buffer, so large control replies (such as full-scrollback captures) are not materialized twice
 /// before frame encoding.
-fn serialized_json_len(value: &impl serde::Serialize) -> usize {
+pub(super) fn serialized_json_len(value: &impl serde::Serialize) -> usize {
     struct CountingWriter(usize);
 
     impl std::io::Write for CountingWriter {
@@ -825,6 +827,14 @@ impl SessionServer {
         // *different* session. Panes do carry `ROZI_SESSION_INSTANCE`, which a UI uses to route
         // recording requests, but the CLI drops it for a session endpoint along with `source_pane`,
         // so a pane naming a pane in its own session says so with `--target "$ROZI_PANE"`.
+        let include_sent = || {
+            self.client(client_id).is_some_and(|client| {
+                client.attached
+                    && client
+                        .capabilities
+                        .supports(protocol::Capability::AgentSent)
+            })
+        };
         match request.command {
             ControlCommand::ActionsList => ControlResponse::ok(self.action_infos()),
             ControlCommand::Context => {
@@ -1030,10 +1040,24 @@ impl SessionServer {
                 self.caller_agent(request.source_session.as_ref(), request.source_pane),
                 &id,
             ),
+            ControlCommand::AgentSent {
+                session,
+                host,
+                sender,
+                request: info,
+            } => self.record_sent(
+                self.caller_agent(request.source_session.as_ref(), request.source_pane),
+                sender.map(|sender| *sender),
+                session,
+                host,
+                *info,
+            ),
+            ControlCommand::AgentRequest { id } if include_sent() => self.conversation_request(&id),
             ControlCommand::AgentRequest { id } => self.agent_request(&id),
             ControlCommand::AgentRequests { direction } => self.agent_request_list(
                 self.caller_agent(request.source_session.as_ref(), request.source_pane),
                 direction,
+                include_sent(),
             ),
             ControlCommand::AgentCancel { id } => self.cancel_request(
                 self.caller_agent(request.source_session.as_ref(), request.source_pane),

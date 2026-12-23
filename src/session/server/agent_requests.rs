@@ -4,6 +4,8 @@
 //! answer comes from an explicit `agents reply`, from the target's integration, or from its screen
 //! when the turn ends. Like responses, requests are ephemeral: never in snapshots, runtime
 //! broadcasts, or the session event stream.
+mod outgoing;
+
 use super::headless::ReplyTo;
 use super::responses::MAX_RESPONSE_BYTES;
 use super::waits::{AgentTurnTracker, WaitKey};
@@ -86,6 +88,7 @@ pub(super) struct AskOptions<'a> {
 }
 
 pub(super) struct AgentRequestStore {
+    outgoing: outgoing::Outgoing,
     /// Oldest first.
     requests: Vec<StoredRequest>,
     /// The request each agent is answering, until its turn ends.
@@ -123,6 +126,7 @@ pub(super) struct AgentRequestStore {
 impl Default for AgentRequestStore {
     fn default() -> Self {
         Self {
+            outgoing: Default::default(),
             requests: Vec::new(),
             slots: HashMap::new(),
             retained_digests: HashMap::new(),
@@ -1344,13 +1348,20 @@ impl SessionServer {
     }
 
     /// The requests attached clients are shown, for a client that has just attached.
-    pub(super) fn agent_requests_message(&self, include_messages: bool) -> protocol::ServerMessage {
+    pub(super) fn agent_requests_message(
+        &self,
+        include_messages: bool,
+        include_sent: bool,
+    ) -> protocol::ServerMessage {
         protocol::ServerMessage::AgentRequestsChanged {
             requests: self
                 .agent_requests
                 .sent
                 .iter()
-                .filter(|request| include_messages || !request.no_reply)
+                .filter(|request| {
+                    (include_messages || !request.no_reply)
+                        && (include_sent || request.to_session.is_none())
+                })
                 .cloned()
                 .collect(),
             server_now_unix_ms: crate::runtime_metrics::unix_time_millis(),
@@ -1360,26 +1371,29 @@ impl SessionServer {
     /// Tell attached clients about requests that changed since they were last told.
     pub(super) fn broadcast_agent_request_changes(&mut self) {
         let store = &mut self.agent_requests;
+        if store.outgoing.refresh() {
+            store.revision += 1;
+        }
         if store.revision == store.sent_revision {
             return;
         }
         store.sent_revision = store.revision;
-        let requests = store.summaries();
+        let mut requests = store.summaries();
+        requests.extend(store.outgoing.summaries());
         if requests == store.sent {
             return;
         }
         store.sent = requests;
-        let all = self.agent_requests_message(true);
+        let all = self.agent_requests_message(true, true);
         if !self
             .agent_requests
             .sent
             .iter()
-            .any(|request| request.no_reply)
+            .any(|request| request.no_reply || request.to_session.is_some())
         {
             self.broadcast_control(&all);
             return;
         }
-        let originals = self.agent_requests_message(false);
         let clients: Vec<_> = self
             .clients
             .iter()
@@ -1390,12 +1404,19 @@ impl SessionServer {
                     client
                         .capabilities
                         .supports(protocol::Capability::AgentAskNoReply),
+                    client
+                        .capabilities
+                        .supports(protocol::Capability::AgentSent),
                 )
             })
             .collect();
-        for (id, supports_messages) in clients {
-            let message = if supports_messages { &all } else { &originals };
-            self.enqueue(id, Target::Client(id), message.clone());
+        for (id, messages, sent) in clients {
+            let message = if messages && sent {
+                all.clone()
+            } else {
+                self.agent_requests_message(messages, sent)
+            };
+            self.enqueue(id, Target::Client(id), message);
         }
     }
 
@@ -1783,6 +1804,13 @@ impl SessionServer {
         None
     }
 
+    pub(super) fn conversation_request(&self, id: &str) -> ControlResponse {
+        self.agent_requests
+            .outgoing
+            .read(id)
+            .map_or_else(|| self.agent_request(id), ControlResponse::ok)
+    }
+
     pub(super) fn agent_request(&self, id: &str) -> ControlResponse {
         match self.agent_requests.lookup(id) {
             Ok(request) => ControlResponse::ok(request.clone()),
@@ -1794,6 +1822,7 @@ impl SessionServer {
         &self,
         caller: Option<protocol::AgentRef>,
         direction: Option<AgentRequestDirection>,
+        include_sent: bool,
     ) -> ControlResponse {
         let filter = match (direction, caller) {
             (None, _) => None,
@@ -1802,7 +1831,7 @@ impl SessionServer {
                 return invalid("--incoming and --outgoing need to be run by an agent");
             }
         };
-        let requests = self
+        let mut requests: Vec<_> = self
             .agent_requests
             .requests
             .iter()
@@ -1816,6 +1845,10 @@ impl SessionServer {
             })
             .map(|info| self.agent_requests.summary(info))
             .collect();
+        if include_sent && filter.is_none() {
+            requests.extend(self.agent_requests.outgoing.summaries());
+            requests.sort_by_key(|request| request.created_at_unix_ms);
+        }
         ControlResponse::ok(AgentRequestList(requests))
     }
 

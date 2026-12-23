@@ -1888,7 +1888,12 @@ impl SessionServer {
                 .capabilities
                 .supports(protocol::Capability::AgentAskNoReply)
         });
-        let requests = self.agent_requests_message(include_messages);
+        let include_sent = self.client(client_id).is_some_and(|client| {
+            client
+                .capabilities
+                .supports(protocol::Capability::AgentSent)
+        });
+        let requests = self.agent_requests_message(include_messages, include_sent);
         self.enqueue(client_id, Target::Sender, requests);
         if let Some(client_name) = joined_label {
             self.record_session_event(

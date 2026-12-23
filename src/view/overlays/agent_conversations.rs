@@ -126,6 +126,12 @@ fn from_name(state: &crate::state::State, request: &AgentRequestSummary) -> Stri
 }
 
 fn to_name(state: &crate::state::State, request: &AgentRequestSummary) -> String {
+    if let Some(destination) = &request.to_session {
+        let session =
+            crate::view::vocabulary::session_at(&destination.session, destination.host.as_deref());
+        let label = request.to_label.as_deref().unwrap_or("Agent");
+        return format!("{label} ({} · {session})", request.to.pane.pane_id);
+    }
     agent_name(
         state,
         Some(&request.to),
@@ -181,8 +187,16 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
             .collect(),
     );
     let mut groups: Vec<(&'static str, Vec<SearchEntry<String>>)> = Vec::new();
+    let history = if listed
+        .iter()
+        .any(|conversation| conversation.status().sent_only())
+    {
+        "History"
+    } else {
+        "Settled"
+    };
     for row in rows.iter() {
-        let title = if row.waiting { "Waiting" } else { "Settled" };
+        let title = if row.waiting { "Waiting" } else { history };
         let entry = SearchEntry::Item(
             SearchItem::new(row.search.clone(), row.id.clone()).aliases(row.aliases.clone()),
         );
@@ -223,7 +237,7 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
         ),
     ];
     let empty_text = if query.trim().is_empty() {
-        "No conversations between agents in this session".to_string()
+        "No agent conversations yet".to_string()
     } else {
         format!("No conversations match `{}`", query.trim())
     };
@@ -292,7 +306,7 @@ struct Row {
     delivered: bool,
     /// The panes of its agents, kept lit while it is highlighted.
     panes: Vec<Key>,
-    /// Where `ctrl-g` goes: the pane of the agent its first request was sent to.
+    /// `Ctrl+G` focuses the first recipient’s pane, falling back to the sender’s pane.
     go_to: Option<crate::pane::id::PaneId>,
 }
 
@@ -328,7 +342,11 @@ impl Row {
         } else {
             short_duration(now.saturating_sub(latest.updated_at_unix_ms))
         };
-        let (glyph, style) = state_mark(theme, status.state);
+        let (glyph, style) = if status.sent_only() {
+            ("→", fg_only(&theme.muted))
+        } else {
+            state_mark(theme, status.state)
+        };
         let asks = conversation.requests.len();
         let text = fields([
             state_word(status).to_string(),
@@ -367,9 +385,10 @@ impl Row {
             glyph,
             style,
             waiting,
-            delivered: status.state == AgentRequestState::Active,
+            delivered: waiting && status.state == AgentRequestState::Active,
             panes: speakers.panes(state, &names),
-            go_to: pane_of(state, &first.to),
+            go_to: pane_of(state, &first.to)
+                .or_else(|| first.from.as_ref().and_then(|from| pane_of(state, from))),
         }
     }
 }
@@ -545,7 +564,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
     let waiting = conversation
         .requests
         .iter()
-        .filter(|request| !request.state.is_resolved())
+        .filter(|request| request.waiting())
         .count();
     let count = fields([
         crate::view::vocabulary::count(messages.len(), "message"),
@@ -985,6 +1004,7 @@ fn message_body(
 fn pending_status(request: &AgentRequestSummary, addressee: &str, now: u64) -> Option<String> {
     let waited = short_duration(now.saturating_sub(request.created_at_unix_ms));
     match request.state {
+        _ if request.sent_only() => Some("Sent · no live updates".into()),
         AgentRequestState::Queued => Some(match request.reason.as_deref() {
             Some(reason) => format!("Waiting for {addressee}: {reason}"),
             None => format!("Waiting for {addressee}"),
@@ -1157,6 +1177,7 @@ mod tests {
             created_at_unix_ms: created,
             updated_at_unix_ms: updated,
             delivered_at_unix_ms: None,
+            to_session: None,
             earlier_evicted: false,
         };
 

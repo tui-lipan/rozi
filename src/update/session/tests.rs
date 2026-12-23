@@ -4651,6 +4651,7 @@ fn a_receiver_ripples_after_its_sender_only_when_both_are_on_screen() {
             created_at_unix_ms: 1000,
             updated_at_unix_ms: 1000,
             delivered_at_unix_ms: None,
+            to_session: None,
             earlier_evicted: false,
         };
         let change = |backend: &mut TestBackend<crate::AppRoot>, requests| {

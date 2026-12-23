@@ -33,23 +33,6 @@ pub(super) fn picker_row(
     }
 }
 
-/// Selection highlight shared by pickers while an action awaits a confirming second press.
-pub(super) fn picker_selection_style(theme: &Theme, pending_accent: Option<Color>) -> Style {
-    if let Some(accent) = pending_accent {
-        Style::new()
-            .bg(accent)
-            .fg(readable_text_color(None, accent))
-            .bold()
-            .contrast_policy(ContrastPolicy::BlackOrWhite)
-    } else {
-        Style::new()
-            .fg(theme.surface.backdrop)
-            .bg(theme.border_active)
-            .bold()
-            .contrast_policy(ContrastPolicy::BlackOrWhite)
-    }
-}
-
 /// Armed second-press row shared by destructive and cautionary picker actions.
 pub(super) fn render_pending_confirm_item(
     label: &str,
@@ -612,7 +595,7 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
                 .empty_text_padding((0, 0, 0, 1))
                 .list_unselected_symbol(" ");
             if cap_left.is_empty() {
-                let pad_symbol_style = picker_selection_style(&ctx.state.theme, None);
+                let pad_symbol_style = picker_selection(&ctx.state.theme, None).row;
                 palette = palette
                     .list_selection_symbol(" ")
                     .list_selection_symbol_style(pad_symbol_style)
@@ -710,19 +693,16 @@ pub(super) fn apply_item_rendering<T: Clone + PartialEq + 'static>(
     padded_selection: bool,
 ) -> SearchPalette<T> {
     if let Some(confirm) = confirm.as_ref() {
-        let selection_style = picker_selection_style(theme, Some(confirm.accent));
+        let selection = picker_selection(theme, Some(confirm.accent));
         palette = palette
-            .list_selection_style(selection_style)
-            .list_unfocused_selection_style(selection_style);
+            .list_selection_style(selection.row)
+            .list_unfocused_selection_style(selection.row);
         palette = if padded_selection {
             palette
-                .list_selection_symbol_style(selection_style)
-                .list_unfocused_selection_symbol_style(selection_style)
+                .list_selection_symbol_style(selection.row)
+                .list_unfocused_selection_symbol_style(selection.row)
         } else {
-            palette.list_selection_symbol_style(crate::view::picker_selection_cap_style(
-                theme,
-                confirm.accent,
-            ))
+            palette.list_selection_symbol_style(selection.cap)
         };
     }
     if armed_row.is_none() && render_item.is_none() {
@@ -889,13 +869,7 @@ fn picker_tab_bar(
                 .fg(crate::ops::theme::chrome_label_fg(theme, strip))
                 .bg(strip),
         )
-        .active_style({
-            let active_bg = theme.border_active;
-            Style::new()
-                .fg(crate::ops::theme::chrome_label_fg(theme, active_bg))
-                .bg(active_bg)
-                .bold()
-        })
+        .active_style(crate::view::active_tab_style(theme, false))
         .tab_hover_style(Style::new().transform_bg(crate::view::hover_lift()))
         .on_select(on_change)
 }

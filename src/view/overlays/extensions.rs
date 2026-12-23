@@ -91,7 +91,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         })
         .suffix(format!("{matches}/{total}"))
         .style(fg_only(&theme.muted))
-        .focus_style(Style::new().fg(theme.border_active))
+        .focus_style(input_focus_style(theme))
         .placeholder_style(fg_only(&theme.muted))
         .suffix_style(fg_only(&theme.primary))
         .focus_suffix_style(fg_only(&theme.primary))
@@ -117,7 +117,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
     );
     let (selection_left, selection_right) =
         crate::view::picker_selection_cap_glyphs(&ctx.state.config);
-    let selection_style = picker_selection_style(theme, row_armed.then_some(armed_accent));
+    let selection = picker_selection(theme, row_armed.then_some(armed_accent));
     let placeholder = empty_text(state, searching, available_total);
     let show_list = !items.is_empty() || !placeholder.is_empty();
     let list = List::new()
@@ -126,18 +126,11 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .border(false)
         .selection_symbol(Some(selection_left))
         .selection_symbol_right(Some(selection_right))
-        .selection_symbol_style(crate::view::picker_selection_cap_style(
-            theme,
-            if row_armed {
-                armed_accent
-            } else {
-                theme.border_active
-            },
-        ))
+        .selection_symbol_style(selection.cap)
         .unselected_symbol(Some(""))
         .selection_full_width(true)
-        .selection_style(selection_style)
-        .unfocused_selection_style(selection_style)
+        .selection_style(selection.row)
+        .unfocused_selection_style(selection.row)
         .item_hover_style(Style::new().bg(theme.surface.element.elevate_by(0.08)))
         .item_horizontal_padding((0, 1))
         .header_horizontal_padding((0, 1))

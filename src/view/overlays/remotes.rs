@@ -103,8 +103,8 @@ fn host_form_row(
                 .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
                 .focus_style(
                     Style::new()
-                        .fg(theme.border_active)
-                        .bg(theme.surface.element),
+                        .bg(theme.surface.element)
+                        .patch(input_focus_style(theme)),
                 )
                 .selection_style(theme.text_selection)
                 .width(Length::Flex(1))

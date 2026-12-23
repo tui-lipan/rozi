@@ -114,6 +114,8 @@ struct TomlRoziChrome {
     header: Option<String>,
     pane_focus: Option<String>,
     workspace_active: Option<String>,
+    tab_active: Option<String>,
+    picker_selection: Option<String>,
     label: Option<String>,
     pane_focus_gradient: Option<TomlBorderGradient>,
 }
@@ -179,6 +181,8 @@ fn parse_custom_theme(source: &str) -> tui_lipan::Result<Theme> {
     Ok(ensure_rozi_color(theme).with_extension(RoziChrome {
         pane_focus: color(chrome.pane_focus)?,
         workspace_active: color(chrome.workspace_active)?,
+        tab_active: color(chrome.tab_active)?,
+        picker_selection: color(chrome.picker_selection)?,
         label: color(chrome.label)?,
         pane_focus_gradient: chrome
             .pane_focus_gradient
@@ -319,6 +323,8 @@ mod tests {
             [rozi]
             header = "#E8A77A"
             pane_focus = "$patina"
+            tab_active = "#B8A4CB"
+            picker_selection = "$patina"
             [rozi.pane_focus_gradient]
             start = "$patina"
             end = "#E8A77A"
@@ -333,6 +339,8 @@ mod tests {
         );
         let chrome = theme.extension::<RoziChrome>().unwrap();
         assert_eq!(chrome.pane_focus, Some(Color::Rgb(135, 202, 190)));
+        assert_eq!(chrome.tab_active, Some(Color::Rgb(184, 164, 203)));
+        assert_eq!(chrome.picker_selection, Some(Color::Rgb(135, 202, 190)));
         assert_eq!(
             chrome.pane_focus_gradient.unwrap().color_at(1.0),
             Color::Rgb(232, 167, 122)

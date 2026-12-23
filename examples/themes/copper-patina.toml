@@ -24,7 +24,9 @@ lilac = "#b8a4cb"
 [rozi]
 header = "$copper"
 pane_focus = "$patina"
+tab_active = "$lilac"
 workspace_active = "$patina"
+picker_selection = "$copper"
 label = "$ink"
 
 [rozi.pane_focus_gradient]

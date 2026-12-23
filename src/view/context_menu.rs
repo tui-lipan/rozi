@@ -45,13 +45,7 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
     };
     let theme = &ctx.state.theme;
     let fg = |style: &Style| crate::view::fg_only(style);
-    // The same roles a picker wears: the element surface, its border, and the accent-filled
-    // highlight with backdrop text.
-    let selection = Style::new()
-        .fg(theme.surface.backdrop)
-        .bg(theme.border_active)
-        .bold()
-        .contrast_policy(ContrastPolicy::BlackOrWhite);
+    let selection = super::picker_selection(theme, None);
     // The selected row wears the picker's caps, so a menu matches the pickers beside it.
     let (cap_left, cap_right) = crate::view::picker_selection_cap_glyphs(&ctx.state.config);
     let view = ContextMenu::new(Text::new("").width(Length::Px(0)).height(Length::Px(0)))
@@ -61,10 +55,7 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
         .selection_symbol(Some(cap_left))
         .selection_symbol_right(Some(cap_right))
         .unselected_symbol(Some(""))
-        .selection_symbol_style(crate::view::picker_selection_cap_style(
-            theme,
-            theme.border_active,
-        ))
+        .selection_symbol_style(selection.cap)
         .open(true)
         .anchor(Some(menu.anchor))
         // Below the pointer, so the tab or row it opened on stays in view.
@@ -75,8 +66,8 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
         .border_style(crate::view::overlay_border_style(ctx))
         // The base foreground paints the frame; every entry carries its own text colour.
         .style(fg(&theme.border).bg(theme.surface.element))
-        .selection_style(selection)
-        .unfocused_selection_style(selection)
+        .selection_style(selection.row)
+        .unfocused_selection_style(selection.row)
         .item_hover_style(Style::new().bg(theme.surface.element.elevate_by(0.08)))
         .separator_style(fg(&theme.border))
         .header_style(crate::view::rozi_fg(theme).bold())

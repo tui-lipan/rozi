@@ -1,96 +1,92 @@
-//! Carry the key login offer through on the card it was accepted on. See
-//! [`crate::session::remote::key_login`] for the work itself.
-
-use std::time::Duration;
+//! Key login on the card it was accepted on. See [`crate::session::remote::key_login`] for the work.
 
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
-use crate::msg::{HostMsg, Msg};
 use crate::session::remote::{KeyLoginOutcome, KeyLoginPlan, KeyLoginStep, RemoteTarget};
-use crate::state::KeyLoginCard;
+use crate::state::{TaskCard, TaskEnd, TaskEndKind, TaskStep};
 
-/// How long the card says that it worked before it closes itself: time to read one line, and to
-/// see the ripple run.
-const SETTLE: Duration = Duration::from_millis(1800);
-
-/// The user chose **Use key** on offer `session`: show the card the offer becomes.
-pub(crate) fn start(
-    ctx: &mut Context<AppRoot>,
-    session: String,
-    question: &str,
-    plan: KeyLoginPlan,
-) {
-    ctx.state.key_login = Some(KeyLoginCard::new(session, question, plan));
-    ctx.state.commands_dirty = true;
+/// The user chose **Use key** on offer `session`.
+pub(crate) fn card(session: String, question: &str, plan: KeyLoginPlan) -> TaskCard {
+    let steps = plan
+        .steps()
+        .map(|step| match step {
+            KeyLoginStep::Create => TaskStep {
+                name: "Create the key",
+                working: "Creating…",
+            },
+            KeyLoginStep::Authorize => TaskStep {
+                name: "Add it to the host",
+                working: "Adding…",
+            },
+            KeyLoginStep::Check => TaskStep {
+                name: "Log in with it",
+                working: "Checking…",
+            },
+        })
+        .collect();
+    TaskCard::new(
+        session,
+        "Setting up key login",
+        question,
+        &["Host", "Key"],
+        steps,
+    )
 }
 
-/// The card of offer `session`, unless it was put away or another took its place.
-fn card<'a>(ctx: &'a mut Context<AppRoot>, session: &str) -> Option<&'a mut KeyLoginCard> {
-    ctx.state
-        .key_login
-        .as_mut()
-        .filter(|card| card.session == session)
-}
-
-pub(crate) fn advanced(ctx: &mut Context<AppRoot>, session: &str, step: KeyLoginStep) -> Update {
-    let Some(card) = card(ctx, session) else {
-        return Update::none();
-    };
-    card.step = step;
-    Update::full()
-}
-
-/// The work is over. The card says so while it is on screen; a toast does otherwise.
+/// It is over. The card says so while it is on screen; a toast does otherwise.
 pub(crate) fn finished(
     ctx: &mut Context<AppRoot>,
     session: &str,
     target: &RemoteTarget,
     outcome: KeyLoginOutcome,
 ) -> Update {
-    let covered = ctx.state.askpass.is_some();
-    let now = ctx.effect_phase();
-    match card(ctx, session) {
-        Some(card) if !covered => {
-            let works = outcome == KeyLoginOutcome::Works;
-            card.worked_at = works.then_some(now);
-            card.outcome = Some(outcome);
-            if !works {
-                return Update::full();
-            }
-            let session = session.to_string();
-            return Update::full_with_command(ctx.link().command_after(
-                SETTLE,
-                move |link: CommandLink<Msg>| {
-                    link.send(Msg::Host(HostMsg::KeyLoginSettled { session }))
-                },
-            ));
-        }
-        Some(_) => ctx.state.key_login = None,
-        None => {}
+    let ending = ending(ctx, &outcome);
+    if let Some(update) = super::task_card::end(ctx, session, ending) {
+        return update;
     }
     toast(ctx, target, outcome);
     Update::full()
 }
 
-/// The card has said long enough that it worked.
-pub(crate) fn settled(ctx: &mut Context<AppRoot>, session: &str) -> Update {
-    let worked =
-        card(ctx, session).is_some_and(|card| card.outcome == Some(KeyLoginOutcome::Works));
-    if worked { close(ctx) } else { Update::none() }
-}
-
-/// Put the card away. Work that is still going goes on.
-pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
-    if ctx.state.key_login.take().is_none() {
-        return Update::none();
+fn ending(ctx: &Context<AppRoot>, outcome: &KeyLoginOutcome) -> TaskEnd {
+    let host = ctx.state.task_card.as_ref().map_or("", TaskCard::host);
+    let (title, kind, message) = match outcome {
+        KeyLoginOutcome::Works => (
+            "Key login works",
+            TaskEndKind::Worked {
+                at: ctx.effect_phase(),
+            },
+            format!("{host} now logs you in with your key"),
+        ),
+        KeyLoginOutcome::AsksPassphrase => (
+            "SSH key added",
+            TaskEndKind::Noted,
+            format!("{host} accepts your key from now on"),
+        ),
+        KeyLoginOutcome::Refused => (
+            "The host turned the key down",
+            TaskEndKind::Warned,
+            "It was added, but the host still asks for a password".to_string(),
+        ),
+        KeyLoginOutcome::Unchecked(reason) => (
+            "SSH key added, but not tested",
+            TaskEndKind::Warned,
+            reason.clone(),
+        ),
+        KeyLoginOutcome::Failed(reason) | KeyLoginOutcome::ChoiceNotSaved(reason) => (
+            "Could not set up key login",
+            TaskEndKind::Failed,
+            reason.clone(),
+        ),
+    };
+    TaskEnd {
+        title,
+        kind,
+        message,
+        // Marked up for a toast; a dialog has no code style.
+        hint: outcome.hint().map(|hint| hint.replace('`', "")),
     }
-    ctx.state.commands_dirty = true;
-    // An SSH prompt over the card keeps the focus it has.
-    if ctx.state.askpass.is_none() {
-        crate::update::focus_beneath_ssh_prompts(ctx);
-    }
-    Update::full()
 }
 
 fn toast(ctx: &mut Context<AppRoot>, target: &RemoteTarget, outcome: KeyLoginOutcome) {

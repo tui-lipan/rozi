@@ -607,7 +607,7 @@ fn askpass_choice_overlay(
     use crate::session::remote::AskpassKind;
     let (title, answers): (_, &[_]) = match kind {
         AskpassKind::Install { .. } => (
-            "Install Rozi on remote",
+            "Install rozi on remote",
             &[
                 ("Cancel", Msg::AnswerRemoteAskpass(false)),
                 ("Install", Msg::AnswerRemoteAskpass(true)),
@@ -654,7 +654,12 @@ fn askpass_choice_overlay(
             dim_behind: true,
             parent_reserve_percent,
             layers,
-            key: matches!(kind, AskpassKind::KeyLogin { .. }).then_some(super::key_login::CARD_KEY),
+            // Rozi's own offers become the card that carries them out.
+            key: matches!(
+                kind,
+                AskpassKind::KeyLogin { .. } | AskpassKind::Install { .. }
+            )
+            .then_some(super::task_card::CARD_KEY),
             tone: None,
             light: None,
         },

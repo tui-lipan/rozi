@@ -1,0 +1,20 @@
+ rozi    1 ·1   2   3   4   5
+
+
+
+
+                    ╭Installing rozi───────────────────────────────────────────╮
+                    │                                                          │
+                    │ Host         workbox                                     │
+                    │ Destination  ~/.local/share/rozi/remote/1.0.0/rozi       │
+                    │ Version      1.0.0                                       │
+                    │                                                          │
+                    │ ● Download                                          Done │
+                    │ ◐ Copy  ━━━━━━━━━━━━━━━━━━━━──────────────  60%  12.0 MB │
+                    │ ○ Check that it runs                                     │
+                    │                                                          │
+                    │                                                          │
+                    │                                                          │
+                    │                                     Run in background    │
+                    │                                                          │
+                    ╰──────────────────────────────────────────────────────────╯

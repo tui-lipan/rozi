@@ -179,7 +179,7 @@ exec /bin/sh -c "$*"
             matches!(case, "tui_accept" | "tui_always"),
             "{frame}"
         );
-        assert!(!frame.contains("Install Rozi on remote"), "{frame}");
+        assert!(!frame.contains("Install rozi on remote"), "{frame}");
         if installed {
             assert!(
                 frame.contains("title: `Sessions`"),
@@ -232,7 +232,7 @@ fn tui_command(root: &Path, case: &str) -> Command {
     // A slow runner can take seconds to connect and install, so each step waits for the screen it
     // needs rather than for a fixed time. The Sessions picker shows the host's tab as soon as it is
     // opened, so only the footer for a connected host says discovery has finished.
-    const PROMPT: &str = "wait-for:exists,text~Install Rozi on remote,30000";
+    const PROMPT: &str = "wait-for:exists,text~Install rozi on remote,30000";
     const PICKER: &str = "wait-for:exists,text~disconnect host,30000";
     let answer = if case == "tui_accept" {
         format!("{PROMPT}; type:yes; key:enter; {PICKER}")
@@ -442,7 +442,7 @@ fn bootstrap_child() {
             assert!(
                 ensure_remote_binary(&target, &config, true)
                     .unwrap_err()
-                    .contains("refuse_non_regular")
+                    .contains("is not a regular file")
             );
             assert!(!home.join("untouched").exists());
             assert!(

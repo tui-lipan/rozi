@@ -316,9 +316,12 @@ host in the **Hosts** tab searches at once.
 Before connecting, rozi checks the host for a compatible rozi binary, whether you open the host
 inside rozi or start with `rozi --remote <host>`. When rozi needs to install one, a dialog shows
 the host, the install location as the host resolves it (your home directory shown as `~`), and the
-version, with `Install` and `Cancel`; `Esc` also cancels. While
-rozi copies itself onto the host, the host's row shows a spinner and `Installing…`. The connection
-continues after installation.
+version, with `Install` and `Cancel`; `Esc` also cancels.
+
+The dialog then shows each step and how much is copied, and closes itself once rozi runs on the
+host. If the install fails, it stays open with the reason. `Run in background` or `Esc` closes it and
+the install goes on: the host's row shows a spinner and `Installing…`, and a toast tells you if it
+fails. The connection continues after installation.
 
 | `[remote] install` | TUI connection or interactive terminal | Non-interactive run |
 | --- | --- | --- |
@@ -624,7 +627,8 @@ finishes.
 | `Install cancelled` | You declined the install prompt. Connect again and choose `Install`, or set `binary_path`. |
 | `Rozi update needed` | The host's rozi does not speak this client's session protocol. Install the matching version on the host. |
 | Incompatible version | The session runs on an older protocol generation. Run `rozi sessions upgrade <NAME> --remote <HOST>`. |
-| `Connection failed` | Any other SSH or install failure. Run `rozi sessions list --remote <host>` from a shell to see the error, or `rozi --remote <host> sessions new <NAME>` if installing rozi failed. |
+| `Install failed` | rozi could not be installed on the host. The install dialog gave the reason. To see it again, connect once more, or run `rozi --remote <host> sessions new <NAME>` from a shell. |
+| `Connection failed` | Any other SSH failure. Run `rozi sessions list --remote <host>` from a shell to see the error. |
 | Git markers missing | Install `git` on the remote host and check its `PATH`. |
 | Command not found in a remote pane | Check that your login shell on the host sets `PATH` within five seconds, then restart the session. |
 

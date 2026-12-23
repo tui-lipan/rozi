@@ -94,7 +94,10 @@ pub enum AskpassKind {
     /// Offering two buttons would quietly drop the third answer on the versions that take it.
     HostKey,
     /// Installation requested by a connection. A picker epoch rejects abandoned attempts.
-    Install { probe_epoch: Option<u64> },
+    Install {
+        probe_epoch: Option<u64>,
+        plan: super::InstallPlan,
+    },
     /// Rozi's own offer to log in with a key next time, on a host that just took a password.
     KeyLogin { plan: super::KeyLoginPlan },
 }
@@ -289,50 +292,87 @@ pub(crate) fn may_prompt() -> bool {
     BROKER.get().is_some()
 }
 
-/// Reuse the UI's queued confirmation prompt without reading the TUI's stdin.
-pub(crate) fn confirm_install(prompt: String, probe_epoch: Option<u64>) -> Result<bool, String> {
-    let broker = BROKER
-        .get()
-        .ok_or("remote installation requires an interactive UI")?;
-    let answer = ask(
-        broker,
-        own_session(),
-        AskpassKind::Install { probe_epoch },
-        probe_epoch,
-        prompt,
-    )?;
-    Ok(answer.is_some_and(|text| matches!(text.trim().to_ascii_lowercase().as_str(), "y" | "yes")))
-}
-
-/// The key login offer as the UI knows it. What comes of it is reported under the same name.
-pub(crate) struct KeyLoginOffer {
+/// A question rozi asked itself, answered. What comes of it is reported under the same name.
+#[derive(Clone)]
+pub(crate) struct Asked {
     session: String,
-    /// `yes`, `no`, or `never`. `None` when the question was closed.
+    /// `None` when the question was closed.
     pub(crate) answer: Option<String>,
 }
 
-/// Ask whether to set up key login. `None` when there is no UI to ask it.
-pub(crate) fn offer_key_login(
+/// Ask whether to install rozi on a host.
+pub(crate) fn confirm_install(
     question: String,
-    plan: super::KeyLoginPlan,
-) -> Option<KeyLoginOffer> {
-    let session = own_session();
-    let kind = AskpassKind::KeyLogin { plan };
-    let answer = ask(BROKER.get()?, session.clone(), kind, None, question).ok()?;
-    Some(KeyLoginOffer { session, answer })
+    probe_epoch: Option<u64>,
+    plan: super::InstallPlan,
+) -> Result<Asked, String> {
+    let broker = BROKER
+        .get()
+        .ok_or("remote installation requires an interactive UI")?;
+    let kind = AskpassKind::Install { probe_epoch, plan };
+    ask(broker, kind, probe_epoch, question)
 }
 
-impl KeyLoginOffer {
-    /// Tell the UI which step the key login it agreed to has reached.
-    pub(crate) fn advanced(&self, step: super::KeyLoginStep) {
-        self.send(crate::msg::HostMsg::KeyLoginAdvanced {
+/// Ask whether to set up key login: `yes`, `no`, or `never`. `None` when there is no UI to ask it.
+pub(crate) fn offer_key_login(question: String, plan: super::KeyLoginPlan) -> Option<Asked> {
+    ask(
+        BROKER.get()?,
+        AskpassKind::KeyLogin { plan },
+        None,
+        question,
+    )
+    .ok()
+}
+
+impl Asked {
+    /// Work on a question nobody had to be asked. No card carries this name.
+    pub(crate) fn unasked() -> Self {
+        Self {
+            session: String::new(),
+            answer: None,
+        }
+    }
+
+    pub(crate) fn accepted(&self) -> bool {
+        self.answer
+            .as_deref()
+            .is_some_and(|text| matches!(text.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
+    }
+
+    /// Tell the UI which of the steps it agreed to is reached.
+    pub(crate) fn advanced(&self, step: Option<usize>) {
+        if let Some(step) = step {
+            self.send(crate::msg::HostMsg::TaskAdvanced {
+                session: self.session.clone(),
+                step,
+            });
+        }
+    }
+
+    /// Tell the UI how much of that step is done.
+    pub(crate) fn progressed(&self, done: u64, total: u64) {
+        self.send(crate::msg::HostMsg::TaskProgressed {
             session: self.session.clone(),
-            step,
+            done,
+            total,
         });
     }
 
-    /// Tell the UI how it turned out.
-    pub(crate) fn finished(&self, target: &super::RemoteTarget, outcome: super::KeyLoginOutcome) {
+    pub(crate) fn installed(
+        &self,
+        target: &super::RemoteTarget,
+        connect_epoch: Option<u64>,
+        result: Result<(), String>,
+    ) {
+        self.send(crate::msg::HostMsg::Installed {
+            session: self.session.clone(),
+            target: target.clone(),
+            connect_epoch,
+            result,
+        });
+    }
+
+    pub(crate) fn key_login(&self, target: &super::RemoteTarget, outcome: super::KeyLoginOutcome) {
         self.send(crate::msg::HostMsg::KeyLogin {
             session: self.session.clone(),
             target: target.clone(),
@@ -347,32 +387,29 @@ impl KeyLoginOffer {
     }
 }
 
-/// Names a question rozi asks itself, where a prompt of `ssh` carries its invocation's name.
-fn own_session() -> String {
-    format!("rozi-{}", fresh_token())
-}
-
 /// Queue a question of rozi's own with the prompts ssh raises, and wait for the answer.
 fn ask(
     broker: &Broker,
-    session: String,
     kind: AskpassKind,
     connect_epoch: Option<u64>,
     prompt: String,
-) -> Result<Option<String>, String> {
+) -> Result<Asked, String> {
+    // Names the question, where a prompt of ssh carries its invocation's name.
+    let session = format!("rozi-{}", fresh_token());
     let helper = Helper {
         endpoint: broker.endpoint.clone(),
         token: broker.token.clone(),
-        session,
+        session: session.clone(),
         attach_epoch: None,
         connect_epoch,
         kind,
         prompt,
     };
-    match helper.request().map_err(|error| error.to_string())? {
-        AskpassReply::Answer { text } => Ok(Some(text)),
-        AskpassReply::Cancel => Ok(None),
-    }
+    let answer = match helper.request().map_err(|error| error.to_string())? {
+        AskpassReply::Answer { text } => Some(text),
+        AskpassReply::Cancel => None,
+    };
+    Ok(Asked { session, answer })
 }
 
 /// Take the login questions answered for host connection `epoch`, which is over.
@@ -826,7 +863,13 @@ mod tests {
     #[test]
     fn a_permission_prompt_is_answered_by_choosing_rather_than_typing() {
         assert!(AskpassKind::Confirm.is_choice());
-        assert!(AskpassKind::Install { probe_epoch: None }.is_choice());
+        assert!(
+            AskpassKind::Install {
+                probe_epoch: None,
+                plan: crate::session::remote::InstallPlan { downloads: false }
+            }
+            .is_choice()
+        );
         assert!(!AskpassKind::Secret.is_choice());
     }
 

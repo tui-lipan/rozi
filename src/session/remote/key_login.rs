@@ -131,14 +131,15 @@ pub(crate) fn run(target: RemoteTarget, config: RemoteConfig, prompts: Vec<Strin
         return;
     };
     let outcome = match asked.answer.as_deref() {
-        Some("yes") => offer.accept(|step| asked.advanced(step)),
+        Some("yes") => offer
+            .accept(|step| asked.advanced(offer.plan().steps().position(|taken| taken == step))),
         Some("never") => match crate::session::decline_key_login(&target) {
             Ok(()) => return,
             Err(error) => KeyLoginOutcome::ChoiceNotSaved(error),
         },
         _ => return,
     };
-    asked.finished(&target, outcome);
+    asked.key_login(&target, outcome);
 }
 
 /// Claim the one offer `target` gets in a run. Claimed only once there is something to offer, so a

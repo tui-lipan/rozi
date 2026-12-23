@@ -11,7 +11,7 @@ mod panes;
 mod ports;
 mod prompts;
 pub(crate) use prompts::{
-    cancel_attach_askpass, cancel_connect_askpass, focus_beneath_ssh_prompts,
+    askpass_prompt, cancel_attach_askpass, cancel_connect_askpass, focus_beneath_ssh_prompts,
 };
 mod services;
 pub(crate) mod session;

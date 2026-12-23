@@ -23,8 +23,8 @@ mod target;
 pub mod worktrees;
 
 pub use askpass::AskpassKind;
-pub use bootstrap::ensure_remote_binary;
 pub(crate) use bootstrap::ensure_remote_binary_in_ui;
+pub use bootstrap::{InstallPlan, InstallStep, ensure_remote_binary};
 pub(crate) use bootstrap::{
     SshDeadline, SshMultiplexing, append_remote_rozi_command, append_ssh_destination,
     run_ssh_command_capturing, ssh_base_command, ssh_base_command_with,

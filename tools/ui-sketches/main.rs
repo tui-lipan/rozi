@@ -219,6 +219,7 @@ const DIALOG_GALLERY: &str = ".agents/skills/rozi-ui/references/dialogs";
 /// selection pill and the armed state, which text drops.
 fn dialogs() {
     use rozi::input::Action;
+    use rozi::msg::HostMsg;
     use rozi::session::remote::RemoteTarget;
     use rozi::state::SessionPickerState;
     use tui_lipan::{KeyCode, KeyEvent};
@@ -320,6 +321,38 @@ fn dialogs() {
     dialog.dispatch(Msg::RunAction(Action::ToggleHelp)).unwrap();
     dialog.dispatch(Msg::KeybindingResetAll).unwrap();
     write(&mut dialog, "choice-dialog");
+
+    let mut progress = backend();
+    let install = rozi::session::remote::AskpassKind::Install {
+        probe_epoch: None,
+        plan: rozi::session::remote::InstallPlan { downloads: true },
+    };
+    let session = "install".to_string();
+    let question =
+        "Host: workbox\nDestination: ~/.local/share/rozi/remote/1.0.0/rozi\nVersion: 1.0.0";
+    for msg in [
+        Msg::RemoteAskpassPrompt {
+            id: 1,
+            session: session.clone(),
+            attach_epoch: None,
+            connect_epoch: None,
+            kind: install,
+            prompt: question.into(),
+        },
+        Msg::AnswerRemoteAskpass(true),
+        Msg::Host(HostMsg::TaskAdvanced {
+            session: session.clone(),
+            step: 1,
+        }),
+        Msg::Host(HostMsg::TaskProgressed {
+            session,
+            done: 12 << 20,
+            total: 20 << 20,
+        }),
+    ] {
+        progress.dispatch(msg).unwrap();
+    }
+    write(&mut progress, "progress-dialog");
 
     let mut settings = backend();
     settings

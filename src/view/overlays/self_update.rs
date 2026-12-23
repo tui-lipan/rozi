@@ -1,7 +1,7 @@
 //! The **Update rozi** card: the release it moves to, each step as it happens, and what stopped it.
 
 use super::confirm::{DialogButton, DialogChrome, dialog_overlay};
-use super::steps::{Standing, step_marker, step_row, step_status};
+use super::steps::{Standing, progress_bar, step_marker, step_row, step_status};
 use super::*;
 use crate::state::{OUTPUT_LINES, SelfUpdateRun, UpdateChannel, UpdatePhase, UpdateStep};
 
@@ -188,22 +188,6 @@ fn install_row(theme: &Theme, run: &SelfUpdateRun) -> Element {
         "Install",
         status(theme, &run.phase, UpdateStep::Install),
     )
-}
-
-/// The fill runs through the mark's own gradient, the same in every theme, over a quiet track.
-fn progress_bar(theme: &Theme, fraction: f64) -> Element {
-    let (top, bottom) = (super::welcome::LOGO_TOP, super::welcome::LOGO_BOTTOM);
-    ProgressBar::new(fraction)
-        .progress_style(ProgressStyle::Line)
-        .filled_gradient(ColorGradient::new(
-            Color::Rgb(top.0, top.1, top.2),
-            Color::Rgb(bottom.0, bottom.1, bottom.2),
-        ))
-        .empty_style(fg_only(&theme.border))
-        .show_percentage(true)
-        .label_style(fg_only(&theme.muted))
-        .width(Length::Flex(1))
-        .into()
 }
 
 fn standing(phase: &UpdatePhase, step: UpdateStep) -> Standing {

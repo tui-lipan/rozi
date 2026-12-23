@@ -327,7 +327,7 @@ fn attach_attempt_is_current(state: &crate::state::State, attach_epoch: Option<u
     })
 }
 
-pub(super) fn askpass_prompt(
+pub(crate) fn askpass_prompt(
     ctx: &mut Context<AppRoot>,
     mut entry: crate::state::AskpassPrompt,
 ) -> Update {
@@ -340,7 +340,7 @@ pub(super) fn askpass_prompt(
         crate::session::remote::askpass::cancel(id);
         return Update::none();
     }
-    if let crate::session::remote::AskpassKind::Install { probe_epoch } = entry.kind {
+    if let crate::session::remote::AskpassKind::Install { probe_epoch, .. } = entry.kind {
         if !install_attempt_is_current(&ctx.state, probe_epoch) {
             crate::session::remote::askpass::cancel(id);
             return Update::none();
@@ -359,6 +359,16 @@ pub(super) fn askpass_prompt(
         .askpass_history
         .is_retry_of(&entry.session, &entry.prompt)
         .then(|| "Rejected - try again".to_string());
+    // What ssh asks cannot wait. This can, and would cover how the last thing agreed to ended.
+    if matches!(
+        entry.kind,
+        crate::session::remote::AskpassKind::KeyLogin { .. }
+    ) {
+        match crate::ops::task_card::hold(ctx, entry) {
+            Some(offer) => entry = offer,
+            None => return Update::none(),
+        }
+    }
     match ctx.state.askpass.as_mut() {
         Some(askpass) => askpass.queued.push_back(entry),
         None => {
@@ -414,6 +424,9 @@ fn cancel_queued_askpass_where(
 /// The helper stopped waiting. Only the prompt it names goes away; a queued one behind it is a
 /// different ssh still waiting on an answer.
 pub(super) fn askpass_expired(ctx: &mut Context<AppRoot>, id: u64) -> Update {
+    if let Some(card) = ctx.state.task_card.as_mut() {
+        card.held.retain(|offer| offer.id != id);
+    }
     let Some(askpass) = ctx.state.askpass.as_mut() else {
         return Update::none();
     };
@@ -448,13 +461,6 @@ pub(super) fn submit_askpass(ctx: &mut Context<AppRoot>) -> Update {
 /// no and fails on its own terms, instead of the whole connection being called off.
 pub(super) fn answer_askpass(ctx: &mut Context<AppRoot>, affirmative: bool) -> Update {
     let answer = if affirmative { "yes" } else { "no" };
-    if affirmative
-        && let Some(offer) = ctx.state.askpass.as_ref().map(|askpass| &askpass.current)
-        && let crate::session::remote::AskpassKind::KeyLogin { plan } = offer.kind
-    {
-        let (session, question) = (offer.session.clone(), offer.prompt.clone());
-        crate::ops::key_login::start(ctx, session, &question, plan);
-    }
     send_askpass_answer(ctx, answer.to_string())
 }
 
@@ -485,7 +491,7 @@ fn send_askpass_answer(ctx: &mut Context<AppRoot>, answer: String) -> Update {
     let Some(askpass) = ctx.state.askpass.as_ref() else {
         return Update::none();
     };
-    if let crate::session::remote::AskpassKind::Install { probe_epoch } = askpass.current.kind
+    if let crate::session::remote::AskpassKind::Install { probe_epoch, .. } = askpass.current.kind
         && !install_attempt_is_current(&ctx.state, probe_epoch)
     {
         crate::session::remote::askpass::cancel(askpass.current.id);
@@ -493,6 +499,19 @@ fn send_askpass_answer(ctx: &mut Context<AppRoot>, answer: String) -> Update {
     }
     let session = askpass.current.session.clone();
     let (id, prompt) = (askpass.current.id, askpass.current.prompt.clone());
+    let card = match askpass.current.kind {
+        _ if answer != "yes" => None,
+        crate::session::remote::AskpassKind::KeyLogin { plan } => {
+            Some(crate::ops::key_login::card(session.clone(), &prompt, plan))
+        }
+        crate::session::remote::AskpassKind::Install { plan, .. } => Some(
+            crate::ops::remote_install::card(session.clone(), &prompt, plan),
+        ),
+        _ => None,
+    };
+    if let Some(card) = card {
+        crate::ops::task_card::start(ctx, card);
+    }
     crate::session::remote::askpass::answer(id, answer);
     ctx.state.askpass_history.answered(&session, &prompt);
     close_or_advance_askpass(ctx)
@@ -545,7 +564,7 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
     }
     ctx.state.askpass = None;
     ctx.state.commands_dirty = true;
-    if ctx.state.key_login.is_some() {
+    if ctx.state.task_card.is_some() {
         crate::ops::focus::request_dialog_answer_focus(ctx, crate::view::DIALOG_REFUSE);
     } else {
         focus_beneath_ssh_prompts(ctx);
@@ -553,7 +572,7 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-/// Hand focus to the dialog an SSH prompt or the key login card was covering, or to the pane.
+/// Hand focus to the dialog an SSH prompt or a task card was covering, or to the pane.
 pub(crate) fn focus_beneath_ssh_prompts(ctx: &mut Context<AppRoot>) {
     if ctx.state.show_release_notes {
         crate::ops::focus::request_release_notes_focus(ctx);

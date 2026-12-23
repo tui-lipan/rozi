@@ -35,7 +35,6 @@ mod extensions;
 mod git_diff;
 pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;
-mod key_login;
 mod layout;
 mod palette;
 mod peers;
@@ -52,6 +51,7 @@ mod sessions;
 mod settings;
 mod sharing;
 mod steps;
+mod task_card;
 mod welcome;
 mod worktrees;
 
@@ -63,7 +63,6 @@ pub(crate) use extensions::{
     extension_detail_overlay, extension_install_progress_overlay, extensions_overlay,
 };
 pub(crate) use help::{help_overlay, keybinding_editor_dialog_overlay, neighbor_keybinding_id};
-pub(crate) use key_login::key_login_overlay;
 pub(crate) use layout::layout_picker_overlay;
 pub(crate) use peers::agent_peers_overlay;
 pub(crate) use pick::{pick_overlay, pick_prompt_overlay};
@@ -85,6 +84,7 @@ pub(crate) use settings::{
     theme_picker_overlay,
 };
 pub(crate) use sharing::sharing_overlay;
+pub(crate) use task_card::task_card_overlay;
 pub(crate) use welcome::{tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay};
 pub(crate) use worktrees::worktree_overlay;
 

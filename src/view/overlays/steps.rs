@@ -54,3 +54,19 @@ pub(super) fn step_status(theme: &Theme, standing: Standing, working: &'static s
     };
     Span::new(word).style(style)
 }
+
+/// The fill runs through the mark's own gradient, the same in every theme, over a quiet track.
+pub(super) fn progress_bar(theme: &Theme, fraction: f64) -> Element {
+    let (top, bottom) = (super::welcome::LOGO_TOP, super::welcome::LOGO_BOTTOM);
+    ProgressBar::new(fraction)
+        .progress_style(ProgressStyle::Line)
+        .filled_gradient(ColorGradient::new(
+            Color::Rgb(top.0, top.1, top.2),
+            Color::Rgb(bottom.0, bottom.1, bottom.2),
+        ))
+        .empty_style(fg_only(&theme.border))
+        .show_percentage(true)
+        .label_style(fg_only(&theme.muted))
+        .width(Length::Flex(1))
+        .into()
+}

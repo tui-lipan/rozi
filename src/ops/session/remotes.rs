@@ -117,15 +117,26 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: HostMsg) -> Update {
             keep_highlight_visible(ctx);
             Update::full()
         }
-        HostMsg::KeyLoginAdvanced { session, step } => {
-            crate::ops::key_login::advanced(ctx, &session, step)
+        HostMsg::TaskAdvanced { session, step } => {
+            crate::ops::task_card::advanced(ctx, &session, step)
         }
-        HostMsg::KeyLoginSettled { session } => crate::ops::key_login::settled(ctx, &session),
-        HostMsg::KeyLoginClose => crate::ops::key_login::close(ctx),
-        HostMsg::KeyLoginFocus => {
+        HostMsg::TaskProgressed {
+            session,
+            done,
+            total,
+        } => crate::ops::task_card::progressed(ctx, &session, done, total),
+        HostMsg::TaskSettled { session } => crate::ops::task_card::settled(ctx, &session),
+        HostMsg::TaskClose => crate::ops::task_card::close(ctx),
+        HostMsg::TaskFocus => {
             crate::ops::focus::request_dialog_answer_focus(ctx, crate::view::DIALOG_REFUSE);
             Update::full()
         }
+        HostMsg::Installed {
+            session,
+            target,
+            connect_epoch,
+            result,
+        } => crate::ops::remote_install::finished(ctx, &session, &target, connect_epoch, result),
         HostMsg::KeyLogin {
             session,
             target,
@@ -596,6 +607,9 @@ fn apply_host_answer(
         Ok(rows) => {
             host_reached(ctx, &target, rows);
             offer_key_login(ctx, &target, answered);
+            if connection.resume.is_some() {
+                crate::ops::task_card::make_way(ctx);
+            }
             if !shown {
                 let label = target.display_label();
                 crate::pane::pty_events::notify_info(ctx, format!("Connected to `{label}`"));
@@ -618,7 +632,7 @@ fn apply_host_answer(
             if let Some(entry) = ctx.state.remote.hosts.get_mut(&target) {
                 entry.probe = HostProbe::Failed(error.clone());
             }
-            if !shown {
+            if !shown && !connection.failure_told {
                 crate::pane::pty_events::notify_error(
                     ctx,
                     format!("Could not connect to {}", target.display_label()),
@@ -1540,6 +1554,64 @@ mod tests {
             open(backend, &target);
             assert_eq!(probe(backend, &target), HostProbe::InFlight);
         });
+    }
+
+    /// Why an install failed is told once: on its card, or in one toast when that was put away. An
+    /// attempt that was called off tells nothing.
+    #[test]
+    fn a_failed_install_is_told_once_and_in_full() {
+        const REASON: &str = "remote install failed: No space left on device";
+        for (put_away, called_off) in [(false, false), (true, false), (false, true)] {
+            with_backend(move |backend| {
+                let target = RemoteTarget::Alias("workbox".into());
+                let epoch = open_connecting_host(backend, &target);
+                backend
+                    .update_level(Msg::RemoteAskpassPrompt {
+                        id: 1,
+                        session: "install".into(),
+                        attach_epoch: None,
+                        connect_epoch: Some(epoch),
+                        kind: crate::session::remote::AskpassKind::Install {
+                            probe_epoch: Some(epoch),
+                            plan: crate::session::remote::InstallPlan { downloads: false },
+                        },
+                        prompt: "Host: workbox".into(),
+                    })
+                    .unwrap();
+                backend
+                    .update_level(Msg::AnswerRemoteAskpass(true))
+                    .unwrap();
+                assert!(backend.state().task_card.is_some());
+                // Without the picker a failed connection is told in a toast, unless it was already.
+                backend.state_mut().show_session_picker = false;
+                if put_away {
+                    backend.update_level(Msg::Host(HostMsg::TaskClose)).unwrap();
+                }
+                if called_off {
+                    backend.state_mut().remote.cancel_connection(&target);
+                }
+                backend
+                    .dispatch(Msg::Host(HostMsg::Installed {
+                        session: "install".into(),
+                        target: target.clone(),
+                        connect_epoch: Some(epoch),
+                        result: Err(REASON.into()),
+                    }))
+                    .unwrap();
+                answer(backend, epoch, Err(REASON.into()));
+                backend.render();
+                // A toast slides in.
+                backend.advance(std::time::Duration::from_millis(200));
+                let frame = backend.capture_frame().plain_text();
+                let told = frame.matches("No space left on device").count();
+                assert_eq!(told, usize::from(!called_off), "{frame}");
+                assert_eq!(
+                    backend.state().task_card.is_some(),
+                    !put_away && !called_off
+                );
+                assert!(!frame.contains("Could not connect"), "{frame}");
+            });
+        }
     }
 
     #[test]

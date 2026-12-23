@@ -47,17 +47,30 @@ pub enum HostMsg {
     },
     /// The hosts `~/.ssh/config` names, read when the picker opens.
     SshConfigRead(Vec<crate::session::remote::RemoteTarget>),
-    /// The key login accepted on offer `session` reached `step`.
-    KeyLoginAdvanced {
+    /// What the user agreed to in question `session` reached its step number `step`.
+    TaskAdvanced {
         session: String,
-        step: crate::session::remote::KeyLoginStep,
+        step: usize,
     },
-    /// That key login's card has shown long enough that it worked.
-    KeyLoginSettled {
+    /// That step is `done` bytes of `total` through.
+    TaskProgressed {
+        session: String,
+        done: u64,
+        total: u64,
+    },
+    /// Its card has shown long enough that it worked.
+    TaskSettled {
         session: String,
     },
-    KeyLoginClose,
-    KeyLoginFocus,
+    TaskClose,
+    TaskFocus,
+    /// Rozi was installed on a host, or was not, for the connection `connect_epoch` if there is one.
+    Installed {
+        session: String,
+        target: crate::session::remote::RemoteTarget,
+        connect_epoch: Option<u64>,
+        result: std::result::Result<(), String>,
+    },
     /// A key login the user agreed to was set up, or was not.
     KeyLogin {
         session: String,

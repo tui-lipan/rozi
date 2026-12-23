@@ -21,8 +21,16 @@ function Invoke-Msi($Action, $Path, $LogName, $AllowedCodes = @(0)) {
     $log = Join-Path $scratch "$LogName.log"
     $process = Start-Process msiexec.exe -ArgumentList "$Action `"$Path`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
     if ($process.ExitCode -notin $AllowedCodes) {
-        Get-Content $log -Tail 100 -ErrorAction Continue
-        throw "Windows Installer exited with code $($process.ExitCode)"
+        # The final property dump can push the failing action out of the log tail.
+        $failure = Select-String -LiteralPath $log -Pattern 'Return value 3' -Context 20,0 -ErrorAction Continue |
+            Select-Object -First 1
+        if ($failure) {
+            $failure.Context.PreContext
+            $failure.Line
+        } else {
+            Get-Content $log -Tail 100 -ErrorAction Continue
+        }
+        throw "Windows Installer exited with code $($process.ExitCode) during $LogName"
     }
 }
 

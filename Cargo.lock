@@ -1282,9 +1282,9 @@ dependencies = [
 
 [[package]]
 name = "lipan-vt"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ade126376e8c75b56ebc77d367726bea22fb5e895f113c906e035f0a223b2529"
+checksum = "9008f7207063ffb6a52dc6f3cffccdbe6991bb49deecfbb11274122d37efb7cb"
 dependencies = [
  "base64",
  "memchr",
@@ -2016,7 +2016,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2446,7 +2446,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -2570,9 +2570,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui-lipan"
-version = "0.58.0"
+version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c5fe2fc21a650ed4485e4539be44e612fedbef79d7be4ededec9ddc2a1c5f81"
+checksum = "e8ea14033a7dc18389ba248c8f9dbaa40abd21d8aad4a2ebfa54359c39a5f5bd"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -2619,9 +2619,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.58.0"
+version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22f7cffa0d164ea29969ebdc672da0ba3fd7e8a322c629ef80174cc030d150bc"
+checksum = "8a3031c75f8ae9ce77bf6fe4cf9e09f0ae95bf81037cfec6b8f416108187c56b"
 dependencies = [
  "proc-macro2",
  "quote",

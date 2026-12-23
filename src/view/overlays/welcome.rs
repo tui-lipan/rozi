@@ -1328,20 +1328,18 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
     let activate_targets = targets_arc;
     let (selection_left, selection_right) = crate::view::picker_selection_cap_glyphs(config);
 
+    let selection = picker_selection(theme, None);
     let list = List::new()
         .items(items)
         .selected(selected_index)
         .border(false)
         .selection_symbol(Some(selection_left))
         .selection_symbol_right(Some(selection_right))
-        .selection_symbol_style(crate::view::picker_selection_cap_style(
-            theme,
-            theme.border_active,
-        ))
+        .selection_symbol_style(selection.cap)
         .unselected_symbol(Some(""))
         .selection_full_width(true)
-        .selection_style(picker_selection_style(theme, None))
-        .unfocused_selection_style(picker_selection_style(theme, None))
+        .selection_style(selection.row)
+        .unfocused_selection_style(selection.row)
         .item_hover_style(Style::new().bg(theme.surface.element.elevate_by(0.08)))
         .item_horizontal_padding((0, 1))
         .header_horizontal_padding((0, 1))

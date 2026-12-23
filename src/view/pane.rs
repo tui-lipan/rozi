@@ -776,15 +776,17 @@ fn pane_frame_foreground_target(
     }
 }
 
-/// A pane's titlebar background: the active border color when focused, otherwise the neutral
-/// surface element color, honoring any per-pane `title-bg` chrome override.
-pub(crate) fn pane_title_bg(ctx: &Context<AppRoot>, pane: &Pane, focused: bool) -> Paint {
-    let theme = &ctx.state.theme;
-    let target = if focused {
-        theme.border_active
+fn pane_title_fill(theme: &Theme, focused: bool) -> Color {
+    if focused {
+        crate::ops::theme::pane_focus_color(theme)
     } else {
         theme.surface.element
-    };
+    }
+}
+
+/// Animate toward the same fill used to choose the label's contrast.
+pub(crate) fn pane_title_bg(ctx: &Context<AppRoot>, pane: &Pane, focused: bool) -> Paint {
+    let target = pane_title_fill(&ctx.state.theme, focused);
     animation::chrome_color(ctx, pane, ChromeSlot::TitleBg, target)
 }
 
@@ -863,11 +865,7 @@ fn title_parts(ctx: &Context<AppRoot>, pane: &Pane, focused_pane: Option<PaneId>
     };
     let title = status_title(ctx, pane);
 
-    let title_bar_bg_target = if titlebar_focused {
-        theme.border_active
-    } else {
-        theme.surface.element
-    };
+    let title_bar_bg_target = pane_title_fill(theme, titlebar_focused);
     let frame_bg_target = crate::ops::theme::pane_frame_background(
         theme,
         focused,
@@ -1285,11 +1283,7 @@ pub(crate) fn pane_element(
     // locked under the top border, at the column `border` would have put it in.
     let inset_title = show_titles && titlebar == PaneTitlebarMode::Inset;
     let titlebar_focused = focused && ctx.state.config.pane.highlight_focused_titlebar;
-    let title_bar_bg_target = if titlebar_focused {
-        theme.border_active
-    } else {
-        theme.surface.element
-    };
+    let title_bar_bg_target = pane_title_fill(theme, titlebar_focused);
     let title_bar_bg = pane_title_bg(ctx, pane, titlebar_focused);
     // The *target* background, not the one mid-fade: this picks a contrasting foreground, and
     // deriving it from a moving colour would make the foreground wobble through the fade.

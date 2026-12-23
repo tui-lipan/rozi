@@ -3072,6 +3072,15 @@ mod tests {
             let session_name = "eph-test".to_string();
             backend.state_mut().current_mut().session_name = Some(session_name.clone());
             backend.state_mut().current_mut().session_attached = true;
+            let selection_bg = tui_lipan::Color::Rgb(135, 202, 190);
+            let tab_bg = tui_lipan::Color::Rgb(184, 164, 203);
+            let chrome = crate::state::RoziChrome {
+                picker_selection: Some(selection_bg),
+                tab_active: Some(tab_bg),
+                workspace_active: Some(tui_lipan::Color::Yellow),
+                ..Default::default()
+            };
+            backend.state_mut().theme = backend.state().theme.clone().with_extension(chrome);
             backend.state_mut().config.pane.picker_selection_style = CapStyle::Arrow;
             backend.state_mut().show_session_picker = true;
             backend.state_mut().session_picker = Some(crate::state::SessionPickerState::new(vec![
@@ -3134,7 +3143,6 @@ mod tests {
             state.remote.hosts.get_mut(&target).unwrap().probe = crate::state::HostProbe::Reached;
             backend.render();
 
-            let selection_bg = backend.state().theme.border_active;
             let frame = backend.capture_frame();
             let lines = frame.to_fixed_grid_lines();
             let row = lines
@@ -3163,23 +3171,24 @@ mod tests {
                 shared_row.contains("2 panes · shared with 1 other"),
                 "occupied session should identify the other client sharing it\n{shared_row}"
             );
-            assert!(
-                lines
-                    .iter()
-                    .any(|line| line.contains("Local") && line.contains("workbox")),
-                "one tab per machine\n{}",
-                lines.join("\n")
-            );
+            let tab_y = lines
+                .iter()
+                .position(|line| line.contains("Local") && line.contains("workbox"))
+                .unwrap_or_else(|| panic!("one tab per machine\n{}", lines.join("\n")));
             assert!(
                 !lines.iter().any(|line| line.contains("remote-dev")),
                 "the Local tab lists only this machine's sessions\n{}",
                 lines.join("\n")
             );
 
+            let tab_x = lines[tab_y].split_once("Local").unwrap().0.chars().count();
+            assert_eq!(frame.cell(tab_x as u16, tab_y as u16).bg, tab_bg);
+            let cap_x = row.split_once('\u{e0b2}').unwrap().0.chars().count();
             let ephemeral_y = lines
                 .iter()
                 .position(|line| line.contains("ephemeral"))
                 .expect("ephemeral row") as u16;
+            assert_eq!(frame.cell(cap_x as u16, ephemeral_y).fg, selection_bg);
             let ephemeral_byte_x = lines[ephemeral_y as usize]
                 .find("ephemeral")
                 .expect("ephemeral column");

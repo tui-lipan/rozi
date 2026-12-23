@@ -524,16 +524,20 @@ pub(crate) fn pane_frame_background(
     }
 }
 
+pub(crate) fn pane_focus_color(theme: &Theme) -> Color {
+    theme
+        .extension::<crate::state::RoziChrome>()
+        .and_then(|chrome| chrome.pane_focus)
+        .unwrap_or(theme.border_active)
+}
+
 pub(crate) fn pane_frame_foreground(
     theme: &Theme,
     focused: bool,
     highlight_focused_border: bool,
 ) -> Color {
     if focused && highlight_focused_border {
-        return theme
-            .extension::<crate::state::RoziChrome>()
-            .and_then(|chrome| chrome.pane_focus)
-            .unwrap_or(theme.border_active);
+        return pane_focus_color(theme);
     }
 
     readable_chrome_color(
@@ -743,7 +747,7 @@ pub(crate) fn pane_border_title_foreground(
 ) -> Color {
     if focused {
         return readable_chrome_color(
-            theme.border_active,
+            pane_focus_color(theme),
             background,
             theme
                 .primary
@@ -1277,6 +1281,17 @@ mod tests {
         assert_eq!(
             pane_border_title_foreground(&theme, true, Color::Black),
             theme.border_active
+        );
+
+        let focus = Color::rgb(135, 202, 190);
+        let theme = theme.with_extension(crate::state::RoziChrome {
+            pane_focus: Some(focus),
+            ..Default::default()
+        });
+        assert_eq!(pane_frame_foreground(&theme, true, true), focus);
+        assert_eq!(
+            pane_border_title_foreground(&theme, true, Color::Black),
+            focus
         );
     }
 

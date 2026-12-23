@@ -72,10 +72,9 @@ fn dialog_button_row(ctx: &Context<AppRoot>, close: &Msg, buttons: &[DialogButto
         row = row.child(
             Button::filled(button.label)
                 .style(fg_only(&theme.muted))
-                .focus_style(picker_selection_style(
-                    theme,
-                    button.destructive.then_some(theme.status.error),
-                ))
+                .focus_style(
+                    picker_selection(theme, button.destructive.then_some(theme.status.error)).row,
+                )
                 .hover_style(hover)
                 .padding((0, 3))
                 .on_click(ctx.link().callback(move |_| answer.clone()))

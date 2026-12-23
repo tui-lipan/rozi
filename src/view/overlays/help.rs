@@ -410,7 +410,7 @@ fn help_search(
         .placeholder("Search keybindings…")
         .suffix(format!("{matches}/{total}"))
         .style(fg_only(&theme.muted))
-        .focus_style(Style::new().fg(theme.border_active))
+        .focus_style(input_focus_style(theme))
         .placeholder_style(fg_only(&theme.muted))
         .suffix_style(fg_only(&theme.primary))
         .focus_suffix_style(fg_only(&theme.primary))
@@ -650,20 +650,18 @@ pub(crate) fn help_overlay(
     let search = help_search(ctx, keybindings, matches, total, keys);
     let (selection_left, selection_right) =
         crate::view::picker_selection_cap_glyphs(&ctx.state.config);
+    let selection = picker_selection(theme, None);
     let list = List::new()
         .items(items)
         .selected(selected_index)
         .border(false)
         .selection_symbol(Some(selection_left))
         .selection_symbol_right(Some(selection_right))
-        .selection_symbol_style(crate::view::picker_selection_cap_style(
-            theme,
-            theme.border_active,
-        ))
+        .selection_symbol_style(selection.cap)
         .unselected_symbol(Some(""))
         .selection_full_width(true)
-        .selection_style(picker_selection_style(theme, None))
-        .unfocused_selection_style(picker_selection_style(theme, None))
+        .selection_style(selection.row)
+        .unfocused_selection_style(selection.row)
         .item_hover_style(Style::new().bg(theme.surface.element.elevate_by(0.08)))
         .item_horizontal_padding((0, 1))
         .header_horizontal_padding(0)

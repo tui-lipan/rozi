@@ -21,6 +21,8 @@ pub const ROZI_ROSE_LIGHT: u32 = 0xE2186A;
 pub(crate) struct RoziChrome {
     pub pane_focus: Option<Color>,
     pub workspace_active: Option<Color>,
+    pub tab_active: Option<Color>,
+    pub picker_selection: Option<Color>,
     pub label: Option<Color>,
     pub pane_focus_gradient: Option<tui_lipan::ColorGradient>,
 }

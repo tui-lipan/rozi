@@ -446,13 +446,7 @@ fn panel(ctx: &Context<AppRoot>, panel: usize) -> Element {
                 .fg(crate::ops::theme::chrome_label_fg(theme, strip))
                 .bg(strip),
         )
-        .active_style({
-            let active_bg = theme.border_active;
-            Style::new()
-                .fg(crate::ops::theme::chrome_label_fg(theme, active_bg))
-                .bg(active_bg)
-                .bold()
-        })
+        .active_style(crate::view::active_tab_style(theme, false))
         .tab_hover_style(hover_style)
         .on_select(crate::view::sidebar::callback(
             ctx,
@@ -778,13 +772,13 @@ pub(super) fn row_highlight(fill: Color) -> Style {
         .contrast_policy(ContrastPolicy::Wcag)
 }
 
-/// How far the keyboard cursor's background leans toward the active border color.
+/// How far the keyboard cursor's background leans toward the picker selection color.
 const CURSOR_TINT: f32 = 0.25;
 
 /// The background a row gets under the keyboard cursor while the sidebar owns the keyboard.
 ///
 /// A hover-sized lift alone was too quiet to find: the active row already carries a smaller lift of
-/// its own, and the two differed by a few shades. Tinting toward the theme's active border instead
+/// its own, and the two differed by a few shades. Tinting toward the picker selection instead
 /// reads as "selected" at a glance without becoming a solid accent fill, so each span keeps the
 /// color that carries its meaning — agent status, git state, and error red stay readable.
 ///
@@ -798,7 +792,7 @@ pub(super) fn cursor_highlight(theme: &Theme, fill: Color) -> Style {
     };
     Style::new().bg(base
         .elevate_by(super::HOVER_LIFT)
-        .blend_toward(theme.border_active, CURSOR_TINT))
+        .blend_toward(super::picker_selection_fill(theme), CURSOR_TINT))
 }
 
 pub(crate) fn fill_color(theme: &Theme, follow_canvas: bool) -> Color {

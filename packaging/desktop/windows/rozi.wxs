@@ -19,8 +19,12 @@
         <Directory Id="INSTALLFOLDER" Name="rozi-desktop">
           <Directory Id="BINFOLDER" Name="bin">
             <Component Id="RoziLauncher" Guid="691145C2-0203-4DFE-B447-896990FC467D" Win64="yes">
+              <!-- Windows Installer needs SYSTEM access to back up replaced files for
+                   rollback. Limit that access to the launcher file and the seed tree. -->
               <File Id="RoziDesktopLauncher" Name="rozi-desktop.exe"
-                    Source="$(var.Payload)\rozi-desktop-launcher.exe" />
+                    Source="$(var.Payload)\rozi-desktop-launcher.exe">
+                <PermissionEx Sddl="D:P(A;;FA;;;&lt;[%USERDOMAIN]\[%USERNAME]&gt;)(A;;FA;;;SY)" />
+              </File>
               <Shortcut Id="RoziStartMenu" Directory="ProgramMenuFolder" Name="rozi"
                         Target="[#RoziDesktopLauncher]" WorkingDirectory="BINFOLDER" Icon="rozi.ico">
                 <ShortcutProperty Key="System.AppUserModel.ID" Value="dev.tui_lipan.rozi" />
@@ -44,6 +48,9 @@
           </Directory>
           <Directory Id="SEEDFOLDER" Name="seed">
             <Component Id="RoziSeed" Guid="A93499E6-95F4-4847-AE81-CE9C76759D53" Win64="yes">
+              <CreateFolder>
+                <PermissionEx Sddl="D:P(A;OICI;FA;;;&lt;[%USERDOMAIN]\[%USERNAME]&gt;)(A;OICI;FA;;;SY)" />
+              </CreateFolder>
               <File Id="RoziDesktop" Source="$(var.Payload)\rozi-desktop.exe" />
               <File Id="RoziCli" Source="$(var.Payload)\rozi.exe" />
               <File Id="ConPty" Source="$(var.Payload)\conpty.dll" />

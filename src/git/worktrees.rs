@@ -308,8 +308,8 @@ pub fn remove(
     {
         return Err(locked_error(lock));
     }
-    if !force {
-        check_ignored_files(Path::new(&worktree.path))?;
+    if !force && let Some(warning) = ignored_files(Path::new(&worktree.path))? {
+        return Err(format!("{warning}. Move them out or use --force"));
     }
     if worktree.lock.is_some() {
         unlock_path(cwd, &worktree.path)?;
@@ -334,10 +334,40 @@ pub fn remove(
     })
 }
 
-fn check_ignored_files(path: &Path) -> Result<(), String> {
+/// Only a positive finding can take an item out of the queue. An unavailable
+/// check leaves all decisions to the normal guarded removal.
+pub(crate) fn removal_warning(cwd: &Path, path: &Path) -> Result<Option<String>, String> {
+    let tree = linked_worktree(cwd, path)?;
+    let path = Path::new(&tree.path);
+    if !path.try_exists().map_err(|err| err.to_string())? {
+        return Ok(None);
+    }
+    let ignored = ignored_files(path)?;
+    let changes = command::checked(
+        path,
+        &argv(&[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=normal",
+            "-z",
+        ]),
+        WORKTREE_LIST_TIMEOUT,
+    )?;
+    if changes.is_empty() {
+        return Ok(ignored);
+    }
+    let mut warning = String::from("Uncommitted changes would be lost");
+    if let Some(ignored) = ignored {
+        warning.push_str(&format!(". {ignored}"));
+    }
+    Ok(Some(warning))
+}
+
+fn ignored_files(path: &Path) -> Result<Option<String>, String> {
     // Git can unregister an already missing checkout.
     if !path.try_exists().map_err(|err| err.to_string())? {
-        return Ok(());
+        return Ok(None);
     }
     let output = command::checked(
         path,
@@ -350,16 +380,20 @@ fn check_ignored_files(path: &Path) -> Result<(), String> {
             "--",
             ":(top,exclude)target/",
             ":(top,exclude)node_modules/",
+            ":(glob,exclude)**/__pycache__/*.pyc",
+            ":(glob,exclude)**/.pytest_cache/**",
+            ":(glob,exclude)**/.mypy_cache/**",
+            ":(glob,exclude)**/.ruff_cache/**",
         ]),
         WORKTREE_LIST_TIMEOUT,
     )
     .map_err(|err| format!("cannot check for ignored files: {err}"))?;
-    if output.is_empty() {
-        return Ok(());
-    }
+    // Only the ignored root lock of a Cargo project. Tracked changes and
+    // untracked, non-ignored files still go through Git's normal refusal.
     let mut files = output
         .split(|&byte| byte == 0)
-        .filter(|file| !file.is_empty());
+        .filter(|file| !file.is_empty())
+        .filter(|file| *file != b"Cargo.lock" || !path.join("Cargo.toml").is_file());
     let mut examples = files
         .by_ref()
         .take(5)
@@ -369,9 +403,7 @@ fn check_ignored_files(path: &Path) -> Result<(), String> {
     if files.next().is_some() {
         examples.push_str(", …");
     }
-    Err(format!(
-        "worktree contains ignored files that would be deleted: {examples}. Move them out or use --force"
-    ))
+    Ok((!examples.is_empty()).then(|| format!("Ignored files would be deleted: {examples}")))
 }
 
 /// Delete the selected copies of a branch whose checkout is gone, unless another checkout (the
@@ -1057,8 +1089,16 @@ mod tests {
         let repo = temp.path().join("repo");
         std::fs::create_dir(&repo).unwrap();
         git(&repo, &["init", "-q"]);
-        std::fs::write(repo.join(".gitignore"), "/target/\n/node_modules/\n").unwrap();
-        git(&repo, &["add", ".gitignore"]);
+        std::fs::write(
+            repo.join(".gitignore"),
+            concat!(
+                "/target/\n/node_modules/\n__pycache__/\n",
+                ".pytest_cache/\n.mypy_cache/\n.ruff_cache/\nCargo.lock\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(repo.join("Cargo.toml"), "[workspace]").unwrap();
+        git(&repo, &["add", ".gitignore", "Cargo.toml"]);
         commit(&repo, "initial");
         std::fs::write(repo.join(".git/info/exclude"), "/captures/\n").unwrap();
 
@@ -1068,12 +1108,18 @@ mod tests {
             std::fs::create_dir(checkout.join(dir)).unwrap();
             std::fs::write(checkout.join(dir).join("saved file"), b"data").unwrap();
         }
+        std::fs::create_dir_all(checkout.join("scripts/__pycache__")).unwrap();
+        std::fs::write(checkout.join("scripts/__pycache__/notes"), "keep").unwrap();
+        std::fs::create_dir(checkout.join("nested")).unwrap();
+        std::fs::write(checkout.join("nested/Cargo.lock"), "keep").unwrap();
         let error = remove(&repo, &checkout, false, false, LOCAL).unwrap_err();
         assert!(error.contains("\"captures/saved file\""), "{error}");
         assert!(
             !error.contains("target/") && !error.contains("node_modules/"),
             "{error}"
         );
+        assert!(error.contains("scripts/__pycache__/notes"), "{error}");
+        assert!(error.contains("nested/Cargo.lock"), "{error}");
         assert!(error.contains("--force"), "{error}");
         assert!(checkout.join("captures/saved file").is_file());
         assert!(has_branch(&repo, "artifacts"));
@@ -1081,12 +1127,36 @@ mod tests {
         assert!(!checkout.exists());
 
         create(&repo, "build", "HEAD", &checkout).unwrap();
-        for dir in ["target", "node_modules"] {
-            std::fs::create_dir(checkout.join(dir)).unwrap();
+        std::fs::write(checkout.join("Cargo.lock"), "generated").unwrap();
+        std::fs::create_dir_all(checkout.join("scripts/__pycache__")).unwrap();
+        std::fs::write(
+            checkout.join("scripts/__pycache__/test.cpython-314.pyc"),
+            b"cache",
+        )
+        .unwrap();
+        for dir in [
+            "target",
+            "node_modules",
+            ".pytest_cache",
+            "tools/.mypy_cache",
+            ".ruff_cache",
+        ] {
+            std::fs::create_dir_all(checkout.join(dir)).unwrap();
             std::fs::write(checkout.join(dir).join("built"), b"data").unwrap();
         }
+        assert_eq!(removal_warning(&repo, &checkout).unwrap(), None);
         remove(&repo, &checkout, false, false, BranchDeletion::NONE).unwrap();
         assert!(!checkout.exists());
+
+        // An ignore rule cannot exempt a tracked lockfile with local edits.
+        std::fs::write(repo.join("Cargo.lock"), "tracked").unwrap();
+        git(&repo, &["add", "-f", "Cargo.lock"]);
+        commit(&repo, "track lock");
+        create(&repo, "tracked", "HEAD", &checkout).unwrap();
+        std::fs::write(checkout.join("Cargo.lock"), "edited").unwrap();
+        assert!(removal_warning(&repo, &checkout).unwrap().is_some());
+        assert!(remove(&repo, &checkout, false, false, BranchDeletion::NONE).is_err());
+        assert!(checkout.join("Cargo.lock").exists());
     }
 
     fn deleted(branch: &str, remote: Option<&str>) -> BranchOutcome {

@@ -202,6 +202,7 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
         .collect();
     let id = request_id(ctx);
     picker.pending_list = Some(id);
+    ctx.state.sidebar.pending_row_close = None;
     ctx.state.worktree_picker = Some(picker);
     ctx.state.show_palette = false;
     ctx.state.mode = crate::state::Mode::Normal;
@@ -937,6 +938,22 @@ pub(crate) fn submit_form(ctx: &mut Context<AppRoot>) -> Update {
     )
 }
 
+/// Show the files at risk when returning to a skipped row, even if the
+/// original toast expired while the rest of the queue ran.
+pub(crate) fn remind_removal_warning(ctx: &mut Context<AppRoot>, path: &str) {
+    if let Some(warning) = ctx.state.worktree_warnings.get(path) {
+        removal_notice(ctx, path, warning.message.clone());
+    }
+}
+
+fn removal_notice(ctx: &mut Context<AppRoot>, path: &str, message: String) {
+    crate::pane::pty_events::notify_warning(
+        ctx,
+        format!("Kept {}", crate::state::projects::path_name(path)),
+        crate::pane::pty_events::ToastBody::verbatim(message),
+    );
+}
+
 /// Ctrl+K in the picker. The first press arms, like every other destructive picker action, and
 /// the second removes; a stale lock arms as such, so the lift is a step the user sees, and a
 /// checkout refused for uncommitted changes or ignored files re-arms as forced.
@@ -953,13 +970,20 @@ pub(crate) fn remove_selected(ctx: &mut Context<AppRoot>) -> Update {
         return Update::none();
     };
     let stale = tree.lock.as_ref().is_some_and(|lock| lock.stale);
+    let force = ctx.state.worktree_needs_force(&cwd, &tree);
+    let armed = armed.filter(|kind| (*kind == PendingWorktreeRemoveKind::Force) == force);
     // A checkout that cannot be removed skips the arming and goes straight to the refusal toast.
     let removable = tree.linked && !tree.bare && (tree.lock.is_none() || stale);
     if armed.is_none() && removable && writable(ctx) && !selected_changing(&ctx.state) {
+        if force {
+            remind_removal_warning(ctx, &tree.path);
+        }
         if let Some(picker) = ctx.state.worktree_picker.as_mut() {
             picker.pending_remove = Some(PendingWorktreeRemove {
                 path: tree.path,
-                kind: if stale {
+                kind: if force {
+                    PendingWorktreeRemoveKind::Force
+                } else if stale {
                     PendingWorktreeRemoveKind::StaleLock
                 } else {
                     PendingWorktreeRemoveKind::Clean
@@ -1090,6 +1114,29 @@ fn start_remove(
     if let Some(picker) = ctx.state.worktree_picker.as_mut() {
         picker.pending_remove = None;
     }
+    ctx.state.worktree_warnings.remove(&tree.path);
+    // The head is checked by removal itself. Look ahead only when there is
+    // other work to wait for, and never delay a mutation for this reply.
+    let mut check = None;
+    if !force
+        && ctx
+            .state
+            .worktree_operations
+            .iter()
+            .any(|op| ctx.state.worktree_operation_reachable(op))
+        && let Some(client) = ctx.state.current().session_client.clone()
+        && client.supports(crate::session::protocol::Capability::WorktreeRemovalCheck)
+    {
+        let id = request_id(ctx);
+        client.worktree(
+            id,
+            WorktreeRequest::CheckRemove {
+                cwd: cwd.clone(),
+                path: tree.path.clone(),
+            },
+        );
+        check = Some(id);
+    }
     let delete_branch = ctx.state.config.worktrees.delete_branch;
     enqueue(
         ctx,
@@ -1097,6 +1144,9 @@ fn start_remove(
         WorktreeOperationKind::Remove {
             path: tree.path.clone(),
             force,
+            check,
+            branch: tree.branch,
+            confirm_epoch: ctx.state.confirm_epoch,
         },
         false,
         WorktreeRequest::Remove {
@@ -1124,16 +1174,30 @@ pub(crate) fn apply_result(
     // A create or remove belongs to the attachment that sent it, which may since have moved to the
     // background: its reply is matched and reported wherever it comes from, or the operation
     // would stay "in progress" forever.
+    // Only a positive check for a still waiting removal takes it out of the
+    // queue. A late check cannot finish a mutation or affect a retry.
+    let warning = matches!(&result, WorktreeResult::RemovalChecked { warning: Some(_) });
     let operation = ctx
         .state
         .worktree_operations
         .iter()
-        .position(|op| op.epoch == epoch && op.request_id == request_id && op.queued.is_none())
+        .position(|op| {
+            if op.epoch != epoch {
+                return false;
+            }
+            if op.queued.is_none() {
+                return op.request_id == request_id;
+            }
+            warning
+                && matches!(op.kind, WorktreeOperationKind::Remove { check: Some(id), .. } if id == request_id)
+                && ctx.state.worktree_operation_reachable(op)
+        })
         .and_then(|index| ctx.state.worktree_operations.remove(index));
     if let Some(operation) = operation {
         // The next one starts before this result can switch sessions or return.
         advance_operations(ctx);
-        let foreground = epoch == ctx.state.runtime_epoch;
+        let foreground =
+            epoch == ctx.state.runtime_epoch && ctx.state.worktree_operation_reachable(&operation);
         let picker_here = foreground
             && ctx
                 .state
@@ -1151,7 +1215,7 @@ pub(crate) fn apply_result(
         // The listing outlives the tab being on screen; only a visible row stands in for a toast.
         let sidebar_shown =
             sidebar_here && crate::update::sidebar::worktrees::worktrees_active(ctx);
-        if sidebar_here {
+        if sidebar_here && !warning {
             // The checkout list changed on the host; show it without waiting for the next tick.
             crate::update::sidebar::worktrees::request_list(ctx);
         }
@@ -1267,23 +1331,57 @@ pub(crate) fn apply_result(
                 }
             }
             (
-                WorktreeOperationKind::Remove { path, force: false },
-                WorktreeResult::Failed { message },
-            ) => {
-                let can_force = message.contains("--force");
-                if picker_here
-                    && can_force
-                    && let Some(picker) = ctx.state.worktree_picker.as_mut()
-                {
-                    picker.pending_remove = Some(PendingWorktreeRemove {
-                        path: path.clone(),
-                        kind: PendingWorktreeRemoveKind::Force,
-                    });
+                WorktreeOperationKind::Remove {
+                    path,
+                    force: false,
+                    branch,
+                    confirm_epoch,
+                    ..
+                },
+                WorktreeResult::RemovalChecked {
+                    warning: Some(message),
                 }
-                crate::pane::pty_events::notify_error(ctx, "Remove failed", message);
-                if sidebar_here && can_force {
-                    // The next ✕ confirms the forced removal.
-                    ctx.state.sidebar.worktrees.force_remove = Some(path.clone());
+                | WorktreeResult::Failed { message },
+            ) => {
+                // Older hosts only report a Git/ignored-file refusal at removal time.
+                if !warning && !message.contains("--force") {
+                    crate::pane::pty_events::notify_error(ctx, "Remove failed", message);
+                    return Update::full();
+                }
+                let message = message
+                    .strip_suffix(". Move them out or use --force")
+                    .unwrap_or(&message);
+                let latest = confirm_epoch == ctx.state.confirm_epoch;
+                // Older rows can show the warning in place, without a stack
+                // of toasts covering the row the user is confirming now.
+                if latest || !(picker_here || sidebar_shown) {
+                    removal_notice(ctx, &path, message.into());
+                }
+                if foreground {
+                    ctx.state.worktree_warnings.insert(
+                        path.clone(),
+                        crate::state::WorktreeRemovalWarning {
+                            message: message.into(),
+                            cwd: operation.cwd,
+                            branch,
+                            connection: operation.connection,
+                        },
+                    );
+                }
+                if picker_here && let Some(picker) = ctx.state.worktree_picker.as_mut() {
+                    if latest
+                        && picker.form.is_none()
+                        && picker
+                            .selected_entry()
+                            .is_some_and(|tree| tree.path == path)
+                    {
+                        picker.pending_remove = Some(PendingWorktreeRemove {
+                            path,
+                            kind: PendingWorktreeRemoveKind::Force,
+                        });
+                        return crate::ops::confirm::arm(ctx);
+                    }
+                } else if latest && sidebar_shown && ctx.state.worktree_picker.is_none() {
                     ctx.state.sidebar.pending_row_close =
                         Some(crate::state::SidebarClose::Worktree { path, force: true });
                     return crate::ops::confirm::arm(ctx);
@@ -1426,6 +1524,7 @@ pub(crate) fn apply_result(
                     picker.cwd.clone(),
                     picker.entries.clone(),
                 );
+                ctx.state.refresh_worktree_warnings(&cwd, &list);
                 ctx.state.worktree_lists.put(target, cwd, list);
             }
             WorktreeResult::Failed { message } => {
@@ -2424,6 +2523,96 @@ mod tests {
         });
     }
 
+    #[test]
+    fn queued_warnings_leave_the_next_picker_confirmation_alone() {
+        crate::test_support::on_large_stack(|| {
+            use crate::session::protocol::WorktreeRequest;
+            let (mut backend, outbound) = reads_backend();
+            let epoch = backend.state().runtime_epoch;
+            let picker = backend.state_mut().worktree_picker.as_mut().unwrap();
+            for branch in ["one", "two", "last"] {
+                let mut tree = picker.entries[0].clone();
+                tree.path = format!("/src/repo-worktrees/{branch}");
+                tree.branch = Some(branch.into());
+                picker.entries.push(tree);
+            }
+            for index in 0..4 {
+                backend.dispatch(Msg::WorktreeSelect(index)).unwrap();
+                backend.dispatch(Msg::WorktreeRemoveSelected).unwrap();
+                if index != 3 {
+                    backend.dispatch(Msg::WorktreeRemoveSelected).unwrap();
+                }
+            }
+            let sent = requests(&outbound);
+            for index in [2, 1] {
+                backend
+                    .dispatch(Msg::SessionWorktreeResult {
+                        epoch,
+                        request_id: sent[index].0,
+                        result: WorktreeResult::RemovalChecked {
+                            warning: Some("ignored .env".into()),
+                        },
+                    })
+                    .unwrap();
+            }
+            backend.render();
+            let frame = backend.capture_frame().plain_text();
+            assert_eq!(frame.matches("Needs force").count(), 2, "{frame}");
+            backend.dispatch(Msg::WorktreeRemoveSelected).unwrap();
+            let checks = requests(&outbound);
+            assert!(
+                matches!(checks.as_slice(), [(_, WorktreeRequest::CheckRemove { path, .. })] if path.ends_with("/last"))
+            );
+            backend.dispatch(Msg::WorktreeSelect(1)).unwrap();
+            backend.dispatch(Msg::WorktreeRemoveSelected).unwrap();
+            let pending = backend
+                .state()
+                .worktree_picker
+                .as_ref()
+                .unwrap()
+                .pending_remove
+                .as_ref()
+                .unwrap();
+            assert_eq!(pending.kind, crate::state::PendingWorktreeRemoveKind::Force);
+            assert_eq!(backend.state().worktree_operations.len(), 2);
+            backend
+                .dispatch(Msg::SessionWorktreeResult {
+                    epoch,
+                    request_id: sent[0].0,
+                    result: WorktreeResult::Failed {
+                        message: "dirty, use --force".into(),
+                    },
+                })
+                .unwrap();
+            assert!(
+                matches!(requests(&outbound).as_slice(), [(_, WorktreeRequest::Remove { path, force: false, .. })] if path.ends_with("/last"))
+            );
+            assert!(
+                backend
+                    .state()
+                    .worktree_picker
+                    .as_ref()
+                    .unwrap()
+                    .pending_remove
+                    .as_ref()
+                    .unwrap()
+                    .path
+                    .ends_with("/one")
+            );
+
+            // The same path on a replacement connection cannot inherit force.
+            let (new_client, new_requests) = SessionClient::test_channel();
+            backend.state_mut().current_mut().session_client = Some(new_client);
+            backend.dispatch(Msg::WorktreeRemoveSelected).unwrap();
+            assert!(requests(&new_requests).is_empty());
+            let picker = backend.state().worktree_picker.as_ref().unwrap();
+            assert_eq!(
+                picker.pending_remove.as_ref().unwrap().kind,
+                crate::state::PendingWorktreeRemoveKind::Clean
+            );
+        });
+    }
+
     /// Removals queue: a second one can be started, and other checkouts opened, while the first is
     /// still running, and the host is sent one at a time.
     #[test]
@@ -2447,10 +2636,14 @@ mod tests {
             assert!(
                 matches!(
                     sent.as_slice(),
-                    [(_, WorktreeRequest::Remove { path, .. })] if path == "/src/repo-worktrees/feat"
+                    [(_, WorktreeRequest::Remove { path, .. }),
+                     (_, WorktreeRequest::CheckRemove { path: second, .. }),
+                     (_, WorktreeRequest::CheckRemove { path: third, .. })]
+                        if path == "/src/repo-worktrees/feat" && second.ends_with("/fix") && third.ends_with("/docs")
                 ),
-                "only the first removal reaches the host: {sent:?}"
+                "only the first mutation reaches the host, with both later checks: {sent:?}"
             );
+            let late_check = sent[1].0;
             backend.render();
             let rows = backend.capture_frame().to_fixed_grid_lines();
             assert_eq!(
@@ -2497,6 +2690,23 @@ mod tests {
                 backend.pointer_shape_at(x as u16, y as u16),
                 Some(tui_lipan::PointerShape::Pointer),
                 "the checkout whose removal failed is usable again"
+            );
+
+            // The check lost the race. Only the actual removal can finish this row.
+            backend
+                .dispatch(Msg::SessionWorktreeResult {
+                    epoch,
+                    request_id: late_check,
+                    result: WorktreeResult::RemovalChecked {
+                        warning: Some("changed".into()),
+                    },
+                })
+                .unwrap();
+            assert!(requests(&outbound).is_empty());
+            assert!(
+                backend
+                    .state()
+                    .worktree_removing("/src/repo-worktrees/fix", None)
             );
 
             // A finished removal takes its row away at once: the list that confirms it is read

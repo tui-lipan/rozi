@@ -114,6 +114,10 @@ fn checkout_row(state: &State, row: WorktreeTabRow) -> SidebarRow {
     });
     item = match (row.removing, kind, marker) {
         (true, _, _) => item.badge(vocabulary::picker_circle_spinner(muted).label("Removing…")),
+        (false, _, _) if row.force => item.badge_text(
+            vocabulary::NEEDS_FORCE,
+            Style::new().fg(theme.status.warning),
+        ),
         (false, Some((kind, kind_style)), Some((marker, marker_style))) => {
             item.badge_parts([(kind.to_string(), kind_style), (marker, marker_style)])
         }
@@ -123,7 +127,7 @@ fn checkout_row(state: &State, row: WorktreeTabRow) -> SidebarRow {
     };
     // Under the pointer or cursor the rail says, in the accent, what a click opens, beside the ✕
     // when there is one. Holding Ctrl turns it into what Ctrl+click opens instead.
-    if !row.removing {
+    if !row.removing && !row.force {
         let mut open = state.config.worktrees.sidebar_open;
         if state.sidebar.ctrl_held && crate::update::sidebar::ctrl_preview_active(state) {
             open = open.other();
@@ -153,7 +157,7 @@ fn checkout_row(state: &State, row: WorktreeTabRow) -> SidebarRow {
         item = item.detail(text, style.transform_fg(ColorTransform::dim(detail_dim)));
     }
     if row.force {
-        item = item.armed_prompt("Dirty · again to force");
+        item = item.armed_prompt("Again to force removal");
     } else if tree.lock.is_some() {
         // Only a stale lock leaves the row closable. The prompt names the removal, the destructive
         // part; the lock is lifted on the way.

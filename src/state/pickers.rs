@@ -385,6 +385,15 @@ impl Default for WorktreeFormState {
     }
 }
 
+/// Shared by the sidebar and picker. A warning can change the next prompt,
+/// never authorize a removal by itself. A new connection starts clean.
+pub(crate) struct WorktreeRemovalWarning {
+    pub message: String,
+    pub connection: crate::session::client::ConnectionToken,
+    pub cwd: String,
+    pub branch: Option<String>,
+}
+
 /// Git work continues when the picker closes; completion is still delivered as a toast.
 pub struct WorktreeOperation {
     pub request_id: u64,
@@ -404,9 +413,21 @@ pub struct WorktreeOperation {
 }
 
 pub enum WorktreeOperationKind {
-    Create { branch: String },
-    Remove { path: String, force: bool },
-    Unlock { path: String },
+    Create {
+        branch: String,
+    },
+    Remove {
+        path: String,
+        force: bool,
+        branch: Option<String>,
+        /// Separate advisory request, relevant only while the mutation is queued.
+        check: Option<u64>,
+        /// A late warning must never replace a more recent confirmation.
+        confirm_epoch: u64,
+    },
+    Unlock {
+        path: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

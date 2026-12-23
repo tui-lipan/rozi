@@ -26,9 +26,9 @@ impl WorktreeJob {
                 base,
                 path,
             } => cwd.len() + branch.len() + base.len() + path.as_ref().map_or(0, String::len),
-            Request::Remove { cwd, path, .. } | Request::Unlock { cwd, path } => {
-                cwd.len() + path.len()
-            }
+            Request::CheckRemove { cwd, path }
+            | Request::Remove { cwd, path, .. }
+            | Request::Unlock { cwd, path } => cwd.len() + path.len(),
             Request::Exclude { cwd, directory } => cwd.len() + directory.len(),
             Request::Unknown => 0,
         }
@@ -51,16 +51,17 @@ pub(super) struct WorktreeDone {
 
 pub(super) struct WorktreeWorker {
     jobs: Option<mpsc::SyncSender<WorktreeJob>>,
+    checks: Option<mpsc::SyncSender<WorktreeJob>>,
     status_jobs: Option<mpsc::SyncSender<WorktreeJob>>,
     done: mpsc::Receiver<WorktreeDone>,
     handle: Option<std::thread::JoinHandle<()>>,
+    check_handle: Option<std::thread::JoinHandle<()>>,
     status_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl WorktreeWorker {
     /// `directory` is `[worktrees] directory` as this server started with it.
     pub fn new(directory: Option<std::path::PathBuf>, wake: super::LoopWake) -> Self {
-        let (jobs, incoming) = mpsc::sync_channel::<WorktreeJob>(QUEUE_CAPACITY);
         let (completed, done) = mpsc::sync_channel::<WorktreeDone>(QUEUE_CAPACITY);
         let status_completed = completed.clone();
         let status_wake = wake.clone();
@@ -87,19 +88,31 @@ impl WorktreeWorker {
                 }
             })
             .ok();
-        let handle = std::thread::Builder::new()
-            .name("rozi-worktrees".into())
-            .spawn(move || {
-                for job in incoming {
-                    if completed.send(job.run(directory.as_deref())).is_err() {
-                        break;
+        // A slow removal (or a remote branch delete) must not serialize the safety
+        // checks behind it. Keep them independent of network-bound status lookups too.
+        let worker = |name: &str, directory: Option<std::path::PathBuf>| {
+            let (jobs, incoming) = mpsc::sync_channel::<WorktreeJob>(QUEUE_CAPACITY);
+            let completed = completed.clone();
+            let wake = wake.clone();
+            let handle = std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    for job in incoming {
+                        if completed.send(job.run(directory.as_deref())).is_err() {
+                            break;
+                        }
+                        wake.wake();
                     }
-                    wake.wake();
-                }
-            })
-            .ok();
+                })
+                .ok();
+            (handle.is_some().then_some(jobs), handle)
+        };
+        let (jobs, handle) = worker("rozi-worktrees", directory);
+        let (checks, check_handle) = worker("rozi-worktree-check", None);
         Self {
-            jobs: handle.is_some().then_some(jobs),
+            jobs,
+            checks,
+            check_handle,
             status_jobs: status_handle.is_some().then_some(status_jobs),
             done,
             handle,
@@ -111,10 +124,10 @@ impl WorktreeWorker {
         &self,
         job: WorktreeJob,
     ) -> std::result::Result<(), mpsc::TrySendError<WorktreeJob>> {
-        let queue = if matches!(job.request, protocol::WorktreeRequest::Status { .. }) {
-            &self.status_jobs
-        } else {
-            &self.jobs
+        let queue = match job.request {
+            protocol::WorktreeRequest::Status { .. } => &self.status_jobs,
+            protocol::WorktreeRequest::CheckRemove { .. } => &self.checks,
+            _ => &self.jobs,
         };
         let Some(jobs) = queue else {
             return Err(mpsc::TrySendError::Disconnected(job));
@@ -129,21 +142,14 @@ impl WorktreeWorker {
     pub fn finish(mut self) {
         self.jobs = None;
         self.status_jobs = None;
-        if self
-            .status_handle
-            .as_ref()
-            .is_some_and(std::thread::JoinHandle::is_finished)
-            && let Some(handle) = self.status_handle.take()
+        self.checks = None;
+        for handle in [self.status_handle, self.check_handle, self.handle]
+            .into_iter()
+            .flatten()
         {
-            let _ = handle.join();
-        }
-        if self
-            .handle
-            .as_ref()
-            .is_some_and(std::thread::JoinHandle::is_finished)
-            && let Some(handle) = self.handle.take()
-        {
-            let _ = handle.join();
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
     }
 }

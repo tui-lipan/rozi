@@ -4064,7 +4064,8 @@ mod tests {
                 | crate::session::protocol::Capability::NativePaneSnapshot1
                 | crate::session::protocol::Capability::MinimizedPanes => "0.3.2",
                 crate::session::protocol::Capability::AgentSent
-                | crate::session::protocol::Capability::ControllerRelay => "0.4.1",
+                | crate::session::protocol::Capability::ControllerRelay
+                | crate::session::protocol::Capability::WorktreeRemovalCheck => "0.4.1",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

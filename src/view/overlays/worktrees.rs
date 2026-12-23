@@ -84,6 +84,7 @@ pub(crate) fn worktree_overlay(ctx: &Context<AppRoot>) -> Element {
         .iter()
         .map(|tree| {
             let mut row = WorktreeRow::new(tree, picker);
+            row.force = ctx.state.worktree_needs_force(&picker.cwd, tree);
             row.removing = ctx
                 .state
                 .worktree_removing(&tree.path, picker.target.as_ref());
@@ -105,6 +106,7 @@ pub(crate) fn worktree_overlay(ctx: &Context<AppRoot>) -> Element {
         })
         .collect();
     let theme = &ctx.state.theme;
+    let warning = Style::new().fg(theme.status.warning);
     let branch_style = fg_only(&theme.primary).bold();
     let marker_style = fg_only(&theme.accent);
     let muted = fg_only(&theme.muted);
@@ -131,6 +133,14 @@ pub(crate) fn worktree_overlay(ctx: &Context<AppRoot>) -> Element {
                         .pointer_shape(PointerShape::Default)
                         .description_style(muted)
                         .description_spinner(crate::view::vocabulary::picker_circle_spinner(muted)),
+                );
+            }
+            if row.force {
+                return Some(
+                    ListItem::from_spans([Span::new(row.branch.clone()).style(branch_style)])
+                        .description(crate::view::vocabulary::NEEDS_FORCE)
+                        .description_style(warning)
+                        .pointer_shape(PointerShape::Pointer),
                 );
             }
             // Status first: what the checkout is, then its pull request.
@@ -448,6 +458,7 @@ struct WorktreeRow {
     pull_request: Option<(String, Option<crate::git::pull_requests::WorkStatus>)>,
     current: bool,
     removing: bool,
+    force: bool,
 }
 
 impl WorktreeRow {
@@ -461,12 +472,16 @@ impl WorktreeRow {
             pull_request: crate::view::vocabulary::pull_request_text(tree, &picker.statuses),
             current: tree.path == picker.cwd,
             removing: false,
+            force: false,
         }
     }
 
     fn description(&self) -> String {
         if self.removing {
             return format!("  {REMOVING}");
+        }
+        if self.force {
+            return crate::view::vocabulary::NEEDS_FORCE.into();
         }
         crate::view::vocabulary::fields([
             self.kind.map_or("", |kind| kind.label()),

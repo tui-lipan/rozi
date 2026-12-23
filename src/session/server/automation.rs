@@ -358,7 +358,7 @@ impl Automation {
         let target = CallTarget {
             extension: extension.clone(),
             generation: active.generation,
-            action: action.info.clone(),
+            action: action.clone(),
             spec: call_spec(
                 active.directory.clone(),
                 active.platforms.clone(),

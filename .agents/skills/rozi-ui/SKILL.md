@@ -43,6 +43,7 @@ Change a helper when every dialog of that kind should change.
 | Settings rows with values | the Settings view and its choice editors | `settings-list` |
 | One text field | `prompt_overlay` with `PromptChrome` | `text-prompt` (Rename pane) |
 | A question answered by choosing | `dialog_overlay` with `DialogChrome` and `DialogButton` | `choice-dialog` (Reset all keybindings) |
+| An answer that takes a while to carry out | `TaskCard` in `ops::task_card` | `progress-dialog` (installing rozi on a host) |
 | A card of prose with key actions | `styled_modal`, `overlay_hints`, `overlay_interceptor` | `card` (Welcome) |
 | An outcome off-screen or a failure | `notify_error`, `notify_warning`, `notify_info` in `pane::pty_events` | `toast` |
 
@@ -56,6 +57,25 @@ Each example is a production view opened by the messages a user's keys send. Aft
 of these helpers, regenerate the gallery and commit its changes:
 `cargo run --features ui-snapshot --example ui_sketches -- dialogs`. CI fails when the tool no
 longer builds and warns when a `.txt` is out of date. Add a row and a scenario only for a new shape, not for another use of an old one.
+
+## Keep the dialog while its answer is carried out
+
+When a user agrees to something that takes more than a moment, such as an install, a key setup or
+a copy, prefer the dialog changing into its own progress over closing it and leaving a toast. The
+user is already looking there. Use [TaskCard](../../../src/state/task_card.rs): build the steps,
+call `ops::task_card::start` before sending the answer, and report by the question's name with
+`TaskAdvanced`, `TaskProgressed` and `task_card::end`. Copy
+[remote_install.rs](../../../src/ops/remote_install.rs).
+
+- Give both dialogs the card's key, title row and label column, so one card changes in place.
+  Reserve the outcome's line from the start. Only the content moves on, never the card.
+- Name real steps and show bytes when the work can count them. Never add a delay to show a step.
+- On success the frame fades to the success color, light runs out once from the last step, and the
+  card closes itself. Warnings and failures stay, with the reason in full, until closed.
+- `Run in background` and `Esc` put the card away without stopping the work. Tell a later failure
+  in a toast, and a success too when nothing else on screen shows it. Tell each outcome once.
+- Prompts that ssh needs answered go over the card. Offers that can wait use `task_card::hold`.
+- Keep instant actions silent, and leave work nobody is waiting for to a row's spinner or a toast.
 
 ## Add a picker
 
@@ -91,6 +111,10 @@ For a text prompt wrap [prompt_overlay](../../../src/view/overlays/prompts.rs). 
   use `ToastBody::new(message).hint(...)` for the next action and `ToastBody::verbatim` for paths.
 
 ## Motion
+
+Use motion to answer the user: to show that work started, how far it is, and that it worked. Play
+a celebration once, for a result the user waited for, and never delay input or the next step for it.
+With `animations.enabled` off, show the same states without the movement.
 
 Animate position and opacity while snapping terminal dimensions. Use paint-only effects for
 color, tint, opacity and cell masks. Reserve view transitions for layout changes. Prepare

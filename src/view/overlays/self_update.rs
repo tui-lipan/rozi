@@ -1,9 +1,9 @@
 //! The **Update rozi** card: the release it moves to, each step as it happens, and what stopped it.
 
 use super::confirm::{DialogButton, DialogChrome, dialog_overlay};
+use super::steps::{Standing, progress_bar, step_marker, step_row, step_status};
 use super::*;
 use crate::state::{OUTPUT_LINES, SelfUpdateRun, UpdateChannel, UpdatePhase, UpdateStep};
-use crate::view::vocabulary;
 
 /// The card's identity across its steps and into the Restart rozi dialog it becomes, so one card
 /// changes rather than one closing as the next opens.
@@ -65,6 +65,7 @@ pub(crate) fn self_update_overlay(ctx: &Context<AppRoot>) -> Element {
             layers: 1,
             key: Some(CARD_KEY),
             tone,
+            light: None,
         },
         Msg::SelfUpdateHide,
         &buttons,
@@ -189,46 +190,6 @@ fn install_row(theme: &Theme, run: &SelfUpdateRun) -> Element {
     )
 }
 
-/// A step: its marker, its name, and its status right-aligned, as a picker row reads.
-fn step_row(theme: &Theme, marker: Element, name: &str, status: Span) -> Element {
-    HStack::new()
-        .height(Length::Px(1))
-        .child(marker)
-        .child(
-            Text::new(name)
-                .overflow(Overflow::Ellipsis)
-                .width(Length::Flex(1))
-                .style(fg_only(&theme.primary)),
-        )
-        .child(Text::from_spans([status]))
-        .into()
-}
-
-/// The fill runs through the mark's own gradient, the same in every theme, over a quiet track.
-fn progress_bar(theme: &Theme, fraction: f64) -> Element {
-    let (top, bottom) = (super::welcome::LOGO_TOP, super::welcome::LOGO_BOTTOM);
-    ProgressBar::new(fraction)
-        .progress_style(ProgressStyle::Line)
-        .filled_gradient(ColorGradient::new(
-            Color::Rgb(top.0, top.1, top.2),
-            Color::Rgb(bottom.0, bottom.1, bottom.2),
-        ))
-        .empty_style(fg_only(&theme.border))
-        .show_percentage(true)
-        .label_style(fg_only(&theme.muted))
-        .width(Length::Flex(1))
-        .into()
-}
-
-/// Where a step stands: waiting, working, done, or where the update stopped.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Standing {
-    Waiting,
-    Working,
-    Done,
-    Stopped,
-}
-
 fn standing(phase: &UpdatePhase, step: UpdateStep) -> Standing {
     let order = |step: UpdateStep| match step {
         UpdateStep::Download => 0,
@@ -247,34 +208,17 @@ fn standing(phase: &UpdatePhase, step: UpdateStep) -> Standing {
     }
 }
 
-/// A spinner while the step works; the session family's settled marks otherwise.
 fn marker(theme: &Theme, phase: &UpdatePhase, step: UpdateStep) -> Element {
-    let glyph = |glyph: &str, style: Style| -> Element {
-        Text::new(format!("{glyph} ")).style(style).into()
-    };
-    match standing(phase, step) {
-        Standing::Working => HStack::new()
-            .width(Length::Px(2))
-            .height(Length::Px(1))
-            .child(vocabulary::picker_circle_spinner(fg_only(&theme.accent)))
-            .into(),
-        Standing::Done => glyph("●", Style::new().fg(theme.status.success)),
-        Standing::Stopped => glyph("×", Style::new().fg(theme.status.error).bold()),
-        Standing::Waiting => glyph("○", fg_only(&theme.muted)),
-    }
+    step_marker(theme, standing(phase, step))
 }
 
-/// The step's status word: work in progress ends with `…`, settled states do not.
 fn status(theme: &Theme, phase: &UpdatePhase, step: UpdateStep) -> Span {
-    let (word, style) = match (standing(phase, step), step) {
-        (Standing::Working, UpdateStep::Download) => ("Downloading…", fg_only(&theme.muted)),
-        (Standing::Working, UpdateStep::Install) => ("Installing…", fg_only(&theme.muted)),
-        (Standing::Working, UpdateStep::Command) => ("Running…", fg_only(&theme.muted)),
-        (Standing::Done, _) => ("Done", Style::new().fg(theme.status.success)),
-        (Standing::Stopped, _) => ("Failed", Style::new().fg(theme.status.error).bold()),
-        (Standing::Waiting, _) => ("", fg_only(&theme.muted)),
+    let working = match step {
+        UpdateStep::Download => "Downloading…",
+        UpdateStep::Install => "Installing…",
+        UpdateStep::Command => "Running…",
     };
-    Span::new(word).style(style)
+    step_status(theme, standing(phase, step), working)
 }
 
 /// What the package manager printed last, under its row and level with its name. Once there is any,

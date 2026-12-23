@@ -187,6 +187,7 @@ fn setup_confirm_close_overlay(ctx: &Context<AppRoot>, tutorial: &TutorialState)
             layers: 1,
             key: Some("rozi-tutorial-confirm-close"),
             tone: None,
+            light: None,
         },
         Msg::Tutorial(TutorialMsg::SetupCancelClose),
         &buttons,

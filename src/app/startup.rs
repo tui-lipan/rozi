@@ -248,6 +248,20 @@ impl StartupPlan {
             StartupSession::Resume { .. } => None,
         }
     }
+
+    /// Whether the launch opens Sessions on a host, which connects it with everything that takes:
+    /// prompts, an install, and a failure that can be retried. Reopening the last session leaves
+    /// connecting to the host's monitor, which never prompts, so that launch still needs the host
+    /// ready beforehand.
+    pub(super) fn connects_in_sessions(&self) -> bool {
+        matches!(
+            self.session,
+            StartupSession::Picker {
+                remote: Some(_),
+                ..
+            }
+        )
+    }
 }
 
 /// The working state of [`StartupPlan::resolve`]: which session the launch names, and how it is
@@ -890,7 +904,9 @@ mod tests {
                     plan.session
                 );
             }
+            assert!(!plan.connects_in_sessions());
             let explicit = last_plan(&["--remote", "global-lastbox"], enabled);
+            assert!(explicit.connects_in_sessions());
             assert_eq!(
                 explicit.session,
                 StartupSession::Picker {

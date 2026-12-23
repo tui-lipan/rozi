@@ -44,6 +44,7 @@ mod sidebar;
 mod sidebar_streams;
 mod sidebar_tree;
 mod tab_settings;
+mod task_card;
 mod welcome;
 mod workbar;
 mod workspace;
@@ -79,6 +80,7 @@ pub use sidebar::*;
 pub use sidebar_streams::*;
 pub use sidebar_tree::*;
 pub use tab_settings::*;
+pub use task_card::*;
 pub use welcome::*;
 pub use workbar::*;
 pub use workspace::*;
@@ -448,6 +450,8 @@ pub struct State {
     pub askpass: Option<AskpassState>,
     /// Outlives the modal, because reading the next prompt needs to know what became of the last.
     pub askpass_history: AskpassHistory,
+    /// What the user agreed to in a dialog, while its card is up. An SSH prompt covers it.
+    pub task_card: Option<TaskCard>,
     /// Where the open nested dialog was raised from, so cancelling or finishing it returns there
     /// rather than to the focused pane. Assigned by every child-dialog opener (to `None` when the
     /// child was raised standalone, which is what keeps it from going stale) and consumed by
@@ -917,6 +921,7 @@ impl State {
             follow_prompt: None,
             askpass: None,
             askpass_history: AskpassHistory::default(),
+            task_card: None,
             overlay_return: None,
             replaceable_toasts: HashMap::new(),
             newest_toast: None,
@@ -1630,15 +1635,22 @@ impl State {
         self.modal_overlays().next()
     }
 
-    /// How many open modal dialogs sit beneath an SSH prompt (`0` when it is over the panes or is
-    /// not open), so it drops one row per dialog below the bottom dialog's top edge.
+    /// Whether a task card is on screen. It stands where its question did, so an SSH prompt
+    /// takes its place rather than stacking on it.
+    pub fn task_card_visible(&self) -> bool {
+        self.task_card.is_some() && self.askpass.is_none()
+    }
+
+    /// How many open modal dialogs sit beneath an SSH prompt or a task card (`0` when it is
+    /// over the panes or is not open), so it drops one row per dialog below the bottom dialog's top
+    /// edge.
     pub fn askpass_stack_depth(&self) -> u16 {
-        if self.askpass.is_none() {
+        if self.askpass.is_none() && self.task_card.is_none() {
             return 0;
         }
         u16::try_from(
             self.modal_overlays()
-                .skip_while(|&name| name != "askpass")
+                .skip_while(|&name| !matches!(name, "askpass" | "task"))
                 .skip(1)
                 .count(),
         )
@@ -1687,6 +1699,7 @@ impl State {
     pub(crate) fn modal_overlays(&self) -> impl Iterator<Item = &'static str> {
         [
             (self.askpass.is_some(), "askpass"),
+            (self.task_card_visible(), "task"),
             (self.relaunch.dialog.is_some(), "relaunch"),
             (self.self_update.visible(), "self-update"),
             (self.show_release_notes, "release-notes"),

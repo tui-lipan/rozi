@@ -12,6 +12,7 @@ pub mod control;
 pub mod files;
 pub mod forward;
 pub(crate) mod json_transport;
+pub(crate) mod key_login;
 pub(crate) mod monitor;
 pub(crate) mod peer_bridge;
 mod preamble;
@@ -22,8 +23,8 @@ mod target;
 pub mod worktrees;
 
 pub use askpass::AskpassKind;
-pub use bootstrap::ensure_remote_binary;
 pub(crate) use bootstrap::ensure_remote_binary_in_ui;
+pub use bootstrap::{InstallPlan, InstallStep, ensure_remote_binary};
 pub(crate) use bootstrap::{
     SshDeadline, SshMultiplexing, append_remote_rozi_command, append_ssh_destination,
     run_ssh_command_capturing, ssh_base_command, ssh_base_command_with,
@@ -35,6 +36,7 @@ pub use connect::{
     connect_remote, create_remote_detached_session, kill_remote_session, restart_remote_session,
     upgrade_remote_session,
 };
+pub use key_login::{KeyLoginOutcome, KeyLoginPlan, KeyLoginStep};
 pub use preamble::{RemotePreamble, read_preamble};
 pub use proxy::run_remote_serve;
 pub use target::{

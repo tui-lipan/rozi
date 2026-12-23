@@ -1334,6 +1334,7 @@ fn keybinding_reset_all_overlay(ctx: &Context<AppRoot>) -> Element {
             layers: 1,
             key: None,
             tone: None,
+            light: None,
         },
         Msg::KeybindingConfirmResetAll(false),
         &buttons,

@@ -564,15 +564,20 @@ pub fn run() -> Result<()> {
         .live_host_terminal_colors(true)
         .require_utf8(true);
 
-    // Probe / prompt / install before the TUI takes stdin (install = "prompt").
-    if let Some(target) = plan.remote() {
-        let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
-        if let Err(err) =
+    // Probe / prompt / install before the TUI takes stdin (install = "prompt"). Sessions does all of
+    // that itself, except the prompts of an ssh too old to hand them over.
+    let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let in_sessions = interactive
+        && plan.connects_in_sessions()
+        && (plan.config.remote.batch_mode
+            || crate::session::remote::askpass::ssh_redirects_prompts());
+    if let Some(target) = plan.remote()
+        && !in_sessions
+        && let Err(err) =
             crate::session::remote::ensure_remote_binary(target, &plan.config.remote, interactive)
-        {
-            eprintln!("rozi: {err}");
-            std::process::exit(1);
-        }
+    {
+        eprintln!("rozi: {err}");
+        std::process::exit(1);
     }
     // From here the TUI owns the terminal: an ssh prompt goes through the in-app dialog or, with no
     // broker to carry it, is refused rather than drawn over the UI.

@@ -64,7 +64,8 @@ open = "5.4.4"
 # against. A 0.0.x requirement resolves to that version alone, so an upgrade is always deliberate.
 relswap = "0.0.15"
 # Posts the weekly usage count. The same version and TLS features relswap resolves, so it adds no
-# crate to the build.
+# crate to the build. Both lockfiles hold it at 3.5: from 3.6 the `rustls` feature replaces ring
+# with aws-lc-rs, which adds a large C and assembly build to every target.
 ureq = { version = "3.3", default-features = false, features = ["rustls", "platform-verifier"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

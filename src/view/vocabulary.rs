@@ -684,6 +684,8 @@ impl CheckoutKind {
     }
 }
 
+pub(crate) const NEEDS_FORCE: &str = "Needs force";
+
 /// A checkout's branch, or what stands in for one: a detached checkout goes by its directory, and
 /// [`CheckoutKind::Detached`] says why.
 pub(crate) fn checkout_branch(tree: &WorktreeInfo) -> std::borrow::Cow<'_, str> {

@@ -111,7 +111,11 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
     let child = command.spawn().expect("launch isolated session server");
     let mut guard = ServerGuard::new(child, root.clone());
     let mut writable = connect_when_ready(&endpoint, guard.child_mut());
-    writable.write_control(&attach_message(&session, "writer"));
+    let mut writer = attach_message(&session, "writer");
+    if let ClientMessage::Attach { capabilities, .. } = &mut writer {
+        *capabilities = Some(rozi::session::protocol::Capabilities::current());
+    }
+    writable.write_control(&writer);
     read_until(&mut writable, |frame| {
         matches!(frame, Frame::Control(ServerMessage::Attached { .. }))
     });
@@ -212,6 +216,28 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
         "{created:?}"
     );
     assert!(checkout.exists());
+
+    let check = WorktreeRequest::CheckRemove {
+        cwd: cwd.clone(),
+        path: checkout_path.clone(),
+    };
+    assert!(matches!(
+        worktree(&mut writable, 20, check.clone()),
+        WorktreeResult::RemovalChecked { warning: None }
+    ));
+    std::fs::write(repo.join(".git/info/exclude"), "/.env\n").unwrap();
+    std::fs::write(checkout.join(".env"), "private").unwrap();
+    assert!(matches!(
+        worktree(&mut writable, 21, check.clone()),
+        WorktreeResult::RemovalChecked { warning: Some(message) } if message.contains(".env")
+    ));
+    std::fs::write(checkout.join("work"), "local edits").unwrap();
+    assert!(matches!(
+        worktree(&mut writable, 22, check),
+        WorktreeResult::RemovalChecked { warning: Some(message) }
+            if message.contains(".env") && message.contains("Uncommitted")
+    ));
+    assert!(checkout.join(".env").exists() && checkout.join("work").exists());
 
     let removable = root.join("removable checkout");
     let removable_path = removable.to_string_lossy().into_owned();

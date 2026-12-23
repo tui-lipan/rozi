@@ -30,6 +30,9 @@ pub(crate) fn row_close(ctx: &mut Context<AppRoot>, panel: usize, index: usize) 
         return crate::ops::worktrees::unlock_from_sidebar(ctx, path);
     }
     if ctx.state.sidebar.pending_row_close.take() != Some(close.clone()) {
+        if let crate::state::SidebarClose::Worktree { path, force: true } = &close {
+            crate::ops::worktrees::remind_removal_warning(ctx, path);
+        }
         ctx.state.sidebar.pending_row_close = Some(close);
         return crate::ops::confirm::arm(ctx);
     }

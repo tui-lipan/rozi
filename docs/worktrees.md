@@ -144,7 +144,7 @@ shell in the checkout.
 Select a linked checkout and press `Ctrl+K`, then press it again within three seconds to confirm.
 Removal follows these rules:
 
-- It never deletes a branch.
+- It keeps the branch by default. See [Delete the branch too](#delete-the-branch-too).
 - It refuses the primary checkout and any checkout owned by a running or restorable rozi session.
   Stop or forget that session first.
 - It refuses while a running session cannot be checked, such as one served by a different rozi
@@ -153,15 +153,20 @@ Removal follows these rules:
 - It refuses a locked checkout unless the lock is stale. On a stale lock, the confirming press
   unlocks and removes the checkout. To remove a checkout with any other lock,
   [unlock it](#unlock-a-worktree) first.
-- If the checkout has uncommitted changes or contains ignored files, rozi asks you to confirm again
-  before deleting them. The ignored-file check skips the top-level `target/` and `node_modules/`
-  directories.
+- If the checkout has uncommitted changes or ignored files, rozi asks you to confirm again
+  before deleting them. The ignored-file check skips top-level `target/` and `node_modules/`,
+  Python bytecode in `__pycache__/`, and `.pytest_cache/`, `.mypy_cache/` and `.ruff_cache/`
+  directories. It also skips an ignored `Cargo.lock` beside a top-level `Cargo.toml`.
+  Save a copy first if you need those exact dependency versions.
 
 In the sidebar's Worktrees tab, the ✕ on a checkout follows the same rules.
 During removal, the checkout shows an animated spinner and `Removing…` in the picker and sidebar
-until the host finishes or reports an error. You do not have to wait: remove further checkouts, or
-open, create, and unlock others, in the meantime. The host works through them in the order you
-started them.
+while you queue more removals or open, create and unlock other checkouts.
+
+The host checks queued removals while earlier operations run. If a checkout needs confirmation,
+its row shows **Needs force** and the rest of the queue continues in order. Review the warning
+before confirming on that row. Forcing removal discards both local changes and ignored files.
+Older hosts check each checkout when its turn arrives.
 
 ### Delete the branch too
 

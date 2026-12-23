@@ -333,7 +333,7 @@ impl crate::state::State {
                     // Kept while its unlock runs, so the glyph under the pointer stays put until
                     // the row turns removable; a second press finds the unlock queued and waits.
                     unlockable: tree.lock.as_ref().is_some_and(|lock| !lock.stale),
-                    force: listing.force_remove.as_ref() == Some(&tree.path),
+                    force: self.worktree_needs_force(cwd, tree),
                     removing,
                     sessions,
                     tree: tree.clone(),
@@ -382,9 +382,6 @@ pub struct SidebarWorktrees {
     /// The refresh signal the last request answered, so a list is asked for once per change.
     pub requested_token: Option<u64>,
     pub error: Option<String>,
-    /// A checkout whose removal needs force: it has uncommitted changes or ignored files. Its ✕ now
-    /// forces the removal.
-    pub force_remove: Option<String>,
 }
 
 /// Active sidebar tab drag gesture, used to reveal dynamic drop zones until drop or cancel.

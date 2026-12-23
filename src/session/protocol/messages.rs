@@ -538,6 +538,11 @@ pub enum WorktreeRequest {
         /// Absent for a server-generated sibling path. Remote clients never interpret this path.
         path: Option<String>,
     },
+    /// Advisory only. Removal always checks the checkout again.
+    CheckRemove {
+        cwd: String,
+        path: String,
+    },
     Remove {
         cwd: String,
         path: String,
@@ -600,6 +605,10 @@ pub enum WorktreeResult {
         /// As for [`Self::Previewed`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unignored: Option<String>,
+    },
+    RemovalChecked {
+        /// What would require explicit force confirmation, if anything.
+        warning: Option<String>,
     },
     Removed {
         path: String,
@@ -1072,6 +1081,10 @@ impl ClientMessage {
     /// `None`.
     pub fn required_capability(&self) -> Option<super::Capability> {
         match self {
+            ClientMessage::Worktree {
+                request: WorktreeRequest::CheckRemove { .. },
+                ..
+            } => Some(super::Capability::WorktreeRemovalCheck),
             ClientMessage::Attach { .. }
             | ClientMessage::SetSessionOrigin { .. }
             | ClientMessage::SessionControl { .. }
@@ -1217,6 +1230,10 @@ impl ServerMessage {
     /// `None`.
     pub fn required_capability(&self) -> Option<super::Capability> {
         match self {
+            ServerMessage::WorktreeResult {
+                result: WorktreeResult::RemovalChecked { .. },
+                ..
+            } => Some(super::Capability::WorktreeRemovalCheck),
             ServerMessage::PaneMetadata { .. }
             | ServerMessage::AttachmentAck { .. }
             | ServerMessage::Error { .. }

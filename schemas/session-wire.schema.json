@@ -10213,6 +10213,27 @@
           "type": "object"
         },
         {
+          "description": "Advisory only. Removal always checks the checkout again.",
+          "properties": {
+            "cwd": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "check-remove",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "cwd",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "cwd": {
               "type": "string"
@@ -10417,6 +10438,25 @@
         },
         {
           "properties": {
+            "kind": {
+              "const": "removal-checked",
+              "type": "string"
+            },
+            "warning": {
+              "description": "What would require explicit force confirmation, if anything.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "branches": {
               "description": "What became of each branch copy the request asked to delete.",
               "items": {
@@ -10586,7 +10626,8 @@
     "session-sharing",
     "spawn-agent-resume",
     "split-direction",
-    "window-workspaces"
+    "window-workspaces",
+    "worktree-removal-check"
   ],
   "x-rozi-shared-layout-version": 4,
   "x-rozi-wire-generation": 52,

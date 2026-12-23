@@ -409,6 +409,7 @@ mod tests {
             updated_at_unix_ms: at,
             delivered_at_unix_ms: None,
             no_reply: false,
+            to_session: None,
             earlier_evicted: false,
         }
     }

@@ -732,7 +732,7 @@ fn a_message_exits_the_queue_as_delivered_and_keeps_no_answer() {
     rig.run_turn(3);
     assert_eq!(rig.request(&queued.id).state, AgentRequestState::Delivered);
     let protocol::ServerMessage::AgentRequestsChanged { requests, .. } =
-        rig.server.agent_requests_message(false)
+        rig.server.agent_requests_message(false, false)
     else {
         panic!("expected requests");
     };
@@ -2429,7 +2429,11 @@ fn only_the_target_answers_and_its_first_answer_stands() {
             .latest(&rig.agent(3), &None)
             .is_none()
     );
-    let list = rig.server.agent_request_list(None, None).data.unwrap();
+    let list = rig
+        .server
+        .agent_request_list(None, None, false)
+        .data
+        .unwrap();
     assert_eq!(list[0]["id"], request.id.as_str());
     assert!(list[0].get("prompt").is_none() && list[0].get("response").is_none());
 }
@@ -3520,6 +3524,99 @@ fn a_row_without_a_conversation_is_answered_by_its_turn() {
     assert_eq!(answered.response.unwrap().content.text, "Checked.");
 }
 
+#[test]
+fn sent_requests_follow_their_destination_without_becoming_local_requests() {
+    let mut origin = Rig::new(&[2]);
+    let mut other = Rig::new(&[2]);
+    let sender = origin.agent(2);
+    let (ui, _stream) = attach_client(&mut origin.server);
+    let (older, _older_stream) = attach_client(&mut origin.server);
+    origin.server.client_mut(older).unwrap().capabilities =
+        protocol::Capabilities::current().without(protocol::Capability::AgentSent);
+    let ask = other.ask(None, 2, "review the parser");
+    let report = |server: &mut SessionServer, initial: bool, request: &AgentRequestInfo| {
+        let messages = server.handle_session_control(
+            0,
+            server.session_name.clone(),
+            PROTOCOL_VERSION,
+            protocol::MIN_SUPPORTED_PROTOCOL,
+            Some(protocol::Capabilities::current()),
+            ControlRequest {
+                command: ControlCommand::AgentSent {
+                    session: "review".into(),
+                    host: Some("peer".into()),
+                    sender: initial.then(|| Box::new(sender.clone())),
+                    request: Box::new(request.clone()),
+                },
+                source_pane: Some(2),
+                source_session: Some(server.instance_id.clone()),
+                extension: None,
+                caller_context: None,
+                credential: None,
+            },
+        );
+        let (_, ServerMessage::SessionControlResult { response, .. }) = &messages[0] else {
+            panic!("no control reply")
+        };
+        response.ok
+    };
+    // Reading someone else's request cannot make it appear as ours.
+    assert!(!report(&mut origin.server, false, &ask));
+    assert!(report(&mut origin.server, true, &ask));
+    origin.server.broadcast_agent_request_changes();
+    let ids = request_lists(&origin.server, ui);
+    let id = &ids[0][0];
+    assert!(request_lists(&origin.server, older)[0].is_empty());
+    assert!(!origin.server.agent_request(id).ok);
+    assert!(!origin.server.cancel_request(Some(sender.clone()), id).ok);
+    let read = |server: &mut SessionServer, command| {
+        let replies = server.handle_attached_control(
+            ui,
+            1,
+            ControlRequest {
+                command,
+                source_pane: None,
+                source_session: None,
+                caller_context: None,
+                credential: None,
+                extension: None,
+            },
+        );
+        let (_, ServerMessage::AttachedControlResult { response, .. }) = &replies[0] else {
+            panic!("no attached reply")
+        };
+        response.clone()
+    };
+    let history = |server: &mut SessionServer| {
+        let data = read(server, ControlCommand::AgentRequests { direction: None })
+            .data
+            .unwrap();
+        serde_json::from_value::<AgentRequestList>(data).unwrap().0
+    };
+    let first = history(&mut origin.server).pop().unwrap();
+    assert_eq!(first.from.as_ref(), Some(&sender));
+    assert_eq!(first.to, other.agent(2));
+    assert_eq!(first.to_session.as_ref().unwrap().session, "review");
+    assert!(first.sent_only());
+    let answered = info(other.reply(2, &ask.id, "looks good"));
+    // A restarted server can issue the same short id. Its answer cannot finish this request.
+    let mut reused = answered.clone();
+    reused.to.pane.session_instance = protocol::SessionInstanceId::generate();
+    assert!(!report(&mut origin.server, false, &reused));
+    assert!(report(&mut origin.server, true, &reused));
+    assert!(report(&mut origin.server, false, &answered));
+    assert!(!report(&mut origin.server, false, &ask));
+    let retained = history(&mut origin.server);
+    assert_eq!(retained.len(), 2);
+    assert_ne!(retained[0].conversation(), retained[1].conversation());
+    let copy = info(read(
+        &mut origin.server,
+        ControlCommand::AgentRequest { id: id.clone() },
+    ));
+    assert_eq!(copy.prompt, "review the parser");
+    assert_eq!(copy.response.unwrap().content.text, "looks good");
+}
+
 /// The Agent conversations view reads each request's text through its UI's attachment. That must
 /// work for the session's own UI and never hand the text to a guest only allowed to watch.
 #[test]
@@ -3660,8 +3757,13 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
     assert_eq!(broadcast_c0, ["c0", "c2"]);
     assert!(broadcast.iter().all(|r| !r.earlier_evicted));
 
-    let list: AgentRequestList =
-        serde_json::from_value(rig.server.agent_request_list(None, None).data.unwrap()).unwrap();
+    let list: AgentRequestList = serde_json::from_value(
+        rig.server
+            .agent_request_list(None, None, false)
+            .data
+            .unwrap(),
+    )
+    .unwrap();
     let retained_c0: Vec<&str> = list
         .0
         .iter()
@@ -3678,8 +3780,13 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
     }
     rig.server.agent_requests.prune();
 
-    let list: AgentRequestList =
-        serde_json::from_value(rig.server.agent_request_list(None, None).data.unwrap()).unwrap();
+    let list: AgentRequestList = serde_json::from_value(
+        rig.server
+            .agent_request_list(None, None, false)
+            .data
+            .unwrap(),
+    )
+    .unwrap();
     let c2 = list
         .0
         .iter()

@@ -207,6 +207,7 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
             "deploying an extension changes what a session keeps, which a placed worker may not do",
         ),
         ControlCommand::AgentAsk { .. }
+        | ControlCommand::AgentSent { .. }
         | ControlCommand::AgentReply { .. }
         | ControlCommand::AgentReplyLater { .. }
         | ControlCommand::AgentAwait { .. }

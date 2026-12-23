@@ -49,6 +49,9 @@ pub enum Capability {
     /// `agent-ask`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`, and
     /// `agent-cancel` control commands, and the `agent-cli` response source.
     AgentRequests,
+    /// The CLI reports accepted cross-session asks to their sender's server. Attached clients
+    /// include those read-only copies in Agent conversations.
+    AgentSent,
     /// The server serves `agent-reply-later`: an agent keeps a request open for a reply after its
     /// turn ends.
     AgentReplyLater,
@@ -119,7 +122,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 27] = [
+    pub const ALL: [Capability; 28] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -128,6 +131,7 @@ impl Capability {
         Capability::AgentReplyLater,
         Capability::AgentRequestUpdates,
         Capability::AgentRequests,
+        Capability::AgentSent,
         Capability::AgentSessionReports,
         Capability::AgentSummaries,
         Capability::ClientHandoff,
@@ -159,6 +163,7 @@ impl Capability {
             Capability::ClientHandoff => "client-handoff",
             Capability::DragAndDrop => "drag-and-drop",
             Capability::AgentRequests => "agent-requests",
+            Capability::AgentSent => "agent-sent",
             Capability::AgentReplyLater => "agent-reply-later",
             Capability::AgentRequestUpdates => "agent-request-updates",
             Capability::PaneProgramTitle => "pane-program-title",
@@ -208,7 +213,7 @@ impl Capability {
             | Self::RemoteAskerAddress
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
-            Self::ControllerRelay => "0.4.1",
+            Self::AgentSent | Self::ControllerRelay => "0.4.1",
         }
     }
 
@@ -315,6 +320,11 @@ pub const GATED_VOCABULARY: &[GatedValue] = &[
         vocabulary: "AgentResponseSource",
         value: "agent-cli",
         capability: Capability::AgentRequests,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "agent-sent",
+        capability: Capability::AgentSent,
     },
     agent_request_command("agent-ask"),
     agent_request_command("agent-reply"),

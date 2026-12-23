@@ -847,7 +847,11 @@ pub(super) fn drop_caller_pane(request: &mut control::ControlRequest) {
 /// the ask goes to another. An agent asking a session of its own account on this machine also
 /// says where it can be reached, so the agent it asks can write back. The receiving session shows
 /// both as coming from outside it, and never acts on them.
-fn label_outside_asker(request: &mut control::ControlRequest, place: AskerPlace<'_>) {
+fn label_outside_asker(
+    request: &mut control::ControlRequest,
+    place: AskerPlace<'_>,
+    context: Option<&control::CallerContext>,
+) {
     if !matches!(
         request.command,
         control::ControlCommand::AgentAsk {
@@ -858,12 +862,11 @@ fn label_outside_asker(request: &mut control::ControlRequest, place: AskerPlace<
     ) {
         return;
     }
-    let context = super::context::verified_caller_context(request).ok();
     let address = match place {
-        AskerPlace::SameAccount => outside_asker_address(context.as_ref(), None),
+        AskerPlace::SameAccount => outside_asker_address(context, None),
         AskerPlace::OtherAccount => None,
         AskerPlace::OtherHost { address_peer } => {
-            address_peer.and_then(|peer| outside_asker_address(context.as_ref(), Some(peer.into())))
+            address_peer.and_then(|peer| outside_asker_address(context, Some(peer.into())))
         }
     };
     if let control::ControlCommand::AgentAsk { asker_address, .. } = &mut request.command {
@@ -874,15 +877,12 @@ fn label_outside_asker(request: &mut control::ControlRequest, place: AskerPlace<
         .flatten();
     let Some(label) = outside_asker_label(
         context
-            .as_ref()
             .and_then(|context| context.agent.as_ref())
             .map(|agent| agent.label.as_str()),
         context
-            .as_ref()
             .and_then(|context| context.pane.as_ref())
             .map(|pane| pane.pane_id),
         context
-            .as_ref()
             .and_then(|context| context.session.as_ref())
             .map(|session| session.name.as_str()),
         host.as_deref(),
@@ -962,6 +962,7 @@ fn outside_asker_label(
 fn ask_session_endpoint(
     session: &str,
     mut request: control::ControlRequest,
+    context: Option<&control::CallerContext>,
 ) -> std::result::Result<serde_json::Value, SendFailure> {
     let shared = crate::session::naming::SessionAddress::parse(session)
         .is_some_and(|address| address.is_shared());
@@ -970,7 +971,7 @@ fn ask_session_endpoint(
     } else {
         AskerPlace::SameAccount
     };
-    label_outside_asker(&mut request, place);
+    label_outside_asker(&mut request, place, context);
     drop_caller_pane(&mut request);
     crate::session::headless::run_session_control(session, request)
         .map(|response| serde_json::to_value(response).unwrap_or_default())
@@ -1035,6 +1036,7 @@ fn ask_remote_endpoint(
     target: &str,
     session: &str,
     mut request: control::ControlRequest,
+    context: Option<&control::CallerContext>,
 ) -> std::result::Result<serde_json::Value, SendFailure> {
     let parsed = match crate::session::remote::parse_remote_target(target) {
         Ok(parsed) => parsed,
@@ -1080,7 +1082,11 @@ fn ask_remote_endpoint(
     // Same reason as the local session endpoint: `ROZI_PANE` names a pane in the namespace the
     // caller is sitting in, which is not the one being addressed - and here it is not even the
     // same machine.
-    label_outside_asker(&mut request, AskerPlace::OtherHost { address_peer });
+    label_outside_asker(
+        &mut request,
+        AskerPlace::OtherHost { address_peer },
+        context,
+    );
     drop_caller_pane(&mut request);
     crate::session::remote::control::forward_control(&parsed, session, &request, &config)
         .map(|response| serde_json::to_value(response).unwrap_or_default())
@@ -1094,6 +1100,7 @@ fn ask_peer_endpoint(
     peer: &str,
     session: &str,
     request: control::ControlRequest,
+    context: Option<&control::CallerContext>,
 ) -> std::result::Result<serde_json::Value, SendFailure> {
     if !crate::session::remote::valid_peer_identity(peer) {
         return Err(SendFailure::Unreachable(format!(
@@ -1110,7 +1117,11 @@ fn ask_peer_endpoint(
         // authenticated peer identity of the SSH connection itself, so even a host without a local
         // `[remote] identity` can still provide a write-back address over the bridge.
         let address_peer = config.identity.as_deref().or(Some("_bridge"));
-        label_outside_asker(&mut bridged, AskerPlace::OtherHost { address_peer });
+        label_outside_asker(
+            &mut bridged,
+            AskerPlace::OtherHost { address_peer },
+            context,
+        );
         drop_caller_pane(&mut bridged);
         if let Some(outcome) =
             crate::session::remote::peer_bridge::call_bridge(peer, session, &bridged)
@@ -1125,7 +1136,7 @@ fn ask_peer_endpoint(
             "unknown peer `{peer}`: no live peer bridge and no `[remote.peers.{peer}]` entry in config.toml"
         )));
     };
-    ask_remote_endpoint(&peer_cfg.remote, session, request)
+    ask_remote_endpoint(&peer_cfg.remote, session, request, context)
 }
 
 /// Probe a remote session's negotiated capabilities and release version once over the existing-
@@ -1511,8 +1522,8 @@ impl UploadDestination {
         request: control::ControlRequest,
     ) -> std::result::Result<serde_json::Value, SendFailure> {
         match self {
-            Self::Remote(target, session) => ask_remote_endpoint(target, session, request),
-            Self::Peer(peer, session) => ask_peer_endpoint(peer, session, request),
+            Self::Remote(target, session) => ask_remote_endpoint(target, session, request, None),
+            Self::Peer(peer, session) => ask_peer_endpoint(peer, session, request, None),
         }
     }
 }
@@ -1699,7 +1710,18 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
     ) {
         resolve_split_cwd(&mut request.command)?;
     }
-    Ok(match endpoint {
+    let context = if matches!(request.command, control::ControlCommand::AgentAsk { .. })
+        && matches!(
+            endpoint,
+            ControlEndpoint::Session(_)
+                | ControlEndpoint::Remote { .. }
+                | ControlEndpoint::Peer { .. }
+        ) {
+        super::context::verified_caller_context(&request).ok()
+    } else {
+        None
+    };
+    let answer = match endpoint {
         ControlEndpoint::CallerContext => serde_json::to_value(control::ControlResponse::ok(
             super::context::caller_context(&request)?,
         ))
@@ -1737,13 +1759,75 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
             super::context::explain_target_in_other_session(&mut value, &path, &request);
             value
         }
-        ControlEndpoint::Session(session) => ask_session_endpoint(&session, request)?,
-        ControlEndpoint::Remote { target, session } => {
-            ask_remote_endpoint(&target, &session, request)?
+        ControlEndpoint::Session(session) => {
+            ask_session_endpoint(&session, request, context.as_ref())?
         }
-        ControlEndpoint::Peer { peer, session } => ask_peer_endpoint(&peer, &session, request)?,
+        ControlEndpoint::Remote { target, session } => {
+            ask_remote_endpoint(&target, &session, request, context.as_ref())?
+        }
+        ControlEndpoint::Peer { peer, session } => {
+            ask_peer_endpoint(&peer, &session, request, context.as_ref())?
+        }
         ControlEndpoint::OwnSession(instance) => ask_own_session_endpoint(&instance, request)?,
-    })
+    };
+    remember_sent(command, context, &answer);
+    Ok(answer)
+}
+
+/// Record an accepted ask before --wait starts, and refresh it when the CLI collects an answer.
+/// This is best effort. A missing or older sender must never turn a successful ask into a retry.
+fn remember_sent(
+    command: &ControlCli,
+    context: Option<control::CallerContext>,
+    answer: &serde_json::Value,
+) {
+    use control::ControlCommand;
+    let original = &command.request;
+    let Some(instance) = original.source_session.as_ref() else {
+        return;
+    };
+    let sender = match original.command {
+        ControlCommand::AgentAsk { .. } => {
+            let Some(agent) = context.as_ref().and_then(|ctx| ctx.agent.as_ref()) else {
+                return;
+            };
+            Some(Box::new(agent.reference.clone()))
+        }
+        ControlCommand::AgentAwait { .. }
+        | ControlCommand::AgentRequest { .. }
+        | ControlCommand::AgentCancel { .. } => None,
+        _ => return,
+    };
+    let (session, host) = match &command.endpoint {
+        ControlEndpoint::Session(session) => (session, None),
+        ControlEndpoint::Remote { target, session } => (session, Some(target.clone())),
+        ControlEndpoint::Peer { peer, session } => (session, Some(peer.clone())),
+        _ => return,
+    };
+    if answer["ok"] != true || crate::session::naming::is_shared_target(session) {
+        return;
+    }
+    let Ok(info) = serde_json::from_value::<control::AgentRequestInfo>(answer["data"].clone())
+    else {
+        return;
+    };
+    if info.to.pane.session_instance == *instance {
+        return;
+    }
+    let report = control::ControlRequest {
+        command: ControlCommand::AgentSent {
+            session: session.clone(),
+            host,
+            sender,
+            request: Box::new(info),
+        },
+        ..original.clone()
+    };
+    if let Some(session) = context.and_then(|ctx| ctx.session) {
+        let _ = crate::session::headless::run_session_control(&session.name, report);
+    } else {
+        let _ = ask_own_session_endpoint(instance, report);
+    }
 }
 
 fn human_output(command: &ControlCli) -> bool {

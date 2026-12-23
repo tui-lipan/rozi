@@ -20,6 +20,29 @@
       ],
       "type": "object"
     },
+    "AgentDestination": {
+      "description": "Where a request in the sending session's conversation view went.",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "tracking": {
+          "description": "Whether the sender is watching the request for changes.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "tracking"
+      ],
+      "type": "object"
+    },
     "AgentIdentity": {
       "description": "Who a detected agent is.\n\nOpen rather than an enum of the tools Rozi happens to know: `id` and `label` both come from the\n[`AgentDefinition`](crate::agent_detection::AgentDefinition) that matched, and a definition\ndeclared in `config.toml` or shipped by an extension produces one of these exactly as a built-in\ndoes. Nothing downstream may branch on a known set of ids - the sidebar renders `label`.",
       "properties": {
@@ -226,6 +249,150 @@
         }
       ]
     },
+    "AgentRequestInfo": {
+      "description": "One request from an agent, or from a script, to another agent of the same session.",
+      "properties": {
+        "conversation": {
+          "description": "The back-and-forth this request belongs to, named by its first request: every exchange\nbetween the same two agents in the same native conversations, with what each one asked\non its behalf. Absent from servers that predate conversations; read it as `root` then.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "delivered_at_unix_ms": {
+          "description": "When the request was typed into its agent; absent while it has not been.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The asking agent, absent when the caller was not an agent."
+        },
+        "from_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskerAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where an asker outside the session said it can be reached on this machine. It is the\nasker's own claim: shown, never used to route. Absent for an agent of the session."
+        },
+        "from_handle": {
+          "description": "The asking and asked agents' handles when the request was asked, such as `claude-1`. Absent\nfor an asker outside the session, and from servers that predate handles.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_label": {
+          "description": "What the asking and asked agents were called when the request was asked, such as\n`Claude Code`, so the request keeps naming them after they exit or are replaced.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_native_session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "no_reply": {
+          "type": "boolean"
+        },
+        "parent": {
+          "description": "The request the asking agent was answering when it asked this one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the request is still queued, what became of it once typed in, or why it failed or\nwas cancelled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "response": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentResponse"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "root": {
+          "description": "The request this one descends from at the top of its chain, or its own id.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AgentRequestState"
+        },
+        "to": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "to_handle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_native_session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "root",
+        "to",
+        "prompt",
+        "state",
+        "created_at_unix_ms",
+        "updated_at_unix_ms"
+      ],
+      "type": "object"
+    },
     "AgentRequestState": {
       "description": "Where an agent request is.",
       "oneOf": [
@@ -375,6 +542,17 @@
             "null"
           ]
         },
+        "to_session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentDestination"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Destination shown on a read-only copy in the sending session's conversation view."
+        },
         "updated_at_unix_ms": {
           "format": "uint64",
           "minimum": 0,
@@ -388,6 +566,46 @@
         "state",
         "created_at_unix_ms",
         "updated_at_unix_ms"
+      ],
+      "type": "object"
+    },
+    "AgentResponse": {
+      "description": "Content supplied by an integration, separate from lifecycle metadata.",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "fidelity": {
+          "$ref": "#/$defs/AgentResponseFidelity"
+        },
+        "response_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/AgentResponseSource"
+        },
+        "text": {
+          "type": "string"
+        },
+        "truncated": {
+          "default": false,
+          "type": "boolean"
+        },
+        "turn_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "response_id",
+        "text",
+        "source",
+        "fidelity",
+        "complete"
       ],
       "type": "object"
     },
@@ -4379,6 +4597,43 @@
           "required": [
             "cmd",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Record a cross-session ask in the sending agent's conversation view. Only the original\nask names the sender. Later reads can refresh an existing copy but cannot create one.",
+          "properties": {
+            "cmd": {
+              "const": "agent-sent",
+              "type": "string"
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "$ref": "#/$defs/AgentRequestInfo"
+            },
+            "sender": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd",
+            "session",
+            "request"
           ],
           "type": "object"
         },
@@ -10312,6 +10567,7 @@
     "agent-reply-later",
     "agent-request-updates",
     "agent-requests",
+    "agent-sent",
     "agent-session-reports",
     "agent-summaries",
     "client-handoff",

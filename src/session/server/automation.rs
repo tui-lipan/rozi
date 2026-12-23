@@ -440,7 +440,8 @@ fn session_worker_permitted(command: &ControlCommand) -> bool {
         | ControlCommand::AgentCancel { .. }
         | ControlCommand::AgentAttach { .. }
         | ControlCommand::AgentAttachCancel { .. } => true,
-        ControlCommand::ListAttachedPanes
+        ControlCommand::AgentSent { .. }
+        | ControlCommand::ListAttachedPanes
         | ControlCommand::PaneReveal { .. }
         | ControlCommand::AgentsOverview
         | ControlCommand::AgentGo { .. }

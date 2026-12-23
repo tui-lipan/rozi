@@ -91,9 +91,15 @@ impl SessionHandles {
     pub(crate) fn of(attachment: &crate::state::Attachment) -> Self {
         let live = live_handles(attachment);
         let asked = attachment.agent_requests.iter().flat_map(|request| {
-            [request.from_handle.as_deref(), request.to_handle.as_deref()]
-                .into_iter()
-                .flatten()
+            [
+                request.from_handle.as_deref(),
+                request
+                    .to_handle
+                    .as_deref()
+                    .filter(|_| request.to_session.is_none()),
+            ]
+            .into_iter()
+            .flatten()
         });
         Self::new(live.iter().map(String::as_str).chain(asked))
     }

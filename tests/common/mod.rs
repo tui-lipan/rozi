@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rozi::platform::ipc::{IpcConnection, IpcEndpoint};
+use rozi::platform::ipc::{IpcConnection, IpcEndpoint, is_busy_error};
 use rozi::session::protocol::{
     ClientMessage, Frame, FrameDecoder, MIN_SUPPORTED_PROTOCOL, PROTOCOL_VERSION, ServerMessage,
     write_control_frame, write_pane_input_frame,
@@ -138,7 +138,18 @@ impl TestConnection {
     }
 
     pub(crate) fn connect(endpoint: &IpcEndpoint) -> Self {
-        Self::new(IpcConnection::connect(endpoint).expect("connect to session server"))
+        // A headless request can take the last waiting Windows pipe instance just
+        // before a test client attaches. Give the listener time to replace it.
+        let deadline = Instant::now() + io_timeout();
+        loop {
+            match IpcConnection::connect(endpoint) {
+                Ok(stream) => return Self::new(stream),
+                Err(err) if is_busy_error(&err) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("connect to session server: {err}"),
+            }
+        }
     }
 
     pub(crate) fn write_control(&mut self, message: &ClientMessage) {

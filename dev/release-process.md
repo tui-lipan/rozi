@@ -14,9 +14,10 @@ A release maintainer needs:
 - Rust 1.96 or newer with Cargo, rustfmt, and Clippy;
 - `cargo-audit` and `cargo-deny`;
 - the GitHub CLI, for inspecting the release after publication;
-- these secrets in the protected `release` environment:
-  - `ROZI_RELEASE_PRIVATE_KEY` — the active signing key's private half;
-  - `OPENAI_API_KEY` — an OpenAI API key for release notes;
+- `ROZI_RELEASE_PRIVATE_KEY`, the active signing key's private half, in the protected `release`
+  environment, which admits only `v*` tags;
+- `OPENAI_API_KEY`, an OpenAI API key for drafting release notes, in the `release-notes`
+  environment, which admits only `master`.
 
 For Developer ID, notarization, and SignPath setup, see
 [Desktop release packages](../packaging/desktop/README.md).
@@ -71,7 +72,18 @@ repository intentionally has no `CHANGELOG.md`; do not recreate one or add per-P
    ```
 
    Delete corpus directories whose generation has left the support window.
-5. Confirm the release commit is on `master` and every commit has a DCO sign-off.
+5. Write the release notes. Start **Draft release notes** and put its `release-notes-draft` artifact
+   in `dev/release-notes/`, or run `tools/release/draft-notes.sh 0.0.44` with your own model access.
+   Delete the previous release's file there.
+
+   ```bash
+   gh workflow run draft-release-notes.yml -f version=0.0.44
+   ```
+
+   Read every entry against the range and correct the file by hand. The checks compare links and
+   structure, so only a reader notices an entry that is untrue. Look for entries that describe
+   something a later change removed. The file becomes the GitHub release and the What's new dialog,
+   and the dialog of a published build cannot be changed.
 6. Run the repository checks:
 
    ```bash
@@ -94,9 +106,20 @@ repository intentionally has no `CHANGELOG.md`; do not recreate one or add per-P
    npm run docs:build
    ```
 
-8. Push the release commit straight to `master` and wait for the normal CI matrix to pass on Linux,
-   macOS, and Windows. A pull request for the version bump only adds runs: a squash merge makes a
-   new commit, and the release is gated on master CI for the exact tagged commit, not on PR CI.
+8. Open a pull request titled `chore(release): prepare v<version>` with the version, the wire corpus
+   and the notes. The required PR description check fails when the notes miss a change on `master`.
+   If something else merges first, update the branch and add its entry.
+9. Squash-merge it and wait for the CI run on `master`, which covers Linux, macOS, and Windows. The
+   release is gated on that run for the exact commit you tag, not on the pull request's CI.
+
+### How the draft is written
+
+`tools/release/draft-notes.sh` passes every candidate commit's subject, link, Summary and changed
+paths to the reviewed OpenCode command in `.opencode/commands/changelog.md`. Rosie writes the notes
+with `openai/gpt-6-luna`, without reading diffs. Obvious isolated CI, test, documentation, and
+release-metadata commits are dropped conservatively; every other commit remains evidence, even with
+a `refactor`, `perf`, or `chore` prefix. Rosie corrects a draft that fails validation up to three
+times.
 
 ## Tag and run the workflow
 
@@ -120,8 +143,7 @@ Other runs of the Release workflow never sign or publish:
 
 - A pull request that changes release infrastructure, `Cargo.toml`, or `Cargo.lock` packages every
   target and checks the release scripts, and leaves tests to CI, which runs them on the same commit.
-  It generates no notes, so every payload embeds `tests/fixtures/release-notes.md` instead and runs
-  the same smoke test a tag does.
+  Every payload embeds `tests/fixtures/release-notes.md` and runs the same smoke test a tag does.
 - A manual run does the same.
 - Ordinary pull requests skip the Release workflow and rely on CI.
 
@@ -139,24 +161,18 @@ stable release before the signing workflow completes.
    from `master` and that the exact tagged SHA already has a completed, successful master CI push
    run. Normal CI does not run again for release tags; this carries forward its formatting, Clippy,
    native test, integration, dependency-policy, and NetBSD cross-check results.
-2. **Release notes.** Before packaging, the release-note job finds the newest published,
-   non-draft `v` tag other than the one being built, resolves both tags to exact commits, and proves
-   the previous release is an ancestor. It passes every candidate commit's metadata and changed
-   paths to the reviewed OpenCode command in `.opencode/commands/changelog.md`. Rosie writes notes
-   from each candidate's subject, link, and Summary using `openai/gpt-6-luna`, without
-   reading diffs. Obvious isolated CI, test, documentation, and release-metadata commits are dropped
-   conservatively; every other commit remains evidence, even with a `refactor`, `perf`, or `chore`
-   prefix.
-3. **Note format.** The generated Markdown is rejected unless it contains non-empty `Added`,
-   `Changed`, `Fixed`, `Desktop`, `Compatibility`, or `Security` sections in that order. `Desktop`
-   lists what only rozi-desktop users see, and every candidate with the `desktop` title scope needs
-   an entry there. The accepted bytes,
-   range metadata, and structured agent input are uploaded once as the `release-notes` workflow
-   artifact. A generation, permission, model, or validation failure stops the release; there is no
-   fallback note style. Every entry must end with the exact links of the candidates it covers: the
-   pull request, or the commit for a direct push. Every user-facing candidate needs an entry. Only
-   a non-breaking `fix` pushed without a pull request may be left out, with a recorded reason that
-   the validation step prints as `left out` in its log.
+2. **Release notes.** Before packaging, the release-note job finds the newest published, non-draft
+   `v` tag other than the one being built, resolves both tags to exact commits, and proves the
+   previous release is an ancestor. It then validates `dev/release-notes/<version>.md` against that
+   range. A missing file stops the release. No model runs here.
+3. **Note format.** The notes are rejected unless they contain non-empty `Added`, `Changed`,
+   `Fixed`, `Desktop`, `Compatibility`, or `Security` sections in that order. `Desktop` lists what
+   only rozi-desktop users see, and every candidate with the `desktop` title scope needs an entry
+   there. Every entry must end with the exact links of the candidates it covers: the pull request,
+   or the commit for a direct push. Every user-facing candidate needs an entry. Only a non-breaking
+   `fix` pushed without a pull request may be left out, with a recorded reason that the validation
+   step prints as `left out` in its log. The accepted bytes, range metadata, and candidate list are
+   uploaded once as the `release-notes` workflow artifact.
 4. **Tests.** None run on the tag. The source check already requires the master CI run for the exact
    commit, which ran `cargo test --locked --no-fail-fast` and compiled every target on Linux, macOS,
    and Windows.
@@ -174,7 +190,7 @@ stable release before the signing workflow completes.
    forwarding, and exit-code propagation. The desktop jobs separately mount the macOS DMGs and
    exercise per-user installation, upgrade, and removal of the Windows MSI.
 8. **Pre-signing checks.** The signing job starts only after the source check, release-script
-   checks, packaging, and note generation succeed. Before reading the private key, it confirms the
+   checks, packaging, and note validation succeed. Before reading the private key, it confirms the
    tag version matches `Cargo.toml`, checks every expected archive is present, and runs
    `relswap trust-check` against the committed trust store.
 9. **Signing.** The workflow generates the manifest and checksums from the final archive bytes,
@@ -427,10 +443,9 @@ built from a commit that already passed the `master` matrix.
 ## Failed release and rollback response
 
 If the workflow fails before publication, inspect the failed job, keep the tag fixed, and rerun the
-unchanged jobs. Release-note generation deliberately gates the release: fix the Google API key,
-quota, model, or transient API failure and rerun the job. Do not write notes by hand or fall back to
-GitHub-generated notes. If source, note policy, generator code, or packaged bytes must change, make
-a new release commit with a new version. Never replace signed assets under an existing version.
+unchanged jobs. If source, notes, or packaged bytes must change, make a new release commit with a new
+version: rename the notes and the wire corpus to it, and add entries for what was merged since.
+Never replace signed assets under an existing version.
 
 If a published release is defective:
 

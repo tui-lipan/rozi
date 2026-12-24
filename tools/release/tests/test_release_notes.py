@@ -1,12 +1,19 @@
+import argparse
+import contextlib
+import io
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools.release.release_notes import (
     SUMMARY_MAX_CHARS,
     Commit,
     ReleaseNotesError,
     check_pull_request,
+    check_release,
     commit_summary,
     exclusion_reason,
     is_breaking,
@@ -480,6 +487,63 @@ class PullRequestCheckTests(unittest.TestCase):
     def test_rejects_a_title_that_is_not_conventional(self):
         self.assertIn("Conventional Commit", check_pull_request("Fix the thing", "")[0])
         self.assertIn("Conventional Commit", check_pull_request("wip: thing", "")[0])
+
+
+class PreparedNotesTests(unittest.TestCase):
+    """A repository released as v0.1.0, with one feature merged since."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
+        self.git("init", "--quiet")
+        self.commit("0.1.0", "chore(release): prepare v0.1.0")
+        self.git("tag", "v0.1.0")
+        Path("src.rs").write_text("", encoding="utf-8")
+        self.commit("0.1.0", "feat(pane): x (#7)")
+        self.base = subprocess.check_output(("git", "rev-parse", "HEAD"), text=True).strip()
+
+    def git(self, *arguments):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        subprocess.run(("git", *identity, *arguments), check=True)
+
+    def commit(self, version, subject):
+        Path("Cargo.toml").write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "--allow-empty", "-m", subject)
+
+    def check(self):
+        releases = [published("v0.1.0", published_at="2026-01-01T00:00:00Z")]
+        with (
+            mock.patch("tools.release.release_notes.github_releases", return_value=releases),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            check_release(argparse.Namespace(repository="o/r", base=self.base))
+
+    def prepare(self, notes):
+        path = Path("dev/release-notes/0.2.0.md")
+        path.parent.mkdir(parents=True)
+        path.write_text(notes, encoding="utf-8")
+        self.commit("0.2.0", "chore(release): prepare v0.2.0")
+
+    def test_ignores_a_pull_request_that_keeps_the_version(self):
+        self.commit("0.1.0", "feat(pane): y")
+        self.check()
+
+    def test_requires_notes_for_a_new_version(self):
+        self.commit("0.2.0", "chore(release): prepare v0.2.0")
+        with self.assertRaisesRegex(ReleaseNotesError, "dev/release-notes/0.2.0.md"):
+            self.check()
+
+    def test_requires_the_notes_to_cover_the_range(self):
+        self.prepare("## Added\n\n- One. ([#8](https://github.com/o/r/pull/8))\n")
+        with self.assertRaisesRegex(ReleaseNotesError, "pull/7\\) is missing"):
+            self.check()
+
+    def test_accepts_notes_that_cover_the_range(self):
+        self.prepare("## Added\n\n- One. ([#7](https://github.com/o/r/pull/7))\n")
+        self.check()
 
 
 class PullRequestUrlTests(unittest.TestCase):

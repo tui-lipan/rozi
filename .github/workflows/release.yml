@@ -27,9 +27,6 @@ on:
       - "src/ops/release_notes.rs"
       - "tests/fixtures/release-notes.md"
       - "tests/fixtures/earlier-release-notes/**"
-      - ".opencode/agents/rosie.md"
-      - ".opencode/commands/changelog.md"
-      - ".opencode/release-notes.json"
       - "tools/release/release_notes.py"
       - "tools/release/tests/test_release_notes.py"
   workflow_dispatch:
@@ -110,29 +107,19 @@ jobs:
           echo "Exact tagged commit passed master CI: $successful_run"
 
   release_notes:
-    name: generate release notes
+    name: release notes
     needs: release_source
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    environment:
-      name: release
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The deterministic range starts at a prior release tag, so a shallow checkout is not
-          # enough. The script resolves both annotated tags to commits and proves ancestry. Do not
-          # leave the workflow token in git config when read-only source access is offered below.
+          # enough. The script resolves both annotated tags to commits and proves ancestry.
           fetch-depth: 0
           persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-
-      - name: Install pinned OpenCode CLI
-        run: npm install --global opencode-ai@1.18.31
 
       - name: Prepare exact release range
         env:
@@ -156,46 +143,12 @@ jobs:
             --to-tag "$GITHUB_REF_NAME" \
             --output earlier-release-notes
 
-      # OpenCode receives no GitHub, signing, or publication token. Its dedicated config permits
-      # reading release-notes-input.md and writing release-notes.md; every other operation is denied.
-      - name: Write user-facing notes
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENCODE_CONFIG: ${{ github.workspace }}/.opencode/release-notes.json
-          OPENCODE_DISABLE_AUTOUPDATE: "true"
-        run: |
-          set -euo pipefail
-          test -n "$OPENAI_API_KEY"
-          # Empty is a valid answer: a release of packaging or tooling fixes has nothing to tell
-          # users, and validation publishes a fixed note for it unless a change needed a note.
-          # The writer is not deterministic. Each retry gets the previous validation error, so it
-          # repairs the draft instead of rolling the dice again. A writer crash (such as a model
-          # server error) spends an attempt and backs off, keeping the last validator feedback.
-          feedback=""
-          for attempt in 1 2 3 4; do
-            rm -f release-notes.md
-            if ! opencode run --variant low --command changelog ${feedback:+"$feedback"}; then
-              echo "::warning::Release notes attempt $attempt: the writer exited with an error"
-              if [ "$attempt" -lt 4 ]; then sleep $((attempt * 20)); fi
-              continue
-            fi
-            if ! test -f release-notes.md; then
-              error="release-notes.md was not written"
-            elif error=$(python3 tools/release/release_notes.py validate \
-              --input release-notes.md \
-              --metadata release-notes-range.json \
-              --output release-notes-checked.md 2>&1); then
-              exit 0
-            fi
-            echo "::warning::Release notes attempt $attempt failed validation: ${error//$'\n'/ }"
-            feedback="Previous draft rejected by the validator: $error"
-          done
-          exit 1
-
-      - name: Validate and freeze generated Markdown
+      # The notes were written and reviewed in the release pull request. A release without them
+      # stops here, and so does one whose notes miss a change that was merged afterwards.
+      - name: Validate and freeze the reviewed notes
         run: |
           python3 tools/release/release_notes.py validate \
-            --input release-notes.md \
+            --input "dev/release-notes/${GITHUB_REF_NAME#v}.md" \
             --metadata release-notes-range.json \
             --output release-notes.md
 

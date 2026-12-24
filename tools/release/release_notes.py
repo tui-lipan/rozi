@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare deterministic release evidence and validate generated release notes."""
+"""Prepare deterministic release evidence and validate release notes."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -30,6 +31,8 @@ SUMMARY_MAX_CHARS = 4_000
 # shows at most this many (`MAX_RELEASES` in src/ops/release_notes.rs), so a release without notes
 # of its own still shows as many.
 EARLIER_RELEASES = 20
+# The reviewed notes of the release being prepared, as `<version>.md`.
+PREPARED_NOTES_DIR = "dev/release-notes"
 PLAIN_TAG_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 # Reviewer-facing sections that never reach the notes, whichever section a PR uses for its summary.
 NON_RELEASE_SECTIONS = {
@@ -766,7 +769,7 @@ def validate_coverage(
             )
     if problems:
         raise ReleaseNotesError(
-            "generated release notes do not match the release range:\n- " + "\n- ".join(problems)
+            "release notes do not match the release range:\n- " + "\n- ".join(problems)
         )
 
 
@@ -792,15 +795,10 @@ def check_pull_request(title: str, body: str) -> list[str]:
     return problems
 
 
-def prepare(arguments: argparse.Namespace) -> None:
-    releases = github_releases(arguments.repository)
-    from_tag = select_previous_release(releases, arguments.to_tag)
+def resolve_range(repository: str, to_tag: str, to_commit: str) -> tuple[str, str]:
+    """The previous release's tag and commit, which `to_commit` has to descend from."""
+    from_tag = select_previous_release(github_releases(repository), to_tag)
     from_commit = resolve_tag(from_tag)
-    to_commit = resolve_tag(arguments.to_tag)
-    if arguments.expected_to_sha and to_commit != arguments.expected_to_sha:
-        raise ReleaseNotesError(
-            f"{arguments.to_tag} resolves to {to_commit}, expected {arguments.expected_to_sha}"
-        )
     try:
         subprocess.run(
             ("git", "merge-base", "--is-ancestor", from_commit, to_commit),
@@ -811,9 +809,23 @@ def prepare(arguments: argparse.Namespace) -> None:
     except subprocess.CalledProcessError as error:
         raise ReleaseNotesError(
             f"previous release {from_tag} ({from_commit}) is not an ancestor of "
-            f"{arguments.to_tag} ({to_commit})"
+            f"{to_tag} ({to_commit})"
         ) from error
+    return from_tag, from_commit
 
+
+def prepare(arguments: argparse.Namespace) -> None:
+    if plain_version(arguments.to_tag) is None:
+        raise ReleaseNotesError(f"{arguments.to_tag} is not a vX.Y.Z release tag")
+    if arguments.to_commit:
+        to_commit = git("rev-parse", "--verify", f"{arguments.to_commit}^{{commit}}").strip()
+    else:
+        to_commit = resolve_tag(arguments.to_tag)
+    if arguments.expected_to_sha and to_commit != arguments.expected_to_sha:
+        raise ReleaseNotesError(
+            f"{arguments.to_tag} resolves to {to_commit}, expected {arguments.expected_to_sha}"
+        )
+    from_tag, from_commit = resolve_range(arguments.repository, arguments.to_tag, to_commit)
     commits = collect_commits(from_commit, to_commit)
     input_path = Path(arguments.input)
     metadata_path = Path(arguments.metadata)
@@ -871,6 +883,27 @@ def validate(arguments: argparse.Namespace) -> None:
         print(f"left out {sha}: {reason}")
 
 
+def package_version(revision: str) -> str:
+    return str(tomllib.loads(git("show", f"{revision}:Cargo.toml"))["package"]["version"])
+
+
+def check_release(arguments: argparse.Namespace) -> None:
+    """Check the notes of a pull request that prepares a release: one that changes the version."""
+    version = package_version("HEAD")
+    if version == package_version(arguments.base):
+        print("the package version does not change, so this prepares no release")
+        return
+    path = Path(PREPARED_NOTES_DIR, f"{version}.md")
+    if not path.is_file():
+        raise ReleaseNotesError(f"version {version} needs its release notes in {path}")
+    base = git("rev-parse", "--verify", f"{arguments.base}^{{commit}}").strip()
+    from_tag, from_commit = resolve_range(arguments.repository, f"v{version}", base)
+    notes, skips = split_skips(path.read_text(encoding="utf-8"))
+    commits = [asdict(commit) for commit in collect_commits(from_commit, base)]
+    validate_coverage(release_body(notes, from_tag), commits, arguments.repository, skips)
+    print(f"{path} covers {from_tag}..v{version}")
+
+
 def check_pr(arguments: argparse.Namespace) -> None:
     body = Path(arguments.body_file).read_text(encoding="utf-8")
     problems = check_pull_request(arguments.title, body)
@@ -886,6 +919,7 @@ def parser() -> argparse.ArgumentParser:
     prepare_parser = commands.add_parser("prepare")
     prepare_parser.add_argument("--repository", required=True)
     prepare_parser.add_argument("--to-tag", required=True)
+    prepare_parser.add_argument("--to-commit", help="the range's end while the tag does not exist")
     prepare_parser.add_argument("--expected-to-sha")
     prepare_parser.add_argument("--input", required=True)
     prepare_parser.add_argument("--metadata", required=True)
@@ -903,6 +937,11 @@ def parser() -> argparse.ArgumentParser:
     validate_parser.add_argument("--output", required=True)
     validate_parser.add_argument("--metadata", required=True)
     validate_parser.set_defaults(function=validate)
+
+    check_release_parser = commands.add_parser("check-release")
+    check_release_parser.add_argument("--repository", required=True)
+    check_release_parser.add_argument("--base", required=True)
+    check_release_parser.set_defaults(function=check_release)
 
     check_pr_parser = commands.add_parser("check-pr")
     check_pr_parser.add_argument("--title", required=True)

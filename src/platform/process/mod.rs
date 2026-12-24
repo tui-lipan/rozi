@@ -570,9 +570,11 @@ mod identity_tests {
             .expect("sleep starts");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let identity = loop {
-            // Until `exec` completes, the child still reports this test binary's arguments.
+            // Until `exec` completes, the child still reports this test binary. It can complete
+            // between reading the name and the arguments, so wait for both.
             let identity = super::identity(child.id()).expect("child is running");
-            if identity.argv0.as_deref() == Some("-sleep") || std::time::Instant::now() > deadline {
+            let started = identity.argv0.as_deref() == Some("-sleep") && identity.name == "sleep";
+            if started || std::time::Instant::now() > deadline {
                 break identity;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));

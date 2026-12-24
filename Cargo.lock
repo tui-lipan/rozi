@@ -1255,9 +1255,9 @@ dependencies = [
 
 [[package]]
 name = "lipan-render"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12b6d967a0405b61e685e8af356e7d3a2ac663399787a29e601b1639d5487825"
+checksum = "3477d5c22c345fe25a46368ba2d802025ecef3b46610570ace435007d1f4f9bd"
 dependencies = [
  "bitflags",
  "unicode-segmentation",
@@ -1266,9 +1266,9 @@ dependencies = [
 
 [[package]]
 name = "lipan-vt"
-version = "0.3.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9008f7207063ffb6a52dc6f3cffccdbe6991bb49deecfbb11274122d37efb7cb"
+checksum = "ce71253f203d222b42e405c2a7b0f270f140a994db1b07c52d87cbe76ef72ba3"
 dependencies = [
  "base64",
  "memchr",
@@ -2496,9 +2496,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui-lipan"
-version = "0.59.0"
+version = "0.60.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8ea14033a7dc18389ba248c8f9dbaa40abd21d8aad4a2ebfa54359c39a5f5bd"
+checksum = "4a17aa4c2872961ddffb1817c91644e7d7b2619eadf1ba8f29daa7464382de6c"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -2545,9 +2545,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.59.0"
+version = "0.60.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a3031c75f8ae9ce77bf6fe4cf9e09f0ae95bf81037cfec6b8f416108187c56b"
+checksum = "e660e4896acce173c3024290b3ec21f9afc5d9d4035c698cb02a8e2a9588aeff"
 dependencies = [
  "proc-macro2",
  "quote",

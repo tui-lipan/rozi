@@ -23,6 +23,10 @@ python3 tools/release/release_notes.py prepare \
 export OPENCODE_CONFIG="$PWD/.opencode/release-notes.json"
 export OPENCODE_DISABLE_AUTOUPDATE=true
 
+# OpenCode installs its plugin toolkit from npm while it runs, and no setting turns that off. The
+# install can block it for minutes and use up the runner's memory. The writer has no plugins, so an
+# unreachable registry makes the install fail at once and does no harm.
+#
 # An empty draft is a valid answer: a release of packaging or tooling fixes has nothing to tell
 # users. The writer is not deterministic. Each retry gets the previous validation error, so it
 # repairs the draft instead of rolling the dice again. A writer crash (such as a model server
@@ -30,8 +34,8 @@ export OPENCODE_DISABLE_AUTOUPDATE=true
 feedback=""
 for attempt in 1 2 3 4; do
   rm -f release-notes.md
-  if ! env -u GH_TOKEN -u GITHUB_TOKEN \
-    opencode run --variant low --command changelog ${feedback:+"$feedback"}; then
+  if ! env -u GH_TOKEN -u GITHUB_TOKEN npm_config_registry=http://127.0.0.1:9 \
+    opencode run --variant low --command changelog ${feedback:+"$feedback"} < /dev/null; then
     echo "attempt $attempt: the writer exited with an error" >&2
     if [ "$attempt" -lt 4 ]; then sleep $((attempt * 20)); fi
     continue

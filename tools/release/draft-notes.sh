@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Draft the notes of a release that has no tag yet: tools/release/draft-notes.sh <version> [commit]
+#
+# Writes dev/release-notes/<version>.md for the release pull request. It needs full history with
+# tags, the GitHub CLI, OpenCode, and access to the model that .opencode/commands/changelog.md names.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+version="${1:?usage: tools/release/draft-notes.sh <version> [commit]}"
+commit="${2:-HEAD}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work" release-notes-input.md release-notes.md' EXIT
+
+python3 tools/release/release_notes.py prepare \
+  --repository tui-lipan/rozi \
+  --to-tag "v$version" \
+  --to-commit "$commit" \
+  --input release-notes-input.md \
+  --metadata "$work/range.json"
+
+# The dedicated config permits reading release-notes-input.md and writing release-notes.md; every
+# other operation is denied.
+export OPENCODE_CONFIG="$PWD/.opencode/release-notes.json"
+export OPENCODE_DISABLE_AUTOUPDATE=true
+
+# An empty draft is a valid answer: a release of packaging or tooling fixes has nothing to tell
+# users. The writer is not deterministic. Each retry gets the previous validation error, so it
+# repairs the draft instead of rolling the dice again. A writer crash (such as a model server
+# error) spends an attempt and backs off, keeping the last validator feedback.
+feedback=""
+for attempt in 1 2 3 4; do
+  rm -f release-notes.md
+  if ! env -u GH_TOKEN -u GITHUB_TOKEN \
+    opencode run --variant low --command changelog ${feedback:+"$feedback"}; then
+    echo "attempt $attempt: the writer exited with an error" >&2
+    if [ "$attempt" -lt 4 ]; then sleep $((attempt * 20)); fi
+    continue
+  fi
+  if ! test -f release-notes.md; then
+    error="release-notes.md was not written"
+  elif error=$(python3 tools/release/release_notes.py validate \
+    --input release-notes.md \
+    --metadata "$work/range.json" \
+    --output "$work/checked.md" 2>&1); then
+    mkdir -p dev/release-notes
+    # Keep the writer's file rather than the validated body: skip lines have to stay in it.
+    cp release-notes.md "dev/release-notes/$version.md"
+    echo "wrote dev/release-notes/$version.md"
+    exit 0
+  fi
+  echo "attempt $attempt failed validation: $error" >&2
+  feedback="Previous draft rejected by the validator: $error"
+done
+exit 1

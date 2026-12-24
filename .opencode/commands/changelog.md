@@ -25,6 +25,11 @@ the difference between those two releases.
   it under Fixed or on its own, because no release had the feature without it. For example, when one
   candidate adds a log viewer and a later one keeps the log viewer's scroll position, write one
   Added entry, "A log viewer ... keeps its position when resized. ([#1](url), [#2](url))".
+- Candidates are listed oldest first. When a later one removes, replaces, or contradicts something an
+  earlier Summary says, the earlier text is out of date, even where it only says what stays the same.
+  Describe the state at the TO tag once and end that entry with both links. For example, when one
+  Summary says that builds keep two engines and a later one removes an engine, write only the entry
+  about the removal and give it both links.
 - A candidate that repairs a break which began inside the range, such as a build failure after two
   merges, is nothing to the reader. Skip it when you may. Otherwise add its link to the entry of the
   candidate it repairs, and do not mention the break.
@@ -135,7 +140,7 @@ lines. Do not write a placeholder.
 Before you finish, go through the Checklist at the end of the input line by line. Each link is either
 on an entry or, where the line offers one, replaced by that skip line with your reason. Leaving a
 link out without its skip line rejects the release. Also check that every link is an exact copy and
-that no entry describes a problem the FROM release did not have.
+that no entry describes a problem the FROM release did not have or something a later candidate undid.
 
 Write the final Markdown to `release-notes.md`. Do not modify any other file.
 

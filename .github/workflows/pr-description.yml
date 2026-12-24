@@ -19,6 +19,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Release notes cover everything since the previous release's tag.
+          fetch-depth: 0
+          filter: blob:none
 
       # Squash merges copy the title and body into history, and release notes are written from
       # them. A problem can be fixed here by editing the PR, but not after the merge.
@@ -31,3 +35,13 @@ jobs:
           python3 tools/release/release_notes.py check-pr \
             --title "$PR_TITLE" \
             --body-file "$RUNNER_TEMP/pr-body.md"
+
+      # A pull request that changes the version prepares a release, and carries its notes. The first
+      # parent of the merge commit is the base, so every change already on master needs its entry.
+      - name: Check the notes of a release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release/release_notes.py check-release \
+            --repository "$GITHUB_REPOSITORY" \
+            --base HEAD^1

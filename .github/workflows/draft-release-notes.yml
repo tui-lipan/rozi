@@ -1,0 +1,52 @@
+name: Draft release notes
+
+# Started by hand on master while preparing a release. The draft goes into the release pull request
+# as dev/release-notes/<version>.md, where it is reviewed and corrected. Nothing is published here.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version being prepared, such as 0.5.2
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    name: draft release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Holds OPENAI_API_KEY and admits only master. The `release` environment admits only tags.
+    environment: release-notes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The range starts at the previous release's tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install pinned OpenCode CLI
+        run: npm install --global opencode-ai@1.18.31
+
+      - name: Draft the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY"
+          tools/release/draft-notes.sh "$VERSION"
+          cat "dev/release-notes/$VERSION.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes-draft
+          path: dev/release-notes/*.md
+          if-no-files-found: error
+          retention-days: 14

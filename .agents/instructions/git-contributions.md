@@ -45,5 +45,6 @@ The PR description check requires Summary for `feat`, `fix`, `perf` and breaking
 ## Releases
 
 Follow [the release checklist](../../dev/release-process.md#prepare-the-release) for versioning,
-wire fixtures, signing and publication. GitHub Releases is the only changelog. Keep release-note
-structure in [the changelog command](../../.opencode/commands/changelog.md).
+wire fixtures, notes, signing and publication. A release PR carries its reviewed notes in
+`dev/release-notes/`. GitHub Releases is the only changelog. Keep release-note structure in
+[the changelog command](../../.opencode/commands/changelog.md).

@@ -8,9 +8,11 @@ use super::schema::{
 };
 use tui_lipan::KeyBinding;
 
+mod action_schema;
 mod actions;
 mod advice;
-pub(crate) use actions::{ExtensionAction, action_schema_validator};
+pub(crate) use action_schema::ActionSchema;
+pub(crate) use actions::ExtensionAction;
 mod authoring;
 mod contributions;
 mod diagnostics;

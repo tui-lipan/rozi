@@ -410,6 +410,7 @@ pub struct State {
     /// Started creates, removals, and unlocks, oldest first. Only the front one has been sent to
     /// its host; the rest wait their turn.
     pub worktree_operations: std::collections::VecDeque<WorktreeOperation>,
+    pub(crate) worktree_warnings: HashMap<String, WorktreeRemovalWarning>,
     pub worktree_lists: WorktreeListCache,
     pub worktree_statuses: WorktreeStatusCache,
     pub next_worktree_request_id: u64,
@@ -898,6 +899,7 @@ impl State {
             git_diff: None,
             next_git_diff_request: 0,
             worktree_operations: std::collections::VecDeque::new(),
+            worktree_warnings: HashMap::new(),
             worktree_lists: WorktreeListCache::default(),
             worktree_statuses: WorktreeStatusCache::default(),
             next_worktree_request_id: 1,
@@ -1065,6 +1067,37 @@ impl State {
         } else {
             self.background.get(&operation.epoch)
         }
+    }
+
+    pub(crate) fn worktree_needs_force(
+        &self,
+        cwd: &str,
+        tree: &crate::git::worktrees::WorktreeInfo,
+    ) -> bool {
+        self.worktree_warnings
+            .get(&tree.path)
+            .is_some_and(|warning| {
+                warning.cwd == cwd
+                    && warning.branch == tree.branch
+                    && self
+                        .current()
+                        .session_client
+                        .as_ref()
+                        .is_some_and(|client| warning.connection.is(client))
+            })
+    }
+
+    pub(crate) fn refresh_worktree_warnings(
+        &mut self,
+        cwd: &str,
+        trees: &[crate::git::worktrees::WorktreeInfo],
+    ) {
+        self.worktree_warnings.retain(|path, warning| {
+            warning.cwd == cwd
+                && trees
+                    .iter()
+                    .any(|tree| tree.path == *path && tree.branch == warning.branch)
+        });
     }
 
     /// Whether the checkout at `path` on `target` is being removed, or is queued to be.

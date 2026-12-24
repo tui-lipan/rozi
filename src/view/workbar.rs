@@ -1351,16 +1351,7 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
                 .fg(crate::ops::theme::chrome_label_fg(theme, fill))
                 .bg(fill),
         )
-        .active_style({
-            let active_bg = theme
-                .extension::<crate::state::RoziChrome>()
-                .and_then(|chrome| chrome.workspace_active)
-                .unwrap_or(theme.border_active);
-            Style::new()
-                .fg(crate::ops::theme::chrome_label_fg(theme, active_bg))
-                .bg(active_bg)
-                .bold()
-        })
+        .active_style(crate::view::active_tab_style(theme, true))
         // A relative transform, not an absolute color: an alerting tab carries its own background,
         // and `bg(panel.elevate_by(..))` would resolve to a fixed panel-derived color that overwrites
         // it, so hovering a marked tab would drop the alert. `Elevate` stacks on whatever the tab

@@ -194,8 +194,8 @@ fn peer_form_row(ctx: &Context<AppRoot>, form: &PeerFormState, field: PeerFormFi
                 .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
                 .focus_style(
                     Style::new()
-                        .fg(theme.border_active)
-                        .bg(theme.surface.element),
+                        .bg(theme.surface.element)
+                        .patch(input_focus_style(theme)),
                 )
                 .selection_style(theme.text_selection)
                 .width(Length::Flex(1))

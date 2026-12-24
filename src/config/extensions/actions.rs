@@ -1,6 +1,9 @@
 //! `[[actions]]`: operations a session runs for a caller, with JSON arguments and a JSON result.
+use std::sync::Arc;
+
 use serde::Deserialize;
 
+use super::action_schema::ActionSchema;
 use crate::config::LaunchTemplate;
 use crate::control::{ACTION_DEADLINE_MAX_MS, ActionConcurrency, ActionInfo};
 
@@ -12,6 +15,8 @@ const DEFAULT_DEADLINE_MS: u64 = 30_000;
 pub(crate) struct ExtensionAction {
     pub info: ActionInfo,
     pub launch: LaunchTemplate,
+    pub args: Arc<ActionSchema>,
+    pub result: Arc<ActionSchema>,
     /// Whether `{}` satisfies the arguments schema, which is what a palette can send.
     pub runs_without_arguments: bool,
 }
@@ -88,8 +93,8 @@ fn validate_action(action: ExtensionActionFile, id: String) -> Result<ExtensionA
     if !errors.is_empty() {
         return Err(errors.join("; "));
     }
-    let args = compile_schema(&action.args_schema)?;
-    compile_schema(&action.result_schema)?;
+    let args = compile_schema("args_schema", &action.args_schema)?;
+    let result = compile_schema("result_schema", &action.result_schema)?;
     let runs_without_arguments = args.is_valid(&serde_json::json!({}));
     Ok(ExtensionAction {
         info: ActionInfo {
@@ -101,27 +106,18 @@ fn validate_action(action: ExtensionActionFile, id: String) -> Result<ExtensionA
             concurrency: action.concurrency,
         },
         launch: LaunchTemplate::Direct(action.exec),
+        args: Arc::new(args),
+        result: Arc::new(result),
         runs_without_arguments,
     })
 }
 
-fn compile_schema(schema: &serde_json::Value) -> Result<jsonschema::Validator, String> {
+fn compile_schema(field: &str, schema: &serde_json::Value) -> Result<ActionSchema, String> {
     let encoded = serde_json::to_vec(schema).map_err(|error| error.to_string())?;
     if encoded.len() > MAX_SCHEMA_BYTES {
         return Err(format!(
-            "a schema may contain at most {MAX_SCHEMA_BYTES} bytes"
+            "{field}: a schema may contain at most {MAX_SCHEMA_BYTES} bytes"
         ));
     }
-    action_schema_validator(schema)
-        .map_err(|error| format!("invalid or externally referenced schema: {error}"))
-}
-
-/// Compile an action's schema. Offline: a schema may not refer to anything outside itself.
-pub(crate) fn action_schema_validator(
-    schema: &serde_json::Value,
-) -> Result<jsonschema::Validator, String> {
-    jsonschema::options()
-        .offline()
-        .build(schema)
-        .map_err(|error| error.to_string())
+    ActionSchema::compile(schema).map_err(|error| format!("invalid {field}: {error}"))
 }

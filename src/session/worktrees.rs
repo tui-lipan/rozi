@@ -48,6 +48,10 @@ pub(crate) fn execute(request: WorktreeRequest, directory: Option<&Path>) -> Wor
                 }
             })
         }
+        WorktreeRequest::CheckRemove { cwd, path } => {
+            worktrees::removal_warning(Path::new(&cwd), Path::new(&path))
+                .map(|warning| WorktreeResult::RemovalChecked { warning })
+        }
         WorktreeRequest::Remove {
             cwd,
             path,

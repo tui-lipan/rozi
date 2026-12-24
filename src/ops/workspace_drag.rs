@@ -181,7 +181,7 @@ fn picture(state: &State, slot: usize, viewport: tui_lipan::Rect) -> Option<Vec<
     let rgb = |color: tui_lipan::Color| color.to_rgb_or(tui_lipan::Color::Black);
     let theme = &state.theme;
     let mut canvas = Pixels::filled(px(cols), px(rows * 2.0), rgb(theme.surface.backdrop));
-    let active = rgb(theme.border_active);
+    let active = rgb(crate::ops::theme::pane_focus_color(theme));
     let inactive = match theme.border.fg {
         Some(tui_lipan::Paint::Solid(color) | tui_lipan::Paint::Alpha { color, .. }) => rgb(color),
         _ => active,

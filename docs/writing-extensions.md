@@ -515,8 +515,8 @@ concurrency = "singleton"
 | `id` | string | required; called as `<extension>.<id>` |
 | `title` | string | required |
 | `exec` | string array | required; a name on the host's `PATH` or a `./` path inside the extension |
-| `args_schema` | JSON Schema | required; `{}` accepts anything |
-| `result_schema` | JSON Schema | required; `{}` accepts anything |
+| `args_schema` | [schema](#action-schemas) | required; `{}` accepts anything |
+| `result_schema` | [schema](#action-schemas) | required; `{}` accepts anything |
 | `deadline_ms` | 1 to 600000 | `30000` |
 | `concurrency` | `parallel` or `singleton` | `parallel` |
 | `placement` | `session` | `session` |
@@ -531,8 +531,7 @@ rozi --session work actions list --format json   # every deployed action, with i
 Each call starts one process, in the deployed extension's directory. It reads its arguments from
 stdin and prints one JSON value to stdout, then exits with status 0. Anything else it wants to say
 goes to stderr, which is kept in the extension's [log](#read-an-extensions-logs). Arguments and
-results may each be at most 512 KiB, and each is checked against its schema. A schema cannot refer
-to anything outside itself.
+results may each be at most 512 KiB, and each is checked against its [schema](#action-schemas).
 
 ```python
 #!/usr/bin/env python3
@@ -562,6 +561,22 @@ times out if its deadline comes first, so close stdout in anything you leave beh
 
 An action that accepts `{}` appears in the command palette of UIs attached to that session, except
 read-only ones. The palette calls it with `{}` and reports whether it finished.
+
+### Action schemas
+
+`args_schema` and `result_schema` are [JSON Schema 2020-12](https://json-schema.org/draft/2020-12),
+at most 64 KiB each, with these limits:
+
+- `$ref` points inside the same schema, as in `#/$defs/name`. `$anchor`, `$dynamicRef` and a nested
+  `$id` are not supported.
+- `unevaluatedProperties` and `unevaluatedItems` are not supported. Use `additionalProperties` and
+  `items`.
+- `pattern` and `patternProperties` have no lookaround, backreferences or `\p{…}` classes,
+  and `\s` matches ASCII whitespace only.
+- `format` describes a value and is not checked. Use `pattern` to enforce one.
+
+`rozi extensions check` rejects a schema with an unknown or unsupported keyword, so a misspelled one
+is not silently ignored. Start the name of your own keywords with `x-`.
 
 ## Settings
 

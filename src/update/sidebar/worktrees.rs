@@ -184,13 +184,6 @@ pub(crate) fn listed(ctx: &mut Context<AppRoot>, result: WorktreeResult) -> Upda
             worktrees,
             sessions,
         } => {
-            if listing
-                .force_remove
-                .as_ref()
-                .is_some_and(|path| !worktrees.iter().any(|tree| &tree.path == path))
-            {
-                listing.force_remove = None;
-            }
             let unchanged = listing.loaded
                 && listing.error.is_none()
                 && listing.entries == worktrees
@@ -200,6 +193,7 @@ pub(crate) fn listed(ctx: &mut Context<AppRoot>, result: WorktreeResult) -> Upda
             listing.loaded = true;
             listing.list_refresh.completed(false, false);
             listing.error = None;
+            ctx.state.refresh_worktree_warnings(&cwd, &worktrees);
             ctx.state.worktree_lists.put(target, cwd, worktrees);
             if unchanged {
                 // The periodic refresh usually finds nothing new; skip the repaint.
@@ -762,6 +756,74 @@ mod tests {
     }
 
     #[test]
+    fn queued_sidebar_removal_skips_a_refusal_without_stealing_the_next_press() {
+        crate::test_support::on_large_stack(|| {
+            for supported in [true, false] {
+                let (mut backend, outbound) = backend();
+                if !supported {
+                    let client = &mut backend.state_mut().current_mut().session_client;
+                    *client = Some(client.take().unwrap().with_capabilities(Default::default()));
+                }
+                nudge(&mut backend);
+                let (id, _) = sent_worktree_requests(&outbound).remove(0);
+                list(&mut backend, id);
+                let second = "/src/repo-worktrees/second";
+                let third = "/src/repo-worktrees/third";
+                backend
+                    .state_mut()
+                    .sidebar
+                    .worktrees
+                    .entries
+                    .extend([tree(second, true), tree(third, true)]);
+                let close = |index| Msg::SidebarRowClose { panel: 0, index };
+                for index in [2, 2, 3, 3, 4] {
+                    backend.dispatch(close(index)).unwrap();
+                }
+                let epoch = backend.state().runtime_epoch;
+                let sent = sent_worktree_requests(&outbound);
+                assert_eq!(sent.len(), if supported { 2 } else { 1 });
+                if supported {
+                    assert!(
+                        matches!(&sent[1].1, WorktreeRequest::CheckRemove { path, .. } if path == second)
+                    );
+                    backend
+                        .dispatch(Msg::SessionWorktreeResult {
+                            epoch,
+                            request_id: sent[1].0,
+                            result: WorktreeResult::RemovalChecked {
+                                warning: Some("ignored .env".into()),
+                            },
+                        })
+                        .unwrap();
+                }
+                backend
+                    .dispatch(Msg::SessionWorktreeResult {
+                        epoch,
+                        request_id: sent[0].0,
+                        result: WorktreeResult::Failed {
+                            message: "dirty, use --force".into(),
+                        },
+                    })
+                    .unwrap();
+                assert_eq!(
+                    backend.state().sidebar.pending_row_close,
+                    Some(crate::state::SidebarClose::Worktree {
+                        path: third.into(),
+                        force: false
+                    })
+                );
+                backend.dispatch(close(4)).unwrap();
+                let next = sent_worktree_requests(&outbound);
+                let expected = if supported { third } else { second };
+                assert!(
+                    next.iter().any(|(_, request)| matches!(request, WorktreeRequest::Remove { path, force: false, .. } if path == expected)),
+                    "{next:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
     fn a_checkout_is_removed_on_the_second_press_and_a_dirty_one_rearms_to_force() {
         crate::test_support::on_large_stack(|| {
             let (mut backend, outbound) = backend();
@@ -805,10 +867,7 @@ mod tests {
                 })
                 .unwrap();
             let state = backend.state();
-            assert_eq!(
-                state.sidebar.worktrees.force_remove.as_deref(),
-                Some(LINKED)
-            );
+            assert!(state.worktree_needs_force(REPO, &tree(LINKED, true)));
             assert_eq!(
                 state.sidebar.pending_row_close,
                 Some(crate::state::SidebarClose::Worktree {

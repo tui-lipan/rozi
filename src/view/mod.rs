@@ -102,6 +102,24 @@ pub(crate) fn scrolling_tab_bar(theme: &Theme, strip: Color) -> DraggableTabBar 
         )
 }
 
+/// Workspace tabs may override the fill shared by all tab bars.
+fn active_tab_style(theme: &Theme, workspace: bool) -> Style {
+    let fill = theme
+        .extension::<crate::state::RoziChrome>()
+        .and_then(|chrome| {
+            if workspace {
+                chrome.workspace_active.or(chrome.tab_active)
+            } else {
+                chrome.tab_active
+            }
+        })
+        .unwrap_or(theme.border_active);
+    Style::new()
+        .fg(crate::ops::theme::chrome_label_fg(theme, fill))
+        .bg(fill)
+        .bold()
+}
+
 pub(crate) const STRIP_LIFT: f32 = 0.05;
 
 pub(crate) fn strip_background(theme: &Theme, follow_terminal: bool, host: Color) -> Color {
@@ -791,8 +809,42 @@ pub(crate) fn picker_selection_cap_glyphs(config: &crate::config::Config) -> (St
         .unwrap_or_default()
 }
 
-pub(crate) fn picker_selection_cap_style(theme: &Theme, fill: Color) -> Style {
-    Style::new().fg(fill).bg(theme.surface.element)
+/// Keep the overlay's default focus color unless the theme styles focused inputs.
+fn input_focus_style(theme: &Theme) -> Style {
+    Style::new()
+        .fg(theme.border_active)
+        .patch(theme.role(tui_lipan::style::ThemeRole::InputFocusContent))
+}
+
+fn picker_selection_fill(theme: &Theme) -> Color {
+    theme
+        .extension::<crate::state::RoziChrome>()
+        .and_then(|chrome| chrome.picker_selection)
+        .unwrap_or(theme.border_active)
+}
+
+/// Resolve the row and its end caps together, including an armed action's warning color.
+struct PickerSelection {
+    row: Style,
+    cap: Style,
+}
+
+fn picker_selection(theme: &Theme, pending_accent: Option<Color>) -> PickerSelection {
+    let (fill, ink) = match pending_accent {
+        Some(color) => (
+            color,
+            tui_lipan::utils::color_contrast::readable_text_color(None, color),
+        ),
+        None => (picker_selection_fill(theme), theme.surface.backdrop),
+    };
+    PickerSelection {
+        row: Style::new()
+            .fg(ink)
+            .bg(fill)
+            .bold()
+            .contrast_policy(ContrastPolicy::BlackOrWhite),
+        cap: Style::new().fg(fill).bg(theme.surface.element),
+    }
 }
 
 pub(crate) fn shared_search_palette<T: Clone + PartialEq>(
@@ -801,12 +853,7 @@ pub(crate) fn shared_search_palette<T: Clone + PartialEq>(
     highlight_matches: bool,
 ) -> SearchPalette<T> {
     let theme = &ctx.state.theme;
-    let selection_fill = theme.border_active;
-    let selection_style = Style::new()
-        .fg(theme.surface.backdrop)
-        .bg(selection_fill)
-        .bold()
-        .contrast_policy(ContrastPolicy::BlackOrWhite);
+    let selection = picker_selection(theme, None);
     let (selection_left, selection_right) = picker_selection_cap_glyphs(&ctx.state.config);
     let input_style = theme.primary.patch(Style::new().bg(theme.surface.element));
 
@@ -842,8 +889,8 @@ pub(crate) fn shared_search_palette<T: Clone + PartialEq>(
         .input_divider_join_frame(false)
         .input_focus_style(
             Style::new()
-                .fg(theme.border_active)
-                .bg(theme.surface.element),
+                .bg(theme.surface.element)
+                .patch(input_focus_style(theme)),
         )
         .input_placeholder_style(fg_only(&theme.muted))
         .list_border(false)
@@ -852,10 +899,10 @@ pub(crate) fn shared_search_palette<T: Clone + PartialEq>(
         .list_selection_full_width(true)
         .list_selection_symbol(selection_left)
         .list_selection_symbol_right(selection_right)
-        .list_selection_symbol_style(picker_selection_cap_style(theme, selection_fill))
+        .list_selection_symbol_style(selection.cap)
         .list_unselected_symbol("")
-        .list_selection_style(selection_style)
-        .list_unfocused_selection_style(selection_style)
+        .list_selection_style(selection.row)
+        .list_unfocused_selection_style(selection.row)
         .list_item_hover_style(Style::new().bg(theme.surface.element.elevate_by(0.08)))
         .list_item_horizontal_padding((0, 1))
         .list_header_horizontal_padding((0, 1))
@@ -895,6 +942,30 @@ pub(crate) fn search_entries_with_groups<T>(
 mod grouped_search_tests {
     use super::search_entries_with_groups;
     use tui_lipan::SearchEntry;
+
+    #[test]
+    fn custom_highlights_preserve_workspace_and_warning_priority() {
+        use crate::state::{RoziChrome, ThemePreset};
+        use tui_lipan::Color;
+
+        let theme = ThemePreset::ROZI.theme().with_extension(RoziChrome {
+            workspace_active: Some(Color::Yellow),
+            tab_active: Some(Color::Cyan),
+            picker_selection: Some(Color::Blue),
+            ..Default::default()
+        });
+        assert_eq!(
+            super::active_tab_style(&theme, true).resolved_bg(),
+            Some(Color::Yellow)
+        );
+        assert_eq!(
+            super::active_tab_style(&theme, false).resolved_bg(),
+            Some(Color::Cyan)
+        );
+        let warning = super::picker_selection(&theme, Some(theme.status.error));
+        assert_eq!(warning.row.resolved_bg(), Some(theme.status.error));
+        assert_eq!(warning.cap.resolved_fg(), Some(theme.status.error));
+    }
 
     #[test]
     fn grouped_search_entries_have_one_spacer_between_groups() {

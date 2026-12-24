@@ -180,7 +180,7 @@ The other top-level fields are:
 | `hex_area` | `focus`, `cursor` styles |
 | `terminal` | `focus` style, `ansi` slot overrides |
 | `colors` | Named color literals, referenced with `$name` |
-| `rozi` | `header`, `pane_focus`, `workspace_active`, and `label` colors, plus `pane_focus_gradient` |
+| `rozi` | [Interface colors](#customize-rozi-chrome) and `pane_focus_gradient` |
 | `scrollbar` | `track`, `thumb`, `thumb_focus` colors |
 | `splitter` | `hover`, `active` colors |
 
@@ -214,11 +214,22 @@ Solid colors can be written as:
 Style color fields also accept `"#RRGGBBAA"` and `rgba(r,g,b,a)`. Alpha is an integer from 0 to 255
 or a decimal from `0.0` to `1.0`.
 
-### Customize Rozi chrome
+### Customize rozi chrome
 
-Set a solid `rozi.pane_focus` for the focused pane border and `rozi.workspace_active` for the
-selected tab fill. `rozi.label` sets the preferred text color for workspace tabs and badges.
-Rozi adjusts it for contrast against each fill.
+Use solid colors in `[rozi]` to distinguish the focused pane, active tab and selected command.
+These settings leave the terminal palette and text selection unchanged.
+
+| Color | Controls | Default |
+| --- | --- | --- |
+| `header` | Headings, directories and section titles | Inherited rozi header or accent |
+| `pane_focus` | Focused pane border and highlighted title bar | `border_active` |
+| `tab_active` | Active sidebar, picker and workspace tabs | `border_active` |
+| `workspace_active` | Active workspace tab only | `tab_active` |
+| `picker_selection` | Selected picker and context menu rows, focused dialog buttons and the sidebar keyboard cursor tint | `border_active` |
+| `label` | Preferred text color for tabs and badges, adjusted for contrast | `surface.menu` |
+
+Actions awaiting confirmation keep their warning or error color. Use `[input.focus]` to style
+the focused search field separately from the selected row.
 
 ```toml
 extends = "rozi"
@@ -230,7 +241,9 @@ copper = "#E8A77A"
 [rozi]
 header = "$copper"
 pane_focus = "$patina"
+tab_active = "#B8A4CB"
 workspace_active = "$patina"
+picker_selection = "$copper"
 label = "#172326"
 
 [rozi.pane_focus_gradient]

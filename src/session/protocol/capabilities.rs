@@ -118,11 +118,13 @@ pub enum Capability {
     /// [`super::ClientMessage::RelayedControlResult`]. Lets an agent on a session's host split
     /// a pane while the window arranging the session runs on another machine.
     ControllerRelay,
+    /// Check a queued removal for local changes while earlier mutations run.
+    WorktreeRemovalCheck,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 28] = [
+    pub const ALL: [Capability; 29] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -151,6 +153,7 @@ impl Capability {
         Capability::SpawnAgentResume,
         Capability::SplitDirection,
         Capability::WindowWorkspaces,
+        Capability::WorktreeRemovalCheck,
     ];
 
     /// The name this capability travels under.
@@ -183,6 +186,7 @@ impl Capability {
             Capability::RemoteAskerAddress => "remote-asker-address",
             Capability::NativePaneSnapshot1 => "native-pane-snapshot-1",
             Capability::MinimizedPanes => "minimized-panes",
+            Capability::WorktreeRemovalCheck => "worktree-removal-check",
             Capability::ControllerRelay => "controller-relay",
         }
     }
@@ -213,7 +217,7 @@ impl Capability {
             | Self::RemoteAskerAddress
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
-            Self::AgentSent | Self::ControllerRelay => "0.4.1",
+            Self::AgentSent | Self::ControllerRelay | Self::WorktreeRemovalCheck => "0.4.1",
         }
     }
 
@@ -311,6 +315,16 @@ pub struct GatedValue {
 
 /// Every vocabulary value added within this generation. Empty at the start of a generation.
 pub const GATED_VOCABULARY: &[GatedValue] = &[
+    GatedValue {
+        vocabulary: "WorktreeRequest",
+        value: "check-remove",
+        capability: Capability::WorktreeRemovalCheck,
+    },
+    GatedValue {
+        vocabulary: "WorktreeResult",
+        value: "removal-checked",
+        capability: Capability::WorktreeRemovalCheck,
+    },
     GatedValue {
         vocabulary: "AgentRequestState",
         value: "delivered",

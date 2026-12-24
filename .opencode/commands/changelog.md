@@ -1,7 +1,7 @@
 ---
 description: Generate the canonical GitHub Release notes from an exact commit range
 agent: rosie
-model: openai/gpt-6-luna
+model: openai/gpt-6-luna#low
 ---
 
 Create `release-notes.md` from `release-notes-input.md`.

@@ -33,6 +33,8 @@ Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `
   on the branch to force macOS. The required check is `test results`, not a per-platform job.
   [A retry workflow](../../.github/workflows/retry-runner-shortage.yml) reruns jobs that GitHub
   cancelled for lack of a runner.
+- The required `windows installer` check tests the MSI with stand-in programs. The release workflow
+  repeats it with the real ones.
 - For release-only code use `cargo check --locked --release`. Build the gated launcher with
   `cargo build --locked --release --features windows-launcher --bin rozi-launcher`.
 - Regenerate control and session schemas with

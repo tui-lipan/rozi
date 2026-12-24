@@ -1,0 +1,10 @@
+{
+  "relay_id": 1,
+  "response": {
+    "code": "not-controller",
+    "data": null,
+    "error": "example",
+    "ok": false
+  },
+  "type": "relayed-control-result"
+}

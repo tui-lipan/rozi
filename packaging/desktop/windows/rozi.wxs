@@ -21,6 +21,10 @@
             <Component Id="RoziLauncher" Guid="691145C2-0203-4DFE-B447-896990FC467D" Win64="yes">
               <File Id="RoziDesktopLauncher" Name="rozi-desktop.exe"
                     Source="$(var.Payload)\rozi-desktop-launcher.exe" />
+              <!-- Windows Installer cannot move a file out of the private bin/ to back it up when a
+                   repair overwrites it. Removing the launcher first makes the repair install it
+                   as a new file. -->
+              <RemoveFile Id="ReplaceLauncher" Name="rozi-desktop.exe" On="install" />
               <Shortcut Id="RoziStartMenu" Directory="ProgramMenuFolder" Name="rozi"
                         Target="[#RoziDesktopLauncher]" WorkingDirectory="BINFOLDER" Icon="rozi.ico">
                 <ShortcutProperty Key="System.AppUserModel.ID" Value="dev.tui_lipan.rozi" />

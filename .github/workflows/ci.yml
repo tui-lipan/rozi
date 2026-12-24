@@ -194,6 +194,32 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --manifest-path desktop/Cargo.toml --locked --no-fail-fast
 
+  # A required check, so it runs on every pull request and keeps a fixed name. Small stand-in
+  # programs replace the real payload and keep it to about a minute. `release.yml` runs the same
+  # script on the real installer.
+  windows-installer:
+    name: windows installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, upgrade, repair and uninstall
+        shell: pwsh
+        run: |
+          'fn main() { println!("rozi 1.0.0"); }' | Set-Content stand-in.rs
+          rustc stand-in.rs -o stand-in.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the stand-in program' }
+          New-Item -ItemType Directory payload | Out-Null
+          foreach ($name in 'rozi.exe', 'rozi-desktop.exe', 'rozi-desktop-launcher.exe', 'conpty.dll', 'OpenConsole.exe') {
+            Copy-Item stand-in.exe "payload/$name"
+            # Different bytes in each file let the test notice swapped files.
+            [IO.File]::AppendAllText("$PWD/payload/$name", $name)
+          }
+          tools/release/package-desktop-windows.ps1 -Version 1.0.0 -Payload payload -Output native-dist/rozi.msi
+          tools/release/check-desktop-windows.ps1 -Installer native-dist/rozi.msi -Payload payload -Version 1.0.0
+
   remote-ssh:
     name: localhost SSH transport
     runs-on: ubuntu-latest

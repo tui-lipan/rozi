@@ -192,7 +192,7 @@ Nerd Font Git marks. With it off, those badges use `⌁`, `∞`, and `⋈`, dire
 expansion arrows and text Git marks.
 
 New panes receive `ROZI=1`, `ROZI_PANE`, `ROZI_SESSION_INSTANCE`, `ROZI_BIN`, `TERM_PROGRAM=rozi`,
-`TERM_PROGRAM_VERSION`, and, when a rozi UI on this machine serves the pane, `ROZI_SOCKET`.
+`TERM_PROGRAM_VERSION`, `TERM_FEATURES`, and, when a rozi UI on this machine serves the pane, `ROZI_SOCKET`.
 See [Scripting](scripting.md) and [Control CLI](control.md).
 
 <a id="shell-integration-settings"></a>
@@ -825,7 +825,7 @@ See [Popups and scratch panes](layouts-and-panes.md#popups-and-scratch-panes).
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `tabs` | array | `["activity", "agents", "panes", "sessions", "files", "git", "worktrees", "projects"]` | Tab definitions. IDs must be unique; hiding a tab does not remove its definition. |
+| `tabs` | array | `["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]` | Tab definitions. IDs must be unique; hiding a tab does not remove its definition. |
 | `layout.left`, `layout.right` | table | See below | Independent dock preferences. |
 | `layout.hidden` | string array | `[]` | Hidden tab IDs; placement and definitions remain saved. |
 | `startup` | bool | `false` | Open the remembered docks at client launch. When false, start hidden; `b` or `B` brings them back. |

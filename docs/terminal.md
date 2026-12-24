@@ -6,9 +6,10 @@ clipboard handling, drag and drop, copy mode and search, links, scrollback, imag
 Programs in a pane work as they would in any terminal, including mouse input, titles, clipboard
 access, and resizing. They see rozi as their terminal, whichever terminal rozi itself runs in: each
 pane sets `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=rozi`, and
-`TERM_PROGRAM_VERSION` to the version of rozi running the session, and a program that asks the
-terminal for its name and version gets `rozi` and that same version. Each pane runs on the session
-server, so it keeps running in a named session after you detach. See [Core concepts](core-concepts.md#sessions-and-clients) and
+`TERM_PROGRAM_VERSION` to the version of rozi running the session, and `TERM_FEATURES=P` to say that
+it reads [progress reports](#progress). A program that asks the terminal for its name and version
+gets `rozi` and that same version. Each pane runs on the session server, so it keeps running in a
+named session after you detach. See [Core concepts](core-concepts.md#sessions-and-clients) and
 [Sessions](sessions.md).
 
 On Linux and macOS, panes start with XON/XOFF flow control turned off. `Ctrl+S` and `Ctrl+Shift+S`
@@ -421,6 +422,25 @@ output, so store and share them with care.
 - Retained Kitty images are restored when you attach to a live session.
 
 See [Profiles](profiles.md) and [Shared sessions](shared-sessions.md) for those workflows.
+
+## Progress
+
+A program can report how far it is with OSC 9;4, the sequence that Windows Terminal and Ghostty draw
+as a progress bar. rozi shows it beside the command in the [Activity](sidebar.md#activity) sidebar
+tab. Cargo reports its builds there without any setup. This reports 40 percent:
+
+```sh
+printf '\033]9;4;1;40\033\\'
+```
+
+The first number is the state: `1` for normal progress, `2` once something has failed, `3` when the
+end is unknown, `4` for paused, and `0` to clear the report. The end of the command clears it too.
+
+Programs find out that rozi reads progress from `TERM_FEATURES`, which SSH does not pass on. On a
+remote host, tell Cargo to report anyway with `CARGO_TERM_PROGRESS_TERM_INTEGRATION=true`.
+
+To say more than a percentage, such as that a program waits for you, use
+[program status](#program-status).
 
 ## Program status
 

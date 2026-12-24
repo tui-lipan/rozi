@@ -47,6 +47,7 @@ mod invocations;
 mod media;
 mod notifications;
 pub use headless::{attached_control_refusal, session_control_unsupported};
+mod command;
 mod lease;
 mod pane_log;
 mod panes;
@@ -543,6 +544,8 @@ pub struct ServerPane {
     /// and so change detection has a "previous value" to diff against.
     pub runtime: protocol::PaneRuntimeState,
     program_status_sync: program_status::ProgramStatusSync,
+    /// The command running here, for the Activity tab.
+    command: command::CommandWatch,
     /// Who this pane's drag belongs to; see [`drag_and_drop`].
     drag_and_drop: drag_and_drop::PaneDragAndDrop,
     /// Agent-detection scratch: never persisted, never on the wire, and reset as a unit whenever
@@ -3138,6 +3141,7 @@ fn pty_config(
         .fold(config, |config, key| config.env_remove(*key))
         .env("TERM_PROGRAM", crate::pane::TERMINAL_PROGRAM)
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
+        .env("TERM_FEATURES", crate::pane::TERMINAL_FEATURES)
         .env(crate::pane::TERMINAL_MARKER_ENV, "1")
         // XON/XOFF would let a stray `Ctrl+S` - or `Ctrl+Shift+S`, which the legacy key encoding
         // sends as the same byte - pause the pane's output until `Ctrl+Q`, leaving it looking

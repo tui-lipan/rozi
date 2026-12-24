@@ -538,10 +538,10 @@
 # Widths share the terminal budget, preserving at least 20 columns for the workspace.
 # Each dock displays only panels that hold at least one visible tab (up to 3 panels per dock).
 # Hidden tabs keep both their definition and their placement.
-#layout = { left = { width = 32, panels = [{ weight = 0.4, tabs = ["activity", "agents", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] }] }, right = { width = 32, panels = [] }, hidden = [] }
-# Catalog of available tabs. Built-ins: activity, agents, panes, sessions, files, git, worktrees,
+#layout = { left = { width = 32, panels = [{ weight = 0.4, tabs = ["agents", "activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] }] }, right = { width = 32, panels = [] }, hidden = [] }
+# Catalog of available tabs. Built-ins: agents, activity, panes, sessions, files, git, worktrees,
 # projects.
-#tabs = ["activity", "agents", "panes", "sessions", "files", "git", "worktrees", "projects"]
+#tabs = ["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]
 # A built-in is listed by name; its settings are in [sidebar.settings.<tab>] below.
 # A custom tab is a table. Fields: name, label, exactly one of entries (a launcher list of
 # { label, group, run|send|popup, keep_open }), command (+ interval seconds, format "lines" or

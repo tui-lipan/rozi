@@ -988,7 +988,7 @@ mod docking_tests {
                 .iter()
                 .map(|id| id.as_str())
                 .collect::<Vec<_>>(),
-            ["activity", "agents", "sessions"]
+            ["agents", "activity", "sessions"]
         );
         assert_eq!(
             state.panels[1]

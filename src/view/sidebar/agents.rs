@@ -100,6 +100,9 @@ pub(crate) struct AgentGroup {
     pub rows: Vec<AgentRow>,
 }
 
+/// The state of a command that runs without saying how far it is.
+const RUNNING: &str = "running";
+
 fn normalized_status(value: &str) -> &str {
     value.trim()
 }
@@ -186,6 +189,21 @@ pub(crate) fn attachment_agent_rows(
 ) -> Vec<AgentRow> {
     let names = crate::view::agent_names::SessionHandles::live(attachment);
     let names = &names;
+    let commands =
+        attachment
+            .workspaces
+            .iter()
+            .enumerate()
+            .flat_map(|(workspace_index, workspace)| {
+                workspace
+                    .panes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pane)| pane.id != crate::pane::id::POPUP_PANE_ID && !pane.closing)
+                    .filter_map(move |(pane_index, pane)| {
+                        command_row(pane, workspace_index, pane_index)
+                    })
+            });
     let mut rows = attachment
         .workspaces
         .iter()
@@ -409,6 +427,7 @@ pub(crate) fn attachment_agent_rows(
                         })
                 })
         })
+        .chain(commands)
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| {
         (
@@ -419,6 +438,80 @@ pub(crate) fn attachment_agent_rows(
         )
     });
     rows
+}
+
+/// The row for the command a pane is running, or for one that ended while nobody was looking.
+///
+/// What the pane's programs say about themselves comes first: an agent is the command there, and a
+/// program reporting its own status already has a row. Only a report left over from an earlier
+/// program gives way to a command that is running now.
+fn command_row(
+    pane: &crate::state::Pane,
+    workspace_index: usize,
+    pane_index: usize,
+) -> Option<AgentRow> {
+    let command = pane.terminal.listed_command()?;
+    let running = command.result.is_none();
+    let occupants = pane.occupants();
+    if occupants
+        .iter()
+        .any(|occupant| !running || occupant.is_agent() || !occupant.state.is_terminal())
+    {
+        return None;
+    }
+    let (status, activity) = match (&command.result, &command.progress) {
+        (Some(result), _) => match result.exit_status {
+            Some(code) if code != 0 => (pane_status::ERROR, Some(format!("exit {code}"))),
+            _ => (pane_status::DONE, None),
+        },
+        (None, Some(progress)) => {
+            let percent = progress.percent.map(|percent| format!("{percent}%"));
+            let state = progress
+                .failing
+                .then_some("errors")
+                .or_else(|| progress.paused.then_some("paused"))
+                .map(str::to_string);
+            let notes = crate::view::vocabulary::fields(percent.into_iter().chain(state));
+            (pane_status::WORKING, (!notes.is_empty()).then_some(notes))
+        }
+        // A server never finishes, so a command that reports no progress does not spin.
+        (None, None) => (RUNNING, None),
+    };
+    let since = |from: u64, to: u64| std::time::Duration::from_secs(to.saturating_sub(from));
+    let now = crate::runtime_metrics::unix_time_millis() / 1000;
+    let place = pane.agent_place(None);
+    let subpath = place
+        .project_root
+        .as_deref()
+        .zip(place.cwd.as_deref())
+        .and_then(|(root, cwd)| crate::platform::paths::project_relative_path(root, cwd));
+    Some(AgentRow {
+        pane_id: pane.id,
+        workspace_index,
+        pane_index,
+        title: crate::session::protocol::program_status_display(&command.line),
+        status: Some(status.to_string()),
+        activity,
+        age: running.then(|| since(command.started_at, now)),
+        run: command
+            .result
+            .map(|result| since(command.started_at, result.finished_at)),
+        cwd_host: place.host,
+        cwd: place.cwd,
+        branch: place.project_root.as_ref().and(place.branch),
+        repository: place.project_root.as_ref().and(place.repository),
+        project_root: place.project_root,
+        subpath,
+        finished_unseen: !running,
+        slot: None,
+        task: None,
+        reason: None,
+        blocker: None,
+        identity: None,
+        order: occupants.len(),
+        screen_title: None,
+        handle: None,
+    })
 }
 
 fn agent_target(row: &AgentRow) -> RowTarget {
@@ -624,6 +717,8 @@ pub(crate) fn status_glyph(value: &str, theme: &Theme) -> (&'static str, Color) 
     let value = normalized_status(value);
     if value.eq_ignore_ascii_case(pane_status::WORKING) {
         ("⠋", theme.status.info)
+    } else if value.eq_ignore_ascii_case(RUNNING) {
+        ("•", theme.status.info)
     } else if value.eq_ignore_ascii_case(pane_status::BLOCKED) {
         ("▲", theme.status.warning)
     } else if value.eq_ignore_ascii_case("error") {
@@ -679,7 +774,7 @@ pub(crate) fn format_age(age: std::time::Duration) -> String {
     }
 }
 
-/// Whether the glyph column already says this. The four known statuses each have their own glyph,
+/// Whether the glyph column already says this. The known statuses each have their own glyph,
 /// so spelling them out again in the detail line only spends width; anything else falls through to
 /// a bare `•` in [`status_glyph`], where the word is the only signal there is.
 fn status_is_canonical(status: &str) -> bool {
@@ -690,6 +785,7 @@ fn status_is_canonical(status: &str) -> bool {
         pane_status::DONE,
         pane_status::IDLE,
         "error",
+        RUNNING,
     ]
     .iter()
     .any(|known| status.eq_ignore_ascii_case(known))
@@ -1833,6 +1929,114 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].title, "Claude Code");
         assert!(rows[0].identity.is_none());
+    }
+
+    #[test]
+    fn a_command_is_listed_while_it_runs_and_until_its_end_is_seen() {
+        use crate::session::protocol::{CommandResult, PaneCommand, PaneProgress};
+        let mut state = State::new(crate::config::Config::default(), Theme::default());
+        state.current_mut().session_name = Some("dev".into());
+        let mut shell = pane(1, None, false);
+        shell.terminal.detected_agent = None;
+        shell.agents.clear();
+        state.current_mut().workspaces[0].panes = vec![shell];
+        let command = |progress, result| {
+            Some(Box::new(PaneCommand {
+                line: "cargo test".into(),
+                started_at: 100,
+                progress,
+                result,
+            }))
+        };
+        let ended = |exit_status| {
+            Some(CommandResult {
+                finished_at: 172,
+                exit_status,
+            })
+        };
+        let shown = |state: &State| {
+            agent_rows(state)
+                .into_iter()
+                .map(|row| {
+                    assert!(row.identity.is_none());
+                    let time = row_duration(&row);
+                    let label =
+                        row_status_label(row.status.as_deref().unwrap(), row.finished_unseen);
+                    (row.title, label, row.activity, time)
+                })
+                .collect::<Vec<_>>()
+        };
+        fn terminal(state: &mut State) -> &mut crate::pane::TerminalPane {
+            &mut state.current_mut().workspaces[0].panes[0].terminal
+        }
+
+        // One that ended before this client attached is not news.
+        terminal(&mut state).apply_command(command(None, ended(Some(1))));
+        assert!(shown(&state).is_empty());
+
+        terminal(&mut state).apply_command(None);
+        terminal(&mut state).apply_command(command(None, None));
+        let rows = shown(&state);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            (rows[0].0.as_str(), rows[0].1.as_str()),
+            ("cargo test", "Running")
+        );
+        assert!(rows[0].3.as_ref().is_some_and(|(_, advancing)| *advancing));
+
+        let progress = PaneProgress {
+            percent: Some(40),
+            failing: true,
+            paused: false,
+        };
+        terminal(&mut state).apply_command(command(Some(progress), None));
+        let rows = shown(&state);
+        assert_eq!(rows[0].1, "Working");
+        assert_eq!(rows[0].2.as_deref(), Some("40% · errors"));
+
+        terminal(&mut state).apply_command(command(None, ended(Some(101))));
+        let failed = (
+            "cargo test".to_string(),
+            "Error".to_string(),
+            Some("exit 101".to_string()),
+            Some(("1m12s".to_string(), false)),
+        );
+        assert_eq!(shown(&state), std::slice::from_ref(&failed));
+        // An unrelated update for the pane does not count as looking at it; focusing it does.
+        terminal(&mut state).apply_command(command(None, ended(Some(101))));
+        assert_eq!(shown(&state), [failed]);
+        crate::ops::focus::acknowledge_pane_input_in_namespace(&mut state, 1, false);
+        assert!(shown(&state).is_empty());
+    }
+
+    /// The agent is the command in its pane, and a program reporting its own state has a row.
+    #[test]
+    fn a_command_gives_way_to_what_its_pane_reports() {
+        let running = crate::session::protocol::PaneCommand {
+            line: "make".into(),
+            started_at: 100,
+            ..Default::default()
+        };
+        for (agent, status, expected) in [
+            (true, None, vec![true]),
+            (false, Some("working"), vec![false]),
+            // Left over from an earlier program: the command running now is news beside it.
+            (false, Some("done"), vec![false, false]),
+        ] {
+            let mut state = State::new(crate::config::Config::default(), Theme::default());
+            let mut pane = pane(1, status, false);
+            if !agent {
+                pane.terminal.detected_agent = None;
+                pane.agents.clear();
+            }
+            pane.terminal.command = Some(Box::new(running.clone()));
+            state.current_mut().workspaces[0].panes = vec![pane];
+            let rows: Vec<_> = agent_rows(&state)
+                .iter()
+                .map(|row| row.identity.is_some())
+                .collect();
+            assert_eq!(rows, expected, "agent {agent}, status {status:?}");
+        }
     }
 
     #[test]

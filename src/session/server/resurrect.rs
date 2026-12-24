@@ -4962,6 +4962,7 @@ mod tests {
             log: None,
             runtime: protocol::PaneRuntimeState::default(),
             program_status_sync: Default::default(),
+            command: Default::default(),
             drag_and_drop: Default::default(),
             agent: AgentScratch::default(),
             program_on_path: None,

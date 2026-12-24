@@ -184,6 +184,7 @@ pub(crate) fn apply_pane_runtime_state(
     pane.terminal.drag_and_drop = state.drag_and_drop;
     pane.terminal.detected_agent = state.detected_agent;
     pane.terminal.work_started_at = state.work_started_at;
+    pane.terminal.apply_command(state.command);
     let mut finished_rows: Vec<_> = finished.iter().flatten().cloned().collect();
     let finished_activities =
         pane.terminal
@@ -278,6 +279,7 @@ pub(crate) fn pane_runtime_changed(
     let mut finished_rows = Vec::new();
     let mut failed_rows = Vec::new();
     let mut recording_changed = None;
+    let attended = ctx.state.is_pane_attended(pane_id);
     let baseline = find_pane_in_namespace(&ctx.state, pane_id, local)
         .filter(|pane| {
             pane.pty_generation == generation && state.sequence > pane.terminal.runtime_sequence
@@ -292,6 +294,7 @@ pub(crate) fn pane_runtime_changed(
             recording_changed = Some(state.recording);
         }
         let applied = apply_pane_runtime_state(pane, agents.clone(), state);
+        pane.terminal.command_unseen &= !attended;
         reported_status = applied.current_status.clone();
         finished_rows = applied.finished_rows;
         failed_rows = applied.failed_rows;

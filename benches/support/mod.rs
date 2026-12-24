@@ -185,6 +185,7 @@ pub fn attached_message() -> ServerMessage {
                     integration: None,
                     recording: false,
                     drag_and_drop: Default::default(),
+                    command: None,
                     sequence: u64::from(pane.pane_id),
                 },
             })

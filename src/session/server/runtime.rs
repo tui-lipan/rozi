@@ -2691,6 +2691,7 @@ fn runtime_state_changed(candidate: &PaneRuntimeState, current: &PaneRuntimeStat
         || candidate.work_started_at != current.work_started_at
         || candidate.integration != current.integration
         || candidate.drag_and_drop != current.drag_and_drop
+        || candidate.command != current.command
 }
 
 /// Whether runtime metadata used to reconstruct an observed foreground command changed.
@@ -2838,7 +2839,7 @@ fn compute_pane_runtime(
         .program
         .as_deref()
         .is_some_and(|program| is_pane_shell(pane, program));
-    let candidate = PaneRuntimeState {
+    let mut candidate = PaneRuntimeState {
         cwd: path.cwd,
         cwd_host: path.cwd_host,
         display_path: path.display_path,
@@ -2864,8 +2865,10 @@ fn compute_pane_runtime(
         // Owned by the recorder; a recompute carries it.
         recording: pane.runtime.recording,
         drag_and_drop: pane.screen().drag_and_drop_registration().into(),
+        command: None,
         sequence: pane.runtime.sequence,
     };
+    candidate.command = super::command::sync(pane, &candidate);
     let changed = runtime_state_changed(&candidate, &pane.runtime);
     PaneRuntimeState {
         sequence: if changed {
@@ -4758,6 +4761,7 @@ mod tests {
             log: None,
             runtime: PaneRuntimeState::default(),
             program_status_sync: Default::default(),
+            command: Default::default(),
             drag_and_drop: Default::default(),
             agent: AgentScratch::default(),
             program_on_path: None,
@@ -6106,6 +6110,41 @@ mod tests {
                 compute_runtime_state(&mut pane, &inspector, None, &mut LazyProcessScan::default());
         }
         assert_eq!(runtime.command_phase, PaneCommandPhase::Executing);
+    }
+
+    /// The same program with the same progress is work or a program in use, depending on how it
+    /// reads the keyboard.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_reading_lines_is_listed_as_the_panes_command() {
+        let inspector = crate::platform::process::linux::LinuxProcessInspector;
+        let listed = |setup: &str| {
+            let mut pane = make_pane();
+            pane.pty = Some(
+                TerminalPty::spawn(
+                    tui_lipan::TerminalPtyConfig::new("/bin/sh")
+                        .arg("-c")
+                        .arg(format!("{setup} exec tail -f /dev/null 'a b'")),
+                    |_| {},
+                )
+                .expect("spawn foreground process"),
+            );
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while inspector
+                .foreground_process(pane.pty.as_ref().unwrap())
+                .is_none_or(|leader| leader.name != "tail")
+            {
+                assert!(Instant::now() < deadline, "the shell never became tail");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            pane.terminal.process_bytes(b"\x1b]9;4;1;40\x07");
+            compute_runtime_state(&mut pane, &inspector, None, &mut LazyProcessScan::default())
+                .command
+        };
+        let command = listed("").expect("a program reading lines is listed");
+        assert_eq!(command.line, "tail -f /dev/null 'a b'");
+        assert_eq!(command.progress.unwrap().percent, Some(40));
+        assert_eq!(listed("stty -icanon;"), None);
     }
 
     #[cfg(target_os = "linux")]

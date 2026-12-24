@@ -637,11 +637,56 @@ pub struct PaneRuntimeState {
     /// drag goes before it reaches the pane.
     #[serde(default, skip_serializing_if = "PaneDragAndDrop::is_empty")]
     pub drag_and_drop: PaneDragAndDrop,
+    /// The command running in the pane once it is worth listing, or how the last listed one ended
+    /// until another starts. A server without it leaves the Activity tab to what programs report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Box<PaneCommand>>,
     /// Monotonic per-pane counter, bumped only when some other field in this struct actually
     /// changed. [`super::ServerMessage::PaneRuntimeChanged`] carries this so a client that received
     /// updates out of order (should not happen on a single ordered connection, but is cheap
     /// insurance) can detect and ignore a stale one.
     pub sequence: u64,
+}
+
+/// A command that has run in a pane for a while without anyone using it, such as a build.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct PaneCommand {
+    /// The program and, where the platform can read them, its arguments. Untrusted text.
+    pub line: String,
+    /// Unix timestamp.
+    pub started_at: u64,
+    /// What the program itself reports (OSC 9;4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<PaneProgress>,
+    /// Set once the command has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<CommandResult>,
+}
+
+/// Progress a running program reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct PaneProgress {
+    /// 0 to 100, unless the program does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    /// Something has failed already, though the program is still running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failing: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+}
+
+/// How a command ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct CommandResult {
+    /// Unix timestamp.
+    pub finished_at: u64,
+    /// `None` when the shell reported none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_status: Option<i32>,
 }
 
 /// What a pane's program registered for drag and drop (OSC 72).

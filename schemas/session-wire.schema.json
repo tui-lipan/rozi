@@ -2996,6 +2996,29 @@
       ],
       "type": "object"
     },
+    "CommandResult": {
+      "description": "How a command ended.",
+      "properties": {
+        "exit_status": {
+          "description": "`None` when the shell reported none.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "finished_at": {
+          "description": "Unix timestamp.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "finished_at"
+      ],
+      "type": "object"
+    },
     "ControlErrorCode": {
       "description": "Machine-readable control failure categories.\n\nHuman text may gain context or be reworded. These kebab-case values are the contract scripts\nshould branch on.",
       "enum": [
@@ -5996,6 +6019,48 @@
       ],
       "type": "string"
     },
+    "PaneCommand": {
+      "description": "A command that has run in a pane for a while without anyone using it, such as a build.",
+      "properties": {
+        "line": {
+          "description": "The program and, where the platform can read them, its arguments. Untrusted text.",
+          "type": "string"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaneProgress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the program itself reports (OSC 9;4)."
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set once the command has ended."
+        },
+        "started_at": {
+          "description": "Unix timestamp.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "started_at"
+      ],
+      "type": "object"
+    },
     "PaneCommandPhase": {
       "description": "Mirrors [`TerminalCommandPhase`] on the wire (that framework type has no `serde` impls, since\nit is UI-agnostic runtime state rather than persisted/transmitted data).",
       "oneOf": [
@@ -6553,6 +6618,29 @@
       ],
       "type": "object"
     },
+    "PaneProgress": {
+      "description": "Progress a running program reports.",
+      "properties": {
+        "failing": {
+          "description": "Something has failed already, though the program is still running.",
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "percent": {
+          "description": "0 to 100, unless the program does not know.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PaneRef": {
       "description": "Exact identity of one PTY incarnation.",
       "properties": {
@@ -6585,6 +6673,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaneCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The command running in the pane once it is worth listing, or how the last listed one ended\nuntil another starts. A server without it leaves the Activity tab to what programs report."
         },
         "command_phase": {
           "$ref": "#/$defs/PaneCommandPhase"

@@ -201,6 +201,10 @@ pub(crate) const TERMINAL_ENGINE: &str = "native";
 /// for one - which leave a relayed pane blank while the next upload is still arriving.
 pub(crate) const TERMINAL_PROGRAM: &str = "rozi";
 
+/// `TERM_FEATURES` for a pane's programs, in the notation of iTerm2's feature reporting: `P`, for
+/// progress reports (OSC 9;4). Cargo and others send those only to terminals known to read them.
+pub(crate) const TERMINAL_FEATURES: &str = "P";
+
 /// Set to `1` for every program whose terminal is a rozi pane, beside [`TERMINAL_PROGRAM`].
 ///
 /// `ROZI` and `ROZI_PANE` do not say this: commands a client runs outside any pane get both, with
@@ -315,6 +319,11 @@ pub struct TerminalPane {
     pub runtime_sequence: u64,
     pub program_status: tui_lipan::ProgramStatusSnapshot,
     pub program_status_attention: bool,
+    /// The command running here, or how the last one ended; see
+    /// [`crate::session::protocol::PaneRuntimeState::command`].
+    pub command: Option<Box<crate::session::protocol::PaneCommand>>,
+    /// The command ended while nobody was looking at the pane, and nobody has looked since.
+    pub command_unseen: bool,
     /// The blockers in this pane the user has acted on, as [`crate::state::Pane::blockers`] names
     /// them. Each drops out once it stops blocking, so its next prompt pulses again.
     pub blocked_seen: Vec<crate::state::Blocker>,
@@ -541,6 +550,8 @@ impl TerminalPane {
             runtime_sequence: 0,
             program_status: Default::default(),
             program_status_attention: false,
+            command: None,
+            command_unseen: false,
             blocked_seen: Vec::new(),
             program_status_notified: None,
             last_palette: None,
@@ -768,6 +779,8 @@ impl TerminalPane {
             self.published_row_ui.clear();
             self.program_status = Default::default();
             self.program_status_attention = false;
+            self.command = None;
+            self.command_unseen = false;
             self.blocked_seen.clear();
             self.program_status_notified = None;
         }
@@ -1390,6 +1403,26 @@ impl TerminalPane {
         (!activity_is_terminal(&row.status, row.is_agent()))
             .then(|| row_run_age(row.work_started_at))
             .flatten()
+    }
+
+    /// Take the server's word on the pane's command. Its end is news only to a client that saw it
+    /// run, so one that finished before this client attached stays quiet.
+    pub fn apply_command(&mut self, command: Option<Box<crate::session::protocol::PaneCommand>>) {
+        self.command_unseen = command.as_ref().is_some_and(|command| {
+            command.result.is_some()
+                && self.command.as_ref().is_some_and(|before| {
+                    before.started_at == command.started_at
+                        && (before.result.is_none() || self.command_unseen)
+                })
+        });
+        self.command = command;
+    }
+
+    /// The command to list for this pane: the one running, or one that ended unseen.
+    pub fn listed_command(&self) -> Option<&crate::session::protocol::PaneCommand> {
+        self.command
+            .as_deref()
+            .filter(|command| command.result.is_none() || self.command_unseen)
     }
 
     /// How long this pane's active agent run has lasted, for the sidebar's duration column.

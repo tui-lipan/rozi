@@ -75,10 +75,35 @@ every client.
 
 ## Activity
 
-Activity lists what is happening in the session besides your coding agents: statuses set with
-`rozi status` and rows published with `rozi publish`. Coding agents are listed in the
-[Agents](#agents) tab. To list the session's agents in Activity as well, turn on its **Agents**
-setting:
+Activity lists what is running in the session besides your coding agents:
+
+- Commands that have run for 10 seconds, such as a build, a test run or a dev server. A command
+  that [reports progress](terminal.md#progress) appears at once, with its percentage.
+- Statuses set with `rozi status`, and programs that report their own
+  [status](terminal.md#program-status).
+- Rows published with `rozi publish`.
+
+```text
+rozi                          master
+⠋ cargo build                      1
+  Working 42s  63%
+• npm run dev                      2
+  Running 2h05m
+× cargo test                       1
+  Error 1m12s  exit 101
+```
+
+A command that ends while you are in another pane stays listed as `Done`, or as `Error` with its
+exit code, until you focus its pane. One that ends in front of you leaves the list, and so does one
+that ended before rozi attached. This needs [shell integration](terminal.md#working-directories-and-shell-metadata);
+without it, a command is listed only while it runs.
+
+A program you are using is not listed: one that draws on the whole screen, such as an editor or a
+pager, or reads single keys, such as a REPL or `ssh`. On Windows only the first kind can be told
+apart. Commands an agent runs belong to the agent and are not listed either.
+
+Coding agents are listed in the [Agents](#agents) tab. To list the session's agents in Activity as
+well, turn on its **Agents** setting:
 
 ```toml
 [sidebar.settings.activity]
@@ -452,9 +477,9 @@ the default layout.
 ```toml
 [sidebar]
 startup = false
-tabs = ["activity", "agents", "panes", "sessions", "files", "git", "worktrees", "projects"]
+tabs = ["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]
 layout = { left = { width = 32, panels = [
-  { weight = 0.4, tabs = ["activity", "agents", "panes", "sessions"] },
+  { weight = 0.4, tabs = ["agents", "activity", "panes", "sessions"] },
   { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] },
 ] }, right = { width = 32, panels = [] }, hidden = [] }
 background_follows_canvas = false

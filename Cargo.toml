@@ -90,7 +90,6 @@ tempfile = "3.27.0"
 # normal build never compiles it: the schema is a checked-in artifact, not something rozi produces
 # at runtime. See the `schema-gen` feature.
 schemars = { version = "1.2.2", features = ["semver1"], optional = true }
-jsonschema = { version = "0.67", default-features = false }
 
 [features]
 # Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
@@ -146,6 +145,8 @@ test = false
 
 [dev-dependencies]
 criterion = "0.8.2"
+# Checks wire fixtures against their schemas, and is the reference `action_schema` is compared to.
+jsonschema = { version = "0.67", default-features = false }
 
 [[bench]]
 name = "terminal_ingest"
@@ -234,27 +235,6 @@ codegen-units = 1
 # catch_unwind is tui-lipan's input worker, and terminal restore runs from the
 # panic hook, which still fires under abort.
 panic = "abort"
-
-# Extension action schemas run off the terminal paint and parser paths.
-# Optimize the validator and its pattern matchers for size while retaining
-# the same schema dialects, offline reference policy and error reporting.
-[profile.release.package.jsonschema]
-opt-level = "s"
-
-[profile.release.package.referencing]
-opt-level = "s"
-
-[profile.release.package.fancy-regex]
-opt-level = "s"
-
-[profile.release.package.regex-automata]
-opt-level = "s"
-
-[profile.release.package.regex-syntax]
-opt-level = "s"
-
-[profile.release.package.aho-corasick]
-opt-level = "s"
 
 [profile.release-debug]
 inherits = "release"

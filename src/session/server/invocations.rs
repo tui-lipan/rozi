@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::headless::ReplyTo;
 use super::{ClientId, LoopWake, SessionServer};
+use crate::config::{ActionSchema, ExtensionAction};
 use crate::control::{
     ACTION_PAYLOAD_BYTES, ActionConcurrency, ActionInfo, ControlCommand, ControlErrorCode,
     ControlResponse, InvocationInfo, InvocationResult,
@@ -65,7 +66,7 @@ impl Running {
 pub(super) struct CallTarget {
     pub extension: String,
     pub generation: u64,
-    pub action: ActionInfo,
+    pub action: ExtensionAction,
     pub spec: ProcessSpec,
 }
 
@@ -201,13 +202,13 @@ impl Invocations {
             .and_then(|credential| self.by_credential(credential));
         let depth = nesting_depth(parent)?;
         let now = Instant::now();
-        let allowed = time_allowed(&action, request.timeout_ms, parent, now)?;
-        self.check_capacity(&action)?;
+        let allowed = time_allowed(&action.info, request.timeout_ms, parent, now)?;
+        self.check_capacity(&action.info)?;
         let args = encode_args(&request.args)?;
         let (id, credential) = issue_identity(instance)?;
         spec.credential = credential.clone();
         spec.env
-            .push((crate::config::ACTION_ENV.into(), action.id.clone()));
+            .push((crate::config::ACTION_ENV.into(), action.info.id.clone()));
         spec.env
             .push((crate::config::INVOCATION_ENV.into(), id.clone()));
         let deadline = now + allowed;
@@ -220,7 +221,7 @@ impl Invocations {
         let cancel = Arc::new(AtomicBool::new(false));
         let info = InvocationInfo {
             invocation_id: id.clone(),
-            action: action.id.clone(),
+            action: action.info.id.clone(),
             generation,
             depth,
             deadline_unix_ms: unix_ms_after(allowed),
@@ -410,14 +411,12 @@ fn unix_ms_after(duration: Duration) -> u64 {
 }
 
 fn check_schema(
-    schema: &serde_json::Value,
+    schema: &ActionSchema,
     value: &serde_json::Value,
     code: ControlErrorCode,
     what: &str,
 ) -> Result<(), CallError> {
-    let validator = crate::config::action_schema_validator(schema)
-        .map_err(|error| (ControlErrorCode::ActionFailed, error))?;
-    validator
+    schema
         .validate(value)
         .map_err(|error| (code, format!("{what} do not match the schema: {error}")))
 }
@@ -449,21 +448,21 @@ fn check_live(
 
 fn run_call(
     spec: ProcessSpec,
-    action: &ActionInfo,
+    action: &ExtensionAction,
     args: &serde_json::Value,
     encoded_args: Vec<u8>,
     deadline: Instant,
     cancel: &AtomicBool,
 ) -> CallResult {
     check_schema(
-        &action.args_schema,
+        &action.args,
         args,
         ControlErrorCode::InvalidArguments,
         "arguments",
     )?;
-    let outcome = run_process(spec, action, encoded_args, deadline, cancel)?;
+    let outcome = run_process(spec, &action.info, encoded_args, deadline, cancel)?;
     let result = read_result(outcome, action)?;
-    check_live(action, deadline, cancel)?;
+    check_live(&action.info, deadline, cancel)?;
     Ok(result)
 }
 
@@ -502,13 +501,13 @@ fn run_process(
 }
 
 /// The JSON result a finished process printed, checked against the action's schema.
-fn read_result(outcome: ExitOutcome, action: &ActionInfo) -> CallResult {
+fn read_result(outcome: ExitOutcome, action: &ExtensionAction) -> CallResult {
     if !outcome.is_success() {
         return Err((
             ControlErrorCode::ActionFailed,
             format!(
                 "`{}` {}; its log has the details",
-                action.id,
+                action.info.id,
                 outcome.describe()
             ),
         ));
@@ -516,7 +515,10 @@ fn read_result(outcome: ExitOutcome, action: &ActionInfo) -> CallResult {
     let Some(output) = outcome.output else {
         return Err((
             ControlErrorCode::ActionFailed,
-            format!("`{}` left a process holding its output open", action.id),
+            format!(
+                "`{}` left a process holding its output open",
+                action.info.id
+            ),
         ));
     };
     if output.len() > ACTION_PAYLOAD_BYTES {
@@ -528,11 +530,11 @@ fn read_result(outcome: ExitOutcome, action: &ActionInfo) -> CallResult {
     let result: serde_json::Value = serde_json::from_slice(&output).map_err(|error| {
         (
             ControlErrorCode::InvalidResult,
-            format!("`{}` did not print one JSON value: {error}", action.id),
+            format!("`{}` did not print one JSON value: {error}", action.info.id),
         )
     })?;
     check_schema(
-        &action.result_schema,
+        &action.result,
         &result,
         ControlErrorCode::InvalidResult,
         "results",

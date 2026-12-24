@@ -2,7 +2,8 @@
 # Draft the notes of a release that has no tag yet: tools/release/draft-notes.sh <version> [commit]
 #
 # Writes dev/release-notes/<version>.md for the release pull request. It needs full history with
-# tags, the GitHub CLI, OpenCode, and access to the model that .opencode/commands/changelog.md names.
+# tags, the GitHub CLI, OpenCode 2, and access to the model that .opencode/commands/changelog.md
+# names.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -23,6 +24,13 @@ python3 tools/release/release_notes.py prepare \
 export OPENCODE_CONFIG="$PWD/.opencode/release-notes.json"
 export OPENCODE_DISABLE_AUTOUPDATE=true
 
+# `opencode run` does not expand project commands, so pass the command's prompt and model to it.
+command=.opencode/commands/changelog.md
+model="$(sed -n 's/^model: //p' "$command")"
+prompt="$(awk 'body > 1; /^---$/ { body++ }' "$command")"
+# The prompt ends with the placeholder for the validator's feedback.
+prompt="${prompt%\$ARGUMENTS}"
+
 # An empty draft is a valid answer: a release of packaging or tooling fixes has nothing to tell
 # users. The writer is not deterministic. Each retry gets the previous validation error, so it
 # repairs the draft instead of rolling the dice again. A writer crash (such as a model server
@@ -30,8 +38,8 @@ export OPENCODE_DISABLE_AUTOUPDATE=true
 feedback=""
 for attempt in 1 2 3 4; do
   rm -f release-notes.md
-  if ! env -u GH_TOKEN -u GITHUB_TOKEN \
-    opencode run --variant low --command changelog ${feedback:+"$feedback"}; then
+  if ! env -u GH_TOKEN -u GITHUB_TOKEN opencode run --standalone --title "Release notes" \
+    --agent rosie --model "$model" "$prompt$feedback" < /dev/null; then
     echo "attempt $attempt: the writer exited with an error" >&2
     if [ "$attempt" -lt 4 ]; then sleep $((attempt * 20)); fi
     continue

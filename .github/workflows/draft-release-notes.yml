@@ -31,7 +31,7 @@ jobs:
           node-version: "24"
 
       - name: Install pinned OpenCode CLI
-        run: npm install --global opencode-ai@1.18.31
+        run: npm install --global @opencode/cli@2.6.7
 
       - name: Draft the notes
         env:

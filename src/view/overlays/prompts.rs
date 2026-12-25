@@ -279,7 +279,7 @@ pub(super) fn prompt_overlay(
         },
     ))
     .semantic_hidden();
-    body = body.child(input.key(input_key)).child(
+    body = body.child(crate::view::scripted(input, input_key)).child(
         HStack::new()
             .height(Length::Auto)
             .padding((0, HINT_PAD_X))
@@ -700,8 +700,8 @@ pub(super) fn action_palette(
     content: impl Into<Element>,
     width: u16,
 ) -> Element {
-    action_palette_modal_with_width(ctx, title, width)
+    let modal = action_palette_modal_with_width(ctx, title, width)
         .on_close(ctx.link().callback(move |_| close.clone()))
-        .child(content)
-        .key(key)
+        .child(content);
+    crate::view::scripted(modal, key)
 }

@@ -37,6 +37,8 @@ Use Cargo with Rust 1.96+. Run Cargo commands serially to avoid build-lock conte
 - Focused example — `cargo test --test pane_suite pane_slide_smoke`.
 - Rust application handoff — `sh tools/check` runs the [local baseline](CONTRIBUTING.md#development-workflow).
   Also run `cargo build` for broader features. CI features and platforms vary by job.
+- UI flow at two sizes, half a second once built — `tools/ui-scenarios/lipan verify --scenario
+  tools/ui-scenarios/pickers.yaml`. [Set up `lipan`](.agents/instructions/development.md#lipan-commands) first.
 - Agent guidance — `python3 tools/conformance/agent_guides.py`.
 
 ## Read before editing
@@ -65,7 +67,7 @@ Without native skill support, open the linked `.agents/skills/<name>/SKILL.md`.
 | When | Skill |
 | --- | --- |
 | Component wiring, focus, dialogs, overlays, prompts, toasts or animation | [rozi-ui](.agents/skills/rozi-ui/SKILL.md) |
-| Headless sketches, component captures or invisible panes | [rozi-ui-snapshot](.agents/skills/rozi-ui-snapshot/SKILL.md) |
+| Headless sketches and captures, UI scenarios, width sweeps or invisible panes | [rozi-ui-snapshot](.agents/skills/rozi-ui-snapshot/SKILL.md) |
 | Live UI review, pane previews, PNGs or recordings | [rozi-visual](.agents/skills/rozi-visual/SKILL.md) |
 | Agent detection rules or real screen fixtures | [agent-screens](.agents/skills/agent-screens/SKILL.md) |
 | Authoring, testing or documenting an extension | [rozi-extension](.agents/skills/rozi-extension/SKILL.md) |

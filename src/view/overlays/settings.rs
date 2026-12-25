@@ -277,7 +277,7 @@ fn settings_search(
     keys: KeyHandler,
 ) -> Element {
     let theme = &ctx.state.theme;
-    Input::bound(&ctx.state.settings_navigation.query)
+    let input = Input::bound(&ctx.state.settings_navigation.query)
         .placeholder("Search settings…")
         .suffix(format!("{matches}/{total}"))
         .style(fg_only(&theme.muted))
@@ -291,8 +291,8 @@ fn settings_search(
         .border(false)
         .padding((0, 1))
         .on_change(ctx.link().callback(Msg::SettingsQueryChanged))
-        .key_interceptor(keys)
-        .key(settings_palette_key())
+        .key_interceptor(keys);
+    crate::view::scripted(input, settings_palette_key())
 }
 
 pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
@@ -441,7 +441,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .transition(crate::view::animation::scratch_transition_config(ctx))
         .into();
 
-    with_desktop_modal_backdrop(
+    let modal = with_desktop_modal_backdrop(
         ctx,
         Modal::new()
             .animation(crate::view::animation::picker_animation_for_ctx(ctx))
@@ -455,9 +455,8 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
             .dismiss_on_escape(false)
             .on_close(ctx.link().callback(|_| Msg::CloseSettings))
             .child(panel),
-    )
-    .key("rozi-settings-modal")
-    .semantic_name("Settings")
+    );
+    crate::view::scripted(modal, "rozi-settings-modal").semantic_name("Settings")
 }
 
 fn settings_actions(
@@ -566,12 +565,12 @@ pub(crate) fn settings_choice_overlay(ctx: &Context<AppRoot>) -> Element {
             ctx.link()
                 .callback(|event: SearchEvent<usize>| Msg::SettingsChoicePick(event.item.value)),
         );
-    nested_action_palette_modal(ctx, editor.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
+    let modal = nested_action_palette_modal(ctx, editor.title, ACTION_PALETTE_MAX_HEIGHT_PERCENT)
         .width(Length::Px(SETTINGS_CHOICE_WIDTH))
         .dismiss_on_escape(false)
         .on_close(ctx.link().callback(|_| Msg::SettingsChoiceCancel))
-        .child(palette)
-        .key(settings_choice_key())
+        .child(palette);
+    crate::view::scripted(modal, settings_choice_key())
 }
 
 fn choice_status(ctx: &Context<AppRoot>, action: SettingsAction) -> String {

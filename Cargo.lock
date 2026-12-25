@@ -2496,9 +2496,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui-lipan"
-version = "0.60.0"
+version = "0.61.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a17aa4c2872961ddffb1817c91644e7d7b2619eadf1ba8f29daa7464382de6c"
+checksum = "126fabe8168126dcf0605169f8cc1298e66520c8b1fc6c244c7ba42d33c36944"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -2524,6 +2524,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "serde",
+ "serde_json",
  "sha2",
  "signal-hook 0.4.6",
  "simd-adler32",
@@ -2545,9 +2546,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.60.0"
+version = "0.61.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e660e4896acce173c3024290b3ec21f9afc5d9d4035c698cb02a8e2a9588aeff"
+checksum = "d0e9ec7b1883dc2ae4297b8cea41f56f4f4f47e61985e720af3bca44141f12f3"
 dependencies = [
  "proc-macro2",
  "quote",

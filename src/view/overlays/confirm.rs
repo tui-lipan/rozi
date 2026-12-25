@@ -69,7 +69,7 @@ fn dialog_button_row(ctx: &Context<AppRoot>, close: &Msg, buttons: &[DialogButto
         } else {
             Style::new().transform_fg(crate::view::hover_lift())
         };
-        row = row.child(
+        row = row.child(crate::view::scripted(
             Button::filled(button.label)
                 .style(fg_only(&theme.muted))
                 .focus_style(
@@ -85,9 +85,9 @@ fn dialog_button_row(ctx: &Context<AppRoot>, close: &Msg, buttons: &[DialogButto
                     KeyCode::Right | KeyCode::Char('l') => Some(next.clone()),
                     KeyCode::Esc => Some(close.clone()),
                     _ => None,
-                }))
-                .key(key),
-        );
+                })),
+            key,
+        ));
     }
     row.into()
 }
@@ -252,5 +252,8 @@ pub(super) fn dialog_overlay(
     } else if let Some(color) = tone {
         modal = crate::view::status_modal_chrome(theme, modal, color);
     }
-    modal.key(key.map_or_else(|| format!("rozi-confirm-{title}"), str::to_string))
+    match key {
+        Some(key) => crate::view::scripted(modal, key),
+        None => modal.key(format!("rozi-confirm-{title}")),
+    }
 }

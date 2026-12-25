@@ -2297,6 +2297,7 @@ impl SessionServer {
     pub(super) fn note_human_pane_input(&mut self, pane_id: PaneId) {
         let input_at = Instant::now();
         self.agent_requests.note_pane_input(pane_id);
+        self.yield_answer_to_typing(pane_id);
         if self
             .panes
             .get(&pane_id)

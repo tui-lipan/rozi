@@ -11,6 +11,7 @@ mod definition;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod process;
+mod question;
 mod reset;
 mod spec;
 
@@ -19,6 +20,7 @@ pub use definition::{
     AgentDefinition, AgentDetectionInput, AgentHistory, AgentStateOutcome, AgentStateRule,
     FOOTER_ROWS, LaunchPrompt, MatchScope, MatchSource, Pattern,
 };
+pub(crate) use question::ScreenQuestion;
 pub use spec::{AgentMatchSpec, AgentOrigin, AgentSpec, AgentStateSpec, build_definitions};
 
 use crate::platform::process::{AgentProcessSet, ForegroundProcess};

@@ -296,9 +296,11 @@ or error), or `gone`.
   asks to trust the directory itself, and only for one the user asked you to work in, such as a
   worktree of their project. Leave reviews
   of hooks, plugins, MCP servers, or scripts and every sign-in to the user, even in that directory:
-  Codex's `Trust all and continue` lets hooks run outside its sandbox. Answer with `send-keys`,
-  reading which option is selected first: Claude Code starts on `No, exit`, so a bare `Enter` quits
-  it. Then wait or await again. Other dialogs at startup read as `blocked` without failing the wait,
+  Codex's `Trust all and continue` lets hooks run outside its sandbox. Read the options with
+  `agents question --target <PANE_ID>` and pick one with `agents answer --target <PANE_ID> --question
+  <ID> --option <N>`, which presses Enter only while the agent still asks exactly that. If it finds
+  no question it can read, answer with `send-keys`, reading which option is selected first: Claude
+  Code may start on `No, exit`, so a bare `Enter` quits it. Then wait or await again. Other dialogs at startup read as `blocked` without failing the wait,
   so give a first wait a short timeout (30s) and check the screen when it expires.
 - **Usage limits.** `wait`, `ask --wait`, and `await` also fail with `agent-blocked` while the
   agent is at its usage limit, naming the reset time. A queued request is typed in after the reset;

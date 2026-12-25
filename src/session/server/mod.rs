@@ -25,6 +25,7 @@ use crate::session::protocol::{
 use crate::session::queue::{ByteQueue, PushError, ReplacementKey};
 
 mod acquisition;
+mod agent_answers;
 mod agent_history;
 mod agent_requests;
 mod agent_summary;
@@ -273,6 +274,8 @@ pub struct SessionServer {
     agent_waits: HashMap<waits::WaitKey, waits::PendingAgentWait>,
     agent_responses: responses::AgentResponseStore,
     agent_history: HashMap<PaneId, agent_history::PendingHistoryRead>,
+    /// The answer being given at each pane's dialog.
+    agent_answers: HashMap<PaneId, agent_answers::PendingAnswer>,
     agent_requests: agent_requests::AgentRequestStore,
     /// The numbers behind the session's agent handles, such as `codex-2`.
     agent_handles: AgentHandles,
@@ -2417,6 +2420,7 @@ impl SessionServer {
             agent_waits: HashMap::new(),
             agent_responses: Default::default(),
             agent_history: HashMap::new(),
+            agent_answers: HashMap::new(),
             agent_requests: Default::default(),
             agent_handles: AgentHandles::default(),
             held_submits: HashMap::new(),
@@ -2601,6 +2605,7 @@ impl SessionServer {
         self.resolve_capture_waits();
         self.expire_controller_relays();
         self.pump_agent_history();
+        self.pump_agent_answers();
         activity |= self.settle_pane_fits();
         self.pump_agent_requests();
         self.broadcast_agent_request_changes();

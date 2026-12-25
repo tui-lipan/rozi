@@ -119,6 +119,8 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::SetStatus { .. }
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentPrompt { .. }
+        | ControlCommand::AgentQuestion { .. }
+        | ControlCommand::AgentAnswer { .. }
         | ControlCommand::AgentReport { .. }
         | ControlCommand::AgentRelease { .. }
         | ControlCommand::AgentSession { .. }
@@ -234,6 +236,7 @@ pub fn attached_control_refusal(
         ControlCommand::RecordList
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentQuestion { .. }
         | ControlCommand::AgentRequest { .. }
         | ControlCommand::AgentRequests { direction: None }
         | ControlCommand::ExtensionsStatus => None,
@@ -250,7 +253,11 @@ pub fn attached_control_refusal(
             ControlErrorCode::ReadOnly,
             "this client is attached read-only and cannot prompt an agent",
         )),
-        ControlCommand::AgentPrompt { .. } => None,
+        ControlCommand::AgentAnswer { .. } if read_only => Some((
+            ControlErrorCode::ReadOnly,
+            "this client is attached read-only and cannot answer an agent",
+        )),
+        ControlCommand::AgentPrompt { .. } | ControlCommand::AgentAnswer { .. } => None,
         ControlCommand::RecordStart { follow: true, .. } => Some((
             ControlErrorCode::InvalidArgument,
             "foreground recording needs --session <NAME>; a UI cannot hold its caller open until the recording ends",
@@ -289,7 +296,7 @@ pub fn attached_control_refusal(
         )),
         _ => Some((
             ControlErrorCode::Unsupported,
-            "only recording commands and agent waits, prompts, responses, and request reads are run by the session server for an attached client",
+            "only recording commands and agent waits, prompts, questions, responses, and request reads are run by the session server for an attached client",
         )),
     }
 }
@@ -699,6 +706,17 @@ impl SessionServer {
                     },
                     reply.clone(),
                 )),
+                ControlCommand::AgentAnswer {
+                    target,
+                    question,
+                    option,
+                } => Some(self.answer_agent_question(
+                    client_id,
+                    target.clone(),
+                    question,
+                    *option,
+                    reply.clone(),
+                )),
                 ControlCommand::AgentAwait { id, timeout_ms } => Some(self.register_request_await(
                     client_id,
                     self.caller_agent(request.source_session.as_ref(), request.source_pane),
@@ -1072,8 +1090,9 @@ impl SessionServer {
             | ControlCommand::RecordMark { .. } => {
                 unreachable!("record commands are served above")
             }
-            ControlCommand::AgentPrompt { .. } => {
-                unreachable!("agent prompts are submitted above")
+            ControlCommand::AgentQuestion { target } => self.agent_question(target),
+            ControlCommand::AgentPrompt { .. } | ControlCommand::AgentAnswer { .. } => {
+                unreachable!("agent prompts and answers are submitted above")
             }
             ControlCommand::AgentReport {
                 response,
@@ -1800,7 +1819,7 @@ impl SessionServer {
         )
     }
 
-    fn validate_prompt_authority(
+    pub(super) fn validate_prompt_authority(
         &self,
         client_id: ClientId,
         attached: bool,

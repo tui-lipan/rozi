@@ -91,6 +91,10 @@ struct Snapshot {
     agents: Vec<crate::session::protocol::AgentSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     projects: Vec<crate::session::protocol::ProjectSummary>,
+    /// The sessions that did not answer in time, whose agents are therefore missing above. Their
+    /// rows tell the client.
+    #[serde(skip)]
+    busy: Vec<String>,
 }
 
 /// Which repositories' pull requests the client wants, by any checkout's path on the host.
@@ -175,15 +179,17 @@ fn read_request(
     }
 }
 
-/// What a held answer waits to see change: which agents there are and how each is doing. What they
-/// work on, the sessions' clients and the checkouts change too often to wake a phone for.
-type Standing = Vec<(
+/// What a held answer waits to see change: which agents each session has and how each is doing.
+/// What they work on, the sessions' clients and the checkouts change too often to wake a phone for.
+type Standing = BTreeMap<
     String,
-    crate::session::protocol::AgentRef,
-    crate::session::protocol::AgentState,
-    Option<String>,
-    u64,
-)>;
+    Vec<(
+        crate::session::protocol::AgentRef,
+        crate::session::protocol::AgentState,
+        Option<String>,
+        u64,
+    )>,
+>;
 
 impl Snapshot {
     /// What the host shows a client with these capabilities.
@@ -206,7 +212,19 @@ impl Snapshot {
         };
         let json = crate::session::discovery::sessions_to_json(&metadata.sessions)
             .map_err(io::Error::other)?;
+        let busy = metadata
+            .sessions
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.status,
+                    crate::session::discovery::DiscoveredSessionStatus::Busy
+                )
+            })
+            .map(|row| row.name.clone())
+            .collect();
         Ok(Self {
+            busy,
             sessions: serde_json::from_str(&json).map_err(io::Error::other)?,
             agents: if include_agents {
                 metadata.agents
@@ -221,19 +239,24 @@ impl Snapshot {
         })
     }
 
-    fn standing(&self) -> Standing {
-        self.agents
-            .iter()
-            .map(|agent| {
-                (
-                    agent.session.clone(),
-                    agent.reference.clone(),
-                    agent.state,
-                    agent.reason.clone(),
-                    agent.changed_at,
-                )
-            })
-            .collect()
+    /// How the agents stand. A busy session said nothing about its own, so they stand as `told`:
+    /// a loaded host misses an answer now and then, which is no news to wake a phone for.
+    fn standing(&self, told: Option<&Standing>) -> Standing {
+        let mut standing = Standing::new();
+        for agent in &self.agents {
+            standing.entry(agent.session.clone()).or_default().push((
+                agent.reference.clone(),
+                agent.state,
+                agent.reason.clone(),
+                agent.changed_at,
+            ));
+        }
+        for session in &self.busy {
+            if let Some(agents) = told.and_then(|told| told.get(session)) {
+                standing.insert(session.clone(), agents.clone());
+            }
+        }
+        standing
     }
 }
 
@@ -332,7 +355,7 @@ fn serve_with(
                 loop {
                     let snapshot = look(&client)?;
                     let left = until.saturating_duration_since(std::time::Instant::now());
-                    if told.as_ref() != Some(&snapshot.standing()) || left.is_zero() {
+                    if told.as_ref() != Some(&snapshot.standing(told.as_ref())) || left.is_zero() {
                         break snapshot;
                     }
                     // The client asks again to have its answer now, as when the phone is picked up.
@@ -347,7 +370,7 @@ fn serve_with(
                 }
             }
         };
-        told = Some(snapshot.standing());
+        told = Some(snapshot.standing(told.as_ref()));
         write_message(writer, &snapshot)?;
     }
 }
@@ -769,6 +792,7 @@ mod tests {
     #[test]
     fn snapshot_agents_are_omitted_when_empty_and_optional_when_read() {
         let empty = serde_json::to_value(Snapshot {
+            busy: Vec::new(),
             projects: Vec::new(),
             sessions: serde_json::json!([]),
             agents: Vec::new(),
@@ -912,7 +936,8 @@ mod tests {
             }))
             .unwrap()
         };
-        let current = Arc::new(Mutex::new(agent(AgentState::Working, "one", 1)));
+        // `None` while the session is too busy to say.
+        let current = Arc::new(Mutex::new(Some(agent(AgentState::Working, "one", 1))));
         let (looked, looks) = mpsc::channel();
         let (idle, gave_up) = mpsc::channel();
         let (host_in, client_out) = std::io::pipe().unwrap();
@@ -929,9 +954,11 @@ mod tests {
                 Duration::from_millis(5),
                 |_| {
                     let _ = looked.send(());
+                    let agents = Vec::from_iter(shown.lock().unwrap().clone());
                     Ok(Snapshot {
                         sessions: serde_json::json!([]),
-                        agents: vec![shown.lock().unwrap().clone()],
+                        busy: Vec::from_iter(agents.is_empty().then(|| "dev".into())),
+                        agents,
                         projects: Vec::new(),
                     })
                 },
@@ -946,20 +973,22 @@ mod tests {
         assert_eq!(answer(&mut client)[0].state, AgentState::Working);
 
         hold(&mut client, 600);
-        *current.lock().unwrap() = agent(AgentState::Working, "two", 1);
-        while looks.try_recv().is_ok() {}
-        for _ in 0..3 {
-            looks.recv_timeout(Duration::from_secs(5)).unwrap();
+        for shown in [None, Some(agent(AgentState::Working, "two", 1))] {
+            *current.lock().unwrap() = shown;
+            while looks.try_recv().is_ok() {}
+            for _ in 0..3 {
+                looks.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
         }
         // Longer than the client may be silent when no answer is held.
         assert!(gave_up.recv_timeout(Duration::from_millis(400)).is_err());
-        *current.lock().unwrap() = agent(AgentState::Blocked, "three", 2);
+        *current.lock().unwrap() = Some(agent(AgentState::Blocked, "three", 2));
         let told = answer(&mut client);
         assert_eq!(told[0].state, AgentState::Blocked);
         assert_eq!(
             told[0].task.as_deref(),
             Some("three"),
-            "answered for the new task alone"
+            "answered for a busy session or the new task alone"
         );
 
         // Two answers for two questions, the held one first.

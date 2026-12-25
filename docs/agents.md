@@ -430,8 +430,8 @@ command asked again after more work has a new `id`, so an old answer never appro
 In JSON, `agents question` returns `null` when the screen shows no question rozi can read, and
 otherwise:
 
-- `text` is what the dialog says above its options. If `complete` is false, the start of the dialog
-  was not found on screen, so check the pane before you approve.
+- `text` is what the dialog says above its options. If `complete` is false, part of it may
+  be missing from the screen, so check the pane before you approve.
 - `options` lists each `number`, `label` and, where the dialog describes the option, `detail`.
 
 `agents answer` returns the chosen `option` and `label`. If `closed` is false, the agent still showed
@@ -439,8 +439,12 @@ the question two seconds after `Enter`.
 
 This works with lists that pick an option with `Enter`, as Claude Code, Codex, GitHub Copilot, Kimi,
 Kiro and Antigravity have, and with the permission buttons of OpenCode and Kilo. Answer other dialogs
-in the pane, such as Devin's command approval, along with lists that take several options. The authority to type is the same as for
-[a prompt](#send-a-prompt-safely).
+in the pane, such as Devin's command approval, along with lists that take several options. The
+authority to type is the same as for [a prompt](#send-a-prompt-safely).
+
+OpenCode shows what `Always allow` covers only once that button is in focus. Choosing it stops with
+`conflict` there. Read the question again to see the patterns, then answer that one. Kilo asks to
+confirm `Allow always`, and what to do instead after `Reject`. Answer both in its pane.
 
 ### Read the agent's response
 

@@ -20,7 +20,7 @@ pub use definition::{
     AgentDefinition, AgentDetectionInput, AgentHistory, AgentStateOutcome, AgentStateRule,
     FOOTER_ROWS, LaunchPrompt, MatchScope, MatchSource, Pattern,
 };
-pub(crate) use question::{Axis, ScreenQuestion};
+pub(crate) use question::{Axis, ScreenOption, ScreenQuestion};
 pub use spec::{AgentMatchSpec, AgentOrigin, AgentSpec, AgentStateSpec, build_definitions};
 
 use crate::platform::process::{AgentProcessSet, ForegroundProcess};

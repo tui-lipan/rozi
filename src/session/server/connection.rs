@@ -224,7 +224,7 @@ impl SessionServer {
         if may_operate {
             if !local {
                 self.note_human_pane_input(pane_id);
-                self.end_fit_on_input(id, pane_id, bytes);
+                self.end_fit_on_input(id, pane_id, generation, bytes);
             }
             if self.defer_history_input(id, pane_id, local, generation, bytes, latency_sensitive) {
                 return;
@@ -2113,7 +2113,7 @@ impl SessionServer {
     }
 }
 
-/// Requests whose handler answers a client that may not send input with a reply the sender is
+/// Requests whose handler answers a client that lacks the permission with a reply the sender is
 /// waiting for. Refusing them here would leave that wait unanswered.
 fn refused_by_its_handler(message: &ClientMessage) -> bool {
     matches!(
@@ -2124,6 +2124,7 @@ fn refused_by_its_handler(message: &ClientMessage) -> bool {
             | ClientMessage::SpawnPane { .. }
             | ClientMessage::MarkedInput { .. }
             | ClientMessage::SendMouse { .. }
+            | ClientMessage::FitPane { .. }
             | ClientMessage::Attachment { .. }
     )
 }

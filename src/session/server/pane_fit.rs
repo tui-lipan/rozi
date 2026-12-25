@@ -43,12 +43,17 @@ impl ServerPane {
         )
     }
 
+    /// The fit in force, as clients are told of it. One that waits to be settled is left out: the
+    /// pane does not have its grid yet.
     pub(super) fn wire_fit(&self) -> Option<protocol::PaneFit> {
-        self.fit.as_ref().map(|fit| protocol::PaneFit {
-            client: fit.holder,
-            cols: fit.grid.cols,
-            rows: fit.grid.rows,
-        })
+        self.fit
+            .as_ref()
+            .filter(|fit| fit.announced)
+            .map(|fit| protocol::PaneFit {
+                client: fit.holder,
+                cols: fit.grid.cols,
+                rows: fit.grid.rows,
+            })
     }
 }
 
@@ -127,10 +132,16 @@ impl SessionServer {
     }
 
     /// Someone typing at another client takes the pane back: they are the one looking at it now.
-    pub(super) fn end_fit_on_input(&mut self, client: ClientId, pane_id: PaneId, bytes: &[u8]) {
+    /// Input meant for an earlier program in the pane reaches nobody, so it takes nothing back.
+    pub(super) fn end_fit_on_input(
+        &mut self,
+        client: ClientId,
+        pane_id: PaneId,
+        generation: u64,
+        bytes: &[u8],
+    ) {
         if let Some(fit) = self
-            .panes
-            .get_mut(&pane_id)
+            .live_pane_mut(None, pane_id, generation)
             .and_then(|pane| pane.fit.as_mut())
             && fit.holder != client
             && !only_presence_reports(bytes)
@@ -228,7 +239,7 @@ impl SessionServer {
             fit: pane.wire_fit(),
             reason: ending.unwrap_or(PaneFitReason::Fitted),
         };
-        self.tell_clients_of_fit(&message);
+        self.broadcast_control(&message);
         let resized = self.apply_pane_grid(
             None,
             pane_id,
@@ -249,20 +260,6 @@ impl SessionServer {
         }
         true
     }
-
-    fn tell_clients_of_fit(&mut self, message: &ServerMessage) {
-        let told: Vec<ClientId> = self
-            .clients
-            .iter()
-            .filter(|client| {
-                client.attached && client.capabilities.supports(protocol::Capability::PaneFit)
-            })
-            .map(|client| client.id)
-            .collect();
-        for id in told {
-            self.enqueue(id, Target::Client(id), message.clone());
-        }
-    }
 }
 
 /// Whether `bytes` only tell the program that a window gained or lost focus, or that the pointer
@@ -276,24 +273,35 @@ fn only_presence_reports(mut bytes: &[u8]) -> bool {
             bytes = rest;
             continue;
         }
-        // SGR mouse: `CSI < button ; x ; y M`. Bit 5 marks motion and button 3 means none is held.
-        let Some(report) = bytes.strip_prefix(b"\x1b[<") else {
+        let Some(rest) = bytes.strip_prefix(b"\x1b[<").and_then(after_hover_report) else {
             return false;
         };
-        let Some(end) = report.iter().position(|byte| *byte == b'M') else {
-            return false;
-        };
-        let button = report[..end]
-            .split(|byte| *byte == b';')
-            .next()
-            .and_then(|button| std::str::from_utf8(button).ok())
-            .and_then(|button| button.parse::<u16>().ok());
-        if button.is_none_or(|button| button & 0b10_0011 != 0b10_0011) {
-            return false;
-        }
-        bytes = &report[end + 1..];
+        bytes = rest;
     }
     true
+}
+
+/// What follows an SGR mouse report, `CSI < button ; x ; y M` with its introducer already taken,
+/// if it is one of the pointer moving with no button held.
+fn after_hover_report(report: &[u8]) -> Option<&[u8]> {
+    // The low two bits are 3 for no button and bit 5 marks motion. Shift, Alt and Ctrl may be held;
+    // the bits above are for the wheel and extra buttons.
+    const MODIFIERS: u16 = 0b1_1100;
+    const HOVER: u16 = 0b10_0011;
+
+    let end = report
+        .iter()
+        .position(|byte| !byte.is_ascii_digit() && *byte != b';')?;
+    let (fields, rest) = report.split_at(end);
+    let mut fields = std::str::from_utf8(fields).ok()?.split(';');
+    let button: u16 = fields.next()?.parse().ok()?;
+    let is_position = |field: Option<&str>| field.is_some_and(|field| !field.is_empty());
+    let well_formed =
+        is_position(fields.next()) && is_position(fields.next()) && fields.next().is_none();
+    if !well_formed || button & !MODIFIERS != HOVER {
+        return None;
+    }
+    rest.strip_prefix(b"M")
 }
 
 #[cfg(all(test, unix))]
@@ -334,9 +342,7 @@ mod tests {
 
     impl Rig {
         fn send(&mut self, client: ClientId, message: ClientMessage) {
-            for (target, reply) in self.server.handle_message(client, message) {
-                self.server.enqueue(client, target, reply);
-            }
+            self.server.process_client_control_now(client, message);
             self.server.settle_pane_fits();
         }
 
@@ -468,12 +474,65 @@ mod tests {
         rig.fit(rig.phone, PANE, 52, 38);
         rig.type_at(rig.phone, b"ls\r");
         rig.type_at(rig.desk, b"\x1b[I");
-        rig.type_at(rig.desk, b"\x1b[<35;10;4M\x1b[<35;11;4M\x1b[O");
+        rig.type_at(rig.desk, b"\x1b[<35;10;4M\x1b[<51;11;4M\x1b[O");
+        // Typed at the program this pane ran before.
+        rig.server
+            .accept_pane_input(rig.desk, PANE, false, GENERATION - 1, b"ls\r", true);
+        rig.server.settle_pane_fits();
         assert_eq!(rig.grid(PANE), (52, 38));
         rig.clear();
         rig.type_at(rig.desk, b"\x1b[<0;10;4M");
         assert_eq!(rig.grid(PANE), (120, 40));
         assert_eq!(rig.heard(rig.phone), said(&["Input", "120x40"]));
+    }
+
+    #[test]
+    fn a_hover_report_does_not_hide_the_input_around_it() {
+        for used in [
+            &b"\x1b[<35;10;4Mls\r"[..],
+            b"\x1b[<35;10\x1b[<0;10;4M",
+            b"\x1b[<35;10M",
+            b"\x1b[<35;10;4;1M",
+            b"\x1b[<32;10;4M",
+            b"\x1b[<65;10;4M",
+            b"\x1b[<99;10;4M",
+        ] {
+            assert!(!only_presence_reports(used), "{}", used.escape_ascii());
+        }
+    }
+
+    #[test]
+    fn a_client_that_may_only_watch_is_told_its_fit_was_refused() {
+        let mut rig = rig();
+        for sharing in [true, false] {
+            let phone = rig.server.client_mut(rig.phone).unwrap();
+            phone.access = protocol::ClientAccess::owner(true);
+            if !sharing {
+                phone.capabilities = Default::default();
+            }
+            rig.clear();
+            rig.fit(rig.phone, PANE, 52, 38);
+            assert_eq!(rig.heard(rig.phone), [(0, REFUSED_ERROR_CODE.to_owned())]);
+            assert_eq!(rig.grid(PANE), (120, 40));
+        }
+    }
+
+    #[test]
+    fn a_client_attaching_before_a_fit_is_settled_sees_the_size_in_force() {
+        let mut rig = rig();
+        rig.server.process_client_control_now(
+            rig.phone,
+            ClientMessage::FitPane {
+                pane_id: PANE,
+                generation: GENERATION,
+                cols: 52,
+                rows: 38,
+                cell_width: 0,
+                cell_height: 0,
+            },
+        );
+        let meta = rig.server.pane_metadata(None, PANE).unwrap();
+        assert_eq!((meta.cols, meta.rows, meta.fit), (120, 40, None));
     }
 
     #[test]

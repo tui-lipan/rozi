@@ -1257,14 +1257,15 @@ impl ClientMessage {
             | ClientMessage::ReportPaneRows { .. }
             | ClientMessage::MarkedInput { .. }
             | ClientMessage::SendMouse { .. }
-            | ClientMessage::FitPane { .. }
-            | ClientMessage::ReleasePaneFit { .. }
             | ClientMessage::Attachment { .. }
             | ClientMessage::DragAndDrop { .. }
             | ClientMessage::PublishRows { .. }
             // Activating a row makes the publisher, a program in the pane, act.
             | ClientMessage::ActivatePublishedRow { .. } => Permission::Input,
-            ClientMessage::RequestControl => Permission::Layout,
+            ClientMessage::RequestControl
+            // Fitting also needs the right to type, which its handler checks with the input lock.
+            | ClientMessage::FitPane { .. }
+            | ClientMessage::ReleasePaneFit { .. } => Permission::Layout,
             // Logging writes a pane's output to a file in the owner's account.
             ClientMessage::SetPaneLogging { .. }
             | ClientMessage::SetSessionOrigin { .. }

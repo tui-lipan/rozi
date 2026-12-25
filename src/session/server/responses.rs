@@ -587,6 +587,7 @@ mod tests {
         assert_eq!(kept, [("one".into(), 0), ("two".into(), 1)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_conversation_keeps_its_replies_while_no_client_lists_it() {
         use super::super::{SessionServer, protocol, runtime, tests};

@@ -570,7 +570,6 @@ mod tests {
         assert!(!content.complete);
     }
 
-    #[cfg(unix)]
     /// Many short turns end in "Done.", and each is a reply of its own.
     #[test]
     fn turns_that_end_in_the_same_words_are_listed_each_and_one_reported_twice_once() {
@@ -613,6 +612,7 @@ mod tests {
         assert_eq!(kept.last().unwrap().content.text, "31");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hook_reply_goes_to_the_row_of_its_conversation_only() {
         use super::super::{SessionServer, protocol, runtime, tests};

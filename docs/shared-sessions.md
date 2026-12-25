@@ -75,6 +75,21 @@ If the controller disconnects, or disconnects while control is free for its retu
 client that has been attached longest becomes controller. Background and read-only clients are
 skipped.
 
+## Borrowed pane sizes
+
+A client with a small screen, such as a phone, can borrow the size of the one pane it shows, so the
+program in it wraps at a width that fits. The pane keeps its place in everyone's layout. Its title
+says who borrows it and at what size, such as `phone · 52×38`, and its program fills that much of
+the pane, from the top left.
+
+The pane gets its own size back when that client leaves the pane or disconnects, or as soon as
+someone else types or clicks in it. To take it back without typing, run **Restore pane size** from
+the command palette or the pane's context menu. Resizing or rearranging panes meanwhile works as
+usual, and the pane returns to its latest size.
+
+Borrowing a size does not need layout control. It needs permission to type in the pane and, for a
+guest, the controller role. It is not possible while input is locked.
+
 ## Watching a drag
 
 While the controller drags a pane, other clients lift the same pane out of the tiling and follow

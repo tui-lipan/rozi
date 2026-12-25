@@ -4747,6 +4747,7 @@ mod tests {
             palette: WirePalette::from(TerminalColorPalette::default()),
             pty: None,
             pty_resize_pending: false,
+            fit: None,
             terminal: tui_lipan::TerminalScreen::new(24, 80, 100),
             content_generation: 0,
             output_sequence: 0,

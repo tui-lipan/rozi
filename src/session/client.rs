@@ -1140,6 +1140,14 @@ impl SessionClient {
     pub fn evict_client(&self, target: ClientId) {
         self.send_control(ClientMessage::EvictClient { target });
     }
+    /// Give a pane someone borrowed its own size back.
+    pub fn release_pane_fit(&self, pane_id: PaneId, generation: u64) {
+        self.send_control(ClientMessage::ReleasePaneFit {
+            pane_id,
+            generation,
+        });
+    }
+
     pub fn set_input_lock(&self, locked: bool) {
         self.send_control(ClientMessage::SetInputLock { locked });
     }

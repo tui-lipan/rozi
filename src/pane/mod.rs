@@ -229,6 +229,14 @@ pub(crate) fn new_terminal_screen(rows: u16, cols: u16, scrollback: usize) -> Te
     screen
 }
 
+/// Another client's hold on a pane's size, as the pane's title names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BorrowedGrid {
+    pub by: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 /// A terminal pane. Its screen is a client-side `TerminalScreen` parser fed by raw PTY bytes
 /// broadcast from the session server; the server owns the actual PTY.
 pub struct TerminalPane {
@@ -282,6 +290,8 @@ pub struct TerminalPane {
     pub reported_status: Option<crate::session::protocol::PaneStatus>,
     /// The session server is recording this pane (`rozi record`).
     pub recording: bool,
+    /// Set while another client borrows this pane's grid.
+    pub(crate) borrowed: Option<BorrowedGrid>,
     /// What the pane's program registered for drag and drop.
     pub drag_and_drop: crate::session::protocol::PaneDragAndDrop,
     pub detected_agent: Option<crate::session::protocol::DetectedAgent>,
@@ -534,6 +544,7 @@ impl TerminalPane {
             foreground_pid: None,
             reported_status: None,
             recording: false,
+            borrowed: None,
             drag_and_drop: Default::default(),
             detected_agent: None,
             agent_launch: 0,

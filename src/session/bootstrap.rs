@@ -1045,6 +1045,17 @@ pub(crate) fn server_message_to_msg(epoch: u64, frame: Frame<ServerMessage>) -> 
                 patches,
                 error,
             }),
+            ServerMessage::PaneFitChanged {
+                pane_id,
+                generation,
+                fit,
+                reason: _,
+            } => Msg::SessionPaneFitChanged {
+                epoch,
+                pane_id,
+                generation,
+                fit,
+            },
             ServerMessage::Resized {
                 pane_id,
                 local,

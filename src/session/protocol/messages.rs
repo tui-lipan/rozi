@@ -5,7 +5,7 @@ use crate::pane::id::PaneId;
 use crate::runtime_metrics::ServerRuntimeMetrics;
 use crate::session::origin::SessionOrigin;
 use crate::session::protocol::pane_runtime::{
-    PaneMeta, PaneRuntimeState, PublishedRow, RowKey, WirePalette,
+    PaneFit, PaneMeta, PaneRuntimeState, PublishedRow, RowKey, WirePalette,
 };
 
 /// A cell size as the wire carries it. Zero in either dimension means the sender had none.
@@ -171,6 +171,27 @@ pub enum ClientMessage {
         /// [`super::Capability::SpawnAgentResume`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent_resume: Option<SpawnAgentResume>,
+    },
+    /// Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases
+    /// it, leaves, or someone else types in the pane. Placement in the layout does not change.
+    /// Repeating it changes the borrowed size; naming another pane gives the first one back.
+    /// Answered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.
+    FitPane {
+        pane_id: PaneId,
+        generation: u64,
+        cols: u16,
+        rows: u16,
+        /// The borrowing client's cell in pixels, or zero to keep the pane's.
+        #[serde(default)]
+        cell_width: u16,
+        #[serde(default)]
+        cell_height: u16,
+    },
+    /// Give a borrowed pane its own size back: from the client that borrows it, or from any client
+    /// that may hold layout control.
+    ReleasePaneFit {
+        pane_id: PaneId,
+        generation: u64,
     },
     Resize {
         pane_id: PaneId,
@@ -689,6 +710,31 @@ pub struct GitDiffPatches {
     pub untracked: String,
 }
 
+/// Why a pane was fitted to a client or got its own size back. Carried by
+/// [`ServerMessage::PaneFitChanged`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PaneFitReason {
+    /// A client borrowed the pane, or changed the size it borrowed.
+    Fitted,
+    /// The holder gave the pane back.
+    Released,
+    /// The holder disconnected.
+    HolderLeft,
+    /// Someone else typed into the pane.
+    Input,
+    /// Someone who may arrange the session asked for the size back.
+    Restored,
+    /// The holder may no longer type into the pane.
+    Permission,
+    /// The pane's program exited.
+    Exited,
+    /// A value from a newer peer this build does not know. Never sent.
+    #[serde(other)]
+    Unknown,
+}
+
 /// Why the layout-control lease moved. Carried by [`ServerMessage::ControllerChanged`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -842,6 +888,14 @@ pub enum ServerMessage {
     },
     SessionOriginSet {
         origin: SessionOrigin,
+    },
+    /// A client borrowed a shared pane's grid, changed the size it borrows, or gave it back. The
+    /// size itself follows as [`ServerMessage::Resized`].
+    PaneFitChanged {
+        pane_id: PaneId,
+        generation: u64,
+        fit: Option<PaneFit>,
+        reason: PaneFitReason,
     },
     Resized {
         pane_id: PaneId,
@@ -1138,6 +1192,9 @@ impl ClientMessage {
                 Some(super::Capability::AgentSessionReports)
             }
             ClientMessage::SendMouse { .. } => Some(super::Capability::SendMouse),
+            ClientMessage::FitPane { .. } | ClientMessage::ReleasePaneFit { .. } => {
+                Some(super::Capability::PaneFit)
+            }
             ClientMessage::ClaimWorkspace { .. } => Some(super::Capability::WindowWorkspaces),
             ClientMessage::RelayedControlResult { .. } => Some(super::Capability::ControllerRelay),
             ClientMessage::Unknown => {
@@ -1200,6 +1257,8 @@ impl ClientMessage {
             | ClientMessage::ReportPaneRows { .. }
             | ClientMessage::MarkedInput { .. }
             | ClientMessage::SendMouse { .. }
+            | ClientMessage::FitPane { .. }
+            | ClientMessage::ReleasePaneFit { .. }
             | ClientMessage::Attachment { .. }
             | ClientMessage::DragAndDrop { .. }
             | ClientMessage::PublishRows { .. }
@@ -1279,6 +1338,7 @@ impl ServerMessage {
             }
             ServerMessage::PublishActivation { .. } => Some(super::Capability::SessionPublish),
             ServerMessage::SendMouseResult { .. } => Some(super::Capability::SendMouse),
+            ServerMessage::PaneFitChanged { .. } => Some(super::Capability::PaneFit),
             ServerMessage::RelayedControl { .. } => Some(super::Capability::ControllerRelay),
             ServerMessage::Unknown => {
                 debug_assert!(false, "ServerMessage::Unknown is never sent");

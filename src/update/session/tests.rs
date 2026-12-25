@@ -3401,6 +3401,7 @@ fn attach_metadata_targets_shared_namespace_when_scratch_id_collides() {
                     agents: vec![agent_ref.into()],
                     cols: 80,
                     rows: 24,
+                    fit: None,
                     pid: Some(42),
                     title: Some("shared-title".into()),
                     program_title: Some("shared-title".into()),
@@ -5252,5 +5253,85 @@ fn rows_only_grow_while_history_pending_triggers_fallback_instead_of_diverging()
             0,
             "stale 5x30 history must not be prepended onto a 9x30 resized viewport"
         );
+    });
+}
+
+#[test]
+fn a_borrowed_pane_names_its_borrower_and_a_follower_can_take_it_back() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = follower_backend();
+        backend.state_mut().config.animations.enabled = false;
+        let (client, outbound) = SessionClient::test_channel();
+        let phone = crate::session::protocol::ClientInfo {
+            id: 7,
+            label: "Phone".into(),
+            read_only: false,
+            requesting_control: false,
+            parked: true,
+            role: None,
+            user: None,
+        };
+        let attachment = backend.state_mut().current_mut();
+        attachment.session_client = Some(client);
+        attachment.shared.as_mut().unwrap().clients = vec![phone];
+        let mut pane = crate::state::Pane::new(1, 100, tui_lipan::FloatRect::default());
+        pane.pty_generation = 3;
+        pane.opening = false;
+        pane.terminal_active = true;
+        attachment.workspaces[0].panes = vec![pane];
+        attachment.workspaces[0].focused_pane = Some(1);
+        attachment.focused_pane = Some(1);
+        backend.set_viewport(tui_lipan::Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 30,
+        });
+
+        let mut fit = |generation, fit| {
+            backend
+                .dispatch(Msg::SessionPaneFitChanged {
+                    epoch: 0,
+                    pane_id: 1,
+                    generation,
+                    fit,
+                })
+                .expect("fit change");
+            backend.render();
+            let lines = backend.capture_frame().to_fixed_grid_lines();
+            lines.iter().any(|line| line.contains("Phone · 52×38"))
+        };
+        let borrowed = Some(crate::session::protocol::PaneFit {
+            client: 7,
+            cols: 52,
+            rows: 38,
+        });
+        assert!(!fit(2, borrowed), "an earlier program's fit is ignored");
+        assert!(fit(3, borrowed));
+
+        let restore = crate::input::Action::RestorePaneSize;
+        assert!(crate::commands::command_available(restore, backend.state()));
+        backend.dispatch(Msg::RunAction(restore)).expect("restore");
+        assert!(outbound.try_iter().any(|sent| matches!(
+            sent,
+            crate::session::client::ClientOutbound::Control(
+                crate::session::protocol::ClientMessage::ReleasePaneFit {
+                    pane_id: 1,
+                    generation: 3
+                }
+            )
+        )));
+        backend
+            .dispatch(Msg::SessionPaneFitChanged {
+                epoch: 0,
+                pane_id: 1,
+                generation: 3,
+                fit: None,
+            })
+            .expect("fit ended");
+        assert!(!crate::commands::command_available(
+            restore,
+            backend.state()
+        ));
     });
 }

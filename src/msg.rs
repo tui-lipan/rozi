@@ -1019,6 +1019,13 @@ pub enum Msg {
         input_locked: bool,
         allow_takeover: bool,
     },
+    /// A client borrowed a shared pane's size, or the pane got its own back.
+    SessionPaneFitChanged {
+        epoch: u64,
+        pane_id: PaneId,
+        generation: u64,
+        fit: Option<session::protocol::PaneFit>,
+    },
     /// Another client asked this (controller) client for the layout-control lease.
     SessionControlRequested {
         epoch: u64,

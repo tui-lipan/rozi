@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use tui_lipan::prelude::*;
 use tui_lipan::{TerminalColorPalette, TerminalCommandPhase};
 
+use crate::layout::shared::ClientId;
 use crate::pane::id::PaneId;
 
 fn boxed_strings_are_empty(values: &[String]) -> bool {
@@ -44,6 +45,17 @@ impl From<WirePalette> for TerminalColorPalette {
     }
 }
 
+/// The grid a shared pane has while one client borrows it, such as a phone that needs its programs
+/// to wrap at a readable width. See `dev/pane-fit.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct PaneFit {
+    /// The client that borrows the pane.
+    pub client: ClientId,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct PaneMeta {
@@ -55,6 +67,10 @@ pub struct PaneMeta {
     pub agents: Vec<super::AgentRecord>,
     pub cols: u16,
     pub rows: u16,
+    /// Who borrows this pane's grid, when `cols` and `rows` are theirs. Additive and optional: an
+    /// older server never sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<PaneFit>,
     pub pid: Option<u32>,
     /// What the pane shows as its title: the program's own, else the name the user gave it.
     pub title: Option<String>,
@@ -86,6 +102,7 @@ impl PaneMeta {
             agents: Vec::new(),
             cols: 80,
             rows: 24,
+            fit: None,
             pid: None,
             title: None,
             program_title: None,

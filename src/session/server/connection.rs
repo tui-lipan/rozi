@@ -40,6 +40,14 @@ pub(super) struct PaneResizeRequest {
     pub cell_height: u16,
 }
 
+/// A pane's grid and the pixels of one of its cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PaneGrid<Cell = tui_lipan::TerminalCellSize> {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell: Cell,
+}
+
 impl SessionServer {
     pub(super) fn accept_new(&mut self, listener: &IpcListener) -> io::Result<bool> {
         let mut accepted = false;
@@ -216,6 +224,7 @@ impl SessionServer {
         if may_operate {
             if !local {
                 self.note_human_pane_input(pane_id);
+                self.end_fit_on_input(id, pane_id, bytes);
             }
             if self.defer_history_input(id, pane_id, local, generation, bytes, latency_sensitive) {
                 return;
@@ -569,12 +578,41 @@ impl SessionServer {
         if self.defer_history_resize(client_id, request) {
             return Vec::new();
         }
+        let reported = PaneGrid {
+            cols: cols.max(1),
+            rows: rows.max(1),
+            cell: protocol::wire_cell(cell_width, cell_height),
+        };
+        if owner.is_none() && self.note_base_grid(pane_id, generation, reported) {
+            return Vec::new();
+        }
+        if self.live_pane_mut(owner, pane_id, generation).is_none() {
+            return Vec::new();
+        }
+        self.apply_pane_grid(owner, pane_id, generation, reported, resize_pty)
+    }
+
+    /// Give a pane's screen and PTY `grid`, telling every client that shows it. A `grid` without a
+    /// cell keeps the pane's.
+    pub(super) fn apply_pane_grid(
+        &mut self,
+        owner: Option<ClientId>,
+        pane_id: PaneId,
+        generation: u64,
+        grid: PaneGrid<Option<tui_lipan::TerminalCellSize>>,
+        resize_pty: impl FnOnce(&ServerPane) -> io::Result<()>,
+    ) -> Vec<(Target, ServerMessage)> {
+        let local = wire_local(owner);
+        let PaneGrid {
+            cols,
+            rows,
+            cell: reported_cell,
+        } = grid;
         let boundary = self.pane(owner, pane_id).is_some_and(|pane| {
             pane.generation == generation
-                && (pane.cols != cols.max(1)
-                    || pane.rows != rows.max(1)
-                    || protocol::wire_cell(cell_width, cell_height)
-                        .is_some_and(|cell| cell != pane.cell))
+                && (pane.cols != cols
+                    || pane.rows != rows
+                    || reported_cell.is_some_and(|cell| cell != pane.cell))
         });
         if boundary {
             if let Some(pane) = self.pane_mut(owner, pane_id) {
@@ -598,9 +636,10 @@ impl SessionServer {
                 },
             );
         }
-        if let Some(pane) = self.live_pane_mut(owner, pane_id, generation) {
-            let (cols, rows) = (cols.max(1), rows.max(1));
-            let reported_cell = protocol::wire_cell(cell_width, cell_height);
+        if let Some(pane) = self
+            .pane_mut(owner, pane_id)
+            .filter(|pane| pane.generation == generation)
+        {
             let dimensions_changed = cols != pane.cols || rows != pane.rows;
             let cell_changed = reported_cell.is_some_and(|cell| cell != pane.cell);
             if !dimensions_changed && !cell_changed {
@@ -1163,6 +1202,30 @@ impl SessionServer {
                     })
                 },
             ),
+            ClientMessage::FitPane {
+                pane_id,
+                generation,
+                cols,
+                rows,
+                cell_width,
+                cell_height,
+            } => self.handle_fit_pane(
+                client_id,
+                pane_id,
+                generation,
+                PaneGrid {
+                    cols,
+                    rows,
+                    cell: protocol::wire_cell(cell_width, cell_height),
+                },
+            ),
+            ClientMessage::ReleasePaneFit {
+                pane_id,
+                generation,
+            } => {
+                self.handle_release_pane_fit(client_id, pane_id, generation);
+                Vec::new()
+            }
             ClientMessage::Kill {
                 pane_id,
                 local,

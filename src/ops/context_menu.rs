@@ -488,6 +488,7 @@ pub(crate) mod pane_entries {
     pub(crate) const NEW_PANE: &str = "new-pane";
     pub(crate) const RENAME: &str = "rename";
     pub(crate) const ZOOM: &str = "zoom";
+    pub(crate) const RESTORE_SIZE: &str = "restore-size";
     pub(crate) const FLOAT: &str = "float";
     pub(crate) const MINIMIZE: &str = "minimize";
     pub(crate) const MOVE_TO: &str = "move-to";
@@ -555,6 +556,9 @@ fn pane_entry(
         SPLIT_RIGHT => split(ctx, id, Some(SplitAxis::Horizontal)),
         SPLIT_DOWN => split(ctx, id, Some(SplitAxis::Vertical)),
         NEW_PANE => split(ctx, id, None),
+        RESTORE_SIZE => admitted(ctx, Action::RestorePaneSize, |ctx| {
+            crate::ops::session::restore_pane_size(ctx, id)
+        }),
         ZOOM => admitted(ctx, Action::ToggleFullscreen, |ctx| {
             crate::ops::resize_move::toggle_fullscreen_for(ctx, id)
         }),

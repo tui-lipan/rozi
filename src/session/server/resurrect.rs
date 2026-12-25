@@ -793,8 +793,8 @@ impl SessionServer {
                 keep_open: pane.keep_open,
                 title: pane.effective_title(),
                 palette: pane.palette,
-                cols: pane.cols,
-                rows: pane.rows,
+                cols: pane.base_grid().cols,
+                rows: pane.base_grid().rows,
             });
             let content_generation = pane.content_generation;
             // Exporting is the expensive half of a snapshot and it scales with retained history,
@@ -4948,6 +4948,7 @@ mod tests {
             },
             pty: None,
             pty_resize_pending: false,
+            fit: None,
             terminal: tui_lipan::TerminalScreen::new(5, 40, 100),
             content_generation: 0,
             output_sequence: 0,

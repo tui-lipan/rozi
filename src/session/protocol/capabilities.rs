@@ -120,11 +120,15 @@ pub enum Capability {
     ControllerRelay,
     /// Check a queued removal for local changes while earlier mutations run.
     WorktreeRemovalCheck,
+    /// A client may lend itself a shared pane's grid with [`super::ClientMessage::FitPane`] and
+    /// hears who borrows one through [`super::ServerMessage::PaneFitChanged`]. A client that lacks
+    /// it still follows a borrowed pane, since the size itself travels as `Resized`.
+    PaneFit,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 29] = [
+    pub const ALL: [Capability; 30] = [
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -143,6 +147,7 @@ impl Capability {
         Capability::GraphicsRootFrameEdits,
         Capability::MinimizedPanes,
         Capability::NativePaneSnapshot1,
+        Capability::PaneFit,
         Capability::PaneProgramTitle,
         Capability::ProjectSummaries,
         Capability::RemoteAskerAddress,
@@ -170,6 +175,7 @@ impl Capability {
             Capability::AgentReplyLater => "agent-reply-later",
             Capability::AgentRequestUpdates => "agent-request-updates",
             Capability::PaneProgramTitle => "pane-program-title",
+            Capability::PaneFit => "pane-fit",
             Capability::SessionSharing => "session-sharing",
             Capability::SessionPublish => "session-publish",
             Capability::AgentConversations => "agent-conversations",
@@ -218,6 +224,7 @@ impl Capability {
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
             Self::AgentSent | Self::ControllerRelay | Self::WorktreeRemovalCheck => "0.4.1",
+            Self::PaneFit => "0.5.2",
         }
     }
 

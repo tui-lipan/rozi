@@ -177,6 +177,26 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// `fit` as a pane shows it, with the name of the client that borrows the pane.
+    pub(crate) fn borrowed_grid(
+        &self,
+        fit: crate::session::protocol::PaneFit,
+    ) -> crate::pane::BorrowedGrid {
+        let by = self
+            .shared
+            .as_ref()
+            .and_then(|shared| shared.clients.iter().find(|client| client.id == fit.client))
+            .map_or_else(
+                || "another client".to_owned(),
+                |client| client.label.clone(),
+            );
+        crate::pane::BorrowedGrid {
+            by,
+            cols: fit.cols,
+            rows: fit.rows,
+        }
+    }
+
     /// This attachment's client-side resource counters, sampled now, with the server's last
     /// cached report.
     pub fn runtime_metrics(&self) -> RuntimeMetrics {

@@ -4066,6 +4066,7 @@ mod tests {
                 crate::session::protocol::Capability::AgentSent
                 | crate::session::protocol::Capability::ControllerRelay
                 | crate::session::protocol::Capability::WorktreeRemovalCheck => "0.4.1",
+                crate::session::protocol::Capability::PaneFit => "0.5.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

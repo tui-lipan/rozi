@@ -53,10 +53,10 @@ command=$1
 shift
 # In the background so that a signal sent to this script alone reaches lipan at once instead of
 # waiting for it to finish. The redirect keeps stdin, which `debug` reads its commands from.
-lipan "$command" "$@" --locked --bin rozi --features ui-snapshot -- \
-  --runtime-dir "$lab" sessions attach lab <&0 &
+lipan "$command" "$@" --manifest-path "$root/Cargo.toml" --locked --bin rozi --features ui-snapshot \
+  -- --runtime-dir "$lab" sessions attach lab <&0 &
 child=$!
-trap 'kill -INT "$child" 2>/dev/null || true' INT TERM
+trap 'kill -TERM "$child" 2>/dev/null || true' INT TERM
 status=0
 wait "$child" || status=$?
 while kill -0 "$child" 2>/dev/null; do

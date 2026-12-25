@@ -834,6 +834,7 @@ impl SessionClient {
                 request_id,
                 root,
                 path,
+                context: None,
             })
     }
 

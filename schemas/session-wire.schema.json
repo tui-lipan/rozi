@@ -2822,6 +2822,15 @@
         },
         {
           "properties": {
+            "context": {
+              "description": "Unchanged lines to send around each change instead of Git's three, so a viewer can show\nmore of the file. The usual ones come back if the patch would be too large with them.\nNeeds [`super::Capability::GitDiffContext`].",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "path": {
               "type": "string"
             },
@@ -10963,6 +10972,7 @@
     "controller-relay",
     "drag-and-drop",
     "git-diff",
+    "git-diff-context",
     "graphics-root-frame-edits",
     "minimized-panes",
     "native-pane-snapshot-1",

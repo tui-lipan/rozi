@@ -490,6 +490,11 @@ pub enum ClientMessage {
         request_id: u64,
         root: String,
         path: String,
+        /// Unchanged lines to send around each change instead of Git's three, so a viewer can show
+        /// more of the file. The usual ones come back if the patch would be too large with them.
+        /// Needs [`super::Capability::GitDiffContext`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<u32>,
     },
     /// Run Git worktree operations on this session server's host.
     Worktree {

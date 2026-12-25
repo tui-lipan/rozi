@@ -2035,6 +2035,7 @@ enum BrowseRequest {
         request_id: u64,
         root: String,
         path: String,
+        context: Option<u32>,
     },
 }
 
@@ -2124,12 +2125,14 @@ impl BrowseRequest {
                 request_id,
                 root,
                 path,
+                context,
             } => ServerEvent::GitDiff {
                 client_id,
                 request_id,
                 result: crate::git::diff::read(
                     std::path::Path::new(&root),
                     std::path::Path::new(&path),
+                    context,
                 ),
             },
         }

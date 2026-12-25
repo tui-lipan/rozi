@@ -4138,7 +4138,8 @@ mod tests {
                 | crate::session::protocol::Capability::ControllerRelay
                 | crate::session::protocol::Capability::WorktreeRemovalCheck => "0.4.1",
                 crate::session::protocol::Capability::PaneFit
-                | crate::session::protocol::Capability::AgentAnswers => "0.5.2",
+                | crate::session::protocol::Capability::AgentAnswers
+                | crate::session::protocol::Capability::GitDiffContext => "0.5.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 /// What an agent draws at the option Enter would pick.
 const CURSORS: [char; 6] = ['❯', '›', '>', '❭', '▶', '▸'];
 /// What an agent's transcript starts a message with, at the left edge.
-const TRANSCRIPT_MARKERS: [char; 7] = ['•', '●', '■', '❯', '›', '>', '⏺'];
+const TRANSCRIPT_MARKERS: [char; 6] = ['•', '●', '■', '❯', '›', '⏺'];
 /// How far above its options a question is read.
 const MAX_TEXT_ROWS: usize = 60;
 /// How many rows of hints and status may follow the options.
@@ -295,6 +295,12 @@ fn question_text(
             continue;
         }
         kept.push(row);
+        // Codex starts a dialog with this mark, on the row that names the folder to trust. Where it
+        // starts a message instead, that message is only read along.
+        if edge.is_none() && column == 0 && text.starts_with('>') {
+            complete = true;
+            break;
+        }
     }
     kept.reverse();
 
@@ -366,6 +372,12 @@ mod tests {
                 "approval-to-run-a-command",
                 "$ touch marker.txt",
                 3,
+            ),
+            (
+                "codex",
+                "startup-trust-dialog",
+                "You are in ~/.cache/rozi-agent-lab\n",
+                2,
             ),
             (
                 "github-copilot",

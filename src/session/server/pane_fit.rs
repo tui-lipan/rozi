@@ -264,7 +264,7 @@ impl SessionServer {
 
 /// Whether `bytes` only tell the program that a window gained or lost focus, or that the pointer
 /// passed over it. A client sends those without anyone meaning to use the pane.
-fn only_presence_reports(mut bytes: &[u8]) -> bool {
+pub(super) fn only_presence_reports(mut bytes: &[u8]) -> bool {
     while !bytes.is_empty() {
         if let Some(rest) = bytes
             .strip_prefix(b"\x1b[I")

@@ -2045,6 +2045,7 @@ impl SessionServer {
         self.ensure_headless_input_unlocked()?;
         self.write_running_pane(id, bytes)?;
         self.note_human_pane_input(id);
+        self.yield_answer_to_typing(id);
         Ok(())
     }
 
@@ -2241,6 +2242,7 @@ impl SessionServer {
         }
         if owner.is_none() {
             self.note_human_pane_input(pane_id);
+            self.yield_answer_to_typing(pane_id);
         }
         Ok(())
     }

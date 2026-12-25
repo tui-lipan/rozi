@@ -160,6 +160,9 @@ impl SessionServer {
         self.write_running_pane(pane_id, bytes)?;
         if key == "Enter" {
             answer.stage = Stage::Entered;
+            if let Some(pane) = self.panes.get_mut(&pane_id) {
+                pane.agent.note_answered(&answer.reference);
+            }
             answer.deadline = Instant::now() + CLOSE_LIMIT;
         } else {
             answer.stage = Stage::Moving(at);
@@ -298,12 +301,12 @@ impl SessionServer {
     }
 
     /// Names one asking of a question. An agent that asks the same again, after working in
-    /// between, asks a new one.
+    /// between, asks a new one. Another conversation in its pane does not change what it asks.
     fn question_id(&self, reference: &protocol::AgentRef, digest: &[u8; 32]) -> String {
         let since = self
             .panes
             .get(&reference.pane.pane_id)
-            .map_or(0, |pane| pane.agent.summary_changed_at);
+            .map_or(0, |pane| pane.agent.state_changed_at(reference));
         let mut hash = Sha256::new();
         hash.update(digest);
         hash.update(since.to_le_bytes());
@@ -378,6 +381,19 @@ mod tests {
             pane.screen_mut().process_bytes(frame.as_bytes());
             pane.output_sequence += 1;
             self.server.pump_agent_answers();
+        }
+
+        fn work_and_ask_again(&mut self) {
+            std::thread::sleep(Duration::from_millis(2));
+            let pane = self.server.panes.get_mut(&3).unwrap();
+            for state in [
+                protocol::DetectedAgentState::Working,
+                protocol::DetectedAgentState::Blocked,
+            ] {
+                let before = pane.agent.agent_states(&pane.runtime);
+                pane.runtime.detected_agent.as_mut().unwrap().state = state;
+                pane.agent.observe(before, &pane.runtime);
+            }
         }
 
         fn at_option(&self, row: &str) -> String {
@@ -491,6 +507,11 @@ mod tests {
         assert_eq!((answered.option, answered.label.as_str()), (3, "No"));
         assert!(answered.closed);
         assert!(lab.server.agent_answers.is_empty());
+
+        // The agent asked the same again before it was seen working. A repeated answer is refused.
+        lab.draw(&lab.dialog.clone());
+        let (_, reply) = lab.answer(&question.id, 3);
+        assert_eq!(reply.unwrap().code, Some(ControlErrorCode::Conflict));
     }
 
     #[test]
@@ -505,12 +526,7 @@ mod tests {
         assert_eq!(reply.unwrap().code, Some(ControlErrorCode::Conflict));
         // The same words asked again later are another question.
         lab.draw(&lab.dialog.clone());
-        lab.server
-            .panes
-            .get_mut(&3)
-            .unwrap()
-            .agent
-            .summary_changed_at += 1;
+        lab.work_and_ask_again();
         let (_, reply) = lab.answer(&question.id, 1);
         assert_eq!(reply.unwrap().code, Some(ControlErrorCode::Conflict));
         assert_eq!(lab.typed(), "");
@@ -528,6 +544,44 @@ mod tests {
         assert_eq!(lab.typed(), "^[[B");
     }
 
+    /// A client can run several conversations in one pane, and the others go on meanwhile.
+    #[test]
+    fn another_conversation_in_the_pane_leaves_the_question_its_id() {
+        let row = |id: &str, status: &str, active| protocol::PublishedRow {
+            publisher: "7/sessions".into(),
+            kind: protocol::PublisherKind::Agent,
+            live_session: None,
+            reported: false,
+            id: id.into(),
+            title: id.into(),
+            status: status.into(),
+            reason: None,
+            active,
+            work_started_at: None,
+            cwd: None,
+            project: None,
+            native_session: None,
+        };
+        let mut lab = Lab::new();
+        let publish = |lab: &mut Lab, background: &str| {
+            std::thread::sleep(Duration::from_millis(2));
+            let pane = lab.server.panes.get_mut(&3).unwrap();
+            let before = pane.agent.agent_states(&pane.runtime);
+            pane.runtime.rows = vec![
+                row("shown", "blocked", true),
+                row("background", background, false),
+            ];
+            pane.agent.observe(before, &pane.runtime);
+        };
+        publish(&mut lab, "working");
+        let question = lab.question();
+        publish(&mut lab, "done");
+        assert_eq!(lab.question().id, question.id);
+        let (_, reply) = lab.answer(&question.id, 1);
+        assert_eq!(reply, None);
+        assert_eq!(lab.typed(), "^M");
+    }
+
     #[test]
     fn typing_into_the_pane_takes_over_from_an_answer() {
         let mut lab = Lab::new();
@@ -536,11 +590,24 @@ mod tests {
         assert_eq!(reply.unwrap().code, Some(ControlErrorCode::InvalidArgument));
 
         let (client, _) = lab.answer(&question.id, 3);
-        lab.server.session_write_input(3, b"x".to_vec()).unwrap();
+        let (watcher, stream) = super::super::tests::attach_client(&mut lab.server);
+        lab.streams.push(stream);
+        // A window losing focus, or a pointer passing over the pane, is nobody typing.
+        for (bytes, stopped) in [("\x1b[O\x1b[<35;4;2M", false), ("x", true)] {
+            lab.server
+                .accept_pane_input(watcher, 3, false, 1, bytes.as_bytes(), false);
+            assert_eq!(lab.server.agent_answers.is_empty(), stopped, "{bytes:?}");
+        }
         let reply = lab.held_reply(client).unwrap();
         assert_eq!(reply.code, Some(ControlErrorCode::Conflict));
         lab.draw(&lab.at_option(THIRD));
-        assert_eq!(lab.typed(), "^[[Bx");
+        assert_eq!(lab.typed().matches("^[[B").count(), 1);
+
+        // So does a script that types.
+        lab.draw(&lab.dialog.clone());
+        assert_eq!(lab.answer(&question.id, 3).1, None);
+        lab.server.session_write_input(3, b"x".to_vec()).unwrap();
+        assert!(lab.server.agent_answers.is_empty());
     }
 
     #[test]

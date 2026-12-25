@@ -438,8 +438,8 @@ otherwise:
 the question two seconds after `Enter`.
 
 This works with dialogs that number their options and pick one with `Enter`, as Claude Code, Codex,
-GitHub Copilot, Kimi, Antigravity and Devin have. Answer other dialogs in the pane, along with lists
-that take several options. The authority to type is the same as for
+GitHub Copilot, Kimi and Antigravity have. Answer other dialogs in the pane, such as Devin's command
+approval, along with lists that take several options. The authority to type is the same as for
 [a prompt](#send-a-prompt-safely).
 
 ### Read the agent's response

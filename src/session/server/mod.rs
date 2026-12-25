@@ -810,6 +810,8 @@ struct TrackedAgentReference {
     incarnation: u64,
     /// Runs this incarnation finished; see [`protocol::AgentRecord::completions`].
     completions: u64,
+    /// When its state last changed, as unix milliseconds, whatever else shares its pane.
+    state_changed_at: u64,
     /// Whether it has been working since its last run ended. Being blocked leaves this set.
     run_open: bool,
     /// Of `completions`, the runs another agent's request started; see

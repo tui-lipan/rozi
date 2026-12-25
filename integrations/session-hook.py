@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Pass the conversation ID and the final reply from a Codex or Claude Code hook to rozi."""
 
+# `str | None` needs Python 3.10 without this, and macOS comes with 3.9.
+from __future__ import annotations
+
 import json
 import os
 import subprocess

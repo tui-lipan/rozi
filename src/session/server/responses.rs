@@ -115,7 +115,8 @@ impl AgentResponseStore {
         self.conversation(reference, sessions).pop()
     }
 
-    /// The last `limit` responses of a conversation, oldest first. One that two integrations of
+    /// The last `limit` responses of a conversation, oldest first. Under all its references it can
+    /// have more than one agent may keep, so the same bounds hold here and it fits a reply. One that two integrations of
     /// the agent both reported is listed once.
     pub fn recent(
         &self,
@@ -124,9 +125,33 @@ impl AgentResponseStore {
         limit: usize,
     ) -> Vec<AgentResponse> {
         let mut responses = self.conversation(reference, sessions);
-        responses.dedup_by(|next, last| next.content.text == last.content.text);
-        let skipped = responses.len().saturating_sub(limit);
-        responses.into_iter().skip(skipped).cloned().collect()
+        let mut paired = false;
+        responses.dedup_by(|next, last| {
+            let (next, last) = (&next.content, &last.content);
+            // An agent may well end two turns in the same words, so a reply without a turn id is
+            // taken for the report of one turn that has one, and of no more.
+            let twice = next.text == last.text
+                && match (&next.turn_id, &last.turn_id) {
+                    (Some(next), Some(last)) => next == last,
+                    (None, None) => false,
+                    _ => !paired,
+                };
+            paired = twice;
+            twice
+        });
+        let mut bytes = 0;
+        let mut recent: Vec<_> = responses
+            .into_iter()
+            .rev()
+            .take(limit.min(MAX_AGENT_RESPONSES))
+            .take_while(|response| {
+                bytes += response.content.text.len();
+                bytes <= MAX_AGENT_BYTES
+            })
+            .cloned()
+            .collect();
+        recent.reverse();
+        recent
     }
 
     /// An id for a response kept outside this store, in sequence with the ones in it.
@@ -546,6 +571,48 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Many short turns end in "Done.", and each is a reply of its own.
+    #[test]
+    fn turns_that_end_in_the_same_words_are_listed_each_and_one_reported_twice_once() {
+        let mut store = AgentResponseStore::default();
+        let reference = AgentRef {
+            pane: crate::session::protocol::PaneRef {
+                session_instance: crate::session::protocol::SessionInstanceId::for_test("s"),
+                pane_id: 1,
+                generation: 1,
+            },
+            slot: None,
+            incarnation: 1,
+        };
+        let mut listed = |turn: Option<&str>| {
+            let mut done = payload("Done.");
+            done.turn_id = turn.map(str::to_owned);
+            store.insert(reference.clone(), None, done);
+            store.recent(&reference, &[None], usize::MAX).len()
+        };
+        assert_eq!([listed(None), listed(None)], [1, 2]);
+        assert_eq!([listed(Some("a")), listed(Some("b"))], [2, 3]);
+        assert_eq!([listed(None), listed(Some("c")), listed(None)], [3, 4, 4]);
+
+        // A client that comes and goes gives the conversation a new reference each time.
+        for incarnation in 2..5 {
+            let reference = AgentRef {
+                incarnation,
+                ..reference.clone()
+            };
+            for turn in 0..MAX_AGENT_RESPONSES {
+                store.insert(
+                    reference.clone(),
+                    Some("c".into()),
+                    payload(&turn.to_string()),
+                );
+            }
+        }
+        let kept = store.recent(&reference, &[Some("c".into())], usize::MAX);
+        assert_eq!(kept.len(), MAX_AGENT_RESPONSES);
+        assert_eq!(kept.last().unwrap().content.text, "31");
+    }
+
     #[test]
     fn a_hook_reply_goes_to_the_row_of_its_conversation_only() {
         use super::super::{SessionServer, protocol, runtime, tests};
@@ -654,8 +721,15 @@ mod tests {
         let (client, _stream) = publish(&mut server, 2, Vec::new());
         assert_eq!(read(&mut server), ["attached", "detached"]);
 
-        // The client left again, and `/clear` started another conversation meanwhile.
+        // The client left again, and `/clear` started another conversation meanwhile. The last turn
+        // before it was read off the screen.
         server.withdraw_client_rows(client);
+        let reference = server.agent_runtimes_for(7, &server.panes[&7])[0]
+            .reference
+            .clone();
+        let fence = server.agent_responses.fence(None);
+        server.store_terminal_response(&reference, &fence, "screen".into());
+        assert_eq!(read(&mut server), ["attached", "detached", "screen"]);
         server
             .panes
             .get_mut(&7)

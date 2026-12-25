@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::headless::ReplyTo;
 use super::*;
-use crate::agent_detection::{ScreenBlock, ScreenQuestion};
+use crate::agent_detection::{Axis, ScreenBlock, ScreenOption, ScreenQuestion};
 use crate::control::{
     AgentAnswered, AgentQuestion, AgentQuestionLookup, AgentQuestionOption, AgentTarget,
     ControlErrorCode, ControlResponse,
@@ -30,7 +30,8 @@ pub(super) struct PendingAnswer {
     digest: [u8; 32],
     /// The index of the chosen option.
     choice: usize,
-    label: String,
+    options: Vec<ScreenOption>,
+    axis: Axis,
     stage: Stage,
     deadline: Instant,
     /// The pane's output when its screen was last read.
@@ -120,12 +121,12 @@ impl SessionServer {
             return Err(changed());
         }
         let choice = number.wrapping_sub(1);
-        let Some(option) = asked.options.get(choice) else {
+        if choice >= asked.options.len() {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::InvalidArgument,
                 format!("the question has options 1 to {}", asked.options.len()),
             ));
-        };
+        }
         let mut answer = PendingAnswer {
             client,
             reply,
@@ -133,7 +134,8 @@ impl SessionServer {
             reference,
             digest,
             choice,
-            label: option.label.clone(),
+            options: asked.options,
+            axis: asked.axis,
             stage: Stage::Moving(asked.selected),
             deadline: Instant::now() + MOVE_LIMIT,
             output: self.panes[&pane_id].output_sequence,
@@ -150,10 +152,14 @@ impl SessionServer {
         answer: &mut PendingAnswer,
         at: usize,
     ) -> std::result::Result<(), ControlResponse> {
+        let (back, on) = match answer.axis {
+            Axis::Down => ("Up", "Down"),
+            Axis::Across => ("Left", "Right"),
+        };
         let key = match answer.choice.cmp(&at) {
-            std::cmp::Ordering::Less => "Up",
+            std::cmp::Ordering::Less => back,
             std::cmp::Ordering::Equal => "Enter",
-            std::cmp::Ordering::Greater => "Down",
+            std::cmp::Ordering::Greater => on,
         };
         let pane_id = answer.reference.pane.pane_id;
         let bytes = self.session_key_bytes(pane_id, &[key.into()], false)?;
@@ -189,7 +195,7 @@ impl SessionServer {
             ControlResponse::ok(AgentAnswered {
                 reference: answer.reference.clone(),
                 option: answer.choice + 1,
-                label: answer.label.clone(),
+                label: answer.options[answer.choice].label.clone(),
                 closed,
             })
         };
@@ -207,7 +213,15 @@ impl SessionServer {
         answer.output = output;
         let shown = self
             .screen_question(answer.reference.pane.pane_id)
-            .filter(|question| question.digest() == answer.digest);
+            .filter(|question| {
+                // OpenCode says what `Always allow` covers in place of the command while that is
+                // in focus. The arrows may pass it, but Enter only answers what was asked.
+                let passing = !entered
+                    && answer.axis == Axis::Across
+                    && question.selected != answer.choice
+                    && question.options == answer.options;
+                passing || question.digest() == answer.digest
+            });
         match (&answer.stage, shown) {
             (Stage::Entered, None) => Some(answered(true)),
             (Stage::Entered, Some(_)) => late.then(|| answered(false)),
@@ -512,6 +526,44 @@ mod tests {
         lab.draw(&lab.dialog.clone());
         let (_, reply) = lab.answer(&question.id, 3);
         assert_eq!(reply.unwrap().code, Some(ControlErrorCode::Conflict));
+    }
+
+    #[test]
+    fn a_row_of_buttons_is_answered_with_the_arrows_across() {
+        let mut lab = Lab::new();
+        let at = |label: &str| {
+            "┃  △ Permission required\n┃\n┃  $ make\n┃\n┃   Allow once   Allow always   Reject   ⇆ select  enter confirm"
+                .replace(&format!(" {label} "), &format!("\x1b[43m {label} \x1b[0m"))
+        };
+        lab.draw(&at("Allow once"));
+        let question = lab.question();
+        let (_, reply) = lab.answer(&question.id, 3);
+        assert_eq!(reply, None);
+        lab.draw(&at("Allow always"));
+        lab.draw(&at("Reject"));
+        assert_eq!(lab.typed(), "^[[C^[[C^M");
+    }
+
+    /// OpenCode 2 swaps the command for what `Always allow` covers while that is in focus.
+    #[test]
+    fn a_button_that_changes_the_question_is_passed_but_not_pressed() {
+        let at = |label: &str, about: &str| {
+            format!("┃  △ Permission required\n┃\n┃  {about}\n┃\n┃   Allow once   Always allow   Reject   ⇆ select  enter confirm")
+                .replace(&format!(" {label} "), &format!("\x1b[43m {label} \x1b[0m"))
+        };
+        for (option, typed) in [(3, "^[[C^[[C^M"), (2, "^[[C")] {
+            let mut lab = Lab::new();
+            lab.draw(&at("Allow once", "$ rm notes.txt"));
+            let question = lab.question();
+            assert_eq!(lab.answer(&question.id, option).1, None);
+            lab.draw(&at("Always allow", "- rm *"));
+            lab.draw(&at("Reject", "$ rm notes.txt"));
+            if option == 2 {
+                lab.draw(&at("Always allow", "- rm *"));
+            }
+            assert!(lab.typed().starts_with(typed));
+            assert_eq!(lab.typed().contains("^M"), option == 3);
+        }
     }
 
     #[test]

@@ -320,7 +320,7 @@ impl SessionServer {
 
     /// Store rendered terminal text, which never claims to be a complete response, and return the
     /// turn's response. Nothing is stored for an empty screen.
-    fn store_terminal_response(
+    pub(super) fn store_terminal_response(
         &mut self,
         reference: &protocol::AgentRef,
         fence: &AgentResponseFence,
@@ -341,7 +341,9 @@ impl SessionServer {
     ) -> Option<AgentResponse> {
         // A semantic reply arriving during traversal always takes precedence.
         if self.agent_responses.after(reference, fence).is_none() {
-            let native = self.response_native_session(reference);
+            // Under the conversation's name where only a hook knows it, so that the next one in
+            // the pane does not show it as its own.
+            let native = self.readable_sessions(reference).pop().flatten();
             self.agent_responses
                 .insert(reference.clone(), native, content);
         }

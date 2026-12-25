@@ -4617,6 +4617,32 @@
           "type": "object"
         },
         {
+          "description": "Read the latest responses kept for one exact agent incarnation, oldest first.",
+          "properties": {
+            "cmd": {
+              "const": "agent-responses",
+              "type": "string"
+            },
+            "limit": {
+              "description": "At most this many. All that are kept when left out.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ask another agent of the caller's session, without waiting: the session delivers the prompt\nwhen the agent is ready and keeps the answer. The caller is derived from the request's\n`source_session` and `source_pane`. `parent` names the request the caller asks on behalf\nof; without it, the session infers it when the caller owes exactly one.",
           "properties": {
             "asker_address": {
@@ -5087,6 +5113,17 @@
             },
             "native_session": {
               "type": "string"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentResponsePayload"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `from_hook`: the reply that ended the turn."
             },
             "target": {
               "default": null,
@@ -10953,6 +10990,7 @@
     "agent-attachments",
     "agent-conversations",
     "agent-hook-session-reports",
+    "agent-replies",
     "agent-reply-later",
     "agent-request-updates",
     "agent-requests",

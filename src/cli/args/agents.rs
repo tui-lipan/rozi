@@ -25,7 +25,10 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "list --all [--format text|json]",
                 "List agents in every session and on every host",
             ),
-            row("response --target <PANE>", "Read the latest agent response"),
+            row(
+                "response --target <PANE> [--recent <N>]",
+                "Read the latest agent response",
+            ),
             row("go --location <JSON>", "Go to an agent, from list --all"),
             row(
                 "get --target <PANE> [--format text|json]",
@@ -253,8 +256,19 @@ fn parse_agents_args(
         }
         "response" => {
             let (target, format, rest) = parse_target_and_format(args, "agents response")?;
-            reject_rest(rest, "agents response")?;
-            Ok((ControlCommand::AgentResponse { target }, format))
+            let mut rest = rest.into_iter();
+            let limit = match rest.next().as_deref() {
+                None => return Ok((ControlCommand::AgentResponse { target }, format)),
+                Some("--recent") => super::require_value(&mut rest, "--recent requires a number")?
+                    .parse()
+                    .ok()
+                    .filter(|limit| *limit > 0)
+                    .ok_or("--recent requires a number from 1")?,
+                Some(other) => return Err(unexpected("agents response", other)),
+            };
+            reject_rest(rest.collect(), "agents response")?;
+            let limit = Some(limit);
+            Ok((ControlCommand::AgentResponses { target, limit }, format))
         }
         "get" => {
             let (target, format, rest) = parse_target_and_format(args, "agents get")?;
@@ -420,7 +434,7 @@ fn parse_report(
             (reason.is_some(), "--reason"),
             (unless_quiet.is_some(), "--unless-quiet"),
             (ended, "--ended"),
-            (response.is_some(), "--response-stdin"),
+            (response.is_some() && !from_hook, "--response-stdin"),
         ];
         if let Some((_, flag)) = claim_flags.iter().find(|(given, _)| *given) {
             return Err(format!("{flag} requires --state"));
@@ -430,6 +444,7 @@ fn parse_report(
                 target,
                 agent,
                 from_hook,
+                response,
                 native_session: native_session.ok_or_else(|| {
                     "agents report requires --state or --native-session".to_string()
                 })?,
@@ -1258,9 +1273,17 @@ mod tests {
         // Without a state, a report only names the conversation, and claims nothing.
         assert!(matches!(
             report("report --agent antigravity --native-session c-1"),
-            Ok(ControlCommand::AgentSession { agent, native_session, target: None, from_hook: false })
+            Ok(ControlCommand::AgentSession { agent, native_session, target: None, from_hook: false, response: None })
                 if agent == "antigravity" && native_session == "c-1"
         ));
+        assert_eq!(
+            report("response --target 3 --recent 5").unwrap(),
+            ControlCommand::AgentResponses {
+                target: AgentTarget::Pane(3),
+                limit: Some(5)
+            }
+        );
+        assert!(report("response --target 3 --recent 0").is_err());
         assert_eq!(
             report("report --agent agy --native-session c-1 --integration t --seq 1").unwrap_err(),
             "--integration requires --state"

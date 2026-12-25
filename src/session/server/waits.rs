@@ -1103,7 +1103,7 @@ mod tests {
             assert_eq!(
                 server
                     .agent_responses
-                    .latest(&reference, &Some("native".into()))
+                    .latest(&reference, &[Some("native".into())])
                     .unwrap()
                     .content
                     .text,

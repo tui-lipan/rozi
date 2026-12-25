@@ -437,9 +437,9 @@ otherwise:
 `agents answer` returns the chosen `option` and `label`. If `closed` is false, the agent still showed
 the question two seconds after `Enter`.
 
-This works with dialogs that number their options and pick one with `Enter`, as Claude Code, Codex,
-GitHub Copilot, Kimi and Antigravity have. Answer other dialogs in the pane, such as Devin's command
-approval, along with lists that take several options. The authority to type is the same as for
+This works with lists that pick an option with `Enter`, as Claude Code, Codex, GitHub Copilot, Kimi,
+Kiro and Antigravity have, and with the permission buttons of OpenCode and Kilo. Answer other dialogs
+in the pane, such as Devin's command approval, along with lists that take several options. The authority to type is the same as for
 [a prompt](#send-a-prompt-safely).
 
 ### Read the agent's response

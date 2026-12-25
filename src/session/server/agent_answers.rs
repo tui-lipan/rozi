@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::headless::ReplyTo;
 use super::*;
-use crate::agent_detection::{ScreenBlock, ScreenQuestion};
+use crate::agent_detection::{Axis, ScreenBlock, ScreenQuestion};
 use crate::control::{
     AgentAnswered, AgentQuestion, AgentQuestionLookup, AgentQuestionOption, AgentTarget,
     ControlErrorCode, ControlResponse,
@@ -31,6 +31,7 @@ pub(super) struct PendingAnswer {
     /// The index of the chosen option.
     choice: usize,
     label: String,
+    axis: Axis,
     stage: Stage,
     deadline: Instant,
     /// The pane's output when its screen was last read.
@@ -134,6 +135,7 @@ impl SessionServer {
             digest,
             choice,
             label: option.label.clone(),
+            axis: asked.axis,
             stage: Stage::Moving(asked.selected),
             deadline: Instant::now() + MOVE_LIMIT,
             output: self.panes[&pane_id].output_sequence,
@@ -150,10 +152,14 @@ impl SessionServer {
         answer: &mut PendingAnswer,
         at: usize,
     ) -> std::result::Result<(), ControlResponse> {
+        let (back, on) = match answer.axis {
+            Axis::Down => ("Up", "Down"),
+            Axis::Across => ("Left", "Right"),
+        };
         let key = match answer.choice.cmp(&at) {
-            std::cmp::Ordering::Less => "Up",
+            std::cmp::Ordering::Less => back,
             std::cmp::Ordering::Equal => "Enter",
-            std::cmp::Ordering::Greater => "Down",
+            std::cmp::Ordering::Greater => on,
         };
         let pane_id = answer.reference.pane.pane_id;
         let bytes = self.session_key_bytes(pane_id, &[key.into()], false)?;
@@ -512,6 +518,22 @@ mod tests {
         lab.draw(&lab.dialog.clone());
         let (_, reply) = lab.answer(&question.id, 3);
         assert_eq!(reply.unwrap().code, Some(ControlErrorCode::Conflict));
+    }
+
+    #[test]
+    fn a_row_of_buttons_is_answered_with_the_arrows_across() {
+        let mut lab = Lab::new();
+        let at = |label: &str| {
+            "┃  △ Permission required\n┃\n┃  $ make\n┃\n┃   Allow once   Allow always   Reject   ⇆ select  enter confirm"
+                .replace(&format!(" {label} "), &format!("\x1b[43m {label} \x1b[0m"))
+        };
+        lab.draw(&at("Allow once"));
+        let question = lab.question();
+        let (_, reply) = lab.answer(&question.id, 3);
+        assert_eq!(reply, None);
+        lab.draw(&at("Allow always"));
+        lab.draw(&at("Reject"));
+        assert_eq!(lab.typed(), "^[[C^[[C^M");
     }
 
     #[test]

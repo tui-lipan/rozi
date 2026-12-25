@@ -1,9 +1,9 @@
-//! Reading the numbered list an agent's dialog offers, so the user can answer it from somewhere
-//! else.
+//! Reading the options an agent's dialog offers, so the user can answer it from somewhere else.
 //!
-//! Many agents draw the same shape: what they ask, then options numbered from 1 with a cursor at
-//! one of them, then a line naming the keys. Anything else is left unread, and so is a list Enter
-//! would not pick from. The caller has already settled that the agent is waiting for an answer.
+//! Many agents draw the same shape: what they ask, then a list with a cursor at one option, mostly
+//! numbered, then a line naming the keys. OpenCode draws a row of buttons instead. Anything else is
+//! left unread, and so is a list Enter would not pick from. The caller has already settled that the
+//! agent is waiting for an answer.
 
 use std::borrow::Cow;
 
@@ -17,6 +17,8 @@ const TRANSCRIPT_MARKERS: [char; 6] = ['•', '●', '■', '❯', '›', '⏺']
 const MAX_TEXT_ROWS: usize = 60;
 /// How many rows of hints and status may follow the options.
 const MAX_ROWS_BELOW: usize = 6;
+/// The rows OpenCode gives a dialog with buttons, its padding included. It cuts what does not fit.
+const BUTTON_DIALOG_ROWS: usize = 15;
 
 /// A dialog on an agent's screen, waiting for one of its options.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +31,14 @@ pub(crate) struct ScreenQuestion {
     pub options: Vec<ScreenOption>,
     /// The index in `options` of the one Enter would pick.
     pub selected: usize,
+    pub axis: Axis,
+}
+
+/// Which way the options lie, and so which arrows move between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    Down,
+    Across,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,25 +51,21 @@ pub(crate) struct ScreenOption {
 impl ScreenQuestion {
     /// The question on `snapshot`, if it shows one this can read.
     pub(crate) fn read(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<Self> {
-        Self::read_text(&super::logical_screen_text(snapshot))
+        Self::read_text(&super::logical_screen_text(snapshot)).or_else(|| buttons(snapshot))
     }
 
     fn read_text(screen: &str) -> Option<Self> {
         let rows: Vec<&str> = screen.split('\n').map(str::trim_end).collect();
+        Self::read_numbered(&rows).or_else(|| Self::read_unnumbered(&rows))
+    }
+
+    fn read_numbered(rows: &[&str]) -> Option<Self> {
         let cursor_row = rows
             .iter()
             .rposition(|row| OptionRow::read(unboxed(row).1).is_some_and(|row| row.cursor))?;
         // A dialog in a box has its edge on every row. Blank it, keeping the columns.
         let edge = unboxed(rows[cursor_row]).0;
-        let rows: Vec<Cow<'_, str>> = rows
-            .into_iter()
-            .map(|row| match unboxed(row) {
-                (Some(column), inner) if edge == Some(column) => {
-                    Cow::Owned(format!("{:width$}{inner}", "", width = column + 1))
-                }
-                _ => Cow::Borrowed(row),
-            })
-            .collect();
+        let rows = without_edge(rows, edge);
         let cursor = OptionRow::read(&rows[cursor_row])?;
 
         let mut first = cursor_row;
@@ -127,6 +133,75 @@ impl ScreenQuestion {
             complete,
             options,
             selected,
+            axis: Axis::Down,
+        })
+    }
+
+    /// A list whose options are only told apart by the row and column they are at, so every row of
+    /// it has to look like an option.
+    fn read_unnumbered(rows: &[&str]) -> Option<Self> {
+        let cursor_row = rows
+            .iter()
+            .rposition(|row| cursor_label(unboxed(row).1).is_some())?;
+        let edge = unboxed(rows[cursor_row]).0;
+        let rows = without_edge(rows, edge);
+        let (cursor_column, column) = cursor_label(&rows[cursor_row])?;
+        let is_option = |row: usize| rows.get(row).is_some_and(|row| indent(row) == Some(column));
+        let first = (0..cursor_row)
+            .rev()
+            .take_while(|&row| is_option(row))
+            .last()
+            .unwrap_or(cursor_row);
+        let last = (cursor_row + 1..rows.len())
+            .take_while(|&row| is_option(row))
+            .last()
+            .unwrap_or(cursor_row);
+
+        let options = rows[first..=last]
+            .iter()
+            .map(|row| {
+                let label: &str = &row[row.char_indices().nth(column)?.0..];
+                // The rest of a wrapped label would pass for an option of its own, and arrows
+                // beside an option change what picking it means.
+                let plain = label.starts_with(|c: char| c.is_alphabetic() && !c.is_lowercase());
+                if !plain || label.contains(['←', '→']) {
+                    return None;
+                }
+                let (label, detail) = split_label(label);
+                Some(ScreenOption {
+                    label: label.to_owned(),
+                    detail: detail.map_or_else(String::new, |(_, detail)| detail.to_owned()),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let below: Vec<String> = rows[last + 1..]
+            .iter()
+            .filter(|row| !row.trim().is_empty())
+            .map(|row| row.to_lowercase())
+            .collect();
+        let picks = below
+            .iter()
+            .any(|row| row.contains("enter") || row.contains('↵'));
+        if options.len() < 2 || below.len() > MAX_ROWS_BELOW || !picks {
+            return None;
+        }
+
+        let (mut text, mut complete) = question_text(&rows[..first], cursor_column, edge);
+        if complete && !text.contains('\n') && edge.is_none() {
+            // Kiro rules off `shell requires approval` from the command it is about.
+            let start = rows[..first].iter().rposition(|row| is_rule(row));
+            let (about, whole) = question_text(&rows[..start.unwrap_or(0)], cursor_column, edge);
+            complete = whole && !about.is_empty();
+            if !about.is_empty() {
+                text = format!("{about}\n\n{text}");
+            }
+        }
+        (!text.is_empty()).then_some(Self {
+            text,
+            complete,
+            options,
+            selected: cursor_row - first,
+            axis: Axis::Down,
         })
     }
 
@@ -146,6 +221,145 @@ impl ScreenQuestion {
         }
         hash.finalize().into()
     }
+}
+
+/// `rows` with the edge of the box they are in blanked, keeping the columns.
+fn without_edge<'a>(rows: &[&'a str], edge: Option<usize>) -> Vec<Cow<'a, str>> {
+    rows.iter()
+        .map(|row| match unboxed(row) {
+            (Some(column), inner) if edge == Some(column) => {
+                Cow::Owned(format!("{:width$}{inner}", "", width = column + 1))
+            }
+            _ => Cow::Borrowed(*row),
+        })
+        .collect()
+}
+
+/// The columns of the cursor in `row` and of the label it is at.
+fn cursor_label(row: &str) -> Option<(usize, usize)> {
+    let cursor_column = indent(row)?;
+    let label = row.trim_start().strip_prefix(CURSORS)?;
+    let name = label.trim_start();
+    (!name.is_empty() && name.len() < label.len())
+        .then(|| (cursor_column, row.chars().count() - name.chars().count()))
+}
+
+/// The question above a row of buttons, as OpenCode and its fork Kilo draw it.
+///
+/// Only its color tells which button Enter would press, so this is the one whose background no
+/// other has. Two buttons leave that open.
+fn buttons(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<ScreenQuestion> {
+    type Row = Vec<(char, Option<tui_lipan::style::Paint>)>;
+    let rows: Vec<Row> = snapshot
+        .color_lines
+        .iter()
+        .map(|spans| {
+            spans
+                .iter()
+                .flat_map(|span| span.content.chars().map(|c| (c, span.style.bg)))
+                .collect()
+        })
+        .collect();
+    let text = |row: &Row| row.iter().map(|&(c, _)| c).collect::<String>();
+    const CONFIRM: &str = "enter confirm";
+    let (hint_row, edge, hints, end) = rows.iter().enumerate().rev().find_map(|(at, row)| {
+        let row = text(row);
+        let edge = indent(&row).filter(|_| row.trim_start().starts_with('┃'))?;
+        let column = |byte: usize| row[..byte].chars().count();
+        let hints = row.find('⇆')?;
+        let end = hints + row[hints..].find(CONFIRM)? + CONFIRM.len();
+        Some((at, edge, column(hints), column(end)))
+    })?;
+    let inside = |row: &Row| row.get(edge).is_some_and(|&(c, _)| c == '┃');
+
+    // A narrow pane has the keys below the buttons instead of beside them.
+    let beside = rows[hint_row][edge + 1..hints]
+        .iter()
+        .any(|&(c, _)| c.is_alphabetic());
+    let (button_row, until) = if beside {
+        (hint_row, hints)
+    } else {
+        let row = (0..hint_row)
+            .rev()
+            .take_while(|&row| inside(&rows[row]))
+            .find(|&row| {
+                rows[row][edge + 1..]
+                    .iter()
+                    .any(|(c, _)| !c.is_whitespace())
+            })?;
+        (row, rows[row].len())
+    };
+    let mut found: Vec<(String, Option<tui_lipan::style::Paint>)> = Vec::new();
+    let mut gap = 2;
+    for &(c, background) in &rows[button_row][edge + 1..until] {
+        if c.is_whitespace() {
+            gap += 1;
+            continue;
+        }
+        match found.last_mut() {
+            Some((label, _)) if gap < 2 => {
+                label.extend(std::iter::repeat_n(' ', gap));
+                label.push(c);
+            }
+            _ => found.push((c.to_string(), background)),
+        }
+        gap = 0;
+    }
+    // `ctrl+f fullscreen` is the first of the keys.
+    found.retain(|(label, _)| !label.ends_with("fullscreen") && !label.ends_with("minimize"));
+    if found.len() < 3 {
+        return None;
+    }
+    let selected = (0..found.len()).find(|&at| {
+        let mut others = found.iter().enumerate().filter(|&(other, _)| other != at);
+        let (_, (_, usual)) = others.next().expect("three buttons");
+        found[at].1 != *usual && others.all(|(_, (_, background))| background == usual)
+    })?;
+
+    // What is right of the dialog, such as the sidebar, is no part of it.
+    let width = if beside { end } else { usize::MAX };
+    let mut above: Vec<String> = rows[..button_row]
+        .iter()
+        .rev()
+        .take_while(|row| inside(row))
+        .map(|row| {
+            let row = row.iter().take(width).skip(edge + 1);
+            row.map(|&(c, _)| c)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    above.reverse();
+    // The top of the box, and not any row like it that the agent quotes.
+    let started = above
+        .iter()
+        .find(|row| !row.is_empty())
+        .is_some_and(|row| row.trim_start().starts_with('△'));
+    // With the buttons and the padding below them.
+    let height = above.len() + (hint_row - button_row) + 2;
+    let left = above.iter().filter_map(|row| indent(row)).min()?;
+    let mut lines: Vec<String> = Vec::new();
+    for row in &above {
+        let line: String = row.chars().skip(left).collect();
+        if !line.is_empty() || lines.last().is_some_and(|line| !line.is_empty()) {
+            lines.push(line);
+        }
+    }
+    let text = lines.join("\n").trim_end().to_owned();
+    (!text.is_empty()).then(|| ScreenQuestion {
+        text,
+        complete: started && height < BUTTON_DIALOG_ROWS,
+        options: found
+            .into_iter()
+            .map(|(label, _)| ScreenOption {
+                label,
+                detail: String::new(),
+            })
+            .collect(),
+        selected,
+        axis: Axis::Across,
+    })
 }
 
 /// A row that starts with a number, and the columns that align it with its siblings.
@@ -221,6 +435,12 @@ fn draws(c: char) -> bool {
     ('\u{2500}'..='\u{257f}').contains(&c)
 }
 
+/// Whether `row` is nothing but a line across.
+fn is_rule(row: &str) -> bool {
+    let row = row.trim();
+    !row.is_empty() && row.chars().all(|c| matches!(c, '─' | '━' | '═'))
+}
+
 /// `row` up to a box drawn to its right, such as a preview of the option under the cursor.
 fn before_box(row: &str) -> &str {
     row.find(draws).map_or(row, |at| &row[..at]).trim_end()
@@ -281,8 +501,7 @@ fn question_text(
         let starts = match edge {
             Some(edge) => column == edge && text.starts_with(['╭', '┌', '┏', '╔']),
             None => {
-                let rule = text.chars().all(|c| matches!(c, '─' | '━' | '═'));
-                rule && column < cursor_column.max(1)
+                is_rule(text) && column < cursor_column.max(1)
                     || column == 0 && text.starts_with(TRANSCRIPT_MARKERS)
             }
         };
@@ -400,6 +619,89 @@ mod tests {
     }
 
     #[test]
+    fn lists_without_numbers_are_read_by_where_their_options_are() {
+        let trust = read("claude", "startup-trust-dialog-unnumbered");
+        assert_eq!(labels(&trust), ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!((trust.selected, trust.complete), (0, true));
+        assert!(trust.text.contains("~/.cache/rozi-agent-lab"), "{trust:?}");
+
+        let trust = read("antigravity", "startup-trust-dialog");
+        assert_eq!(labels(&trust), ["Yes, I trust this folder", "No, exit"]);
+
+        // Its command is above the line that starts the dialog.
+        let shell = read("kiro", "blocked-approval-shell");
+        assert_eq!(
+            labels(&shell),
+            [
+                "Yes, single permission",
+                "Trust, always allow in this session",
+                "No (Tab to edit)"
+            ]
+        );
+        assert!(shell.complete);
+        assert!(shell.text.contains("rm ~/.cache/rozi-agent-lab/README.md"));
+        assert!(shell.text.ends_with("\n\nshell requires approval"));
+        let screen = captured_screen("kiro", "blocked-approval-shell");
+        let cut = &screen[screen.find("rozi-agent-lab/README.md").unwrap()..];
+        assert!(!ScreenQuestion::read_text(cut).unwrap().complete);
+
+        // The rest of a label is no option of its own.
+        let wrapped = screen.replace("always allow in", "always allow\n   in");
+        assert_eq!(ScreenQuestion::read_text(&wrapped), None);
+    }
+
+    /// The captures have no color, so this adds what OpenCode's source gives the buttons.
+    #[test]
+    fn a_row_of_buttons_is_read_by_the_color_of_the_one_in_focus() {
+        let read = |screen: &str, columns: u16| {
+            let mut terminal = tui_lipan::TerminalScreen::new(60, columns, 0);
+            terminal.process_bytes(screen.trim_end().replace('\n', "\r\n").as_bytes());
+            ScreenQuestion::read(&terminal.render_snapshot())
+        };
+        let focus = |screen: &str, label: &str| {
+            screen.replace(
+                &format!(" {label} "),
+                &format!("\x1b[48;2;250;180;40m {label} \x1b[0m"),
+            )
+        };
+        for agent in ["opencode", "kilo"] {
+            let screen = captured_screen(agent, "blocked-permission-required");
+            assert_eq!(read(&screen, 140), None, "{agent}: nothing is in focus");
+            let first = read(&focus(&screen, "Allow once"), 140).unwrap();
+            // Not to the end, since scrubbing a path moved Kilo's sidebar into its last row.
+            assert!(
+                first.text.starts_with(
+                    "△ Permission required\n  ← Access external directory ~/Downloads\n\nPatterns\n\n- ~/Downloads/*"
+                ),
+                "{agent}: {first:?}"
+            );
+            assert!(
+                !first.text.contains("rozi-agent-lab"),
+                "{agent}: the sidebar"
+            );
+            assert!(first.complete, "{agent}");
+            assert_eq!(labels(&first), ["Allow once", "Allow always", "Reject"]);
+            let last = read(&focus(&screen, "Reject"), 140).unwrap();
+            assert_eq!((first.selected, last.selected), (0, 2), "{agent}");
+            assert_eq!(first.digest(), last.digest(), "{agent}");
+        }
+
+        let narrow = "  ┃\n  ┃  △ Permission required\n  ┃    # Remove the build\n  ┃\n  ┃  $ rm -rf target\n  ┃\n  ┃\n  ┃   Allow once   Allow always   Reject\n  ┃\n  ┃  ⇆ select  enter confirm\n  ┃";
+        let question = read(&focus(narrow, "Allow always"), 60).unwrap();
+        assert_eq!(question.selected, 1);
+        assert!(question.complete && question.text.contains("$ rm -rf target"));
+
+        // It cuts a long command without a mark, and a command cannot pass for the dialog's start.
+        let command = "  ┃  $ rm -rf target\n";
+        let long = narrow.replace(command, &command.repeat(9));
+        let question = read(&focus(&long, "Allow once"), 60).unwrap();
+        assert!(!question.complete);
+        let hiding = narrow.replace(command, &format!("{command}  ┃  △ Permission required\n"));
+        let question = read(&focus(&hiding, "Allow once"), 60).unwrap();
+        assert!(question.text.contains("$ rm -rf target"), "{question:?}");
+    }
+
+    #[test]
     fn what_a_dialog_draws_beside_its_options_stays_out_of_their_labels() {
         // A preview box of the option under the cursor, which changes as it moves.
         let preview = read("claude", "asking-a-question");
@@ -458,6 +760,16 @@ mod tests {
             .replace("1. Yes", "1. [ ] Yes")
             .replace("3. No", "3. [ ] No");
         assert_eq!(ScreenQuestion::read_text(&several), None);
+        // Space ticks these, and arrows change how far this one reaches.
+        for (agent, name) in [
+            ("cursor", "asking-a-question"),
+            ("devin", "approval-to-run-a-command"),
+        ] {
+            assert_eq!(
+                ScreenQuestion::read_text(&captured_screen(agent, name)),
+                None
+            );
+        }
         // A numbered list someone typed, with no dialog around it.
         assert_eq!(
             ScreenQuestion::read_text("❯ 1. first do this\n  2. then that\n\n● Working on it"),

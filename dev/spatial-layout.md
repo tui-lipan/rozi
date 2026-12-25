@@ -1,6 +1,6 @@
 # A spatial layout
 
-Status: proposed. Nothing here is built. [Pane fit](pane-fit.md#a-spatial-layout) already keeps a
+Status: agreed, not built. [Pane fit](pane-fit.md#a-spatial-layout) already keeps a
 pane's grid, place and scale apart, which this builds on.
 
 Panes sit anywhere on a canvas larger than the screen, and each client looks at it through its own
@@ -19,7 +19,24 @@ view: close to work in one pane, far to see them all. Moving the view never resi
   smaller panes. Attaching one changes nothing for the others.
 
 It is an eighth layout, chosen per workspace like the rest. Floating, pinned and fullscreen panes
-work as they do in every layout.
+work as they do in every layout. Two rules keep things where they were put:
+
+- Tiled panes never overlap. Overlap hides output and needs a stacking order, and floating panes
+  already offer it.
+- A closed pane leaves its gap. A command tidies the canvas.
+
+## Switching to it
+
+It looks like an exploded view of the layout before it. Each pane keeps its size and moves outward
+from the middle until there is room between them all, so the arrangement stays recognizable and no
+program is resized. Panes that lie on top of each other, as in Monocle, spread into a grid. The motion uses the geometry animation other layout changes have, and its
+settings.
+
+Switching back flies the panes into their tiles. The workspace remembers its places, so the next
+switch returns to them, and finds room for panes opened since.
+
+Resizing uses the existing keys, resize mode and mouse drags. It changes the pane's own size and stops
+at a neighbor, where a tiled layout would move the boundary between them.
 
 ## Three values
 
@@ -38,7 +55,7 @@ controller publishes the same grids as before.
 `SharedLayoutKind` is a closed vocabulary without a fallback, so a new `spatial` value would fail to
 decode in every released client. Instead:
 
-- `SharedPane` gets an optional `place`, and `SharedWorkspace` an optional marker that it is spatial.
+- `SharedPane` gets an optional `place`, kept while the workspace has another layout, and `SharedWorkspace` an optional marker that it is spatial.
   Its `layout` stays one an older client knows, `grid`, which is what that client draws.
 - The fields need a capability, `spatial-layout`, because an older server drops them when it encodes
   the document again. Without it the layout is shown as unavailable, with the version it needs.
@@ -81,17 +98,8 @@ overview could ask for less, such as only the screens in view a few times a seco
 
 Each step is complete and useful alone.
 
-1. The document, capability, placement and free-space search, with the layout at scale 1: dragging,
-   resizing, focus and panning. A script can place a pane.
+1. The document, capability, placement and free-space search, with the layout at scale 1: the
+   exploded switch, dragging, resizing, focus and panning. A script can place a pane.
 2. The scaled terminal in tui-lipan, with its cell fallback.
 3. The overview in rozi, in a terminal and in `rozi-desktop`, with free zoom in the latter.
 4. The canvas on the phone.
-
-## To decide
-
-1. **May tiled panes overlap?** Proposed: no. Overlap hides output and needs a stacking order, and
-   floating panes already offer it.
-2. **Is it a layout or a mode over every layout?** Proposed: a layout. An overview of the other
-   layouts could use the scaled terminal later without places.
-3. **Do gaps close when a pane does?** Proposed: no. Things staying where they were put is the point.
-   A command tidies the canvas.

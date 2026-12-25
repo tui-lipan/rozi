@@ -31,10 +31,17 @@ const CAPABILITIES: &[&str] = &[
     crate::session::protocol::Capability::AgentSummaries.as_str(),
     crate::session::protocol::Capability::ProjectSummaries.as_str(),
     PULL_REQUESTS,
+    HOLD,
 ];
 /// The host answers `p` with the pull requests of the repositories the client names. See
 /// [`crate::git::pull_requests::Lookup`].
 const PULL_REQUESTS: &str = "pull-requests";
+/// The host answers `w` with a snapshot, like `?`, but holds the answer until an agent comes, goes
+/// or changes state, or until the time in [`HoldQuery`] is up. A phone's timers stop while it
+/// sleeps, so it cannot poll, but an answer that arrives wakes it.
+const HOLD: &str = "held-snapshot";
+/// The longest an answer is held. It bounds how long a channel whose client died is served.
+const HOLD_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Hello {
@@ -84,12 +91,22 @@ struct Snapshot {
     agents: Vec<crate::session::protocol::AgentSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     projects: Vec<crate::session::protocol::ProjectSummary>,
+    /// The sessions that did not answer in time, whose agents are therefore missing above. Their
+    /// rows tell the client.
+    #[serde(skip)]
+    busy: Vec<String>,
 }
 
 /// Which repositories' pull requests the client wants, by any checkout's path on the host.
 #[derive(Serialize, Deserialize)]
 struct PullRequestQuery {
     repositories: Vec<String>,
+}
+
+/// How long the client lets the host hold its answer.
+#[derive(Serialize, Deserialize)]
+struct HoldQuery {
+    seconds: u32,
 }
 
 /// What the host has found so far for the repositories last asked about, keyed as they were named.
@@ -131,98 +148,230 @@ fn read_message<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> io::R
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
+enum Request {
+    Snapshot,
+    PullRequests(PullRequestQuery),
+    Hold(Duration),
+}
+
+/// Reads one request, or `None` once the client has closed the channel. `expect` learns, as soon
+/// as it is known, how long the client may stay silent from now on without being given up.
+fn read_request(
+    reader: &mut impl Read,
+    idle_limit: Duration,
+    expect: impl Fn(Duration),
+) -> io::Result<Option<Request>> {
+    let mut kind = [0];
+    if reader.read(&mut kind)? == 0 {
+        return Ok(None);
+    }
+    expect(idle_limit);
+    match kind[0] {
+        b'?' => Ok(Some(Request::Snapshot)),
+        b'p' => Ok(Some(Request::PullRequests(read_message(reader)?))),
+        b'w' => {
+            let query: HoldQuery = read_message(reader)?;
+            let hold = Duration::from_secs(query.seconds.into()).min(HOLD_LIMIT);
+            expect(idle_limit + hold);
+            Ok(Some(Request::Hold(hold)))
+        }
+        _ => Err(io::Error::other("unknown host metadata request")),
+    }
+}
+
+/// What a held answer waits to see change: which agents each session has and how each is doing.
+/// What they work on, the sessions' clients and the checkouts change too often to wake a phone for.
+type Standing = BTreeMap<
+    String,
+    Vec<(
+        crate::session::protocol::AgentRef,
+        crate::session::protocol::AgentState,
+        Option<String>,
+        u64,
+    )>,
+>;
+
+impl Snapshot {
+    /// What the host shows a client with these capabilities.
+    ///
+    /// Agents and projects are optional, so an older client that cannot deserialize them is served
+    /// without them rather than refused. Finding them means one query per running session, which is
+    /// work worth skipping for a peer that would only discard it.
+    fn take(client: &Hello) -> io::Result<Self> {
+        let wants =
+            |capability: crate::session::protocol::Capability| client.supports(capability.as_str());
+        let include_agents = wants(crate::session::protocol::Capability::AgentSummaries);
+        let include_projects = wants(crate::session::protocol::Capability::ProjectSummaries);
+        let metadata = if include_agents || include_projects {
+            crate::session::discovery::discover_host_metadata()?
+        } else {
+            crate::session::discovery::HostMetadata {
+                sessions: crate::session::discovery::discover_sessions_with_snapshots()?,
+                ..Default::default()
+            }
+        };
+        let json = crate::session::discovery::sessions_to_json(&metadata.sessions)
+            .map_err(io::Error::other)?;
+        let busy = metadata
+            .sessions
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.status,
+                    crate::session::discovery::DiscoveredSessionStatus::Busy
+                )
+            })
+            .map(|row| row.name.clone())
+            .collect();
+        Ok(Self {
+            busy,
+            sessions: serde_json::from_str(&json).map_err(io::Error::other)?,
+            agents: if include_agents {
+                metadata.agents
+            } else {
+                Vec::new()
+            },
+            projects: if include_projects {
+                metadata.projects
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    /// How the agents stand. A busy session said nothing about its own, so they stand as `told`:
+    /// a loaded host misses an answer now and then, which is no news to wake a phone for.
+    fn standing(&self, told: Option<&Standing>) -> Standing {
+        let mut standing = Standing::new();
+        for agent in &self.agents {
+            standing.entry(agent.session.clone()).or_default().push((
+                agent.reference.clone(),
+                agent.state,
+                agent.reason.clone(),
+                agent.changed_at,
+            ));
+        }
+        for session in &self.busy {
+            if let Some(agents) = told.and_then(|told| told.get(session)) {
+                standing.insert(session.clone(), agents.clone());
+            }
+        }
+        standing
+    }
+}
+
 /// Serve one SSH stdio channel until the client closes it. Each request is also a health check.
 ///
 /// The client polls every [`INTERVAL`], but one whose connection died without closing, as when
 /// this host slept, never sends again, and a read waiting for it would block forever. So
-/// `on_idle` runs, on another thread, once no request has arrived for `idle_limit`, and it has to
-/// end the wait itself. Answering a request does not pause that clock: the client stops waiting
-/// for an answer after [`DEADLINE`], so a request still unanswered at `idle_limit` has no reader.
+/// `on_idle` runs, on another thread, once no request has arrived for `idle_limit`, not counting
+/// the time a client allowed for a held answer, and it has to end the wait itself. Answering a
+/// request does not pause that clock: the client stops waiting for an answer after [`DEADLINE`],
+/// so a request still unanswered at `idle_limit` has no reader.
 pub(crate) fn serve(
-    reader: &mut impl Read,
+    reader: impl Read + Send + 'static,
     writer: &mut impl Write,
     idle_limit: Duration,
     on_idle: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
-    // One message per request. Dropping the sender when serving ends stops the watchdog.
-    let (arrived, arrivals) = mpsc::channel::<()>();
+    serve_with(
+        reader,
+        writer,
+        idle_limit,
+        on_idle,
+        INTERVAL,
+        Snapshot::take,
+    )
+}
+
+/// [`serve`] with its own way to look at the host, and how long a held answer waits between looks.
+fn serve_with(
+    mut reader: impl Read + Send + 'static,
+    writer: &mut impl Write,
+    idle_limit: Duration,
+    on_idle: impl FnOnce() + Send + 'static,
+    interval: Duration,
+    mut look: impl FnMut(&Hello) -> io::Result<Snapshot>,
+) -> io::Result<()> {
+    // How much longer the client may stay silent, once per request. Dropping the sender when
+    // the channel closes stops the watchdog.
+    let (expect, expected) = mpsc::channel::<Duration>();
     std::thread::spawn(move || {
+        let mut patience = idle_limit;
         loop {
-            match arrivals.recv_timeout(idle_limit) {
-                Ok(()) => {}
+            match expected.recv_timeout(patience) {
+                Ok(next) => patience = next,
                 Err(mpsc::RecvTimeoutError::Timeout) => return on_idle(),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
     });
-    let hello: Hello = read_message(reader)?;
-    hello.validate()?;
-    // Optional, so an older client that cannot deserialize summaries is served without them
-    // rather than refused. Building them means one query per running session on this host, which
-    // is work worth skipping for a peer that would only discard it.
-    let include_agents =
-        hello.supports(crate::session::protocol::Capability::AgentSummaries.as_str());
-    // Asked for alongside the agents, so a peer that wants only one pays for one probe each either
-    // way; one that wants neither keeps the cheaper sweep.
-    let include_projects =
-        hello.supports(crate::session::protocol::Capability::ProjectSummaries.as_str());
+    let client: Hello = read_message(&mut reader)?;
+    client.validate()?;
     write_message(writer, &Hello::current())?;
+    // Read on another thread, so that a request or the end of the channel ends a held answer.
+    let (arrive, requests) = mpsc::channel();
+    std::thread::spawn(move || {
+        loop {
+            let request = read_request(&mut reader, idle_limit, |patience| {
+                let _ = expect.send(patience);
+            });
+            let last = !matches!(request, Ok(Some(_)));
+            if arrive.send(request).is_err() || last {
+                return;
+            }
+        }
+    });
     // Started by the first question about pull requests and stopped with the channel, so a client
     // that never asks costs nothing.
     let mut pull_requests: Option<crate::git::pull_requests::Lookup> = None;
+    // How the agents stood in the last answer, so that a change between answers is not missed.
+    let mut told: Option<Standing> = None;
+    let mut early = None;
     loop {
-        let mut request = [0];
-        if reader.read(&mut request)? == 0 {
-            return Ok(());
-        }
-        let _ = arrived.send(());
-        if request[0] == b'p' {
-            let query: PullRequestQuery = read_message(reader)?;
-            let lookup = pull_requests
-                .get_or_insert_with(|| crate::git::pull_requests::Lookup::start(|_| {}));
-            lookup.want(query.repositories);
-            write_message(
-                writer,
-                &PullRequestReply {
-                    repositories: lookup.results(),
-                },
-            )?;
-            continue;
-        }
-        if request[0] != b'?' {
-            return Err(io::Error::other("unknown host metadata request"));
-        }
-        let (rows, agents, projects) = if include_agents || include_projects {
-            let metadata = crate::session::discovery::discover_host_metadata()?;
-            (
-                metadata.sessions,
-                if include_agents {
-                    metadata.agents
-                } else {
-                    Vec::new()
-                },
-                if include_projects {
-                    metadata.projects
-                } else {
-                    Vec::new()
-                },
-            )
-        } else {
-            (
-                crate::session::discovery::discover_sessions_with_snapshots()?,
-                Vec::new(),
-                Vec::new(),
-            )
+        let request = match early.take() {
+            Some(request) => request,
+            None => requests
+                .recv()
+                .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?,
         };
-        let json = crate::session::discovery::sessions_to_json(&rows).map_err(io::Error::other)?;
-        write_message(
-            writer,
-            &Snapshot {
-                agents,
-                projects,
-                sessions: serde_json::from_str(&json).map_err(io::Error::other)?,
-            },
-        )?;
+        let snapshot = match request? {
+            None => return Ok(()),
+            Some(Request::PullRequests(query)) => {
+                let lookup = pull_requests
+                    .get_or_insert_with(|| crate::git::pull_requests::Lookup::start(|_| {}));
+                lookup.want(query.repositories);
+                write_message(
+                    writer,
+                    &PullRequestReply {
+                        repositories: lookup.results(),
+                    },
+                )?;
+                continue;
+            }
+            Some(Request::Snapshot) => look(&client)?,
+            Some(Request::Hold(hold)) => {
+                let until = std::time::Instant::now() + hold;
+                loop {
+                    let snapshot = look(&client)?;
+                    let left = until.saturating_duration_since(std::time::Instant::now());
+                    if told.as_ref() != Some(&snapshot.standing(told.as_ref())) || left.is_zero() {
+                        break snapshot;
+                    }
+                    // The client asks again to have its answer now, as when the phone is picked up.
+                    match requests.recv_timeout(interval.min(left)) {
+                        Ok(Ok(None)) => return Ok(()),
+                        Ok(request) => {
+                            early = Some(request);
+                            break snapshot;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+        };
+        told = Some(snapshot.standing(told.as_ref()));
+        write_message(writer, &snapshot)?;
     }
 }
 
@@ -627,7 +776,7 @@ mod tests {
         write_message(&mut request, &hello).unwrap();
         request.push(b'?');
         let mut response = Vec::new();
-        serve(&mut request.as_slice(), &mut response, IDLE_LIMIT, || {}).unwrap();
+        serve(io::Cursor::new(request), &mut response, IDLE_LIMIT, || {}).unwrap();
         let mut response = response.as_slice();
         read_message::<Hello>(&mut response)
             .unwrap()
@@ -643,6 +792,7 @@ mod tests {
     #[test]
     fn snapshot_agents_are_omitted_when_empty_and_optional_when_read() {
         let empty = serde_json::to_value(Snapshot {
+            busy: Vec::new(),
             projects: Vec::new(),
             sessions: serde_json::json!([]),
             agents: Vec::new(),
@@ -671,7 +821,7 @@ mod tests {
         write_message(&mut request, &Hello::current()).unwrap();
         request.extend_from_slice(b"??");
         let mut response = Vec::new();
-        serve(&mut request.as_slice(), &mut response, IDLE_LIMIT, || {}).unwrap();
+        serve(io::Cursor::new(request), &mut response, IDLE_LIMIT, || {}).unwrap();
         let mut response = response.as_slice();
         read_message::<Hello>(&mut response)
             .unwrap()
@@ -728,10 +878,9 @@ mod tests {
         idle_limit: Duration,
         on_idle: impl FnOnce() + Send + 'static,
     ) -> (std::thread::JoinHandle<io::Result<()>>, Channel) {
-        let (mut host_in, client_out) = std::io::pipe().unwrap();
+        let (host_in, client_out) = std::io::pipe().unwrap();
         let (client_in, mut host_out) = std::io::pipe().unwrap();
-        let host =
-            std::thread::spawn(move || serve(&mut host_in, &mut host_out, idle_limit, on_idle));
+        let host = std::thread::spawn(move || serve(host_in, &mut host_out, idle_limit, on_idle));
         (host, Channel(client_in, client_out))
     }
 
@@ -756,6 +905,105 @@ mod tests {
         // The connection dies partway through a request: the host still gives up.
         client.write_all(b"p").unwrap();
         gave_up.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    fn hold(client: &mut Channel, seconds: u32) {
+        client.write_all(b"w").unwrap();
+        write_message(client, &HoldQuery { seconds }).unwrap();
+    }
+
+    /// A sleeping phone hears of an agent that needs it because the host answers by itself. It is
+    /// not woken for anything else, and it can still have an answer at once when it wakes up.
+    #[test]
+    fn a_held_snapshot_is_answered_when_an_agent_changes_or_the_client_asks_again() {
+        use crate::session::protocol::AgentState;
+        let agent = |state, task: &str, changed_at| {
+            serde_json::from_value::<crate::session::protocol::AgentSummary>(serde_json::json!({
+                "session": "dev",
+                "reference": {
+                    "pane": {
+                        "session_instance": crate::session::protocol::SessionInstanceId::for_test("dev"),
+                        "pane_id": 1,
+                        "generation": 1,
+                    },
+                    "incarnation": 1,
+                },
+                "agent": "claude",
+                "label": "Claude Code",
+                "state": state,
+                "task": task,
+                "changed_at": changed_at,
+            }))
+            .unwrap()
+        };
+        // `None` while the session is too busy to say.
+        let current = Arc::new(Mutex::new(Some(agent(AgentState::Working, "one", 1))));
+        let (looked, looks) = mpsc::channel();
+        let (idle, gave_up) = mpsc::channel();
+        let (host_in, client_out) = std::io::pipe().unwrap();
+        let (client_in, mut host_out) = std::io::pipe().unwrap();
+        let shown = current.clone();
+        let host = std::thread::spawn(move || {
+            serve_with(
+                host_in,
+                &mut host_out,
+                Duration::from_millis(200),
+                move || {
+                    let _ = idle.send(());
+                },
+                Duration::from_millis(5),
+                |_| {
+                    let _ = looked.send(());
+                    let agents = Vec::from_iter(shown.lock().unwrap().clone());
+                    Ok(Snapshot {
+                        sessions: serde_json::json!([]),
+                        busy: Vec::from_iter(agents.is_empty().then(|| "dev".into())),
+                        agents,
+                        projects: Vec::new(),
+                    })
+                },
+            )
+        });
+        let mut client = Channel(client_in, client_out);
+        assert!(handshake(&mut client).unwrap().supports(HOLD));
+        let answer = |client: &mut Channel| read_message::<Snapshot>(client).unwrap().agents;
+
+        // Nothing was told yet, so there is nothing to wait for.
+        hold(&mut client, 600);
+        assert_eq!(answer(&mut client)[0].state, AgentState::Working);
+
+        hold(&mut client, 600);
+        for shown in [None, Some(agent(AgentState::Working, "two", 1))] {
+            *current.lock().unwrap() = shown;
+            while looks.try_recv().is_ok() {}
+            for _ in 0..3 {
+                looks.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        }
+        // Longer than the client may be silent when no answer is held.
+        assert!(gave_up.recv_timeout(Duration::from_millis(400)).is_err());
+        *current.lock().unwrap() = Some(agent(AgentState::Blocked, "three", 2));
+        let told = answer(&mut client);
+        assert_eq!(told[0].state, AgentState::Blocked);
+        assert_eq!(
+            told[0].task.as_deref(),
+            Some("three"),
+            "answered for a busy session or the new task alone"
+        );
+
+        // Two answers for two questions, the held one first.
+        hold(&mut client, 600);
+        client.write_all(b"?").unwrap();
+        assert_eq!(answer(&mut client).len(), 1);
+        assert_eq!(answer(&mut client).len(), 1);
+
+        // The time is up.
+        hold(&mut client, 0);
+        assert_eq!(answer(&mut client).len(), 1);
+
+        hold(&mut client, 600);
+        drop(client);
+        host.join().unwrap().unwrap();
     }
 
     /// A client asks the host's watch channel about pull requests between snapshots: the host

@@ -361,6 +361,7 @@ Limits:
 - Programs can also hand images over in regular files, temporary files, or POSIX shared memory.
   A temporary file (`t=t`) must be in a temporary directory and have `tty-graphics-protocol` in its
   path. rozi refuses others with `EINVAL`, because it deletes the file after reading it.
+  On Windows, a file must be named by its full path on a drive letter, not on a network share.
   Images keep updating when local and SSH clients share a session, including after a source is
   consumed or someone reconnects.
 - Over a slow connection, images show the newest frame the connection can carry and skip the ones

@@ -24,7 +24,7 @@ inside panes a disposable home and working directory if they can change personal
 ## `lipan` commands
 
 `lipan` is tui-lipan's CLI. Install the version `Cargo.lock` pins, for example
-`cargo install lipan-cli --locked --version 0.61.0`. Look up a widget offline with
+`cargo install lipan-cli --locked --version 0.61.1`. Look up a widget offline with
 `lipan describe SearchPalette`, or list them all with `lipan widgets --json`.
 
 Run every command that starts rozi through [the wrapper](../../tools/ui-scenarios/lipan). It

@@ -95,6 +95,8 @@ pub enum Capability {
     SendMouse,
     /// Read-only Git patches for the sidebar diff viewer.
     GitDiff,
+    /// The server honors [`super::ClientMessage::ReadGitDiff`] with `context`.
+    GitDiffContext,
     /// The server honors `new-pane` with `direction`, splitting that way whatever the tile's shape.
     SplitDirection,
     /// Desktop windows own workspaces: an attach may name its window, and the server lets each
@@ -134,7 +136,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 32] = [
+    pub const ALL: [Capability; 33] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -152,6 +154,7 @@ impl Capability {
         Capability::ControllerRelay,
         Capability::DragAndDrop,
         Capability::GitDiff,
+        Capability::GitDiffContext,
         Capability::GraphicsRootFrameEdits,
         Capability::MinimizedPanes,
         Capability::NativePaneSnapshot1,
@@ -197,6 +200,7 @@ impl Capability {
             Capability::AgentSessionReports => "agent-session-reports",
             Capability::SendMouse => "send-mouse",
             Capability::GitDiff => "git-diff",
+            Capability::GitDiffContext => "git-diff-context",
             Capability::SplitDirection => "split-direction",
             Capability::WindowWorkspaces => "window-workspaces",
             Capability::RemoteAskerAddress => "remote-asker-address",
@@ -234,7 +238,9 @@ impl Capability {
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
             Self::AgentSent | Self::ControllerRelay | Self::WorktreeRemovalCheck => "0.4.1",
-            Self::PaneFit | Self::AgentAnswers | Self::AgentReplies => "0.5.2",
+            Self::PaneFit | Self::AgentAnswers | Self::AgentReplies | Self::GitDiffContext => {
+                "0.5.2"
+            }
         }
     }
 

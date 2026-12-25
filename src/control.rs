@@ -4164,6 +4164,7 @@ mod tests {
                 | crate::session::protocol::Capability::WorktreeRemovalCheck => "0.4.1",
                 crate::session::protocol::Capability::PaneFit
                 | crate::session::protocol::Capability::AgentAnswers
+                | crate::session::protocol::Capability::GitDiffContext
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 _ => "0.0.44",
             };

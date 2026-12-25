@@ -1449,12 +1449,14 @@ impl SessionServer {
                 request_id,
                 root,
                 path,
+                context,
             } => self
                 .request_browse(BrowseRequest::GitDiff {
                     client_id,
                     request_id,
                     root,
                     path,
+                    context,
                 })
                 .map(|message| vec![(Target::Client(client_id), message)])
                 .unwrap_or_default(),

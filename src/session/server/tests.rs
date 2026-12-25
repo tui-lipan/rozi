@@ -2112,7 +2112,7 @@ fn a_resyncing_client_is_still_pinged_past_the_barrier() {
 }
 
 /// The control messages queued for `client_id`, in order.
-fn queued_controls(server: &SessionServer, client_id: ClientId) -> Vec<ServerMessage> {
+pub(super) fn queued_controls(server: &SessionServer, client_id: ClientId) -> Vec<ServerMessage> {
     decode_outbox_frames(server.client(client_id).expect("a registered client"))
         .into_iter()
         .filter_map(|frame| match frame {

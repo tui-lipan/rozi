@@ -25,6 +25,9 @@ use crate::session::protocol::{self, ClientMessage, ServerMessage};
 /// take a few pump iterations to reach the request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a server may take to pick an option of an agent's question.
+const ANSWER_LIMIT: Duration = Duration::from_secs(7);
+
 /// How long a layout write may take to answer. The server gives the controller it relays one to
 /// ten seconds, and this leaves room for that refusal to arrive.
 const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -495,6 +498,8 @@ fn reply_timeout(command: &crate::control::ControlCommand) -> Option<Duration> {
             timeout_ms,
             ..
         } => *timeout_ms,
+        // The server moves the agent's cursor and watches the question close, seven seconds at most.
+        ControlCommand::AgentAnswer { .. } => return Some(WAIT_REPLY_SLACK + ANSWER_LIMIT),
         // A server may hand a layout write to the client holding layout control, on another
         // machine, and that client answers a split once its PTY is ready.
         command if command.relays_to_controller() => return Some(RELAYED_REPLY_TIMEOUT),

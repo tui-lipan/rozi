@@ -63,6 +63,10 @@ pub(crate) fn forward_agent(
     mut request: ControlRequest,
     reply: Sender<ControlResponse>,
 ) -> Update {
+    // Reading a question ends at once, so that its extension was active when it asked is enough.
+    if matches!(request.command, ControlCommand::AgentQuestion { .. }) {
+        request.extension = None;
+    }
     let routed = if let Some(provenance) = &request.extension {
         Err(ControlResponse::error(format!(
             "a session server cannot check whether extension `{}` is still active, so it does not wait for or prompt an agent on an extension's behalf",
@@ -319,10 +323,10 @@ fn send_watched(
 ) {
     let state = &mut ctx.state;
     forget_orphans(state);
-    let Some(client) = state
-        .attachment_for_epoch(epoch)
-        .and_then(|attachment| attachment.session_client.clone())
-    else {
+    let Some((client, session)) = state.attachment_for_epoch(epoch).and_then(|attachment| {
+        let client = attachment.session_client.clone()?;
+        Some((client, attachment.session_name.clone().unwrap_or_default()))
+    }) else {
         answer(
             ctx,
             epoch,
@@ -334,6 +338,19 @@ fn send_watched(
         );
         return;
     };
+    if let Some(capability) = request.command.required_session_capability()
+        && let Err(refusal) = crate::session::headless::check_session_capability(
+            &session,
+            client.capabilities(),
+            client.server_version(),
+            capability,
+        )
+    {
+        let refusal =
+            ControlResponse::error_with(ControlErrorCode::Unsupported, refusal.to_string());
+        answer(ctx, epoch, reply, refusal);
+        return;
+    }
     let request_id = state.next_attached_control_request_id;
     state.next_attached_control_request_id = request_id.wrapping_add(1).max(1);
     state.pending_attached_controls.insert(
@@ -568,6 +585,58 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Sessions outlive an update, so a new UI often shows one whose server is older.
+    #[test]
+    fn a_question_reaches_only_a_server_that_reads_them_and_an_extension_may_ask() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().extension_generations = [("demo".into(), "1".into())].into();
+            let question = |backend: &mut TestBackend<AppRoot>| {
+                let (reply, response) = mpsc::channel();
+                let request = ControlRequest {
+                    command: ControlCommand::AgentQuestion {
+                        target: crate::control::AgentTarget::Pane(3),
+                    },
+                    source_pane: None,
+                    source_session: None,
+                    extension: Some(crate::control::ExtensionProvenance {
+                        id: "demo".into(),
+                        generation: "1".into(),
+                    }),
+                    caller_context: None,
+                    credential: None,
+                };
+                backend
+                    .dispatch(crate::Msg::ControlRequest(ControlEnvelope {
+                        request,
+                        reply,
+                        worker: None,
+                        caller: None,
+                    }))
+                    .unwrap();
+                response
+            };
+            let (client, outbound) = SessionClient::test_channel();
+            let old = client.clone().with_capabilities(Default::default());
+            attach(backend.state_mut().current_mut(), old, "current");
+            let refused = question(&mut backend).try_recv().unwrap();
+            assert_eq!(refused.code, Some(ControlErrorCode::Unsupported));
+            assert!(
+                refused
+                    .error
+                    .unwrap()
+                    .contains("needs this session on rozi")
+            );
+            assert!(forwarded(&outbound).is_empty());
+
+            attach(backend.state_mut().current_mut(), client, "current");
+            question(&mut backend);
+            let sent = forwarded(&outbound);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].1.extension, None);
+        });
     }
 
     #[test]

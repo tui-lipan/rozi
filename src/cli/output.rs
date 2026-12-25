@@ -1249,6 +1249,8 @@ pub(super) fn format_control_text(
         control::ControlCommand::AgentGo { .. } => String::new(),
         control::ControlCommand::AgentRead { .. } => format_capture_text(data),
         control::ControlCommand::AgentResponse { .. } => format_agent_response_text(data),
+        control::ControlCommand::AgentQuestion { .. } => format_agent_question_text(data, styles),
+        control::ControlCommand::AgentAnswer { .. } => format_agent_answered_text(data, styles),
         control::ControlCommand::AgentWait { .. } => format_agent_wait_text(data, styles),
         control::ControlCommand::AgentAsk { .. }
         | control::ControlCommand::AgentReply { .. }
@@ -1940,6 +1942,54 @@ fn format_agent_response_text(data: Option<&serde_json::Value>) -> String {
     {
         Some(text) => format!("{text}\n"),
         None => "agent response unavailable; use --capture text to read the terminal\n".into(),
+    }
+}
+
+fn format_agent_question_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
+    let question = data.and_then(|data| {
+        <Option<control::AgentQuestion> as serde::Deserialize>::deserialize(data).ok()?
+    });
+    let Some(question) = question else {
+        return "no question to read on the agent's screen; use `agents read` to see it\n".into();
+    };
+    let mut text = String::new();
+    if !question.complete {
+        let note =
+            "The start of this question may be missing; use `agents read` to see the screen.";
+        text.push_str(&format!("{}\n", styles.paint(note, OutputTone::Warning)));
+    }
+    text.push_str(&format!("{}\n\n", question.text));
+    for option in &question.options {
+        text.push_str(&format!("{}. {}\n", option.number, option.label));
+        if let Some(detail) = &option.detail {
+            text.push_str(&format!("   {}\n", styles.paint(detail, OutputTone::Muted)));
+        }
+    }
+    text.push_str(&format!(
+        "\n{}\n",
+        styles.paint(&format!("question {}", question.id), OutputTone::Muted)
+    ));
+    text
+}
+
+fn format_agent_answered_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
+    let answered = data
+        .and_then(|data| <control::AgentAnswered as serde::Deserialize>::deserialize(data).ok());
+    match answered {
+        Some(answered) if answered.closed => format!(
+            "{}\n",
+            styles.paint(
+                &format!("Answered: {}", answered.label),
+                OutputTone::Success
+            )
+        ),
+        _ => format!(
+            "{}\n",
+            styles.paint(
+                "Sent, but the agent still shows the question",
+                OutputTone::Warning
+            )
+        ),
     }
 }
 

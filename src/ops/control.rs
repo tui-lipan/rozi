@@ -509,7 +509,9 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
         }
         ControlCommand::AgentResponse { .. }
         | ControlCommand::AgentWait { .. }
-        | ControlCommand::AgentPrompt { .. } => {
+        | ControlCommand::AgentPrompt { .. }
+        | ControlCommand::AgentQuestion { .. }
+        | ControlCommand::AgentAnswer { .. } => {
             return crate::ops::attached_control::forward_agent(
                 ctx,
                 envelope.request,

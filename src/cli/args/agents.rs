@@ -44,6 +44,14 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "Safely submit a prompt",
             ),
             row(
+                "question --target <PANE>",
+                "Read what a blocked agent asks and its options",
+            ),
+            row(
+                "answer --target <PANE> --question <ID> --option <N>",
+                "Pick an option of that question",
+            ),
+            row(
                 "ask --target <PANE> [--for|--follows <ID>] [--attach <FILE>] -- <TEXT>",
                 "Ask another agent; returns the request at once",
             ),
@@ -206,7 +214,7 @@ fn parse_agents_args(
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut iter = args.into_iter();
     let subcommand = iter.next().ok_or_else(|| {
-        "agents requires a subcommand (list, go, get, read, response, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
+        "agents requires a subcommand (list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
             .to_string()
     })?;
     let args = iter.collect::<Vec<_>>();
@@ -253,6 +261,12 @@ fn parse_agents_args(
             reject_rest(rest, "agents get")?;
             Ok((ControlCommand::AgentGet { target }, format))
         }
+        "question" => {
+            let (target, format, rest) = parse_target_and_format(args, "agents question")?;
+            reject_rest(rest, "agents question")?;
+            Ok((ControlCommand::AgentQuestion { target }, format))
+        }
+        "answer" => parse_answer(args),
         "read" => parse_read(args),
         "wait" => parse_wait(args),
         "prompt" => parse_prompt(args),
@@ -267,9 +281,52 @@ fn parse_agents_args(
         "report" => parse_report(args),
         "release" => parse_release(args),
         other => Err(format!(
-            "unknown agents subcommand `{other}`; expected list, go, get, read, response, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
+            "unknown agents subcommand `{other}`; expected list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
         )),
     }
+}
+
+fn parse_answer(
+    args: Vec<String>,
+) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
+    let (target, format, rest) = parse_target_and_format(args, "agents answer")?;
+    let mut question = None;
+    let mut option = None;
+    let mut iter = rest.into_iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--question" => {
+                let value = super::require_value(&mut iter, "--question requires an id")?;
+                if question.replace(value).is_some() {
+                    return Err("agents answer --question specified more than once".into());
+                }
+            }
+            "--option" => {
+                let value = super::require_value(&mut iter, "--option requires a number")?;
+                let number = value
+                    .parse()
+                    .ok()
+                    .filter(|&number: &usize| number > 0)
+                    .ok_or_else(|| "--option requires a number from 1".to_string())?;
+                if option.replace(number).is_some() {
+                    return Err("agents answer --option specified more than once".into());
+                }
+            }
+            other => return Err(unexpected("agents answer", other)),
+        }
+    }
+    let question = question.ok_or_else(|| {
+        "agents answer requires --question, the id from `agents question`".to_string()
+    })?;
+    let option = option.ok_or_else(|| "agents answer requires --option".to_string())?;
+    Ok((
+        ControlCommand::AgentAnswer {
+            target,
+            question,
+            option,
+        },
+        format,
+    ))
 }
 
 fn parse_report(

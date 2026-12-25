@@ -413,6 +413,35 @@ The capture is taken when the wait resolves. It is terminal content, including p
 and earlier output visible on screen, not an extracted assistant message. Capture requires a wait
 other than `gone`.
 
+### Answer an agent's question
+
+When an agent is `blocked`, `agents question` reads what it asks and the options it offers:
+
+```sh
+rozi --session dev agents question --target 3
+rozi --session dev agents answer --target 3 --question <ID> --option 1
+```
+
+`agents answer` moves the agent's own cursor to that option, checks on screen that it got there, and
+presses `Enter`. It needs the `id` that `agents question` returned. If the agent asks something else
+by then, or someone types into the pane, it stops with `conflict` and presses nothing more. The same
+command asked again after more work has a new `id`, so an old answer never approves it.
+
+In JSON, `agents question` returns `null` when the screen shows no question rozi can read, and
+otherwise:
+
+- `text` is what the dialog says above its options. If `complete` is false, the start of the dialog
+  was not found on screen, so check the pane before you approve.
+- `options` lists each `number`, `label` and, where the dialog describes the option, `detail`.
+
+`agents answer` returns the chosen `option` and `label`. If `closed` is false, the agent still showed
+the question two seconds after `Enter`.
+
+This works with dialogs that number their options and pick one with `Enter`, as Claude Code, Codex,
+GitHub Copilot, Kimi and Antigravity have. Answer other dialogs in the pane, such as Devin's command
+approval, along with lists that take several options. The authority to type is the same as for
+[a prompt](#send-a-prompt-safely).
+
 ### Read the agent's response
 
 Use `--result` with a prompt wait to request the agent's response:

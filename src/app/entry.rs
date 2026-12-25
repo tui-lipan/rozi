@@ -455,7 +455,7 @@ pub fn run() -> Result<()> {
             cli::SessionsCommand::Watch { config_path } => {
                 apply_config_path(config_path);
                 return crate::session::remote::monitor::serve(
-                    &mut std::io::stdin().lock(),
+                    std::io::stdin(),
                     &mut std::io::stdout().lock(),
                     crate::session::remote::monitor::IDLE_LIMIT,
                     || std::process::exit(0),

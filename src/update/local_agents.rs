@@ -131,7 +131,6 @@ mod tests {
         let state = backend.state_mut();
         state.config.notifications.enabled = false;
         state.config.sounds.enabled = true;
-        state.config.sounds.player = Some("/nonexistent-rozi-test-sound-player".into());
         backend
     }
 

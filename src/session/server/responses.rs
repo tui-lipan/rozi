@@ -52,8 +52,12 @@ impl AgentHandoff {
 impl AgentResponseStore {
     pub(super) fn handoff(&mut self, handoff: &AgentHandoff) {
         if let Some(mut entries) = self.entries.remove(&handoff.old) {
-            for entry in &mut entries {
-                handoff.rename_session(&mut entry.native_session);
+            // A detected agent has no id for its conversation. The row's stays on the responses, so
+            // they are not taken for those of another conversation begun meanwhile.
+            if handoff.new_session.is_some() {
+                for entry in &mut entries {
+                    handoff.rename_session(&mut entry.native_session);
+                }
             }
             self.entries.insert(handoff.new.clone(), entries);
         }
@@ -80,17 +84,35 @@ impl AgentResponseStore {
         self.after(reference, &fence)
     }
 
+    /// The responses of a conversation, which goes by any of `sessions`, oldest first; see
+    /// [`super::SessionServer::readable_sessions`]. A named one is the same conversation under
+    /// every reference its pane had for it: rows that come and go do not always hand theirs on.
+    fn conversation(
+        &self,
+        reference: &AgentRef,
+        sessions: &[Option<String>],
+    ) -> Vec<&AgentResponse> {
+        let mut responses: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(kept, _)| kept.pane == reference.pane)
+            .flat_map(|(kept, entries)| entries.iter().map(move |entry| (kept, entry)))
+            .filter(|(kept, entry)| {
+                sessions.contains(&entry.native_session)
+                    && (*kept == reference || entry.native_session.is_some())
+            })
+            .map(|(_, entry)| &entry.response)
+            .collect();
+        responses.sort_by_key(|response| response.response_id);
+        responses
+    }
+
     pub fn latest(
         &self,
         reference: &AgentRef,
-        native_session: &Option<String>,
+        sessions: &[Option<String>],
     ) -> Option<&AgentResponse> {
-        self.entries
-            .get(reference)?
-            .iter()
-            .rev()
-            .find(|entry| &entry.native_session == native_session)
-            .map(|entry| &entry.response)
+        self.conversation(reference, sessions).pop()
     }
 
     /// The last `limit` responses of a conversation, oldest first. One that two integrations of
@@ -98,20 +120,13 @@ impl AgentResponseStore {
     pub fn recent(
         &self,
         reference: &AgentRef,
-        native_session: &Option<String>,
+        sessions: &[Option<String>],
         limit: usize,
     ) -> Vec<AgentResponse> {
-        let mut responses: Vec<AgentResponse> = Vec::new();
-        for entry in self.entries.get(reference).into_iter().flatten() {
-            if &entry.native_session == native_session
-                && responses
-                    .last()
-                    .is_none_or(|last| last.content.text != entry.response.content.text)
-            {
-                responses.push(entry.response.clone());
-            }
-        }
-        responses.split_off(responses.len().saturating_sub(limit))
+        let mut responses = self.conversation(reference, sessions);
+        responses.dedup_by(|next, last| next.content.text == last.content.text);
+        let skipped = responses.len().saturating_sub(limit);
+        responses.into_iter().skip(skipped).cloned().collect()
     }
 
     /// An id for a response kept outside this store, in sequence with the ones in it.
@@ -234,6 +249,23 @@ impl super::SessionServer {
         )
     }
 
+    /// What the conversation `reference` shows goes by in the response store. A detected agent
+    /// whose pane no report names a conversation for shows the one the pane would resume: the one
+    /// its hook named, or that of the row a departed client published. Responses kept while
+    /// nothing named it are its own too.
+    pub(super) fn readable_sessions(&self, reference: &AgentRef) -> Vec<Option<String>> {
+        let named = self.response_native_session(reference);
+        let resumed = if named.is_none() && reference.slot.is_none() {
+            self.panes
+                .get(&reference.pane.pane_id)
+                .and_then(|pane| pane.agent.retained_resume.as_ref())
+                .map(|retained| Some(retained.session.clone()))
+        } else {
+            None
+        };
+        std::iter::once(named).chain(resumed).collect()
+    }
+
     pub(super) fn store_published_responses(
         &mut self,
         owner: Option<super::ClientId>,
@@ -325,7 +357,7 @@ mod tests {
         assert_eq!(store.after(&first, &fence).unwrap().content.text, "new");
         let mut replacement = first;
         replacement.incarnation += 1;
-        assert!(store.latest(&replacement, &None).is_none());
+        assert!(store.latest(&replacement, &[None]).is_none());
         assert!(store.after(&replacement, &fence).is_none());
     }
 
@@ -342,12 +374,12 @@ mod tests {
         assert!(store.after(&reference, &fence).is_none());
         assert!(
             store
-                .latest(&reference, &Some("first-session".into()))
+                .latest(&reference, &[Some("first-session".into())])
                 .is_none()
         );
         assert_eq!(
             store
-                .latest(&reference, &Some("second-session".into()))
+                .latest(&reference, &[Some("second-session".into())])
                 .unwrap()
                 .content
                 .text,
@@ -545,14 +577,97 @@ mod tests {
             .agent_runtimes_for(7, &server.panes[&7])
             .into_iter()
             .map(|runtime| {
-                let session = server.response_native_session(&runtime.reference);
+                let sessions = server.readable_sessions(&runtime.reference);
                 let kept = server
                     .agent_responses
-                    .recent(&runtime.reference, &session, usize::MAX);
-                (session.unwrap(), kept.len())
+                    .recent(&runtime.reference, &sessions, usize::MAX);
+                (sessions[0].clone().unwrap(), kept.len())
             })
             .collect();
         assert_eq!(kept, [("one".into(), 0), ("two".into(), 1)]);
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_replies_while_no_client_lists_it() {
+        use super::super::{SessionServer, protocol, runtime, tests};
+        use crate::control::PublishedAgentResponse;
+        let mut server = SessionServer::new_named("dev");
+        let mut pane = tests::test_pane(1);
+        pane.agent.identity = Some("claude".into());
+        pane.runtime.detected_agent = Some(protocol::DetectedAgent {
+            blocker: None,
+            agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),
+            state: protocol::DetectedAgentState::Idle,
+        });
+        server.panes.insert(7, pane);
+        let read = |server: &mut SessionServer| -> Vec<String> {
+            let pane = server.panes.get_mut(&7).unwrap();
+            pane.agent.sync_references(&pane.runtime);
+            let runtimes = server.agent_runtimes_for(7, &server.panes[&7]);
+            let [runtime] = &runtimes[..] else {
+                panic!("one agent expected: {runtimes:?}");
+            };
+            let sessions = server.readable_sessions(&runtime.reference);
+            server
+                .agent_responses
+                .recent(&runtime.reference, &sessions, usize::MAX)
+                .into_iter()
+                .map(|response| response.content.text)
+                .collect()
+        };
+        let publish = |server: &mut SessionServer, epoch, responses| {
+            let (client, stream) = tests::attach_client(server);
+            let row: protocol::PublishedRow = serde_json::from_value(serde_json::json!({
+                "id": "one", "title": "one", "status": "done", "native_session": "one",
+                "active": true, "agent": {"id": "claude", "label": "Claude Code"}
+            }))
+            .unwrap();
+            let publisher = runtime::PanePublisher {
+                id: "provider".into(),
+                kind: protocol::PublisherKind::Agent,
+                epoch,
+                responses,
+            };
+            server
+                .report_pane_rows(client, 7, 1, false, publisher, vec![row])
+                .unwrap();
+            (client, stream)
+        };
+        assert!(read(&mut server).is_empty());
+
+        let first = PublishedAgentResponse {
+            id: "one".into(),
+            seq: 1,
+            response: payload("attached"),
+        };
+        let (client, _stream) = publish(&mut server, 1, vec![first]);
+        assert_eq!(read(&mut server), ["attached"]);
+
+        server.withdraw_client_rows(client);
+        assert_eq!(read(&mut server), ["attached"]);
+        server
+            .store_hook_response(None, 7, "one", payload("detached"))
+            .unwrap();
+        assert_eq!(read(&mut server), ["attached", "detached"]);
+
+        let (client, _stream) = publish(&mut server, 2, Vec::new());
+        assert_eq!(read(&mut server), ["attached", "detached"]);
+
+        // The client left again, and `/clear` started another conversation meanwhile.
+        server.withdraw_client_rows(client);
+        server
+            .panes
+            .get_mut(&7)
+            .unwrap()
+            .agent
+            .retained_resume
+            .as_mut()
+            .unwrap()
+            .session = "two".into();
+        server
+            .store_hook_response(None, 7, "two", payload("cleared"))
+            .unwrap();
+        assert_eq!(read(&mut server), ["cleared"]);
     }
 
     #[cfg(unix)]
@@ -638,7 +753,7 @@ mod tests {
         assert_eq!(
             server
                 .agent_responses
-                .latest(&second_ref, &Some("native".into()))
+                .latest(&second_ref, &[Some("native".into())])
                 .unwrap()
                 .content
                 .text,
@@ -656,7 +771,7 @@ mod tests {
         assert_eq!(
             server
                 .agent_responses
-                .latest(&third_ref, &Some("native".into()))
+                .latest(&third_ref, &[Some("native".into())])
                 .unwrap()
                 .content
                 .text,
@@ -759,7 +874,7 @@ mod tests {
             assert!(
                 server
                     .agent_responses
-                    .latest(&runtime.reference, &Some("s2".into()))
+                    .latest(&runtime.reference, &[Some("s2".into())])
                     .is_none(),
                 "s1 response must never be promoted under s2"
             );
@@ -824,7 +939,7 @@ mod tests {
             store.insert(reference.clone(), None, payload(&number.to_string()));
         }
         let texts = |limit| {
-            let recent = store.recent(&reference, &None, limit);
+            let recent = store.recent(&reference, &[None], limit);
             recent
                 .into_iter()
                 .map(|response| response.content.text)
@@ -838,13 +953,16 @@ mod tests {
             store.insert(reference.clone(), None, payload(&text));
         }
         assert_eq!(store.entries[&reference].len(), 2);
-        assert_eq!(store.latest(&reference, &None).unwrap().content.text, text);
+        assert_eq!(
+            store.latest(&reference, &[None]).unwrap().content.text,
+            text
+        );
         for incarnation in 2..40 {
             let mut next = reference.clone();
             next.incarnation = incarnation;
             store.insert(next, None, payload(&text));
         }
         assert!(store.entries.values().map(response_bytes).sum::<usize>() <= MAX_STORE_BYTES);
-        assert!(store.latest(&reference, &None).is_none());
+        assert!(store.latest(&reference, &[None]).is_none());
     }
 }

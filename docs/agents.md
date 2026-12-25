@@ -492,7 +492,8 @@ session restart. Each response is limited to 1 MiB; terminal history is truncate
 `truncated: true`.
 
 `--recent <N>` returns up to the last `N` responses instead, oldest first, as
-`{"responses": [...]}` in JSON. rozi keeps the last 32 of an agent, within 2 MiB:
+`{"responses": [...]}` in JSON. rozi keeps the last 32 of an agent, within 2 MiB. A conversation
+keeps them while clients detach and return:
 
 ```bash
 rozi --session dev agents response --target 3 --recent 5

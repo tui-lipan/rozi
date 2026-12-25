@@ -919,7 +919,7 @@ impl SessionServer {
                 match self.resolve_agent_wait_target(target) {
                     Ok(reference) => ControlResponse::ok(crate::control::AgentResponseLookup(
                         self.agent_responses
-                            .latest(&reference, &self.response_native_session(&reference))
+                            .latest(&reference, &self.readable_sessions(&reference))
                             .cloned(),
                     )),
                     Err(response) => response,
@@ -930,7 +930,7 @@ impl SessionServer {
                     Ok(reference) => ControlResponse::ok(crate::control::AgentResponseList {
                         responses: self.agent_responses.recent(
                             &reference,
-                            &self.response_native_session(&reference),
+                            &self.readable_sessions(&reference),
                             limit.unwrap_or(usize::MAX),
                         ),
                     }),

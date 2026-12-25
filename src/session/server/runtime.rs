@@ -1917,7 +1917,9 @@ impl SessionServer {
                 format!("pane {pane_id} does not list this conversation"),
             ));
         };
-        let native_session = self.response_native_session(&reference);
+        let native_session = self
+            .response_native_session(&reference)
+            .or_else(|| Some(native_session.to_string()));
         self.agent_responses
             .insert(reference, native_session, response);
         self.resolve_agent_waits();

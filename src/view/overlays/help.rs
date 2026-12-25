@@ -406,7 +406,7 @@ fn help_search(
     keys: KeyHandler,
 ) -> Element {
     let theme = &ctx.state.theme;
-    Input::bound(&keybindings.query)
+    let input = Input::bound(&keybindings.query)
         .placeholder("Search keybindings…")
         .suffix(format!("{matches}/{total}"))
         .style(fg_only(&theme.muted))
@@ -420,8 +420,8 @@ fn help_search(
         .border(false)
         .padding((0, 1))
         .on_change(ctx.link().callback(Msg::HelpQueryChanged))
-        .key_interceptor(keys)
-        .key(help_filter_key())
+        .key_interceptor(keys);
+    crate::view::scripted(input, help_filter_key())
 }
 
 /// Every key the overlay understands, resolved against the rows as rendered.
@@ -690,7 +690,7 @@ pub(crate) fn help_overlay(
         .child(Spacer::new().height(Length::Px(1)))
         .child(list)
         .child(hints);
-    with_desktop_modal_backdrop(
+    let modal = with_desktop_modal_backdrop(
         ctx,
         Modal::new()
             .animation(crate::view::animation::picker_animation_for_ctx(ctx))
@@ -712,8 +712,8 @@ pub(crate) fn help_overlay(
                 Length::Auto,
                 body.into(),
             )),
-    )
-    .key("rozi-help-modal")
+    );
+    crate::view::scripted(modal, "rozi-help-modal").semantic_name("Keybindings")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

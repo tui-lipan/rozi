@@ -796,10 +796,8 @@ pub(super) fn wrap_palette_spotlit(
         Some(keys) => modal.backdrop_style(owned_backdrop(ctx)).spotlight(keys),
         None => with_desktop_modal_backdrop(ctx, modal),
     };
-    nest_modal(ctx, modal, depth)
-        .on_close(ctx.link().callback(move |_| close.clone()))
-        .key(key)
-        .semantic_name(name)
+    let modal = nest_modal(ctx, modal, depth).on_close(ctx.link().callback(move |_| close.clone()));
+    crate::view::scripted(modal, key).semantic_name(name)
 }
 
 /// The backdrop of a dialog that dims the screen itself.

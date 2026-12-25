@@ -9,9 +9,10 @@ description: >-
 # Build a rozi view
 
 Use the [application layers](../../../src/AGENTS.md). Check the version and features in
-`Cargo.lock` and `Cargo.toml` before using framework APIs. For generic components, see
-`.agents/skills/tui-lipan-app-builder/SKILL.md` in the sibling tui-lipan checkout.
-Without that repository, use the pinned crate source and a nearby production view.
+`Cargo.lock` and `Cargo.toml` before using framework APIs. Look up a widget's builders, defaults
+and callbacks with `lipan describe <Widget>` from the [matching CLI](../../instructions/development.md#lipan-commands).
+For generic components, see `.agents/skills/tui-lipan-app-builder/SKILL.md` in the sibling
+tui-lipan checkout. Without that repository, use the pinned crate source and a nearby production view.
 
 ## Component and focus wiring
 
@@ -22,10 +23,15 @@ Without that repository, use the pinned crate source and a nearby production vie
 - Give dynamic children stable keys. Use `ctx.request_focus` and `ctx.has_focus_within_key` for
   focus routing. Preserve keyboard and mouse activation. Let unhandled input bubble to the
   parent. Editable widgets have first chance at paste.
+- Key a dialog or a lone field with `view::scripted(element, key)`, so scenarios can address it as
+  `#rozi-…`. The shared helpers already do. Never call `automation_id` directly: tui-lipan ends the
+  client on a frame with two equal IDs, and `scripted` leaves them out of release builds. Skip
+  anything that can be on screen twice, such as a pane during a session transition.
 - Check sizing before changing the framework. Stacks and frames usually fill available space.
   Reserve fixed space for bars, use a frame only for chrome or clipping and avoid wrapping a
   scrolling widget in another scroller. Set foreground colors where needed.
-- Sketch unsettled views with [rozi-ui-snapshot](../rozi-ui-snapshot/SKILL.md). For behavior
+- Sketch unsettled views with [rozi-ui-snapshot](../rozi-ui-snapshot/SKILL.md). Once a view is
+  wired up, [check its flow on save](../rozi-ui-snapshot/SKILL.md#check-a-flow) and sweep the widths. For behavior
   tests render the real callbacks and focus targets per [testing](../../instructions/testing.md).
 
 ## Reuse the shared dialogs

@@ -17,6 +17,8 @@ copy and inputs with no credible source. Rare orderings can still lose data or b
   Check history if unclear. Compare paths including update versus composition, platforms,
   transports, reconnect, restore, permissions, concurrency and resource limits. Fix flaky tests
   that still guard distinct contracts.
+- Use [`lipan` scenarios](../skills/rozi-ui-snapshot/SKILL.md#check-a-flow) while you work. CI does
+  not run them and they need Unix, so guard a regression with a `TestBackend` test.
 - Test widget algorithms in tui-lipan. Check the pinned version's coverage before removing
   overlap. Preserve rozi routing, composition, lifecycle and configuration assertions.
 

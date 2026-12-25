@@ -1,0 +1,16 @@
+# Open and close the shared pickers at a narrow and a roomy size.
+version: 1
+viewports: [60x20, 100x30]
+steps:
+  - act: 'wait-for:exists,@terminal,4000'
+  - name: Sessions lists the session
+    act: 'key:ctrl+a; key:s; wait:600; wait-for:exists,@list-item=lab,2000'
+  - expect: { id: rozi-session-picker, visible: true, unclipped: true }
+  - name: Esc closes it
+    act: 'key:esc; wait:600; wait-for:missing,#rozi-session-picker,2000'
+  - name: Commands filters as you type
+    act: 'key:ctrl+a; key:p; wait:600; type:rename; wait-for:exists,@list-item=Rename pane,2000'
+  - expect: { id: rozi-command-palette, visible: true, unclipped: true }
+  - name: Enter opens the rename prompt
+    act: 'key:enter; wait:600'
+  - expect: { id: rozi-rename-input, focused: true, value: '' }

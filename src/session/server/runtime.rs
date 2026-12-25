@@ -150,6 +150,7 @@ impl AgentScratch {
                     identity,
                     incarnation: self.next_incarnation,
                     completions: 0,
+                    state_changed_at: crate::runtime_metrics::unix_time_millis(),
                     run_open: false,
                     answered: 0,
                     request_run: false,
@@ -360,8 +361,10 @@ impl AgentScratch {
         let incarnation = integration.reference.incarnation;
         let identity = integration.identity.id.clone();
         self.next_incarnation = self.next_incarnation.max(incarnation);
+        let now = crate::runtime_metrics::unix_time_millis();
         let (
             completions,
+            state_changed_at,
             run_open,
             answered,
             request_run,
@@ -372,9 +375,10 @@ impl AgentScratch {
             .references
             .get(&None)
             .filter(|tracked| tracked.incarnation == incarnation && tracked.identity == identity)
-            .map_or((0, false, 0, false, None, None, None), |tracked| {
+            .map_or((0, now, false, 0, false, None, None, None), |tracked| {
                 (
                     tracked.completions,
+                    tracked.state_changed_at,
                     tracked.run_open,
                     tracked.answered,
                     tracked.request_run,
@@ -389,6 +393,7 @@ impl AgentScratch {
                 identity,
                 incarnation,
                 completions,
+                state_changed_at,
                 run_open,
                 answered,
                 request_run,
@@ -452,6 +457,23 @@ impl AgentScratch {
         }
     }
 
+    /// When the state of the agent `reference` names last changed, or 0 once it is gone.
+    pub(super) fn state_changed_at(&self, reference: &protocol::AgentRef) -> u64 {
+        self.references
+            .get(&reference.slot)
+            .filter(|tracked| tracked.incarnation == reference.incarnation)
+            .map_or(0, |tracked| tracked.state_changed_at)
+    }
+
+    /// The agent `reference` names was given an answer, so what it asks from now on is new, even
+    /// when it got there too fast to be seen working.
+    pub(super) fn note_answered(&mut self, reference: &protocol::AgentRef) {
+        if let Some(tracked) = self.tracked_mut(reference) {
+            tracked.state_changed_at =
+                crate::runtime_metrics::unix_time_millis().max(tracked.state_changed_at + 1);
+        }
+    }
+
     /// The tracker of the agent `reference` names: under its own slot, else wherever the agent's
     /// incarnation went.
     fn tracked_mut(
@@ -495,6 +517,9 @@ impl AgentScratch {
             else {
                 continue;
             };
+            if !before.contains(entry) {
+                tracked.state_changed_at = crate::runtime_metrics::unix_time_millis();
+            }
             match entry.state {
                 // A launch is only ambiguous for what the pane's own screen or report says. A
                 // published conversation's state is the publisher's word about a real turn.
@@ -516,13 +541,7 @@ impl AgentScratch {
                 }
             }
         }
-        let semantics = |states: &AgentStates| {
-            states
-                .iter()
-                .map(|entry| (entry.slot.clone(), entry.identity.clone(), entry.state))
-                .collect::<Vec<_>>()
-        };
-        if semantics(&before) != semantics(&after) {
+        if before != after {
             self.summary_changed_at = crate::runtime_metrics::unix_time_millis();
         }
     }
@@ -563,6 +582,7 @@ impl AgentScratch {
                     identity: identity.to_string(),
                     incarnation: self.next_incarnation,
                     completions: 0,
+                    state_changed_at: crate::runtime_metrics::unix_time_millis(),
                     run_open: false,
                     answered: 0,
                     request_run: false,
@@ -720,7 +740,7 @@ pub(super) struct RowHandoff {
 }
 
 /// One agent as [`AgentScratch::agent_states`] saw it.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct AgentStateEntry {
     slot: Option<protocol::RowKey>,
     identity: String,

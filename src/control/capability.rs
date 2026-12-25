@@ -8,6 +8,9 @@
 /// One feature a control client or an extension can check for before relying on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ControlCapability {
+    /// `agent-question` reads the question an agent's dialog waits at, and `agent-answer` picks one
+    /// of its options.
+    AgentAnswers,
     /// `agent-ask` honors `now`, typing the request in at once or refusing it. An older binary
     /// ignores the field and queues the request.
     AgentAskNow,
@@ -136,7 +139,8 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 49] = [
+    pub const ALL: [ControlCapability; 50] = [
+        ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
         ControlCapability::AgentPromptResults,
@@ -191,6 +195,7 @@ impl ControlCapability {
     /// The name this capability is listed under.
     pub const fn as_str(self) -> &'static str {
         match self {
+            ControlCapability::AgentAnswers => "agent-answers",
             ControlCapability::AgentAskNow => "agent-ask-now",
             ControlCapability::AgentAskNoReply => "agent-ask-no-reply",
             ControlCapability::AgentPromptResults => "agent-prompt-results",

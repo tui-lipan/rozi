@@ -124,11 +124,15 @@ pub enum Capability {
     /// hears who borrows one through [`super::ServerMessage::PaneFitChanged`]. A client that lacks
     /// it still follows a borrowed pane, since the size itself travels as `Resized`.
     PaneFit,
+    /// The server reads the question an agent's dialog waits at and picks an option of it: the
+    /// `agent-question` and `agent-answer` control commands.
+    AgentAnswers,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 30] = [
+    pub const ALL: [Capability; 31] = [
+        Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
@@ -176,6 +180,7 @@ impl Capability {
             Capability::AgentRequestUpdates => "agent-request-updates",
             Capability::PaneProgramTitle => "pane-program-title",
             Capability::PaneFit => "pane-fit",
+            Capability::AgentAnswers => "agent-answers",
             Capability::SessionSharing => "session-sharing",
             Capability::SessionPublish => "session-publish",
             Capability::AgentConversations => "agent-conversations",
@@ -224,7 +229,7 @@ impl Capability {
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
             Self::AgentSent | Self::ControllerRelay | Self::WorktreeRemovalCheck => "0.4.1",
-            Self::PaneFit => "0.5.2",
+            Self::PaneFit | Self::AgentAnswers => "0.5.2",
         }
     }
 
@@ -357,6 +362,16 @@ pub const GATED_VOCABULARY: &[GatedValue] = &[
         vocabulary: "ControlRequest",
         value: "agent-reply-later",
         capability: Capability::AgentReplyLater,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "agent-question",
+        capability: Capability::AgentAnswers,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "agent-answer",
+        capability: Capability::AgentAnswers,
     },
     GatedValue {
         vocabulary: "ControlRequest",

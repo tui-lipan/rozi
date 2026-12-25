@@ -6,7 +6,7 @@
 //! either contributes a deadline here or is coarse enough for [`SERVER_WOKEN_IDLE_WAIT_MAX`]:
 //!
 //! - pane runtime polling, title settling and sleep policy use the runtime poll deadline.
-//! - program status coalescing, held prompt Enters, agent and pane waits, agent request awaits,
+//! - program status coalescing, held prompt Enters, agent answers, agent and pane waits, agent request awaits,
 //!   recording frames and limits, heartbeats: their own deadlines below.
 //! - graphics pacing and media: their own wait handling in the loop.
 //! - shared-endpoint handshakes, handoff holds, ephemeral lifetime, snapshots, upload expiry,
@@ -85,6 +85,7 @@ impl SessionServer {
             self.program_status_deadline(),
             self.held_submit_deadline(),
             self.agent_wait_deadline(),
+            self.agent_answer_deadline(),
             self.capture_wait_deadline(),
             self.controller_relays.deadline(),
             self.agent_requests.await_deadline(),

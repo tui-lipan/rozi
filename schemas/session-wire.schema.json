@@ -4554,6 +4554,52 @@
           "type": "object"
         },
         {
+          "description": "Read the question an agent's dialog waits at, and the options it offers.",
+          "properties": {
+            "cmd": {
+              "const": "agent-question",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pick one option of an agent's question. Refused unless the agent still asks exactly that.",
+          "properties": {
+            "cmd": {
+              "const": "agent-answer",
+              "type": "string"
+            },
+            "option": {
+              "description": "The number of the chosen option, counting from 1.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "question": {
+              "description": "The [`AgentQuestion::id`] being answered.",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "question",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the latest response for one exact agent incarnation.",
           "properties": {
             "cmd": {
@@ -10901,6 +10947,7 @@
   "description": "Control frames exchanged between a rozi session server and its clients, CLI callers, and remote proxies. Generated; see dev/wire-compatibility.md for the rules every change to it follows.",
   "title": "Rozi session wire protocol",
   "x-rozi-capabilities": [
+    "agent-answers",
     "agent-ask-no-reply",
     "agent-ask-now",
     "agent-attachments",

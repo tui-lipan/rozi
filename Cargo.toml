@@ -46,7 +46,7 @@ exclude = [
 
 [dependencies]
 # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
-tui-lipan = { version = "0.60.0", features = [
+tui-lipan = { version = "0.61.0", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",
@@ -93,12 +93,10 @@ tempfile = "3.27.0"
 schemars = { version = "1.2.2", features = ["semver1"], optional = true }
 
 [features]
-# Visual-review tests that compare headless PNG captures. PNG encoding itself is always built,
-# for `capture-pane --render png`; this only turns those tests on. Rozi captures run the built
-# binary; see the `rozi-ui-snapshot` skill.
-# JSON export is omitted: it pulls a serde_json newer than this crate's pinned
-# lock. Add "tui-lipan/ui-snapshot-json" plus `cargo update -p serde_json` for it.
-ui-snapshot = ["tui-lipan/ui-snapshot-png"]
+# Visual-review tests that compare headless PNG captures, and the JSON tree that `lipan` scenarios
+# read. PNG encoding itself is always built, for `capture-pane --render png`. Rozi captures run the
+# built binary; see the `rozi-ui-snapshot` skill.
+ui-snapshot = ["tui-lipan/ui-snapshot-png", "tui-lipan/ui-snapshot-json"]
 
 # The Windows activation launcher. Gated because a plain `cargo build --release` would otherwise
 # link it on every platform, and it means nothing outside Windows: relswap activates a managed

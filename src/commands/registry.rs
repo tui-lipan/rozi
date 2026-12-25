@@ -478,6 +478,9 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
             state.focused_pane().is_some()
                 && !crate::ops::scrollback::focused_pane_on_alternate_screen(state)
         }
+        Action::RestorePaneSize => state
+            .focused_pane()
+            .is_some_and(|id| crate::ops::session::can_restore_pane_size(state, id)),
         Action::ToggleInputLock => shared.is_some_and(|shared| {
             shared.clients.len() > 1 && !shared.read_only && shared.is_controller()
         }),

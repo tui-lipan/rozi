@@ -49,6 +49,7 @@ mod notifications;
 pub use headless::{attached_control_refusal, session_control_unsupported};
 mod command;
 mod lease;
+mod pane_fit;
 mod pane_log;
 mod panes;
 mod power;
@@ -531,6 +532,9 @@ pub struct ServerPane {
     /// images measures against the same value, so what the child reserved and what the pane draws
     /// agree.
     pub cell: tui_lipan::TerminalCellSize,
+    /// Set while one client borrows this pane's grid, when `cols`, `rows` and `cell` are what it
+    /// asked for. See [`pane_fit`].
+    fit: Option<pane_fit::PaneFit>,
     pub exited: Option<i32>,
     pub log: Option<PaneLog>,
     /// The resolved interactive shell and spawn environment this pane was launched with, kept so a
@@ -2597,6 +2601,7 @@ impl SessionServer {
         self.resolve_capture_waits();
         self.expire_controller_relays();
         self.pump_agent_history();
+        activity |= self.settle_pane_fits();
         self.pump_agent_requests();
         self.broadcast_agent_request_changes();
         self.pump_recordings();

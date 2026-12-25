@@ -105,6 +105,11 @@ pub(super) fn bind_attached_pane_backends(
         if let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, meta.pane_id, false) {
             apply_pane_meta(pane, &meta, program_titles);
         }
+        let attachment = ctx.state.current_mut();
+        let borrowed = meta.fit.map(|fit| attachment.borrowed_grid(fit));
+        if let Some(pane) = attachment.find_pane_mut(meta.pane_id) {
+            pane.terminal.borrowed = borrowed;
+        }
         ctx.state
             .agent_attention
             .observe_records(&meta.agents, crate::state::FirstSighting::Baseline);
@@ -359,6 +364,7 @@ mod tests {
                 agents: vec![record(0)],
                 cols: 80,
                 rows: 24,
+                fit: None,
                 pid: Some(101),
                 title: None,
                 program_title: None,

@@ -1026,6 +1026,12 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             input_locked,
             allow_takeover,
         } => session::clients_changed(ctx, epoch, clients, input_locked, allow_takeover),
+        Msg::SessionPaneFitChanged {
+            epoch,
+            pane_id,
+            generation,
+            fit,
+        } => session::pane_fit_changed(ctx, epoch, pane_id, generation, fit),
         Msg::SessionControlRequested { epoch, from } => {
             session::control_requested(ctx, epoch, from)
         }

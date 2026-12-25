@@ -466,6 +466,10 @@ fn dispatch_action(
         },
         Action::RespawnPane => crate::pane::lifecycle::respawn_focused_pane(ctx),
         Action::TogglePaneLogging => toggle_pane_logging(ctx),
+        Action::RestorePaneSize => match ctx.state.focused_pane() {
+            Some(id) => crate::ops::session::restore_pane_size(ctx, id),
+            None => Update::none(),
+        },
         Action::Close => {
             if ctx.state.popup.is_some() {
                 return crate::ops::popup::close(ctx);

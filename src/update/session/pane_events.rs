@@ -367,6 +367,34 @@ pub(crate) fn resized(
     Update::none()
 }
 
+/// Note who borrows a shared pane's size, which its title says. The size itself arrives as
+/// [`resized`].
+pub(crate) fn pane_fit_changed(
+    ctx: &mut Context<AppRoot>,
+    epoch: u64,
+    pane_id: PaneId,
+    generation: u64,
+    fit: Option<crate::session::protocol::PaneFit>,
+) -> Update {
+    let current = epoch == ctx.state.runtime_epoch;
+    let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) else {
+        return Update::none();
+    };
+    let borrowed = fit.map(|fit| attachment.borrowed_grid(fit));
+    let Some(pane) = attachment
+        .find_pane_mut(pane_id)
+        .filter(|pane| pane.pty_generation == generation)
+    else {
+        return Update::none();
+    };
+    pane.terminal.borrowed = borrowed;
+    if current {
+        ctx.state.commands_dirty = true;
+        return Update::full();
+    }
+    Update::none()
+}
+
 /// Apply a shared pane's server geometry, or hold it when the pane's layout commit has not created
 /// the pane, or its new generation, yet. Output that arrives in between is buffered the same way,
 /// and the held geometry is applied before that output is parsed, so an early picture is laid out

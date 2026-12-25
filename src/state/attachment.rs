@@ -177,6 +177,26 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// `fit` as a pane shows it, with the name of the client that borrows the pane.
+    pub(crate) fn borrowed_grid(
+        &self,
+        fit: crate::session::protocol::PaneFit,
+    ) -> crate::pane::BorrowedGrid {
+        let by = self
+            .shared
+            .as_ref()
+            .and_then(|shared| shared.clients.iter().find(|client| client.id == fit.client))
+            .map_or_else(
+                || "another client".to_owned(),
+                |client| client.label.clone(),
+            );
+        crate::pane::BorrowedGrid {
+            by,
+            cols: fit.cols,
+            rows: fit.rows,
+        }
+    }
+
     /// This attachment's client-side resource counters, sampled now, with the server's last
     /// cached report.
     pub fn runtime_metrics(&self) -> RuntimeMetrics {
@@ -443,6 +463,7 @@ impl Attachment {
         {
             pane.terminal.status =
                 tui_lipan::ManagedTerminalStatus::Error("session disconnected".into());
+            pane.terminal.borrowed = None;
         }
     }
 
@@ -662,8 +683,15 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_clears_transient_remote_drag_state() {
+    fn disconnect_clears_what_other_clients_were_doing() {
         let mut attachment = Attachment::new();
+        let mut pane = crate::state::Pane::new(4, 100, tui_lipan::FloatRect::default());
+        pane.terminal.borrowed = Some(crate::pane::BorrowedGrid {
+            by: "Phone".into(),
+            cols: 52,
+            rows: 38,
+        });
+        attachment.workspaces[0].panes = vec![pane];
         attachment.remote_drag = Some(crate::layout::shared::RemoteDrag {
             pane_id: 4,
             rect: crate::layout::shared::FracRect {
@@ -679,5 +707,6 @@ mod tests {
 
         assert_eq!(attachment.remote_drag, None);
         assert_eq!(attachment.remote_drag_snap.get(), None);
+        assert_eq!(attachment.workspaces[0].panes[0].terminal.borrowed, None);
     }
 }

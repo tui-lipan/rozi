@@ -20,6 +20,8 @@ pub enum Action {
     Split(SplitAxis),
     RespawnPane,
     TogglePaneLogging,
+    /// Give a pane another client borrowed its own size back.
+    RestorePaneSize,
     Close,
     Focus(Direction),
     /// Directional focus that stays on the current pane when no spatial candidate exists.
@@ -205,6 +207,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::Split(SplitAxis::Vertical),
     Action::RespawnPane,
     Action::TogglePaneLogging,
+    Action::RestorePaneSize,
     Action::Close,
     Action::Focus(Direction::Left),
     Action::Focus(Direction::Down),
@@ -364,6 +367,7 @@ impl Action {
             Action::Split(SplitAxis::Vertical) => "split-down",
             Action::RespawnPane => "respawn-pane",
             Action::TogglePaneLogging => "toggle-pane-logging",
+            Action::RestorePaneSize => "restore-pane-size",
             Action::Close => "close",
             Action::Focus(Left) => "focus-left",
             Action::Focus(Down) => "focus-down",
@@ -549,6 +553,7 @@ impl Action {
             | Action::Split(_)
             | Action::RespawnPane
             | Action::TogglePaneLogging
+            | Action::RestorePaneSize
             | Action::Close
             | Action::Focus(_)
             | Action::FocusNoWrap(_)

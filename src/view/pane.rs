@@ -813,12 +813,44 @@ pub(crate) fn pane_has_tile_above(placements: &[PanePlacement], pane: PaneId, ga
     })
 }
 
+/// What the end of a pane's title says about its place, or who borrows its size.
+fn pane_badge(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
+    let tearing_off = ctx.state.moving_pane.is_some_and(|session| {
+        session.id == pane.id
+            && session.outside_window
+            && !ctx.state.scratch_visible
+            && ctx.host().supports_windows()
+            && crate::ops::window::can_tear_off_pane(&ctx.state, pane.id)
+    });
+    let place = if tearing_off {
+        Some("↗ new window")
+    } else if pane.fullscreen {
+        Some("fullscreen")
+    } else if pane.pinned {
+        Some("pinned")
+    } else if pane.floating {
+        Some("floating")
+    } else {
+        None
+    };
+    let borrowed = pane
+        .terminal
+        .borrowed
+        .as_ref()
+        .filter(|_| !pane.closing)
+        .map(|borrowed| format!("{} · {}×{}", borrowed.by, borrowed.cols, borrowed.rows));
+    match (place, borrowed) {
+        (Some(place), Some(borrowed)) => Some(format!("{place} · {borrowed}")),
+        (place, borrowed) => borrowed.or(place.map(str::to_owned)),
+    }
+}
+
 /// Text and colors for a pane titlebar that is drawn outside the pane's own Frame - on a
 /// dividers-mode divider or on a merged seam. Derived exactly like the in-frame header in
 /// `pane_element`, so a title looks the same wherever it ends up being painted.
 struct TitleParts {
     icon: &'static str,
-    badge: Option<&'static str>,
+    badge: Option<String>,
     title: String,
     title_bg: Paint,
     frame_bg: Paint,
@@ -845,24 +877,7 @@ fn title_parts(ctx: &Context<AppRoot>, pane: &Pane, focused_pane: Option<PaneId>
     let focused = focused_pane == Some(id);
     let titlebar_focused = focused && ctx.state.config.pane.highlight_focused_titlebar;
     let icon = pane_icon(ctx, pane);
-    let tearing_off = ctx.state.moving_pane.is_some_and(|session| {
-        session.id == id
-            && session.outside_window
-            && !ctx.state.scratch_visible
-            && ctx.host().supports_windows()
-            && crate::ops::window::can_tear_off_pane(&ctx.state, id)
-    });
-    let badge = if tearing_off {
-        Some("↗ new window")
-    } else if pane.fullscreen {
-        Some("fullscreen")
-    } else if pane.pinned {
-        Some("pinned")
-    } else if pane.floating {
-        Some("floating")
-    } else {
-        None
-    };
+    let badge = pane_badge(ctx, pane);
     let title = status_title(ctx, pane);
 
     let title_bar_bg_target = pane_title_fill(theme, titlebar_focused);
@@ -1039,7 +1054,7 @@ pub(crate) fn divider_title_element(
             let badge_text = title_trailer(
                 ctx,
                 pane,
-                badge.map(|badge| format!(" {badge}")),
+                badge.as_ref().map(|badge| format!(" {badge}")),
                 text_style,
                 marker,
             );
@@ -1073,8 +1088,8 @@ pub(crate) struct SeamTitle {
 /// above every tile instead. The layouts mirror `pane_element`'s header (and the top-edge
 /// decoration that completes it) cell for cell, so a title looks the same on or off a seam.
 ///
-/// Only plain tiles reach a seam - floating and fullscreen panes never merge - so there is no
-/// badge to place here.
+/// Only plain tiles reach a seam - floating and fullscreen panes never merge - so the badge here
+/// names whoever borrows the pane's size, or a tile being dragged out to its own window.
 pub(crate) fn seam_title_element(
     ctx: &Context<AppRoot>,
     pane: &Pane,
@@ -1093,12 +1108,13 @@ pub(crate) fn seam_title_element(
         // it where `BorderLabels::padding(1)` puts it: past the corner and its one `─` of padding.
         PaneTitlebarMode::Border => {
             let style = parts.text_style.bg(parts.frame_bg);
+            let badge = parts.badge.map(|badge| format!("  · {badge}"));
             Some(SeamTitle {
                 inset: 2.0,
                 element: title_region(ctx, pane)
                     .child(inline_title(
                         Text::from_spans(label).style(style),
-                        title_trailer(ctx, pane, None, style, parts.marker),
+                        title_trailer(ctx, pane, badge, style, parts.marker),
                     ))
                     .into(),
             })
@@ -1110,8 +1126,9 @@ pub(crate) fn seam_title_element(
                 .width(Length::Flex(1))
                 .height(Length::Px(1))
                 .into();
+            let badge = parts.badge.map(|badge| format!(" {badge}"));
             let title_text: Element =
-                match title_trailer(ctx, pane, None, parts.text_style, parts.marker) {
+                match title_trailer(ctx, pane, badge, parts.text_style, parts.marker) {
                     None => title_text,
                     Some(trailer) => HStack::new()
                         .width(Length::Flex(1))
@@ -1231,24 +1248,7 @@ pub(crate) fn pane_element(
     let id = pane.id;
     let focused = effective_focus == Some(id);
     let icon = pane_icon(ctx, pane);
-    let tearing_off = ctx.state.moving_pane.is_some_and(|session| {
-        session.id == id
-            && session.outside_window
-            && !ctx.state.scratch_visible
-            && ctx.host().supports_windows()
-            && crate::ops::window::can_tear_off_pane(&ctx.state, id)
-    });
-    let badge = if tearing_off {
-        Some("↗ new window")
-    } else if pane.fullscreen {
-        Some("fullscreen")
-    } else if pane.pinned {
-        Some("pinned")
-    } else if pane.floating {
-        Some("floating")
-    } else {
-        None
-    };
+    let badge = pane_badge(ctx, pane);
     let border_mode = pane_config.border_mode;
     let chrome = pane_frame_chrome(ctx, pane, effective_focus, kind);
     let PaneFrameChrome {
@@ -1356,7 +1356,7 @@ pub(crate) fn pane_element(
         let badge_text = title_trailer(
             ctx,
             pane,
-            badge.map(|badge| format!(" {badge}")),
+            badge.as_ref().map(|badge| format!(" {badge}")),
             title_bar_text_style,
             marker,
         );
@@ -1675,7 +1675,7 @@ pub(crate) fn pane_element(
                     .padding(1);
                 // The badge, agent marks, and recording marker share the right label, which keeps
                 // its width while the title truncates.
-                if let Some(right) = border_title_right_label(ctx, pane, badge, marker) {
+                if let Some(right) = border_title_right_label(ctx, pane, badge.as_deref(), marker) {
                     labels = labels.right(right);
                 }
                 body = body.titles(labels);
@@ -1696,7 +1696,7 @@ pub(crate) fn pane_element(
                 let badge_text = title_trailer(
                     ctx,
                     pane,
-                    badge.map(|badge| format!(" {badge}")),
+                    badge.as_ref().map(|badge| format!(" {badge}")),
                     title_bar_text_style,
                     marker,
                 );
@@ -1763,13 +1763,9 @@ pub(crate) fn pane_element(
                     .width(Length::Flex(1))
                     .height(Length::Px(1))
                     .child(title_text);
-                if let Some(trailer) = title_trailer(
-                    ctx,
-                    pane,
-                    badge.map(str::to_string),
-                    border_title_text_style,
-                    marker,
-                ) {
+                if let Some(trailer) =
+                    title_trailer(ctx, pane, badge, border_title_text_style, marker)
+                {
                     title_row = title_row.child(trailer);
                 }
                 inset_title_row = Some(title_region(ctx, pane).child(title_row).into());

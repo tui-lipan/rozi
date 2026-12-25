@@ -991,6 +991,17 @@ fn render_titled(
     focused: PaneId,
     titles: &[&str],
 ) -> CapturedFrame {
+    let mut backend = titled_backend(mode, title_style, focused, titles);
+    backend.render();
+    backend.capture_frame()
+}
+
+fn titled_backend(
+    mode: PaneTitlebarMode,
+    title_style: CapStyle,
+    focused: PaneId,
+    titles: &[&str],
+) -> TestBackend<AppRoot> {
     let mut backend = backend(PaneBorderMode::Merged, titles.len());
     backend.set_viewport(Rect {
         x: 0,
@@ -1015,8 +1026,7 @@ fn render_titled(
         workspace.focused_pane = Some(focused);
         state.current_mut().focused_pane = Some(focused);
     }
-    backend.render();
-    backend.capture_frame()
+    backend
 }
 
 /// The row carrying the lower pane's titlebar - the seam it shares with the tile above it.
@@ -1069,6 +1079,38 @@ fn seam_titlebar_matches_the_in_frame_titlebar_layout() {
                         "{mode:?}/{title_style:?} seam corners should fuse with the tile above"
                     );
                 }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_borrowed_pane_below_a_seam_names_its_borrower() {
+    rozi::test_support::on_deeper_stack(|| {
+        for mode in MODES {
+            for title_style in CAPS {
+                let mut backend =
+                    titled_backend(mode, title_style, TOP, &[TOP_TITLE, BOTTOM_TITLE]);
+                let state = backend.state();
+                let generation = state.current().workspaces[0].panes[1].pty_generation;
+                let changed = rozi::Msg::SessionPaneFitChanged {
+                    epoch: state.runtime_epoch,
+                    pane_id: BOTTOM,
+                    generation,
+                    fit: Some(rozi::session::protocol::PaneFit {
+                        client: 7,
+                        cols: 52,
+                        rows: 38,
+                    }),
+                };
+                backend.dispatch(changed).expect("fit change");
+                backend.render();
+                let frame = backend.capture_frame();
+                let row = &frame.to_fixed_grid_lines()[seam_row(&frame) as usize];
+                assert!(
+                    row.contains("another client · 52×38"),
+                    "{mode:?}/{title_style:?}: {row}"
+                );
             }
         }
     });

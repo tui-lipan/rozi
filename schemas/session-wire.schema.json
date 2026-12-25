@@ -1684,6 +1684,85 @@
           "type": "object"
         },
         {
+          "description": "Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases\nit, leaves, or someone else types in the pane. Placement in the layout does not change.\nRepeating it changes the borrowed size; naming another pane gives the first one back.\nAnswered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.",
+          "properties": {
+            "cell_height": {
+              "default": 0,
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cell_width": {
+              "default": 0,
+              "description": "The borrowing client's cell in pixels, or zero to keep the pane's.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cols": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rows": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "fit-pane",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pane_id",
+            "generation",
+            "cols",
+            "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Give a borrowed pane its own size back: from the client that borrows it, or from any client\nthat may hold layout control.",
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "release-pane-fit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pane_id",
+            "generation"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "cell_height": {
               "default": 0,
@@ -6229,6 +6308,80 @@
       },
       "type": "object"
     },
+    "PaneFit": {
+      "description": "The grid a shared pane has while one client borrows it, such as a phone that needs its programs\nto wrap at a readable width. See `dev/pane-fit.md`.",
+      "properties": {
+        "client": {
+          "description": "The client that borrows the pane.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cols": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client",
+        "cols",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "PaneFitReason": {
+      "description": "Why a pane was fitted to a client or got its own size back. Carried by\n[`ServerMessage::PaneFitChanged`].",
+      "oneOf": [
+        {
+          "const": "fitted",
+          "description": "A client borrowed the pane, or changed the size it borrowed.",
+          "type": "string"
+        },
+        {
+          "const": "released",
+          "description": "The holder gave the pane back.",
+          "type": "string"
+        },
+        {
+          "const": "holder-left",
+          "description": "The holder disconnected.",
+          "type": "string"
+        },
+        {
+          "const": "input",
+          "description": "Someone else typed into the pane.",
+          "type": "string"
+        },
+        {
+          "const": "restored",
+          "description": "Someone who may arrange the session asked for the size back.",
+          "type": "string"
+        },
+        {
+          "const": "permission",
+          "description": "The holder may no longer type into the pane.",
+          "type": "string"
+        },
+        {
+          "const": "exited",
+          "description": "The pane's program exited.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A value from a newer peer this build does not know. Never sent.",
+          "type": "string"
+        }
+      ]
+    },
     "PaneInfo": {
       "description": "One pane as `list-panes` reports it.\n\nBoth control surfaces fill this same type. A UI endpoint reads it out of the client's `State`\nand a session server reads it out of its own authoritative runtime, but the document a script\nparses is the contract, not either implementation - so there is one type describing it rather\nthan two that have to be kept in step by hand.",
       "properties": {
@@ -6547,6 +6700,17 @@
             "integer",
             "null"
           ]
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaneFit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who borrows this pane's grid, when `cols` and `rows` are theirs. Additive and optional: an\nolder server never sends it."
         },
         "generation": {
           "format": "uint64",
@@ -8144,6 +8308,45 @@
           "required": [
             "type",
             "origin"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A client borrowed a shared pane's grid, changed the size it borrows, or gave it back. The\nsize itself follows as [`ServerMessage::Resized`].",
+          "properties": {
+            "fit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PaneFit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "$ref": "#/$defs/PaneFitReason"
+            },
+            "type": {
+              "const": "pane-fit-changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pane_id",
+            "generation",
+            "reason"
           ],
           "type": "object"
         },
@@ -10716,6 +10919,7 @@
     "graphics-root-frame-edits",
     "minimized-panes",
     "native-pane-snapshot-1",
+    "pane-fit",
     "pane-program-title",
     "project-summaries",
     "remote-asker-address",

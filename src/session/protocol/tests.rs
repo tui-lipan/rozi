@@ -303,6 +303,7 @@ fn pane_meta_from_older_peer_defaults_original_user() {
         agents: Vec::new(),
         cols: 80,
         rows: 24,
+        fit: None,
         pid: Some(42),
         title: Some("user@host:~".to_string()),
         program_title: None,

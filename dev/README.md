@@ -9,6 +9,7 @@ checks, and sign-off.
 | --- | --- |
 | [Runtime ownership](architecture.md) | Session authority, client-local state and input routing |
 | [Shared layout](shared-layout-authority.md) | Placement, atomic pane creation and history capacity |
+| [Pane fit](pane-fit.md) | Lending one pane's size to a phone, and what a spatial layout needs from it |
 | [Benchmarks and profiling](benchmarks.md) | Benchmark targets, comparing runs, the memory harness, and profiling |
 | [Performance archive](performance/README.md) | Dated performance audits and their recorded verdicts |
 | [Performance audit playbook](performance/audit-playbook.md) | Running and recording a new audit |

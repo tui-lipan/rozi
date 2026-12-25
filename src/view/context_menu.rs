@@ -162,6 +162,13 @@ fn pane_menu(
     }
     entries.push(ContextMenuEntry::separator());
     entries.push(action(RENAME, "Rename", Action::RenamePane));
+    if crate::ops::session::can_restore_pane_size(&ctx.state, id) {
+        entries.push(action(
+            RESTORE_SIZE,
+            "Restore pane size",
+            Action::RestorePaneSize,
+        ));
+    }
     entries.push(action(
         ZOOM,
         if pane.fullscreen { "Unzoom" } else { "Zoom" },

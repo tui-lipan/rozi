@@ -138,6 +138,13 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::RestorePaneSize,
+        label: "Restore pane size",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::RespawnPane,
         label: "Respawn exited pane",
         category: "Panes",

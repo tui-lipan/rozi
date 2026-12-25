@@ -89,7 +89,7 @@ impl PendingHistoryRead {
         self.wait.reference()
     }
 
-    fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         if !self.cancelled {
             self.cancelled = true;
             self.reader.interrupt(Instant::now());
@@ -730,7 +730,8 @@ impl SessionServer {
         let Some(pane) = self.panes.get(&request.pane_id) else {
             return true;
         };
-        let (mut cols, mut rows, mut cell) = (pane.cols, pane.rows, pane.cell);
+        let base = pane.base_grid();
+        let (mut cols, mut rows, mut cell) = (base.cols, base.rows, base.cell);
         for mutation in &read.mutations {
             if let DeferredMutation::Resize(_, queued) = mutation {
                 (cols, rows) = (queued.cols.max(1), queued.rows.max(1));

@@ -164,6 +164,8 @@ These actions are available in the command palette, and you can bind them under 
   a new pane elsewhere
 - `toggle-pane-synchronization`
 - `toggle-pane-logging`
+- `restore-pane-size` (listed only while another client borrows the focused pane's size); see
+  [Borrowed pane sizes](shared-sessions.md#borrowed-pane-sizes)
 - `respawn-pane`
 - `focus-next-blocked-pane`
 - `focus-next-agent-needing-attention`, which goes to the next agent waiting for you, failed, or

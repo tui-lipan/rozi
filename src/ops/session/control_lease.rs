@@ -308,6 +308,31 @@ pub(crate) fn toggle_input_lock(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
+/// Whether another client borrows this pane's size and this one may give it back.
+pub(crate) fn can_restore_pane_size(
+    state: &crate::state::State,
+    id: crate::pane::id::PaneId,
+) -> bool {
+    !crate::pane::lifecycle::pane_is_local(state, id)
+        && crate::pane::lifecycle::find_pane(state, id)
+            .is_some_and(|pane| pane.terminal.borrowed.is_some())
+        && state
+            .current()
+            .shared
+            .as_ref()
+            .is_some_and(|shared| !shared.read_only && !shared.is_editor())
+}
+
+pub(crate) fn restore_pane_size(ctx: &mut Context<AppRoot>, id: crate::pane::id::PaneId) -> Update {
+    if can_restore_pane_size(&ctx.state, id)
+        && let Some(pane) = crate::pane::lifecycle::find_pane(&ctx.state, id)
+        && let Some(client) = &ctx.state.current().session_client
+    {
+        client.release_pane_fit(id, pane.pty_generation);
+    }
+    Update::none()
+}
+
 pub(crate) fn toggle_control_takeover(ctx: &mut Context<AppRoot>) -> Update {
     if nudge_if_follower(ctx) {
         return Update::full();

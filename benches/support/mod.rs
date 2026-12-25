@@ -155,6 +155,7 @@ pub fn attached_message() -> ServerMessage {
                 agents: Vec::new(),
                 cols: 200,
                 rows: 60,
+                fit: None,
                 pid: Some(10_000 + pane.pane_id),
                 title: pane.title.clone(),
                 program_title: None,

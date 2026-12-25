@@ -288,6 +288,7 @@ impl Pane {
         self.activity = PaneActivity::default();
         self.agents.clear();
         self.logging = false;
+        self.terminal.borrowed = None;
         self.mouse_selection = None;
     }
 

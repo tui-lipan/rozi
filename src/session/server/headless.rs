@@ -2664,7 +2664,7 @@ impl SessionServer {
         self.panes
             .values()
             .find(|pane| pane.exited.is_none())
-            .map(|pane| (pane.cols, pane.rows))
+            .map(|pane| (pane.base_grid().cols, pane.base_grid().rows))
             .unwrap_or((HEADLESS_SPAWN_COLS, HEADLESS_SPAWN_ROWS))
     }
 

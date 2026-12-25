@@ -51,7 +51,12 @@ pub(crate) struct ScreenOption {
 impl ScreenQuestion {
     /// The question on `snapshot`, if it shows one this can read.
     pub(crate) fn read(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<Self> {
-        Self::read_text(&super::logical_screen_text(snapshot)).or_else(|| buttons(snapshot))
+        let rows = colored_rows(snapshot);
+        // First, since a command or an edit above the buttons can quote a list.
+        match ButtonKeys::find(&rows) {
+            Some(keys) => buttons(&rows, keys),
+            None => Self::read_text(&super::logical_screen_text(snapshot)),
+        }
     }
 
     fn read_text(screen: &str) -> Option<Self> {
@@ -244,13 +249,11 @@ fn cursor_label(row: &str) -> Option<(usize, usize)> {
         .then(|| (cursor_column, row.chars().count() - name.chars().count()))
 }
 
-/// The question above a row of buttons, as OpenCode and its fork Kilo draw it.
-///
-/// Only its color tells which button Enter would press, so this is the one whose background no
-/// other has. Two buttons leave that open.
-fn buttons(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<ScreenQuestion> {
-    type Row = Vec<(char, Option<tui_lipan::style::Paint>)>;
-    let rows: Vec<Row> = snapshot
+/// A row of the screen, each character with its background.
+type ColoredRow = Vec<(char, Option<tui_lipan::style::Paint>)>;
+
+fn colored_rows(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Vec<ColoredRow> {
+    snapshot
         .color_lines
         .iter()
         .map(|spans| {
@@ -259,39 +262,56 @@ fn buttons(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<ScreenQuestio
                 .flat_map(|span| span.content.chars().map(|c| (c, span.style.bg)))
                 .collect()
         })
-        .collect();
-    let text = |row: &Row| row.iter().map(|&(c, _)| c).collect::<String>();
-    const CONFIRM: &str = "enter confirm";
-    let (hint_row, edge, hints, end) = rows.iter().enumerate().rev().find_map(|(at, row)| {
-        let row = text(row);
-        let edge = indent(&row).filter(|_| row.trim_start().starts_with('┃'))?;
-        let column = |byte: usize| row[..byte].chars().count();
-        let hints = row.find('⇆')?;
-        let end = hints + row[hints..].find(CONFIRM)? + CONFIRM.len();
-        Some((at, edge, column(hints), column(end)))
-    })?;
-    let inside = |row: &Row| row.get(edge).is_some_and(|&(c, _)| c == '┃');
+        .collect()
+}
 
-    // A narrow pane has the keys below the buttons instead of beside them.
-    let beside = rows[hint_row][edge + 1..hints]
-        .iter()
-        .any(|&(c, _)| c.is_alphabetic());
-    let (button_row, until) = if beside {
-        (hint_row, hints)
-    } else {
-        let row = (0..hint_row)
-            .rev()
-            .take_while(|&row| inside(&rows[row]))
-            .find(|&row| {
-                rows[row][edge + 1..]
-                    .iter()
-                    .any(|(c, _)| !c.is_whitespace())
-            })?;
-        (row, rows[row].len())
-    };
-    let mut found: Vec<(String, Option<tui_lipan::style::Paint>)> = Vec::new();
+/// Where a dialog with buttons names its keys, `⇆ select  enter confirm`.
+struct ButtonKeys {
+    row: usize,
+    /// The column of the dialog's left edge.
+    edge: usize,
+    start: usize,
+    end: usize,
+}
+
+impl ButtonKeys {
+    fn find(rows: &[ColoredRow]) -> Option<Self> {
+        const CONFIRM: &str = "enter confirm";
+        let blank = |row: &ColoredRow| row.iter().all(|(c, _)| c.is_whitespace());
+        let mut below = 0;
+        for (at, row) in rows.iter().enumerate().rev() {
+            let text: String = row.iter().map(|&(c, _)| c).collect();
+            let edge = indent(&text).filter(|_| text.trim_start().starts_with('┃'));
+            if let Some(edge) = edge
+                && let Some(select) = text.find('⇆')
+                && let Some(enter) = text[select..].find("enter")
+            {
+                // A pane with little room for them cuts the last word short.
+                let enter = select + enter;
+                let shown = text[enter..].chars().zip(CONFIRM.chars());
+                let shown = shown.take_while(|(shown, whole)| shown == whole).count();
+                let column = |byte: usize| text[..byte].chars().count();
+                return Some(Self {
+                    row: at,
+                    edge,
+                    start: column(select),
+                    end: column(enter) + shown,
+                });
+            }
+            below += usize::from(!blank(row));
+            if below > MAX_ROWS_BELOW {
+                return None;
+            }
+        }
+        None
+    }
+}
+
+/// The labels in `cells` and their backgrounds, without the keys that may follow them.
+fn button_labels(cells: &[(char, Option<tui_lipan::style::Paint>)]) -> Vec<Button> {
+    let mut found: Vec<Button> = Vec::new();
     let mut gap = 2;
-    for &(c, background) in &rows[button_row][edge + 1..until] {
+    for &(c, background) in cells {
         if c.is_whitespace() {
             gap += 1;
             continue;
@@ -307,6 +327,34 @@ fn buttons(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<ScreenQuestio
     }
     // `ctrl+f fullscreen` is the first of the keys.
     found.retain(|(label, _)| !label.ends_with("fullscreen") && !label.ends_with("minimize"));
+    found
+}
+
+type Button = (String, Option<tui_lipan::style::Paint>);
+
+/// The question above a row of buttons, as OpenCode and its fork Kilo draw it.
+///
+/// Only its color tells which button Enter would press, so this is the one whose background no
+/// other has. Two buttons leave that open.
+fn buttons(rows: &[ColoredRow], keys: ButtonKeys) -> Option<ScreenQuestion> {
+    let edge = keys.edge;
+    let inside = |row: &ColoredRow| row.get(edge).is_some_and(|&(c, _)| c == '┃');
+
+    // A narrow pane has the keys below the buttons instead of beside them.
+    let mut found = button_labels(&rows[keys.row][edge + 1..keys.start]);
+    let beside = !found.is_empty();
+    let mut button_row = keys.row;
+    if !beside {
+        button_row = (0..keys.row)
+            .rev()
+            .take_while(|&row| inside(&rows[row]))
+            .find(|&row| {
+                rows[row][edge + 1..]
+                    .iter()
+                    .any(|(c, _)| !c.is_whitespace())
+            })?;
+        found = button_labels(&rows[button_row][edge + 1..]);
+    }
     if found.len() < 3 {
         return None;
     }
@@ -317,7 +365,7 @@ fn buttons(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<ScreenQuestio
     })?;
 
     // What is right of the dialog, such as the sidebar, is no part of it.
-    let width = if beside { end } else { usize::MAX };
+    let width = if beside { keys.end } else { usize::MAX };
     let mut above: Vec<String> = rows[..button_row]
         .iter()
         .rev()
@@ -337,7 +385,7 @@ fn buttons(snapshot: &tui_lipan::TerminalRenderSnapshot) -> Option<ScreenQuestio
         .find(|row| !row.is_empty())
         .is_some_and(|row| row.trim_start().starts_with('△'));
     // With the buttons and the padding below them.
-    let height = above.len() + (hint_row - button_row) + 2;
+    let height = above.len() + (keys.row - button_row) + 2;
     let left = above.iter().filter_map(|row| indent(row)).min()?;
     let mut lines: Vec<String> = Vec::new();
     for row in &above {
@@ -690,6 +738,37 @@ mod tests {
         let question = read(&focus(narrow, "Allow always"), 60).unwrap();
         assert_eq!(question.selected, 1);
         assert!(question.complete && question.text.contains("$ rm -rf target"));
+
+        // As OpenCode 2 and Kilo 7 draw it at 74, 84 and 124 columns, the last with a sidebar.
+        let wrapped = narrow
+            .replace("┃  ⇆", "┃  ctrl+f fullscreen  ⇆")
+            .replace("Reject\n", "Reject \n");
+        let row = |end: &str| {
+            let keys = format!("Reject  ctrl+f fullscreen  ⇆ select  {end}");
+            narrow
+                .replace("Reject\n  ┃\n  ┃  ⇆ select  enter confirm", &keys)
+                .replace("target\n", &format!("target{:70}LSP\n", ""))
+        };
+        for screen in [
+            wrapped,
+            row("enter confi"),
+            row("enter con      /proj:master"),
+        ] {
+            let question = read(&focus(&screen, "Reject"), 124).unwrap();
+            assert_eq!(labels(&question), ["Allow once", "Allow always", "Reject"]);
+            assert_eq!((question.selected, question.complete), (2, true));
+            assert!(question.text.ends_with("$ rm -rf target"), "{question:?}");
+        }
+
+        // What the command quotes is no list to pick from, whatever the buttons are.
+        for quote in ["> Careful\n  ┃    Read this", "> 1. Yes\n  ┃    2. No"] {
+            let quoting = narrow.replace("$ rm -rf target", quote);
+            let question = read(&focus(&quoting, "Allow once"), 60).unwrap();
+            assert_eq!(labels(&question), ["Allow once", "Allow always", "Reject"]);
+            let confirming =
+                quoting.replace("Allow once   Allow always   Reject", "Confirm   Cancel");
+            assert_eq!(read(&focus(&confirming, "Confirm"), 60), None);
+        }
 
         // It cuts a long command without a mark, and a command cannot pass for the dialog's start.
         let command = "  ┃  $ rm -rf target\n";

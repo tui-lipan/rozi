@@ -71,7 +71,7 @@ impl Drop for SoundRecorderGuard {
     }
 }
 
-/// Capture sound dispatches on the current thread instead of spawning an OS audio player.
+/// Capture sound dispatches on the current thread. Without this, unit tests discard them.
 #[cfg(test)]
 pub(crate) fn record_for_test() -> SoundRecorderGuard {
     TEST_RECORDER.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
@@ -81,17 +81,18 @@ pub(crate) fn record_for_test() -> SoundRecorderGuard {
 /// Play a cue off-thread. Failures and hosts without a player are deliberately silent.
 pub fn play(cue: Cue, override_file: Option<&Path>, player: Option<&str>) {
     #[cfg(test)]
-    if TEST_RECORDER.with(|slot| {
+    TEST_RECORDER.with(|slot| {
         if let Some(log) = slot.borrow_mut().as_mut() {
             log.push(RecordedCue {
                 cue,
                 override_file: override_file.map(Path::to_path_buf),
                 player: player.map(str::to_string),
             });
-            return true;
         }
-        false
-    }) {
+    });
+    // Unit tests never reach the speakers, whether or not they record. The tutorial chime plays
+    // with `[sounds]` at its default, so any test that completes a tutorial step dispatches one.
+    if cfg!(test) {
         return;
     }
     let override_file = override_file.map(Path::to_path_buf);

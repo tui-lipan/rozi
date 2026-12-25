@@ -5,8 +5,8 @@ use tui_lipan::{ColorScheme, TerminalColorPalette};
 
 use crate::state::{RoziChrome, rozi_style};
 
-use super::schema::ThemeConfig;
-use super::theme::{DesktopSystemTheme, resolve_theme_with};
+use super::schema::{ThemeChoice, ThemeConfig};
+use super::theme::{DesktopSystemTheme, resolve_choice, resolve_theme_with};
 
 /// What `[theme]` in the config comes down to on this host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,14 +74,13 @@ pub(crate) struct SyntaxColors {
 }
 
 impl ThemeReport {
-    /// Reads the configured theme. `None` while the config cannot be read, such as halfway through
-    /// an edit.
+    /// Reads the configured theme. `None` while the config or a custom theme file cannot be read,
+    /// such as halfway through an edit.
     pub(crate) fn read() -> Option<Self> {
-        let config = super::file::read_theme_config()?;
-        Some(Self::of(&config))
+        Self::of(&super::file::read_theme_config()?)
     }
 
-    fn of(config: &ThemeConfig) -> Self {
+    fn of(config: &ThemeConfig) -> Option<Self> {
         // Without a terminal to ask for its colors, `system` is what it is in rozi-desktop.
         let resolve = |scheme| {
             let desktop = DesktopSystemTheme {
@@ -89,31 +88,42 @@ impl ThemeReport {
                 dark: &config.dark,
                 light: &config.light,
             };
-            ThemeColors::of(&resolve_theme_with(&config.name, None, Some(desktop)).theme)
+            let resolved = resolve_theme_with(&config.name, None, Some(desktop));
+            (!resolved.load_failed).then(|| ThemeColors::of(&resolved.theme))
         };
-        let theme = resolve(ColorScheme::Dark);
-        let light = Some(resolve(ColorScheme::Light)).filter(|light| *light != theme);
-        Self {
+        let theme = resolve(ColorScheme::Dark)?;
+        let light = match resolve_choice(&config.name) {
+            Some(ThemeChoice::System) => Some(resolve(ColorScheme::Light)?),
+            _ => None,
+        };
+        Some(Self {
             name: config.name.clone(),
             theme,
             light,
-        }
+        })
     }
 }
 
 impl ThemeColors {
     fn of(theme: &Theme) -> Self {
-        let terminal = TerminalColorPalette::from_theme(theme, theme.surface.backdrop);
+        let terminal = TerminalColorPalette::from_theme(theme, theme.concretize_backdrop(None));
         let background = rgb(terminal.background).unwrap_or((0, 0, 0));
         let foreground = rgb(terminal.foreground).unwrap_or((255, 255, 255));
         let color = |color: Color, or| hex(rgb(Some(color)).unwrap_or(or));
-        let text = |style: Style, or| hex(rgb(style.resolved_fg()).unwrap_or(or));
-        let marked = |style: Style| Marked {
-            foreground: text(style, foreground),
-            background: hex(rgb(style.resolved_bg()).unwrap_or(background)),
+        // A client gets finished colors, so one with alpha is blended with what is behind it.
+        let over = |paint: Option<Paint>, (red, green, blue): Rgb| {
+            rgb(paint.map(|paint| paint.flatten_over(Color::Rgb(red, green, blue))))
         };
-        let accent = rgb(theme.accent.resolved_fg()).unwrap_or(foreground);
-        let muted = rgb(theme.muted.resolved_fg()).unwrap_or(foreground);
+        let text = |style: Style, or| hex(over(style.fg, background).unwrap_or(or));
+        let marked = |style: Style| {
+            let behind = over(style.bg, background).unwrap_or(background);
+            Marked {
+                foreground: hex(over(style.fg, behind).unwrap_or(foreground)),
+                background: hex(behind),
+            }
+        };
+        let accent = over(theme.accent.fg, background).unwrap_or(foreground);
+        let muted = over(theme.muted.fg, background).unwrap_or(foreground);
         let focus = rgb(Some(theme.border_active)).unwrap_or(accent);
         let chrome = theme.extension::<RoziChrome>().copied().unwrap_or_default();
         let syntax = &theme.syntax;
@@ -183,6 +193,7 @@ mod tests {
                 dark: "nord".into(),
                 light: "rozi-light".into(),
             })
+            .unwrap()
         };
         let system = report("system");
         assert_eq!(system.theme, report("nord").theme);
@@ -193,6 +204,38 @@ mod tests {
         assert_eq!(light.selection.background, "#7c3aed");
         assert_eq!(report("rozi-light").theme, light);
         assert_eq!(report("rozi-light").light, None);
+    }
+
+    #[test]
+    fn a_custom_theme_is_blended_and_a_broken_one_is_not_reported() {
+        let _config = crate::test_support::lock_config_file();
+        let path = crate::config::custom_theme_path("watched");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let report = |source: &str| {
+            std::fs::write(&path, source).unwrap();
+            ThemeReport::of(&ThemeConfig {
+                name: "watched".into(),
+                ..ThemeConfig::default()
+            })
+        };
+        let custom = report(
+            r##"
+            extends = "rozi-light"
+            [surface]
+            backdrop = "backdrop"
+            panel = "#ffffff"
+            [selection]
+            fg = "#000000"
+            bg = "#00000033"
+            "##,
+        );
+        let broken = report("extends = ");
+        std::fs::remove_file(&path).unwrap();
+        let colors = custom.unwrap().theme;
+        assert!(colors.is_light);
+        assert_eq!(colors.background, "#ffffff");
+        assert_eq!(colors.selection.background, "#cccccc");
+        assert_eq!(broken, None);
     }
 
     #[test]

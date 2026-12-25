@@ -413,6 +413,39 @@ The capture is taken when the wait resolves. It is terminal content, including p
 and earlier output visible on screen, not an extracted assistant message. Capture requires a wait
 other than `gone`.
 
+### Answer an agent's question
+
+When an agent is `blocked`, `agents question` reads what it asks and the options it offers:
+
+```sh
+rozi --session dev agents question --target 3
+rozi --session dev agents answer --target 3 --question <ID> --option 1
+```
+
+`agents answer` moves the agent's own cursor to that option, checks on screen that it got there, and
+presses `Enter`. It needs the `id` that `agents question` returned. If the agent asks something else
+by then, or someone types into the pane, it stops with `conflict` and presses nothing more. The same
+command asked again after more work has a new `id`, so an old answer never approves it.
+
+In JSON, `agents question` returns `null` when the screen shows no question rozi can read, and
+otherwise:
+
+- `text` is what the dialog says above its options. If `complete` is false, part of it may
+  be missing from the screen, so check the pane before you approve.
+- `options` lists each `number`, `label` and, where the dialog describes the option, `detail`.
+
+`agents answer` returns the chosen `option` and `label`. If `closed` is false, the agent still showed
+the question two seconds after `Enter`.
+
+This works with lists that pick an option with `Enter`, as Claude Code, Codex, GitHub Copilot, Kimi,
+Kiro and Antigravity have, and with the permission buttons of OpenCode and Kilo. Answer other dialogs
+in the pane, such as Devin's command approval, along with lists that take several options. The
+authority to type is the same as for [a prompt](#send-a-prompt-safely).
+
+OpenCode shows what `Always allow` covers only once that button is in focus. Choosing it stops with
+`conflict` there. Read the question again to see the patterns, then answer that one. Kilo asks to
+confirm `Allow always`, and what to do instead after `Reject`. Answer both in its pane.
+
 ### Read the agent's response
 
 Use `--result` with a prompt wait to request the agent's response:
@@ -461,6 +494,18 @@ response; JSON then omits `response` and text output says it is unavailable. `ag
 returns the latest retained response, or JSON `null` when none exists. Responses do not survive a
 session restart. Each response is limited to 1 MiB; terminal history is truncated with
 `truncated: true`.
+
+`--recent <N>` returns up to the last `N` responses instead, oldest first, as
+`{"responses": [...]}` in JSON. rozi keeps the last 32 of an agent, within 2 MiB. A conversation
+keeps them while clients detach and return:
+
+```bash
+rozi --session dev agents response --target 3 --recent 5
+```
+
+Codex and Claude Code hand rozi their replies through a
+[`Stop` hook](../integrations/README.md#report-a-conversation-and-its-replies), OpenCode through its
+[plugin](../integrations/opencode/README.md).
 
 ### Ask another agent
 
@@ -676,7 +721,9 @@ This report claims nothing: screen detection keeps reading the pane, so it takes
 [extension process](writing-extensions.md#what-a-placed-process-may-do) may send it for any pane it
 can reach.
 
-Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. For
+Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. With it,
+`--response-stdin` also hands over the reply that ended the turn. In a pane that lists several
+conversations it goes to the row with this ID, and is refused with `conflict` when there is none. For
 embedded Codex clients, restore then reopens the thread with `--no-daemon`. Startup reports
 come from the pane's foreground agent. A nested agent's startup hook cannot change the
 conversation that restores in that pane.
@@ -772,7 +819,7 @@ also how rozi resumes it when it [restores the session](sessions.md#reopen-an-ag
 The extension covers Linux and macOS panes, local and remote, whose Codex client uses the
 background server, which is Codex's default. A client with an embedded server, such as one started
 with `codex --no-daemon`, can report its thread for restore through a
-[SessionStart hook](../integrations/README.md#report-a-conversation-at-startup).
+[SessionStart hook](../integrations/README.md#report-a-conversation-and-its-replies).
 
 Add the thread ID to the pane title once so the extension can tell threads with the same name
 apart: in Codex, run `/title`, select `thread-id`, and save. Without it, `rozi agents read` and

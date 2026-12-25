@@ -44,6 +44,33 @@
       ],
       "type": "object"
     },
+    "AgentAnswered": {
+      "description": "What `agents answer` answers with once the option was picked.",
+      "properties": {
+        "closed": {
+          "description": "Whether the question left the screen. When false, Enter was sent but the agent still shows\nit.",
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "option": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/AgentRef"
+        }
+      },
+      "required": [
+        "ref",
+        "option",
+        "label",
+        "closed"
+      ],
+      "type": "object"
+    },
     "AgentAttachmentUpload": {
       "description": "One chunk's answer to `agent-attach`: how much of the file the session holds, and once the\nlast chunk is in, where it keeps the file.",
       "properties": {
@@ -313,6 +340,81 @@
           "type": "object"
         }
       ]
+    },
+    "AgentQuestion": {
+      "description": "A question an agent's dialog waits at, read from its screen.",
+      "properties": {
+        "complete": {
+          "description": "Whether `text` is all of it. When false, the start of the dialog was not found on screen,\nso part of what it asks may be missing.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Names this asking of the question, for `agents answer`.",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/AgentQuestionOption"
+          },
+          "type": "array"
+        },
+        "ref": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "text": {
+          "description": "What the dialog says above its options, a line per row.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "ref",
+        "text",
+        "complete",
+        "options"
+      ],
+      "type": "object"
+    },
+    "AgentQuestionLookup": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentQuestion"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The question an agent waits at, or null when its screen shows none that can be read."
+    },
+    "AgentQuestionOption": {
+      "properties": {
+        "detail": {
+          "description": "What the dialog says about the option beside or below its label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "number": {
+          "description": "The number to answer with, counting from 1.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "selected": {
+          "default": false,
+          "description": "Whether the agent's own cursor is at this option.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "number",
+        "label"
+      ],
+      "type": "object"
     },
     "AgentRef": {
       "description": "Exact identity of one semantic agent or published activity.",
@@ -731,6 +833,21 @@
         "rendered"
       ],
       "type": "string"
+    },
+    "AgentResponseList": {
+      "description": "The latest responses kept for an agent's conversation, oldest first.",
+      "properties": {
+        "responses": {
+          "items": {
+            "$ref": "#/$defs/AgentResponse"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "responses"
+      ],
+      "type": "object"
     },
     "AgentResponseLookup": {
       "anyOf": [
@@ -2950,11 +3067,83 @@
           "type": "object"
         },
         {
+          "description": "Read the question an agent's dialog waits at, and the options it offers.",
+          "properties": {
+            "cmd": {
+              "const": "agent-question",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pick one option of an agent's question. Refused unless the agent still asks exactly that.",
+          "properties": {
+            "cmd": {
+              "const": "agent-answer",
+              "type": "string"
+            },
+            "option": {
+              "description": "The number of the chosen option, counting from 1.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "question": {
+              "description": "The [`AgentQuestion::id`] being answered.",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "question",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the latest response for one exact agent incarnation.",
           "properties": {
             "cmd": {
               "const": "agent-response",
               "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Read the latest responses kept for one exact agent incarnation, oldest first.",
+          "properties": {
+            "cmd": {
+              "const": "agent-responses",
+              "type": "string"
+            },
+            "limit": {
+              "description": "At most this many. All that are kept when left out.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "target": {
               "$ref": "#/$defs/AgentTarget"
@@ -3437,6 +3626,17 @@
             },
             "native_session": {
               "type": "string"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentResponsePayload"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `from_hook`: the reply that ended the turn."
             },
             "target": {
               "default": null,
@@ -5283,11 +5483,83 @@
           "type": "object"
         },
         {
+          "description": "Read the question an agent's dialog waits at, and the options it offers.",
+          "properties": {
+            "cmd": {
+              "const": "agent-question",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pick one option of an agent's question. Refused unless the agent still asks exactly that.",
+          "properties": {
+            "cmd": {
+              "const": "agent-answer",
+              "type": "string"
+            },
+            "option": {
+              "description": "The number of the chosen option, counting from 1.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "question": {
+              "description": "The [`AgentQuestion::id`] being answered.",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "question",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the latest response for one exact agent incarnation.",
           "properties": {
             "cmd": {
               "const": "agent-response",
               "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Read the latest responses kept for one exact agent incarnation, oldest first.",
+          "properties": {
+            "cmd": {
+              "const": "agent-responses",
+              "type": "string"
+            },
+            "limit": {
+              "description": "At most this many. All that are kept when left out.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "target": {
               "$ref": "#/$defs/AgentTarget"
@@ -5770,6 +6042,17 @@
             },
             "native_session": {
               "type": "string"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentResponsePayload"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `from_hook`: the reply that ended the turn."
             },
             "target": {
               "default": null,

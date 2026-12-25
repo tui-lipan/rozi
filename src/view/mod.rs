@@ -27,6 +27,7 @@ pub(crate) use pane::{
 pub(crate) use sidebar::body_focus_key as sidebar_focus_key;
 #[cfg(test)]
 pub use widget_keys::pane_window_key;
+pub(crate) use widget_keys::scripted;
 pub use widget_keys::{
     agent_conversations_key, agent_conversations_transcript_key, agent_peers_key, agent_picker_key,
     askpass_input_key, collaboration_key, dialog_answer_key, extension_detail_key,

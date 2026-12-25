@@ -25,7 +25,10 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "list --all [--format text|json]",
                 "List agents in every session and on every host",
             ),
-            row("response --target <PANE>", "Read the latest agent response"),
+            row(
+                "response --target <PANE> [--recent <N>]",
+                "Read the latest agent response",
+            ),
             row("go --location <JSON>", "Go to an agent, from list --all"),
             row(
                 "get --target <PANE> [--format text|json]",
@@ -42,6 +45,14 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
             row(
                 "prompt --target <PANE> [--wait <STATE> --timeout <DUR> [--result]] <TEXT>",
                 "Safely submit a prompt",
+            ),
+            row(
+                "question --target <PANE>",
+                "Read what a blocked agent asks and its options",
+            ),
+            row(
+                "answer --target <PANE> --question <ID> --option <N>",
+                "Pick an option of that question",
             ),
             row(
                 "ask --target <PANE> [--for|--follows <ID>] [--attach <FILE>] -- <TEXT>",
@@ -206,7 +217,7 @@ fn parse_agents_args(
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut iter = args.into_iter();
     let subcommand = iter.next().ok_or_else(|| {
-        "agents requires a subcommand (list, go, get, read, response, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
+        "agents requires a subcommand (list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
             .to_string()
     })?;
     let args = iter.collect::<Vec<_>>();
@@ -245,14 +256,31 @@ fn parse_agents_args(
         }
         "response" => {
             let (target, format, rest) = parse_target_and_format(args, "agents response")?;
-            reject_rest(rest, "agents response")?;
-            Ok((ControlCommand::AgentResponse { target }, format))
+            let mut rest = rest.into_iter();
+            let limit = match rest.next().as_deref() {
+                None => return Ok((ControlCommand::AgentResponse { target }, format)),
+                Some("--recent") => super::require_value(&mut rest, "--recent requires a number")?
+                    .parse()
+                    .ok()
+                    .filter(|limit| *limit > 0)
+                    .ok_or("--recent requires a number from 1")?,
+                Some(other) => return Err(unexpected("agents response", other)),
+            };
+            reject_rest(rest.collect(), "agents response")?;
+            let limit = Some(limit);
+            Ok((ControlCommand::AgentResponses { target, limit }, format))
         }
         "get" => {
             let (target, format, rest) = parse_target_and_format(args, "agents get")?;
             reject_rest(rest, "agents get")?;
             Ok((ControlCommand::AgentGet { target }, format))
         }
+        "question" => {
+            let (target, format, rest) = parse_target_and_format(args, "agents question")?;
+            reject_rest(rest, "agents question")?;
+            Ok((ControlCommand::AgentQuestion { target }, format))
+        }
+        "answer" => parse_answer(args),
         "read" => parse_read(args),
         "wait" => parse_wait(args),
         "prompt" => parse_prompt(args),
@@ -267,9 +295,52 @@ fn parse_agents_args(
         "report" => parse_report(args),
         "release" => parse_release(args),
         other => Err(format!(
-            "unknown agents subcommand `{other}`; expected list, go, get, read, response, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
+            "unknown agents subcommand `{other}`; expected list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
         )),
     }
+}
+
+fn parse_answer(
+    args: Vec<String>,
+) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
+    let (target, format, rest) = parse_target_and_format(args, "agents answer")?;
+    let mut question = None;
+    let mut option = None;
+    let mut iter = rest.into_iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--question" => {
+                let value = super::require_value(&mut iter, "--question requires an id")?;
+                if question.replace(value).is_some() {
+                    return Err("agents answer --question specified more than once".into());
+                }
+            }
+            "--option" => {
+                let value = super::require_value(&mut iter, "--option requires a number")?;
+                let number = value
+                    .parse()
+                    .ok()
+                    .filter(|&number: &usize| number > 0)
+                    .ok_or_else(|| "--option requires a number from 1".to_string())?;
+                if option.replace(number).is_some() {
+                    return Err("agents answer --option specified more than once".into());
+                }
+            }
+            other => return Err(unexpected("agents answer", other)),
+        }
+    }
+    let question = question.ok_or_else(|| {
+        "agents answer requires --question, the id from `agents question`".to_string()
+    })?;
+    let option = option.ok_or_else(|| "agents answer requires --option".to_string())?;
+    Ok((
+        ControlCommand::AgentAnswer {
+            target,
+            question,
+            option,
+        },
+        format,
+    ))
 }
 
 fn parse_report(
@@ -363,7 +434,7 @@ fn parse_report(
             (reason.is_some(), "--reason"),
             (unless_quiet.is_some(), "--unless-quiet"),
             (ended, "--ended"),
-            (response.is_some(), "--response-stdin"),
+            (response.is_some() && !from_hook, "--response-stdin"),
         ];
         if let Some((_, flag)) = claim_flags.iter().find(|(given, _)| *given) {
             return Err(format!("{flag} requires --state"));
@@ -373,6 +444,7 @@ fn parse_report(
                 target,
                 agent,
                 from_hook,
+                response,
                 native_session: native_session.ok_or_else(|| {
                     "agents report requires --state or --native-session".to_string()
                 })?,
@@ -1201,9 +1273,17 @@ mod tests {
         // Without a state, a report only names the conversation, and claims nothing.
         assert!(matches!(
             report("report --agent antigravity --native-session c-1"),
-            Ok(ControlCommand::AgentSession { agent, native_session, target: None, from_hook: false })
+            Ok(ControlCommand::AgentSession { agent, native_session, target: None, from_hook: false, response: None })
                 if agent == "antigravity" && native_session == "c-1"
         ));
+        assert_eq!(
+            report("response --target 3 --recent 5").unwrap(),
+            ControlCommand::AgentResponses {
+                target: AgentTarget::Pane(3),
+                limit: Some(5)
+            }
+        );
+        assert!(report("response --target 3 --recent 0").is_err());
         assert_eq!(
             report("report --agent agy --native-session c-1 --integration t --seq 1").unwrap_err(),
             "--integration requires --state"

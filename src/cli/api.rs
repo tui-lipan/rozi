@@ -49,6 +49,7 @@ fn schema() -> serde_json::Value {
 /// schema cannot say this itself: one response envelope carries every command's answer.
 const REPLY_PAYLOADS: &[(&str, &[&str])] = &[
     ("actions-list", &["ActionInfo[]"]),
+    ("agent-answer", &["AgentAnswered"]),
     ("agent-ask", &["AgentRequestInfo"]),
     ("agent-await", &["AgentRequestInfo"]),
     ("agent-cancel", &["AgentRequestInfo"]),
@@ -59,7 +60,9 @@ const REPLY_PAYLOADS: &[(&str, &[&str])] = &[
     ("agent-request", &["AgentRequestInfo"]),
     ("agent-requests", &["AgentRequestList"]),
     ("agent-response", &["AgentResponseLookup"]),
+    ("agent-responses", &["AgentResponseList"]),
     ("agent-prompt", &["AgentPromptAccepted", "AgentWaitResult"]),
+    ("agent-question", &["AgentQuestionLookup"]),
     ("agent-read", &["PaneCapture"]),
     ("agent-wait", &["AgentWaitResult"]),
     ("agents-list", &["AgentListPayload"]),

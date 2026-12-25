@@ -589,7 +589,7 @@ fn replacement_and_disconnected_requester_release_the_lease() {
             assert!(
                 rig.server
                     .agent_responses
-                    .latest(&rig.reference, &None)
+                    .latest(&rig.reference, &[None])
                     .is_none()
             );
         } else {

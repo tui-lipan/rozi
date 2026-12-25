@@ -416,17 +416,16 @@ What the client honors depends on the command:
 - `menu publish` works anywhere, into the extension's own stream menus. A process on another host
   may publish only to a menu whose `command` has a placement.
 - Commands that act on panes, such as `list-panes`, `capture-pane`, `send-text`, `send-keys`,
-  `split`, `focus`, `publish`, `agents list`, `agents prompt`, and `agents report` without
-  `--state`, apply only while the session on
-  screen is on the process's host (and, for an `active-session` or `each-session` placement, is its
-  session).
+  `split`, `focus`, `publish`, `agents list`, `agents question`, `agents prompt`, and
+  `agents report` without `--state`, apply only while the session on screen is on the process's host
+  (and, for an `active-session` or `each-session` placement, is its session).
   Otherwise they fail with `out-of-scope`, and `list-panes` and `agents list` return nothing. Panes
   of the scratchpad and popups, which always run on the client, are never reachable.
 - `run-action` runs only the extension's own `active-session` commands.
 - Anything that could start a process on the client or read the whole client fails with
   `not-permitted`: other actions, popups, UI captures, recordings, pane logging, metrics,
   `extensions status`, `agents list --all`, `agents go`, `agents report` with `--state`, and
-  `agents release`.
+  `agents release`. So does `agents answer`, since it approves what an agent asks.
 - `subscribe` receives only events that happen while a session within the process's binding is on
   screen.
 

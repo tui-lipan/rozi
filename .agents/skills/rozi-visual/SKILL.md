@@ -34,6 +34,21 @@ For Kitty overlays, reconnects or native forwarding use `kitty-rendering-validat
 Check outgoing host commands and a physical screenshot. A rozi PNG alone cannot establish
 native forwarding. Measure release builds with compilation stopped.
 
+## Iterate on rozi's UI with the user watching
+
+Open `tools/ui-scenarios/lipan dev` in a preview pane, with the
+[setup it needs](../../instructions/development.md#lipan-commands). Each save rebuilds the client and
+swaps it in place while its private session and shells keep running. A build error leaves the last
+working client up. Follow it from your own shell with `--events-jsonl /absolute/scratch/events.jsonl`
+(a new file) and wait for `ready` before capturing. `recovered` means the previous build is showing.
+
+```sh
+rozi split --cwd /absolute/rozi --title 'rozi dev' --argv tools/ui-scenarios/lipan dev \
+  --events-jsonl /absolute/scratch/events.jsonl
+```
+
+Detach that client to stop it. A dialog that was open closes on reload.
+
 ## Show a running application
 
 Build the requested executable first. Launch it directly with `--argv` rather than typing a

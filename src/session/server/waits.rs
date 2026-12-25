@@ -550,11 +550,13 @@ impl SessionServer {
             .retain(|&(client, _), _| client != client_id);
         self.agent_requests.remove_awaits(client_id);
         self.cancel_client_history(client_id);
+        self.remove_agent_answers(client_id);
     }
 
     /// Whether `client_id` still holds a wait, which keeps a headless connection open.
     pub(super) fn holds_agent_wait(&self, client_id: ClientId) -> bool {
         self.holds_agent_history(client_id)
+            || self.holds_agent_answer(client_id)
             || self.agent_requests.holds_await(client_id)
             || self
                 .agent_waits
@@ -1101,7 +1103,7 @@ mod tests {
             assert_eq!(
                 server
                     .agent_responses
-                    .latest(&reference, &Some("native".into()))
+                    .latest(&reference, &[Some("native".into())])
                     .unwrap()
                     .content
                     .text,

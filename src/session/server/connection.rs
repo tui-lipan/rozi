@@ -224,6 +224,9 @@ impl SessionServer {
         if may_operate {
             if !local {
                 self.note_human_pane_input(pane_id);
+                if !super::pane_fit::only_presence_reports(bytes) {
+                    self.yield_answer_to_typing(pane_id);
+                }
                 self.end_fit_on_input(id, pane_id, generation, bytes);
             }
             if self.defer_history_input(id, pane_id, local, generation, bytes, latency_sensitive) {
@@ -1446,12 +1449,14 @@ impl SessionServer {
                 request_id,
                 root,
                 path,
+                context,
             } => self
                 .request_browse(BrowseRequest::GitDiff {
                     client_id,
                     request_id,
                     root,
                     path,
+                    context,
                 })
                 .map(|message| vec![(Target::Client(client_id), message)])
                 .unwrap_or_default(),

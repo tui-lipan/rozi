@@ -2822,6 +2822,15 @@
         },
         {
           "properties": {
+            "context": {
+              "description": "Unchanged lines to send around each change instead of Git's three, so a viewer can show\nmore of the file. The usual ones come back if the patch would be too large with them.\nNeeds [`super::Capability::GitDiffContext`].",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "path": {
               "type": "string"
             },
@@ -4554,11 +4563,83 @@
           "type": "object"
         },
         {
+          "description": "Read the question an agent's dialog waits at, and the options it offers.",
+          "properties": {
+            "cmd": {
+              "const": "agent-question",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pick one option of an agent's question. Refused unless the agent still asks exactly that.",
+          "properties": {
+            "cmd": {
+              "const": "agent-answer",
+              "type": "string"
+            },
+            "option": {
+              "description": "The number of the chosen option, counting from 1.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "question": {
+              "description": "The [`AgentQuestion::id`] being answered.",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "question",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the latest response for one exact agent incarnation.",
           "properties": {
             "cmd": {
               "const": "agent-response",
               "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Read the latest responses kept for one exact agent incarnation, oldest first.",
+          "properties": {
+            "cmd": {
+              "const": "agent-responses",
+              "type": "string"
+            },
+            "limit": {
+              "description": "At most this many. All that are kept when left out.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "target": {
               "$ref": "#/$defs/AgentTarget"
@@ -5041,6 +5122,17 @@
             },
             "native_session": {
               "type": "string"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentResponsePayload"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `from_hook`: the reply that ended the turn."
             },
             "target": {
               "default": null,
@@ -10901,11 +10993,13 @@
   "description": "Control frames exchanged between a rozi session server and its clients, CLI callers, and remote proxies. Generated; see dev/wire-compatibility.md for the rules every change to it follows.",
   "title": "Rozi session wire protocol",
   "x-rozi-capabilities": [
+    "agent-answers",
     "agent-ask-no-reply",
     "agent-ask-now",
     "agent-attachments",
     "agent-conversations",
     "agent-hook-session-reports",
+    "agent-replies",
     "agent-reply-later",
     "agent-request-updates",
     "agent-requests",
@@ -10916,6 +11010,7 @@
     "controller-relay",
     "drag-and-drop",
     "git-diff",
+    "git-diff-context",
     "graphics-root-frame-edits",
     "minimized-panes",
     "native-pane-snapshot-1",

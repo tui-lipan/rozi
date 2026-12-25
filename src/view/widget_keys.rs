@@ -1,4 +1,22 @@
+use tui_lipan::prelude::*;
+
 use crate::pane::id::PaneId;
+
+/// Key a dialog or field and give it the same name as an automation ID, so `lipan` scenarios can
+/// act on it and check it as `#rozi-…`. Use it only for keys that are on screen once.
+///
+/// Only debug builds carry the ID. tui-lipan ends the client on a frame with two equal IDs, and a
+/// name that exists for scripts is not worth that risk to someone's session.
+#[track_caller]
+pub(crate) fn scripted(element: impl Into<Element>, key: impl Into<String>) -> Element {
+    let key = key.into();
+    let element = element.into();
+    if cfg!(debug_assertions) {
+        element.automation_id(key.clone()).key(key)
+    } else {
+        element.key(key)
+    }
+}
 
 pub fn pane_window_key(id: PaneId, generation: u64) -> String {
     format!("rozi-pane-{id}-{generation}")

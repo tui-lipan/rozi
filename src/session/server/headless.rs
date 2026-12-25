@@ -108,6 +108,7 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::AgentsList
         | ControlCommand::AgentGet { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentRead { .. }
         | ControlCommand::Metrics
         | ControlCommand::SendText { .. }
@@ -119,6 +120,8 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::SetStatus { .. }
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentPrompt { .. }
+        | ControlCommand::AgentQuestion { .. }
+        | ControlCommand::AgentAnswer { .. }
         | ControlCommand::AgentReport { .. }
         | ControlCommand::AgentRelease { .. }
         | ControlCommand::AgentSession { .. }
@@ -234,6 +237,8 @@ pub fn attached_control_refusal(
         ControlCommand::RecordList
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentResponses { .. }
+        | ControlCommand::AgentQuestion { .. }
         | ControlCommand::AgentRequest { .. }
         | ControlCommand::AgentRequests { direction: None }
         | ControlCommand::ExtensionsStatus => None,
@@ -250,7 +255,11 @@ pub fn attached_control_refusal(
             ControlErrorCode::ReadOnly,
             "this client is attached read-only and cannot prompt an agent",
         )),
-        ControlCommand::AgentPrompt { .. } => None,
+        ControlCommand::AgentAnswer { .. } if read_only => Some((
+            ControlErrorCode::ReadOnly,
+            "this client is attached read-only and cannot answer an agent",
+        )),
+        ControlCommand::AgentPrompt { .. } | ControlCommand::AgentAnswer { .. } => None,
         ControlCommand::RecordStart { follow: true, .. } => Some((
             ControlErrorCode::InvalidArgument,
             "foreground recording needs --session <NAME>; a UI cannot hold its caller open until the recording ends",
@@ -289,7 +298,7 @@ pub fn attached_control_refusal(
         )),
         _ => Some((
             ControlErrorCode::Unsupported,
-            "only recording commands and agent waits, prompts, responses, and request reads are run by the session server for an attached client",
+            "only recording commands and agent waits, prompts, questions, responses, and request reads are run by the session server for an attached client",
         )),
     }
 }
@@ -699,6 +708,17 @@ impl SessionServer {
                     },
                     reply.clone(),
                 )),
+                ControlCommand::AgentAnswer {
+                    target,
+                    question,
+                    option,
+                } => Some(self.answer_agent_question(
+                    client_id,
+                    target.clone(),
+                    question,
+                    *option,
+                    reply.clone(),
+                )),
                 ControlCommand::AgentAwait { id, timeout_ms } => Some(self.register_request_await(
                     client_id,
                     self.caller_agent(request.source_session.as_ref(), request.source_pane),
@@ -899,9 +919,21 @@ impl SessionServer {
                 match self.resolve_agent_wait_target(target) {
                     Ok(reference) => ControlResponse::ok(crate::control::AgentResponseLookup(
                         self.agent_responses
-                            .latest(&reference, &self.response_native_session(&reference))
+                            .latest(&reference, &self.readable_sessions(&reference))
                             .cloned(),
                     )),
+                    Err(response) => response,
+                }
+            }
+            ControlCommand::AgentResponses { target, limit } => {
+                match self.resolve_agent_wait_target(target) {
+                    Ok(reference) => ControlResponse::ok(crate::control::AgentResponseList {
+                        responses: self.agent_responses.recent(
+                            &reference,
+                            &self.readable_sessions(&reference),
+                            limit.unwrap_or(usize::MAX),
+                        ),
+                    }),
                     Err(response) => response,
                 }
             }
@@ -1072,8 +1104,9 @@ impl SessionServer {
             | ControlCommand::RecordMark { .. } => {
                 unreachable!("record commands are served above")
             }
-            ControlCommand::AgentPrompt { .. } => {
-                unreachable!("agent prompts are submitted above")
+            ControlCommand::AgentQuestion { target } => self.agent_question(target),
+            ControlCommand::AgentPrompt { .. } | ControlCommand::AgentAnswer { .. } => {
+                unreachable!("agent prompts and answers are submitted above")
             }
             ControlCommand::AgentReport {
                 response,
@@ -1106,7 +1139,15 @@ impl SessionServer {
                 agent,
                 native_session,
                 from_hook,
-            } => self.session_agent_session(client_id, target, &agent, native_session, from_hook),
+                response,
+            } => self.session_agent_session(
+                client_id,
+                target,
+                &agent,
+                native_session,
+                from_hook,
+                response,
+            ),
             ControlCommand::AgentRelease {
                 target,
                 integration,
@@ -1800,7 +1841,7 @@ impl SessionServer {
         )
     }
 
-    fn validate_prompt_authority(
+    pub(super) fn validate_prompt_authority(
         &self,
         client_id: ClientId,
         attached: bool,
@@ -2026,6 +2067,7 @@ impl SessionServer {
         self.ensure_headless_input_unlocked()?;
         self.write_running_pane(id, bytes)?;
         self.note_human_pane_input(id);
+        self.yield_answer_to_typing(id);
         Ok(())
     }
 
@@ -2222,6 +2264,7 @@ impl SessionServer {
         }
         if owner.is_none() {
             self.note_human_pane_input(pane_id);
+            self.yield_answer_to_typing(pane_id);
         }
         Ok(())
     }
@@ -2300,7 +2343,14 @@ impl SessionServer {
         agent: &str,
         native_session: String,
         from_hook: bool,
+        response: Option<crate::control::AgentResponsePayload>,
     ) -> ControlResponse {
+        if response.is_some() && !from_hook {
+            return ControlResponse::error_with(
+                ControlErrorCode::InvalidArgument,
+                "a response without a state comes from the agent's own hook",
+            );
+        }
         let hook_peer = if from_hook {
             let Some(pid) = self
                 .client(client_id)
@@ -2325,7 +2375,20 @@ impl SessionServer {
                 format!("pane {id} not found"),
             );
         };
-        match self.apply_agent_session(None, id, generation, agent, native_session, hook_peer) {
+        let named = self
+            .apply_agent_session(
+                None,
+                id,
+                generation,
+                agent,
+                native_session.clone(),
+                hook_peer,
+            )
+            .and_then(|()| match response {
+                Some(response) => self.store_hook_response(None, id, &native_session, response),
+                None => Ok(()),
+            });
+        match named {
             Ok(()) => ControlResponse::empty(),
             Err((code, message)) => {
                 ControlResponse::error_with(runtime::integration_error_code(code), message)

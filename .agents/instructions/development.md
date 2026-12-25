@@ -21,6 +21,30 @@ server can answer `--session lab` requests. Whole-UI inspection requires an atta
 Keep the path short for Unix sockets. This isolates rozi's files only. Give programs running
 inside panes a disposable home and working directory if they can change personal files.
 
+## `lipan` commands
+
+`lipan` is tui-lipan's CLI. Install the version `Cargo.lock` pins, for example
+`cargo install lipan-cli --locked --version 0.61.1`. Look up a widget offline with
+`lipan describe SearchPalette`, or list them all with `lipan widgets --json`.
+
+Run every command that starts rozi through [the wrapper](../../tools/ui-scenarios/lipan). It
+attaches the client to a private session and stops that session afterwards. Bare `lipan` would
+leave a session server running. It builds in `target/lipan`, about a minute the first time.
+
+| Goal | After `tools/ui-scenarios/lipan` |
+| --- | --- |
+| Rebuild and reload the client on save, beside a person | `dev` |
+| Recheck scenarios on save without a terminal | `dev --verify tools/ui-scenarios --json` |
+| One pass with an exit status | `verify --scenario FILE --json` |
+| Find the width where a screen breaks | `diagnose --sweep 40..120:10x24 --json` |
+| Step through input and inspect controls | `debug --json`, one command per line on stdin |
+
+- With `dev --json`, wait for `verify_finished` with `ok: true` on your latest edit. Ignore
+  `verify_superseded` and read `build_failed.error`.
+- A reload replaces the client only. Panes and their programs carry on, and so does the old
+  session server. Restart the command after changing server or protocol code.
+- [rozi-ui-snapshot](../skills/rozi-ui-snapshot/SKILL.md#check-a-flow) covers writing scenarios.
+
 ## CI-specific checks
 
 Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `--locked`.

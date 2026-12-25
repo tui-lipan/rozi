@@ -154,7 +154,9 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         | ControlCommand::AgentsList
         | ControlCommand::AgentGet { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentRead { .. }
+        | ControlCommand::AgentQuestion { .. }
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentPrompt { .. }
         | ControlCommand::Focus { .. }
@@ -173,6 +175,9 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         ControlCommand::Popup { .. } => Gate::Denied(
             "a popup opens in this client's own popup pane, which runs on this machine",
         ),
+        ControlCommand::AgentAnswer { .. } => {
+            Gate::Denied("answering an agent approves what it asks, which is the user's to do")
+        }
         ControlCommand::PaneLogging { .. } => {
             Gate::Denied("pane logging writes files on this client")
         }
@@ -373,6 +378,8 @@ fn pane_targets(command: &ControlCommand) -> Result<Vec<Option<PaneId>>, Control
         ControlCommand::PaneSwap { target, with, .. } => vec![Some(*target), Some(*with)],
         ControlCommand::AgentGet { target }
         | ControlCommand::AgentResponse { target }
+        | ControlCommand::AgentResponses { target, .. }
+        | ControlCommand::AgentQuestion { target }
         | ControlCommand::AgentRead { target, .. }
         | ControlCommand::AgentWait { target, .. }
         | ControlCommand::AgentPrompt { target, .. } => vec![agent(target)?],

@@ -1,0 +1,66 @@
+#!/bin/sh
+# Run a `lipan` command on this checkout's client, attached to a private session that ends with it.
+#
+#   tools/ui-scenarios/lipan verify --scenario tools/ui-scenarios/pickers.yaml --json
+#   tools/ui-scenarios/lipan diagnose --sweep 40..120:10x24 --json
+#   printf 'act key:ctrl+a; key:s\ntree\n' | tools/ui-scenarios/lipan debug --json
+#   tools/ui-scenarios/lipan dev --verify tools/ui-scenarios --json
+#
+# lipan gives each client a fresh home, but knows nothing of rozi's session server, which would
+# outlive it. Unix only, like the commands themselves.
+set -eu
+
+if [ $# -eq 0 ]; then
+  sed -n '2,10s/^# \{0,1\}//p' "$0"
+  exit 2
+fi
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+want=$(sed -n '/^name = "tui-lipan"$/{n;s/^version = "\(.*\)"$/\1/p;}' "$root/Cargo.lock")
+# lipan has no version flag. Its bundled widget reference names the release.
+have=$(lipan widgets --json 2>/dev/null | sed -n 's/.*"tui_lipan": *"\([^"]*\)".*/\1/p')
+if [ "$have" != "$want" ]; then
+  echo "needs lipan $want, found ${have:-none}: cargo install lipan-cli --locked --version $want" >&2
+  exit 2
+fi
+
+# A directory of its own: lipan builds with other features, and swapping them in `target/` would
+# replace the binary other checks run.
+CARGO_TARGET_DIR=${ROZI_LIPAN_TARGET_DIR:-$root/target/lipan}
+export CARGO_TARGET_DIR
+cargo build --locked --manifest-path "$root/Cargo.toml" --bin rozi --features ui-snapshot >&2
+bin=$CARGO_TARGET_DIR/debug/rozi
+
+lab=$(mktemp -d /tmp/rz.XXXXXX)
+stop() {
+  "$bin" --runtime-dir "$lab" sessions kill lab >/dev/null 2>&1 || true
+  rm -rf "$lab"
+}
+trap stop EXIT
+trap 'exit 130' INT TERM
+
+# A config file also marks this as no first install, so the welcome card stays away. The session
+# transition would cover an early frame.
+mkdir "$lab/config" "$lab/home"
+printf '[animations]\nsession = "off"\n' >"$lab/config/config.toml"
+(
+  cd "$lab/home"
+  env HOME="$lab/home" SHELL=/bin/sh PS1='$ ' ENV= \
+    "$bin" --runtime-dir "$lab" sessions new lab --detach --no-resurrect --cwd "$lab/home" >&2
+)
+
+command=$1
+shift
+# In the background so that a signal sent to this script alone reaches lipan at once instead of
+# waiting for it to finish. The redirect keeps stdin, which `debug` reads its commands from.
+lipan "$command" "$@" --manifest-path "$root/Cargo.toml" --locked --bin rozi --features ui-snapshot \
+  -- --runtime-dir "$lab" sessions attach lab <&0 &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || true' INT TERM
+status=0
+wait "$child" || status=$?
+while kill -0 "$child" 2>/dev/null; do
+  status=0
+  wait "$child" || status=$?
+done
+exit "$status"

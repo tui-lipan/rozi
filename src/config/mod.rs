@@ -15,6 +15,7 @@ mod services;
 mod setting_schema;
 mod sidebar;
 mod theme;
+mod theme_colors;
 mod unknown_keys;
 mod workbar;
 
@@ -48,3 +49,4 @@ pub use persist::*;
 pub use schema::*;
 pub use setting_schema::*;
 pub use theme::*;
+pub(crate) use theme_colors::ThemeReport;

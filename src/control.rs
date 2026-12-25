@@ -114,6 +114,7 @@ impl ControlCommand {
             | Self::AgentsList
             | Self::AgentGet { .. }
             | Self::AgentRead { .. }
+            | Self::AgentQuestion { .. }
             | Self::AgentRequests { .. }
             | Self::Metrics
             | Self::CapturePane { .. }
@@ -127,6 +128,7 @@ impl ControlCommand {
             | Self::SendMouse { .. }
             | Self::SetStatus { .. }
             | Self::AgentPrompt { .. }
+            | Self::AgentAnswer { .. }
             | Self::AgentReport { .. }
             | Self::AgentRelease { .. }
             | Self::AgentSession { .. }
@@ -141,6 +143,7 @@ impl ControlCommand {
             // A pane's own rows, as `agents report` writes its state.
             | Self::Publish { .. } => Permission::Input,
             Self::AgentResponse { .. }
+            | Self::AgentResponses { .. }
             | Self::AgentWait { .. }
             | Self::AgentAwait { .. }
             | Self::AgentRequest { .. } => Permission::AgentContent,
@@ -256,6 +259,10 @@ impl ControlCommand {
             | Self::RecordUiMark { .. }
             | Self::Pick { .. }
             | Self::Prompt { .. } => None,
+            Self::AgentResponses { .. }
+            | Self::AgentSession {
+                response: Some(_), ..
+            } => Some(crate::session::protocol::Capability::AgentReplies),
             Self::AgentSession {
                 from_hook: true, ..
             } => Some(crate::session::protocol::Capability::AgentHookSessionReports),
@@ -271,6 +278,9 @@ impl ControlCommand {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
             Self::AgentSent { .. } => Some(crate::session::protocol::Capability::AgentSent),
+            Self::AgentQuestion { .. } | Self::AgentAnswer { .. } => {
+                Some(crate::session::protocol::Capability::AgentAnswers)
+            }
             Self::AgentAsk {
                 asker_address: Some(address),
                 ..
@@ -335,7 +345,10 @@ impl ControlCommand {
             | Self::AgentRead { target, .. }
             | Self::AgentWait { target, .. }
             | Self::AgentPrompt { target, .. }
+            | Self::AgentQuestion { target }
+            | Self::AgentAnswer { target, .. }
             | Self::AgentResponse { target }
+            | Self::AgentResponses { target, .. }
             | Self::AgentAsk { target, .. } => Some(target),
             _ => None,
         }
@@ -346,6 +359,9 @@ impl ControlCommand {
     pub(crate) fn routed_agent_target(&self) -> Option<&AgentTarget> {
         match self {
             Self::AgentResponse { target }
+            | Self::AgentResponses { target, .. }
+            | Self::AgentQuestion { target }
+            | Self::AgentAnswer { target, .. }
             | Self::AgentWait { target, .. }
             | Self::AgentPrompt { target, .. } => Some(target),
             _ => None,
@@ -363,7 +379,10 @@ impl ControlCommand {
             | Self::AgentRead { target, .. }
             | Self::AgentWait { target, .. }
             | Self::AgentPrompt { target, .. }
-            | Self::AgentResponse { target } => matches!(target, AgentTarget::Pane(_)),
+            | Self::AgentQuestion { target }
+            | Self::AgentAnswer { target, .. }
+            | Self::AgentResponse { target }
+            | Self::AgentResponses { target, .. } => matches!(target, AgentTarget::Pane(_)),
             _ => false,
         }
     }
@@ -383,6 +402,7 @@ impl ControlCommand {
                 | Self::SendKeys { .. }
                 | Self::SendMouse { .. }
                 | Self::AgentPrompt { .. }
+                | Self::AgentAnswer { .. }
                 // Only a UI has a view to scroll or focus to move. A pane in a background session
                 // must not reach the one on screen, whose pane with the same id is another pane.
                 | Self::PaneReveal { .. }
@@ -1053,8 +1073,25 @@ pub enum ControlCommand {
         #[serde(default)]
         allow_working: bool,
     },
+    /// Read the question an agent's dialog waits at, and the options it offers.
+    AgentQuestion { target: AgentTarget },
+    /// Pick one option of an agent's question. Refused unless the agent still asks exactly that.
+    AgentAnswer {
+        target: AgentTarget,
+        /// The [`AgentQuestion::id`] being answered.
+        question: String,
+        /// The number of the chosen option, counting from 1.
+        option: usize,
+    },
     /// Read the latest response for one exact agent incarnation.
     AgentResponse { target: AgentTarget },
+    /// Read the latest responses kept for one exact agent incarnation, oldest first.
+    AgentResponses {
+        target: AgentTarget,
+        /// At most this many. All that are kept when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Ask another agent of the caller's session, without waiting: the session delivers the prompt
     /// when the agent is ready and keeps the answer. The caller is derived from the request's
     /// `source_session` and `source_pane`. `parent` names the request the caller asks on behalf
@@ -1192,6 +1229,9 @@ pub enum ControlCommand {
         /// Use the agent's resume command for conversations reported by its own hooks.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_hook: bool,
+        /// With `from_hook`: the reply that ended the turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        response: Option<AgentResponsePayload>,
     },
     /// Raise a toast from a script.
     ///
@@ -3104,6 +3144,55 @@ pub struct AgentPromptAccepted {
     pub reference: crate::session::protocol::AgentRef,
 }
 
+/// A question an agent's dialog waits at, read from its screen.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentQuestion {
+    /// Names this asking of the question, for `agents answer`.
+    pub id: String,
+    #[serde(rename = "ref")]
+    pub reference: crate::session::protocol::AgentRef,
+    /// What the dialog says above its options, a line per row.
+    pub text: String,
+    /// Whether `text` is all of it. When false, the start of the dialog was not found on screen,
+    /// so part of what it asks may be missing.
+    pub complete: bool,
+    pub options: Vec<AgentQuestionOption>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentQuestionOption {
+    /// The number to answer with, counting from 1.
+    pub number: usize,
+    pub label: String,
+    /// What the dialog says about the option beside or below its label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Whether the agent's own cursor is at this option.
+    #[serde(default)]
+    pub selected: bool,
+}
+
+/// The question an agent waits at, or null when its screen shows none that can be read.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(transparent)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentQuestionLookup(pub Option<AgentQuestion>);
+
+/// What `agents answer` answers with once the option was picked.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentAnswered {
+    #[serde(rename = "ref")]
+    pub reference: crate::session::protocol::AgentRef,
+    pub option: usize,
+    pub label: String,
+    /// Whether the question left the screen. When false, Enter was sent but the agent still shows
+    /// it.
+    pub closed: bool,
+}
+
 /// What a resolved `agents wait` - or an `agents prompt --wait` - answers with.
 ///
 /// `agent` is absent when the condition that resolved the wait is the agent no longer being there
@@ -3135,6 +3224,13 @@ pub enum AgentPromptResult {
 #[serde(transparent)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct AgentResponseLookup(pub Option<AgentResponse>);
+
+/// The latest responses kept for an agent's conversation, oldest first.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentResponseList {
+    pub responses: Vec<AgentResponse>,
+}
 
 /// One response for a row owned by an open agent publisher. Sent beside, never inside, rows.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -4066,7 +4162,10 @@ mod tests {
                 crate::session::protocol::Capability::AgentSent
                 | crate::session::protocol::Capability::ControllerRelay
                 | crate::session::protocol::Capability::WorktreeRemovalCheck => "0.4.1",
-                crate::session::protocol::Capability::PaneFit => "0.5.2",
+                crate::session::protocol::Capability::PaneFit
+                | crate::session::protocol::Capability::AgentAnswers
+                | crate::session::protocol::Capability::GitDiffContext
+                | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

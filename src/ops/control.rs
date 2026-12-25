@@ -508,8 +508,11 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
             );
         }
         ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentWait { .. }
-        | ControlCommand::AgentPrompt { .. } => {
+        | ControlCommand::AgentPrompt { .. }
+        | ControlCommand::AgentQuestion { .. }
+        | ControlCommand::AgentAnswer { .. } => {
             return crate::ops::attached_control::forward_agent(
                 ctx,
                 envelope.request,
@@ -586,6 +589,7 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
             agent,
             native_session,
             from_hook,
+            response: _,
         } => {
             if from_hook {
                 let _ = envelope.reply.send(ControlResponse::error_with(

@@ -729,10 +729,9 @@ mod tests {
                     state.current_mut().focused_pane = (suppressed == "attended").then_some(7);
                     state.window_focused = true;
                     state.do_not_disturb = suppressed == "dnd";
-                    // Exercise the real sound dispatch without desktop popups or audible playback.
+                    // Exercise the real sound dispatch without desktop popups.
                     state.config.notifications.enabled = false;
                     state.config.sounds.enabled = suppressed != "disabled";
-                    state.config.sounds.player = Some("/nonexistent-rozi-test-sound-player".into());
                     let mut shared = crate::state::SharedSessionState::new(1);
                     shared.controller = Some(if suppressed == "follower" { 2 } else { 1 });
                     state.current_mut().shared = Some(shared);

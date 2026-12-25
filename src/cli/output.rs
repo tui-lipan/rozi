@@ -1249,6 +1249,7 @@ pub(super) fn format_control_text(
         control::ControlCommand::AgentGo { .. } => String::new(),
         control::ControlCommand::AgentRead { .. } => format_capture_text(data),
         control::ControlCommand::AgentResponse { .. } => format_agent_response_text(data),
+        control::ControlCommand::AgentResponses { .. } => format_agent_responses_text(data, styles),
         control::ControlCommand::AgentQuestion { .. } => format_agent_question_text(data, styles),
         control::ControlCommand::AgentAnswer { .. } => format_agent_answered_text(data, styles),
         control::ControlCommand::AgentWait { .. } => format_agent_wait_text(data, styles),
@@ -1943,6 +1944,21 @@ fn format_agent_response_text(data: Option<&serde_json::Value>) -> String {
         Some(text) => format!("{text}\n"),
         None => "agent response unavailable; use --capture text to read the terminal\n".into(),
     }
+}
+
+fn format_agent_responses_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
+    let responses = data
+        .and_then(|data| <control::AgentResponseList as serde::Deserialize>::deserialize(data).ok())
+        .map_or_else(Vec::new, |list| list.responses);
+    if responses.is_empty() {
+        return format_agent_response_text(None);
+    }
+    let rule = format!("\n{}\n\n", styles.paint("---", OutputTone::Muted));
+    let texts: Vec<String> = responses
+        .iter()
+        .map(|response| format!("{}\n", response.content.text))
+        .collect();
+    texts.join(&rule)
 }
 
 fn format_agent_question_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {

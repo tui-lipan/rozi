@@ -2426,7 +2426,7 @@ fn only_the_target_answers_and_its_first_answer_stands() {
     assert!(
         rig.server
             .agent_responses
-            .latest(&rig.agent(3), &None)
+            .latest(&rig.agent(3), &[None])
             .is_none()
     );
     let list = rig

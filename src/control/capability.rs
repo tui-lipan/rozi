@@ -16,6 +16,9 @@ pub enum ControlCapability {
     AgentAskNow,
     AgentAskNoReply,
     AgentPromptResults,
+    /// `agent-session` hands over the reply that ended a turn, and `agent-responses` reads the latest
+    /// ones kept for an agent.
+    AgentReplies,
     /// A session server keeps requests between its agents: `agent-ask`, `agent-reply`,
     /// `agent-await`, `agent-request`, `agent-requests`, and `agent-cancel`.
     AgentRequests,
@@ -139,11 +142,12 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 50] = [
+    pub const ALL: [ControlCapability; 51] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
         ControlCapability::AgentPromptResults,
+        ControlCapability::AgentReplies,
         ControlCapability::AgentRequests,
         ControlCapability::AgentResponses,
         ControlCapability::AgentSessionReports,
@@ -199,6 +203,7 @@ impl ControlCapability {
             ControlCapability::AgentAskNow => "agent-ask-now",
             ControlCapability::AgentAskNoReply => "agent-ask-no-reply",
             ControlCapability::AgentPromptResults => "agent-prompt-results",
+            ControlCapability::AgentReplies => "agent-replies",
             ControlCapability::AgentRequests => "agent-requests",
             ControlCapability::AgentResponses => "agent-responses",
             ControlCapability::AgentSessionReports => "agent-session-reports",

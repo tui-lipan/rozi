@@ -129,17 +129,21 @@ pub enum Capability {
     /// The server reads the question an agent's dialog waits at and picks an option of it: the
     /// `agent-question` and `agent-answer` control commands.
     AgentAnswers,
+    /// The server takes a reply with the `agent-session` control command, and answers
+    /// `agent-responses` with the latest ones it keeps.
+    AgentReplies,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 32] = [
+    pub const ALL: [Capability; 33] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
         Capability::AgentConversations,
         Capability::AgentHookSessionReports,
+        Capability::AgentReplies,
         Capability::AgentReplyLater,
         Capability::AgentRequestUpdates,
         Capability::AgentRequests,
@@ -184,6 +188,7 @@ impl Capability {
             Capability::PaneProgramTitle => "pane-program-title",
             Capability::PaneFit => "pane-fit",
             Capability::AgentAnswers => "agent-answers",
+            Capability::AgentReplies => "agent-replies",
             Capability::SessionSharing => "session-sharing",
             Capability::SessionPublish => "session-publish",
             Capability::AgentConversations => "agent-conversations",
@@ -233,7 +238,9 @@ impl Capability {
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
             Self::AgentSent | Self::ControllerRelay | Self::WorktreeRemovalCheck => "0.4.1",
-            Self::PaneFit | Self::AgentAnswers | Self::GitDiffContext => "0.5.2",
+            Self::PaneFit | Self::AgentAnswers | Self::AgentReplies | Self::GitDiffContext => {
+                "0.5.2"
+            }
         }
     }
 
@@ -376,6 +383,11 @@ pub const GATED_VOCABULARY: &[GatedValue] = &[
         vocabulary: "ControlRequest",
         value: "agent-answer",
         capability: Capability::AgentAnswers,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "agent-responses",
+        capability: Capability::AgentReplies,
     },
     GatedValue {
         vocabulary: "ControlRequest",

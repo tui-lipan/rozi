@@ -70,6 +70,7 @@ pub fn bundle() -> Value {
     add::<crate::control::AgentAnswered>(&mut generator, &mut roots);
     add::<crate::control::PublishedAgentResponse>(&mut generator, &mut roots);
     add::<crate::control::AgentResponseLookup>(&mut generator, &mut roots);
+    add::<crate::control::AgentResponseList>(&mut generator, &mut roots);
     add::<crate::control::AgentResponse>(&mut generator, &mut roots);
     add::<crate::control::AgentWaitResult>(&mut generator, &mut roots);
     add::<crate::control::AgentRequestInfo>(&mut generator, &mut roots);

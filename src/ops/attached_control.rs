@@ -63,8 +63,13 @@ pub(crate) fn forward_agent(
     mut request: ControlRequest,
     reply: Sender<ControlResponse>,
 ) -> Update {
-    // Reading a question ends at once, so that its extension was active when it asked is enough.
-    if matches!(request.command, ControlCommand::AgentQuestion { .. }) {
+    // A read ends at once, so that its extension was active when it asked is enough.
+    if matches!(
+        request.command,
+        ControlCommand::AgentQuestion { .. }
+            | ControlCommand::AgentResponse { .. }
+            | ControlCommand::AgentResponses { .. }
+    ) {
         request.extension = None;
     }
     let routed = if let Some(provenance) = &request.extension {
@@ -589,16 +594,22 @@ mod tests {
 
     /// Sessions outlive an update, so a new UI often shows one whose server is older.
     #[test]
-    fn a_question_reaches_only_a_server_that_reads_them_and_an_extension_may_ask() {
+    fn a_read_reaches_only_a_server_that_knows_it_and_an_extension_may_ask() {
         crate::test_support::on_large_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());
             backend.state_mut().extension_generations = [("demo".into(), "1".into())].into();
-            let question = |backend: &mut TestBackend<AppRoot>| {
+            let target = crate::control::AgentTarget::Pane(3);
+            let question = ControlCommand::AgentQuestion {
+                target: target.clone(),
+            };
+            let replies = ControlCommand::AgentResponses {
+                target,
+                limit: None,
+            };
+            let read = |backend: &mut TestBackend<AppRoot>, command: &ControlCommand| {
                 let (reply, response) = mpsc::channel();
                 let request = ControlRequest {
-                    command: ControlCommand::AgentQuestion {
-                        target: crate::control::AgentTarget::Pane(3),
-                    },
+                    command: command.clone(),
                     source_pane: None,
                     source_session: None,
                     extension: Some(crate::control::ExtensionProvenance {
@@ -621,7 +632,7 @@ mod tests {
             let (client, outbound) = SessionClient::test_channel();
             let old = client.clone().with_capabilities(Default::default());
             attach(backend.state_mut().current_mut(), old, "current");
-            let refused = question(&mut backend).try_recv().unwrap();
+            let refused = read(&mut backend, &question).try_recv().unwrap();
             assert_eq!(refused.code, Some(ControlErrorCode::Unsupported));
             assert!(
                 refused
@@ -632,10 +643,12 @@ mod tests {
             assert!(forwarded(&outbound).is_empty());
 
             attach(backend.state_mut().current_mut(), client, "current");
-            question(&mut backend);
-            let sent = forwarded(&outbound);
-            assert_eq!(sent.len(), 1);
-            assert_eq!(sent[0].1.extension, None);
+            for command in [question, replies] {
+                read(&mut backend, &command);
+                let sent = forwarded(&outbound);
+                assert_eq!(sent.len(), 1, "{command:?}");
+                assert_eq!(sent[0].1.extension, None);
+            }
         });
     }
 

@@ -143,6 +143,7 @@ impl ControlCommand {
             // A pane's own rows, as `agents report` writes its state.
             | Self::Publish { .. } => Permission::Input,
             Self::AgentResponse { .. }
+            | Self::AgentResponses { .. }
             | Self::AgentWait { .. }
             | Self::AgentAwait { .. }
             | Self::AgentRequest { .. } => Permission::AgentContent,
@@ -258,6 +259,10 @@ impl ControlCommand {
             | Self::RecordUiMark { .. }
             | Self::Pick { .. }
             | Self::Prompt { .. } => None,
+            Self::AgentResponses { .. }
+            | Self::AgentSession {
+                response: Some(_), ..
+            } => Some(crate::session::protocol::Capability::AgentReplies),
             Self::AgentSession {
                 from_hook: true, ..
             } => Some(crate::session::protocol::Capability::AgentHookSessionReports),
@@ -343,6 +348,7 @@ impl ControlCommand {
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
             | Self::AgentResponse { target }
+            | Self::AgentResponses { target, .. }
             | Self::AgentAsk { target, .. } => Some(target),
             _ => None,
         }
@@ -353,6 +359,7 @@ impl ControlCommand {
     pub(crate) fn routed_agent_target(&self) -> Option<&AgentTarget> {
         match self {
             Self::AgentResponse { target }
+            | Self::AgentResponses { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
             | Self::AgentWait { target, .. }
@@ -374,7 +381,8 @@ impl ControlCommand {
             | Self::AgentPrompt { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
-            | Self::AgentResponse { target } => matches!(target, AgentTarget::Pane(_)),
+            | Self::AgentResponse { target }
+            | Self::AgentResponses { target, .. } => matches!(target, AgentTarget::Pane(_)),
             _ => false,
         }
     }
@@ -1077,6 +1085,13 @@ pub enum ControlCommand {
     },
     /// Read the latest response for one exact agent incarnation.
     AgentResponse { target: AgentTarget },
+    /// Read the latest responses kept for one exact agent incarnation, oldest first.
+    AgentResponses {
+        target: AgentTarget,
+        /// At most this many. All that are kept when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Ask another agent of the caller's session, without waiting: the session delivers the prompt
     /// when the agent is ready and keeps the answer. The caller is derived from the request's
     /// `source_session` and `source_pane`. `parent` names the request the caller asks on behalf
@@ -1214,6 +1229,9 @@ pub enum ControlCommand {
         /// Use the agent's resume command for conversations reported by its own hooks.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_hook: bool,
+        /// With `from_hook`: the reply that ended the turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        response: Option<AgentResponsePayload>,
     },
     /// Raise a toast from a script.
     ///
@@ -3207,6 +3225,13 @@ pub enum AgentPromptResult {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct AgentResponseLookup(pub Option<AgentResponse>);
 
+/// The latest responses kept for an agent's conversation, oldest first.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentResponseList {
+    pub responses: Vec<AgentResponse>,
+}
+
 /// One response for a row owned by an open agent publisher. Sent beside, never inside, rows.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -4139,7 +4164,8 @@ mod tests {
                 | crate::session::protocol::Capability::WorktreeRemovalCheck => "0.4.1",
                 crate::session::protocol::Capability::PaneFit
                 | crate::session::protocol::Capability::AgentAnswers
-                | crate::session::protocol::Capability::GitDiffContext => "0.5.2",
+                | crate::session::protocol::Capability::GitDiffContext
+                | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

@@ -491,6 +491,18 @@ returns the latest retained response, or JSON `null` when none exists. Responses
 session restart. Each response is limited to 1 MiB; terminal history is truncated with
 `truncated: true`.
 
+`--recent <N>` returns up to the last `N` responses instead, oldest first, as
+`{"responses": [...]}` in JSON. rozi keeps the last 32 of an agent, within 2 MiB. A conversation
+keeps them while clients detach and return:
+
+```bash
+rozi --session dev agents response --target 3 --recent 5
+```
+
+Codex and Claude Code hand rozi their replies through a
+[`Stop` hook](../integrations/README.md#report-a-conversation-and-its-replies), OpenCode through its
+[plugin](../integrations/opencode/README.md).
+
 ### Ask another agent
 
 An agent can hand work to another agent in its session and keep going. `agents ask` returns at
@@ -705,7 +717,9 @@ This report claims nothing: screen detection keeps reading the pane, so it takes
 [extension process](writing-extensions.md#what-a-placed-process-may-do) may send it for any pane it
 can reach.
 
-Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. For
+Use `rozi --here agents report --from-hook` when the agent's own hook sends this report. With it,
+`--response-stdin` also hands over the reply that ended the turn. In a pane that lists several
+conversations it goes to the row with this ID, and is refused with `conflict` when there is none. For
 embedded Codex clients, restore then reopens the thread with `--no-daemon`. Startup reports
 come from the pane's foreground agent. A nested agent's startup hook cannot change the
 conversation that restores in that pane.
@@ -801,7 +815,7 @@ also how rozi resumes it when it [restores the session](sessions.md#reopen-an-ag
 The extension covers Linux and macOS panes, local and remote, whose Codex client uses the
 background server, which is Codex's default. A client with an embedded server, such as one started
 with `codex --no-daemon`, can report its thread for restore through a
-[SessionStart hook](../integrations/README.md#report-a-conversation-at-startup).
+[SessionStart hook](../integrations/README.md#report-a-conversation-and-its-replies).
 
 Add the thread ID to the pane title once so the extension can tell threads with the same name
 apart: in Codex, run `/title`, select `thread-id`, and save. Without it, `rozi agents read` and

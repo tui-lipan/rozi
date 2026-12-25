@@ -3735,9 +3735,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan"
-version = "0.60.0"
+version = "0.61.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a17aa4c2872961ddffb1817c91644e7d7b2619eadf1ba8f29daa7464382de6c"
+checksum = "126fabe8168126dcf0605169f8cc1298e66520c8b1fc6c244c7ba42d33c36944"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -3784,9 +3784,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af1a9aeb67694a3ae84394c12dcf2f63682d22edbbbbd91ac9d50dff63fafac1"
+checksum = "db2030a0dceb7e88461707a4b97e8bf62e7e70ecc16f8cd6f8e1e3c024e4b075"
 dependencies = [
  "thiserror 2.0.24",
  "tui-lipan",
@@ -3798,9 +3798,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e994a5fef25e276efa709b58100d4823827ad9f63603d21e88a07021c79f21d1"
+checksum = "71fc98bd12c94642dd09173ee2b69eb4b0192738f7439b84ce95c45ee3a11670"
 dependencies = [
  "foldhash 0.2.0",
  "png",
@@ -3812,9 +3812,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e03c9f8c0baaf7ac670ab9cf229889ac24b2628149eae1da770dece9580bf380"
+checksum = "01db655a67926c275eeb2d1b3657e42c7053d3839a49e20ab153f09244a6db28"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -3829,9 +3829,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ceaaf9f8531a3a5feeb3086cb492a7c99d83af3936ff2b40a58c5111b05a4c72"
+checksum = "edffffb15cd57d59b63669eef9fde8646d0761d63784a2f40562264889206c8c"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3859,9 +3859,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.60.0"
+version = "0.61.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e660e4896acce173c3024290b3ec21f9afc5d9d4035c698cb02a8e2a9588aeff"
+checksum = "d0e9ec7b1883dc2ae4297b8cea41f56f4f4f47e61985e720af3bca44141f12f3"
 dependencies = [
  "proc-macro2",
  "quote",

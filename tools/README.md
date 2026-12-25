@@ -12,6 +12,7 @@ for its purpose, with its tests beside it.
 | `docs-captures/` | The sandbox and scenes behind the website's screenshots and clips |
 | [pane-replay/](pane-replay/README.md) | A repeatable two-pane workload for renderer investigations, in a terminal or the desktop client |
 | `release/` | Release notes and desktop packaging |
+| `ui-scenarios/` | Runs tui-lipan's `lipan` on the client in a private session, with scenarios to verify |
 | `ui-sketches/` | Headless renders of rozi chrome for visual review (`--example ui_sketches`) |
 
 Archived performance experiments live in [`dev/performance/experiments/`](../dev/performance/experiments/),

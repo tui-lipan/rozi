@@ -268,6 +268,7 @@ attached.
 | `agents question TARGET [--format text\|json]` | Read [what a blocked agent asks](agents.md#answer-an-agents-question) and its options. | yes |
 | `agents answer TARGET --question ID --option N [--format text\|json]` | Pick an option of that question, unless the agent no longer asks it. | yes |
 | `agents response TARGET [--format text\|json]` | Read the latest retained agent response, including its source and fidelity. | yes |
+| `agents response TARGET --recent N [--format text\|json]` | Read up to the last `N` retained responses, oldest first. | yes |
 | `agents ask TARGET [--now] [--no-reply] [--for ID \| --follows ID] [--attach FILE]... [--format text\|json] (-- TEXT \| --stdin)` | [Ask another agent](agents.md#ask-another-agent) without waiting; prints the request. | yes |
 | `agents ask TARGET --wait --timeout DUR [--require-reply] [--format text\|json] -- TEXT` | Ask, then wait for the answer as `agents await` does. | yes |
 | `agents reply ID --stdin` | Answer a request sent to the calling agent with the text on stdin. | yes |

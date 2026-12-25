@@ -108,6 +108,7 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::AgentsList
         | ControlCommand::AgentGet { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentRead { .. }
         | ControlCommand::Metrics
         | ControlCommand::SendText { .. }
@@ -236,6 +237,7 @@ pub fn attached_control_refusal(
         ControlCommand::RecordList
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentResponse { .. }
+        | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentQuestion { .. }
         | ControlCommand::AgentRequest { .. }
         | ControlCommand::AgentRequests { direction: None }
@@ -923,6 +925,18 @@ impl SessionServer {
                     Err(response) => response,
                 }
             }
+            ControlCommand::AgentResponses { target, limit } => {
+                match self.resolve_agent_wait_target(target) {
+                    Ok(reference) => ControlResponse::ok(crate::control::AgentResponseList {
+                        responses: self.agent_responses.recent(
+                            &reference,
+                            &self.response_native_session(&reference),
+                            limit.unwrap_or(usize::MAX),
+                        ),
+                    }),
+                    Err(response) => response,
+                }
+            }
             ControlCommand::AgentRead { target, scrollback } => {
                 match self.resolve_agent_wait_target(target) {
                     Ok(reference) => match self.validate_agent_input_reference(&reference) {
@@ -1125,7 +1139,15 @@ impl SessionServer {
                 agent,
                 native_session,
                 from_hook,
-            } => self.session_agent_session(client_id, target, &agent, native_session, from_hook),
+                response,
+            } => self.session_agent_session(
+                client_id,
+                target,
+                &agent,
+                native_session,
+                from_hook,
+                response,
+            ),
             ControlCommand::AgentRelease {
                 target,
                 integration,
@@ -2321,7 +2343,14 @@ impl SessionServer {
         agent: &str,
         native_session: String,
         from_hook: bool,
+        response: Option<crate::control::AgentResponsePayload>,
     ) -> ControlResponse {
+        if response.is_some() && !from_hook {
+            return ControlResponse::error_with(
+                ControlErrorCode::InvalidArgument,
+                "a response without a state comes from the agent's own hook",
+            );
+        }
         let hook_peer = if from_hook {
             let Some(pid) = self
                 .client(client_id)
@@ -2346,7 +2375,20 @@ impl SessionServer {
                 format!("pane {id} not found"),
             );
         };
-        match self.apply_agent_session(None, id, generation, agent, native_session, hook_peer) {
+        let named = self
+            .apply_agent_session(
+                None,
+                id,
+                generation,
+                agent,
+                native_session.clone(),
+                hook_peer,
+            )
+            .and_then(|()| match response {
+                Some(response) => self.store_hook_response(None, id, &native_session, response),
+                None => Ok(()),
+            });
+        match named {
             Ok(()) => ControlResponse::empty(),
             Err((code, message)) => {
                 ControlResponse::error_with(runtime::integration_error_code(code), message)

@@ -6,7 +6,7 @@ use crate::session::protocol::AgentRef;
 
 pub(super) const MAX_RESPONSE_BYTES: usize = crate::session::protocol::MAX_AGENT_RESPONSE_BYTES;
 const MAX_AGENT_BYTES: usize = 2 * MAX_RESPONSE_BYTES;
-const MAX_AGENT_RESPONSES: usize = 4;
+const MAX_AGENT_RESPONSES: usize = 32;
 const MAX_STORE_BYTES: usize = 16 * MAX_RESPONSE_BYTES;
 
 #[derive(Default)]
@@ -91,6 +91,27 @@ impl AgentResponseStore {
             .rev()
             .find(|entry| &entry.native_session == native_session)
             .map(|entry| &entry.response)
+    }
+
+    /// The last `limit` responses of a conversation, oldest first. One that two integrations of
+    /// the agent both reported is listed once.
+    pub fn recent(
+        &self,
+        reference: &AgentRef,
+        native_session: &Option<String>,
+        limit: usize,
+    ) -> Vec<AgentResponse> {
+        let mut responses: Vec<AgentResponse> = Vec::new();
+        for entry in self.entries.get(reference).into_iter().flatten() {
+            if &entry.native_session == native_session
+                && responses
+                    .last()
+                    .is_none_or(|last| last.content.text != entry.response.content.text)
+            {
+                responses.push(entry.response.clone());
+            }
+        }
+        responses.split_off(responses.len().saturating_sub(limit))
     }
 
     /// An id for a response kept outside this store, in sequence with the ones in it.
@@ -494,6 +515,48 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_hook_reply_goes_to_the_row_of_its_conversation_only() {
+        use super::super::{SessionServer, protocol, runtime, tests};
+        let mut server = SessionServer::new_named("dev");
+        server.panes.insert(7, tests::test_pane(1));
+        let (client, _stream) = tests::attach_client(&mut server);
+        let row = |id: &str| -> protocol::PublishedRow {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "status": "done", "native_session": id
+            }))
+            .unwrap()
+        };
+        let publisher = runtime::PanePublisher {
+            id: "provider".into(),
+            kind: protocol::PublisherKind::Agent,
+            epoch: 1,
+            responses: Vec::new(),
+        };
+        server
+            .report_pane_rows(client, 7, 1, false, publisher, vec![row("one"), row("two")])
+            .unwrap();
+        server
+            .store_hook_response(None, 7, "two", payload("answer of two"))
+            .unwrap();
+        let unlisted = server.store_hook_response(None, 7, "three", payload("answer of three"));
+        assert_eq!(unlisted.map_err(|(code, _)| code), Err("conflict"));
+
+        let kept: Vec<_> = server
+            .agent_runtimes_for(7, &server.panes[&7])
+            .into_iter()
+            .map(|runtime| {
+                let session = server.response_native_session(&runtime.reference);
+                let kept = server
+                    .agent_responses
+                    .recent(&runtime.reference, &session, usize::MAX);
+                (session.unwrap(), kept.len())
+            })
+            .collect();
+        assert_eq!(kept, [("one".into(), 0), ("two".into(), 1)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn standby_publisher_retains_responses_until_promoted() {
         use super::super::{SessionServer, protocol, runtime, tests};
         use crate::control::PublishedAgentResponse;
@@ -757,9 +820,18 @@ mod tests {
     fn retention_bounds_count_bytes_and_dead_incarnations() {
         let mut store = AgentResponseStore::default();
         let reference = AgentRef::for_test(7, 1, None);
-        for _ in 0..10 {
-            store.insert(reference.clone(), None, payload("small"));
+        for number in 0..MAX_AGENT_RESPONSES + 6 {
+            store.insert(reference.clone(), None, payload(&number.to_string()));
         }
+        let texts = |limit| {
+            let recent = store.recent(&reference, &None, limit);
+            recent
+                .into_iter()
+                .map(|response| response.content.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(2), ["36", "37"]);
+        assert_eq!(texts(usize::MAX).len(), MAX_AGENT_RESPONSES);
         assert_eq!(store.entries[&reference].len(), MAX_AGENT_RESPONSES);
         let text = "🌷".repeat(MAX_RESPONSE_BYTES / 4 - 256);
         for _ in 0..4 {

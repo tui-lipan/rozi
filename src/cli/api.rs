@@ -60,6 +60,7 @@ const REPLY_PAYLOADS: &[(&str, &[&str])] = &[
     ("agent-request", &["AgentRequestInfo"]),
     ("agent-requests", &["AgentRequestList"]),
     ("agent-response", &["AgentResponseLookup"]),
+    ("agent-responses", &["AgentResponseList"]),
     ("agent-prompt", &["AgentPromptAccepted", "AgentWaitResult"]),
     ("agent-question", &["AgentQuestionLookup"]),
     ("agent-read", &["PaneCapture"]),

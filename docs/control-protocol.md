@@ -13,7 +13,7 @@ rozi serves the same request and response documents on two transports:
   length-prefixed session-protocol frame. See [Session transport](#session-transport).
 
 The complete request vocabulary, including `context` and the agent requests (`agents-list`, `agent-get`,
-`agent-read`, `agent-response`, `agent-question`, `agent-answer`, `agent-wait`, `agent-prompt`,
+`agent-read`, `agent-response`, `agent-responses`, `agent-question`, `agent-answer`, `agent-wait`, `agent-prompt`,
 `agent-ask`, `agent-reply`, `agent-await`,
 `agent-request`, `agent-requests`, `agent-cancel`, `agent-report`, `agent-release`, and
 `agent-session`) that this page does not spell out, is described by the [JSON Schema](control.md#json-schema).
@@ -50,7 +50,10 @@ through attached clients.
 `agent-session` takes `target`, `agent`, and `native_session`. It names the conversation a
 restore reopens without claiming the pane's state. Set `from_hook` to true for reports from
 the foreground agent's own hooks, sent directly to the local session server. The
-`agent-hook-session-reports` session capability advertises support.
+`agent-hook-session-reports` session capability advertises support. Such a report can carry a
+`response` with the reply that ended the turn. `agent-responses` takes `target` and an optional
+`limit`, and returns the latest kept responses as `responses`, oldest first. The `agent-replies`
+session and API capabilities advertise both.
 
 `agent-report` accepts an optional `response` object with those content fields except
 `response_id`, which rozi assigns. State and content share the same sequence validation.
@@ -742,7 +745,7 @@ gains no authority an attached client would not have.
 ### Supported requests
 
 A session server answers `list-panes`, `layout-get`, `layout-set`, `pane-set`, `pane-move`,
-`pane-swap`, `pane-close`, `context`, `agents-list`, `agent-get`, `agent-read`, `agent-response`, `agent-wait`,
+`pane-swap`, `pane-close`, `context`, `agents-list`, `agent-get`, `agent-read`, `agent-response`, `agent-responses`, `agent-wait`,
 `agent-prompt`, `agent-question`, `agent-answer`, `agent-ask`, `agent-sent`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`,
 `agent-cancel`, `agent-report`, `agent-release`, `agent-session`, `metrics`, `capture-pane`,
 `send-text`, `send-keys`, `send-mouse`, `new-pane`, `set-status`, `pane-logging`, `record-start`,

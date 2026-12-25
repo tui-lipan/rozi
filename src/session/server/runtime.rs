@@ -1882,6 +1882,48 @@ impl SessionServer {
         Ok(())
     }
 
+    /// Keep the reply an agent's hook ended its turn with, once [`Self::apply_agent_session`] took
+    /// its word for the conversation. In a pane that lists conversations it belongs to the row of
+    /// the one the hook runs in, and to no other.
+    pub(super) fn store_hook_response(
+        &mut self,
+        owner: Option<ClientId>,
+        pane_id: PaneId,
+        native_session: &str,
+        response: crate::control::AgentResponsePayload,
+    ) -> IntegrationResult<()> {
+        super::responses::validate_payload(&response)?;
+        let Some(pane) = self.pane(owner, pane_id) else {
+            return Err(("pane-not-found", format!("pane {pane_id} not found")));
+        };
+        let reference = self
+            .agent_runtimes_for(pane_id, pane)
+            .into_iter()
+            .map(|runtime| runtime.reference)
+            .find(|reference| match &reference.slot {
+                Some(slot) => {
+                    pane.runtime
+                        .rows
+                        .iter()
+                        .find(|row| row.has_key(slot))
+                        .and_then(agent_reporting_session)
+                        == Some(native_session)
+                }
+                None => true,
+            });
+        let Some(reference) = reference else {
+            return Err((
+                "conflict",
+                format!("pane {pane_id} does not list this conversation"),
+            ));
+        };
+        let native_session = self.response_native_session(&reference);
+        self.agent_responses
+            .insert(reference, native_session, response);
+        self.resolve_agent_waits();
+        Ok(())
+    }
+
     pub(super) fn apply_agent_integration(
         &mut self,
         owner: Option<ClientId>,

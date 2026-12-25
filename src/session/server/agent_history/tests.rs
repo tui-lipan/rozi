@@ -35,6 +35,7 @@ fn tui_process() {
     let mut sequence = Vec::new();
     let mut input = std::io::stdin();
     let mut byte = [0];
+    let mut answered = Instant::now();
     while input.read_exact(&mut byte).is_ok() {
         if byte[0] == 0x1b || !sequence.is_empty() {
             sequence.push(byte[0]);
@@ -43,6 +44,11 @@ fn tui_process() {
             }
             let up = sequence.starts_with(b"\x1b[<64;");
             sequence.clear();
+            // Each burst of ticks is answered late, as by a busy agent or a loaded machine.
+            if mode == "slow" && answered.elapsed() > Duration::from_millis(100) {
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            answered = Instant::now();
             if up {
                 top = top.saturating_sub(1);
             } else if mode != "restore-failure" {
@@ -256,8 +262,8 @@ fn assert_visible_fallback(result: &serde_json::Value, bottom: usize) {
 
 #[test]
 fn history_returns_full_rendered_text_and_restores_for_both_transports() {
-    for attached in [false, true] {
-        let mut rig = Rig::new("bottom");
+    for (mode, attached) in [("bottom", false), ("bottom", true), ("slow", true)] {
+        let mut rig = Rig::new(mode);
         let original = rig.screen();
         rig.begin(attached);
         assert!(rig.server.holds_agent_history(rig.client));

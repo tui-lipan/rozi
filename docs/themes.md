@@ -93,6 +93,9 @@ light = "rozi-light"
 
 A file named `system.toml` in the themes directory replaces `system`.
 
+An app that follows a host over SSH without a terminal of its own, such as a phone app, can show the
+host's theme and change with it. For `system` it gets both `dark` and `light`, as rozi-desktop does.
+
 To keep your chosen theme but use the host terminal's background behind panes, turn on
 **Appearance › Background › Follows terminal** in Settings, or set:
 

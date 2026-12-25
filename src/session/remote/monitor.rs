@@ -32,6 +32,7 @@ const CAPABILITIES: &[&str] = &[
     crate::session::protocol::Capability::ProjectSummaries.as_str(),
     PULL_REQUESTS,
     HOLD,
+    THEME,
 ];
 /// The host answers `p` with the pull requests of the repositories the client names. See
 /// [`crate::git::pull_requests::Lookup`].
@@ -40,6 +41,9 @@ const PULL_REQUESTS: &str = "pull-requests";
 /// or changes state, or until the time in [`HoldQuery`] is up. A phone's timers stop while it
 /// sleeps, so it cannot poll, but an answer that arrives wakes it.
 const HOLD: &str = "held-snapshot";
+/// The host adds its configured theme to the first snapshot, and to the next one after it changed.
+/// For a client that is no rozi and has no theme of its own.
+const THEME: &str = "theme";
 /// The longest an answer is held. It bounds how long a channel whose client died is served.
 const HOLD_LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -91,6 +95,8 @@ struct Snapshot {
     agents: Vec<crate::session::protocol::AgentSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     projects: Vec<crate::session::protocol::ProjectSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<crate::config::ThemeReport>,
     /// The sessions that did not answer in time, whose agents are therefore missing above. Their
     /// rows tell the client.
     #[serde(skip)]
@@ -225,6 +231,7 @@ impl Snapshot {
             .collect();
         Ok(Self {
             busy,
+            theme: None,
             sessions: serde_json::from_str(&json).map_err(io::Error::other)?,
             agents: if include_agents {
                 metadata.agents
@@ -327,6 +334,7 @@ fn serve_with(
     let mut pull_requests: Option<crate::git::pull_requests::Lookup> = None;
     // How the agents stood in the last answer, so that a change between answers is not missed.
     let mut told: Option<Standing> = None;
+    let mut told_theme = None;
     let mut early = None;
     loop {
         let request = match early.take() {
@@ -335,7 +343,7 @@ fn serve_with(
                 .recv()
                 .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?,
         };
-        let snapshot = match request? {
+        let mut snapshot = match request? {
             None => return Ok(()),
             Some(Request::PullRequests(query)) => {
                 let lookup = pull_requests
@@ -371,6 +379,13 @@ fn serve_with(
             }
         };
         told = Some(snapshot.standing(told.as_ref()));
+        if client.supports(THEME) {
+            let theme = crate::config::ThemeReport::read();
+            if theme.is_some() && theme != told_theme {
+                told_theme.clone_from(&theme);
+                snapshot.theme = theme;
+            }
+        }
         write_message(writer, &snapshot)?;
     }
 }
@@ -573,7 +588,9 @@ fn watch(
 }
 
 fn handshake(connection: &mut (impl Read + Write)) -> io::Result<Hello> {
-    write_message(connection, &Hello::current())?;
+    let mut client = Hello::current();
+    client.capabilities.retain(|name| name != THEME);
+    write_message(connection, &client)?;
     let hello: Hello = read_message(connection)?;
     hello.validate()?;
     Ok(hello)
@@ -793,6 +810,7 @@ mod tests {
     fn snapshot_agents_are_omitted_when_empty_and_optional_when_read() {
         let empty = serde_json::to_value(Snapshot {
             busy: Vec::new(),
+            theme: None,
             projects: Vec::new(),
             sessions: serde_json::json!([]),
             agents: Vec::new(),
@@ -832,6 +850,47 @@ mod tests {
             assert!(snapshot.sessions.is_array());
         }
         assert!(response.is_empty());
+    }
+
+    /// A phone polls every few seconds, and shows the colors the desktop has just changed to.
+    #[test]
+    fn a_theme_is_sent_once_and_again_when_it_changes() {
+        let _config = crate::test_support::lock_config_file();
+        let path = crate::config::config_path();
+        let before = std::fs::read(&path).ok();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let (host_in, client_out) = std::io::pipe().unwrap();
+        let (client_in, mut host_out) = std::io::pipe().unwrap();
+        // The scratch config is found by this test's thread, so the host runs on it.
+        let client = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                let mut channel = Channel(client_in, client_out);
+                write_message(&mut channel, &Hello::current()).unwrap();
+                assert!(read_message::<Hello>(&mut channel).unwrap().supports(THEME));
+                [
+                    "name = \"nord\"",
+                    "name = \"nord\"",
+                    "name = ",
+                    "name = \"dracula\"",
+                ]
+                .map(|theme| {
+                    std::fs::write(&path, format!("[theme]\n{theme}\n")).unwrap();
+                    channel.write_all(b"?").unwrap();
+                    let snapshot: Snapshot = read_message(&mut channel).unwrap();
+                    snapshot.theme.map(|theme| theme.name)
+                })
+            }
+        });
+        serve(host_in, &mut host_out, IDLE_LIMIT, || {}).unwrap();
+        match before {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        assert_eq!(
+            client.join().unwrap(),
+            [Some("nord".into()), None, None, Some("dracula".into())]
+        );
     }
 
     #[test]
@@ -960,6 +1019,7 @@ mod tests {
                         busy: Vec::from_iter(agents.is_empty().then(|| "dev".into())),
                         agents,
                         projects: Vec::new(),
+                        theme: None,
                     })
                 },
             )

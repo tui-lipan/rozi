@@ -634,6 +634,34 @@ struct ThemeFileConfig {
     light: Option<String>,
 }
 
+impl From<ThemeFileConfig> for super::schema::ThemeConfig {
+    fn from(file: ThemeFileConfig) -> Self {
+        let default = Self::default();
+        Self {
+            name: non_empty(file.name).unwrap_or(default.name),
+            dark: non_empty(file.dark).unwrap_or(default.dark),
+            light: non_empty(file.light).unwrap_or(default.light),
+        }
+    }
+}
+
+/// Reads only `[theme]`, for a process that needs nothing else of the config. `None` when the file
+/// cannot be read or parsed.
+pub(super) fn read_theme_config() -> Option<super::schema::ThemeConfig> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct ThemeOnly {
+        theme: ThemeFileConfig,
+    }
+    let text = match std::fs::read_to_string(config_path()) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return None,
+    };
+    let parsed = toml::from_str::<ThemeOnly>(&text).ok()?;
+    Some(parsed.theme.into())
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct ClipboardFileConfig {
@@ -1180,15 +1208,7 @@ fn load_config_for_client(
         }
     }
 
-    if let Some(name) = non_empty(parsed.theme.name) {
-        config.theme.name = name;
-    }
-    if let Some(dark) = non_empty(parsed.theme.dark) {
-        config.theme.dark = dark;
-    }
-    if let Some(light) = non_empty(parsed.theme.light) {
-        config.theme.light = light;
-    }
+    config.theme = parsed.theme.into();
     if let Some(name) = non_empty(parsed.profile.default) {
         config.profile.default = Some(name);
     }

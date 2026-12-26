@@ -103,6 +103,7 @@ pub(crate) fn needs_sync(state: &State) -> bool {
     state.commands_dirty
         || state.commands_gate != commands_active(state)
         || state.commands_float_movement != focused_pane_can_slide(state)
+        || state.commands_spatial != command_available(Action::SpatialOverview, state)
         || state.commands_alternate_screen
             != crate::ops::scrollback::focused_pane_on_alternate_screen(state)
         || state.blocked_shortcuts.as_ref().map(|keys| keys.mode) != shortcut_feedback_mode(state)
@@ -195,6 +196,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         crate::view::animation::clear_mode_pulse(ctx);
     }
     ctx.state.commands_float_movement = float_movement;
+    ctx.state.commands_spatial = command_available(Action::SpatialOverview, &ctx.state);
     ctx.state.commands_alternate_screen = alternate_screen;
     ctx.state.blocked_shortcuts = mode.map(|mode| BlockedShortcuts {
         mode,
@@ -437,6 +439,13 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
     }
     let shared = state.current().shared.as_ref();
     match action {
+        Action::SpatialZoom(_) | Action::SpatialTidy | Action::SpatialOverview => {
+            (!matches!(action, Action::SpatialZoom(_))
+                || state.config.input.frontend != crate::config::InputFrontend::Terminal)
+                && !state.current().workspaces.is_empty()
+                && state.active_workspace_ref().layout_kind
+                    == crate::layout::model::LayoutKind::Spatial
+        }
         Action::Zoom(_) | Action::NewWindow => {
             state.config.input.frontend != crate::config::InputFrontend::Terminal
         }

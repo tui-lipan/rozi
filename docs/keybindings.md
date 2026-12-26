@@ -84,6 +84,7 @@ See [Select, copy, and paste](terminal.md#select-copy-and-paste).
 | Resize mode | `r` |
 | Cycle layout | `m` |
 | Layouts | `M` |
+| Toggle [Spatial overview](layouts-and-panes.md#spatial) | `i` |
 | Rename workspace | `n` |
 | Switch to workspace 1 through 9 | `1` through `9` |
 | Move pane to workspace 1 through 9 | `Shift+1` through `Shift+9` |
@@ -223,7 +224,8 @@ After the `r` command key:
 | `Esc` or `Enter` | Leave resize mode |
 
 Other keys are ignored. Floating panes resize their own rectangle. In the Scrollable layout, only
-horizontal resizing applies, and it changes the focused column's width.
+horizontal resizing applies, and it changes the focused column's width. A Spatial tile stops when
+it reaches a neighbor.
 
 ## Copy mode
 

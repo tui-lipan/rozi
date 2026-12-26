@@ -231,12 +231,12 @@ impl SessionServer {
         options: SubscribeOptions,
         reply: &ReplyTo,
     ) -> Result<(), ControlResponse> {
-        if !matches!(reply, ReplyTo::StreamingHeadless { .. }) {
+        let ReplyTo::StreamingHeadless { capabilities, .. } = reply else {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::InvalidRequest,
                 "an attached client hears session events on its own connection",
             ));
-        }
+        };
         if options.snapshot && options.after.is_some() {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::InvalidArgument,
@@ -250,7 +250,7 @@ impl SessionServer {
         };
         let snapshot = options
             .snapshot
-            .then(|| self.subscribe_snapshot())
+            .then(|| self.subscribe_snapshot(capabilities))
             .transpose()?;
 
         self.enqueue(
@@ -296,9 +296,14 @@ impl SessionServer {
     /// The opening snapshot, or a refusal when it would not fit a frame. It is refused here, while
     /// that can still be said: a frame too large vanishes on the way out, leaving a stream that
     /// looks healthy and never sent the state it promised.
-    fn subscribe_snapshot(&self) -> Result<ServerMessage, ControlResponse> {
+    fn subscribe_snapshot(
+        &self,
+        capabilities: &crate::session::protocol::Capabilities,
+    ) -> Result<ServerMessage, ControlResponse> {
+        // Unlike ordinary control replies, the subscription transports a typed LayoutReport.
+        // Old subscribers cannot decode "spatial", so give them the Grid fallback as on attach.
         let layout = self
-            .session_layout_report(None)
+            .layout_report_for(None, Some(capabilities))
             .data
             .and_then(|data| serde_json::from_value(data).ok());
         let message = ServerMessage::SessionSubscribeRecord {
@@ -427,6 +432,36 @@ mod tests {
         assert_eq!(snapshot.seq, 2);
         assert_eq!(snapshot.panes[0].id, 1);
         assert_eq!(event_seqs(&sent), [3]);
+    }
+
+    #[test]
+    fn a_spatial_snapshot_is_a_grid_to_older_subscribers() {
+        use crate::control::ControlLayoutKind;
+        use crate::session::protocol::Capability;
+        let mut server = SessionServer::new_named("dev");
+        let mut layout = super::super::tests::shared_layout_for_panes(&[(1, 1)]);
+        layout.set_layout_kind(0, crate::layout::model::LayoutKind::Spatial);
+        server.layout = Some(layout);
+        for (caps, expected) in [
+            (
+                Capabilities::current().without(Capability::SpatialLayout),
+                ControlLayoutKind::Grid,
+            ),
+            (Capabilities::current(), ControlLayoutKind::Spatial),
+        ] {
+            let ServerMessage::SessionSubscribeRecord {
+                record: SessionSubscribeRecord::Snapshot(snapshot),
+            } = server.subscribe_snapshot(&caps).unwrap()
+            else {
+                panic!("expected a snapshot")
+            };
+            let workspace = &snapshot.layout.unwrap().workspaces[0];
+            assert_eq!(workspace.layout, expected);
+            assert_eq!(
+                workspace.panes[0].place.is_some(),
+                expected == ControlLayoutKind::Spatial
+            );
+        }
     }
 
     #[test]

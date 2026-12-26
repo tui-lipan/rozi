@@ -115,6 +115,8 @@ pub enum Capability {
     /// document, which would bring every minimized pane back, so a client offers minimizing only
     /// when the server supports it.
     MinimizedPanes,
+    /// The server keeps fixed cell positions and enforces non-overlap for spatial workspaces.
+    SpatialLayout,
     /// The server may hand a pane's layout write to the client holding layout control, as
     /// [`super::ServerMessage::RelayedControl`], and the client answers with
     /// [`super::ClientMessage::RelayedControlResult`]. Lets an agent on a session's host split
@@ -136,7 +138,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 33] = [
+    pub const ALL: [Capability; 34] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -166,6 +168,7 @@ impl Capability {
         Capability::SendMouse,
         Capability::SessionPublish,
         Capability::SessionSharing,
+        Capability::SpatialLayout,
         Capability::SpawnAgentResume,
         Capability::SplitDirection,
         Capability::WindowWorkspaces,
@@ -201,6 +204,7 @@ impl Capability {
             Capability::SendMouse => "send-mouse",
             Capability::GitDiff => "git-diff",
             Capability::GitDiffContext => "git-diff-context",
+            Capability::SpatialLayout => "spatial-layout",
             Capability::SplitDirection => "split-direction",
             Capability::WindowWorkspaces => "window-workspaces",
             Capability::RemoteAskerAddress => "remote-asker-address",
@@ -238,9 +242,11 @@ impl Capability {
             | Self::NativePaneSnapshot1
             | Self::MinimizedPanes => "0.3.2",
             Self::AgentSent | Self::ControllerRelay | Self::WorktreeRemovalCheck => "0.4.1",
-            Self::PaneFit | Self::AgentAnswers | Self::AgentReplies | Self::GitDiffContext => {
-                "0.5.2"
-            }
+            Self::SpatialLayout
+            | Self::PaneFit
+            | Self::AgentAnswers
+            | Self::AgentReplies
+            | Self::GitDiffContext => "0.5.2",
         }
     }
 
@@ -338,6 +344,11 @@ pub struct GatedValue {
 
 /// Every vocabulary value added within this generation. Empty at the start of a generation.
 pub const GATED_VOCABULARY: &[GatedValue] = &[
+    GatedValue {
+        vocabulary: "ControlLayoutKind",
+        value: "spatial",
+        capability: Capability::SpatialLayout,
+    },
     GatedValue {
         vocabulary: "WorktreeRequest",
         value: "check-remove",

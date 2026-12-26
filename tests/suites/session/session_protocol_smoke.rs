@@ -156,6 +156,7 @@ fn real_server_replays_pane_backlog_and_layout_after_reattach() {
         canvas_cols: 80,
         canvas_rows: 23,
         workspaces: vec![SharedWorkspace {
+            spatial: false,
             index: 0,
             name: None,
             synchronized: false,
@@ -164,6 +165,7 @@ fn real_server_replays_pane_backlog_and_layout_after_reattach() {
             split_ratios: Vec::new(),
             tree: None,
             panes: vec![SharedPane {
+                place: None,
                 pane_id: PANE_ID,
                 generation: PANE_GENERATION,
                 title: Some("protocol smoke".to_string()),

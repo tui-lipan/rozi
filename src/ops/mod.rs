@@ -51,6 +51,7 @@ pub(crate) mod sharing;
 pub(crate) mod sidebar_memory;
 pub(crate) mod sidebar_streams;
 pub(crate) mod sound;
+pub(crate) mod spatial;
 pub(crate) mod tab_settings;
 pub(crate) mod task_card;
 pub(crate) mod theme;

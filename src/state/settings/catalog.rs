@@ -1490,6 +1490,7 @@ pub static SETTINGS: &[SettingSpec] = {
                 "master",
                 "grid",
                 "monocle",
+                "spatial",
             ],
             Choice(&EnumChoice::new(
                 "Default layout",

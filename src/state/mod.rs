@@ -8,7 +8,6 @@ use crate::config::Config;
 use crate::layout::anim::GeometryAnimation;
 use crate::layout::model::{TileGap, WORKSPACE_COUNT};
 use crate::layout::tiling::append_tiled_window;
-use crate::pane::chrome::PaneBorderMode;
 use crate::pane::id::PaneId;
 
 mod agent_attention;
@@ -675,6 +674,7 @@ pub struct State {
     pub commands_gate: bool,
     /// Whether the registry allows directional move and swap shortcuts to repeat.
     pub(crate) commands_float_movement: bool,
+    pub(crate) commands_spatial: bool,
     /// Whether the registry was built while the focused pane showed its alternate screen, when
     /// the scrollback keys belong to the program.
     pub(crate) commands_alternate_screen: bool,
@@ -734,6 +734,7 @@ pub fn fresh_default_attachment(config: &Config) -> Attachment {
     // no cwd and the PTY falls back to the shell's home directory.
     initial_pane.identity.cwd = config.cwd.clone();
     workspaces[0].panes.push(initial_pane);
+    workspaces[0].ensure_places(None, (initial_rect.w as u16, initial_rect.h as u16));
     append_tiled_window(&mut workspaces[0], initial_id);
     workspaces[0].focused_pane = Some(initial_id);
 
@@ -1004,6 +1005,7 @@ impl State {
             commands_dirty: false,
             commands_gate: true,
             commands_float_movement: false,
+            commands_spatial: false,
             commands_alternate_screen: false,
             blocked_shortcuts: None,
         }
@@ -1891,25 +1893,7 @@ impl State {
         } else {
             self.workspace_pane_config()
         };
-        match pane.border_mode {
-            PaneBorderMode::Separate => TileGap::DEFAULT,
-            PaneBorderMode::Merged => TileGap {
-                horizontal: -1.0,
-                vertical: if pane.show_titles && pane.titlebar.takes_outer_row() {
-                    0.0
-                } else {
-                    -1.0
-                },
-            },
-            PaneBorderMode::None => TileGap {
-                horizontal: 0.0,
-                vertical: 0.0,
-            },
-            PaneBorderMode::Dividers => TileGap {
-                horizontal: 1.0,
-                vertical: 1.0,
-            },
-        }
+        crate::layout::shared::SharedPaneGeometry::from_config(pane).tile_gap()
     }
 
     pub fn canvas_bounds_from_terminal_viewport(&self, viewport: Rect) -> FloatRect {
@@ -2076,6 +2060,13 @@ mod render_visibility_tests {
                 .iter()
                 .all(|workspace| workspace.layout_kind == LayoutKind::Master),
             "every fresh workspace should start in the configured default layout",
+        );
+
+        config.layout.default = LayoutKind::Spatial;
+        let attachment = fresh_default_attachment(&config);
+        assert!(
+            attachment.workspaces[0].panes[0].place.is_some(),
+            "the initial tile has a place before the first frame"
         );
     }
 

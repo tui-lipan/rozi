@@ -70,6 +70,9 @@ pub enum Action {
     AdjustRatio(bool),
     EnterResizeMode,
     ToggleLayout,
+    SpatialOverview,
+    SpatialTidy,
+    SpatialZoom(bool),
     OpenLayoutPicker,
     EnterCopyMode,
     EnterHintMode,
@@ -255,6 +258,10 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::AdjustRatio(false),
     Action::EnterResizeMode,
     Action::ToggleLayout,
+    Action::SpatialOverview,
+    Action::SpatialTidy,
+    Action::SpatialZoom(true),
+    Action::SpatialZoom(false),
     Action::OpenLayoutPicker,
     Action::EnterCopyMode,
     Action::EnterHintMode,
@@ -415,6 +422,10 @@ impl Action {
             Action::AdjustRatio(false) => "shrink-split",
             Action::EnterResizeMode => "resize-mode",
             Action::ToggleLayout => "toggle-layout",
+            Action::SpatialOverview => "spatial-overview",
+            Action::SpatialTidy => "spatial-tidy",
+            Action::SpatialZoom(true) => "spatial-zoom-in",
+            Action::SpatialZoom(false) => "spatial-zoom-out",
             Action::OpenLayoutPicker => "choose-layout",
             Action::EnterCopyMode => "copy-mode",
             Action::EnterHintMode => "hint-mode",
@@ -582,6 +593,9 @@ impl Action {
             | Action::AdjustRatio(_)
             | Action::EnterResizeMode
             | Action::ToggleLayout
+            | Action::SpatialOverview
+            | Action::SpatialTidy
+            | Action::SpatialZoom(_)
             | Action::OpenLayoutPicker
             | Action::EnterCopyMode
             | Action::EnterHintMode

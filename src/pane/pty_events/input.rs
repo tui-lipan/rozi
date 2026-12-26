@@ -143,6 +143,9 @@ fn forward_keyboard_input(
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
     }
+    if crate::ops::spatial::is_preview(&ctx.state, source) {
+        return Update::none();
+    }
     if typing {
         crate::ops::focus::acknowledge_pane_input(&mut ctx.state, source);
     }
@@ -291,6 +294,9 @@ pub(crate) fn prepare_pane_paste_in_namespace(
     id: PaneId,
     local: bool,
 ) -> std::result::Result<(crate::session::client::SessionClient, bool), Update> {
+    if crate::ops::spatial::is_preview(&ctx.state, id) {
+        return Err(Update::none());
+    }
     // Copy mode owns the pane: like its keys, a middle-click or right-click paste reaches neither
     // the program nor the live view.
     if ctx
@@ -380,6 +386,9 @@ pub(crate) fn handle_pane_mouse(
     id: PaneId,
     event: ForwardedMouseEvent,
 ) -> Update {
+    if crate::ops::spatial::is_preview(&ctx.state, id) {
+        return Update::none();
+    }
     // A pane running mouse tracking consumes forwarded events before this pane's `MouseRegion`.
     // The framework bubbles a left press that only focuses the terminal, but other focus-bearing
     // reports (right press, drag, scroll) arrive here after it has moved its own focus. Reconciling

@@ -252,12 +252,12 @@ attached.
 | `context [--format text\|json]` | Verify caller identity and report UI availability. | caller only |
 | `list-panes [--scope current\|attached] [--format text\|json]` | List panes visible to this endpoint. `attached` needs a UI. | yes |
 | `layout get [--workspace 1-9] [--format text\|json]` | Report workspaces and where each pane sits. | yes |
-| `layout set --workspace 1-9 [<LAYOUT>] [--master-ratio R] [--if-revision N]` | Set a workspace's tiling layout, its master share, or both. | yes |
-| `pane set --target ID [--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H \| --rect-fraction X,Y,W,H] [--split-ratio R \| --width-ratio R] [--if-revision N]` | Float, tile, place, size, minimize, or fullscreen a pane. | yes |
+| `layout set --workspace 1-9 [<LAYOUT>] [--master-ratio R \| --tidy] [--if-revision N]` | Choose a layout, set the master share, or tidy a Spatial workspace. | yes |
+| `pane set --target ID [--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H \| --rect-fraction X,Y,W,H] [--split-ratio R \| --width-ratio R \| --place X,Y,COLS,ROWS] [--if-revision N]` | Float, tile, place, size, minimize, or fullscreen a pane. | yes |
 | `pane move --target ID --workspace 1-9 [--if-revision N]` | Move a pane to another workspace. | yes |
 | `pane swap --target ID --with ID [--if-revision N]` | Exchange two tiled panes. | yes |
 | `pane close --target ID [--if-revision N]` | Close a pane without asking. | yes |
-| `pane reveal --target ID` | Scroll a Scrollable strip to a pane without focusing it. | no |
+| `pane reveal --target ID` | Reveal a pane in Scrollable or Spatial without focusing it. | no |
 | `agents list [--format text\|json]` | List effective agent runtimes and exact references. | yes |
 | `agents list --all [--format text\|json]` | List every agent in every session and on every connected host. | no |
 | `agents go --location JSON` | Go to an agent wherever it runs, by a `location` from `agents list --all`. | no |
@@ -359,7 +359,7 @@ to a UI or session:
 {
   "release": "0.0.44",
   "api": 1,
-  "schema": 7,
+  "schema": 8,
   "session_protocol": 52,
   "session_protocol_min": 52,
   "capabilities": [
@@ -401,6 +401,7 @@ to a UI or session:
     "session-services",
     "sidebar-streams",
     "sidebar-tab-settings",
+    "spatial-layout",
     "split-direction",
     "split-placement",
     "split-size"
@@ -593,6 +594,8 @@ Use `split --keep-open` to keep the command's output available for inspection.
 split along its longer side, so a wide pane gets a neighbour to its right and a tall one gets a
 neighbour below; see [Dwindle](layouts-and-panes.md#dwindle). Master, Grid, Columns, Rows,
 Scrollable, and Monocle workspaces add the new pane at the end of their order instead.
+In [Spatial](layouts-and-panes.md#spatial), the new tile opens in free space beside the target and
+takes its size.
 
 From a UI endpoint, `split` divides the pane the command runs in, or the focused pane when it runs
 outside rozi. With `--workspace`, it divides that workspace's focused pane. `--target ID` divides
@@ -736,16 +739,17 @@ reports the one it commits.
 | `revision` | The layout revision described. Null until something places a pane. A controlling UI first sends any change it is still holding back, and reports the revision that change will have. |
 | `canvas` | The shared canvas that `rect` is measured against: the pane area of the client that last controlled the layout. |
 | `workspaces` | Every workspace in the layout, including empty ones, so a script can see a workspace's layout before using it. `index` is one-based. A UI always reports all nine. A layout the server started for a headless `split` holds only the workspaces it placed panes in; the others take each client's configured default layout. |
-| `layout` | `dwindle`, `master`, `grid`, `columns`, `rows`, `scrollable`, or `monocle`. |
+| `layout` | `dwindle`, `master`, `grid`, `columns`, `rows`, `scrollable`, `monocle`, or `spatial`. |
 | `master_ratio` | Master workspaces only: the master pane's share of the width. |
 | `window` | Present when a detached desktop window shows the workspace: that window's id, the same for every workspace it shows. Absent for the main window. |
-| `order` | The pane's position in the tiling order that every layout except Dwindle arranges panes in. Null for a floating pane. |
+| `order` | The pane's position in the tiling order that order-based layouts use. Null for a floating pane. |
 | `pinned` | Whether the pane is pinned. A pinned pane floats, is never fullscreen, and moves to each workspace the controlling client switches to. |
 | `minimized` | Whether the pane is minimized to a pill in the corner tray. A minimized pane floats, is never fullscreen, keeps running, and has no `view_rect`. `rect` is where it returns to. |
 | `rect` | Where the pane sits on the shared canvas, in whole cells. Gaps, borders, and the workbar are left out, because each client draws those differently. |
 | `rect_fraction` | The pane's position as fractions of the canvas, rounded to six decimal places. Floating panes are stored this way, so their fractions are exact. |
 | `split_ratio` | Dwindle workspaces only: the pane's share of the split that directly holds it. Absent for a floating pane or a lone tile. |
 | `width_ratio` | Scrollable workspaces only: the pane's column width as a fraction of the viewport. |
+| `place` | Saved Spatial position and size in whole cells, including the frame. `x` and `y` can be negative. `cols` and `rows` are positive. Kept when switching layouts. |
 | `view_rect` | Where this UI draws the pane, in cells of its own terminal, gaps and chrome included. Only for panes in the workspace the UI shows. |
 | `unplaced_panes` | Session endpoint only: panes the server runs that no layout places yet. |
 | `client.controller` | Whether this UI holds layout control. A UI without a shared session controls its own layout. |
@@ -756,6 +760,8 @@ Tiled panes are listed in tiling order, then floating panes. Some geometry needs
 - **Scrollable:** the strip of columns can be wider than the canvas, so a `rect` can extend past
   the right edge and `rect_fraction` can exceed `1.0`. The shared `rect` always starts the strip at
   its first column; `view_rect` shows where this UI has scrolled it to follow focus.
+- A **Spatial** tile's `rect` stays at its place on the canvas while `view_rect` follows this
+  client's pan and zoom.
 - **Monocle:** every tiled pane has the same `rect`. The focused one is drawn on top.
 - **Fullscreen:** `rect` is where the pane returns to afterwards. `view_rect` covers the screen
   while it is fullscreen.
@@ -795,6 +801,17 @@ creates no new revision. A refused write changes nothing.
 | `--rect-fraction X,Y,W,H` | Place a floating pane, as fractions of the canvas. |
 | `--split-ratio R` | Dwindle only: set the pane's share of the split that directly holds it. |
 | `--width-ratio R` | Scrollable only: set the pane's column width as a fraction of the viewport. |
+| `--place X,Y,COLS,ROWS` | Set a Spatial tile's position and size. An overlap with another tile fails with `invalid-argument`. |
+
+For a [Spatial workspace](layouts-and-panes.md#spatial), `--place` accepts signed coordinates and
+positive dimensions in cells. Use it alone or with `--fullscreen`. To pack the tiles back together
+without changing their sizes, use `--tidy`. Check for `spatial-layout` in `rozi api describe`.
+
+```sh
+rozi layout set --workspace 2 spatial
+rozi pane set --target 7 --place -96,0,90,30
+rozi layout set --workspace 2 --tidy
+```
 
 `layout set --master-ratio R` sets the master pane's share of a Master workspace. Combine it with
 the layout name (`layout set --workspace 2 master --master-ratio 0.6`) or pass it alone for a
@@ -825,8 +842,8 @@ workspace it is already in is `changed: false`.
 position in the tiling order. Anything else, including a floating pane or panes in different
 workspaces, fails with `invalid-argument`.
 
-`pane reveal` scrolls the pane's Scrollable strip so the pane is in view, without focusing it. The
-strip scrolls just far enough, as when you focus a partly hidden column. It changes only this UI's
+`pane reveal` pans a Spatial canvas or scrolls a Scrollable strip just far enough to bring the
+pane into view without focusing it. It changes only this UI's
 view, so it needs no layout control, creates no revision, and `--if-revision` does not apply. On a
 workspace that is not on screen, the pane is shown when you switch to it. The reply is
 `{ "changed": bool, "workspace": N }`; `changed` is `false` when the pane was already in view,

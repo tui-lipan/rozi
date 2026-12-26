@@ -547,6 +547,7 @@ fn a_detached_session_can_be_rearranged_without_any_client() {
             rect_fraction: None,
             split_ratio: None,
             width_ratio: None,
+            place: None,
             if_revision: Some(revision),
         },
     );
@@ -560,6 +561,7 @@ fn a_detached_session_can_be_rearranged_without_any_client() {
             workspace: 1,
             layout: Some(rozi::control::ControlLayoutKind::Grid),
             master_ratio: None,
+            tidy: false,
             if_revision: Some(revision),
         },
     );
@@ -715,6 +717,7 @@ fn a_detached_split_divides_the_named_pane_at_the_requested_share() {
             workspace: 4,
             layout: Some(rozi::control::ControlLayoutKind::Grid),
             master_ratio: None,
+            tidy: false,
             if_revision: None,
         },
     );

@@ -184,29 +184,40 @@ fn panes_arranged_elsewhere(state: &crate::state::State) -> Vec<crate::pane::id:
 /// A follower never reports shared pane sizes, and the widget reports a viewport only when it
 /// changes. So a client that takes control of panes whose grid already matches its own would never
 /// tell the server its cell size, and the PTYs would keep the previous controller's pixel geometry.
-/// Queuing the current size of every pane without a pending one sends exactly that: the server
-/// ignores an unchanged size and cell, and otherwise adopts this client's cells.
+/// A spatial tile always returns to its place's grid, even if a legacy controller sized it
+/// as a Grid pane and this client never mounts it, e.g. while in overview.
 pub(crate) fn publish_controller_geometry(ctx: &mut Context<AppRoot>) {
     if !ctx.state.is_controller() {
         return;
     }
+    let geometry =
+        crate::layout::shared::SharedPaneGeometry::from_config(ctx.state.workspace_pane_config());
     let shown: Vec<bool> = (0..ctx.state.current().workspaces.len())
         .map(|index| ctx.state.shows_workspace(index))
         .collect();
     let attachment = ctx.state.current_mut();
-    let sizes: Vec<_> = attachment
-        .workspaces
-        .iter()
-        .zip(shown)
-        .filter(|(_, shown)| *shown)
-        .flat_map(|(workspace, _)| workspace.panes.iter())
-        .map(|pane| (pane.id, (pane.terminal.cols, pane.terminal.rows)))
-        .collect();
-    for (id, size) in sizes {
-        attachment
-            .pending_resizes
-            .entry((false, id))
-            .or_insert(size);
+    for (workspace, shown) in attachment.workspaces.iter().zip(shown) {
+        if !shown {
+            continue;
+        }
+        let spatial = workspace.layout_kind == crate::layout::model::LayoutKind::Spatial;
+        for pane in &workspace.panes {
+            let key = (false, pane.id);
+            if spatial
+                && !pane.floating
+                && !pane.fullscreen
+                && let Some(place) = pane.place
+            {
+                attachment
+                    .pending_resizes
+                    .insert(key, geometry.spatial_grid(place));
+            } else {
+                attachment
+                    .pending_resizes
+                    .entry(key)
+                    .or_insert((pane.terminal.cols, pane.terminal.rows));
+            }
+        }
     }
     if attachment.pending_resizes.is_empty() {
         return;

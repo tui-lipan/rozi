@@ -102,6 +102,9 @@ pub(crate) fn handle_key_routing(
         return (true, update);
     }
 
+    if let Some(update) = crate::ops::spatial::preview_key(ctx, key) {
+        return (true, update);
+    }
     match ctx.state.mode {
         Mode::Normal => {
             if ctx.state.shift_move_repeat {

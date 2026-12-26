@@ -313,6 +313,7 @@ pub(crate) fn is_layout_mutating(state: &crate::state::State, action: Action) ->
         | Action::FlipSplit
         | Action::AdjustRatio(_)
         | Action::EnterResizeMode
+        | Action::SpatialTidy
         | Action::ToggleLayout
         | Action::MoveToWorkspace(_)
         | Action::RelocateWorkspace(_)
@@ -682,6 +683,9 @@ fn dispatch_action(
             ctx.state.keybindings = None;
             ctx.state.show_palette = false;
             Update::full()
+        }
+        Action::SpatialOverview | Action::SpatialZoom(_) | Action::SpatialTidy => {
+            crate::ops::spatial::action(ctx, action)
         }
         Action::ToggleLayout => {
             // The palette's own entry already renders the active layout, so a toast beside it would

@@ -113,8 +113,9 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
             workspace,
             layout,
             master_ratio,
+            tidy,
             if_revision,
-        } => match crate::control::LayoutEdit::validate(layout, master_ratio) {
+        } => match crate::control::LayoutEdit::validate(layout, master_ratio, tidy) {
             Ok(edit) => layout_set(ctx, workspace, edit, if_revision),
             Err(response) => response,
         },
@@ -127,6 +128,7 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
             rect_fraction,
             split_ratio,
             width_ratio,
+            place,
             if_revision,
         } => match crate::control::PaneEdit::validate(
             floating,
@@ -136,6 +138,7 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
             rect_fraction,
             split_ratio,
             width_ratio,
+            place,
         ) {
             Ok(edit) => pane_set(ctx, target, edit, if_revision),
             Err(response) => response,
@@ -959,6 +962,18 @@ fn layout_change_reply(
     })
 }
 
+/// Spatial depends on the session retaining and validating absolute places.
+pub(crate) fn spatial_unavailable(state: &crate::state::State) -> Option<String> {
+    crate::input::capability_disabled_reason(
+        Some(crate::session::protocol::Capability::SpatialLayout),
+        state
+            .current()
+            .session_client
+            .as_ref()
+            .map(|client| client.capabilities()),
+    )
+}
+
 /// `layout set` from this UI. `workspace` is one-based.
 fn layout_set(
     ctx: &mut Context<AppRoot>,
@@ -973,11 +988,19 @@ fn layout_set(
     {
         return response;
     }
+    if (edit.kind == Some(crate::layout::model::LayoutKind::Spatial) || edit.tidy)
+        && let Some(reason) = spatial_unavailable(&ctx.state)
+    {
+        return ControlResponse::error_with(ControlErrorCode::Unsupported, reason);
+    }
     let mut layout =
         crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
     let mut changed = edit
         .kind
         .is_some_and(|kind| layout.set_layout_kind(index, kind));
+    if edit.tidy {
+        changed |= layout.tidy(index);
+    }
     if let Some(ratio) = edit.master_ratio {
         changed |= layout.set_master_ratio(index, ratio);
     }
@@ -988,7 +1011,13 @@ fn layout_set(
         workspace.last_directional_focus = None;
     }
     if changed && index == ctx.state.current().active_workspace {
+        ctx.state.commands_dirty = true;
         ctx.state.animation = crate::layout::anim::GeometryAnimation::AxisChange;
+        if !ctx.state.scratch_visible
+            && let Some(id) = ctx.state.focused_pane()
+        {
+            crate::ops::spatial::reveal(&mut ctx.state, id);
+        }
     }
     layout_change_reply(ctx, changed, index, layout)
 }
@@ -1009,6 +1038,11 @@ fn pane_set(
         Ok(found) => found,
         Err(response) => return response,
     };
+    if edit.place.is_some()
+        && let Some(reason) = spatial_unavailable(&ctx.state)
+    {
+        return ControlResponse::error_with(ControlErrorCode::Unsupported, reason);
+    }
     if edit.minimized.is_some()
         && let Some(reason) = crate::ops::minimize::unsupported_reason(&ctx.state)
     {
@@ -1034,19 +1068,32 @@ fn pane_set(
     let mut layout = before.clone();
     let changed = match layout.edit_pane(target, edit) {
         Ok(changed) => changed,
-        Err(error) => return ControlResponse::error(error.to_string()),
+        Err(error) => {
+            return ControlResponse::error_with(
+                ControlErrorCode::InvalidArgument,
+                error.to_string(),
+            );
+        }
     };
     let old = &before.workspaces[index].panes;
     let new = &layout.workspaces[index].panes;
     let moved = old
         .iter()
         .zip(new)
-        .any(|(a, b)| a.floating != b.floating || a.rect != b.rect);
+        .any(|(a, b)| a.floating != b.floating || a.rect != b.rect || a.place != b.place);
     let fullscreen_changed = old
         .iter()
         .zip(new)
         .any(|(a, b)| a.fullscreen != b.fullscreen);
     crate::layout::shared::reconcile_controller_layout(&mut ctx.state, &layout);
+    // A preview or hidden workspace has no live terminal size callback.
+    if changed
+        && edit.place.is_some()
+        && let Some(place) = layout.workspaces[index].spatial_place(target)
+    {
+        let (cols, rows) = layout.pane_geometry.spatial_grid(place);
+        crate::pane::pty_events::handle_pane_resize(ctx, target, cols, rows);
+    }
     apply_pane_edit_presentation(
         ctx,
         target,
@@ -4460,6 +4507,66 @@ mod tests {
         (backend, rx)
     }
 
+    #[test]
+    fn spatial_picker_previews_the_original_tiles_and_respects_the_server_capability() {
+        use crate::Msg;
+        use crate::layout::model::LayoutKind;
+        use crate::session::protocol::{Capabilities, Capability};
+        crate::test_support::on_large_stack(|| {
+            let (mut ui, _outbound) = shared_controller();
+            let index = |kind| LayoutKind::all().iter().position(|k| *k == kind).unwrap();
+            let spatial = index(LayoutKind::Spatial);
+            ui.dispatch(Msg::RunAction(crate::input::Action::OpenLayoutPicker))
+                .unwrap();
+            ui.dispatch(Msg::LayoutPickerSelect(index(LayoutKind::Monocle)))
+                .unwrap();
+            ui.dispatch(Msg::LayoutPickerSelect(spatial)).unwrap();
+            let workspace = ui.state().active_workspace_ref();
+            assert_eq!(workspace.layout_kind, LayoutKind::Spatial);
+            assert!(workspace.panes.iter().all(|p| p.place.unwrap().cols < 100));
+            ui.dispatch(Msg::CloseLayoutPicker).unwrap();
+            assert!(
+                ui.state()
+                    .active_workspace_ref()
+                    .panes
+                    .iter()
+                    .all(|p| p.place.is_none())
+            );
+
+            let client = ui.state_mut().current_mut().session_client.take().unwrap();
+            ui.state_mut().current_mut().session_client = Some(
+                client
+                    .with_capabilities(Capabilities::current().without(Capability::SpatialLayout)),
+            );
+            ui.dispatch(Msg::RunAction(crate::input::Action::OpenLayoutPicker))
+                .unwrap();
+            ui.dispatch(Msg::LayoutPickerSelect(spatial)).unwrap();
+            ui.dispatch(Msg::SelectLayout(spatial)).unwrap();
+            assert_eq!(
+                ui.state().active_workspace_ref().layout_kind,
+                LayoutKind::Dwindle
+            );
+            ui.dispatch(Msg::CloseLayoutPicker).unwrap();
+            let response = dispatch(
+                &mut ui,
+                ControlCommand::LayoutSet {
+                    workspace: 1,
+                    layout: Some(crate::control::ControlLayoutKind::Spatial),
+                    master_ratio: None,
+                    tidy: false,
+                    if_revision: None,
+                },
+            );
+            assert_eq!(response.code, Some(ControlErrorCode::Unsupported));
+            assert!(
+                response
+                    .error
+                    .unwrap()
+                    .contains(Capability::SpatialLayout.introduced_in())
+            );
+        });
+    }
+
     /// Whether each `CommitLayout` sent since the last drain was marked live.
     fn commit_liveness(rx: &mpsc::Receiver<ClientOutbound>) -> Vec<bool> {
         rx.try_iter()
@@ -4499,6 +4606,7 @@ mod tests {
                     workspace: 1,
                     layout: Some(crate::control::ControlLayoutKind::Grid),
                     master_ratio: None,
+                    tidy: false,
                     if_revision: None,
                 },
             );
@@ -4573,6 +4681,7 @@ mod tests {
             rect_fraction: None,
             split_ratio: None,
             width_ratio: None,
+            place: None,
             if_revision: None,
         }
     }
@@ -4729,6 +4838,7 @@ mod tests {
                     workspace: 1,
                     layout: Some(crate::control::ControlLayoutKind::Scrollable),
                     master_ratio: None,
+                    tidy: false,
                     if_revision: None,
                 },
             );
@@ -4786,12 +4896,14 @@ mod tests {
                 rect_fraction: None,
                 split_ratio,
                 width_ratio,
+                place: None,
                 if_revision: None,
             };
             let layout_set = |layout, master_ratio| ControlCommand::LayoutSet {
                 workspace: 1,
                 layout,
                 master_ratio,
+                tidy: false,
                 if_revision: None,
             };
             type Edit = fn(&mut crate::layout::shared::SharedLayout) -> bool;
@@ -4804,6 +4916,7 @@ mod tests {
                         None,
                         None,
                         Some(0.7),
+                        None,
                         None,
                     )
                     .unwrap();
@@ -4866,6 +4979,7 @@ mod tests {
                         rect_fraction: None,
                         split_ratio: None,
                         width_ratio: Some(0.5),
+                        place: None,
                         if_revision: None,
                     },
                     ControlErrorCode::InvalidArgument,
@@ -4905,6 +5019,7 @@ mod tests {
                                 None,
                                 None,
                                 None,
+                                None,
                             )
                             .unwrap(),
                         )
@@ -4917,6 +5032,7 @@ mod tests {
                             crate::control::PaneEdit::validate(
                                 None,
                                 Some(true),
+                                None,
                                 None,
                                 None,
                                 None,
@@ -5104,7 +5220,7 @@ mod tests {
                 let mut expected =
                     crate::layout::shared::shared_layout_from_state(backend.state(), canvas);
                 let edit = crate::control::PaneEdit::validate(
-                    floating, fullscreen, None, rect, None, None, None,
+                    floating, fullscreen, None, rect, None, None, None, None,
                 )
                 .expect("valid edit");
                 let expected_change = expected.edit_pane(target, edit).expect("server edit");
@@ -5133,6 +5249,7 @@ mod tests {
                     workspace: 1,
                     layout: Some(crate::control::ControlLayoutKind::Grid),
                     master_ratio: None,
+                    tidy: false,
                     if_revision: None,
                 },
             );
@@ -5191,6 +5308,7 @@ mod tests {
                         workspace: 1,
                         layout: Some(crate::control::ControlLayoutKind::Rows),
                         master_ratio: None,
+                        tidy: false,
                         if_revision: Some(4),
                     }
                 )),

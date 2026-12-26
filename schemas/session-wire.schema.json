@@ -3159,7 +3159,9 @@
         "columns",
         "rows",
         "scrollable",
-        "monocle"
+        "monocle",
+        "spatial",
+        "unknown"
       ],
       "type": "string"
     },
@@ -3226,7 +3228,7 @@
           "type": "object"
         },
         {
-          "description": "Set a workspace's tiling algorithm, its master share, or both. `workspace` is one-based.",
+          "description": "Choose a layout, set the master share or tidy a Spatial workspace. `workspace` is one-based.",
           "properties": {
             "cmd": {
               "const": "layout-set",
@@ -3259,6 +3261,10 @@
                 "null"
               ]
             },
+            "tidy": {
+              "description": "Pack Spatial tiles together without resizing them.",
+              "type": "boolean"
+            },
             "workspace": {
               "format": "uint",
               "minimum": 0,
@@ -3272,7 +3278,7 @@
           "type": "object"
         },
         {
-          "description": "Set one pane's floating, fullscreen, minimized, and floating-rect state. Omitted fields are left as\nthey are; a request that changes nothing succeeds with `changed: false`.",
+          "description": "Set one pane's state, size or position. Omitted fields are left as\nthey are; a request that changes nothing succeeds with `changed: false`.",
           "properties": {
             "cmd": {
               "const": "pane-set",
@@ -3304,6 +3310,17 @@
                 "boolean",
                 "null"
               ]
+            },
+            "place": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Place"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Absolute place of a Spatial tile in canvas cells."
             },
             "rect": {
               "anyOf": [
@@ -3422,7 +3439,7 @@
           "type": "object"
         },
         {
-          "description": "Scroll a Scrollable strip so a pane is in view, without moving focus. The viewport is\nclient-local, so only a UI answers; the shared layout and its revision do not change.",
+          "description": "Bring a pane into view in Scrollable or Spatial, without moving focus. The viewport is\nclient-local, so only a UI answers; the shared layout and its revision do not change.",
           "properties": {
             "cmd": {
               "const": "pane-reveal",
@@ -6716,6 +6733,17 @@
           "description": "A pinned pane is floating and moves with the controlling client to every workspace it\nswitches to.",
           "type": "boolean"
         },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Saved position and size on the Spatial canvas, retained in other layouts."
+        },
         "rect": {
           "$ref": "#/$defs/CellRect",
           "description": "Placement on the canonical canvas, in cells, without gaps, borders, or the workbar - those\nare each client's own presentation. Every pane in Monocle shares one rect."
@@ -7296,6 +7324,37 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "Place": {
+      "properties": {
+        "cols": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "x": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "y": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "cols",
+        "rows"
       ],
       "type": "object"
     },
@@ -9771,6 +9830,17 @@
           "description": "Carried to whichever workspace the controller switches to. Only a floating pane is pinned.",
           "type": "boolean"
         },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Outer cell rectangle on the spatial canvas, remembered while another layout is active."
+        },
         "profile_name": {
           "type": [
             "string",
@@ -9941,6 +10011,10 @@
             "integer",
             "null"
           ]
+        },
+        "spatial": {
+          "description": "Places are active. The wire layout stays Grid for clients without spatial-layout.",
+          "type": "boolean"
         },
         "split_ratios": {
           "items": {
@@ -11022,6 +11096,7 @@
     "send-mouse",
     "session-publish",
     "session-sharing",
+    "spatial-layout",
     "spawn-agent-resume",
     "split-direction",
     "window-workspaces",

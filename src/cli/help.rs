@@ -228,8 +228,12 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "Show workspaces and where each pane sits",
             ),
             row(
-                "layout set --workspace <1-9> [<LAYOUT>] [--master-ratio <R>]",
-                "Set a workspace's layout or master share",
+                "layout set --workspace <1-9> [<LAYOUT>]",
+                "Set a workspace's layout",
+            ),
+            row(
+                "    [--master-ratio <R> | --tidy] [--if-revision <N>]",
+                "Set a master share or tidy Spatial tiles",
             ),
             row("pane set --target <ID> [--floating B] [--fullscreen B]", ""),
             row(
@@ -237,7 +241,11 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "",
             ),
             row(
-                "    [--split-ratio <R> | --width-ratio <R>] [--if-revision <N>]",
+                "    [--split-ratio <R> | --width-ratio <R> | --place X,Y,COLS,ROWS]",
+                "",
+            ),
+            row(
+                "    [--if-revision <N>]",
                 "Place, size, minimize, or fullscreen a pane",
             ),
             row(

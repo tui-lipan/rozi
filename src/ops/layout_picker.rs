@@ -20,8 +20,47 @@ fn current_layout(ctx: &Context<AppRoot>) -> (usize, LayoutKind) {
 /// Apply a layout for live preview. Only the client that may actually reshape the layout previews:
 /// a follower cannot, and would only see its highlight flicker as server pushes overwrite it.
 fn preview_layout(ctx: &mut Context<AppRoot>, kind: LayoutKind) {
-    if ctx.state.scratch_visible || ctx.state.is_controller() {
-        set_layout(ctx, kind, false);
+    if !ctx.state.scratch_visible && !ctx.state.is_controller() {
+        return;
+    }
+    if kind == LayoutKind::Spatial {
+        if crate::ops::control::spatial_unavailable(&ctx.state).is_some() {
+            return;
+        }
+        // Explode the layout the user came from, even after previewing other rows.
+        if let Some(original) = ctx
+            .state
+            .layout_picker
+            .as_ref()
+            .map(|picker| picker.original)
+            && ctx.state.active_workspace_ref().layout_kind != kind
+            && original != kind
+        {
+            set_layout(ctx, original, false);
+            let fresh = ctx
+                .state
+                .active_workspace_ref()
+                .panes
+                .iter()
+                .filter(|pane| !pane.floating && pane.place.is_none())
+                .map(|pane| pane.id)
+                .collect();
+            if let Some(picker) = ctx.state.layout_picker.as_mut() {
+                picker.preview_places = fresh;
+            }
+        }
+    }
+    set_layout(ctx, kind, false);
+    if kind != LayoutKind::Spatial
+        && let Some(picker) = ctx.state.layout_picker.as_mut()
+        && !picker.preview_places.is_empty()
+    {
+        let fresh = std::mem::take(&mut picker.preview_places);
+        for pane in &mut ctx.state.active_workspace_mut().panes {
+            if fresh.contains(&pane.id) {
+                pane.place = None;
+            }
+        }
     }
 }
 
@@ -40,12 +79,16 @@ pub(crate) fn open_layout_picker(ctx: &mut Context<AppRoot>) -> Update {
 
 pub(crate) fn cancel_layout_picker(ctx: &mut Context<AppRoot>) -> Update {
     // Leaving without committing restores the layout the picker previewed away from.
-    if let Some(picker) = ctx.state.layout_picker.take() {
-        let (_, current) = current_layout(ctx);
-        if current != picker.original {
-            preview_layout(ctx, picker.original);
-        }
+    if let Some(original) = ctx
+        .state
+        .layout_picker
+        .as_ref()
+        .map(|picker| picker.original)
+        && ctx.state.active_workspace_ref().layout_kind != original
+    {
+        preview_layout(ctx, original);
     }
+    ctx.state.layout_picker = None;
     ctx.state.show_layout_picker = false;
     ctx.state.commands_dirty = true;
     request_current_pane_focus(ctx);
@@ -78,12 +121,16 @@ pub(crate) fn select_layout(ctx: &mut Context<AppRoot>, index: usize) -> Update 
     let Some(kind) = LayoutKind::all().get(index).copied() else {
         return Update::none();
     };
+    if kind == LayoutKind::Spatial && crate::ops::control::spatial_unavailable(&ctx.state).is_some()
+    {
+        return Update::none();
+    }
     ctx.state.show_layout_picker = false;
-    ctx.state.layout_picker = None;
     ctx.state.commands_dirty = true;
     // A follower cannot reshape the shared layout: nudge it to take control and leave the layout
     // untouched, exactly as the cycle command does through `is_layout_mutating`.
     if !ctx.state.scratch_visible && crate::ops::session::nudge_if_follower(ctx) {
+        ctx.state.layout_picker = None;
         request_current_pane_focus(ctx);
         return Update::full();
     }
@@ -91,7 +138,8 @@ pub(crate) fn select_layout(ctx: &mut Context<AppRoot>, index: usize) -> Update 
     if !ctx.state.scratch_visible {
         ctx.state.current_mut().engaged = true;
     }
-    set_layout(ctx, kind, false);
+    preview_layout(ctx, kind);
+    ctx.state.layout_picker = None;
     request_current_pane_focus(ctx);
     Update::full()
 }

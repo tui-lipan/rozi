@@ -1435,6 +1435,9 @@ impl SaveProfileState {
 pub struct LayoutPickerState {
     pub selected: usize,
     pub original: crate::layout::model::LayoutKind,
+    /// Tiles placed for the first time by a Spatial preview. Discard these on cancel so
+    /// the first real switch still spreads out the user's then-current arrangement.
+    pub preview_places: HashSet<PaneId>,
     pub query: String,
 }
 
@@ -1443,6 +1446,7 @@ impl LayoutPickerState {
         Self {
             selected,
             original,
+            preview_places: HashSet::new(),
             query: String::new(),
         }
     }

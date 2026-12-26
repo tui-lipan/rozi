@@ -6,6 +6,69 @@ use super::*;
 use crate::state::State;
 
 impl SharedPaneGeometry {
+    pub(crate) fn tile_gap(self) -> crate::layout::model::TileGap {
+        use crate::layout::model::TileGap;
+        use crate::pane::chrome::PaneBorderMode;
+        match self.border_mode {
+            PaneBorderMode::Separate => TileGap::DEFAULT,
+            PaneBorderMode::Merged => TileGap {
+                horizontal: -1.0,
+                vertical: if self.show_titles && self.titlebar.takes_outer_row() {
+                    0.0
+                } else {
+                    -1.0
+                },
+            },
+            PaneBorderMode::None => TileGap {
+                horizontal: 0.0,
+                vertical: 0.0,
+            },
+            PaneBorderMode::Dividers => TileGap {
+                horizontal: 1.0,
+                vertical: 1.0,
+            },
+        }
+    }
+
+    fn tiled_chrome(self) -> (u16, u16) {
+        use crate::pane::chrome::PaneTitlebarMode;
+        let frame: u16 = if self.border_mode.draws_frames() {
+            2
+        } else {
+            0
+        };
+        // A borderless Frame gives its title the first interior row. Spatial
+        // panes keep that row even when another tile sits just above them.
+        let title = u16::from(
+            self.show_titles
+                && (frame == 0
+                    || matches!(
+                        self.titlebar,
+                        PaneTitlebarMode::Bar | PaneTitlebarMode::Inset
+                    )),
+        );
+        let (top, right, bottom, left) = self.padding;
+        (
+            frame.saturating_add(left).saturating_add(right),
+            (frame + title).saturating_add(top).saturating_add(bottom),
+        )
+    }
+
+    /// The grid a spatial tile exposes after its chrome, independent of any client's view.
+    pub(crate) fn spatial_grid(self, place: crate::layout::spatial::Place) -> (u16, u16) {
+        let (width, height) = self.tiled_chrome();
+        (
+            place.cols.saturating_sub(width).max(1),
+            place.rows.saturating_sub(height).max(1),
+        )
+    }
+
+    /// Outer tile size for a detached program's known grid.
+    pub(crate) fn tile_size(self, grid: (u16, u16)) -> (u16, u16) {
+        let (width, height) = self.tiled_chrome();
+        (grid.0.saturating_add(width), grid.1.saturating_add(height))
+    }
+
     pub fn from_config(pane: crate::config::PaneConfig) -> Self {
         let top_gap = if pane.show_workbar && pane.workbar_gap {
             if pane.workbar_at_bottom { -1 } else { 1 }
@@ -125,7 +188,8 @@ pub(super) fn shared_workspace_from_state(
     let tree = crate::layout::effective_tile_tree(workspace, None)
         .as_ref()
         .and_then(|tree| from_dwindle(tree, &|id| Some(id)));
-    SharedWorkspace {
+    let mut document = SharedWorkspace {
+        spatial: workspace.layout_kind == crate::layout::model::LayoutKind::Spatial,
         index,
         name: workspace.name.clone(),
         synchronized: workspace.synchronized,
@@ -138,6 +202,7 @@ pub(super) fn shared_workspace_from_state(
             .iter()
             .filter(|pane| !pane.closing)
             .map(|pane| SharedPane {
+                place: pane.place,
                 pane_id: pane.id,
                 generation: pane.pty_generation,
                 title: pane.identity.custom_title.clone(),
@@ -161,7 +226,16 @@ pub(super) fn shared_workspace_from_state(
         window: workspace.window,
         reopen: workspace.reopen,
         canvas: workspace.canvas,
+    };
+    if document.spatial
+        && document
+            .panes
+            .iter()
+            .any(|pane| !pane.floating && pane.place.is_none())
+    {
+        document.fill_places(workspace.focused_pane, (canvas_cols, canvas_rows));
     }
+    document
 }
 
 #[cfg(test)]
@@ -245,8 +319,10 @@ mod tests {
             LayoutKind::Rows,
             LayoutKind::Scrollable,
             LayoutKind::Monocle,
+            LayoutKind::Spatial,
         ] {
             state.current_mut().workspaces[0].layout_kind = kind;
+            state.current_mut().workspaces[0].ensure_places(None, canvas);
             let bounds = FloatRect {
                 x: 0.0,
                 y: 0.0,
@@ -332,6 +408,7 @@ mod tests {
                 canvas_cols: 80,
                 canvas_rows: 24,
                 workspaces: vec![SharedWorkspace {
+                    spatial: false,
                     index: 0,
                     name: None,
                     synchronized: false,
@@ -340,6 +417,7 @@ mod tests {
                     split_ratios: Vec::new(),
                     tree: None,
                     panes: vec![SharedPane {
+                        place: None,
                         pane_id: 1,
                         generation: 1,
                         title: None,

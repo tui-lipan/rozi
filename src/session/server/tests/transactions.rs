@@ -252,6 +252,13 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
         for id in [1, 2, 3] {
             let mut pane = crate::state::Pane::new(id, 7, FloatRect::default());
             pane.pty_generation = 1;
+            // A saved place survives edits in another layout, and is used on re-entry.
+            pane.place = Some(crate::layout::spatial::Place {
+                x: (id as i32 - 1) * 90,
+                y: 0,
+                cols: 80,
+                rows: 24,
+            });
             ui.state_mut().current_mut().workspaces[0].panes.push(pane);
         }
         let bounds = ui.state().canvas_bounds_from_terminal_viewport(viewport);
@@ -283,6 +290,7 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
             rect_fraction: None,
             split_ratio,
             width_ratio,
+            place: None,
             if_revision: None,
         };
         let commands = [
@@ -290,37 +298,74 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
                 workspace: 1,
                 layout: Some(K::Master),
                 master_ratio: None,
+                tidy: false,
                 if_revision: None,
             },
             C::LayoutSet {
                 workspace: 1,
                 layout: None,
                 master_ratio: Some(f64::from(crate::layout::model::DEFAULT_RATIO)),
+                tidy: false,
                 if_revision: None,
             },
             C::LayoutSet {
                 workspace: 1,
                 layout: None,
                 master_ratio: Some(f64::from(crate::layout::model::DEFAULT_RATIO)),
+                tidy: false,
                 if_revision: None,
             },
             C::LayoutSet {
                 workspace: 1,
                 layout: Some(K::Master),
                 master_ratio: Some(0.65),
+                tidy: false,
                 if_revision: None,
             },
             C::LayoutSet {
                 workspace: 1,
                 layout: Some(K::Scrollable),
                 master_ratio: None,
+                tidy: false,
                 if_revision: None,
             },
             pane_edit(None, None, None, Some(0.7)),
             C::LayoutSet {
                 workspace: 1,
+                layout: Some(K::Spatial),
+                master_ratio: None,
+                tidy: false,
+                if_revision: None,
+            },
+            C::PaneSet {
+                target: 2,
+                floating: None,
+                fullscreen: None,
+                minimized: None,
+                rect: None,
+                rect_fraction: None,
+                split_ratio: None,
+                width_ratio: None,
+                place: Some(crate::layout::spatial::Place {
+                    x: -120,
+                    y: -12,
+                    cols: 100,
+                    rows: 22,
+                }),
+                if_revision: None,
+            },
+            C::LayoutSet {
+                workspace: 1,
+                layout: None,
+                master_ratio: None,
+                tidy: true,
+                if_revision: None,
+            },
+            C::LayoutSet {
+                workspace: 1,
                 layout: Some(K::Dwindle),
                 master_ratio: None,
+                tidy: false,
                 if_revision: None,
             },
             pane_edit(None, None, Some(0.6), None),
@@ -339,6 +384,7 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
                 }),
                 split_ratio: None,
                 width_ratio: None,
+                place: None,
                 if_revision: None,
             },
             pane_edit(Some(false), Some(false), None, None),
@@ -368,6 +414,15 @@ fn ui_and_headless_control_commit_identical_documents_for_shared_edits() {
             .unwrap();
             let response = response.recv().unwrap();
             assert!(response.ok, "UI {command:?}: {response:?}");
+            if let C::PaneSet {
+                place: Some(place), ..
+            } = &command
+            {
+                let workspace = &response.data.as_ref().unwrap()["workspace"];
+                assert_eq!(workspace["layout"], "spatial");
+                assert_eq!(workspace["panes"][1]["place"], serde_json::json!(place));
+                assert_eq!(workspace["panes"][1]["rect"]["x"], -120);
+            }
             let messages = server.handle_session_control(
                 99,
                 "parity".into(),

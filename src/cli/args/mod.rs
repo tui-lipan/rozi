@@ -3092,6 +3092,7 @@ mod tests {
                 workspace: 2,
                 layout: Some(control::ControlLayoutKind::Master),
                 master_ratio: None,
+                tidy: false,
                 if_revision: Some(7),
             }
         );
@@ -3120,6 +3121,7 @@ mod tests {
                 rect_fraction: None,
                 split_ratio: None,
                 width_ratio: None,
+                place: None,
                 if_revision: None,
             }
         );
@@ -3186,6 +3188,7 @@ mod tests {
                 workspace: 1,
                 layout: None,
                 master_ratio: Some(0.6),
+                tidy: false,
                 if_revision: None,
             }
         );
@@ -3199,7 +3202,42 @@ mod tests {
         };
         assert_eq!((split_ratio, width_ratio), (Some(0.65), None));
 
+        let spatial = command(&["layout", "set", "--workspace", "2", "spatial", "--tidy"]);
+        assert!(matches!(
+            spatial,
+            control::ControlCommand::LayoutSet {
+                layout: Some(control::ControlLayoutKind::Spatial),
+                tidy: true,
+                ..
+            }
+        ));
+        let placed = command(&["pane", "set", "--target", "4", "--place", "-100,-20,80,24"]);
+        assert!(matches!(
+            placed,
+            control::ControlCommand::PaneSet {
+                place: Some(crate::layout::spatial::Place {
+                    x: -100,
+                    y: -20,
+                    cols: 80,
+                    rows: 24
+                }),
+                ..
+            }
+        ));
+        for command in [
+            spatial,
+            placed,
+            command(&["layout", "set", "--workspace", "2", "--tidy"]),
+        ] {
+            assert_eq!(
+                command.required_session_capability(),
+                Some(crate::session::protocol::Capability::SpatialLayout)
+            );
+        }
+
         for refused in [
+            &["pane", "set", "--target", "4", "--place", "1.5,2,80,24"][..],
+            &["layout", "set", "--workspace", "2", "--tidy", "--tidy"],
             &["layout", "set", "--workspace", "1"][..],
             &[
                 "layout",

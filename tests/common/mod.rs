@@ -588,6 +588,7 @@ pub(crate) fn spawn_placement(
             canvas_rows: 24,
             pane_geometry: Default::default(),
             workspaces: vec![SharedWorkspace {
+                spatial: false,
                 index: 0,
                 name: None,
                 synchronized: false,
@@ -598,6 +599,7 @@ pub(crate) fn spawn_placement(
                 panes: panes
                     .iter()
                     .map(|(id, generation)| SharedPane {
+                        place: None,
                         pane_id: *id,
                         generation: *generation,
                         title: None,

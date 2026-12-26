@@ -30,6 +30,8 @@ pub struct Workspace {
     pub focused_pane: Option<PaneId>,
     pub synchronized: bool,
     pub layout_kind: LayoutKind,
+    /// Client-local camera. Never included in the layout document.
+    pub spatial: crate::layout::spatial::SpatialView,
     pub start_axis: SplitAxis,
     pub split_ratios: Vec<f32>,
     pub last_move_swap: Option<MoveSwapHint>,
@@ -70,6 +72,7 @@ impl Workspace {
             focused_pane: None,
             synchronized: false,
             layout_kind: LayoutKind::DEFAULT,
+            spatial: Default::default(),
             start_axis: SplitAxis::start_for_workspace(index),
             split_ratios: LayoutKind::default_split_ratios(),
             last_move_swap: None,
@@ -110,5 +113,57 @@ impl Workspace {
             .filter(|pane| !pane.floating && !pane.closing)
             .map(|pane| pane.id)
             .collect()
+    }
+}
+
+impl Workspace {
+    pub fn ensure_places(&mut self, anchor: Option<PaneId>, size: (u16, u16)) {
+        self.ensure_sized_places(anchor, size, None);
+    }
+
+    pub(crate) fn ensure_sized_places(
+        &mut self,
+        anchor: Option<PaneId>,
+        canvas: (u16, u16),
+        requested: Option<(u16, u16)>,
+    ) {
+        if self.layout_kind != LayoutKind::Spatial {
+            return;
+        }
+        crate::layout::spatial::fill_places(
+            self.panes
+                .iter_mut()
+                .filter(|p| !p.floating && !p.closing)
+                .map(|p| (p.id, &mut p.place)),
+            anchor,
+            Some(canvas),
+            requested,
+        );
+    }
+
+    pub(crate) fn other_places(&self, id: PaneId) -> Vec<crate::layout::spatial::Place> {
+        self.panes
+            .iter()
+            .filter(|p| p.id != id && !p.closing && !p.floating)
+            .filter_map(|p| p.place)
+            .collect()
+    }
+
+    pub(crate) fn resize_spatial(
+        &mut self,
+        id: PaneId,
+        corner: crate::layout::model::ResizeCorner,
+        dx: f32,
+        dy: f32,
+    ) {
+        let others = self.other_places(id);
+        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && !p.floating)
+            && let Some(start) = pane.place
+        {
+            let next = start.resized(corner, dx.round() as i32, dy.round() as i32, &others);
+            if next.valid() {
+                pane.place = Some(next);
+            }
+        }
     }
 }

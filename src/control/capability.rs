@@ -129,6 +129,8 @@ pub enum ControlCapability {
     /// `description`, `choices`, `min`, `max`) and `settings` on `[[sidebar_tabs]]`, offered in the tab
     /// settings picker. An older binary rejects both.
     SidebarTabSettings,
+    /// Spatial workspaces support signed cell places and tidying.
+    SpatialLayout,
     /// `new-pane` honors `direction`, splitting right or down. An older binary ignores the field and
     /// follows the tile's shape.
     SplitDirection,
@@ -142,7 +144,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 51] = [
+    pub const ALL: [ControlCapability; 52] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -191,6 +193,7 @@ impl ControlCapability {
         ControlCapability::SessionSubscribe,
         ControlCapability::SidebarStreams,
         ControlCapability::SidebarTabSettings,
+        ControlCapability::SpatialLayout,
         ControlCapability::SplitDirection,
         ControlCapability::SplitPlacement,
         ControlCapability::SplitSize,
@@ -247,6 +250,7 @@ impl ControlCapability {
             ControlCapability::SessionSubscribe => "session-subscribe",
             ControlCapability::SidebarStreams => "sidebar-streams",
             ControlCapability::SidebarTabSettings => "sidebar-tab-settings",
+            ControlCapability::SpatialLayout => "spatial-layout",
             ControlCapability::SplitDirection => "split-direction",
             ControlCapability::SplitPlacement => "split-placement",
             ControlCapability::SplitSize => "split-size",

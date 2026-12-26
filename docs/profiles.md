@@ -162,7 +162,7 @@ workspace `0`, and out-of-range workspace entries are ignored.
 | `index` | integer | Zero-based workspace number. |
 | `name` | string | Optional workspace name. |
 | `synchronized` | boolean | Whether terminal input is synchronized across eligible panes. Defaults to `false`. |
-| `layout` | string | `dwindle`, `master`, `grid`, `columns`, `rows`, `scrollable`, or `monocle`. |
+| `layout` | string | `dwindle`, `master`, `grid`, `columns`, `rows`, `scrollable`, `monocle`, or `spatial`. |
 | `split_ratios` | array of numbers | Stored layout ratios. Usually written by capture. |
 | `focused_pane` | integer | Pane `id` to focus. |
 | `tree` | table | Optional Dwindle split tree. |
@@ -213,6 +213,7 @@ pane = 1
 | `pinned` | boolean | Pin the pane so it follows you to every workspace. Applies only to a floating pane that is not fullscreen. |
 | `minimized` | boolean | Start the pane minimized to the corner tray. Applies only to a floating pane that is not fullscreen. |
 | `rect` | table | Floating rectangle with `x`, `y`, `w`, and `h` numbers. |
+| `place` | table | Saved [Spatial](layouts-and-panes.md#spatial) position and size in cells, for example `{ x = -80, y = 0, cols = 80, rows = 24 }`. Omit it to let rozi find space. |
 | `scrollable_width` | number | Column width in the Scrollable layout, as a fraction of the viewport. Defaults to `0.45`; clamped to `0.20`–`0.80`. |
 
 ## What capture saves

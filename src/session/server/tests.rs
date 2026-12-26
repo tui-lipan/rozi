@@ -923,6 +923,7 @@ fn attach_seeds_prioritize_visible_workspace_panes_deterministically() {
     };
 
     let shared_pane = |pane_id: PaneId| SharedPane {
+        place: None,
         pane_id,
         generation: 1,
         title: None,
@@ -939,6 +940,7 @@ fn attach_seeds_prioritize_visible_workspace_panes_deterministically() {
         scrollable_width: crate::layout::model::DEFAULT_SCROLLABLE_WIDTH,
     };
     let workspace = |index: usize, window: Option<u64>, panes: &[PaneId]| SharedWorkspace {
+        spatial: false,
         index,
         name: None,
         synchronized: false,
@@ -3753,6 +3755,33 @@ fn non_controller_commit_is_ignored() {
 }
 
 #[test]
+fn legacy_controller_keeps_spatial_places_and_gets_a_grid_fallback() {
+    use crate::layout::model::LayoutKind;
+    let mut server = SessionServer::new_named("mixed");
+    let (writer, _stream) = attach_client(&mut server);
+    server.panes.insert(1, test_pane(1));
+    let mut layout = shared_layout_for_panes(&[(1, 1)]);
+    layout.set_layout_kind(0, LayoutKind::Spatial);
+    let place = layout.workspaces[0].panes[0].place.unwrap();
+    server.handle_commit_layout(writer, 0, layout.clone(), false);
+    let legacy = protocol::Capabilities::current().without(protocol::Capability::SpatialLayout);
+    server.client_mut(writer).unwrap().capabilities = legacy.clone();
+    layout.strip_unsupported(&legacy);
+    layout.canvas_cols = 40;
+    assert_eq!(layout.layout_kind_of(0), LayoutKind::Grid);
+    server.handle_commit_layout(writer, 1, layout, false);
+    let mut next = server.layout.clone().unwrap();
+    assert_eq!(next.canvas_cols, 40);
+    server.client_mut(writer).unwrap().capabilities = protocol::Capabilities::current();
+    next.workspaces[0].name = Some("back".into());
+    server.handle_commit_layout(writer, 2, next, false);
+    assert_eq!(server.layout_rev, 3);
+    let restored = server.layout.as_ref().unwrap();
+    assert_eq!(restored.layout_kind_of(0), LayoutKind::Spatial);
+    assert_eq!(restored.workspaces[0].panes[0].place, Some(place));
+}
+
+#[test]
 fn controller_commit_increments_rev_and_broadcasts_author() {
     let mut server = SessionServer::new_named("dev");
     let (controller, _s1) = attach_client(&mut server);
@@ -3911,6 +3940,7 @@ pub(super) fn shared_layout_for_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
         canvas_cols: 80,
         canvas_rows: 24,
         workspaces: vec![crate::layout::shared::SharedWorkspace {
+            spatial: false,
             index: 0,
             name: None,
             synchronized: false,
@@ -3921,6 +3951,7 @@ pub(super) fn shared_layout_for_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
             panes: panes
                 .iter()
                 .map(|(pane_id, generation)| crate::layout::shared::SharedPane {
+                    place: None,
                     pane_id: *pane_id,
                     generation: *generation,
                     title: None,
@@ -6063,13 +6094,16 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
             },
         );
     }
-    server.layout = Some(SharedLayout {
-        version: SHARED_LAYOUT_VERSION,
-        pane_geometry: Default::default(),
-        canvas_cols: 20,
-        canvas_rows: 5,
-        workspaces: Vec::new(),
-    });
+    let mut layout = shared_layout_for_panes(&[(1, 1)]);
+    layout.set_layout_kind(0, crate::layout::model::LayoutKind::Spatial);
+    let place = crate::layout::spatial::Place {
+        x: -40,
+        y: 30,
+        cols: 22,
+        rows: 8,
+    };
+    layout.workspaces[0].panes[0].place = Some(place);
+    server.layout = Some(layout);
     server.mark_dirty();
     server.maybe_snapshot().unwrap();
     server.wait_for_snapshots().unwrap();
@@ -6098,6 +6132,9 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
 
     let mut restored = SessionServer::new_named_with_settings("dev", settings);
     assert_eq!(restored.restore().unwrap(), 1);
+    let workspace = &restored.layout.as_ref().unwrap().workspaces[0];
+    assert!(workspace.spatial);
+    assert_eq!(workspace.panes[0].place, Some(place));
     assert!(restored.panes.contains_key(&1));
     assert!(!restored.panes.contains_key(&2));
     assert!(!restored.panes.contains_key(&crate::pane::id::POPUP_PANE_ID));
@@ -9430,6 +9467,7 @@ impl EventParityHarness {
             canvas_cols: 80,
             canvas_rows: 24,
             workspaces: vec![crate::layout::shared::SharedWorkspace {
+                spatial: false,
                 index: 0,
                 name: None,
                 synchronized: false,
@@ -9438,6 +9476,7 @@ impl EventParityHarness {
                 split_ratios: Vec::new(),
                 tree: Some(crate::layout::shared::SharedTree::Leaf { pane: 1 }),
                 panes: vec![crate::layout::shared::SharedPane {
+                    place: None,
                     pane_id: 1,
                     generation: 1,
                     title: None,

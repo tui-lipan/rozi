@@ -103,6 +103,14 @@ impl SessionServer {
                 protocol::Capability::ControllerRelay.introduced_in()
             ));
         }
+        if let Some(capability) = request.command.required_session_capability()
+            && !client.capabilities.supports(capability)
+        {
+            return refusal(format!(
+                "this request needs the controlling client on rozi ≥ {}",
+                capability.introduced_in()
+            ));
+        }
         if !client.access.allows(protocol::Permission::Layout) {
             return refusal(format!(
                 "client {controller} holds layout control of session `{session}` read-only and cannot change the layout"
@@ -376,6 +384,35 @@ mod tests {
         );
         clear_outboxes(&mut server, &[controller]);
         assert!(decode_outbox_controls(server.client(controller).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn an_older_controller_never_receives_an_unknown_layout() {
+        let (mut server, _, requester) =
+            leased(Capabilities::current().without(protocol::Capability::SpatialLayout));
+        let mut request = split(None);
+        request.command = ControlCommand::LayoutSet {
+            workspace: 1,
+            layout: Some(crate::control::ControlLayoutKind::Spatial),
+            master_ratio: None,
+            tidy: false,
+            if_revision: None,
+        };
+        let messages = ask(&mut server, requester, request);
+        let [(Target::Sender, ServerMessage::SessionControlResult { response, .. })] =
+            messages.as_slice()
+        else {
+            panic!("expected a refusal, got {messages:?}");
+        };
+        assert_eq!(response.code, Some(ControlErrorCode::NotController));
+        assert!(
+            response
+                .error
+                .as_deref()
+                .unwrap()
+                .contains(protocol::Capability::SpatialLayout.introduced_in())
+        );
+        assert!(!server.controller_relays.holds(requester));
     }
 
     #[test]

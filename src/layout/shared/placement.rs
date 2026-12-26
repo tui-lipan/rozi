@@ -45,7 +45,15 @@ impl<'a> SharedTileSource<'a> {
 
 impl crate::layout::TileSource for SharedTileSource<'_> {
     fn layout_kind(&self) -> crate::layout::model::LayoutKind {
-        self.workspace.layout.into()
+        self.workspace.layout_kind()
+    }
+
+    fn place(&self, id: PaneId) -> Option<crate::layout::spatial::Place> {
+        self.workspace
+            .panes
+            .iter()
+            .find(|pane| pane.pane_id == id)?
+            .place
     }
 
     fn start_axis(&self) -> crate::layout::model::SplitAxis {

@@ -8,7 +8,7 @@ use super::{ListFormat, parse_list_format, require_value};
 type Parsed = std::result::Result<(ControlCommand, Option<ListFormat>), String>;
 
 /// `layout get [--workspace <1-9>]` and
-/// `layout set --workspace <1-9> [<LAYOUT>] [--master-ratio <R>] [--if-revision <N>]`.
+/// `layout set --workspace <1-9> [<LAYOUT>] [--master-ratio <R> | --tidy] [--if-revision <N>]`.
 pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Parsed {
     let subcommand = iter
         .next()
@@ -25,10 +25,12 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
     let mut flags = Flags::new(command);
     let mut layout = None;
     let mut master_ratio = None;
+    let mut tidy = None;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--workspace" => flags.workspace(iter)?,
             "--if-revision" if command == "layout set" => flags.if_revision(iter)?,
+            "--tidy" if command == "layout set" => once(&mut tidy, true, "--tidy")?,
             "--master-ratio" if command == "layout set" => once(
                 &mut master_ratio,
                 parse_ratio(iter, "--master-ratio")?,
@@ -38,7 +40,7 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
             value if command == "layout set" && !value.starts_with('-') && layout.is_none() => {
                 layout = Some(ControlLayoutKind::parse(value).ok_or_else(|| {
                     format!(
-                        "unknown layout `{value}`; expected dwindle, master, grid, columns, rows, scrollable, or monocle"
+                        "unknown layout `{value}`; expected dwindle, master, grid, columns, rows, scrollable, monocle, or spatial"
                     )
                 })?);
             }
@@ -57,9 +59,9 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
     let workspace = workspace.ok_or_else(|| {
         "layout set requires --workspace; a script names the workspace it reshapes".to_string()
     })?;
-    if layout.is_none() && master_ratio.is_none() {
+    if layout.is_none() && master_ratio.is_none() && tidy.is_none() {
         return Err(
-            "layout set requires a layout (dwindle, master, grid, columns, rows, scrollable, or monocle), --master-ratio, or both"
+            "layout set requires a layout (dwindle, master, grid, columns, rows, scrollable, monocle, or spatial), --master-ratio, or --tidy"
                 .to_string(),
         );
     }
@@ -68,6 +70,7 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
             workspace,
             layout,
             master_ratio,
+            tidy: tidy.unwrap_or(false),
             if_revision,
         },
         format,
@@ -77,7 +80,7 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
 /// `pane set|move|swap|close|reveal --target <ID> ...`.
 ///
 /// `set` takes `[--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H]
-/// [--rect-fraction X,Y,W,H]`,
+/// [--rect-fraction X,Y,W,H] [--place X,Y,COLS,ROWS]`,
 /// `move` takes `--workspace <1-9>`, and `swap` takes `--with <ID>`. Every one but `reveal`, which
 /// changes only this UI's view, takes `[--if-revision N]`.
 pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed {
@@ -106,6 +109,7 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
     let mut rect_fraction = None;
     let mut split_ratio = None;
     let mut width_ratio = None;
+    let mut place = None;
     let setting = command == "pane set";
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -127,6 +131,7 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
                 parse_bool(iter, "--minimized")?,
                 "--minimized",
             )?,
+            "--place" if setting => once(&mut place, parse_place(iter)?, "--place")?,
             "--rect" if setting => once(&mut rect, parse_cell_rect(iter)?, "--rect")?,
             "--rect-fraction" if setting => once(
                 &mut rect_fraction,
@@ -162,6 +167,7 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
             rect_fraction,
             split_ratio,
             width_ratio,
+            place,
             if_revision,
         },
         "pane move" => ControlCommand::PaneMove {
@@ -292,6 +298,20 @@ fn parse_cell_rect(iter: &mut impl Iterator<Item = String>) -> Result<CellRect, 
         y: parts[1].parse().map_err(|_| invalid())?,
         width: parts[2].parse().map_err(|_| invalid())?,
         height: parts[3].parse().map_err(|_| invalid())?,
+    })
+}
+
+fn parse_place(
+    iter: &mut impl Iterator<Item = String>,
+) -> Result<crate::layout::spatial::Place, String> {
+    let parts = four_values(iter, "--place")?;
+    let invalid =
+        || "--place requires whole cells X,Y,COLS,ROWS with positive COLS and ROWS".to_string();
+    Ok(crate::layout::spatial::Place {
+        x: parts[0].parse().map_err(|_| invalid())?,
+        y: parts[1].parse().map_err(|_| invalid())?,
+        cols: parts[2].parse().map_err(|_| invalid())?,
+        rows: parts[3].parse().map_err(|_| invalid())?,
     })
 }
 

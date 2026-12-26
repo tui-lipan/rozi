@@ -7,7 +7,7 @@ use tui_lipan::FloatRect;
 use crate::layout::model::WORKSPACE_COUNT;
 use crate::layout::tiling::DwindleTree;
 use crate::layout::tiling::append_tiled_window;
-use crate::layout::tree_ser::{SerializedLayoutKind, SerializedTree, from_dwindle, to_dwindle};
+use crate::layout::tree_ser::{SerializedTree, from_dwindle, to_dwindle};
 use crate::pane::id::PaneId;
 use crate::state::{Pane, State, Workspace};
 
@@ -484,7 +484,7 @@ pub(crate) fn attachment_from_profile(
             .filter(|name| !name.is_empty())
             .map(str::to_string);
         workspace.synchronized = workspace_profile.synchronized;
-        workspace.layout_kind = workspace_profile.layout.into();
+        workspace.layout_kind = workspace_profile.layout;
         if !workspace_profile.split_ratios.is_empty() {
             workspace.split_ratios = workspace_profile.split_ratios.clone();
         }
@@ -526,6 +526,7 @@ pub(crate) fn attachment_from_profile(
                 Some(crate::pane::launch::PaneLaunch::Shell { .. })
             );
             pane.identity.keep_open = pane_profile.keep_open;
+            pane.place = pane_profile.place;
             pane.floating = pane_profile.floating;
             pane.fullscreen = pane_profile.fullscreen;
             pane.pinned = pane_profile.pinned && pane.floating && !pane.fullscreen;
@@ -538,6 +539,7 @@ pub(crate) fn attachment_from_profile(
             workspace.panes.push(pane);
         }
 
+        workspace.ensure_places(None, (80, 24));
         workspace.focused_pane = workspace_profile
             .focused_pane
             .and_then(|profile_id| profile_pane_ids.get(&profile_id).copied())
@@ -640,7 +642,7 @@ fn workspace_profile_from_state(index: usize, workspace: &Workspace) -> Workspac
         index,
         name: workspace.name.clone(),
         synchronized: workspace.synchronized,
-        layout: workspace.layout_kind.into(),
+        layout: workspace.layout_kind,
         split_ratios: workspace.split_ratios.clone(),
         focused_pane: workspace
             .focused_pane
@@ -679,6 +681,7 @@ fn workspace_profile_from_state(index: usize, workspace: &Workspace) -> Workspac
                     command,
                     argv,
                     keep_open: pane.identity.keep_open,
+                    place: pane.place,
                     floating: pane.floating,
                     fullscreen: pane.fullscreen,
                     pinned: pane.pinned,
@@ -743,7 +746,21 @@ impl Profile {
     pub fn from_toml_str(input: &str) -> Result<Self, String> {
         let profile: Self = toml::from_str(input).map_err(|error| error.to_string())?;
         for workspace in &profile.workspaces {
+            let mut occupied = Vec::new();
             for pane in &workspace.panes {
+                if let Some(place) = pane.place {
+                    if !place.valid()
+                        || (!pane.floating && occupied.iter().any(|&p| place.overlaps(p)))
+                    {
+                        return Err(format!(
+                            "workspace {} pane {} has an invalid or overlapping place",
+                            workspace.index, pane.id
+                        ));
+                    }
+                    if !pane.floating {
+                        occupied.push(place);
+                    }
+                }
                 if pane.command.is_some() && pane.argv.is_some() {
                     return Err(format!(
                         "workspace {} pane {} declares both `command` and `argv`",
@@ -796,6 +813,8 @@ pub struct PaneProfile {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub minimized: bool,
     pub rect: Option<ProfileRect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::layout::spatial::Place>,
     /// Scrollable column width fraction; absent restores as [`crate::layout::model::DEFAULT_SCROLLABLE_WIDTH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scrollable_width: Option<f32>,
@@ -845,7 +864,7 @@ impl From<ProfileRect> for FloatRect {
     }
 }
 
-pub type ProfileLayoutKind = SerializedLayoutKind;
+pub type ProfileLayoutKind = crate::layout::model::LayoutKind;
 
 #[cfg(test)]
 mod tests {
@@ -2004,6 +2023,34 @@ mod tests {
         assert!(contents.contains("version = 1"), "contents: {contents}");
 
         std::fs::remove_dir_all(root).expect("temporary profile directory removed");
+    }
+
+    #[test]
+    fn profile_remembers_spatial_places_across_layout_switches() {
+        let input = r#"
+[[workspaces]]
+layout = "spatial"
+[[workspaces.panes]]
+id = 0
+place = { x = -80, y = 10, cols = 60, rows = 25 }
+[[workspaces.panes]]
+id = 1
+"#;
+        let mut live = State::from_profile(
+            Config::default(),
+            Theme::default(),
+            Profile::from_toml_str(input).unwrap(),
+        );
+        let workspace = &mut live.current_mut().workspaces[0];
+        assert_eq!(workspace.layout_kind, LayoutKind::Spatial);
+        let a = workspace.panes[0].place.unwrap();
+        assert_eq!(a.x, -80);
+        assert!(!a.overlaps(workspace.panes[1].place.unwrap()));
+        workspace.layout_kind = LayoutKind::Grid;
+        let encoded = profile_from_state(&live).to_toml_string().unwrap();
+        let saved = Profile::from_toml_str(&encoded).unwrap();
+        assert_eq!(saved.workspaces[0].panes[0].place, Some(a));
+        assert!(Profile::from_toml_str(&input.replace("rows = 25", "rows = 0")).is_err());
     }
 
     #[test]

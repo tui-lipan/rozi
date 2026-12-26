@@ -331,7 +331,7 @@ pub(super) fn pane_mouse(
 
 pub(super) fn pane_resize(ctx: &mut Context<AppRoot>, id: PaneId, cols: u16, rows: u16) -> Update {
     // A pane shrinking into the picture of it a drag carries keeps its program's size.
-    if ctx.state.drag_and_drop.is_away(id) {
+    if ctx.state.drag_and_drop.is_away(id) || crate::ops::spatial::is_preview(&ctx.state, id) {
         return Update::none();
     }
     // The terminal also reports its viewport when mounted, after losing its widget selection.
@@ -343,6 +343,21 @@ pub(super) fn pane_resize(ctx: &mut Context<AppRoot>, id: PaneId, cols: u16, row
     {
         return update;
     }
+    // A spatial tile can be clipped or flying back from an overview. Its place
+    // determines the grid even before the geometry transition settles.
+    let workspace = ctx.state.active_workspace_ref();
+    let (cols, rows) = if workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
+        && let Some(place) = workspace
+            .panes
+            .iter()
+            .find(|p| p.id == id && !p.fullscreen && !p.floating)
+            .and_then(|p| p.place)
+    {
+        crate::layout::shared::SharedPaneGeometry::from_config(ctx.state.pane_config_for(id))
+            .spatial_grid(place)
+    } else {
+        (cols, rows)
+    };
     handle_pane_resize(ctx, id, cols, rows)
 }
 

@@ -445,6 +445,7 @@ fn pane_layout() -> SharedLayout {
         canvas_cols: 80,
         canvas_rows: 23,
         workspaces: vec![SharedWorkspace {
+            spatial: false,
             index: 0,
             name: Some("protocol".to_string()),
             synchronized: false,
@@ -453,6 +454,7 @@ fn pane_layout() -> SharedLayout {
             split_ratios: Vec::new(),
             tree: Some(SharedTree::Leaf { pane: PANE_ID }),
             panes: vec![SharedPane {
+                place: None,
                 pane_id: PANE_ID,
                 generation: PANE_GENERATION,
                 title: Some("interleaved protocol test".to_string()),

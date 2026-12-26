@@ -32,6 +32,9 @@ pub enum SharedLayoutValidationError {
         pane_id: PaneId,
         reason: &'static str,
     },
+    InvalidSpatialLayout(usize),
+    InvalidPlace(PaneId),
+    OverlappingPlace(PaneId),
     InvalidScrollableWidth(PaneId),
     InvalidGeneration {
         pane_id: PaneId,
@@ -86,6 +89,13 @@ impl std::fmt::Display for SharedLayoutValidationError {
             Self::InvalidFloatingRect { pane_id, reason } => {
                 write!(f, "floating pane {pane_id} has invalid rect: {reason}")
             }
+            Self::InvalidSpatialLayout(index) => {
+                write!(f, "spatial workspace {index} requires a grid fallback")
+            }
+            Self::InvalidPlace(id) => {
+                write!(f, "pane {id} has a missing or out-of-range spatial place")
+            }
+            Self::OverlappingPlace(id) => write!(f, "pane {id} overlaps another spatial tile"),
             Self::InvalidScrollableWidth(id) => {
                 write!(
                     f,
@@ -115,8 +125,7 @@ impl SharedLayout {
     /// generation is therefore gated on a [`crate::session::protocol::Capability`] here.
     ///
     /// Every struct and enum reachable from [`SharedLayout`] is destructured without `..` or
-    /// wildcard arms, so a new field or value does not compile until its author decides. Everything
-    /// in the current document generation is baseline, so nothing is reset yet.
+    /// wildcard arms, so a new field or value does not compile until its author decides.
     pub fn strip_unsupported(&mut self, server_caps: &crate::session::protocol::Capabilities) {
         let Self {
             version: _,
@@ -185,6 +194,10 @@ impl SharedLayout {
                 ));
             }
 
+            if ws.spatial && ws.layout != SharedLayoutKind::Grid {
+                return Err(SharedLayoutValidationError::InvalidSpatialLayout(ws.index));
+            }
+            let mut occupied = Vec::new();
             let mut ws_pane_ids = std::collections::HashSet::new();
             for pane in &ws.panes {
                 if pane.pane_id == crate::pane::id::POPUP_PANE_ID {
@@ -206,6 +219,22 @@ impl SharedLayout {
                     return Err(SharedLayoutValidationError::InvalidScrollableWidth(
                         pane.pane_id,
                     ));
+                }
+
+                if let Some(place) = pane.place {
+                    if !place.valid() {
+                        return Err(SharedLayoutValidationError::InvalidPlace(pane.pane_id));
+                    }
+                    if !pane.floating {
+                        if occupied.iter().any(|&p| place.overlaps(p)) {
+                            return Err(SharedLayoutValidationError::OverlappingPlace(
+                                pane.pane_id,
+                            ));
+                        }
+                        occupied.push(place);
+                    }
+                } else if ws.spatial && !pane.floating {
+                    return Err(SharedLayoutValidationError::InvalidPlace(pane.pane_id));
                 }
 
                 if pane.floating {
@@ -296,6 +325,7 @@ fn strip_unsupported_workspace(
     server_caps: &crate::session::protocol::Capabilities,
 ) {
     let SharedWorkspace {
+        spatial,
         index: _,
         name: _,
         synchronized: _,
@@ -313,6 +343,9 @@ fn strip_unsupported_workspace(
         *window = None;
         *reopen = None;
         *canvas = None;
+    }
+    if !server_caps.supports(crate::session::protocol::Capability::SpatialLayout) {
+        *spatial = false;
     }
     match layout {
         SharedLayoutKind::Dwindle
@@ -362,6 +395,7 @@ fn strip_unsupported_pane(
     use crate::pane::launch::PaneLaunch;
 
     let SharedPane {
+        place,
         pane_id: _,
         generation: _,
         title: _,
@@ -380,6 +414,9 @@ fn strip_unsupported_pane(
     // An older server drops the field when it re-encodes the document; a newer one keeps it.
     if !server_caps.supports(crate::session::protocol::Capability::MinimizedPanes) {
         *minimized = false;
+    }
+    if !server_caps.supports(crate::session::protocol::Capability::SpatialLayout) {
+        *place = None;
     }
     match launch {
         Some(PaneLaunch::Shell { command: _ } | PaneLaunch::Direct { argv: _ }) | None => {}
@@ -736,6 +773,48 @@ mod tests {
 
         layout.strip_unsupported(&Capabilities::current());
         assert_eq!(layout, baseline);
+    }
+
+    #[test]
+    fn spatial_places_are_checked_even_while_another_layout_is_active() {
+        use crate::layout::model::LayoutKind;
+        use crate::layout::spatial::Place;
+        use crate::session::protocol::{Capabilities, Capability};
+
+        let mut layout = layout_with_panes(&[(1, 1), (2, 1)]);
+        layout.set_layout_kind(0, LayoutKind::Spatial);
+        layout.validate().unwrap();
+        let fallback = serde_json::to_value(&layout).unwrap();
+        assert_eq!(fallback["workspaces"][0]["layout"], "grid");
+        assert_eq!(fallback["workspaces"][0]["spatial"], true);
+        let mut stripped = layout.clone();
+        stripped.strip_unsupported(&Capabilities::current().without(Capability::SpatialLayout));
+        let stripped = serde_json::to_value(stripped).unwrap();
+        assert!(stripped["workspaces"][0].get("spatial").is_none());
+        assert!(stripped["workspaces"][0]["panes"][0].get("place").is_none());
+
+        let a = layout.workspaces[0].panes[0].place.unwrap();
+        for bad in [
+            None,
+            Some(Place { cols: 0, ..a }),
+            Some(Place { x: i32::MAX, ..a }),
+        ] {
+            layout.workspaces[0].panes[1].place = bad;
+            assert_eq!(
+                layout.validate(),
+                Err(SharedLayoutValidationError::InvalidPlace(2))
+            );
+        }
+        layout.workspaces[0].panes[1].place = Some(a);
+        assert_eq!(
+            layout.validate(),
+            Err(SharedLayoutValidationError::OverlappingPlace(2))
+        );
+        layout.set_layout_kind(0, LayoutKind::Columns);
+        assert_eq!(
+            layout.validate(),
+            Err(SharedLayoutValidationError::OverlappingPlace(2))
+        );
     }
 
     #[test]

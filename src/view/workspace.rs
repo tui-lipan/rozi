@@ -21,6 +21,65 @@ use super::pane::{
     pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
 };
 
+/// A preview has no terminal input, selection, scroll or resize callbacks. The title
+/// and status stay legible in host cells, even when the screen fits in a thumbnail.
+fn spatial_preview(
+    ctx: &Context<AppRoot>,
+    pane: &crate::state::Pane,
+    rect: FloatRect,
+    focused: bool,
+) -> Element {
+    let theme = &ctx.state.theme;
+    let id = pane.id;
+    let bg = crate::ops::theme::pane_frame_background(theme, focused, true);
+    let fg = if pane.awaits_input_on_screen() {
+        theme.status.warning
+    } else {
+        crate::ops::theme::pane_frame_foreground(theme, focused, true)
+    };
+    let agents = pane.agents_on_screen();
+    let state = if pane.awaits_input_on_screen() {
+        "Waiting"
+    } else if matches!(pane.terminal.status, ManagedTerminalStatus::Exited(_)) {
+        "Exited"
+    } else {
+        agents
+            .first()
+            .map_or("Running", |agent| agent.state.as_str())
+    };
+    let title = format!(
+        "{} · {}",
+        state,
+        pane.titlebar_title(ctx.state.current().remote_target.is_some())
+    );
+    let style = Style::new().fg(fg).bg(bg);
+    let content: Element = if rect.h < 3. || rect.w < 5. {
+        Text::new(title).style(style).into()
+    } else {
+        let scale = ((rect.w - 2.) / f32::from(pane.terminal.cols.max(1)))
+            .min((rect.h - 2.) / f32::from(pane.terminal.rows.max(1)));
+        Frame::new()
+            .border(true)
+            .style(style)
+            .title(title)
+            .child(
+                Terminal::new()
+                    .screen(pane.terminal.screen_handle())
+                    .scale(scale.min(0.9999))
+                    .style(theme.primary.patch(Style::new().bg(bg)))
+                    .focusable(false)
+                    .width(Length::Flex(1))
+                    .height(Length::Flex(1)),
+            )
+            .into()
+    };
+    MouseRegion::new()
+        .capture_click(true)
+        .on_mouse_down(ctx.link().callback(move |_| crate::Msg::FocusPane(id)))
+        .child(content)
+        .into()
+}
+
 /// Everything that differs between the two pane-tree layers rozi draws: the attachment's active
 /// workspace and the client-local scratch overlay.
 ///
@@ -476,6 +535,7 @@ pub(crate) fn render_workspace_panes(
     // merging with it or having a divider painted over their terminal content. Each vec keeps
     // `ordered_panes` relative order while the focused pane stays last; divider title ids are kept
     // separately because a reveal must keep its title inside the effected pane frame.
+    let spatial = workspace.layout_kind == crate::layout::model::LayoutKind::Spatial;
     let merge_layering = pane_config.border_mode.merges_frames();
     let divider_mode = pane_config.border_mode.draws_dividers();
     let mut divider_panes = Vec::new();
@@ -596,14 +656,19 @@ pub(crate) fn render_workspace_panes(
         } else if let Some(drag) = moving
             && !pane.fullscreen
         {
-            clamp_floating_rect(
-                drag.rect,
-                if drag.floating {
-                    layer.floating_bounds
-                } else {
-                    bounds
-                },
-            )
+            if !drag.floating && workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
+            {
+                drag.rect
+            } else {
+                clamp_floating_rect(
+                    drag.rect,
+                    if drag.floating {
+                        layer.floating_bounds
+                    } else {
+                        bounds
+                    },
+                )
+            }
         } else {
             base_rect
         };
@@ -698,7 +763,10 @@ pub(crate) fn render_workspace_panes(
         // in both gapped modes: it is the divider row in dividers mode, and the overlapped seam row
         // in merged mode. Either way the Frame cannot keep the title - it has to be drawn into the
         // row separately, after the neighbor that shares it.
-        let title_row_shared_with_tile_above = !pane.floating
+        // A spatial tile owns its title row wherever it moves. Sharing that
+        // row would change its terminal grid as neighbours come and go.
+        let title_row_shared_with_tile_above = !spatial
+            && !pane.floating
             && !pane.fullscreen
             && pane_config.show_titles
             && matches!(
@@ -733,6 +801,8 @@ pub(crate) fn render_workspace_panes(
             PaneKind::Fullscreen
         } else if pane.floating {
             PaneKind::Floating
+        } else if spatial {
+            PaneKind::Spatial
         } else {
             PaneKind::Tiled
         };
@@ -904,17 +974,21 @@ pub(crate) fn render_workspace_panes(
         } else {
             surface_style
         };
-        let element = pane_element(
-            ctx,
-            pane,
-            layout_rect,
-            focused_pane,
-            layer.badge(),
-            kind,
-            merge,
-            scales,
-            fade,
-        );
+        let element = if kind == PaneKind::Spatial && workspace.spatial.preview() {
+            spatial_preview(ctx, pane, layout_rect, focused_pane == Some(pane.id))
+        } else {
+            pane_element(
+                ctx,
+                pane,
+                layout_rect,
+                focused_pane,
+                layer.badge(),
+                kind,
+                merge,
+                scales,
+                fade,
+            )
+        };
         // A fixed EffectScope -> Canvas -> clip hierarchy hosts every style. Only offsets,
         // clip dimensions and the effect change, so mixed open/close styles cannot remount
         // the terminal when the lifecycle switches recipes.
@@ -1654,6 +1728,18 @@ pub(crate) fn workspace_pages(
                 super::workspace_empty_panel(ctx),
             );
         }
+        if workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
+            && !workspace.spatial.overview
+        {
+            page = page.child_at(
+                canvas_rect_to_root(local_bounds, top_offset).to_rect(),
+                MouseRegion::new()
+                    .on_drag(ctx.link().callback(|event: MouseDragEvent| {
+                        crate::Msg::PanSpatial(event.exact_delta_x(), event.exact_delta_y())
+                    }))
+                    .child(Spacer::new()),
+            );
+        }
         page = render_workspace_panes(
             ctx,
             page,
@@ -1796,6 +1882,88 @@ pub(crate) fn workspace_pages(
 #[cfg(test)]
 mod divider_tests {
     use super::*;
+
+    #[test]
+    fn spatial_grid_matches_the_terminal_inside_every_title_and_border() {
+        use crate::layout::model::LayoutKind;
+        use crate::layout::shared::SharedPaneGeometry;
+        use crate::layout::spatial::Place;
+        use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
+        use crate::state::Pane;
+        use tui_lipan::TestBackend;
+
+        crate::test_support::on_deeper_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 40,
+            });
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            state.config.pane.padding = (1, 2, 1, 3);
+            let workspace = &mut state.current_mut().workspaces[0];
+            workspace.layout_kind = LayoutKind::Spatial;
+            workspace.panes.clear();
+            // A one-row gap would put the lower title on a tiled divider.
+            for (id, y) in [(1, 0), (2, 13)] {
+                let mut pane = Pane::new(id, 100, FloatRect::default());
+                pane.opening = false;
+                pane.terminal_active = true;
+                if id == 2 {
+                    pane.terminal.apply_server_resize(48, 12);
+                    pane.terminal
+                        .process_server_output(&b"history\r\n".repeat(16));
+                    pane.terminal.process_server_output(b"\x1b[H");
+                    pane.terminal.process_server_output(&[b'x'; 48]);
+                    assert!(pane.terminal.total_scrollback_rows() > 0);
+                }
+                pane.place = Some(Place {
+                    x: 0,
+                    y,
+                    cols: 48,
+                    rows: 12,
+                });
+                workspace.panes.push(pane);
+            }
+            workspace.focused_pane = Some(1);
+            state.current_mut().focused_pane = Some(1);
+            for &border_mode in PaneBorderMode::all() {
+                for &titlebar in PaneTitlebarMode::all() {
+                    for show_titles in [true, false] {
+                        let config = &mut backend.state_mut().config.pane;
+                        config.border_mode = border_mode;
+                        config.titlebar = titlebar;
+                        config.show_titles = show_titles;
+                        let geometry = SharedPaneGeometry::from_config(*config);
+                        backend.render();
+                        // Measure the widget itself before pane_resize substitutes the
+                        // shared grid. Scrollback must leave its last column visible.
+                        for pane in &backend.state().current().workspaces[0].panes {
+                            let rect = backend.rect_of_key(&pane.keys.terminal).unwrap();
+                            let place = pane.place.unwrap();
+                            assert_eq!(
+                                geometry.spatial_grid(place),
+                                (rect.w, rect.h),
+                                "{border_mode:?} {titlebar:?} titles={show_titles} at {place:?}"
+                            );
+                            assert_eq!(
+                                geometry.tile_size((rect.w, rect.h)),
+                                (place.cols, place.rows)
+                            );
+                            if pane.id == 2 {
+                                let frame = backend.capture_frame();
+                                let last = frame.cell(rect.x as u16 + rect.w - 1, rect.y as u16);
+                                assert_eq!(last.symbol, "x", "{border_mode:?} {titlebar:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     fn placement(id: PaneId, x: f32, y: f32, w: f32, h: f32) -> PanePlacement {
         PanePlacement {

@@ -5,6 +5,15 @@ use tui_lipan::FloatRect;
 
 use crate::state::State;
 
+fn apply_layout_kind(workspace: &mut crate::state::Workspace, shared: &SharedWorkspace) {
+    let kind = shared.layout_kind();
+    if workspace.layout_kind != kind {
+        workspace.layout_kind = kind;
+        workspace.spatial.overview = false;
+        workspace.spatial.scale = 1.;
+    }
+}
+
 /// Bridge for interactive operations on a workspace, including client-local scratch panes.
 /// Absolute edits share the document implementation; geometry selection and focus stay with the UI.
 pub(crate) fn edit_live_workspace(
@@ -21,7 +30,7 @@ pub(crate) fn edit_live_workspace(
     };
     let changed = edit(&mut layout);
     let shared = &layout.workspaces[0];
-    workspace.layout_kind = shared.layout.into();
+    apply_layout_kind(workspace, shared);
     workspace.split_ratios.clone_from(&shared.split_ratios);
     let known = shared.panes.iter().map(|pane| pane.pane_id).collect();
     workspace.tile_tree = shared
@@ -55,8 +64,18 @@ pub(crate) fn edit_live_pane(
 }
 
 pub(crate) fn transfer_live_pane(state: &mut State, id: PaneId, target: usize) -> bool {
+    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(state, id, false) else {
+        return false;
+    };
     let mut layout = shared_layout_from_state(state, (1, 1));
-    let changed = layout.move_pane_fields(id, target).unwrap_or(false);
+    // The unit canvas only encodes floats. The first tile in an empty spatial
+    // workspace keeps the program's current grid when it has no remembered place.
+    let fallback = layout
+        .pane_geometry
+        .tile_size((pane.terminal.cols, pane.terminal.rows));
+    let changed = layout
+        .move_pane_fields(id, target, fallback)
+        .unwrap_or(false);
     if changed {
         reconcile_controller_layout(state, &layout);
     }
@@ -92,7 +111,7 @@ pub(crate) fn reconcile_controller_layout(state: &mut State, layout: &SharedLayo
     }
     for shared in &layout.workspaces {
         let workspace = &mut state.current_mut().workspaces[shared.index];
-        workspace.layout_kind = shared.layout.into();
+        apply_layout_kind(workspace, shared);
         workspace.start_axis = shared.start_axis.into();
         workspace.split_ratios = shared.split_ratios.clone();
         workspace.name = shared.name.clone();
@@ -371,7 +390,7 @@ fn rebuild_shared_workspaces(
         workspace.window = shared_workspace.window;
         workspace.reopen = shared_workspace.reopen;
         workspace.canvas = shared_workspace.canvas;
-        workspace.layout_kind = shared_workspace.layout.into();
+        apply_layout_kind(workspace, shared_workspace);
         workspace.start_axis = shared_workspace.start_axis.into();
         if !shared_workspace.split_ratios.is_empty() {
             workspace.split_ratios = shared_workspace.split_ratios.clone();
@@ -700,6 +719,7 @@ fn apply_shared_pane_fields(
     shared_pane: &SharedPane,
     float_rect: FloatRect,
 ) {
+    pane.place = shared_pane.place;
     pane.floating = shared_pane.floating;
     pane.pinned = shared_pane.pinned;
     pane.set_minimized(shared_pane.minimized);
@@ -834,6 +854,75 @@ mod reconciler_tests {
             },
         ];
         state.current_mut().shared = Some(shared);
+    }
+
+    #[test]
+    fn taking_control_after_a_grid_client_restores_the_spatial_grid_without_a_widget_resize() {
+        use crate::layout::model::LayoutKind;
+        use crate::session::protocol::{Capabilities, Capability, ControllerChangeReason};
+
+        in_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            backend.state_mut().config.pane = crate::config::PaneConfig::default();
+            let (client, rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+
+            let mut original = layout_with_panes(&[(1, 1)]);
+            original.set_layout_kind(0, LayoutKind::Spatial);
+            let mut layout = original.clone();
+            layout.strip_unsupported(&Capabilities::current().without(Capability::SpatialLayout));
+            layout.canvas_cols = 42;
+            layout.preserve_spatial(&original);
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 1,
+                    author: 2,
+                    layout,
+                    live: false,
+                })
+                .unwrap();
+            backend
+                .dispatch(Msg::SessionResized {
+                    epoch: 0,
+                    pane_id: 1,
+                    local: false,
+                    generation: 1,
+                    cols: 40,
+                    rows: 24,
+                    cell: None,
+                })
+                .unwrap();
+            // A pending size from an earlier lease must not win over the restored place.
+            backend
+                .state_mut()
+                .current_mut()
+                .pending_resizes
+                .insert((false, 1), (63, 18));
+            backend
+                .dispatch(Msg::SessionControllerChanged {
+                    epoch: 0,
+                    controller: Some(1),
+                    reason: ControllerChangeReason::Granted,
+                })
+                .unwrap();
+            let sizes: Vec<_> = rx
+                .try_iter()
+                .filter_map(|msg| match msg {
+                    ClientOutbound::Control(ClientMessage::Resize {
+                        pane_id: 1,
+                        cols,
+                        rows,
+                        ..
+                    }) => Some((cols, rows)),
+                    _ => None,
+                })
+                .collect();
+            // Original 100x28 canvas, one workbar gap, two border rows and a title.
+            assert_eq!(sizes, [(98, 24)]);
+        });
     }
 
     #[test]
@@ -1647,6 +1736,7 @@ mod reconciler_tests {
                 canvas_rows: 28,
                 workspaces: vec![
                     SharedWorkspace {
+                        spatial: false,
                         index: 0,
                         name: None,
                         synchronized: false,
@@ -1655,6 +1745,7 @@ mod reconciler_tests {
                         split_ratios: Vec::new(),
                         tree: None,
                         panes: vec![SharedPane {
+                            place: None,
                             pane_id: 99,
                             generation: 0,
                             title: None,
@@ -1675,6 +1766,7 @@ mod reconciler_tests {
                         reopen: None,
                     },
                     SharedWorkspace {
+                        spatial: false,
                         index: 1,
                         name: None,
                         synchronized: false,
@@ -1685,6 +1777,7 @@ mod reconciler_tests {
                         panes: [1, 2, 3, 4]
                             .into_iter()
                             .map(|pane_id| SharedPane {
+                                place: None,
                                 pane_id,
                                 generation: 0,
                                 title: None,
@@ -2493,8 +2586,41 @@ mod reconciler_tests {
     }
 
     #[test]
+    fn first_spatial_tile_uses_real_cells_when_moved_or_returning_from_a_float() {
+        use crate::layout::model::LayoutKind;
+        let mut state = state_with_split();
+        state.current_mut().workspaces[0].panes[0].pty_generation = 1;
+        state.current_mut().workspaces[1].layout_kind = LayoutKind::Spatial;
+        find_pane_mut(&mut state, 2)
+            .unwrap()
+            .terminal
+            .apply_server_resize(53, 17);
+        assert!(transfer_live_pane(&mut state, 2, 1));
+        let place = find_pane(&state, 2).unwrap().place.unwrap();
+        assert_eq!((place.cols, place.rows), (55, 20));
+
+        let workspace = &mut state.current_mut().workspaces[1];
+        let float = &mut workspace.panes[0];
+        float.floating = true;
+        float.place = None;
+        float.floating_rect = FloatRect {
+            x: 4.,
+            y: 1.,
+            w: 42.,
+            h: 12.,
+        };
+        assert!(edit_live_workspace(workspace, |layout| layout.set_float_placement(2, None)));
+        let place = workspace.panes[0].place.unwrap();
+        assert_eq!((place.cols, place.rows), (42, 12));
+        shared_layout_from_state(&state, (100, 30))
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
     fn shared_pane_scrollable_width_round_trips_and_sanitizes() {
         let mut pane = SharedPane {
+            place: None,
             pane_id: 1,
             generation: 1,
             title: None,

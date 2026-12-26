@@ -275,7 +275,20 @@ impl Walk<'_> {
     }
 
     fn compare(&mut self, base: &Value, cur: &Value, path: &str, root: Option<&&'static str>) {
-        let vocabulary = definition_name(cur);
+        // Option<T> wraps the vocabulary reference in an anyOf with null. Only
+        // unwrap for gate lookup so each field still gets its nullability check.
+        let vocabulary = definition_name(cur).or_else(|| {
+            let [a, b] = cur.get("anyOf")?.as_array()?.as_slice() else {
+                return None;
+            };
+            if a["type"] == "null" {
+                definition_name(b)
+            } else if b["type"] == "null" {
+                definition_name(a)
+            } else {
+                None
+            }
+        });
         let decoded_tolerantly = vocabulary
             .as_deref()
             .is_some_and(|name| TOLERANT.contains(&name));
@@ -692,6 +705,25 @@ mod classifier {
             classify(&base, &with(&["idle"])).breaking,
             ["ClientMessage.report.state: variant `working` removed"]
         );
+    }
+
+    #[test]
+    fn optional_vocabulary_checks_the_gate_on_the_inner_reference() {
+        let with = |values: &[&str]| {
+            wire(
+                vec![variant(
+                    "report",
+                    json!({"state": {"anyOf": [{"$ref": "#/$defs/State"}, {"type": "null"}]}}),
+                    &[],
+                )],
+                json!({"State": {"type": "string", "enum": values}}),
+            )
+        };
+        let base = with(&["idle", "unknown"]);
+        let grown = with(&["idle", "unknown", "sleeping"]);
+        assert_eq!(classify_with(&base, &grown, &[]).breaking.len(), 1);
+        let gated = classify_with(&base, &grown, &[("State", "sleeping")]);
+        assert!(gated.breaking.is_empty(), "{:?}", gated.breaking);
     }
 
     /// The walker has to reach deep into the real generated schema, through references, optional

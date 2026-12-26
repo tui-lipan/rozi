@@ -581,6 +581,10 @@ pub(crate) fn spawn_pane_in_workspace(
     let rows = pane.terminal.rows;
 
     let fullscreen = pane.fullscreen;
+    let requested = size.map(|size| {
+        crate::layout::shared::SharedPaneGeometry::from_config(ctx.state.workspace_pane_config())
+            .tile_size((size.cols, size.rows))
+    });
     let workspace = &mut ctx.state.current_mut().workspaces[workspace_index];
     if fullscreen {
         // At most one pane per workspace is fullscreen: two would stack, and which one you saw
@@ -590,6 +594,10 @@ pub(crate) fn spawn_pane_in_workspace(
         }
     }
     workspace.panes.push(pane);
+    if requested.is_some() {
+        let tile = crate::layout::geometry::workspace_tile_bounds(bounds, top_gap);
+        workspace.ensure_sized_places(previous_focused, (tile.w as u16, tile.h as u16), requested);
+    }
     let tiled_placement = place_spawned_pane(
         workspace,
         id,
@@ -683,6 +691,7 @@ pub(crate) fn apply_spawn_focus(
         state.current_mut().focused_pane = Some(id);
         state.current_mut().workspaces[workspace_index].focused_pane = Some(id);
         if spawned_tiled {
+            crate::ops::spatial::reveal(state, id);
             set_scrollable_anchor_for_spawned(
                 &mut state.current_mut().workspaces[workspace_index],
                 id,
@@ -970,6 +979,25 @@ pub(crate) fn pump_shared_spawns(state: &mut State) {
     let base_rev = shared.assumed_rev;
     let mut layout = crate::layout::shared::shared_layout_from_state(state, canvas);
     layout.retain_panes(&known);
+    // A tile can start off screen or below full scale. Start both ends at its true
+    // grid even when the terminal widget never gets a chance to report a size.
+    if let Some(place) = layout
+        .workspaces
+        .iter()
+        .find_map(|ws| ws.spatial_place(request.pane_id))
+    {
+        (request.cols, request.rows) = layout.pane_geometry.spatial_grid(place);
+        if let Some(pane) = state
+            .current_mut()
+            .workspaces
+            .iter_mut()
+            .flat_map(|w| &mut w.panes)
+            .find(|pane| pane.id == request.pane_id && pane.pty_generation == request.generation)
+        {
+            pane.terminal
+                .apply_server_resize(request.cols, request.rows);
+        }
+    }
     request.placement = Some(crate::session::protocol::SpawnPlacementCommit {
         base_rev,
         layout: layout.clone(),

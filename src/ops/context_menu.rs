@@ -637,13 +637,24 @@ fn workspace_entry(ctx: &mut Context<AppRoot>, slot: usize, entry: &str) -> Upda
         .strip_prefix(LAYOUT_PREFIX)
         .and_then(crate::layout::model::LayoutKind::from_label)
     {
+        if kind == crate::layout::model::LayoutKind::Spatial
+            && crate::ops::control::spatial_unavailable(&ctx.state).is_some()
+        {
+            return Update::none();
+        }
         return admitted(ctx, Action::ToggleLayout, |ctx| {
             if slot == ctx.state.current().active_workspace {
                 crate::ops::resize_move::set_layout(ctx, kind, false);
             } else {
+                let bounds = ctx.state.layout_bounds(ctx.viewport());
+                let geometry = crate::layout::shared::SharedPaneGeometry::from_config(
+                    ctx.state.workspace_pane_config(),
+                );
                 crate::ops::resize_move::set_workspace_layout(
                     &mut ctx.state.current_mut().workspaces[slot],
                     kind,
+                    bounds,
+                    geometry,
                 );
             }
             Update::full()

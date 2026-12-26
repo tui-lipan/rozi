@@ -235,7 +235,7 @@ See [Keybindings](keybindings.md), and
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `split_width_multiplier` | float | `2.3` | Must be finite and greater than zero. |
-| `default` | string | `"dwindle"` | `"dwindle"`, `"master"`, `"grid"`, `"columns"`, `"rows"`, `"scrollable"`, or `"monocle"`. Profiles may override it per workspace. |
+| `default` | string | `"dwindle"` | `"dwindle"`, `"master"`, `"grid"`, `"columns"`, `"rows"`, `"scrollable"`, `"monocle"`, or `"spatial"`. Profiles may override it per workspace. |
 
 See [Layouts and panes](layouts-and-panes.md).
 

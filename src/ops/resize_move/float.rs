@@ -143,7 +143,11 @@ pub(crate) fn begin_move(
     if !ctx.state.scratch_visible && crate::ops::session::nudge_if_follower(ctx) {
         return Update::full();
     }
-    focus_pane(&mut ctx.state, id);
+    if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+        focus_pane_in_place(&mut ctx.state, id);
+    } else {
+        focus_pane(&mut ctx.state, id);
+    }
     request_pane_focus(ctx, id);
     let content_left = ctx.state.terminal_content_left_offset(ctx.viewport());
     let content_top = ctx.state.content_top_offset();
@@ -204,6 +208,10 @@ pub(crate) fn begin_move(
 /// Mirror a tiled drag to the other clients. A floating drag needs nothing: its rectangle is part
 /// of the shared document, so the ordinary layout commit already replicates it.
 fn publish_tiled_drag(ctx: &mut Context<AppRoot>, session: Option<MoveSession>) {
+    // A client-relative drag rectangle has no meaning in another camera.
+    if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+        return;
+    }
     if let Some(session) = session.filter(|session| !session.was_floating) {
         crate::ops::session::publish_drag(ctx, session.id, session.drag_rect);
     }
@@ -221,6 +229,7 @@ pub(crate) fn move_pane(
     let layout_bounds = ctx.state.layout_bounds(ctx.viewport());
     let floating_bounds = ctx.state.floating_bounds(ctx.viewport());
     let scratch = ctx.state.scratch_visible;
+    let spatial = ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial;
     let mut persisted_floating_rect = None;
     if let Some(session) = ctx
         .state
@@ -235,7 +244,9 @@ pub(crate) fn move_pane(
         } else {
             layout_bounds
         };
-        session.drag_rect = if scratch && !session.was_floating {
+        session.drag_rect = if spatial && !session.was_floating {
+            session.drag_rect
+        } else if scratch && !session.was_floating {
             clamp_float_rect(session.drag_rect, bounds)
         } else {
             clamp_floating_rect(session.drag_rect, bounds)
@@ -309,7 +320,15 @@ pub(crate) fn end_move(
             crate::ops::welcome::note_power_float_move(ctx, crate::state::TutorialInputKind::Mouse);
         } else {
             let viewport = ctx.viewport();
-            drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
+            if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+                if let Some((place, _)) = spatial_drop(&ctx.state, session, viewport)
+                    && let Some(pane) = active_pane_mut(&mut ctx.state, id)
+                {
+                    pane.place = Some(place);
+                }
+            } else {
+                drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
+            }
             // Commit the tree the drop produced before retiring the lifted copy; see
             // `finish_published_drag`. `moving_pane` is already cleared above, so the commit this
             // flushes describes the settled layout rather than the gesture.
@@ -394,7 +413,11 @@ pub(crate) fn begin_resize(
         ctx.state.workspace_for(workspace).layout_kind == LayoutKind::Scrollable;
     // Clear first; focus_pane re-arms AxisChange only when Scrollable focus/anchor actually moves.
     ctx.state.animation = GeometryAnimation::None;
-    focus_pane(&mut ctx.state, id);
+    if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+        focus_pane_in_place(&mut ctx.state, id);
+    } else {
+        focus_pane(&mut ctx.state, id);
+    }
     request_pane_focus(ctx, id);
     ensure_tile_tree(ctx.state.workspace_for_mut(workspace));
     let start_floating_rect = active_pane_mut(&mut ctx.state, id)
@@ -428,6 +451,7 @@ pub(crate) fn begin_resize(
         start_tile_tree: ctx.state.workspace_for(workspace).tile_tree.clone(),
         start_split_ratios: ctx.state.workspace_for(workspace).split_ratios.clone(),
         start_floating_rect,
+        start_place: crate::layout::TileSource::place(ctx.state.workspace_for(workspace), id),
         start_scrollable_width,
         start_scratch_height,
     });
@@ -459,6 +483,7 @@ pub(crate) fn resize_pane(
     let start_tile_tree = session.start_tile_tree.clone();
     let start_split_ratios = session.start_split_ratios.clone();
     let start_floating_rect = session.start_floating_rect;
+    let start_place = session.start_place;
     let start_scrollable_width = session.start_scrollable_width;
     let start_scratch_height = session.start_scratch_height;
     let scrollable_resize = start_scrollable_width.is_some();
@@ -485,6 +510,11 @@ pub(crate) fn resize_pane(
     {
         pane.scrollable_width = width;
     }
+    if let Some(place) = start_place
+        && let Some(pane) = active_pane_mut(&mut ctx.state, id)
+    {
+        pane.place = Some(place);
+    }
     let dx = current.0 - f32::from(from.0);
     let dy = current.1 - f32::from(from.1);
     let viewport = ctx.viewport();
@@ -509,7 +539,11 @@ fn resize_pane_state(
     dy: f32,
     viewport: Rect,
 ) {
-    focus_pane(state, id);
+    if state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+        focus_pane_in_place(state, id);
+    } else {
+        focus_pane(state, id);
+    }
     let floating = state
         .active_workspace_ref()
         .panes
@@ -544,6 +578,12 @@ fn resize_pane_state(
     };
 
     let layout_kind = state.active_workspace_ref().layout_kind;
+    if layout_kind == LayoutKind::Spatial {
+        state
+            .active_workspace_mut()
+            .resize_spatial(id, corner, dx, dy);
+        return;
+    }
     if layout_kind == LayoutKind::Master {
         let tile_bounds = workspace_tile_bounds(bounds, state.layout_top_gap());
         let focused_rect = {
@@ -865,7 +905,40 @@ pub(crate) fn drag_edge_scroll_tick(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-/// Refresh the drop outline of the drag in flight, when the user asked for one.
+/// Resolve both preview and drop in the camera that began the move.
+fn spatial_drop(
+    state: &State,
+    session: MoveSession,
+    viewport: Rect,
+) -> Option<(crate::layout::spatial::Place, FloatRect)> {
+    use crate::layout::TileSource;
+    let ws = state.active_workspace_ref();
+    let bounds = workspace_tile_bounds(state.layout_bounds(viewport), state.layout_top_gap());
+    let (x, y) = ws.spatial_view(bounds).origin.unwrap_or_default();
+    let current = ws.place(session.id)?;
+    let others = ws.other_places(session.id);
+    let next = crate::layout::spatial::Place {
+        x: x + (session.drag_rect.x - bounds.x).round() as i32,
+        y: y + (session.drag_rect.y - bounds.y).round() as i32,
+        ..current
+    }
+    .snapped(&others);
+    let place = if next.valid() && !others.iter().any(|p| next.overlaps(*p)) {
+        next
+    } else {
+        current
+    };
+    Some((
+        place,
+        FloatRect {
+            x: bounds.x + (place.x - x) as f32,
+            y: bounds.y + (place.y - y) as f32,
+            w: f32::from(place.cols),
+            h: f32::from(place.rows),
+        },
+    ))
+}
+
 fn refresh_drop_preview(ctx: &mut Context<AppRoot>) {
     let Some(session) = ctx.state.moving_pane else {
         return;
@@ -875,6 +948,9 @@ fn refresh_drop_preview(ctx: &mut Context<AppRoot>) {
             let viewport = ctx.viewport();
             let x = session.pointer_x.clamp(0, i32::from(u16::MAX)) as u16;
             let y = session.pointer_y.clamp(0, i32::from(u16::MAX)) as u16;
+            if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+                return spatial_drop(&ctx.state, session, viewport).map(|(_, rect)| rect);
+            }
             tiled_drop_preview(&mut ctx.state, session.id, x, y, viewport)
         })
         .flatten();

@@ -41,8 +41,23 @@ pub(crate) fn layout_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         OverlayAction::new("ctrl-f", "set default", Msg::LayoutPickerSetDefault, true),
     ];
 
-    OverlayPalette::new("Layouts", layout_picker_key(), Msg::CloseLayoutPicker, 52)
-        .entries(entries)
+    let mut palette =
+        OverlayPalette::new("Layouts", layout_picker_key(), Msg::CloseLayoutPicker, 52)
+            .entries(entries);
+    if let Some(reason) = crate::ops::control::spatial_unavailable(&ctx.state) {
+        let style = fg_only(&ctx.state.theme.border);
+        palette = palette.render_item(Arc::new(move |item, _| {
+            (item.label.as_ref() == crate::layout::model::LayoutKind::Spatial.label()).then(|| {
+                super::palette::picker_row(
+                    [Span::new(item.label.as_ref()).style(style)],
+                    reason.as_str(),
+                    style,
+                )
+                .pointer_shape(tui_lipan::PointerShape::Default)
+            })
+        }));
+    }
+    palette
         .actions(actions)
         .placeholder("Search layouts…")
         .preserve_groups(false)

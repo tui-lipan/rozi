@@ -41,16 +41,31 @@ impl SharedLayout {
         index: usize,
         kind: crate::layout::model::LayoutKind,
     ) -> bool {
-        let kind = SharedLayoutKind::from(kind);
+        self.set_layout_with_grids(index, kind, |_| None)
+    }
+
+    pub(crate) fn set_layout_with_grids(
+        &mut self,
+        index: usize,
+        kind: crate::layout::model::LayoutKind,
+        grid: impl Fn(PaneId) -> Option<(u16, u16)>,
+    ) -> bool {
+        let canvas = (self.canvas_cols, self.canvas_rows);
+        let geometry = self.pane_geometry;
         let exists = self
             .workspaces
             .iter()
             .any(|workspace| workspace.index == index);
         let workspace = self.workspace_mut_or_insert(index);
-        if exists && workspace.layout == kind {
+        if exists && workspace.layout_kind() == kind {
             return false;
         }
-        workspace.layout = kind;
+        if kind == crate::layout::model::LayoutKind::Spatial {
+            workspace.enter_spatial(canvas, geometry, grid);
+        } else {
+            workspace.spatial = false;
+            workspace.layout = kind.into();
+        }
         true
     }
 
@@ -62,7 +77,7 @@ impl SharedLayout {
             .find(|workspace| workspace.index == index)
             .map_or_else(
                 || crate::layout::model::LayoutKind::DEFAULT,
-                |workspace| workspace.layout.into(),
+                SharedWorkspace::layout_kind,
             )
     }
 
@@ -81,6 +96,7 @@ impl SharedLayout {
             .any(|workspace| workspace.index == index)
         {
             self.workspaces.push(SharedWorkspace {
+                spatial: false,
                 index,
                 name: None,
                 synchronized: false,
@@ -129,7 +145,10 @@ impl SharedLayout {
             .workspace_position_of(pane_id)
             .is_some_and(|position| self.workspaces[position].index != target);
         let unpinned = leaves && self.set_pinned(pane_id, false);
-        let changed = self.move_pane_fields(pane_id, target)? || unpinned;
+        let fallback = workspace_at(self, target)
+            .and_then(|workspace| workspace.canvas)
+            .unwrap_or((self.canvas_cols, self.canvas_rows));
+        let changed = self.move_pane_fields(pane_id, target, fallback)? || unpinned;
         self.validate().map_err(SharedEditError::InvalidDocument)?;
         Ok(changed)
     }
@@ -138,6 +157,7 @@ impl SharedLayout {
         &mut self,
         pane_id: PaneId,
         target: usize,
+        fallback: (u16, u16),
     ) -> std::result::Result<bool, SharedEditError> {
         let source = self
             .workspace_position_of(pane_id)
@@ -176,6 +196,7 @@ impl SharedLayout {
         }
         let fullscreen = pane.fullscreen;
         self.workspaces[destination].panes.push(pane);
+        self.workspaces[destination].fill_places(None, fallback);
         if fullscreen {
             clear_other_shared_fullscreen(&mut self.workspaces[destination], pane_id);
         }
@@ -227,7 +248,23 @@ impl SharedLayout {
             return Err(SharedEditError::NotSwappable(pane_id, other));
         };
         crate::layout::tiling::swap_tree_leaves(&mut tree, pane_id, other);
-        self.workspaces[position].tree = from_dwindle(&tree, &|id| Some(id));
+        let workspace = &mut self.workspaces[position];
+        workspace.tree = from_dwindle(&tree, &|id| Some(id));
+        if workspace.spatial {
+            let a = workspace
+                .panes
+                .iter()
+                .position(|p| p.pane_id == pane_id)
+                .expect("checked above");
+            let b = workspace
+                .panes
+                .iter()
+                .position(|p| p.pane_id == other)
+                .expect("checked above");
+            let place = workspace.panes[a].place;
+            workspace.panes[a].place = workspace.panes[b].place;
+            workspace.panes[b].place = place;
+        }
         Ok(true)
     }
 
@@ -293,6 +330,7 @@ impl SharedLayout {
         let rect = rect.map(|rect| float_rect_to_frac(rect, self.canvas_cols, self.canvas_rows));
         let changed = pane.floating != floating || pane.rect != rect;
         let retile = pane.floating != floating;
+        let previous = pane.rect;
         pane.floating = floating;
         // A pin or a minimize only means something for a float, so returning to the tiling drops
         // them.
@@ -300,6 +338,32 @@ impl SharedLayout {
         pane.minimized &= floating;
         pane.rect = rect;
         if retile {
+            if !floating {
+                let workspace = &mut self.workspaces[position];
+                let returning = workspace
+                    .panes
+                    .iter()
+                    .position(|p| p.pane_id == id)
+                    .expect("located above");
+                if let Some(place) = workspace.panes[returning].place
+                    && workspace.panes.iter().any(|other| {
+                        other.pane_id != id
+                            && !other.floating
+                            && other.place.is_some_and(|p| p.overlaps(place))
+                    })
+                {
+                    workspace.panes[returning].place = None;
+                }
+                // A born-floating pane has no tile to return to. In an empty spatial
+                // workspace use the float's outer size, even in a unit-canvas live edit.
+                let canvas = (self.canvas_cols, self.canvas_rows);
+                let fallback = previous
+                    .map(|r| frac_rect_to_float(r, canvas.0, canvas.1))
+                    .map(|r| (r.w.round() as u16, r.h.round() as u16))
+                    .filter(|&(w, h)| w > 0 && h > 0)
+                    .unwrap_or(canvas);
+                workspace.fill_places(None, fallback);
+            }
             self.settle_tree(position);
         }
         changed
@@ -403,6 +467,9 @@ impl SharedLayout {
             .iter_mut()
             .find(|pane| pane.pane_id == pane_id)
             .expect("located above");
+        if let Some(place) = edit.place {
+            pane.place = Some(place);
+        }
         if let Some(fullscreen) = edit.fullscreen {
             pane.fullscreen = fullscreen;
             pane.pinned &= !fullscreen;
@@ -626,7 +693,7 @@ mod tests {
         fullscreen: Option<bool>,
         rect: Option<crate::control::CellRect>,
     ) -> crate::control::PaneEdit {
-        crate::control::PaneEdit::validate(floating, fullscreen, None, rect, None, None, None)
+        crate::control::PaneEdit::validate(floating, fullscreen, None, rect, None, None, None, None)
             .expect("valid edit")
     }
 
@@ -682,8 +749,17 @@ mod tests {
                 .expect("placed")
         };
         let minimize = |minimized| {
-            crate::control::PaneEdit::validate(None, None, Some(minimized), None, None, None, None)
-                .expect("valid edit")
+            crate::control::PaneEdit::validate(
+                None,
+                None,
+                Some(minimized),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("valid edit")
         };
         let mut layout = three_tiled();
         assert!(
@@ -887,8 +963,17 @@ mod tests {
     }
 
     fn sizes(split_ratio: Option<f64>, width_ratio: Option<f64>) -> crate::control::PaneEdit {
-        crate::control::PaneEdit::validate(None, None, None, None, None, split_ratio, width_ratio)
-            .expect("valid edit")
+        crate::control::PaneEdit::validate(
+            None,
+            None,
+            None,
+            None,
+            None,
+            split_ratio,
+            width_ratio,
+            None,
+        )
+        .expect("valid edit")
     }
 
     #[test]

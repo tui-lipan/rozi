@@ -96,6 +96,7 @@ impl SessionServer {
                 writer,
             );
         }
+        self.recover_legacy_places(author, &mut placement.layout);
         if stale
             || placement.layout.validate().is_err()
             || !self.validate_spawn_placement(&placement.layout, &request)
@@ -190,11 +191,12 @@ impl SessionServer {
             return Vec::new();
         };
         let stale = self.layout_commit_is_stale(client_id, writer, base_rev, &layout);
-        let layout = match self.layout.as_ref() {
+        let mut layout = match self.layout.as_ref() {
             Some(current) => self.merge_layout_commit(current, layout, writer),
             None if writer == crate::layout::shared::LayoutWriter::Controller => layout,
             None => return Vec::new(),
         };
+        self.recover_legacy_places(client_id, &mut layout);
         if stale
             || layout.validate().is_err()
             || !self.validate_shared_layout_against_panes(&layout)
@@ -225,6 +227,18 @@ impl SessionServer {
             )];
         }
         self.publish_shared_layout(layout, client_id, live)
+    }
+
+    fn recover_legacy_places(&self, author: ClientId, layout: &mut SharedLayout) {
+        if let Some(current) = &self.layout
+            && self.client(author).is_some_and(|client| {
+                !client
+                    .capabilities
+                    .supports(protocol::Capability::SpatialLayout)
+            })
+        {
+            layout.preserve_spatial(current);
+        }
     }
 
     pub(super) fn publish_shared_layout(

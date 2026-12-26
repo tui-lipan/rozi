@@ -137,6 +137,7 @@ mod tests {
 
     fn workspace(index: usize, window: Option<WindowToken>, panes: &[PaneId]) -> SharedWorkspace {
         SharedWorkspace {
+            spatial: false,
             index,
             name: None,
             synchronized: false,
@@ -147,6 +148,7 @@ mod tests {
             panes: panes
                 .iter()
                 .map(|&pane_id| SharedPane {
+                    place: None,
                     pane_id,
                     generation: 1,
                     title: None,

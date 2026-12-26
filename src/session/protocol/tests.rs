@@ -47,6 +47,7 @@ fn golden_layout_commit_json_shape() {
         canvas_cols: 120,
         canvas_rows: 40,
         workspaces: vec![SharedWorkspace {
+            spatial: false,
             index: 0,
             name: Some("dev".to_string()),
             synchronized: true,
@@ -60,6 +61,7 @@ fn golden_layout_commit_json_shape() {
                 second: Box::new(SharedTree::Leaf { pane: 9 }),
             }),
             panes: vec![SharedPane {
+                place: None,
                 pane_id: 2,
                 generation: 7,
                 title: Some("editor".to_string()),

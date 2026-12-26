@@ -7,6 +7,7 @@ pub mod anim;
 pub mod geometry;
 pub mod model;
 pub mod shared;
+pub mod spatial;
 pub mod tiling;
 pub mod tree_ser;
 
@@ -44,6 +45,10 @@ pub trait TileSource {
     fn tiled_ids_by_pane_order(&self) -> Vec<PaneId>;
     /// A tiled pane's Scrollable column width as a fraction of the tile viewport.
     fn scrollable_width(&self, id: PaneId) -> f32;
+    fn place(&self, id: PaneId) -> Option<spatial::Place>;
+    fn spatial_view(&self, _bounds: FloatRect) -> spatial::SpatialView {
+        spatial::SpatialView::default()
+    }
     /// The pane a Scrollable strip scrolls to show, and which edge it is aligned to.
     fn scrollable_viewport(&self, tiled_ids: &[PaneId]) -> (Option<PaneId>, ScrollableRevealEdge);
     /// Optional fractional-cell horizontal pan override for Scrollable trackpad panning.
@@ -73,6 +78,26 @@ impl TileSource for Workspace {
 
     fn tiled_ids_by_pane_order(&self) -> Vec<PaneId> {
         self.active_tiled_ids_by_pane_order()
+    }
+
+    fn place(&self, id: PaneId) -> Option<spatial::Place> {
+        self.panes
+            .iter()
+            .find(|p| p.id == id && !p.floating && !p.closing)?
+            .place
+    }
+
+    fn spatial_view(&self, bounds: FloatRect) -> spatial::SpatialView {
+        let mut view = self.spatial;
+        if view.origin.is_none()
+            && let Some(place) = self
+                .focused_pane
+                .and_then(|id| self.place(id))
+                .or_else(|| self.panes.iter().find(|p| !p.floating && !p.closing)?.place)
+        {
+            view.reveal(place, bounds);
+        }
+        view
     }
 
     fn scrollable_width(&self, id: PaneId) -> f32 {
@@ -277,6 +302,30 @@ pub fn workspace_target_rects_excluding_with_visible_and_float_bounds<W: TileSou
                 workspace.scrollable_pan_offset(),
                 &mut placements,
             );
+        }
+        LayoutKind::Spatial => {
+            let viewport =
+                visible_bounds.map_or(tile_bounds, |b| workspace_tile_bounds(b, top_gap));
+            let tiles: Vec<_> = workspace
+                .tiled_ids_by_pane_order()
+                .into_iter()
+                .filter_map(|id| Some((id, workspace.place(id)?)))
+                .collect();
+            let (x, y, scale) = workspace.spatial_view(viewport).project(&tiles, viewport);
+            for (id, p) in tiles {
+                if Some(id) == exclude_tiled {
+                    continue;
+                }
+                let left = (x + p.x as f32 * scale).round();
+                let top = (y + p.y as f32 * scale).round();
+                let rect = FloatRect {
+                    x: left,
+                    y: top,
+                    w: ((x + (p.x as f32 + f32::from(p.cols)) * scale).round() - left).max(1.),
+                    h: ((y + (p.y as f32 + f32::from(p.rows)) * scale).round() - top).max(1.),
+                };
+                placements.push(PanePlacement { id, rect });
+            }
         }
         LayoutKind::Monocle => {
             let ids = order_driven_ids(workspace, exclude_tiled);
@@ -559,9 +608,11 @@ impl SpawnPlacement {
                 // Grid fills row-major, so appending extends it downward. Monocle stacks panes on
                 // top of each other with no neighbour at all, and Dwindle only lands here for the
                 // first pane in a workspace; both take the scratchpad's default.
-                LayoutKind::Grid | LayoutKind::Rows | LayoutKind::Monocle | LayoutKind::Dwindle => {
-                    SlideEdge::Bottom
-                }
+                LayoutKind::Grid
+                | LayoutKind::Rows
+                | LayoutKind::Spatial
+                | LayoutKind::Monocle
+                | LayoutKind::Dwindle => SlideEdge::Bottom,
             },
         }
     }
@@ -589,6 +640,12 @@ pub fn place_spawned_pane(
     tile_gap: TileGap,
     split: SplitRule,
 ) -> SpawnPlacement {
+    if workspace.layout_kind == LayoutKind::Spatial {
+        let tile = workspace_tile_bounds(bounds, top_gap);
+        workspace.ensure_places(previous_focused, (tile.w as u16, tile.h as u16));
+        append_tiled_window(workspace, id);
+        return SpawnPlacement::Appended;
+    }
     // Order-driven layouts read pane order, not split structure, so a new pane simply appends.
     // Dwindle splits the focused tile.
     if matches!(

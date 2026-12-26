@@ -45,6 +45,7 @@ pub(super) fn layout_with_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
         canvas_cols: 100,
         canvas_rows: 28,
         workspaces: vec![SharedWorkspace {
+            spatial: false,
             index: 0,
             name: None,
             synchronized: false,
@@ -55,6 +56,7 @@ pub(super) fn layout_with_panes(panes: &[(PaneId, u64)]) -> SharedLayout {
             panes: panes
                 .iter()
                 .map(|(id, generation)| SharedPane {
+                    place: None,
                     pane_id: *id,
                     generation: *generation,
                     title: None,

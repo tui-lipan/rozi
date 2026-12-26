@@ -207,11 +207,21 @@ pub(crate) fn set_pane_fullscreen(workspace: &mut Workspace, id: PaneId, fullscr
 
 /// Set `workspace`'s tiling algorithm. Returns whether it changed; an unchanged kind leaves the
 /// workspace's directional memory alone too.
-pub(crate) fn set_workspace_layout(workspace: &mut Workspace, kind: LayoutKind) -> bool {
+pub(crate) fn set_workspace_layout(
+    workspace: &mut Workspace,
+    kind: LayoutKind,
+    bounds: FloatRect,
+    geometry: crate::layout::shared::SharedPaneGeometry,
+) -> bool {
     if workspace.layout_kind == kind {
         return false;
     }
-    crate::layout::shared::edit_live_workspace(workspace, |layout| layout.set_layout_kind(0, kind));
+    crate::layout::shared::edit_live_workspace(workspace, |layout| {
+        layout.canvas_cols = bounds.w.max(1.) as u16;
+        layout.canvas_rows = bounds.h.max(1.) as u16;
+        layout.pane_geometry = geometry;
+        layout.set_layout_kind(0, kind)
+    });
     workspace.last_move_swap = None;
     workspace.last_directional_focus = None;
     true
@@ -307,6 +317,16 @@ pub(crate) fn adjust_focused_split_ratio(ctx: &mut Context<AppRoot>, grow: bool)
 
     // Both resize entry points take pixels that are positive when the *focused* pane grows; the
     // split's own orientation is applied further down.
+    if layout_kind == LayoutKind::Spatial {
+        let dx = signed_step(grow, tile_bounds.w);
+        ctx.state.active_workspace_mut().resize_spatial(
+            focused,
+            crate::layout::model::ResizeCorner::LowerRight,
+            dx,
+            0.,
+        );
+        return;
+    }
     if layout_kind == LayoutKind::Master {
         let workspace = ctx.state.active_workspace_mut();
         let available = master_available_width(tile_bounds, tile_gap);
@@ -361,7 +381,11 @@ fn signed_step(grow: bool, available: f32) -> f32 {
 /// `layout` segment. It rides [`ToastChannel::LayoutMode`], so cycling several steps replaces one
 /// message instead of stacking a name per press.
 pub(crate) fn toggle_layout(ctx: &mut Context<AppRoot>, show_toast: bool) {
-    let next = ctx.state.active_workspace_ref().layout_kind.toggled();
+    let mut next = ctx.state.active_workspace_ref().layout_kind.toggled();
+    if next == LayoutKind::Spatial && crate::ops::control::spatial_unavailable(&ctx.state).is_some()
+    {
+        next = next.toggled();
+    }
     set_layout(ctx, next, show_toast);
 }
 
@@ -379,17 +403,26 @@ pub(crate) fn set_layout(
         .workbar
         .all_items()
         .any(|item| matches!(&item.segment, crate::config::WorkbarSegment::Layout));
+    let bounds = ctx.state.layout_bounds(ctx.viewport());
+    let geometry =
+        crate::layout::shared::SharedPaneGeometry::from_config(ctx.state.workspace_pane_config());
     let layout_label = {
         let workspace = ctx.state.active_workspace_mut();
         // Re-selecting the current layout still replays the transition below; the picker's
         // preview relies on it.
-        if !set_workspace_layout(workspace, kind) {
+        if !set_workspace_layout(workspace, kind, bounds, geometry) {
             workspace.last_move_swap = None;
             workspace.last_directional_focus = None;
         }
         workspace.layout_kind.label()
     };
     ctx.state.animation = GeometryAnimation::AxisChange;
+    ctx.state.commands_dirty = true;
+    if kind == LayoutKind::Spatial
+        && let Some(id) = ctx.state.focused_pane()
+    {
+        crate::ops::spatial::reveal(&mut ctx.state, id);
+    }
     if show_toast && !layout_is_in_workbar {
         crate::pane::pty_events::notify_on(
             ctx,
@@ -489,6 +522,26 @@ pub(crate) fn move_focused_in_direction(ctx: &mut Context<AppRoot>, direction: D
         return;
     };
     if active_pane_is_fullscreen(&ctx.state, focused) {
+        return;
+    }
+    if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+        use crate::layout::TileSource;
+        let ws = ctx.state.active_workspace_mut();
+        if let Some(mut p) = ws.place(focused) {
+            match direction {
+                Direction::Left => p.x -= 1,
+                Direction::Right => p.x += 1,
+                Direction::Up => p.y -= 1,
+                Direction::Down => p.y += 1,
+            }
+            if p.valid()
+                && !ws.other_places(focused).iter().any(|q| p.overlaps(*q))
+                && let Some(pane) = ws.panes.iter_mut().find(|p| p.id == focused)
+            {
+                pane.place = Some(p);
+                crate::ops::spatial::reveal(&mut ctx.state, focused);
+            }
+        }
         return;
     }
     let prior_scroll = scrollable_scroll(&ctx.state, None);

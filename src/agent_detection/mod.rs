@@ -55,24 +55,37 @@ pub fn agent_program_status<'a>(
     }))
 }
 
-/// Claude can keep reporting `working` over OSC 7501 while a background shell outlives
-/// its turn. Match its live composer and footer shell counter (`N shell(s)` with
-/// `↓ to manage`), without any active spinner, interrupt/cancel hint, or dialog chrome.
+/// Whether Claude's own OSC 7501 message says only background shells keep it `working`: its turn
+/// is over, and `N shell(s) still running` took the place of what the turn was doing.
+pub(crate) fn claude_waits_on_background_shells(message: &str) -> bool {
+    static SHELLS_ONLY: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"^[1-9]\d* shells? still running$")
+            .expect("valid Claude background shell message pattern")
+    });
+    SHELLS_ONLY.is_match(message.trim())
+}
+
+/// What Claude's live screen says about a turn while a background shell keeps its OSC 7501 report
+/// at `working`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeTurn {
+    /// A spinner in the title, an interrupt or cancel hint, a live activity row, or a dialog.
+    Running,
+    /// The prompt's footer counts background shells and offers `↓ to manage` them.
+    Finished,
+    /// Neither. Claude drops `↓ to manage` from the footer while the prompt holds a draft.
+    Unknown,
+}
+
+/// Read [`ClaudeTurn`] from the prompt, its footer, and the rows right above it.
 ///
-/// Checking the composer and footer instead of requiring a `✻ … still running` summary
-/// directly above it handles hints above the divider, multi-line recaps, `/clear`, prompt
-/// suggestions on `❯`, default permission mode, and multi-line footers. Typing a draft
-/// into `❯` drops `↓ to manage`, and an active turn shows an interrupt hint, a live
-/// activity row, or a title spinner.
-pub(crate) fn claude_finished_with_background_shell(
+/// Reading the prompt instead of requiring a `✻ … still running` summary directly above it handles
+/// hints above the divider, multi-line recaps, `/clear`, prompt suggestions on `❯`, default
+/// permission mode, and multi-line footers.
+pub(crate) fn claude_turn_on_screen(
     snapshot: &tui_lipan::TerminalRenderSnapshot,
     title: &str,
-) -> bool {
-    static COMPOSER_AND_FOOTER: std::sync::LazyLock<regex_lite::Regex> =
-        std::sync::LazyLock::new(|| {
-            regex_lite::Regex::new(r"(?ms)^─{8,}[^\n]*\n[ \t]*❯[^\n]*\n─{8,}[^\n]*\n(?<below>.+)\z")
-                .expect("valid Claude composer pattern")
-        });
+) -> ClaudeTurn {
     static LIVE_SHELLS: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(r"\b[1-9]\d* shells?\b").expect("valid Claude shell counter pattern")
     });
@@ -86,7 +99,7 @@ pub(crate) fn claude_finished_with_background_shell(
                 .expect("valid Claude completed summary pattern")
         });
     static OPTION_CURSOR: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(r"(?m)^\s*❯\s*\d+\. ").expect("valid Claude option cursor pattern")
+        regex_lite::Regex::new(r"^\s*❯\s*\d+\. ").expect("valid Claude option cursor pattern")
     });
     const ACTIVE_HINTS: &[&str] = &[
         "esc to interrupt",
@@ -101,47 +114,50 @@ pub(crate) fn claude_finished_with_background_shell(
         .next()
         .is_some_and(|ch| matches!(ch, '◐'..='◓' | '\u{2800}'..='\u{28ff}'));
     if active_title {
-        return false;
-    }
-    let footer = logical_footer_text(snapshot);
-    let lower_footer = footer.to_lowercase();
-    let Some(captures) = COMPOSER_AND_FOOTER.captures(&lower_footer) else {
-        return false;
-    };
-    let composer_and_below = captures.get(0).map_or("", |m| m.as_str());
-    let below = captures.name("below").map_or("", |m| m.as_str());
-    if !LIVE_SHELLS.is_match(below) || !below.contains("↓ to manage") {
-        return false;
-    }
-    if ACTIVE_HINTS.iter().any(|hint| below.contains(hint)) {
-        return false;
-    }
-    if OPTION_CURSOR.is_match(composer_and_below) {
-        return false;
+        return ClaudeTurn::Running;
     }
     let screen = logical_screen_text(snapshot);
-    let trimmed = screen.trim_end_matches([' ', '\t', '\r', '\n']);
-    let above_composer = COMPOSER_AND_FOOTER
-        .find(trimmed)
-        .map_or(trimmed, |composer| &trimmed[..composer.start()]);
-    // Inspect only the live pre-composer region directly above the top divider, stopping at
-    // transcript boundaries so earlier prompts, replies, or finished summaries never pin idle.
-    for line in above_composer
+    let lines: Vec<&str> = screen
         .lines()
-        .rev()
         .filter(|line| !line.trim().is_empty())
-        .take(8)
-    {
+        .collect();
+    let divider = |line: &str| line.starts_with("────────");
+    // The prompt sits between the last two dividers, with a draft of any height in it. A draft
+    // taller than the screen pushes the upper one off, and everything above the prompt with it.
+    let Some(bottom) = lines
+        .iter()
+        .rposition(|line| divider(line))
+        .filter(|bottom| lines.len() - bottom <= FOOTER_ROWS)
+    else {
+        return ClaudeTurn::Unknown;
+    };
+    let top = lines[..bottom].iter().rposition(|line| divider(line));
+    let prompt = &lines[top.map_or(0, |top| top + 1)..bottom];
+    let below = lines[bottom + 1..].join("\n").to_lowercase();
+    if ACTIVE_HINTS.iter().any(|hint| below.contains(hint)) {
+        return ClaudeTurn::Running;
+    }
+    // Inspect only the live region directly above the prompt, stopping at transcript boundaries so
+    // earlier prompts, replies, or finished summaries never read as a running turn.
+    for line in lines[..top.unwrap_or(0)].iter().rev().take(FOOTER_ROWS) {
         let start = line.trim_start();
         if start.starts_with('●') || start.starts_with('❯') || COMPLETED_SUMMARY.is_match(line)
         {
             break;
         }
         if LIVE_ACTIVITY.is_match(line) {
-            return false;
+            return ClaudeTurn::Running;
         }
     }
-    true
+    let at_prompt = top.is_some()
+        && prompt.first().is_some_and(|line| {
+            line.trim_start().starts_with('❯') && !OPTION_CURSOR.is_match(line)
+        });
+    if at_prompt && LIVE_SHELLS.is_match(&below) && below.contains("↓ to manage") {
+        ClaudeTurn::Finished
+    } else {
+        ClaudeTurn::Unknown
+    }
 }
 
 /// What one detection sweep saw.
@@ -1278,38 +1294,46 @@ ts
   ⏵⏵ bypass permissions on · 1 shell · ↓ to manage"
                 .to_string(),
         ] {
-            assert!(
-                claude_finished_with_background_shell(&snapshot(&screen), "✳ Project"),
+            assert_eq!(
+                claude_turn_on_screen(&snapshot(&screen), "✳ Project"),
+                ClaudeTurn::Finished,
                 "expected idle background-shell screen to match:\n{screen}"
             );
         }
 
-        // Active turns, active title spinners, and typed drafts (which drop `↓ to manage`).
+        // Active turns, by title, hint, or activity row. A draft never hides the row above it,
+        // however tall it grows, and never passes for one.
         let idle = fixtures::captured_screen("claude", "idle-with-background-shell");
-        assert!(!claude_finished_with_background_shell(
-            &snapshot(&idle),
-            "⠐ Project"
-        ));
-        assert!(!claude_finished_with_background_shell(
-            &snapshot(&idle.replace(" · ↓ to manage", " · esc to interrupt · ↓ to manage")),
-            "✳ Project"
-        ));
-        assert!(!claude_finished_with_background_shell(
-            &snapshot(&idle.replace(" · ↓ to manage", "")),
-            "✳ Project"
-        ));
-        let active_row_above_composer = "\
-· Envisioning… (1s · ↓ 35 tokens)
-  └ Tip: Use /btw to ask a quick side question
-
-────────────────────────────────────────────────────────────────────────
-❯
-────────────────────────────────────────────────────────────────────────
-  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage";
-        assert!(!claude_finished_with_background_shell(
-            &snapshot(active_row_above_composer),
-            "✳ Project"
-        ));
+        let draft = fixtures::captured_screen("claude", "background-shell-under-a-draft");
+        let tall = draft.replace(
+            "❯ test",
+            "❯ test\n\n  * Waiting for build…\n  3\n  4\n  5\n  6\n  7\n  8\n  9",
+        );
+        let summary = "✻ Cooked for 4m 29s · done 1:21 PM · 1 shell still running";
+        let running = "· Envisioning… (1s · ↓ 35 tokens)\n  └ Tip: Use /btw";
+        let with_interrupt = idle.replace(" · ↓ to manage", " · esc to interrupt · ↓ to manage");
+        for (screen, title, turn) in [
+            (idle, "⠐ Project", ClaudeTurn::Running),
+            (with_interrupt, "✳ Project", ClaudeTurn::Running),
+            (
+                draft.replace(summary, running),
+                "✳ Project",
+                ClaudeTurn::Running,
+            ),
+            (
+                tall.replace(summary, running),
+                "✳ Project",
+                ClaudeTurn::Running,
+            ),
+            (draft, "✳ Project", ClaudeTurn::Unknown),
+            (tall, "✳ Project", ClaudeTurn::Unknown),
+        ] {
+            assert_eq!(
+                claude_turn_on_screen(&snapshot(&screen), title),
+                turn,
+                "{title}:\n{screen}"
+            );
+        }
     }
 
     /// Reduced from two live panes: an idle Claude Code pane that read as a run in flight because

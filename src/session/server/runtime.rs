@@ -825,6 +825,53 @@ impl ProgramFence {
     }
 }
 
+/// Whether the turn is over behind Claude's `working` report `urgent`, with only a background
+/// shell still running.
+///
+/// Claude says so in the report's message, or shows it under its prompt. The prompt says it only
+/// while it is empty, so a turn once seen over stays over until Claude reports again or its screen
+/// shows a turn running. Typing the next prompt is neither.
+fn claude_turn_is_over(
+    pane: &mut ServerPane,
+    reports: &tui_lipan::ProgramStatusSnapshot,
+    urgent: &tui_lipan::ProgramStatusRecord,
+) -> bool {
+    use crate::agent_detection::ClaudeTurn;
+
+    // The shells have records of their own. The one without an ID speaks for the conversation.
+    let floor = pane.agent.program_fence.floor;
+    let report = reports
+        .records
+        .iter()
+        .find(|record| record.id.is_empty() && record.updated > floor)
+        .unwrap_or(urgent);
+    let screen = pane.screen_without_change().render_snapshot();
+    let title = pane.effective_title().unwrap_or_default();
+    let over = match crate::agent_detection::claude_turn_on_screen(&screen, &title) {
+        ClaudeTurn::Running => false,
+        ClaudeTurn::Finished => true,
+        ClaudeTurn::Unknown => {
+            pane.agent.finished_claude_report == Some(report.updated)
+                || report
+                    .msg
+                    .as_deref()
+                    .is_some_and(crate::agent_detection::claude_waits_on_background_shells)
+        }
+    };
+    pane.agent.finished_claude_report = over.then_some(report.updated);
+    over && crate::agent_detection::AgentCatalog::shared_builtin()
+        .by_id("claude")
+        .is_none_or(|definition| {
+            crate::agent_detection::screen_block_snapshot(
+                definition,
+                &screen,
+                &title,
+                pane.agent.limit_clock(),
+            )
+            .is_none()
+        })
+}
+
 /// What the pane's detected agent says about itself over OSC 7501, as the pane's integration
 /// report.
 ///
@@ -855,31 +902,13 @@ fn program_report(
     } else {
         None
     };
+    let claude_finished = record.state == tui_lipan::ProgramStatusState::Working
+        && detected.agent.id == "claude"
+        && detected.blocker.is_none()
+        && claude_turn_is_over(pane, &snapshot, record);
     let state = match record.state {
         tui_lipan::ProgramStatusState::Idle => protocol::AgentState::Idle,
-        tui_lipan::ProgramStatusState::Working
-            if detected.agent.id == "claude" && detected.blocker.is_none() && {
-                let snapshot = pane.screen_without_change().render_snapshot();
-                let title = pane.effective_title().unwrap_or_default();
-                let screen_blocked = crate::agent_detection::AgentCatalog::shared_builtin()
-                    .by_id("claude")
-                    .is_some_and(|definition| {
-                        crate::agent_detection::screen_block_snapshot(
-                            definition,
-                            &snapshot,
-                            &title,
-                            pane.agent.limit_clock(),
-                        )
-                        .is_some()
-                    });
-                !screen_blocked
-                    && crate::agent_detection::claude_finished_with_background_shell(
-                        &snapshot, &title,
-                    )
-            } =>
-        {
-            protocol::AgentState::Done
-        }
+        tui_lipan::ProgramStatusState::Working if claude_finished => protocol::AgentState::Done,
         tui_lipan::ProgramStatusState::Working => protocol::AgentState::Working,
         tui_lipan::ProgramStatusState::Blocked => protocol::AgentState::Blocked,
         tui_lipan::ProgramStatusState::Done => protocol::AgentState::Done,

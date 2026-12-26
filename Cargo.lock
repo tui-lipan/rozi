@@ -2496,9 +2496,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui-lipan"
-version = "0.61.1"
+version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "958ba071602a3b42ea51c642bc5417f5846594cadf37990e84846f34eed48905"
+checksum = "a8503aa6fd31e106edbc4113ce3148b97e1ec0977872c84c05629d08a519b8e4"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -2546,9 +2546,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.61.1"
+version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f7281c469b4a467bab1b7c509bc6fcd86f4960ac9577a0abb800fe70a8e78d0"
+checksum = "dc222cfe9cc9e91b9aec79bcedafefd85987d9eb4522db2a184b734bd807d91a"
 dependencies = [
  "proc-macro2",
  "quote",

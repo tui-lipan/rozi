@@ -67,7 +67,6 @@ pub(super) struct PendingHistoryRead {
     input_bytes: usize,
     cancelled: bool,
     error: Option<ControlResponse>,
-    action_at: Option<Instant>,
 }
 
 enum DeferredMutation {
@@ -214,7 +213,6 @@ impl SessionServer {
                 input_bytes: 0,
                 cancelled: false,
                 error: None,
-                action_at: None,
             },
         );
     }
@@ -363,11 +361,10 @@ impl SessionServer {
                     self.agent_history.insert(id, read);
                 }
                 action => {
-                    if !self.write_history_action(&read, action) {
-                        self.finish_history(read, Err(HistoryReadError::RestoreUnproven));
-                    } else {
-                        read.action_at = Some(Instant::now());
+                    if self.write_history_action(&read, action) {
                         self.agent_history.insert(id, read);
+                    } else {
+                        self.finish_history(read, Err(HistoryReadError::RestoreUnproven));
                     }
                 }
             }
@@ -763,8 +760,8 @@ impl SessionServer {
     pub(super) fn note_history_output(&mut self, pane: PaneId, generation: u64) {
         if let Some(read) = self.agent_history.get_mut(&pane)
             && read.reference().pane.generation == generation
-            // Only redraws within the reader's wheel-response window are expected.
-            && read.action_at.is_none_or(|action| action.elapsed() >= Duration::from_millis(600))
+            // A redraw answering the reader's own scroll is expected, however late it comes.
+            && !read.reader.expects_output(Instant::now())
         {
             read.cancel();
         }

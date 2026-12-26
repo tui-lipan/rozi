@@ -708,6 +708,9 @@ pub struct AgentScratch {
     /// Survives [`Self::reset_detection`](super::AgentScratch::reset_detection) with
     /// [`Self::launches`], since the screen and its records outlive the program behind them.
     pub program_fence: runtime::ProgramFence,
+    /// The Claude report, by its order, whose turn is known to be over although it says `working`:
+    /// only a background shell still runs. See [`runtime::claude_turn_is_over`].
+    pub finished_claude_report: Option<u64>,
 }
 
 /// Which agent identity owns the pane's current published agent rows for session restore.

@@ -4162,6 +4162,57 @@ mod tests {
         );
     }
 
+    /// Claude reports `working` for as long as a background shell runs, and typing at its prompt
+    /// hides the footer that says its turn is over. A draft neither starts a run nor ends one.
+    #[test]
+    fn typing_at_claudes_prompt_beside_a_background_shell_is_not_a_run() {
+        use protocol::AgentState::{Done, Working};
+        // The OSC messages Claude Code 2.1.354 sent: `Run the tests`, `1 shell still running`.
+        const TURN: &str = "\x1b]7501;state=working:app=claude-code:msg=UnVuIHRoZSB0ZXN0cw==\x07";
+        const SHELL: &str = "\x1b]7501;state=working:id=b59kgsmdw:app=claude-code\x07";
+        const WAITING: &str =
+            "\x1b]7501;state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n\x07";
+        const SILENT: &str = "\x1b]7501;state=working:app=claude-code\x07";
+        let screen = |name| crate::agent_detection::fixtures::captured_screen("claude", name);
+        let draft = screen("background-shell-under-a-draft");
+        let empty = screen("idle-with-background-shell");
+        let live = screen("working-with-draft-input");
+
+        // Claude says what it waits for, or, without a message, only its empty prompt does.
+        for (after_turn, typed_before_the_end) in
+            [(WAITING, true), (WAITING, false), (SILENT, false)]
+        {
+            let mut server = SessionServer::new_named("dev");
+            pane_with_agent(&mut server, 7);
+            let pane = server.panes.get_mut(&7).unwrap();
+            pane.screen_mut().resize(24, 100);
+            pane.screen_mut().set_program_status_enabled(true);
+            let mut draw = |report: &str, frame: &str| {
+                let bytes = format!("{report}\x1b[2J\x1b[H{}", frame.replace('\n', "\r\n"));
+                let screen = server.panes.get_mut(&7).unwrap().screen_mut();
+                screen.process_bytes(bytes.as_bytes());
+                server.sync_pane_runtime(None, 7, 1);
+                (
+                    protocol::agent_signature(&server.panes[&7].runtime)[0].2,
+                    server.agent_records(None, 7)[0].completions,
+                )
+            };
+
+            assert_eq!(draw(&format!("{TURN}{SHELL}"), &live), (Working, 0));
+            let first = if typed_before_the_end { &draft } else { &empty };
+            assert_eq!(draw(after_turn, first), (Done, 1));
+            for _ in 0..2 {
+                assert_eq!(draw("", &draft), (Done, 1), "typing");
+                assert_eq!(draw("", &empty), (Done, 1), "clearing");
+            }
+            // The next turn shows on screen before Claude reports what it does, then keeps running
+            // under a draft that hides everything but the report.
+            assert_eq!(draw("", &live), (Working, 1), "a new turn");
+            assert_eq!(draw(TURN, &draft), (Working, 1), "a draft over a live turn");
+            assert_eq!(draw(after_turn, &empty), (Done, 2), "its end");
+        }
+    }
+
     /// Codex reports `working` over OSC 7501 while it starts, then `idle`. The agent's own word
     /// goes through the same launch as its screen: shown as it is, but no run finished.
     #[test]

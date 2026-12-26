@@ -84,6 +84,10 @@ in detached `--no-resurrect` sessions shows:
    counter (`N shell(s)` + `↓ to manage`) while rejecting active title spinners, interrupt/cancel
    hints, live activity rows, dialogs, typed drafts (which drop `↓ to manage`), and active screen
    blockers (`program_report`). `usage_limit_reset` stops at ` · `.
+   Typing a draft then flipped the pane back to `working`, and clearing it counted another finished
+   run. `claude_turn_is_over` (`src/session/server/runtime.rs`) replaced this check. It also reads
+   Claude's OSC 7501 message, `N shell(s) still running` between turns, and keeps a finished turn
+   finished until Claude reports again or `claude_turn_on_screen` sees a turn running.
 2. Mid-turn `--no-reply` digests store their IDs in `DeliverySlot::digested` instead of `riders` and
    do not consume `MAX_RIDERS`.
 3. `deliver_queued_requests` snapshots one `Instant` per pass and prevents later queued requests for

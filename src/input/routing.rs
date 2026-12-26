@@ -78,6 +78,21 @@ pub(crate) fn handle_key_routing(
         }
     }
 
+    #[cfg(feature = "native-pane")]
+    if crate::view::native_pane::can_interact(&ctx.state)
+        && ctx.state.native_pane_width(ctx.viewport()) != 0
+    {
+        let focused = ctx.has_focus_within_key(crate::view::native_pane::BODY);
+        if key.is(KeyCode::F(6)) || (focused && key.is(KeyCode::Esc)) {
+            if focused {
+                request_current_pane_focus(ctx);
+            } else {
+                ctx.request_focus(crate::view::native_pane::BODY);
+            }
+            return (true, Update::full());
+        }
+    }
+
     // The sidebar's row list and file tree are ordinary focusable widgets, so they consume their
     // own movement keys and only what they ignore reaches here. `FileTree` has no key-handler prop,
     // so claiming these at the root is also the one place that covers both widgets identically.

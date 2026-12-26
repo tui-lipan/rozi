@@ -45,6 +45,8 @@ pub(crate) enum SecondaryWindowStart {
 
 pub struct AppRoot {
     config: Config,
+    #[cfg(feature = "native-pane")]
+    native_pane: bool,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
     initial_window_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     /// The desktop window this root draws, when it owns workspaces apart from the main view.
@@ -111,6 +113,8 @@ impl Default for AppRoot {
         let config = Config::default();
         Self {
             config,
+            #[cfg(feature = "native-pane")]
+            native_pane: false,
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
@@ -169,6 +173,8 @@ impl AppRoot {
         });
         Self {
             config,
+            #[cfg(feature = "native-pane")]
+            native_pane: false,
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
@@ -204,6 +210,13 @@ impl AppRoot {
     /// Queue a frontend warning for the first frame.
     pub fn with_startup_warning(mut self, message: impl Into<String>) -> Self {
         self.startup_messages.push(message.into());
+        self
+    }
+
+    /// Mount the experimental command guide in this window's HostedApp.
+    #[cfg(feature = "native-pane")]
+    pub fn with_native_pane(mut self) -> Self {
+        self.native_pane = true;
         self
     }
 
@@ -426,6 +439,10 @@ impl Component for AppRoot {
             .desktop_font_families
             .clone_from(&self.desktop_font_families);
         state.pending_initial_window_target = self.initial_window_target;
+        #[cfg(feature = "native-pane")]
+        {
+            state.native_pane = self.native_pane;
+        }
         state.desktop_window = self.desktop_window;
         state.placing_window = self.drop_placement.is_some();
         state.relaunch.handover = self.handover.clone();
@@ -599,6 +616,12 @@ impl Component for AppRoot {
     }
 
     fn on_viewport_changed(&mut self, _viewport: Rect, ctx: &mut Context<Self>) -> Update {
+        #[cfg(feature = "native-pane")]
+        if ctx.has_focus_within_key(view::native_pane::BODY)
+            && ctx.state.native_pane_width(_viewport) == 0
+        {
+            ops::focus::request_current_pane_focus(ctx);
+        }
         crate::view::animation::sync_workspace_slide(ctx);
         Update::none()
     }
@@ -674,6 +697,17 @@ impl Component for AppRoot {
     }
 
     fn on_focus_changed(&mut self, change: &FocusChanged, ctx: &mut Context<Self>) -> Update {
+        #[cfg(feature = "native-pane")]
+        if ctx.state.native_pane {
+            let focused = change
+                .new
+                .as_ref()
+                .is_some_and(|entry| entry.is_within_key(view::native_pane::BODY));
+            if ctx.state.native_pane_focused != focused {
+                ctx.state.native_pane_focused = focused;
+                commands::sync_if_needed(ctx);
+            }
+        }
         if let Some(msg) = framework_focus_message(change) {
             ctx.link().send(msg);
         }
@@ -799,21 +833,7 @@ mod tests {
     use crate::profiles::{PaneProfile, Profile, WorkspaceProfile};
     use tui_lipan::host::{HostEvent, HostProfile, HostedApp, PixelSize, PresentOutcome};
 
-    fn hosted_test_app(animations: bool, max_surfaces: usize) -> HostedApp<AppRoot> {
-        hosted_test_app_with(animations, max_surfaces, |_| {})
-    }
-
-    fn hosted_test_app_with(
-        animations: bool,
-        max_surfaces: usize,
-        configure: impl FnOnce(&mut crate::config::Config),
-    ) -> HostedApp<AppRoot> {
-        let config = tui_lipan::App::new()
-            .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
-            .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
-        let mut root = AppRoot::default();
-        root.config.animations.enabled = animations;
-        configure(&mut root.config);
+    fn with_test_workspaces(mut root: AppRoot) -> AppRoot {
         root.startup_profile = Some(super::startup::StartupProfile {
             profile: Profile {
                 workspaces: vec![
@@ -853,6 +873,25 @@ mod tests {
             path: std::path::PathBuf::new(),
             records_origin: false,
         });
+        root
+    }
+
+    fn hosted_test_app(animations: bool, max_surfaces: usize) -> HostedApp<AppRoot> {
+        hosted_test_app_with(animations, max_surfaces, |_| {})
+    }
+
+    fn hosted_test_app_with(
+        animations: bool,
+        max_surfaces: usize,
+        configure: impl FnOnce(&mut crate::config::Config),
+    ) -> HostedApp<AppRoot> {
+        let config = tui_lipan::App::new()
+            .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
+            .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
+        let mut root = AppRoot::default();
+        root.config.animations.enabled = animations;
+        configure(&mut root.config);
+        let root = with_test_workspaces(root);
         let mut profile = HostProfile::new(
             120,
             35,
@@ -3288,6 +3327,104 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "native-pane")]
+    #[test]
+    fn native_pane_owns_input_until_escape_or_a_narrow_resize() {
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use crate::view::native_pane::BODY;
+        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let (client, rx) = SessionClient::test_channel();
+            let mut root = with_test_workspaces(AppRoot::default().with_native_pane());
+            root.config.pane.focus_on_hover = true;
+            root.config.input.frontend = config::InputFrontend::Desktop;
+            root.config.animations.enabled = false;
+            root.test_session_client = Some(client);
+            let wide = Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 26,
+            };
+            let mut backend = TestBackend::new_with_app_and_viewport(
+                super::desktop_client_app(&root.config),
+                root,
+                (),
+                wide,
+            );
+            backend.render();
+            let terminal = crate::view::pane_terminal_key(1);
+            let guide = backend.rect_of_key(&BODY.into()).unwrap();
+            let tty = backend.rect_of_key(&terminal.clone().into()).unwrap();
+            assert!(tty.x.saturating_add_unsigned(tty.w) <= guide.x);
+            assert!(backend.focus_key(&terminal.clone().into()));
+            let key = |code| KeyEvent::new(code, KeyMods::NONE);
+            let inputs = || {
+                rx.try_iter()
+                    .filter_map(|message| match message {
+                        ClientOutbound::PaneInput { bytes, .. } => Some(bytes),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            backend.send_key(key(KeyCode::F(6))).unwrap();
+            backend.render();
+            assert!(backend.has_focus_within_key(BODY));
+            // Moving across a second tile must not move keyboard focus out of the guide.
+            backend.dispatch(Msg::HoverPane(2, KeyMods::NONE)).unwrap();
+            assert!(backend.has_focus_within_key(BODY));
+            assert_eq!(backend.state().focused_pane(), Some(1));
+            // App commands normally get first refusal, including prefix forwarding and paste.
+            for ch in ['a', 'a', 'v'] {
+                backend
+                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::CTRL))
+                    .unwrap();
+            }
+            assert!(inputs().is_empty());
+            assert!(!crate::commands::commands_active(backend.state()));
+            let screen = backend.capture_frame().plain_text();
+            assert!(
+                screen.contains("Ctrl+A [") && screen.contains("Copy mode"),
+                "{screen}"
+            );
+            backend.send_key(key(KeyCode::End)).unwrap();
+            backend.render();
+            assert!(!backend.capture_frame().plain_text().contains("Ctrl+A ["));
+            backend.send_key(key(KeyCode::Char('x'))).unwrap();
+            backend.send_key(key(KeyCode::Esc)).unwrap();
+            backend.render();
+            assert!(backend.has_focus_within_key(terminal.clone()));
+            assert!(inputs().is_empty());
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        kind,
+                        x: u16::try_from(guide.x).unwrap() + 4,
+                        y: u16::try_from(guide.y).unwrap() + 4,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            backend.render();
+            assert!(backend.has_focus_within_key(BODY));
+            backend.set_viewport(Rect { w: 80, ..wide });
+            backend.render();
+            assert!(backend.rect_of_key(&BODY.into()).is_none());
+            assert!(backend.has_focus_within_key(terminal.clone()));
+            backend.send_key(key(KeyCode::Char('z'))).unwrap();
+            assert_eq!(inputs(), vec![b"z".to_vec()]);
+            backend.set_viewport(wide);
+            backend.render();
+            assert_eq!(backend.rect_of_key(&BODY.into()), Some(guide));
+            assert!(backend.has_focus_within_key(terminal));
+        });
+    }
+
     #[test]
     fn desktop_shift_changes_the_pointer_over_a_mouse_tracking_pane_without_motion() {
         use tui_lipan::PointerShape;
@@ -3362,6 +3499,8 @@ mod tests {
             let mut root = AppRoot::default();
             root.config.animations.enabled = false;
             root.test_session_client = Some(client);
+            #[cfg(feature = "native-pane")]
+            let root = root.with_native_pane();
             let profile = HostProfile::new(
                 100,
                 30,
@@ -3383,6 +3522,19 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             };
+
+            #[cfg(feature = "native-pane")]
+            {
+                send_hosted_key(&mut hosted, KeyCode::F(6), KeyMods::NONE);
+                send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
+                send_hosted_key(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
+                assert!(
+                    host.pending.borrow().is_empty(),
+                    "guide must not request paste"
+                );
+                assert!(drain_inputs().is_empty());
+                send_hosted_key(&mut hosted, KeyCode::Esc, KeyMods::NONE);
+            }
 
             // Invoke prefix paste (`Ctrl+A` then `v`), leaving the host reply pending.
             send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);

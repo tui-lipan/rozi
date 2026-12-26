@@ -6,6 +6,8 @@ mod context_menu;
 pub(crate) mod exit;
 pub(crate) mod keys_display;
 mod minimized_tray;
+#[cfg(feature = "native-pane")]
+pub(crate) mod native_pane;
 mod overlays;
 pub(crate) use overlays::GIT_DIFF_CONTENT;
 mod pane;
@@ -743,6 +745,8 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
 
     let content: Element = root.into();
+    #[cfg(feature = "native-pane")]
+    let content = native_pane::compose(ctx, content);
     // Grows and shrinks with the slide, so the pane column resizes to make room rather than being
     // pushed off the far edge of the screen.
     sidebar::docking_shell(ctx, viewport, content, dialog_dim, ui_flash)

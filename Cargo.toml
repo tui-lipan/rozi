@@ -93,6 +93,9 @@ tempfile = "3.27.0"
 schemars = { version = "1.2.2", features = ["semver1"], optional = true }
 
 [features]
+# Enable the client-local pane slot in the desktop frontend.
+native-pane = []
+
 # Visual-review tests that compare headless PNG captures, and the JSON tree that `lipan` scenarios
 # read. PNG encoding itself is always built, for `capture-pane --render png`. Rozi captures run the
 # built binary; see the `rozi-ui-snapshot` skill.

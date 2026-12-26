@@ -1,0 +1,11 @@
+{
+  "fit": {
+    "client": 2,
+    "cols": 52,
+    "rows": 38
+  },
+  "generation": 1,
+  "pane_id": 1,
+  "reason": "fitted",
+  "type": "pane-fit-changed"
+}

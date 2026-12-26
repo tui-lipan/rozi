@@ -46,7 +46,7 @@ exclude = [
 
 [dependencies]
 # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
-tui-lipan = { version = "0.61.1", features = [
+tui-lipan = { version = "0.62.0", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",
@@ -262,8 +262,3 @@ opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
-
-# Terminal::scale is needed for Spatial previews. Remove this pin when
-# tui-lipan ships the widget builder in a 0.61 release.
-[patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "99a082ce08565b6168f6da346a2d81f972c73920" }

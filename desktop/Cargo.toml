@@ -10,8 +10,7 @@ publish = false
 
 [dependencies]
 rozi = { path = ".." }
-# Use the matching host until tui-lipan-desktop 0.12.0 reaches crates.io.
-tui-lipan-desktop = { git = "https://github.com/tui-lipan/tui-lipan-desktop", rev = "79a4e842d02ad80376f18840c16ac830133c8470" }
+tui-lipan-desktop = "0.12.0"
 
 [build-dependencies]
 embed-resource = "3.0.12"

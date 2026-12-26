@@ -54,8 +54,9 @@ otherwise in the configured `cwd`. See
 | Rows | Equal full-width rows. | No |
 | Scrollable | Ordered full-height columns on a horizontal strip. | Each pane width |
 | Monocle | Every tiled pane fills the workspace, with the focused pane on top. | No |
+| [Spatial](#spatial) | Tiles keep their size and position on a canvas that can extend beyond the screen. | Each tile |
 
-The same five panes in each layout:
+Compare the same five panes in different layouts.
 
 <CaptureGallery title="~/src/rozi — web">
 <img src="./assets/captures/layout-dwindle.webp" alt="Five panes in the dwindle layout, each split taking half of the previous pane" data-label="dwindle" data-caption="Each new pane splits the focused one along its longer side." data-code='[layout]\ndefault = "dwindle"'>
@@ -127,6 +128,31 @@ Monocle stacks every tiled pane in the same area. Use directional focus, `Tab`, 
 choose which pane is visible. Hidden panes keep running.
 
 To maximize one pane briefly without changing the workspace layout, use fullscreen instead.
+
+### Spatial
+
+Press `Ctrl+A`, then `M` and choose **Spatial**. The first time, panes spread out from their
+current positions, keeping their sizes. Monocle panes spread into a grid. You can switch to another
+layout and come back to the same places.
+
+Titles stay inside each tile, even beside a divider. Scrollbars use the frame when present.
+Borderless tiles still scroll with the mouse wheel and keep the last column for the program.
+
+- Drag the background to pan. Directional focus moves to a nearby pane and pans just enough to
+  bring it into view. Each client pans independently, so a smaller window sees less of the canvas.
+- Drag a tile with `Alt` held to move it. Its edges snap to nearby tiles. Resize it with an
+  `Alt` right drag, the `=` and `-` command keys, or resize mode. Tiles cannot overlap.
+- A new tile opens beside the focused one at the same size. Closing one leaves a gap. Choose
+  **Tidy spatial canvas** in the command palette to pack tiles together while keeping their sizes.
+
+Press `Ctrl+A`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
+and press `Enter` to work in it. The overview shows pane titles and status. In a terminal it shows
+rows around each cursor at normal text size. In `rozi-desktop` use `+` and `-` to zoom.
+Panning and zooming keep programs at their original sizes. A zoomed-out tile receives no typing
+or mouse input.
+
+The session must support Spatial. An older client sees a grid and can resize programs if it takes
+layout control. The session keeps the places for clients that support them.
 
 ## Floating, pinned, minimized, and fullscreen panes
 

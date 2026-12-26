@@ -33,7 +33,7 @@ pub const CONTROL_API_VERSION: u32 = 1;
 /// third-party software validates against, and no two development builds negotiate with it, so
 /// intermediate commits need no revisions of their own. Any change counts; the common one is a
 /// closed vocabulary such as commands, error codes, or event names gaining a value.
-pub const API_SCHEMA_VERSION: u32 = 7;
+pub const API_SCHEMA_VERSION: u32 = 8;
 
 /// The published JSON Schema, as `rozi api schema` prints it. CI fails when the checked-in file
 /// differs from what the wire types generate, so embedding the file gives every build the schema
@@ -197,6 +197,14 @@ impl ControlCommand {
     /// Every generation-52 command is baseline. New commands must make this choice explicitly.
     pub fn required_session_capability(&self) -> Option<crate::session::protocol::Capability> {
         match self {
+            Self::LayoutSet {
+                layout: Some(ControlLayoutKind::Spatial),
+                ..
+            }
+            | Self::LayoutSet { tidy: true, .. }
+            | Self::PaneSet { place: Some(_), .. } => {
+                Some(crate::session::protocol::Capability::SpatialLayout)
+            }
             Self::Context
             | Self::ListPanes
             | Self::ListAttachedPanes
@@ -699,7 +707,7 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workspace: Option<usize>,
     },
-    /// Set a workspace's tiling algorithm, its master share, or both. `workspace` is one-based.
+    /// Choose a layout, set the master share or tidy a Spatial workspace. `workspace` is one-based.
     LayoutSet {
         workspace: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -707,11 +715,14 @@ pub enum ControlCommand {
         /// The master pane's share of a Master workspace, from 0.2 to 0.8.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         master_ratio: Option<f64>,
+        /// Pack Spatial tiles together without resizing them.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tidy: bool,
         /// Refuse with `conflict` unless the layout is still at this revision.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_revision: Option<u64>,
     },
-    /// Set one pane's floating, fullscreen, minimized, and floating-rect state. Omitted fields are left as
+    /// Set one pane's state, size or position. Omitted fields are left as
     /// they are; a request that changes nothing succeeds with `changed: false`.
     PaneSet {
         target: PaneId,
@@ -734,6 +745,9 @@ pub enum ControlCommand {
         /// The pane's Scrollable column width as a fraction of the viewport, from 0.2 to 0.8.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         width_ratio: Option<f64>,
+        /// Absolute place of a Spatial tile in canvas cells.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<crate::layout::spatial::Place>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_revision: Option<u64>,
     },
@@ -751,7 +765,7 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_revision: Option<u64>,
     },
-    /// Scroll a Scrollable strip so a pane is in view, without moving focus. The viewport is
+    /// Bring a pane into view in Scrollable or Spatial, without moving focus. The viewport is
     /// client-local, so only a UI answers; the shared layout and its revision do not change.
     PaneReveal { target: PaneId },
     /// Close a pane, ending its process. The request is the confirmation; `[confirm]` does not
@@ -1678,6 +1692,9 @@ pub enum ControlLayoutKind {
     Rows,
     Scrollable,
     Monocle,
+    Spatial,
+    #[serde(other)]
+    Unknown,
 }
 
 impl ControlLayoutKind {
@@ -1690,6 +1707,8 @@ impl ControlLayoutKind {
             Self::Rows => "rows",
             Self::Scrollable => "scrollable",
             Self::Monocle => "monocle",
+            Self::Spatial => "spatial",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -1704,15 +1723,17 @@ impl ControlLayoutKind {
             Self::Rows,
             Self::Scrollable,
             Self::Monocle,
+            Self::Spatial,
         ]
         .into_iter()
         .find(|kind| kind.as_str().eq_ignore_ascii_case(value))
     }
 }
 
-impl From<ControlLayoutKind> for crate::layout::model::LayoutKind {
-    fn from(kind: ControlLayoutKind) -> Self {
-        match kind {
+impl TryFrom<ControlLayoutKind> for crate::layout::model::LayoutKind {
+    type Error = ControlResponse;
+    fn try_from(kind: ControlLayoutKind) -> Result<Self, Self::Error> {
+        Ok(match kind {
             ControlLayoutKind::Dwindle => Self::Dwindle,
             ControlLayoutKind::Master => Self::Master,
             ControlLayoutKind::Grid => Self::Grid,
@@ -1720,7 +1741,14 @@ impl From<ControlLayoutKind> for crate::layout::model::LayoutKind {
             ControlLayoutKind::Rows => Self::Rows,
             ControlLayoutKind::Scrollable => Self::Scrollable,
             ControlLayoutKind::Monocle => Self::Monocle,
-        }
+            ControlLayoutKind::Spatial => Self::Spatial,
+            ControlLayoutKind::Unknown => {
+                return Err(ControlResponse::error_with(
+                    ControlErrorCode::Unsupported,
+                    "unknown layout",
+                ));
+            }
+        })
     }
 }
 
@@ -1735,6 +1763,7 @@ impl From<crate::layout::model::LayoutKind> for ControlLayoutKind {
             LayoutKind::Rows => Self::Rows,
             LayoutKind::Scrollable => Self::Scrollable,
             LayoutKind::Monocle => Self::Monocle,
+            LayoutKind::Spatial => Self::Spatial,
         }
     }
 }
@@ -1795,6 +1824,9 @@ pub struct PaneLayout {
     /// Scrollable workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_ratio: Option<f64>,
+    /// Saved position and size on the Spatial canvas, retained in other layouts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::layout::spatial::Place>,
     /// Where the answering UI draws the pane, in its own terminal's cells, including gaps and
     /// chrome. Present only for panes in the UI's active workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1836,7 +1868,7 @@ impl WorkspaceLayout {
                 let placements = crate::layout::shared::shared_workspace_placements(shared, canvas);
                 let source = crate::layout::shared::SharedTileSource::new(shared, canvas);
                 let tiled = crate::layout::ordered_tiled_ids(&source);
-                let kind = crate::layout::model::LayoutKind::from(shared.layout);
+                let kind = shared.layout_kind();
                 let tree = (kind == crate::layout::model::LayoutKind::Dwindle)
                     .then(|| crate::layout::effective_tile_tree(&source, None))
                     .flatten();
@@ -1871,6 +1903,7 @@ impl WorkspaceLayout {
                             width_ratio: (kind == crate::layout::model::LayoutKind::Scrollable
                                 && !pane.floating)
                                 .then(|| report_ratio(pane.scrollable_width)),
+                            place: pane.place,
                             view_rect: None,
                         })
                     })
@@ -1975,6 +2008,7 @@ pub(crate) struct PaneEdit {
     pub split_ratio: Option<f32>,
     /// The pane's Scrollable column width, as a fraction of the tile viewport.
     pub width_ratio: Option<f32>,
+    pub place: Option<crate::layout::spatial::Place>,
 }
 
 /// The range every ratio a layout write sets must lie in: the same bounds dragging a divider stops
@@ -1995,6 +2029,7 @@ pub(crate) fn validate_ratio(flag: &str, value: f64) -> std::result::Result<f32,
 }
 
 impl PaneEdit {
+    #[allow(clippy::too_many_arguments)] // The fields of a pane set request.
     pub(crate) fn validate(
         floating: Option<bool>,
         fullscreen: Option<bool>,
@@ -2003,6 +2038,7 @@ impl PaneEdit {
         rect_fraction: Option<FractionRect>,
         split_ratio: Option<f64>,
         width_ratio: Option<f64>,
+        place: Option<crate::layout::spatial::Place>,
     ) -> std::result::Result<Self, ControlResponse> {
         let invalid = |message: &str| {
             Err(ControlResponse::error_with(
@@ -2041,6 +2077,14 @@ impl PaneEdit {
             .map(|value| validate_ratio("--width-ratio", value))
             .transpose()?;
         let sizes = split_ratio.is_some() || width_ratio.is_some();
+        if let Some(place) = place {
+            if !place.valid() {
+                return invalid("--place needs a valid canvas position and positive dimensions");
+            }
+            if sizes || floating.is_some() || rect.is_some() || minimized.is_some() {
+                return invalid("--place sets a Spatial tile alone or with --fullscreen");
+            }
+        }
         if sizes && (floating.is_some() || rect.is_some()) {
             return invalid(
                 "a ratio sizes a pane where it is tiled; float or re-tile it in a separate request",
@@ -2061,9 +2105,10 @@ impl PaneEdit {
             && minimized.is_none()
             && rect.is_none()
             && !sizes
+            && place.is_none()
         {
             return invalid(
-                "pane set needs --floating, --fullscreen, --minimized, --rect, --rect-fraction, --split-ratio, or --width-ratio",
+                "pane set needs --floating, --fullscreen, --minimized, --rect, --rect-fraction, --split-ratio, --width-ratio, or --place",
             );
         }
         Ok(Self {
@@ -2073,6 +2118,7 @@ impl PaneEdit {
             rect,
             split_ratio,
             width_ratio,
+            place,
         })
     }
 
@@ -2091,6 +2137,9 @@ impl PaneEdit {
                 message,
             ))
         };
+        if self.place.is_some() && (floating || layout != LayoutKind::Spatial) {
+            return unsupported("--place requires a tiled pane in a Spatial workspace");
+        }
         if (self.split_ratio.is_some() || self.width_ratio.is_some()) && floating {
             return unsupported("a floating pane has no tile to size");
         }
@@ -2227,24 +2276,27 @@ impl SplitPlacement {
 pub(crate) struct LayoutEdit {
     pub kind: Option<crate::layout::model::LayoutKind>,
     pub master_ratio: Option<f32>,
+    pub tidy: bool,
 }
 
 impl LayoutEdit {
     pub(crate) fn validate(
         layout: Option<ControlLayoutKind>,
         master_ratio: Option<f64>,
+        tidy: bool,
     ) -> std::result::Result<Self, ControlResponse> {
         let master_ratio = master_ratio
             .map(|value| validate_ratio("--master-ratio", value))
             .transpose()?;
-        if layout.is_none() && master_ratio.is_none() {
+        if layout.is_none() && master_ratio.is_none() && !tidy {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::InvalidArgument,
-                "layout set needs a layout, --master-ratio, or both",
+                "layout set needs a layout, --master-ratio, or --tidy",
             ));
         }
         Ok(Self {
-            kind: layout.map(Into::into),
+            kind: layout.map(TryInto::try_into).transpose()?,
+            tidy,
             master_ratio,
         })
     }
@@ -2254,6 +2306,12 @@ impl LayoutEdit {
         self,
         current: crate::layout::model::LayoutKind,
     ) -> std::result::Result<(), ControlResponse> {
+        if self.tidy && self.kind.unwrap_or(current) != crate::layout::model::LayoutKind::Spatial {
+            return Err(ControlResponse::error_with(
+                ControlErrorCode::Unsupported,
+                "--tidy requires a Spatial workspace",
+            ));
+        }
         if self.master_ratio.is_some()
             && self.kind.unwrap_or(current) != crate::layout::model::LayoutKind::Master
         {
@@ -4165,6 +4223,7 @@ mod tests {
                 crate::session::protocol::Capability::PaneFit
                 | crate::session::protocol::Capability::AgentAnswers
                 | crate::session::protocol::Capability::GitDiffContext
+                | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 _ => "0.0.44",
             };

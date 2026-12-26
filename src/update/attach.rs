@@ -5,10 +5,26 @@ use crate::AppRoot;
 use crate::pane::lifecycle::{find_pane_in_namespace_mut, pane_env};
 use crate::state::State;
 
+/// A default or a profile can select Spatial before capability negotiation. Use the same
+/// fallback locally as on the wire, including for empty workspaces the server omits.
+fn apply_layout_fallback(state: &mut State) {
+    use crate::layout::model::LayoutKind;
+    if crate::ops::control::spatial_unavailable(state).is_none() {
+        return;
+    }
+    for workspace in &mut state.current_mut().workspaces {
+        if workspace.layout_kind == LayoutKind::Spatial {
+            workspace.layout_kind = LayoutKind::Grid;
+            workspace.spatial = Default::default();
+        }
+    }
+}
+
 /// Clear all window-manager structure so the shared-layout reconciler can rebuild it from scratch
 /// as pure additions. Used only on attach to a session that already carries an authoritative
 /// layout (the client's throwaway local panes are discarded in favor of the server's).
 pub(super) fn reset_state_for_shared_seed(state: &mut State) {
+    apply_layout_fallback(state);
     for workspace in &mut state.current_mut().workspaces {
         workspace.panes.clear();
         workspace.tile_tree = None;
@@ -168,6 +184,7 @@ pub(crate) fn spawn_state_panes_on_session(
     if ctx.state.current().session_client.is_none() {
         return Vec::new();
     }
+    apply_layout_fallback(&mut ctx.state);
     // Reseeding assigns fresh generations to the live launch intents below. Their old deferred
     // requests must not race those replacements. Owner-local requests use a separate namespace.
     ctx.state
@@ -385,5 +402,34 @@ mod tests {
         assert!(applied.edges.finished);
         assert!(!applied.edges.became_blocked);
         assert!(pane.finished_unseen(&attention));
+    }
+}
+
+#[cfg(test)]
+mod spatial_tests {
+    use super::*;
+    use crate::layout::model::LayoutKind;
+    use crate::session::protocol::{Capabilities, Capability};
+
+    #[test]
+    fn old_servers_get_a_grid_even_if_the_default_was_spatial() {
+        let mut config = crate::config::Config::default();
+        config.layout.default = LayoutKind::Spatial;
+        let mut state = State::new(config, Theme::default());
+        let (client, _rx) = crate::session::client::SessionClient::test_channel();
+        state.current_mut().session_client = Some(
+            client.with_capabilities(Capabilities::current().without(Capability::SpatialLayout)),
+        );
+        apply_layout_fallback(&mut state);
+        assert_eq!(state.config.layout.default, LayoutKind::Spatial);
+        assert!(
+            state
+                .current()
+                .workspaces
+                .iter()
+                .all(|ws| ws.layout_kind == LayoutKind::Grid)
+        );
+        let layout = crate::layout::shared::shared_layout_from_state(&state, (80, 24));
+        assert!(layout.workspaces[0].panes[0].place.is_none());
     }
 }

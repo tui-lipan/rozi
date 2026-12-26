@@ -117,6 +117,7 @@ Dwindle.
 | `rows` | Equal full-width rows. |
 | `scrollable` | Full-height columns on a strip that scrolls to the focused pane. |
 | `monocle` | One pane at a time, filling the workspace. |
+| [`spatial`](layouts-and-panes.md#spatial) | Place panes on a canvas and pan to see them. |
 
 <CaptureGallery title="~/src/rozi — web">
 <img src="./assets/captures/layout-dwindle.webp" alt="Five panes in the dwindle layout, each split taking half of the previous pane" data-label="dwindle" data-caption="Each new pane splits the focused one along its longer side." data-code='[layout]\ndefault = "dwindle"'>

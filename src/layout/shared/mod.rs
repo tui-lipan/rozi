@@ -94,6 +94,9 @@ pub struct SharedWorkspace {
     pub name: Option<String>,
     pub synchronized: bool,
     pub layout: SharedLayoutKind,
+    /// Places are active. The wire layout stays Grid for clients without spatial-layout.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spatial: bool,
     pub start_axis: SharedSplitAxis,
     pub split_ratios: Vec<f32>,
     pub tree: Option<SharedTree>,
@@ -139,6 +142,9 @@ pub struct SharedPane {
     pub fullscreen: bool,
     /// Fractions of the canonical canvas; `Some` only for floating panes.
     pub rect: Option<FracRect>,
+    /// Outer cell rectangle on the spatial canvas, remembered while another layout is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::layout::spatial::Place>,
     /// Scrollable column width as a fraction of the tile viewport.
     #[serde(default = "default_shared_scrollable_width")]
     pub scrollable_width: f32,
@@ -191,6 +197,7 @@ mod ownership;
 mod placement;
 mod project;
 mod reconcile;
+mod spatial;
 mod validate;
 
 pub(crate) use edit::*;

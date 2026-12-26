@@ -19,7 +19,7 @@ Tiling behavior, animations, and keyboard flow take their cues from the
 ## Arrange terminal work
 
 - Split the focused pane and let the current layout place the new pane.
-- Choose between dwindle, master, grid, columns, rows, scrollable, and monocle layouts.
+- Choose between dwindle, master, grid, columns, rows, scrollable, monocle, and spatial layouts.
 - Move, swap, resize, float, minimize, or fullscreen panes.
 - Organize panes across nine workspaces.
 - Use the mouse for focus, split resizing, floating pane movement, right-click menus, and overlay

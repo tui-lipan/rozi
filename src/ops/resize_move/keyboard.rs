@@ -56,6 +56,24 @@ pub(crate) fn resize_focused_in_direction(ctx: &mut Context<AppRoot>, direction:
         return;
     }
 
+    if layout_kind == LayoutKind::Spatial {
+        let x = super::keyboard_step_cells(tile_bounds.w);
+        let y = super::keyboard_step_cells(tile_bounds.h);
+        let (dx, dy) = match direction {
+            Direction::Left => (-x, 0.),
+            Direction::Right => (x, 0.),
+            Direction::Up => (0., -y),
+            Direction::Down => (0., y),
+        };
+        ctx.state.active_workspace_mut().resize_spatial(
+            focused,
+            crate::layout::model::ResizeCorner::LowerRight,
+            dx,
+            dy,
+        );
+        crate::ops::spatial::reveal(&mut ctx.state, focused);
+        return;
+    }
     if layout_kind == LayoutKind::Master {
         let workspace = ctx.state.active_workspace_mut();
         let axis = crate::ops::focus::split_axis_for_direction(direction);

@@ -868,8 +868,9 @@ impl SessionServer {
                 workspace,
                 layout,
                 master_ratio,
+                tidy,
                 if_revision,
-            } => match crate::control::LayoutEdit::validate(layout, master_ratio) {
+            } => match crate::control::LayoutEdit::validate(layout, master_ratio, tidy) {
                 Ok(edit) => self.session_layout_set(workspace, edit, if_revision, broadcasts),
                 Err(response) => response,
             },
@@ -882,6 +883,7 @@ impl SessionServer {
                 rect_fraction,
                 split_ratio,
                 width_ratio,
+                place,
                 if_revision,
             } => {
                 match crate::control::PaneEdit::validate(
@@ -892,6 +894,7 @@ impl SessionServer {
                     rect_fraction,
                     split_ratio,
                     width_ratio,
+                    place,
                 ) {
                     Ok(edit) => self.session_pane_set(target, edit, if_revision, broadcasts),
                     Err(response) => response,
@@ -1189,6 +1192,14 @@ impl SessionServer {
     /// with nothing attached. What it cannot say - focus, the active workspace, where a client
     /// draws a pane - is client-local and left out rather than guessed.
     pub(super) fn session_layout_report(&self, workspace: Option<usize>) -> ControlResponse {
+        self.layout_report_for(workspace, None)
+    }
+
+    pub(super) fn layout_report_for(
+        &self,
+        workspace: Option<usize>,
+        subscriber: Option<&Capabilities>,
+    ) -> ControlResponse {
         if let Err(response) = crate::control::validate_layout_workspace(workspace) {
             return response;
         }
@@ -1200,7 +1211,15 @@ impl SessionServer {
             .copied()
             .collect();
         unplaced_panes.sort_unstable();
-        let layout = self.layout.as_ref();
+        let mut fallback;
+        let layout = match (self.layout.as_ref(), subscriber) {
+            (Some(layout), Some(caps)) if !caps.supports(protocol::Capability::SpatialLayout) => {
+                fallback = layout.clone();
+                fallback.strip_unsupported(caps);
+                Some(&fallback)
+            }
+            (layout, _) => layout,
+        };
         ControlResponse::ok(LayoutReport {
             session: self.session_name.clone(),
             revision: layout.map(|_| self.layout_rev),
@@ -1291,6 +1310,15 @@ impl SessionServer {
         broadcasts: &mut Vec<(Target, ServerMessage)>,
     ) -> ControlResponse {
         if changed {
+            if let Err(error) = layout.validate() {
+                return ControlResponse::error_with(
+                    ControlErrorCode::InvalidArgument,
+                    error.to_string(),
+                );
+            }
+            if let Err(response) = self.apply_spatial_sizes(&layout, broadcasts) {
+                return response;
+            }
             self.commit_server_layout(layout.clone(), broadcasts);
         }
         let revision = self.layout.as_ref().map(|_| self.layout_rev);
@@ -1306,6 +1334,67 @@ impl SessionServer {
             committed: true,
             workspace,
         })
+    }
+
+    /// Nobody is attached to report widget dimensions. A changed place must still resize
+    /// its program and server screen together, or a borrower’s return grid during a fit.
+    fn apply_spatial_sizes(
+        &mut self,
+        layout: &SharedLayout,
+        broadcasts: &mut Vec<(Target, ServerMessage)>,
+    ) -> std::result::Result<(), ControlResponse> {
+        use super::connection::PaneGrid;
+        let mut changes = Vec::new();
+        for pane in layout
+            .workspaces
+            .iter()
+            .filter(|w| w.spatial)
+            .flat_map(|w| &w.panes)
+        {
+            if pane.floating || pane.fullscreen {
+                continue;
+            }
+            let Some(place) = pane.place else {
+                continue;
+            };
+            let Some(server) = self
+                .panes
+                .get(&pane.pane_id)
+                .filter(|p| p.generation == pane.generation && p.exited.is_none())
+            else {
+                continue;
+            };
+            let (cols, rows) = layout.pane_geometry.spatial_grid(place);
+            let base = server.base_grid();
+            if (cols, rows) == (base.cols, base.rows) {
+                continue;
+            }
+            if self.agent_history.contains_key(&pane.pane_id) {
+                return Err(ControlResponse::error_with(
+                    ControlErrorCode::Conflict,
+                    "cannot resize a pane while reading its history",
+                ));
+            }
+            changes.push((
+                pane.pane_id,
+                pane.generation,
+                PaneGrid {
+                    cols,
+                    rows,
+                    cell: None,
+                },
+            ));
+        }
+        for (id, generation, grid) in changes {
+            if !self.note_base_grid(id, generation, grid) {
+                broadcasts.extend(self.apply_pane_grid(None, id, generation, grid, |pane| {
+                    pane.pty.as_ref().map_or(Ok(()), |pty| {
+                        pty.resize_with_cell_size(pane.cols, pane.rows, pane.cell)
+                    })
+                }));
+            }
+        }
+        Ok(())
     }
 
     fn session_layout_set(
@@ -1326,9 +1415,15 @@ impl SessionServer {
         if let Err(response) = edit.check(layout.layout_kind_of(index)) {
             return response;
         }
-        let mut changed = edit
-            .kind
-            .is_some_and(|kind| layout.set_layout_kind(index, kind));
+        let mut changed = edit.kind.is_some_and(|kind| {
+            layout.set_layout_with_grids(index, kind, |id| {
+                let grid = self.panes.get(&id)?.base_grid();
+                Some((grid.cols, grid.rows))
+            })
+        });
+        if edit.tidy {
+            changed |= layout.tidy(index);
+        }
         if let Some(ratio) = edit.master_ratio {
             changed |= layout.set_master_ratio(index, ratio);
         }
@@ -1363,7 +1458,7 @@ impl SessionServer {
         if let Err(response) = edit.check_rect_target(floating_now).and_then(|()| {
             edit.check_sizes(
                 floating_now,
-                layout.workspaces[position].layout.into(),
+                layout.workspaces[position].layout_kind(),
                 layout.pane_in_split(target),
             )
         }) {
@@ -2579,6 +2674,8 @@ impl SessionServer {
             generation,
             workspace_index,
             &placement,
+            spawn.placement.target,
+            spawn.size,
             launch.clone(),
             spawn.cwd.clone(),
             spawn.title.clone(),
@@ -2627,7 +2724,15 @@ impl SessionServer {
 
         let (cols, rows) = spawn
             .size
-            .map_or_else(|| self.headless_spawn_size(), |size| (size.cols, size.rows));
+            .map(|size| (size.cols, size.rows))
+            .or_else(|| {
+                layout
+                    .workspaces
+                    .iter()
+                    .find_map(|ws| ws.spatial_place(pane_id))
+                    .map(|place| layout.pane_geometry.spatial_grid(place))
+            })
+            .unwrap_or_else(|| self.headless_spawn_size());
         let palette = self
             .panes
             .values()
@@ -2745,6 +2850,8 @@ impl SessionServer {
         generation: u64,
         workspace_index: usize,
         placement: &crate::pane::lifecycle::SpawnPlacement,
+        target: Option<PaneId>,
+        size: Option<crate::control::PaneSize>,
         launch: Option<crate::pane::launch::PaneLaunch>,
         cwd: Option<String>,
         title: Option<String>,
@@ -2758,6 +2865,7 @@ impl SessionServer {
             workspaces: Vec::new(),
         });
         let shared_pane = SharedPane {
+            place: None,
             pane_id,
             generation,
             title,
@@ -2802,8 +2910,22 @@ impl SessionServer {
                     }
                 }
                 workspace.panes.push(shared_pane);
+                if workspace.spatial {
+                    let geometry = layout.pane_geometry;
+                    workspace.insert_places(
+                        target,
+                        (
+                            layout.canvas_cols,
+                            layout
+                                .canvas_rows
+                                .saturating_sub(u16::from(geometry.top_gap.unsigned_abs())),
+                        ),
+                        size.map(|size| geometry.tile_size((size.cols, size.rows))),
+                    );
+                }
             }
             None => layout.workspaces.push(SharedWorkspace {
+                spatial: false,
                 index: workspace_index,
                 name: None,
                 synchronized: false,
@@ -3257,6 +3379,7 @@ mod tests {
             canvas_cols: 80,
             canvas_rows: 24,
             workspaces: vec![SharedWorkspace {
+                spatial: false,
                 index: 0,
                 name: None,
                 synchronized: false,
@@ -3265,6 +3388,7 @@ mod tests {
                 split_ratios: Vec::new(),
                 tree: Some(SharedTree::Leaf { pane: pane_id }),
                 panes: vec![SharedPane {
+                    place: None,
                     pane_id,
                     generation: 1,
                     title: None,
@@ -3289,6 +3413,7 @@ mod tests {
 
     fn shared_pane(pane_id: PaneId, rect: Option<crate::layout::shared::FracRect>) -> SharedPane {
         SharedPane {
+            place: None,
             pane_id,
             generation: 3,
             title: None,
@@ -3446,6 +3571,7 @@ mod tests {
             rect_fraction: None,
             split_ratio: None,
             width_ratio: None,
+            place: None,
             if_revision,
         }
     }
@@ -3507,6 +3633,7 @@ mod tests {
                 workspace: 1,
                 layout: Some(crate::control::ControlLayoutKind::Monocle),
                 master_ratio: None,
+                tidy: false,
                 if_revision: Some(10),
             },
         );
@@ -3529,6 +3656,7 @@ mod tests {
             rect_fraction: None,
             split_ratio: None,
             width_ratio: None,
+            place: None,
             if_revision: None,
         };
 
@@ -3580,6 +3708,7 @@ mod tests {
                 rect_fraction: None,
                 split_ratio: None,
                 width_ratio: None,
+                place: None,
                 if_revision: None,
             },
         );
@@ -3674,6 +3803,7 @@ mod tests {
             rect_fraction: None,
             split_ratio: Some(ratio),
             width_ratio: None,
+            place: None,
             if_revision: None,
         };
 
@@ -3700,6 +3830,7 @@ mod tests {
                 workspace: 1,
                 layout: None,
                 master_ratio: Some(0.6),
+                tidy: false,
                 if_revision: None,
             },
         );
@@ -3711,6 +3842,7 @@ mod tests {
                 workspace: 1,
                 layout: Some(crate::control::ControlLayoutKind::Master),
                 master_ratio: Some(0.6),
+                tidy: false,
                 if_revision: None,
             },
         );
@@ -3812,6 +3944,7 @@ mod tests {
                 workspace: 3,
                 layout: Some(crate::control::ControlLayoutKind::Columns),
                 master_ratio: None,
+                tidy: false,
                 if_revision: None,
             },
         );
@@ -5650,6 +5783,89 @@ mod tests {
         // the new leaf through `effective_tile_tree` rather than inheriting a guess made here.
         assert_eq!(workspace.tree, Some(SharedTree::Leaf { pane: 4 }));
         layout.validate().expect("the committed document is valid");
+    }
+
+    #[test]
+    fn a_headless_spatial_spawn_inherits_its_neighbours_size_and_only_resize_changes_the_grid() {
+        use crate::layout::spatial::Place;
+        let mut server = SessionServer::new_named("canvas");
+        pane_with_screen(&mut server, 4, b"");
+        server.next_generation = 2;
+        server.layout = Some(one_pane_layout(4));
+        let (response, events) = control(
+            &mut server,
+            ControlCommand::LayoutSet {
+                workspace: 1,
+                layout: Some(crate::control::ControlLayoutKind::Spatial),
+                master_ratio: None,
+                tidy: false,
+                if_revision: None,
+            },
+        );
+        assert!(response.ok, "{:?}", response.error);
+        assert_eq!(events.len(), 1, "switching preserves the program grid");
+        let (response, _) = control(
+            &mut server,
+            ControlCommand::NewPane {
+                command: None,
+                argv: None,
+                local_cwd: None,
+                cwd: None,
+                title: None,
+                keep_open: false,
+                focus: false,
+                workspace: None,
+                size: None,
+                target: Some(4),
+                split_ratio: None,
+                direction: None,
+            },
+        );
+        assert!(response.ok, "{:?}", response.error);
+        let panes = &server.layout.as_ref().unwrap().workspaces[0].panes;
+        let a = panes[0].place.unwrap();
+        let b = panes[1].place.unwrap();
+        assert_eq!((b.cols, b.rows), (22, 8));
+        assert!(!a.overlaps(b));
+        let id = panes[1].pane_id;
+        assert_eq!((server.panes[&id].cols, server.panes[&id].rows), (20, 5));
+        let place = |rect| ControlCommand::PaneSet {
+            target: id,
+            floating: None,
+            fullscreen: None,
+            minimized: None,
+            rect: None,
+            rect_fraction: None,
+            split_ratio: None,
+            width_ratio: None,
+            place: Some(rect),
+            if_revision: None,
+        };
+        let (response, events) = control(&mut server, place(a));
+        assert!(
+            !response.ok && events.is_empty(),
+            "overlap refused before commit"
+        );
+        let (response, events) = control(&mut server, place(Place { x: -80, ..b }));
+        assert!(response.ok && events.len() == 1, "moving preserves grid");
+        let (response, events) = control(
+            &mut server,
+            place(Place {
+                x: -80,
+                cols: 62,
+                ..b
+            }),
+        );
+        assert!(response.ok, "{:?}", response.error);
+        assert!(matches!(
+            events[0].1,
+            ServerMessage::Resized {
+                cols: 60,
+                rows: 5,
+                ..
+            }
+        ));
+        assert_eq!((server.panes[&id].cols, server.panes[&id].rows), (60, 5));
     }
 
     #[test]

@@ -232,6 +232,7 @@ fn large_layout() -> SharedLayout {
                     .map(|offset| {
                         let pane_id = first_id + offset;
                         SharedPane {
+                            place: None,
                             pane_id,
                             generation: 100 + u64::from(pane_id),
                             title: Some(format!("workspace-{index}-pane-{offset}")),
@@ -257,6 +258,7 @@ fn large_layout() -> SharedLayout {
                     })
                     .collect();
                 SharedWorkspace {
+                    spatial: false,
                     index,
                     name: Some(format!("benchmark-workspace-{index}")),
                     synchronized: index % 2 == 0,

@@ -29,6 +29,7 @@ fn spawn_placement(last_pane: u32) -> protocol::SpawnPlacementCommit {
             canvas_rows: 60,
             pane_geometry: Default::default(),
             workspaces: vec![SharedWorkspace {
+                spatial: false,
                 index: 0,
                 name: None,
                 synchronized: false,
@@ -38,6 +39,7 @@ fn spawn_placement(last_pane: u32) -> protocol::SpawnPlacementCommit {
                 tree: None,
                 panes: (1..=last_pane)
                     .map(|pane_id| SharedPane {
+                        place: None,
                         pane_id,
                         generation: GENERATION,
                         title: None,

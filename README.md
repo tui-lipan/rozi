@@ -32,8 +32,8 @@ after you leave, and everything you can do by hand, you can also script.
 
 ### Tiling
 
-- Seven layouts: dwindle, master, grid, columns, rows, monocle, and a scrollable strip wider than
-  the screen. Floating and fullscreen panes, nine workspaces per session.
+- Eight layouts include a scrollable strip and a [spatial canvas](docs/layouts-and-panes.md#spatial)
+  where each client can pan independently. Floating and fullscreen panes, nine workspaces per session.
 - A mouse that works everywhere: focus, resize splits, drag floating panes, click hints.
 - Themes, frames, layouts, and keys preview live as you browse them and save to one config file.
   31 themes are built in.

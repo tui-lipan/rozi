@@ -45,7 +45,9 @@ impl From<LayoutKind> for SerializedLayoutKind {
         match layout {
             LayoutKind::Dwindle => Self::Dwindle,
             LayoutKind::Master => Self::Master,
-            LayoutKind::Grid => Self::Grid,
+            // The wire enum is closed. SharedWorkspace.spatial distinguishes the spatial
+            // canvas from the grid older clients draw for it.
+            LayoutKind::Grid | LayoutKind::Spatial => Self::Grid,
             LayoutKind::Columns => Self::Columns,
             LayoutKind::Rows => Self::Rows,
             LayoutKind::Scrollable => Self::Scrollable,

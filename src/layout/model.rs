@@ -69,8 +69,10 @@ pub enum Direction {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum LayoutKind {
+    #[default]
     Dwindle,
     Master,
     Grid,
@@ -78,6 +80,7 @@ pub enum LayoutKind {
     Rows,
     Scrollable,
     Monocle,
+    Spatial,
 }
 
 /// How many split ratios a fresh workspace carries.
@@ -103,6 +106,7 @@ impl LayoutKind {
             Self::Rows,
             Self::Scrollable,
             Self::Monocle,
+            Self::Spatial,
         ]
     }
 
@@ -115,6 +119,7 @@ impl LayoutKind {
             Self::Rows => "rows",
             Self::Scrollable => "scrollable",
             Self::Monocle => "monocle",
+            Self::Spatial => "spatial",
         }
     }
 
@@ -128,6 +133,7 @@ impl LayoutKind {
             Self::Rows => "Rows",
             Self::Scrollable => "Scrollable",
             Self::Monocle => "Monocle",
+            Self::Spatial => "Spatial",
         }
     }
 
@@ -199,8 +205,9 @@ mod tests {
         assert_eq!(LayoutKind::Columns.toggled(), LayoutKind::Rows);
         assert_eq!(LayoutKind::Rows.toggled(), LayoutKind::Scrollable);
         assert_eq!(LayoutKind::Scrollable.toggled(), LayoutKind::Monocle);
-        assert_eq!(LayoutKind::Monocle.toggled(), LayoutKind::Dwindle);
-        assert_eq!(LayoutKind::all().len(), 7);
+        assert_eq!(LayoutKind::Monocle.toggled(), LayoutKind::Spatial);
+        assert_eq!(LayoutKind::Spatial.toggled(), LayoutKind::Dwindle);
+        assert_eq!(LayoutKind::all().len(), 8);
     }
 
     #[test]
@@ -215,7 +222,8 @@ mod tests {
                 "columns",
                 "rows",
                 "scrollable",
-                "monocle"
+                "monocle",
+                "spatial"
             ]
         );
         for kind in LayoutKind::all() {

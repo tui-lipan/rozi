@@ -361,6 +361,7 @@ pub(crate) fn title_cap_style(ctx: &Context<AppRoot>) -> CapStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PaneKind {
     Tiled,
+    Spatial,
     Floating,
     Fullscreen,
     Popup,
@@ -408,7 +409,7 @@ pub(crate) fn pane_frame_chrome(
         PaneKind::Floating | PaneKind::Popup => {
             ctx.state.config.pane.float_border_style.to_border_style()
         }
-        PaneKind::Tiled => ctx.state.config.pane.border_style.to_border_style(),
+        PaneKind::Tiled | PaneKind::Spatial => ctx.state.config.pane.border_style.to_border_style(),
     };
     let mode_color = (focused
         && kind != PaneKind::Popup
@@ -534,8 +535,8 @@ pub(crate) fn pane_frame_chrome(
     }
 }
 
-fn pane_scrollbar_variant(border_mode: PaneBorderMode) -> ScrollbarVariant {
-    if border_mode.merges_frames() {
+fn pane_scrollbar_variant(border_mode: PaneBorderMode, kind: PaneKind) -> ScrollbarVariant {
+    if border_mode.merges_frames() && kind != PaneKind::Spatial {
         ScrollbarVariant::Standalone
     } else {
         ScrollbarVariant::Integrated
@@ -1458,6 +1459,9 @@ pub(crate) fn pane_element(
     // ask for a repaint instead of a rebuild of every pane in the window. Decorations ride along
     // separately so search hits and hint labels survive a paint-only frame.
     let copy_cursor = copy_mode_cursor(ctx, id);
+    // Spatial tiles have independent edges. Keep scrollbars on their frame so
+    // the first line of scrollback never takes a column from the shared grid.
+    let scrollbar = !pane.closing && (kind != PaneKind::Spatial || show_border);
     let mut terminal_widget = Terminal::new()
         .screen(pane.terminal.screen_handle())
         .decorations(terminal_decorations_for_pane(ctx, pane))
@@ -1488,13 +1492,13 @@ pub(crate) fn pane_element(
         .height(Length::Flex(1))
         .scrollbar_config({
             integrated_scrollbar_config()
-                .variant(pane_scrollbar_variant(border_mode))
+                .variant(pane_scrollbar_variant(border_mode, kind))
                 .thumb_style(frame_fg_style)
                 .thumb_focus_style(frame_fg_style)
                 .track_style(frame_fg_style.bg(frame_bg))
         })
-        .scrollbar(!pane.closing)
-        .h_scrollbar(!pane.closing)
+        .scrollbar(scrollbar)
+        .h_scrollbar(scrollbar)
         .scroll_wheel(terminal_ready && !hinting)
         .on_resize(ctx.link().callback(move |viewport: TerminalViewport| {
             Msg::PaneResize(id, viewport.cols, viewport.rows)
@@ -3020,11 +3024,11 @@ mod tests {
     #[test]
     fn merged_frames_use_a_standalone_terminal_scrollbar() {
         assert!(matches!(
-            pane_scrollbar_variant(PaneBorderMode::Merged),
+            pane_scrollbar_variant(PaneBorderMode::Merged, PaneKind::Tiled),
             ScrollbarVariant::Standalone
         ));
         assert!(matches!(
-            pane_scrollbar_variant(PaneBorderMode::Separate),
+            pane_scrollbar_variant(PaneBorderMode::Separate, PaneKind::Tiled),
             ScrollbarVariant::Integrated
         ));
     }

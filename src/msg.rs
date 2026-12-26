@@ -710,6 +710,7 @@ pub enum Msg {
     /// Commit the highlighted choice from that prompt.
     FollowPromptChoose(usize),
     FocusPane(PaneId),
+    PanSpatial(f32, f32),
     ClosePopup,
     /// A `[keys]` `exec` command finished badly. It runs with no pane to print into, so the toast
     /// is the only thing standing between a broken binding and silence.

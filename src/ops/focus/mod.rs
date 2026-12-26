@@ -271,7 +271,16 @@ fn focus_in_direction_with_wrap(
         return Some(id);
     };
 
-    let next = resolve_directional_focus_target(workspace, &candidates, current, direction, wrap)?;
+    let next = if workspace.layout_kind == LayoutKind::Spatial {
+        candidates
+            .iter()
+            .filter(|p| p.id != focused)
+            .filter_map(|p| Some((p.id, directional_score(current.rect, p.rect, direction)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?
+            .0
+    } else {
+        resolve_directional_focus_target(workspace, &candidates, current, direction, wrap)?
+    };
     focus_pane(state, next);
     state.active_workspace_mut().last_directional_focus = Some(DirectionalFocusHint {
         pane: next,
@@ -856,6 +865,9 @@ fn focus_pane_with_reveal(state: &mut State, id: PaneId, reveal: bool) {
         state.active_workspace_mut().focused_pane = Some(id);
     }
     acknowledge_pane_if_attended(state, id);
+    if anchored_tiled && reveal && crate::ops::spatial::reveal(state, id) {
+        state.animation = GeometryAnimation::AxisChange;
+    }
     if anchored_tiled {
         if scrollable {
             apply_scrollable_reveal_decision(
@@ -920,6 +932,19 @@ pub(crate) fn reveal_pane(state: &mut State, index: usize, id: PaneId) -> bool {
     let on_screen = !state.scratch_visible && state.current().active_workspace == index;
     let workspace = &state.current().workspaces[index];
     let tiled = workspace.tiled_ids();
+    if workspace.layout_kind == LayoutKind::Spatial
+        && let Some(viewport) = state.last_viewport.get()
+    {
+        let bounds = crate::layout::geometry::workspace_tile_bounds(
+            state.canvas_bounds_from_terminal_viewport(viewport),
+            state.workspace_top_gap(),
+        );
+        return crate::ops::spatial::reveal_in(
+            &mut state.current_mut().workspaces[index],
+            id,
+            bounds,
+        );
+    }
     if workspace.layout_kind != LayoutKind::Scrollable || !tiled.contains(&id) {
         return false;
     }
@@ -2659,12 +2684,22 @@ mod tests {
         state.current_mut().workspaces[1].split_ratios[0] = 0.42;
         state.current_mut().active_workspace = 0;
         state.current_mut().focused_pane = Some(2);
+        state.current_mut().workspaces[0].spatial.origin = Some((-40, 18));
+        state.current_mut().workspaces[1].spatial.origin = Some((56, -32));
         let code_id = state.current().workspaces[0].id;
 
         relocate_active_workspace(&mut state, 1);
 
         assert_eq!(state.current().active_workspace, 1);
         assert_eq!(state.current().focused_pane, Some(2));
+        assert_eq!(
+            state.current().workspaces[1].spatial.origin,
+            Some((-40, 18))
+        );
+        assert_eq!(
+            state.current().workspaces[0].spatial.origin,
+            Some((56, -32))
+        );
         // An open menu on the "code" tab keeps acting on it in its new slot.
         assert_eq!(state.current().workspaces[1].id, code_id);
         assert_eq!(state.current().workspaces[0].panes.len(), 1);
@@ -2826,6 +2861,7 @@ mod tests {
         let mut state = state_with_tiled(&[1, 2]);
         state.current_mut().workspaces[0].layout_kind = LayoutKind::Master;
         state.current_mut().workspaces[0].split_ratios[0] = 0.71;
+        state.current_mut().workspaces[0].spatial.origin = Some((-40, 18));
         let source_tree = state.current().workspaces[0].tile_tree.clone();
         state.current_mut().active_workspace = 0;
         state.current_mut().focused_pane = Some(2);
@@ -2833,6 +2869,11 @@ mod tests {
         relocate_active_workspace(&mut state, 2);
 
         assert_eq!(state.current().active_workspace, 2);
+        assert_eq!(
+            state.current().workspaces[2].spatial.origin,
+            Some((-40, 18))
+        );
+        assert_eq!(state.current().workspaces[0].spatial.origin, None);
         assert_eq!(
             state.current().workspaces[2].layout_kind,
             LayoutKind::Master

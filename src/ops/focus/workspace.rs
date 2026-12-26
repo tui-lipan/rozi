@@ -431,6 +431,7 @@ fn swap_workspace_fields(a: &mut Workspace, b: &mut Workspace) {
     std::mem::swap(&mut a.tile_tree, &mut b.tile_tree);
     std::mem::swap(&mut a.focused_pane, &mut b.focused_pane);
     std::mem::swap(&mut a.synchronized, &mut b.synchronized);
+    std::mem::swap(&mut a.spatial, &mut b.spatial);
     std::mem::swap(&mut a.layout_kind, &mut b.layout_kind);
     std::mem::swap(&mut a.start_axis, &mut b.start_axis);
     std::mem::swap(&mut a.split_ratios, &mut b.split_ratios);
@@ -448,6 +449,7 @@ fn transfer_workspace_fields(from: &mut Workspace, to: &mut Workspace) {
     to.tile_tree = from.tile_tree.take();
     to.focused_pane = from.focused_pane.take();
     to.synchronized = from.synchronized;
+    to.spatial = std::mem::take(&mut from.spatial);
     to.layout_kind = from.layout_kind;
     to.start_axis = from.start_axis;
     to.split_ratios.clone_from(&from.split_ratios);

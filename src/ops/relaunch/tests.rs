@@ -963,6 +963,7 @@ fn layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::SharedLay
         canvas_cols: 100,
         canvas_rows: 28,
         workspaces: vec![SharedWorkspace {
+            spatial: false,
             index: 0,
             name: None,
             synchronized: false,
@@ -973,6 +974,7 @@ fn layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::SharedLay
             panes: panes
                 .iter()
                 .map(|id| SharedPane {
+                    place: None,
                     pane_id: *id,
                     generation: 0,
                     title: None,

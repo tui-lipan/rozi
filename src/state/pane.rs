@@ -57,6 +57,7 @@ pub struct Pane {
     pub floating_rect_initialized: bool,
     /// Scrollable layout column width as a fraction of the tile viewport.
     pub scrollable_width: f32,
+    pub place: Option<crate::layout::spatial::Place>,
     pub opening: bool,
     /// Resolved at the start of opening so a reload cannot change the effect under a live pane.
     pub opening_animation: Option<crate::layout::anim::PaneAnimationSnapshot>,
@@ -258,6 +259,7 @@ impl Pane {
             floating_rect,
             floating_rect_initialized: false,
             scrollable_width: DEFAULT_SCROLLABLE_WIDTH,
+            place: None,
             opening: true,
             opening_animation: None,
             slide_edge: crate::layout::anim::SlideEdge::default(),

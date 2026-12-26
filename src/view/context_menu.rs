@@ -279,7 +279,7 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
         ContextMenuEntry::action(RENAME, "Rename"),
         ContextMenuEntry::separator(),
         ContextMenuEntry::action(NEW, "New pane"),
-        layout_menu(attachment.workspaces[slot].layout_kind),
+        layout_menu(ctx, attachment.workspaces[slot].layout_kind),
         ContextMenuEntry::action(SYNC, "Synchronize panes")
             .checked(attachment.workspaces[slot].synchronized),
         ContextMenuEntry::separator(),
@@ -296,21 +296,29 @@ fn workspace_menu(ctx: &Context<AppRoot>, slot: usize) -> Vec<ContextMenuEntry> 
     entries
 }
 
-fn layout_menu(current: LayoutKind) -> ContextMenuEntry {
+fn layout_menu(ctx: &Context<AppRoot>, current: LayoutKind) -> ContextMenuEntry {
+    let unavailable = crate::ops::control::spatial_unavailable(&ctx.state);
     ContextMenuEntry::submenu(
         "layout",
         "Layout",
         LayoutKind::all().iter().map(|kind| {
+            let reason = unavailable
+                .as_deref()
+                .filter(|_| *kind == LayoutKind::Spatial);
+            let label = match reason {
+                Some(reason) => format!("{} · {reason}", kind.title()),
+                None => kind.title().to_string(),
+            };
             ContextMenuEntry::action(
                 format!(
                     "{}{kind}",
                     workspace_entries::LAYOUT_PREFIX,
                     kind = kind.label()
                 ),
-                kind.title(),
+                label,
             )
             .checked(*kind == current)
-            .disabled(*kind == current)
+            .disabled(*kind == current || reason.is_some())
         }),
     )
 }
@@ -355,6 +363,7 @@ fn empty_workspace_menu(
         ContextMenuEntry::action(workspace_entries::NEW, "New pane"),
         ContextMenuEntry::action(workspace_entries::NEW_FLOAT, "New floating pane"),
         layout_menu(
+            ctx,
             ctx.state.current().workspaces[ctx.state.current().active_workspace].layout_kind,
         ),
     ];

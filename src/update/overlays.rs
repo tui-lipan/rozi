@@ -1615,7 +1615,7 @@ mod tests {
                 .find(|line| line.contains("Search keybindings"))
                 .expect("help search row");
             assert!(placeholder.contains("│ Search keybindings…"));
-            assert!(placeholder.contains("60/60 │"), "{placeholder}");
+            assert!(placeholder.contains("61/61 │"), "{placeholder}");
 
             help_state(&mut backend).query = TextInput::new("here i am quite long");
             backend.render();

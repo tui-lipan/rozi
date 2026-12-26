@@ -2020,6 +2020,7 @@ fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes_bod
         start_tile_tree: None,
         start_split_ratios: Vec::new(),
         start_floating_rect: None,
+        start_place: None,
         start_scrollable_width: None,
         start_scratch_height: None,
     });
@@ -3645,6 +3646,7 @@ fn attached_layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::
         canvas_cols: 100,
         canvas_rows: 28,
         workspaces: vec![SharedWorkspace {
+            spatial: false,
             index: 0,
             name: None,
             synchronized: false,
@@ -3655,6 +3657,7 @@ fn attached_layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::
             panes: panes
                 .iter()
                 .map(|id| SharedPane {
+                    place: None,
                     pane_id: *id,
                     generation: 0,
                     title: None,

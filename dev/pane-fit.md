@@ -77,26 +77,13 @@ menu while a fit lasts.
 Known limit: when the borrowed screen is taller than the tile, the tile shows its top, so a prompt
 at the bottom can be out of view until the pane is restored.
 
-## A spatial layout
+## With the Spatial layout
 
-A planned layout places panes freely on a canvas and zooms the view. Pane fit already needs what
-that layout needs, which is to keep three things apart:
-
-- **Grid**: how many cells the program has. One value for the session, owned by the server.
-- **Place**: where the pane is and how much room it takes. It belongs to the layout document.
-- **Scale**: how large a client draws a cell. It is that client's own and never leaves it.
-
-Today a tile's viewport decides its grid, because every cell is drawn at one size. In a zoomed view
-that no longer holds, so:
-
-- Derive the base grid from a pane's place at scale 1, never from the area it covers on screen.
-  Zooming and panning then send no `Resize`.
-- Draw a pane whose grid differs from its place instead of correcting it. A borrowed pane and a
-  follower's pane already look like that.
-- A client that wants to read one pane while zoomed out changes its scale. It borrows the grid only
-  when the program must wrap at another width, as on a phone.
-
-`FitPane` names a pane and a grid, not a tile, so it works in such a layout without changes.
+[Spatial](spatial-layout.md#three-values) takes a tile's grid from its place on the canvas, not from
+the area it covers on screen, so panning and zooming send no `Resize`. `FitPane` names a pane and a
+grid, not a tile, so a fit works there like in any other layout. A client that only wants to read a
+pane changes its own zoom. It borrows the grid when the program must wrap at another width, as on a
+phone.
 
 ## Verification
 

@@ -73,10 +73,16 @@ pub(crate) fn editable_commands(ctx: &Context<AppRoot>) -> Vec<EditableCommand> 
 /// that key for select-all, and `Resize`/`Copy` mode's own plain keys are never shadowed by
 /// a chord.
 pub(crate) fn commands_active(state: &State) -> bool {
-    commands_active_without_scratchpad(state)
+    // A native child owns the keyboard. In particular, paste, prefix forwarding and
+    // custom send-keys bindings must never write to the previously active PTY.
+    #[cfg(feature = "native-pane")]
+    if state.native_pane_focused {
+        return false;
+    }
+    normal_input_available(state)
 }
 
-fn commands_active_without_scratchpad(state: &State) -> bool {
+pub(crate) fn normal_input_available(state: &State) -> bool {
     // One list, not two. This used to enumerate every overlay again beside
     // `State::has_modal_overlay`, and the two drifted: an overlay added to one and forgotten in the
     // other either kept chords live over itself or refused to open over nothing. A password field

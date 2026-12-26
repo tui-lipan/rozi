@@ -16,6 +16,7 @@ tui-lipan-desktop = "0.11.0"
 embed-resource = "3.0.12"
 
 [features]
+native-pane = ["rozi/native-pane"]
 native-engine = ["rozi/native-engine"]
 
 # This manifest is its own workspace, so the root profile does not apply here.

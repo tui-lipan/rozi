@@ -765,6 +765,10 @@ pub(crate) fn hover_focus_pane(ctx: &mut Context<AppRoot>, id: PaneId, mods: Key
     // user deliberately entered. Reaching the sidebar with the mouse means crossing panes, and that
     // transit would otherwise hand the keyboard back before the click arrived. Clicking a pane is
     // still a deliberate act and still leaves, so there is always a way out.
+    #[cfg(feature = "native-pane")]
+    if ctx.state.native_pane_focused {
+        return Update::none();
+    }
     if ctx.state.sidebar.focused || ctx.state.mode != crate::state::Mode::Normal {
         return Update::none();
     }

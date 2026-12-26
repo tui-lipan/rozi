@@ -359,6 +359,10 @@ pub struct State {
     pub settings_selected: Option<SettingsAction>,
     pub settings_navigation: SettingsNavigation,
     pub settings_choice: Option<SettingsChoiceEditor>,
+    #[cfg(feature = "native-pane")]
+    pub(crate) native_pane: bool,
+    #[cfg(feature = "native-pane")]
+    pub(crate) native_pane_focused: bool,
     pub(crate) desktop_font_families: Option<std::rc::Rc<dyn Fn() -> Vec<String>>>,
     /// Workspace a secondary desktop window should show once its session attaches, and the pane
     /// to focus there; `None` opens a new one.
@@ -865,6 +869,10 @@ impl State {
             settings_selected: None,
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,
+            #[cfg(feature = "native-pane")]
+            native_pane: false,
+            #[cfg(feature = "native-pane")]
+            native_pane_focused: false,
             desktop_font_families: None,
             pending_initial_window_target: None,
             window_workbar_hidden: false,
@@ -1895,14 +1903,33 @@ impl State {
         )
     }
 
+    /// Reserve columns after both sidebar docks. Leave the session at least 60 columns.
+    #[cfg(feature = "native-pane")]
+    pub(crate) fn native_pane_width(&self, viewport: Rect) -> u16 {
+        if !self.native_pane || self.is_launcher() || viewport.h < 10 {
+            return 0;
+        }
+        let available = viewport
+            .w
+            .saturating_sub(self.effective_sidebar_width(viewport));
+        if available < 90 {
+            0
+        } else {
+            (available / 3).min(48)
+        }
+    }
+
     /// App-content viewport local to the non-sidebar child of the outer HStack.
     pub fn content_viewport(&self, terminal_viewport: Rect) -> Rect {
+        let w = terminal_viewport
+            .w
+            .saturating_sub(self.effective_sidebar_width(terminal_viewport));
+        #[cfg(feature = "native-pane")]
+        let w = w.saturating_sub(self.native_pane_width(terminal_viewport));
         Rect {
             x: 0,
             y: 0,
-            w: terminal_viewport
-                .w
-                .saturating_sub(self.effective_sidebar_width(terminal_viewport)),
+            w,
             h: terminal_viewport.h,
         }
     }

@@ -286,8 +286,9 @@ or error), or `gone`.
 - For a turn you submitted, use `prompt --wait turn`. It resolves on `blocked`, `done`, `error`,
   or `idle` after a transition. Check the returned state and reason: `blocked` means the agent
   needs an answer, and `error` means the turn failed.
-- To catch the end of someone else's turn, wait for `quiescent`, not `idle`: a finished agent
-  stays `done` until the user visits its pane. `quiescent` excludes `blocked`.
+- To catch the end of someone else's turn, wait for `quiescent`, not `idle`: an agent that
+  reports `done` itself stays `done` on the wire even after the user visits its pane. `quiescent`
+  excludes `blocked`.
 - Right after `split`, `wait` waits for the new pane's agent to be detected. `get` and `prompt`
   refuse a pane with no agent yet.
 - **Startup prompts.** A CLI opened in a directory it has not seen, such as a new worktree, may ask

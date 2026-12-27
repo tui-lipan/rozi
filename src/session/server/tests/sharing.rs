@@ -1256,3 +1256,206 @@ fn layout_writes_reach_only_an_owners_controller_and_only_from_the_owners_side()
     );
     assert!(relayed(&outbox_controls(&server, owner)));
 }
+
+/// A finish seen in one writable client clears in all other clients and host monitors; a finish
+/// with nobody attached arrives unseen on attach; read-only clients and Viewer guests cannot clear
+/// it for the owner, while Editor guests (who hold `Permission::Input`) can; and an older client
+/// that did not negotiate `agent-seen` still decodes the server's messages cleanly.
+#[test]
+fn agent_seen_syncs_between_clients_blocks_read_only_and_viewer_and_allows_editor() {
+    let (mut server, _dir) = shared_test_server("dev");
+    server.panes.insert(1, test_pane(2));
+    grant_user(&mut server, bob_uid(), "bob", SessionRole::Viewer);
+    grant_user(&mut server, charlie_uid(), "charlie", SessionRole::Editor);
+
+    let finish_run = |server: &mut SessionServer| {
+        let pane = server.panes.get_mut(&1).unwrap();
+        for state in [
+            protocol::DetectedAgentState::Working,
+            protocol::DetectedAgentState::Idle,
+        ] {
+            let before = pane.agent.agent_states(&pane.runtime);
+            pane.runtime.detected_agent = Some(protocol::DetectedAgent {
+                blocker: None,
+                agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),
+                state,
+            });
+            pane.agent.observe(before, &pane.runtime);
+        }
+    };
+
+    // Run #1 finishes with NO client attached: host monitor sees completions=1, seen=Some(0).
+    finish_run(&mut server);
+    let summaries = server.agent_summaries();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].completions, 1);
+    assert_eq!(summaries[0].seen, Some(0));
+    let reference = summaries[0].reference.clone();
+
+    // Client A attaches: PaneMeta carries seen=Some(0), so the detached finish is unseen on attach.
+    let (client_a, _a_stream) = add_client(&mut server);
+    send_frame(
+        &mut server,
+        client_a,
+        ClientMessage::Attach {
+            capabilities: Some(Capabilities::current()),
+            session: "dev".into(),
+            protocol_version: PROTOCOL_VERSION,
+            min_protocol_version: PROTOCOL_VERSION,
+            label: "client-a".into(),
+            read_only: false,
+            shares_filesystem: true,
+            expected_server_nonce: None,
+            handoff_token: None,
+            window: None,
+        },
+    );
+    let attached = attached_reply(&server, client_a);
+    let ServerMessage::Attached { panes, .. } = attached else {
+        panic!("expected Attached");
+    };
+    assert_eq!(panes[0].agents[0].completions, 1);
+    assert_eq!(panes[0].agents[0].seen, Some(0));
+    let mut attention_a = crate::state::AgentAttention::default();
+    attention_a.observe_records(&panes[0].agents, crate::state::FirstSighting::Baseline);
+    assert!(attention_a.finished_unseen_with_seen(
+        &reference,
+        1,
+        panes[0].agents[0].seen,
+        protocol::AgentState::Idle
+    ));
+
+    // Client B (writable), legacy Client C (without `agent-seen`), read-only owner, Viewer guest,
+    // and Editor guest attach.
+    let (client_b, _b_stream) = attach_client(&mut server);
+    let (legacy_c, _c_stream) = add_client(&mut server);
+    send_frame(
+        &mut server,
+        legacy_c,
+        ClientMessage::Attach {
+            capabilities: Some(Capabilities::current().without(protocol::Capability::AgentSeen)),
+            session: "dev".into(),
+            protocol_version: PROTOCOL_VERSION,
+            min_protocol_version: PROTOCOL_VERSION,
+            label: "legacy-c".into(),
+            read_only: false,
+            shares_filesystem: true,
+            expected_server_nonce: None,
+            handoff_token: None,
+            window: None,
+        },
+    );
+    assert!(matches!(
+        attached_reply(&server, legacy_c),
+        ServerMessage::Attached { .. }
+    ));
+    let (ro_owner, _ro_stream) = attach_read_only_client(&mut server);
+    let (viewer, _v_stream) = attach_guest(&mut server, bob_uid(), "alice/dev", false);
+    let (editor, _e_stream) = attach_guest(&mut server, charlie_uid(), "alice/dev", false);
+    server.pump_attach_seeds();
+    clear_outboxes(
+        &mut server,
+        &[client_a, client_b, legacy_c, ro_owner, viewer, editor],
+    );
+
+    // Read-only owner and Viewer guest cannot clear `seen` on the server.
+    for client in [ro_owner, viewer] {
+        send_frame(
+            &mut server,
+            client,
+            ClientMessage::MarkAgentSeen {
+                reference: reference.clone(),
+                runs: Some(1),
+            },
+        );
+        assert_eq!(server.agent_summaries()[0].seen, Some(0));
+        send_frame(
+            &mut server,
+            client,
+            ClientMessage::AttachedControl {
+                request_id: 42,
+                request: control_req(ControlCommand::AgentSeen {
+                    target: crate::control::AgentTarget::Ref(reference.clone()),
+                    runs: Some(1),
+                }),
+            },
+        );
+        assert!(outbox_controls(&server, client).iter().any(|msg| matches!(
+            msg,
+            ServerMessage::AttachedControlResult { response, .. } if !response.ok
+        )));
+        assert_eq!(server.agent_summaries()[0].seen, Some(0));
+    }
+    clear_outboxes(
+        &mut server,
+        &[client_a, client_b, legacy_c, ro_owner, viewer, editor],
+    );
+
+    // Client A looks at the agent: server advances `seen` to 1 and broadcasts to Client B & C.
+    send_frame(
+        &mut server,
+        client_a,
+        ClientMessage::MarkAgentSeen {
+            reference: reference.clone(),
+            runs: Some(1),
+        },
+    );
+    assert_eq!(server.agent_summaries()[0].seen, Some(1));
+    let b_agents = outbox_controls(&server, client_b)
+        .into_iter()
+        .find_map(|msg| match msg {
+            ServerMessage::PaneRuntimeChanged { agents, .. } => Some(agents),
+            _ => None,
+        })
+        .expect("client B receives PaneRuntimeChanged");
+    assert_eq!(b_agents[0].seen, Some(1));
+    let mut attention_b = crate::state::AgentAttention::default();
+    attention_b.observe_records(&b_agents, crate::state::FirstSighting::New);
+    assert!(!attention_b.finished_unseen_with_seen(
+        &reference,
+        1,
+        b_agents[0].seen,
+        protocol::AgentState::Idle
+    ));
+
+    // Older client C (without `agent-seen`) also receives `PaneRuntimeChanged`, and a legacy
+    // decoder that does not know `seen` parses it without error.
+    let c_msg = outbox_controls(&server, legacy_c)
+        .into_iter()
+        .find(|msg| matches!(msg, ServerMessage::PaneRuntimeChanged { .. }))
+        .expect("legacy client C receives PaneRuntimeChanged");
+    let json = serde_json::to_string(&c_msg).unwrap();
+    #[derive(serde::Deserialize)]
+    struct LegacyAgentRecord {
+        completions: u64,
+    }
+    #[derive(serde::Deserialize)]
+    struct LegacyRuntimeChanged {
+        agents: Vec<LegacyAgentRecord>,
+    }
+    let decoded: LegacyRuntimeChanged = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.agents[0].completions, 1);
+
+    // Run #2 finishes; Editor guest (who holds `Permission::Input`) can mark it seen.
+    finish_run(&mut server);
+    assert_eq!(server.agent_summaries()[0].completions, 2);
+    assert_eq!(server.agent_summaries()[0].seen, Some(1));
+    clear_outboxes(&mut server, &[client_a, client_b, editor]);
+    send_frame(
+        &mut server,
+        editor,
+        ClientMessage::MarkAgentSeen {
+            reference: reference.clone(),
+            runs: Some(2),
+        },
+    );
+    assert_eq!(server.agent_summaries()[0].seen, Some(2));
+    assert!(
+        outbox_controls(&server, client_a)
+            .iter()
+            .any(|msg| matches!(
+                msg,
+                ServerMessage::PaneRuntimeChanged { agents, .. } if agents[0].seen == Some(2)
+            ))
+    );
+}

@@ -354,9 +354,14 @@ screen, `--target` is refused, and `read` and `prompt` refuse every row's `--ref
 `get` include an opaque `ref` in JSON output. Passing it back limits the command to that one run of
 the agent, so a replacement started in the same pane does not receive it.
 
-JSON output also gives each agent's `reason` for its state, the `task` its published row names, and
-`completions`, the number of runs it has finished. A script that compares `completions` between two
-reads learns that a run ended even if it never saw the agent working.
+JSON output also gives each agent's `reason` for its state, the `task` its published row names,
+`completions` (the runs it has finished), `answered` (runs that answered another agent's request,
+omitted when zero), and `seen` (noticed runs already looked at, absent when the server does not
+track it). A run is unseen when `state` is `idle` or `done` and `completions - answered > seen`.
+A script that compares `completions` between two reads learns that a run ended even if it never
+saw the agent working. Mark finished runs as looked at from a script or remote client with
+`rozi agents seen --target <PANE_OR_HANDLE>` (or `--ref '<json>'`), optionally capped at `--runs N`
+so a run finishing meanwhile stays unseen.
 
 For agent automation, discover agents with `rozi --here agents list --format json`, save the
 chosen `ref`, and keep using `--ref`. To react when an agent starts, blocks, or finishes instead of
@@ -389,9 +394,10 @@ rozi agents go --location '{"host":"workbox","session":"backend","pane":4}'
 In JSON, each agent has a `location`: its host (absent for this machine), session, pane, and its
 published `row` when it is one of several in its pane. It also carries its `label`, `state`, and,
 when known, its `task`, the `reason` for its state, and the `project` and `branch` it works in.
-`state` reads `done` for a finished run you have not looked at. `agents go --location '<json>'` goes there
-the way activating the row does: it focuses the pane in the session on screen, and switches to or
-attaches the session first anywhere else. A location naming a session rozi does not know is refused.
+`state` reads `done` for a finished run you have not looked at, and `idle` once you have looked.
+`agents go --location '<json>'` goes there the way activating the row does: it focuses the pane in
+the session on screen, and switches to or attaches the session first anywhere else. A location
+naming a session rozi does not know is refused.
 Both need a running rozi; a session server knows only its own agents.
 
 ### Wait for a state
@@ -403,9 +409,11 @@ names.
 `--timeout` is required for `agents wait`, and for `agents prompt` with `--wait`.
 
 Wait states are `working`, `blocked`, `idle`, `done`, `error`, `quiescent` (idle, done, or error),
-and `gone`. An agent that finishes a turn is `done` until you look at its pane, so wait for
-`quiescent` to catch the end of a turn; `idle` alone may never come, and a failed turn ends in
-`error`. The answer names the state the agent reached, and a timeout names the state it was left in.
+and `gone`. Looking at an agent's pane marks its finished runs seen without changing its raw
+`state`, so an agent that reports `done` itself stays `done` on the wire until it reports another
+state; wait for `quiescent` to catch the end of a turn, since `idle` alone may never come, and a
+failed turn ends in `error`. The answer names the state the agent reached, and a timeout names the
+state it was left in.
 
 An agent at a folder-trust or sign-in prompt cannot start, so a wait for any state except `blocked`
 or `gone` fails with `agent-blocked`. If you just typed into the prompt, the wait gives the agent

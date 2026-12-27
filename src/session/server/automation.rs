@@ -415,6 +415,7 @@ fn session_worker_permitted(command: &ControlCommand) -> bool {
         | ControlCommand::AgentRead { .. }
         | ControlCommand::AgentQuestion { .. }
         | ControlCommand::AgentAnswer { .. }
+        | ControlCommand::AgentSeen { .. }
         | ControlCommand::Metrics
         | ControlCommand::ExtensionsStatus
         | ControlCommand::SendText { .. }

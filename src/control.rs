@@ -33,7 +33,7 @@ pub const CONTROL_API_VERSION: u32 = 1;
 /// third-party software validates against, and no two development builds negotiate with it, so
 /// intermediate commits need no revisions of their own. Any change counts; the common one is a
 /// closed vocabulary such as commands, error codes, or event names gaining a value.
-pub const API_SCHEMA_VERSION: u32 = 8;
+pub const API_SCHEMA_VERSION: u32 = 9;
 
 /// The published JSON Schema, as `rozi api schema` prints it. CI fails when the checked-in file
 /// differs from what the wire types generate, so embedding the file gives every build the schema
@@ -129,6 +129,7 @@ impl ControlCommand {
             | Self::SetStatus { .. }
             | Self::AgentPrompt { .. }
             | Self::AgentAnswer { .. }
+            | Self::AgentSeen { .. }
             | Self::AgentReport { .. }
             | Self::AgentRelease { .. }
             | Self::AgentSession { .. }
@@ -291,6 +292,7 @@ impl ControlCommand {
             Self::AgentQuestion { .. } | Self::AgentAnswer { .. } => {
                 Some(crate::session::protocol::Capability::AgentAnswers)
             }
+            Self::AgentSeen { .. } => Some(crate::session::protocol::Capability::AgentSeen),
             Self::AgentAsk {
                 asker_address: Some(address),
                 ..
@@ -357,6 +359,7 @@ impl ControlCommand {
             | Self::AgentPrompt { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
+            | Self::AgentSeen { target, .. }
             | Self::AgentResponse { target }
             | Self::AgentResponses { target, .. }
             | Self::AgentAsk { target, .. } => Some(target),
@@ -372,6 +375,7 @@ impl ControlCommand {
             | Self::AgentResponses { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
+            | Self::AgentSeen { target, .. }
             | Self::AgentWait { target, .. }
             | Self::AgentPrompt { target, .. } => Some(target),
             _ => None,
@@ -391,6 +395,7 @@ impl ControlCommand {
             | Self::AgentPrompt { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
+            | Self::AgentSeen { target, .. }
             | Self::AgentResponse { target }
             | Self::AgentResponses { target, .. } => matches!(target, AgentTarget::Pane(_)),
             _ => false,
@@ -413,6 +418,7 @@ impl ControlCommand {
                 | Self::SendMouse { .. }
                 | Self::AgentPrompt { .. }
                 | Self::AgentAnswer { .. }
+                | Self::AgentSeen { .. }
                 // Only a UI has a view to scroll or focus to move. A pane in a background session
                 // must not reach the one on screen, whose pane with the same id is another pane.
                 | Self::PaneReveal { .. }
@@ -1101,6 +1107,13 @@ pub enum ControlCommand {
         /// The number of the chosen option, counting from 1.
         option: usize,
     },
+    /// Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,
+    /// otherwise all noticed runs finished so far.
+    AgentSeen {
+        target: AgentTarget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runs: Option<u64>,
+    },
     /// Read the latest response for one exact agent incarnation.
     AgentResponse { target: AgentTarget },
     /// Read the latest responses kept for one exact agent incarnation, oldest first.
@@ -1505,6 +1518,14 @@ pub struct AgentInfo {
     /// for the same `ref`.
     #[serde(default)]
     pub completions: u64,
+    /// Of `completions`, the runs that answered another agent's request. See
+    /// [`crate::session::protocol::AgentRecord::answered`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub answered: u64,
+    /// Of noticed runs (`completions - answered`), how many have already been looked at. Absent
+    /// when the session server does not track seen runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3278,6 +3299,22 @@ pub struct AgentAnswered {
     pub closed: bool,
 }
 
+/// What `agents seen` answers with once finished runs were marked as looked at.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentSeenResult {
+    #[serde(rename = "ref")]
+    pub reference: crate::session::protocol::AgentRef,
+    /// Noticed runs now marked as seen.
+    pub seen: u64,
+    /// Total noticed runs (`completions - answered`) finished so far.
+    pub noticed: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 /// What a resolved `agents wait` - or an `agents prompt --wait` - answers with.
 ///
 /// `agent` is absent when the condition that resolved the wait is the agent no longer being there
@@ -4252,11 +4289,17 @@ mod tests {
                 | crate::session::protocol::Capability::GitDiffContext
                 | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
-                crate::session::protocol::Capability::AgentLaunch => "0.5.3",
+                crate::session::protocol::Capability::AgentLaunch
+                | crate::session::protocol::Capability::AgentSeen => "0.5.3",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");
         }
+        assert!(
+            ApiDescription::current()
+                .capabilities
+                .contains(&"agent-seen")
+        );
     }
 
     #[test]

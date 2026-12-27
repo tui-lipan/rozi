@@ -153,6 +153,7 @@ impl AgentScratch {
                     state_changed_at: crate::runtime_metrics::unix_time_millis(),
                     run_open: false,
                     answered: 0,
+                    seen: 0,
                     request_run: false,
                     request_task: None,
                     task_updated_at_unix_ms: None,
@@ -367,6 +368,7 @@ impl AgentScratch {
             state_changed_at,
             run_open,
             answered,
+            seen,
             request_run,
             request_task,
             task_updated_at_unix_ms,
@@ -375,12 +377,13 @@ impl AgentScratch {
             .references
             .get(&None)
             .filter(|tracked| tracked.incarnation == incarnation && tracked.identity == identity)
-            .map_or((0, now, false, 0, false, None, None, None), |tracked| {
+            .map_or((0, now, false, 0, 0, false, None, None, None), |tracked| {
                 (
                     tracked.completions,
                     tracked.state_changed_at,
                     tracked.run_open,
                     tracked.answered,
+                    tracked.seen,
                     tracked.request_run,
                     tracked.request_task.clone(),
                     tracked.task_updated_at_unix_ms,
@@ -396,6 +399,7 @@ impl AgentScratch {
                 state_changed_at,
                 run_open,
                 answered,
+                seen,
                 request_run,
                 request_task,
                 task_updated_at_unix_ms,
@@ -585,6 +589,7 @@ impl AgentScratch {
                     state_changed_at: crate::runtime_metrics::unix_time_millis(),
                     run_open: false,
                     answered: 0,
+                    seen: 0,
                     request_run: false,
                     request_task: None,
                     task_updated_at_unix_ms: None,
@@ -675,6 +680,21 @@ impl AgentScratch {
         assigned
     }
 
+    /// Mark noticed runs of `reference` as looked at, up to `runs` when given, otherwise all.
+    /// Monotonic and capped at the current noticed count. Returns `(seen, noticed, changed)`.
+    pub(super) fn mark_seen(
+        &mut self,
+        reference: &protocol::AgentRef,
+        runs: Option<u64>,
+    ) -> Option<(u64, u64, bool)> {
+        let tracked = self.tracked_mut(reference)?;
+        let noticed = tracked.completions.saturating_sub(tracked.answered);
+        let target = runs.map_or(noticed, |limit| limit.min(noticed));
+        let changed = target > tracked.seen;
+        tracked.seen = tracked.seen.max(target);
+        Some((tracked.seen, noticed, changed))
+    }
+
     /// Every agent reference this pane tracks, with the runs each has finished.
     pub(super) fn records(&self, pane: protocol::PaneRef) -> Vec<protocol::AgentRecord> {
         let mut records = self
@@ -688,6 +708,7 @@ impl AgentScratch {
                 },
                 completions: tracked.completions,
                 answered: tracked.answered,
+                seen: Some(tracked.seen),
                 request_task: tracked.request_task.clone(),
                 task_updated_at_unix_ms: tracked.task_updated_at_unix_ms,
                 handle: tracked.handle.clone(),
@@ -1293,6 +1314,38 @@ impl SessionServer {
             pane_id,
             generation: pane.generation,
         })
+    }
+
+    /// Mark finished runs of `reference` as looked at, returning the resulting `(seen, noticed)`
+    /// counts and a [`ServerMessage::PaneRuntimeChanged`] broadcast whenever `seen` advanced.
+    pub(super) fn mark_agent_seen(
+        &mut self,
+        reference: &protocol::AgentRef,
+        runs: Option<u64>,
+    ) -> Option<(u64, u64, Option<ServerMessage>)> {
+        if reference.pane.session_instance != self.instance_id {
+            return None;
+        }
+        let pane_id = reference.pane.pane_id;
+        let (generation, seen, noticed, state) = {
+            let pane = self.panes.get_mut(&pane_id)?;
+            if pane.exited.is_some() || pane.generation != reference.pane.generation {
+                return None;
+            }
+            let (seen, noticed, changed) = pane.agent.mark_seen(reference, runs)?;
+            if changed {
+                pane.runtime.sequence = pane.runtime.sequence.wrapping_add(1);
+            }
+            (
+                pane.generation,
+                seen,
+                noticed,
+                changed.then(|| pane.runtime.clone()),
+            )
+        };
+        let message = state
+            .map(|state| self.finish_pane_runtime_change(None, pane_id, generation, state, None));
+        Some((seen, noticed, message))
     }
 
     /// Build a [`ServerMessage::PaneRuntimeChanged`] after a pane's runtime state has changed,

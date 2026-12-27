@@ -2088,6 +2088,7 @@ mod tests {
                 task_updated_at_unix_ms: None,
                 completions: 0,
                 answered: 0,
+                seen: None,
                 source: AgentAuthority::Published,
                 handle: Some("codex-1".into()),
             }),

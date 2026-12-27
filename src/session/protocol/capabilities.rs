@@ -136,11 +136,15 @@ pub enum Capability {
     AgentReplies,
     /// The server answers the `agents-available` control command.
     AgentLaunch,
+    /// The server tracks how many noticed runs of each agent have been looked at (`seen` on
+    /// [`super::AgentRecord`] and [`super::AgentSummary`]), accepts
+    /// [`super::ClientMessage::MarkAgentSeen`], and serves the `agent-seen` control command.
+    AgentSeen,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 35] = [
+    pub const ALL: [Capability; 36] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -152,6 +156,7 @@ impl Capability {
         Capability::AgentReplyLater,
         Capability::AgentRequestUpdates,
         Capability::AgentRequests,
+        Capability::AgentSeen,
         Capability::AgentSent,
         Capability::AgentSessionReports,
         Capability::AgentSummaries,
@@ -188,6 +193,7 @@ impl Capability {
             Capability::ClientHandoff => "client-handoff",
             Capability::DragAndDrop => "drag-and-drop",
             Capability::AgentRequests => "agent-requests",
+            Capability::AgentSeen => "agent-seen",
             Capability::AgentSent => "agent-sent",
             Capability::AgentReplyLater => "agent-reply-later",
             Capability::AgentRequestUpdates => "agent-request-updates",
@@ -251,7 +257,7 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentLaunch => "0.5.3",
+            Self::AgentLaunch | Self::AgentSeen => "0.5.3",
         }
     }
 
@@ -373,6 +379,11 @@ pub const GATED_VOCABULARY: &[GatedValue] = &[
         vocabulary: "AgentResponseSource",
         value: "agent-cli",
         capability: Capability::AgentRequests,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "agent-seen",
+        capability: Capability::AgentSeen,
     },
     GatedValue {
         vocabulary: "ControlRequest",

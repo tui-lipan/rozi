@@ -1501,18 +1501,7 @@ pub(crate) fn workspace_marker(
     if alert.working && panes.clone().any(|pane| pane.terminal.is_working()) {
         return Some(WorkspaceMarker::Working);
     }
-    if alert.idle
-        && panes.any(|pane| {
-            pane.terminal
-                .agent_status()
-                .as_deref()
-                .is_some_and(|status| {
-                    status
-                        .trim()
-                        .eq_ignore_ascii_case(crate::session::protocol::pane_status::IDLE)
-                })
-        })
-    {
+    if alert.idle && panes.any(|pane| pane.reads_idle(attention)) {
         return Some(WorkspaceMarker::Idle);
     }
     None
@@ -2139,6 +2128,49 @@ mod tests {
             pane
         });
         assert!(has_inactive_marked_workspace(&state));
+    }
+
+    #[test]
+    fn seen_done_agent_reads_as_idle_in_workspace_and_pane_alerts_while_generic_done_does_not() {
+        let mut agent_pane = marker_pane(1);
+        agent_pane.terminal.detected_agent = Some(crate::session::protocol::DetectedAgent {
+            blocker: None,
+            agent: crate::session::protocol::AgentIdentity::new("claude", "Claude Code").into(),
+            state: crate::session::protocol::DetectedAgentState::Idle,
+        });
+        agent_pane.terminal.reported_status = Some(crate::session::protocol::PaneStatus {
+            value: "done".into(),
+            reason: None,
+            set_at: 1,
+        });
+        let mut record = crate::session::protocol::AgentRecord::from(
+            crate::session::protocol::AgentRef::for_test(1, 0, None),
+        );
+        record.completions = 1;
+        record.seen = Some(1);
+        agent_pane.agents = vec![record];
+
+        let attention = crate::state::AgentAttention::default();
+        let alert = WorkbarAlertConfig {
+            idle: true,
+            ..Default::default()
+        };
+        let mut workspace = Workspace::new(0);
+        workspace.panes.push(agent_pane);
+        assert_eq!(
+            workspace_marker(&workspace, &alert, &attention),
+            Some(WorkspaceMarker::Idle)
+        );
+
+        let mut generic_pane = marker_pane(2);
+        generic_pane.terminal.reported_status = Some(crate::session::protocol::PaneStatus {
+            value: "done".into(),
+            reason: None,
+            set_at: 1,
+        });
+        let mut generic_ws = Workspace::new(0);
+        generic_ws.panes.push(generic_pane);
+        assert_eq!(workspace_marker(&generic_ws, &alert, &attention), None);
     }
 
     #[test]

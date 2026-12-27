@@ -530,6 +530,14 @@ pub enum ClientMessage {
         generation: u64,
         row: RowKey,
     },
+    /// Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,
+    /// otherwise all noticed runs finished so far. Monotonic and capped at the agent's current
+    /// noticed count. Sent only to a server that negotiated [`super::Capability::AgentSeen`].
+    MarkAgentSeen {
+        reference: super::AgentRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runs: Option<u64>,
+    },
     /// Any `type` this build does not know: a request from a newer peer that skipped the send gate.
     ///
     /// Decoded so the connection survives, answered with
@@ -1193,6 +1201,7 @@ impl ClientMessage {
             ClientMessage::PublishRows { .. } | ClientMessage::ActivatePublishedRow { .. } => {
                 Some(super::Capability::SessionPublish)
             }
+            ClientMessage::MarkAgentSeen { .. } => Some(super::Capability::AgentSeen),
             ClientMessage::ReportAgentSession { .. } => {
                 Some(super::Capability::AgentSessionReports)
             }
@@ -1266,7 +1275,8 @@ impl ClientMessage {
             | ClientMessage::DragAndDrop { .. }
             | ClientMessage::PublishRows { .. }
             // Activating a row makes the publisher, a program in the pane, act.
-            | ClientMessage::ActivatePublishedRow { .. } => Permission::Input,
+            | ClientMessage::ActivatePublishedRow { .. }
+            | ClientMessage::MarkAgentSeen { .. } => Permission::Input,
             ClientMessage::RequestControl
             // Fitting also needs the right to type, which its handler checks with the input lock.
             | ClientMessage::FitPane { .. }

@@ -115,6 +115,35 @@ pub(crate) fn status_rank(status: Option<&str>, finished_unseen: bool) -> u8 {
     })
 }
 
+/// Effective display status for an agent: a quiescent agent (`idle` or `done`) reads `done` while
+/// a finish is unseen and `idle` once looked at. Generic activities keep their raw status so a
+/// seen `done` activity keeps its muted check.
+pub(crate) fn agent_display_status(status: &str, finished_unseen: bool) -> &str {
+    let value = normalized_status(status);
+    if crate::session::protocol::ActivityState::from_status(value).is_successful_terminal() {
+        if finished_unseen {
+            pane_status::DONE
+        } else {
+            pane_status::IDLE
+        }
+    } else {
+        value
+    }
+}
+
+impl AgentRow {
+    /// Status this row displays and sorts by: for an agent, a seen `done` reads and sorts as
+    /// `idle`; generic activities keep their raw status.
+    pub(crate) fn display_status(&self) -> Option<&str> {
+        let status = self.status.as_deref()?;
+        if self.identity.is_some() {
+            Some(agent_display_status(status, self.finished_unseen))
+        } else {
+            Some(status)
+        }
+    }
+}
+
 /// What the agent is currently doing, for the row's detail line.
 ///
 /// The reason it published alongside its status is the authoritative answer, but only agents with a
@@ -431,7 +460,7 @@ pub(crate) fn attachment_agent_rows(
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| {
         (
-            status_rank(row.status.as_deref(), row.finished_unseen),
+            status_rank(row.display_status(), row.finished_unseen),
             row.workspace_index,
             row.pane_index,
             row.order,
@@ -799,7 +828,7 @@ fn status_is_canonical(status: &str) -> bool {
 /// long a state that prompts no action has lasted is decoration, not a signal, and it would be the
 /// only figure here that measures the reader rather than the agent.
 fn row_duration(row: &AgentRow) -> Option<(String, bool)> {
-    let status = row.status.as_deref().unwrap_or(pane_status::IDLE);
+    let status = row.display_status().unwrap_or(pane_status::IDLE);
     elapsed(status, row.finished_unseen, row.age, row.run)
         .map(|(elapsed, advancing)| (format_age(elapsed), advancing))
 }
@@ -1328,8 +1357,7 @@ fn cluster_row(
 ) -> SidebarRow {
     let theme = &state.theme;
     let status = |row: &AgentRow| {
-        row.status
-            .as_deref()
+        row.display_status()
             .unwrap_or(pane_status::IDLE)
             .to_string()
     };
@@ -1368,7 +1396,7 @@ fn cluster_row(
     let mut parts = compact_status_parts(
         members.iter().map(|row| {
             (
-                row.status.as_deref().unwrap_or(pane_status::IDLE),
+                row.display_status().unwrap_or(pane_status::IDLE),
                 row.finished_unseen,
             )
         }),
@@ -1396,7 +1424,8 @@ pub(super) fn status_count_parts<'a>(
 ) -> Vec<(String, Style)> {
     let mut tally: Vec<(u8, String, Color, usize)> = Vec::new();
     for (status, finished_unseen) in statuses {
-        if !count_idle && normalized_status(status) == pane_status::IDLE && !finished_unseen {
+        let status = agent_display_status(status, finished_unseen);
+        if !count_idle && status == pane_status::IDLE && !finished_unseen {
             continue;
         }
         let rank = crate::session::protocol::ActivityState::from_status(status)
@@ -1472,7 +1501,7 @@ fn agent_row(state: &State, row: &AgentRow, child: Option<ClusterChild>) -> Row 
         active: row_is_active(state, row),
         title_style: run_title_style(&state.theme, row),
         location: Some(location),
-        status: row.status.as_deref().unwrap_or(pane_status::IDLE),
+        status: row.display_status().unwrap_or(pane_status::IDLE),
         finished_unseen: row.finished_unseen,
         duration: row_duration(row).map(|(text, _)| text),
         notes: note.into_iter().collect(),
@@ -2152,7 +2181,19 @@ mod tests {
                 .into_iter()
                 .map(|row| row.pane_id)
                 .collect::<Vec<_>>(),
-            vec![3, 7, 2, 4, 5, 1, 6]
+            vec![3, 7, 2, 4, 1, 5, 6]
+        );
+        // Generic activities (no agent identity) still keep `done` ranked ahead of `idle`.
+        let mut generic_done = pane(8, Some("done"), false);
+        generic_done.terminal.detected_agent = None;
+        generic_done.agents.clear();
+        state.current_mut().workspaces[1].panes.push(generic_done);
+        assert_eq!(
+            agent_rows(&state)
+                .into_iter()
+                .map(|row| row.pane_id)
+                .collect::<Vec<_>>(),
+            vec![3, 7, 2, 4, 8, 1, 5, 6]
         );
     }
 
@@ -3144,10 +3185,16 @@ mod tests {
             row_duration(&row("error", false)),
             Some(("12m00s".into(), false))
         );
+        // Once looked at, a `done` agent reads as idle and shows no duration.
+        assert_eq!(row_duration(&row("done", false)), None);
         assert_eq!(
-            row_duration(&row("done", false)),
+            row_duration(&row("done", true)),
             Some(("12m00s".into(), false))
         );
+        // A generic `done` activity keeps its banked duration even after being seen.
+        let mut generic = row("done", false);
+        generic.identity = None;
+        assert_eq!(row_duration(&generic), Some(("12m00s".into(), false)));
     }
 
     /// The picker and the Agents tab take their time from [`elapsed`], the same rule the Activity

@@ -91,7 +91,6 @@ pub(crate) const CURRENT: &str = "Current";
 /// finished run nobody has looked at, then the ones still going, then the quiet ones.
 pub(crate) const AGENTS_NEED_YOU: &str = "Needs you";
 pub(crate) const AGENTS_WORKING: &str = "Working";
-pub(crate) const AGENTS_DONE: &str = "Done";
 pub(crate) const AGENTS_IDLE: &str = "Idle";
 
 /// What happens to a session when this client is restarted on another build. Each says what the
@@ -620,8 +619,12 @@ pub(crate) fn host_agent_label(state: &State, entry: &DiscoveredSession) -> Opti
             AgentState::Blocked => 0,
             AgentState::Error => 1,
             AgentState::Working => 2,
-            AgentState::Done => 3,
-            AgentState::Idle => continue,
+            AgentState::Idle | AgentState::Done
+                if state.agent_attention.summary_finished_unseen(agent) =>
+            {
+                3
+            }
+            AgentState::Idle | AgentState::Done => continue,
         };
         counts[bucket] += 1;
         named[bucket] = named[bucket].or(Some(agent.label.as_str()));
@@ -960,6 +963,7 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            seen: None,
             changed_at: 0,
             handle: None,
             numbered: false,
@@ -1074,12 +1078,28 @@ mod tests {
             Some("Codex working")
         );
 
-        // Quiet agents say nothing at all.
+        // Quiet agents say nothing at all, including seen `done` agents; an unseen finish reads
+        // `done` regardless of whether its raw state is `idle` or `done`.
+        let mut seen_done = summary("dev", 1, "Codex", "done");
+        seen_done.completions = 1;
+        seen_done.seen = Some(1);
+        state.remote.agents.insert(
+            target.clone(),
+            vec![seen_done, summary("dev", 2, "Pi", "idle")],
+        );
+        assert_eq!(host_agent_label(&state, &entry), None);
+
+        let mut unseen_idle = summary("dev", 1, "Codex", "idle");
+        unseen_idle.completions = 1;
+        unseen_idle.seen = Some(0);
         state
             .remote
             .agents
-            .insert(target.clone(), vec![summary("dev", 1, "Codex", "idle")]);
-        assert_eq!(host_agent_label(&state, &entry), None);
+            .insert(target.clone(), vec![unseen_idle]);
+        assert_eq!(
+            host_agent_label(&state, &entry).as_deref(),
+            Some("Codex done")
+        );
     }
 
     /// An attachment streams live pane runtime to the Agents tab. A monitor snapshot taken between

@@ -123,6 +123,7 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::AgentPrompt { .. }
         | ControlCommand::AgentQuestion { .. }
         | ControlCommand::AgentAnswer { .. }
+        | ControlCommand::AgentSeen { .. }
         | ControlCommand::AgentReport { .. }
         | ControlCommand::AgentRelease { .. }
         | ControlCommand::AgentSession { .. }
@@ -261,7 +262,13 @@ pub fn attached_control_refusal(
             ControlErrorCode::ReadOnly,
             "this client is attached read-only and cannot answer an agent",
         )),
-        ControlCommand::AgentPrompt { .. } | ControlCommand::AgentAnswer { .. } => None,
+        ControlCommand::AgentSeen { .. } if read_only => Some((
+            ControlErrorCode::ReadOnly,
+            "this client is attached read-only and cannot mark an agent seen",
+        )),
+        ControlCommand::AgentPrompt { .. }
+        | ControlCommand::AgentAnswer { .. }
+        | ControlCommand::AgentSeen { .. } => None,
         ControlCommand::RecordStart { follow: true, .. } => Some((
             ControlErrorCode::InvalidArgument,
             "foreground recording needs --session <NAME>; a UI cannot hold its caller open until the recording ends",
@@ -1116,6 +1123,9 @@ impl SessionServer {
                 unreachable!("available agents are looked for above")
             }
             ControlCommand::AgentQuestion { target } => self.agent_question(target),
+            ControlCommand::AgentSeen { target, runs } => {
+                self.session_agent_seen(target, runs, broadcasts)
+            }
             ControlCommand::AgentPrompt { .. } | ControlCommand::AgentAnswer { .. } => {
                 unreachable!("agent prompts and answers are submitted above")
             }
@@ -1803,6 +1813,8 @@ impl SessionServer {
                     task: runtime.task,
                     task_updated_at_unix_ms: runtime.task_updated_at_unix_ms,
                     completions: runtime.completions,
+                    answered: runtime.answered,
+                    seen: runtime.seen,
                     cwd: protocol::occupant_cwd(
                         &pane.runtime.rows,
                         runtime.reference.slot.as_ref(),
@@ -1841,6 +1853,34 @@ impl SessionServer {
                     "agent is no longer present",
                 )
             })
+    }
+
+    fn session_agent_seen(
+        &mut self,
+        target: AgentTarget,
+        runs: Option<u64>,
+        broadcasts: &mut Vec<(Target, ServerMessage)>,
+    ) -> ControlResponse {
+        let reference = match self.resolve_agent_wait_target(target) {
+            Ok(reference) => reference,
+            Err(response) => return response,
+        };
+        match self.mark_agent_seen(&reference, runs) {
+            Some((seen, noticed, message)) => {
+                if let Some(message) = message {
+                    broadcasts.push((Target::Broadcast, message));
+                }
+                ControlResponse::ok(crate::control::AgentSeenResult {
+                    reference,
+                    seen,
+                    noticed,
+                })
+            }
+            None => ControlResponse::error_with(
+                ControlErrorCode::AgentGone,
+                "agent is no longer present",
+            ),
+        }
     }
 
     fn prepare_agent_prompt(
@@ -4742,6 +4782,177 @@ mod tests {
         );
         let got: AgentInfo = serde_json::from_value(got.data.unwrap()).unwrap();
         assert_eq!(got.completions, 1);
+        assert_eq!(got.seen, Some(0));
+    }
+
+    /// Headless `agents seen` tracks noticed runs with no clients attached, supports `--runs N`
+    /// without hiding later finishes, clamps and stays monotonic/idempotent, rejects stale refs,
+    /// and leaves raw `state` and `agents wait --until done` unchanged.
+    #[test]
+    fn agent_seen_tracks_runs_clamps_is_idempotent_and_rejects_stale_refs() {
+        let mut server = SessionServer::new_named("dev");
+        pane_with_agent(&mut server, 7);
+
+        let finish_run = |server: &mut SessionServer, end_state: protocol::AgentState| {
+            let pane = server.panes.get_mut(&7).unwrap();
+            for state in [protocol::AgentState::Working, end_state] {
+                let before = pane.agent.agent_states(&pane.runtime);
+                pane.runtime.status = Some(protocol::PaneStatus {
+                    value: state.as_str().to_string(),
+                    reason: None,
+                    set_at: 1,
+                });
+                pane.agent.observe(before, &pane.runtime);
+            }
+        };
+
+        finish_run(&mut server, protocol::AgentState::Done);
+        finish_run(&mut server, protocol::AgentState::Done);
+
+        let (listed, _) = control(&mut server, ControlCommand::AgentsList);
+        let agents: Vec<AgentInfo> = serde_json::from_value(listed.data.unwrap()).unwrap();
+        let reference = agents[0].reference.clone();
+        assert_eq!(agents[0].state, protocol::AgentState::Done);
+        assert_eq!(agents[0].completions, 2);
+        assert_eq!(agents[0].answered, 0);
+        assert_eq!(agents[0].seen, Some(0));
+
+        // `--runs 1` marks only the first run, leaving run #2 unseen.
+        let (seen1, broadcasts) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Ref(reference.clone()),
+                runs: Some(1),
+            },
+        );
+        assert!(seen1.ok);
+        let result: crate::control::AgentSeenResult =
+            serde_json::from_value(seen1.data.unwrap()).unwrap();
+        assert_eq!(result.seen, 1);
+        assert_eq!(result.noticed, 2);
+        assert_eq!(broadcasts.len(), 1);
+
+        // Idempotent repeat does not broadcast again.
+        let (repeat, broadcasts) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Pane(7),
+                runs: Some(1),
+            },
+        );
+        assert!(repeat.ok);
+        assert!(broadcasts.is_empty());
+
+        // Clamped to noticed count, and monotonic when called with a lower `--runs`.
+        let (clamped, broadcasts) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Pane(7),
+                runs: Some(99),
+            },
+        );
+        let result: crate::control::AgentSeenResult =
+            serde_json::from_value(clamped.data.unwrap()).unwrap();
+        assert_eq!(result.seen, 2);
+        assert_eq!(result.noticed, 2);
+        assert_eq!(broadcasts.len(), 1);
+
+        let (lower, broadcasts) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Pane(7),
+                runs: Some(1),
+            },
+        );
+        let result: crate::control::AgentSeenResult =
+            serde_json::from_value(lower.data.unwrap()).unwrap();
+        assert_eq!(result.seen, 2);
+        assert!(broadcasts.is_empty());
+
+        // Raw `state` stays `Done` after marking seen, and `agents wait --until done` still
+        // resolves immediately on the raw state.
+        let (got, _) = control(
+            &mut server,
+            ControlCommand::AgentGet {
+                target: AgentTarget::Ref(reference.clone()),
+            },
+        );
+        let got: AgentInfo = serde_json::from_value(got.data.unwrap()).unwrap();
+        assert_eq!(got.state, protocol::AgentState::Done);
+        assert_eq!(got.seen, Some(2));
+        let (wait_reply, _) = control(
+            &mut server,
+            ControlCommand::AgentWait {
+                target: AgentTarget::Ref(reference.clone()),
+                until: crate::control::AgentWaitCondition::Done,
+                timeout_ms: Some(1000),
+            },
+        );
+        assert!(wait_reply.ok);
+        let waited: crate::control::AgentWaitResult =
+            serde_json::from_value(wait_reply.data.unwrap()).unwrap();
+        assert_eq!(
+            waited.agent.map(|agent| agent.state),
+            Some(protocol::AgentState::Done)
+        );
+
+        // A later finish stays unseen until marked with no `--runs` cap.
+        finish_run(&mut server, protocol::AgentState::Done);
+        let (got, _) = control(
+            &mut server,
+            ControlCommand::AgentGet {
+                target: AgentTarget::Ref(reference.clone()),
+            },
+        );
+        let got: AgentInfo = serde_json::from_value(got.data.unwrap()).unwrap();
+        assert_eq!(got.completions, 3);
+        assert_eq!(got.seen, Some(2));
+
+        let (all, _) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Ref(reference.clone()),
+                runs: None,
+            },
+        );
+        let result: crate::control::AgentSeenResult =
+            serde_json::from_value(all.data.unwrap()).unwrap();
+        assert_eq!(result.seen, 3);
+        assert_eq!(result.noticed, 3);
+
+        // Stale refs fail with the same error codes as other `agents` commands.
+        let mut wrong_session = reference.clone();
+        wrong_session.pane.session_instance = protocol::SessionInstanceId::for_test("other");
+        let (err, _) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Ref(wrong_session),
+                runs: None,
+            },
+        );
+        assert_eq!(err.code, Some(ControlErrorCode::StaleReference));
+
+        let mut wrong_gen = reference.clone();
+        wrong_gen.pane.generation += 1;
+        let (err, _) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Ref(wrong_gen),
+                runs: None,
+            },
+        );
+        assert_eq!(err.code, Some(ControlErrorCode::StaleReference));
+
+        let mut wrong_incarnation = reference.clone();
+        wrong_incarnation.incarnation += 1;
+        let (err, _) = control(
+            &mut server,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Ref(wrong_incarnation),
+                runs: None,
+            },
+        );
+        assert_eq!(err.code, Some(ControlErrorCode::AgentReplaced));
     }
 
     fn published(

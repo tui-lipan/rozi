@@ -200,7 +200,6 @@ const WIDTH: u16 = 120;
 enum Section {
     NeedsYou,
     Working,
-    Done,
     Idle,
 }
 
@@ -212,19 +211,17 @@ impl Section {
         if row.needs_attention() {
             return Self::NeedsYou;
         }
-        match ActivityState::from_status(&row.status) {
+        match ActivityState::from_status(row.display_status()) {
             ActivityState::Working | ActivityState::Custom => Self::Working,
-            ActivityState::Done => Self::Done,
             _ => Self::Idle,
         }
     }
 
     fn title(self) -> &'static str {
-        use crate::view::vocabulary::{AGENTS_DONE, AGENTS_IDLE, AGENTS_NEED_YOU, AGENTS_WORKING};
+        use crate::view::vocabulary::{AGENTS_IDLE, AGENTS_NEED_YOU, AGENTS_WORKING};
         match self {
             Self::NeedsYou => AGENTS_NEED_YOU,
             Self::Working => AGENTS_WORKING,
-            Self::Done => AGENTS_DONE,
             Self::Idle => AGENTS_IDLE,
         }
     }
@@ -265,8 +262,11 @@ struct RenderedRow {
 impl RenderedRow {
     fn new(entry: &PickerRow, show_session: bool, theme: &Theme) -> Self {
         let row = &entry.row;
-        let (glyph, color, working) =
-            crate::view::sidebar::agents::row_glyph(&row.status, row.finished_unseen, theme);
+        let (glyph, color, working) = crate::view::sidebar::agents::row_glyph(
+            row.display_status(),
+            row.finished_unseen,
+            theme,
+        );
         Self {
             location: row.location.clone(),
             label: label_spans(row, theme),
@@ -493,9 +493,8 @@ mod tests {
                 "# Working",
                 "compacting",
                 "working",
-                "# Done",
-                "done",
                 "# Idle",
+                "done",
                 "idle"
             ]
         );

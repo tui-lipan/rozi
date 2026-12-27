@@ -456,6 +456,23 @@ impl Pane {
                 .any(|runtime| attention.runtime_finished_unseen(runtime))
     }
 
+    /// Whether this pane reads as idle: neither finished-unseen nor active, with `idle` status or
+    /// a seen `done` agent. Generic `rozi status done` activities stay `done`, not `idle`.
+    pub fn reads_idle(&self, attention: &crate::state::AgentAttention) -> bool {
+        !self.finished_unseen(attention)
+            && self
+                .terminal
+                .agent_status()
+                .as_deref()
+                .is_some_and(|status| {
+                    let status = status.trim();
+                    status.eq_ignore_ascii_case(crate::session::protocol::pane_status::IDLE)
+                        || (self.terminal.has_agent()
+                            && status
+                                .eq_ignore_ascii_case(crate::session::protocol::pane_status::DONE))
+                })
+    }
+
     /// The state a program reported over OSC 7501 that nobody has looked at yet, if any.
     pub fn unseen_program_status(&self) -> Option<tui_lipan::ProgramStatusState> {
         self.terminal

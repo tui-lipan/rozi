@@ -362,9 +362,15 @@ pub(crate) fn activate_published_row(
             .find(|runtime| runtime.reference.slot.as_ref() == Some(&row));
     }
     if let Some(agent) = agent {
+        let noticed = agent.noticed_runs();
         ctx.state
             .agent_attention
-            .acknowledge(&agent.reference, agent.noticed_runs());
+            .acknowledge_with_seen(&agent.reference, noticed, agent.seen);
+        if !crate::pane::lifecycle::pane_is_local(&ctx.state, pane_id)
+            && agent.seen.is_some_and(|seen| seen < noticed)
+        {
+            crate::ops::focus::send_agents_seen(&ctx.state, &[(agent.reference, noticed)]);
+        }
     }
     crate::ops::published_rows::request_activation(&mut ctx.state, pane_id, &row);
     update

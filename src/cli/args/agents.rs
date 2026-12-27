@@ -26,6 +26,14 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "List agents in every session and on every host",
             ),
             row(
+                "available [--format text|json]",
+                "List agents this session's host can start",
+            ),
+            row(
+                "launch <ID> [--focus] [--cwd <DIR>] [--target <PANE>]",
+                "Open one in a pane, placed as `rozi split` does",
+            ),
+            row(
                 "response --target <PANE> [--recent <N>]",
                 "Read the latest agent response",
             ),
@@ -217,7 +225,7 @@ fn parse_agents_args(
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut iter = args.into_iter();
     let subcommand = iter.next().ok_or_else(|| {
-        "agents requires a subcommand (list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
+        "agents requires a subcommand (list, available, launch, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
             .to_string()
     })?;
     let args = iter.collect::<Vec<_>>();
@@ -275,6 +283,11 @@ fn parse_agents_args(
             reject_rest(rest, "agents get")?;
             Ok((ControlCommand::AgentGet { target }, format))
         }
+        "available" => {
+            let (format, rest) = take_format(args, "agents available")?;
+            reject_rest(rest, "agents available")?;
+            Ok((ControlCommand::AgentsAvailable, format))
+        }
         "question" => {
             let (target, format, rest) = parse_target_and_format(args, "agents question")?;
             reject_rest(rest, "agents question")?;
@@ -295,7 +308,7 @@ fn parse_agents_args(
         "report" => parse_report(args),
         "release" => parse_release(args),
         other => Err(format!(
-            "unknown agents subcommand `{other}`; expected list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
+            "unknown agents subcommand `{other}`; expected list, available, launch, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
         )),
     }
 }

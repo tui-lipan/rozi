@@ -14,6 +14,7 @@ use tui_lipan::prelude::*;
 
 use crate::AppRoot;
 
+pub(crate) mod agents;
 pub(crate) mod contributed;
 pub(crate) mod sidebar;
 use crate::input::Action;
@@ -106,11 +107,19 @@ fn open(ctx: &mut Context<AppRoot>, target: ContextMenuTarget, anchor: (u16, u16
         _ => None,
     };
     let contributed = contributed::menus(&ctx.state, &target);
+    let agents = agents::offered(&ctx.state, &target);
+    if matches!(
+        target,
+        ContextMenuTarget::Pane { .. } | ContextMenuTarget::EmptyWorkspace(_)
+    ) {
+        agents::refresh(ctx);
+    }
     ctx.state.context_menu = Some(ContextMenuState {
         target,
         anchor,
         pane_selection,
         contributed,
+        agents,
     });
     Update::full()
 }
@@ -435,6 +444,9 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
             menu.pane_selection.as_deref(),
         )
         .merge(Update::full());
+    }
+    if entry.starts_with(agents::PREFIX) {
+        return agents::activate(ctx, &menu.target, &menu.agents, entry).merge(Update::full());
     }
     let update = match menu.target {
         ContextMenuTarget::Pane { id, sidebar, .. } => {
@@ -1118,6 +1130,88 @@ mod tests {
                 Some(vec![ids[0]]),
                 "{tree:?}"
             );
+        });
+    }
+
+    /// The agent opens beside the pane the menu was opened on, whatever has focus, and the
+    /// scratchpad offers none: its panes run on this machine, not on the session's host.
+    #[test]
+    fn an_agent_row_opens_that_agent_beside_the_pane_clicked() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 40,
+            });
+            let (client, _outbound) = crate::session::client::SessionClient::test_channel();
+            let argv = vec!["/opt/bin/codex".to_string(), "--full-auto".to_string()];
+            {
+                let state = backend.state_mut();
+                state.config.animations.enabled = false;
+                let workspace = state.active_workspace_mut();
+                workspace.panes.clear();
+                for id in 1..=2 {
+                    workspace
+                        .panes
+                        .push(Pane::new(id, 100, FloatRect::default()));
+                    append_tiled_window(workspace, id);
+                }
+                workspace.focused_pane = Some(2);
+                let attachment = state.current_mut();
+                attachment.focused_pane = Some(2);
+                attachment.next_pane_id = 3;
+                attachment.session_client = Some(client);
+                attachment.launchable_agents = vec![crate::control::LaunchableAgent {
+                    id: "codex".into(),
+                    label: "Codex".into(),
+                    argv: Some(argv.clone()),
+                    command: None,
+                }];
+            }
+            let open = |backend: &mut TestBackend<AppRoot>| {
+                backend
+                    .dispatch(Msg::ContextMenu(ContextMenuMsg::Pane {
+                        id: 1,
+                        anchor: (5, 5),
+                    }))
+                    .expect("open");
+                backend
+                    .state()
+                    .context_menu
+                    .as_ref()
+                    .expect("menu")
+                    .agents
+                    .len()
+            };
+            assert_eq!(open(&mut backend), 1);
+            backend
+                .dispatch(Msg::ContextMenu(ContextMenuMsg::Activate("agent:0".into())))
+                .expect("choose");
+            let workspace = backend.state().active_workspace_ref();
+            let opened = workspace
+                .panes
+                .iter()
+                .find(|pane| pane.id == 3)
+                .expect("the agent's pane");
+            let launch = opened.identity.launch.as_ref().expect("a launch");
+            assert_eq!(launch.argv(), Some(&argv[..]));
+            let tree = workspace.tile_tree.clone().expect("a tiling");
+            assert_eq!(
+                crate::layout::tiling::sibling_leaves(&tree, 3),
+                Some(vec![1]),
+                "{tree:?}"
+            );
+
+            let state = backend.state_mut();
+            state
+                .scratch
+                .panes
+                .push(Pane::new_local(1, 100, FloatRect::default()));
+            append_tiled_window(&mut state.scratch, 1);
+            state.scratch_visible = true;
+            assert_eq!(open(&mut backend), 0);
         });
     }
 

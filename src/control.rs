@@ -152,7 +152,8 @@ impl ControlCommand {
             | Self::PaneMove { .. }
             | Self::PaneSwap { .. }
             | Self::PaneClose { .. }
-            | Self::NewPane { .. } => Permission::Layout,
+            | Self::NewPane { .. }
+            | Self::AgentsAvailable => Permission::Layout,
             // Run the owner's automation, or write the owner's files outside a pane.
             Self::AgentSent { .. }
             | Self::Invoke { .. }
@@ -286,6 +287,7 @@ impl ControlCommand {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
             Self::AgentSent { .. } => Some(crate::session::protocol::Capability::AgentSent),
+            Self::AgentsAvailable => Some(crate::session::protocol::Capability::AgentLaunch),
             Self::AgentQuestion { .. } | Self::AgentAnswer { .. } => {
                 Some(crate::session::protocol::Capability::AgentAnswers)
             }
@@ -1087,6 +1089,8 @@ pub enum ControlCommand {
         #[serde(default)]
         allow_working: bool,
     },
+    /// List the coding agents the session's host can start, and what to give `new-pane` for each.
+    AgentsAvailable,
     /// Read the question an agent's dialog waits at, and the options it offers.
     AgentQuestion { target: AgentTarget },
     /// Pick one option of an agent's question. Refused unless the agent still asks exactly that.
@@ -3202,6 +3206,29 @@ pub struct AgentPromptAccepted {
     pub reference: crate::session::protocol::AgentRef,
 }
 
+/// The coding agents `agents-available` found.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct LaunchableAgentList {
+    pub agents: Vec<LaunchableAgent>,
+}
+
+/// One agent a pane can start. Exactly one of `argv` and `command` is set, to pass on to
+/// `new-pane` as it is.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct LaunchableAgent {
+    /// The agent definition's id, or `custom:<label>` for an entry of the user's own.
+    pub id: String,
+    pub label: String,
+    /// The program's absolute path on the session's host and its configured arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argv: Option<Vec<String>>,
+    /// A command line for the shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
 /// A question an agent's dialog waits at, read from its screen.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -4225,6 +4252,7 @@ mod tests {
                 | crate::session::protocol::Capability::GitDiffContext
                 | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
+                crate::session::protocol::Capability::AgentLaunch => "0.5.3",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

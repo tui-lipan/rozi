@@ -261,6 +261,8 @@ attached.
 | `agents list [--format text\|json]` | List effective agent runtimes and exact references. | yes |
 | `agents list --all [--format text\|json]` | List every agent in every session and on every connected host. | no |
 | `agents go --location JSON` | Go to an agent wherever it runs, by a `location` from `agents list --all`. | no |
+| `agents available [--format text\|json]` | List the agents the session's host [can start](agents.md#open-an-agent). | yes |
+| `agents launch ID [SPLIT OPTIONS]` | Open one of them in a pane. Takes the options of `split`, except `--argv`. | yes |
 | `agents get TARGET [--format text\|json]` | Read one semantic agent record. | yes |
 | `agents read TARGET [--scrollback N\|full] [--format text\|json]` | Capture an agent's terminal. | yes |
 | `agents wait TARGET --until STATE --timeout DURATION [--format text\|json]` | Wait atomically for semantic state. | yes |
@@ -346,7 +348,7 @@ own machine. `record export` and `record play` read a file and take no endpoint.
 [Record a pane or the UI](recording.md).
 
 Control commands reject the launch-only options `--read-only` and `--pick`. `--config PATH` selects
-the configuration for `split`; other control commands reject it. Select a session with `--here` or `--session <NAME>`, optionally qualified by
+the configuration for `split` and `agents launch`; other control commands reject it. Select a session with `--here` or `--session <NAME>`, optionally qualified by
 `--remote <HOST>` for a named session.
 
 ### Check the installed API

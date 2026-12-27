@@ -735,6 +735,22 @@
 #state = "working"
 #title = { regex = true, any_of = ["^[\\x{2800}-\\x{28ff}]"] }
 
+# What "Open agent pane" in the right-click menus, `rozi agents available`, and `rozi agents launch`
+# offer. Agents that are not installed are left out. The host a session runs on decides, so a
+# remote session uses that host's config. See docs/agents.md.
+[agent_launch]
+# Which agents to offer, in this order, by id. Empty offers every installed one.
+#agents = []
+
+# Arguments an agent starts with.
+[agent_launch.args]
+#claude = ["--model", "opus"]
+
+# Extra entries, run through command_shell.
+[[agent_launch.custom]]
+#label = "Review"
+#command = 'claude "/review"'
+
 # Rows added to the right-click menus of panes and, with on, empty workspaces. The selected
 # text and the clicked pane arrive as ROZI_SELECTION and ROZI_SOURCE_PANE.
 [[context_menus]]

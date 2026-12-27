@@ -65,6 +65,7 @@ const REPLY_PAYLOADS: &[(&str, &[&str])] = &[
     ("agent-question", &["AgentQuestionLookup"]),
     ("agent-read", &["PaneCapture"]),
     ("agent-wait", &["AgentWaitResult"]),
+    ("agents-available", &["LaunchableAgentList"]),
     ("agents-list", &["AgentListPayload"]),
     ("agents-overview", &["GlobalAgentListPayload"]),
     ("capture-pane", &["PaneCapture"]),

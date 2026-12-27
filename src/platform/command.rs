@@ -974,6 +974,82 @@ fn lookup_program_in(program: &str, env: &ShellEnv) -> Option<std::path::PathBuf
     None
 }
 
+/// Directories programs are commonly installed to that a long-running process may not have on its
+/// `PATH`, such as one started before the user's shell added them.
+fn user_program_dirs() -> Vec<std::path::PathBuf> {
+    const IN_HOME: &[&str] = &[
+        ".local/bin",
+        ".local/share/mise/shims",
+        ".npm-global/bin",
+        ".bun/bin",
+        ".cargo/bin",
+        ".volta/bin",
+    ];
+    let home = super::paths::home_directory().map(std::path::PathBuf::from);
+    let mut dirs: Vec<_> = home
+        .iter()
+        .flat_map(|home| IN_HOME.iter().map(|dir| home.join(dir)))
+        .collect();
+    if cfg!(unix) {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(Into::into));
+    }
+    dirs
+}
+
+/// Finds the absolute path of an installed program, on `PATH` first and then where installers
+/// commonly put one. Reads directories, which can be slow on a network or WSL mount.
+pub struct ProgramFinder {
+    dirs: Vec<std::path::PathBuf>,
+    #[cfg(windows)]
+    exts: Vec<String>,
+}
+
+impl ProgramFinder {
+    pub fn from_process() -> Self {
+        let mut dirs: Vec<_> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        dirs.extend(user_program_dirs());
+        // A relative entry would name another program in the pane's directory than it does here.
+        dirs.retain(|dir| dir.is_absolute());
+        Self {
+            dirs,
+            #[cfg(windows)]
+            exts: windows_path_exts(),
+        }
+    }
+
+    /// `None` when nothing by the bare name `program` can be run.
+    pub fn find(&self, program: &str) -> Option<std::path::PathBuf> {
+        if program.contains(['/', '\\']) {
+            return None;
+        }
+        self.dirs.iter().find_map(|dir| self.find_in(dir, program))
+    }
+
+    #[cfg(unix)]
+    fn find_in(&self, dir: &std::path::Path, program: &str) -> Option<std::path::PathBuf> {
+        Some(dir.join(program)).filter(|path| is_executable_file(path))
+    }
+
+    /// Only names `%PATHEXT%` makes runnable: npm puts a shell script without an extension beside
+    /// the `.cmd` that Windows can start.
+    #[cfg(windows)]
+    fn find_in(&self, dir: &std::path::Path, program: &str) -> Option<std::path::PathBuf> {
+        let runnable = |name: &str| {
+            let name = name.to_ascii_lowercase();
+            self.exts
+                .iter()
+                .any(|ext| name.ends_with(&ext.to_ascii_lowercase()))
+        };
+        std::iter::once(program.to_string())
+            .filter(|name| runnable(name))
+            .chain(self.exts.iter().map(|ext| format!("{program}{ext}")))
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
+    }
+}
+
 /// The comparable form of an executable name: basename only, lowercased, with a Windows `.exe`
 /// suffix dropped. Use it whenever two spellings of the same program have to be recognized as
 /// one - a shell-reported `ZSH.EXE` against a configured `zsh`, an inspector's absolute path

@@ -65,6 +65,7 @@ pub fn bundle() -> Value {
     add::<crate::control::CallerContext>(&mut generator, &mut roots);
     add::<crate::control::AgentInfo>(&mut generator, &mut roots);
     add::<crate::control::AgentPromptAccepted>(&mut generator, &mut roots);
+    add::<crate::control::LaunchableAgentList>(&mut generator, &mut roots);
     add::<crate::control::AgentQuestion>(&mut generator, &mut roots);
     add::<crate::control::AgentQuestionLookup>(&mut generator, &mut roots);
     add::<crate::control::AgentAnswered>(&mut generator, &mut roots);

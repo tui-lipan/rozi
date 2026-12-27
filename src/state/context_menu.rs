@@ -19,6 +19,8 @@ pub struct ContextMenuState {
     /// The contributed rows it opened with. Rows published while it is open wait for the next one,
     /// so nothing moves under the pointer.
     pub contributed: Vec<ContributedMenu>,
+    /// The agents it opened with, for "Open agent pane".
+    pub agents: Vec<crate::control::LaunchableAgent>,
 }
 
 /// A row or submenu contributed to the open menu.

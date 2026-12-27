@@ -27,6 +27,7 @@ use crate::session::queue::{ByteQueue, PushError, ReplacementKey};
 mod acquisition;
 mod agent_answers;
 mod agent_history;
+mod agent_launch;
 mod agent_requests;
 mod agent_summary;
 mod attachments;
@@ -351,6 +352,7 @@ pub struct SessionServer {
     /// the session is explicitly deleted.
     deployments: deployments::SessionDeployments,
     deployment_worker: Option<deployment_worker::DeploymentWorker>,
+    agent_launches: agent_launch::AgentLaunches,
     automation: Option<automation::Automation>,
     notifications: VecDeque<crate::control::SessionNotification>,
     /// Events recorded but not yet sent to attached UIs. See [`Self::flush_session_events`].
@@ -2474,6 +2476,7 @@ impl SessionServer {
             session_subscribers: HashMap::new(),
             deployments,
             deployment_worker: None,
+            agent_launches: agent_launch::AgentLaunches::default(),
             automation: None,
             notifications: VecDeque::new(),
             undelivered_ui_events: VecDeque::new(),
@@ -2607,6 +2610,7 @@ impl SessionServer {
         self.retry_browse_requests();
         self.drain_worktree_results();
         self.drain_deployment_results();
+        self.drain_agents_available();
         self.drain_invocation_results();
         self.poll_pane_runtime();
         self.expire_agent_waits();

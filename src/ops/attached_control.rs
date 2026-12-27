@@ -52,7 +52,8 @@ pub(crate) fn forward_recording(
     Update::none()
 }
 
-/// Forward `agents wait` or `agents prompt` to the session server that sees the agent.
+/// Forward `agents wait`, `agents prompt`, and the other agent commands only a session server
+/// answers to the one that sees the agent.
 ///
 /// The server watches every state change as it happens, so a wait cannot miss one between a read
 /// and a re-read, and a prompt is checked and typed in one step. A pane id names a pane in the
@@ -66,7 +67,8 @@ pub(crate) fn forward_agent(
     // A read ends at once, so that its extension was active when it asked is enough.
     if matches!(
         request.command,
-        ControlCommand::AgentQuestion { .. }
+        ControlCommand::AgentsAvailable
+            | ControlCommand::AgentQuestion { .. }
             | ControlCommand::AgentResponse { .. }
             | ControlCommand::AgentResponses { .. }
     ) {
@@ -420,6 +422,9 @@ fn answer(
         }
         AttachedReply::AgentRequestsHistory => {
             crate::ops::agent_conversations::history_arrived(ctx, epoch, response)
+        }
+        AttachedReply::LaunchableAgents => {
+            crate::ops::context_menu::agents::arrived(ctx, epoch, response)
         }
     }
 }

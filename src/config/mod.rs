@@ -1,3 +1,4 @@
+mod agent_launch;
 mod appearance;
 mod commands;
 mod cursor;
@@ -19,6 +20,7 @@ mod theme_colors;
 mod unknown_keys;
 mod workbar;
 
+pub use agent_launch::{AgentLaunchConfig, CustomAgentLaunch};
 pub use appearance::*;
 pub use cursor::*;
 pub use extensions::placement::{

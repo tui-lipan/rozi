@@ -187,6 +187,8 @@ fn hovering_the_x_keeps_the_row_hover_and_adds_the_x_hover() {
 fn an_armed_row_asks_on_its_detail_line_and_keeps_its_x_visible_unhovered() {
     let lines = panes_sidebar_lines(|state| {
         let id = state.current().focused_pane.expect("a focused pane");
+        // The checkout's own folder can be named anything, "shell" included.
+        state.current_mut().workspaces[0].panes[0].terminal.cwd = Some("/home/user/rozi".into());
         state.sidebar.pending_row_close = Some(SidebarClose::Pane(id));
     });
     assert!(

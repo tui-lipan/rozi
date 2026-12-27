@@ -557,7 +557,8 @@ batch.
 
 rozi types the request into the other agent once it is idle, done, or in error, shows no blocker
 such as an approval dialog or Claude Code's usage-limit pause, and nobody has typed into its pane
-and its screen has not changed for two seconds. The typed text names the request and how to answer
+and its screen has not changed for two seconds. Text left unsent in Claude Code's or Codex's prompt
+holds requests back until you send or clear it. The typed text names the request and how to answer
 it: `rozi agents reply <ID> --format text --stdin`, with the answer on stdin. If the agent neither
 starts a turn nor shows the request within ten seconds, rozi types it once more when nothing on its
 screen changed, and otherwise fails it: a program still starting can drop what is typed into it.
@@ -580,11 +581,12 @@ a reply needs, so its requests are answered from its terminal; allow it with
 
 `--now` types the request in at once, even while the agent works or answers another request, for
 agents that take typed input mid-turn as a follow-up, such as Claude Code, Codex, and Antigravity.
-It is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and with `conflict` while someone
-is typing into its pane or once four requests were typed in while it answers another. A request
-typed in while the agent was busy is answered once the agent has stayed stopped for two seconds, so a
-follow-up turn it starts at once still counts. Without replies, the agent's last integration
-responses answer those requests in order, the last response the last request.
+It is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and
+with `conflict` while someone is typing into its pane, while Claude Code's or Codex's prompt holds
+unsent text, or once four requests were typed in while it answers another. A request typed in while
+the agent was busy is answered once the agent has stayed stopped for two seconds, so a follow-up
+turn it starts at once still counts. Without replies, the agent's last integration responses answer
+those requests in order, the last response the last request.
 
 | State | Meaning |
 | --- | --- |

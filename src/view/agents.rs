@@ -180,12 +180,15 @@ impl GlobalAgentRow {
     /// The status this agent presents in the UI: `done` while a finish is unseen, `idle` once
     /// looked at, and the raw status otherwise.
     pub fn display_status(&self) -> &str {
-        let raw = if self.status.trim().is_empty() {
-            pane_status::IDLE
-        } else {
-            &self.status
-        };
-        crate::view::sidebar::agents::agent_display_status(raw, self.finished_unseen)
+        crate::view::sidebar::agents::agent_display_status(self.raw_status(), self.finished_unseen)
+    }
+
+    /// The status as the agent reported it, `idle` when it reported none.
+    pub fn raw_status(&self) -> &str {
+        match self.status.trim() {
+            "" => pane_status::IDLE,
+            status => status,
+        }
     }
 
     /// How much this row wants the user, lowest first. See

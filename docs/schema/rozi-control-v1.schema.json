@@ -7182,7 +7182,7 @@
           ]
         },
         "state": {
-          "description": "`working`, `blocked`, `done`, `idle`, or a publisher's own word. `done` covers a finished\nrun the user has not looked at yet.",
+          "description": "`working`, `blocked`, `done`, `idle`, `error`, or a publisher's own word, as the agent\nreported it. Looking at the agent does not change it; see [`Self::unseen`].",
           "type": "string"
         },
         "task": {
@@ -7191,6 +7191,11 @@
             "string",
             "null"
           ]
+        },
+        "unseen": {
+          "default": false,
+          "description": "The agent is idle or done after a run the user has not looked at yet.",
+          "type": "boolean"
         }
       },
       "required": [

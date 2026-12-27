@@ -190,6 +190,15 @@
           ],
           "description": "The most recently delivered request's task label, while no newer published row task has\nsuperseded it."
         },
+        "seen": {
+          "description": "Of [`Self::noticed_runs`], how many finished runs have already been looked at, as tracked\nby the session server. Absent when the server does not track seen runs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "task_updated_at_unix_ms": {
           "description": "When a published row last reported a new task title, when no delivered request is newer.",
           "format": "uint64",
@@ -746,6 +755,15 @@
           "description": "What a pane's own agent calls its work in its terminal title, when that says more than its\nname or its directory: what names a run with no [`Self::task`]. `None` for a published row,\nwhose title is its task. See [`super::agent_title::screen_title`].",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "seen": {
+          "description": "Of [`Self::noticed_runs`], how many finished runs have already been looked at. Absent when\nthe session server does not track seen runs. See [`super::AgentRecord::seen`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -3010,6 +3028,31 @@
           "type": "object"
         },
         {
+          "description": "Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,\notherwise all noticed runs finished so far. Monotonic and capped at the agent's current\nnoticed count. Sent only to a server that negotiated [`super::Capability::AgentSeen`].",
+          "properties": {
+            "reference": {
+              "$ref": "#/$defs/AgentRef"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "mark-agent-seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reference"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any `type` this build does not know: a request from a newer peer that skipped the send gate.\n\nDecoded so the connection survives, answered with\n[`super::UNSUPPORTED_MESSAGE_ERROR_CODE`], and never sent.",
           "properties": {
             "type": {
@@ -4622,6 +4665,31 @@
             "target",
             "question",
             "option"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,\notherwise all noticed runs finished so far.",
+          "properties": {
+            "cmd": {
+              "const": "agent-seen",
+              "type": "string"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
           ],
           "type": "object"
         },
@@ -11077,6 +11145,7 @@
     "agent-reply-later",
     "agent-request-updates",
     "agent-requests",
+    "agent-seen",
     "agent-sent",
     "agent-session-reports",
     "agent-summaries",

@@ -109,6 +109,7 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            seen: None,
             changed_at: 1,
             handle: None,
             numbered: false,

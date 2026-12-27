@@ -62,6 +62,10 @@ fn validate_targets(
         | ControlCommand::AgentAnswer {
             target: AgentTarget::Ref(reference),
             ..
+        }
+        | ControlCommand::AgentSeen {
+            target: AgentTarget::Ref(reference),
+            ..
         } => {
             if reference.pane.session_instance != caller.session_instance {
                 return Err(ControlResponse::error_with(

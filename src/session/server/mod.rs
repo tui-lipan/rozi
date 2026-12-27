@@ -820,6 +820,9 @@ struct TrackedAgentReference {
     /// Of `completions`, the runs another agent's request started; see
     /// [`protocol::AgentRecord::answered`].
     answered: u64,
+    /// Of noticed runs (`completions - answered`), how many have been looked at; see
+    /// [`protocol::AgentRecord::seen`].
+    seen: u64,
     /// A request was typed into this agent, so the run it starts next answers it.
     request_run: bool,
     request_task: Option<std::sync::Arc<protocol::AgentTask>>,

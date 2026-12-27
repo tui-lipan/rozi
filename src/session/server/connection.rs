@@ -982,6 +982,12 @@ impl SessionServer {
                 self.activate_published_row(client_id, pane_id, generation, row);
                 Vec::new()
             }
+            ClientMessage::MarkAgentSeen { reference, runs } => {
+                match self.mark_agent_seen(&reference, runs) {
+                    Some((_, _, Some(message))) => vec![(Target::Broadcast, message)],
+                    _ => Vec::new(),
+                }
+            }
             ClientMessage::ReportPaneRows {
                 epoch,
                 responses,

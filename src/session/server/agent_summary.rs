@@ -58,6 +58,7 @@ impl SessionServer {
                     screen_title,
                     completions: runtime.completions,
                     answered: runtime.answered,
+                    seen: runtime.seen,
                     changed_at: pane.agent.summary_changed_at,
                     handle: runtime.handle,
                     numbered: false,

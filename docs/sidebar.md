@@ -147,7 +147,7 @@ activity.
 When an agent runs more than once in one project, its runs are listed beneath one row for the
 agent, titled by what each works on, with its state and elapsed time beneath. The agent's row shows
 its most urgent run's state, and selecting it collapses or expands the runs. Collapsed, it counts its
-runs by state, such as `▲1 ⠋2 ✓1`, leaving idle ones out.
+runs by state, such as `▲1 ⠋2 ●1`, leaving idle ones out.
 
 A run that its program keeps in the background, such as a background session of Claude Code, has an
 italic title and `⧉` on its second line. Focusing its pane does not show it; selecting the row does.
@@ -209,10 +209,12 @@ has held, or how long a finished run took. A marker in the left margin shows the
 focused pane. As in Activity, a run its program keeps in the background has an italic title and `⧉`.
 
 A finished run reads `Done` with a filled `●` until you look at the agent: focus its pane, or for
-one of several sessions in a pane, switch to that session. Looking at an agent anywhere counts
-everywhere, whichever session or host it runs in. An agent that reports `done` itself still reads
-`Done` once you have looked, with a `✓` in the muted colour. Runs that finished before rozi attached
-or connected do not read `Done`.
+one of several sessions in a pane, switch to that session. Once you have looked, the agent reads
+and sorts as `Idle`. The session server tracks what has been looked at, so looking at an agent in
+one writable client clears it in every client and host monitor watching that session (a read-only
+client keeps its own local answer). Runs that finished while no client was attached stay `Done`
+until someone looks; against an older session server that does not track seen runs, runs that
+finished before attaching do not read `Done`.
 
 Select a checkout, or an agent with several runs, to fold it. A folded row counts the agents it
 hides by state, such as `▲1 ⠋2 ○1`, and its arrow takes the colour of the most urgent. It stays

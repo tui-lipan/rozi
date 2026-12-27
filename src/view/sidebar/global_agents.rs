@@ -24,7 +24,6 @@ use tui_lipan::prelude::*;
 
 use super::row::{Priority, Row, RowTarget, Shape, SidebarRow};
 use crate::config::{SidebarAgentsConfig, SidebarTabId, WorktreeLayout};
-use crate::session::protocol::pane_status;
 use crate::session::remote::RemoteTarget;
 use crate::state::{AgentLocation, State, TreeExpansionKey};
 use crate::view::agents::GlobalAgentRow;
@@ -530,13 +529,9 @@ impl Layout<'_> {
     }
 }
 
-/// The row's status, an agent that reported none reading as idle.
+/// The row's displayed status: unseen finishes read `done`, seen ones read `idle`.
 fn status(row: &GlobalAgentRow) -> &str {
-    if row.status.trim().is_empty() {
-        pane_status::IDLE
-    } else {
-        &row.status
-    }
+    row.display_status()
 }
 
 fn status_counts(agents: &[&GlobalAgentRow], theme: &Theme) -> Vec<(String, Style)> {

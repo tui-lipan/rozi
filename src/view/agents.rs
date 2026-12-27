@@ -177,10 +177,21 @@ impl GlobalAgentRow {
         *tab == crate::state::AgentPickerTab::All || self.session_tab(state) == *tab
     }
 
+    /// The status this agent presents in the UI: `done` while a finish is unseen, `idle` once
+    /// looked at, and the raw status otherwise.
+    pub fn display_status(&self) -> &str {
+        let raw = if self.status.trim().is_empty() {
+            pane_status::IDLE
+        } else {
+            &self.status
+        };
+        crate::view::sidebar::agents::agent_display_status(raw, self.finished_unseen)
+    }
+
     /// How much this row wants the user, lowest first. See
     /// [`crate::session::protocol::ActivityState::attention_rank`].
     pub fn rank(&self) -> u8 {
-        crate::session::protocol::ActivityState::from_status(&self.status)
+        crate::session::protocol::ActivityState::from_status(self.display_status())
             .attention_rank(self.finished_unseen)
     }
 
@@ -243,9 +254,10 @@ impl GlobalAgentRow {
         })
     }
 
-    /// The state word the row shows, `Done` for a finished run nobody has looked at.
+    /// The state word the row shows, `Done` for a finished run nobody has looked at, and `Idle`
+    /// once looked at.
     pub fn status_label(&self) -> String {
-        crate::view::sidebar::agents::row_status_label(&self.status, self.finished_unseen)
+        crate::view::sidebar::agents::row_status_label(self.display_status(), self.finished_unseen)
     }
 
     /// `Fix SSH reconnect · Codex · backend@workbox` — what, who, then where, on one searchable
@@ -493,7 +505,7 @@ fn live_attachment_rows(
             .clone()
             .map(|root| AgentCheckout::new(root, row.repository.clone(), row.branch.clone()));
         let elapsed = crate::view::sidebar::agents::elapsed(
-            row.status.as_deref().unwrap_or(pane_status::IDLE),
+            row.display_status().unwrap_or(pane_status::IDLE),
             row.finished_unseen,
             row.age,
             row.run,
@@ -578,6 +590,7 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            seen: None,
             changed_at: 0,
             handle: None,
             numbered: false,
@@ -943,8 +956,8 @@ mod tests {
                 (4, "Blocked".to_string()),
                 (3, "Done".to_string()),
                 (1, "Working".to_string()),
-                (5, "Done".to_string()),
                 (2, "Idle".to_string()),
+                (5, "Idle".to_string()),
             ]
         );
     }

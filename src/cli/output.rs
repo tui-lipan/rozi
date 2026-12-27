@@ -1252,6 +1252,7 @@ pub(super) fn format_control_text(
         control::ControlCommand::AgentResponses { .. } => format_agent_responses_text(data, styles),
         control::ControlCommand::AgentQuestion { .. } => format_agent_question_text(data, styles),
         control::ControlCommand::AgentAnswer { .. } => format_agent_answered_text(data, styles),
+        control::ControlCommand::AgentSeen { .. } => format_agent_seen_text(data, styles),
         control::ControlCommand::AgentWait { .. } => format_agent_wait_text(data, styles),
         control::ControlCommand::AgentAsk { .. }
         | control::ControlCommand::AgentReply { .. }
@@ -2006,6 +2007,21 @@ fn format_agent_answered_text(data: Option<&serde_json::Value>, styles: OutputSt
                 OutputTone::Warning
             )
         ),
+    }
+}
+
+fn format_agent_seen_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
+    let seen = data
+        .and_then(|data| <control::AgentSeenResult as serde::Deserialize>::deserialize(data).ok());
+    match seen {
+        Some(seen) => format!(
+            "{}\n",
+            styles.paint(
+                &format!("Marked seen ({}/{})", seen.seen, seen.noticed),
+                OutputTone::Success
+            )
+        ),
+        None => format!("{}\n", styles.paint("Marked seen", OutputTone::Success)),
     }
 }
 

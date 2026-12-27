@@ -1150,6 +1150,7 @@ fn agent_picker() {
             handle: None,
             numbered: false,
             answered: 0,
+            seen: None,
             blocker: None,
             session: "backend".into(),
             reference: AgentRef {
@@ -1843,6 +1844,7 @@ fn sidebar_agents() {
             AgentRecord {
                 handle: None,
                 answered: 0,
+                seen: None,
                 request_task: None,
                 task_updated_at_unix_ms: None,
                 reference: reference(10, Some("watch")),
@@ -1879,6 +1881,7 @@ fn sidebar_agents() {
                     handle: None,
                     numbered: false,
                     answered: 0,
+                    seen: None,
                     blocker: None,
                     session: "backend".into(),
                     reference: reference(4, Some("review")),
@@ -1895,6 +1898,7 @@ fn sidebar_agents() {
                     handle: None,
                     numbered: false,
                     answered: 0,
+                    seen: None,
                     blocker: None,
                     session: "backend".into(),
                     reference: reference(5, Some("migrate")),
@@ -2196,6 +2200,7 @@ fn sidebar_projects() {
             handle: None,
             numbered: false,
             answered: 0,
+            seen: None,
             blocker: None,
             session: "eph-other".into(),
             reference: rozi::session::protocol::AgentRef {

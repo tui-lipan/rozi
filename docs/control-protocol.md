@@ -13,7 +13,7 @@ rozi serves the same request and response documents on two transports:
   length-prefixed session-protocol frame. See [Session transport](#session-transport).
 
 The complete request vocabulary, including `context` and the agent requests (`agents-list`, `agent-get`,
-`agent-read`, `agent-response`, `agent-responses`, `agent-question`, `agent-answer`, `agent-wait`, `agent-prompt`,
+`agent-read`, `agent-response`, `agent-responses`, `agent-question`, `agent-answer`, `agent-seen`, `agent-wait`, `agent-prompt`,
 `agent-ask`, `agent-reply`, `agent-await`,
 `agent-request`, `agent-requests`, `agent-cancel`, `agent-report`, `agent-release`, and
 `agent-session`) that this page does not spell out, is described by the [JSON Schema](control.md#json-schema).
@@ -746,7 +746,7 @@ gains no authority an attached client would not have.
 
 A session server answers `list-panes`, `layout-get`, `layout-set`, `pane-set`, `pane-move`,
 `pane-swap`, `pane-close`, `context`, `agents-list`, `agent-get`, `agent-read`, `agent-response`, `agent-responses`, `agent-wait`,
-`agent-prompt`, `agent-question`, `agent-answer`, `agent-ask`, `agent-sent`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`,
+`agent-prompt`, `agent-question`, `agent-answer`, `agent-seen`, `agent-ask`, `agent-sent`, `agent-reply`, `agent-await`, `agent-request`, `agent-requests`,
 `agent-cancel`, `agent-report`, `agent-release`, `agent-session`, `metrics`, `capture-pane`,
 `send-text`, `send-keys`, `send-mouse`, `new-pane`, `set-status`, `pane-logging`, `record-start`,
 `record-stop`, `record-list`, `record-mark`, `share-grant`, `share-revoke`, `share-list`,

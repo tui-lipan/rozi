@@ -157,6 +157,7 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentRead { .. }
         | ControlCommand::AgentQuestion { .. }
+        | ControlCommand::AgentSeen { .. }
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentPrompt { .. }
         | ControlCommand::Focus { .. }
@@ -380,6 +381,7 @@ fn pane_targets(command: &ControlCommand) -> Result<Vec<Option<PaneId>>, Control
         | ControlCommand::AgentResponse { target }
         | ControlCommand::AgentResponses { target, .. }
         | ControlCommand::AgentQuestion { target }
+        | ControlCommand::AgentSeen { target, .. }
         | ControlCommand::AgentRead { target, .. }
         | ControlCommand::AgentWait { target, .. }
         | ControlCommand::AgentPrompt { target, .. } => vec![agent(target)?],

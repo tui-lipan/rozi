@@ -286,7 +286,7 @@ fn agent_in(
 }
 
 fn agent_tone(agent: &GlobalAgentRow) -> SidebarTone {
-    SidebarTone::from_status(&agent.status, agent.finished_unseen)
+    SidebarTone::from_status(agent.display_status(), agent.finished_unseen)
 }
 
 /// The tone a row reads in when `lead` is the most urgent agent below it: the Agents tab's
@@ -507,7 +507,7 @@ fn project_session_row(
             description: project_description(state, host, summary, agents),
             activity_statuses: agents
                 .iter()
-                .map(|agent| (agent.status.clone(), agent.finished_unseen))
+                .map(|agent| (agent.display_status().to_string(), agent.finished_unseen))
                 .collect(),
             tone: lead_tone(agents.first().copied()),
             active,
@@ -581,6 +581,7 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            seen: None,
             changed_at: 0,
             handle: None,
             numbered: false,

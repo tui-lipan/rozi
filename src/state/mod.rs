@@ -362,6 +362,8 @@ pub struct State {
     #[cfg(feature = "native-pane")]
     pub(crate) native_pane: bool,
     #[cfg(feature = "native-pane")]
+    pub(crate) native_app: Option<crate::ops::native_app::Slot>,
+    #[cfg(feature = "native-pane")]
     pub(crate) native_pane_focused: bool,
     pub(crate) desktop_font_families: Option<std::rc::Rc<dyn Fn() -> Vec<String>>>,
     /// Workspace a secondary desktop window should show once its session attaches, and the pane
@@ -871,6 +873,8 @@ impl State {
             settings_choice: None,
             #[cfg(feature = "native-pane")]
             native_pane: false,
+            #[cfg(feature = "native-pane")]
+            native_app: None,
             #[cfg(feature = "native-pane")]
             native_pane_focused: false,
             desktop_font_families: None,

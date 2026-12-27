@@ -173,6 +173,8 @@ pub enum Msg {
     RestoreMinimizedPane(PaneId),
     /// One handoff or completion paint for a node-owned visual fade, never a frame ticker.
     RefreshPaintLayers,
+    #[cfg(feature = "native-pane")]
+    NativeAppFrame,
     SchedulePaintRefresh(std::time::Duration),
     ClosePalette,
     CommandPaletteHandoffFinished {

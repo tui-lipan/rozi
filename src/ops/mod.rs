@@ -26,6 +26,8 @@ pub(crate) mod layout_picker;
 pub(crate) mod links;
 pub(crate) mod menu_streams;
 pub(crate) mod minimize;
+#[cfg(feature = "native-pane")]
+pub(crate) mod native_app;
 pub(crate) mod overlay_return;
 pub(crate) mod peers;
 pub(crate) mod pick;

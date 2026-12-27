@@ -58,5 +58,55 @@ Its PNG, scroll view and animated focus transition share the host renderer, inpu
 theme. Set `animations.enabled = false` or `desktop.effects = "plain"` to skip motion.
 The client reserves space before calculating terminal sizes. The guide has no PTY, pane ID
 or shared layout entry. Other attachments can still see the controller's terminal sizes.
-Only trusted components compiled into the client run here. Launching a component from a
-shell and restoring its state across reconnects remain outside this experiment.
+
+### Launch a local tui-lipan program
+
+The same opt-in build accepts a trusted **absolute executable path** in place of the guide.
+The [checkpoint example](../examples/native_app.rs) runs in either a terminal or a native
+pane. Run these commands from the repository root with Cargo's default target directories.
+
+```sh
+cargo build --locked --example native_app
+demo="$PWD/target/debug/examples/native_app"
+"$demo"  # ordinary terminal, press n to add a checkpoint and q to quit
+
+lab=$(mktemp -d /tmp/rz.XXXXXX)
+target/debug/rozi --runtime-dir "$lab" sessions new lab --detach --no-resurrect --cwd "$lab"
+desktop/target/debug/rozi-desktop --runtime-dir "$lab" --native-app "$demo" sessions attach lab
+target/debug/rozi --runtime-dir "$lab" sessions kill lab
+```
+
+Press `F6` to enter the app, then `n` or click the button. Scroll the history with the
+wheel. Press `Esc` or `F6` to return to the shell. A narrow window temporarily hides the
+app and keeps its state. Quitting with `q` gives the session back the column. Closing the
+window terminates the child and its process group. An app runs with your local privileges,
+even when the session is remote. There is no sandbox. Only the local command line can select
+an app. The executable runs directly, with no shell interpolation and no request through a
+server, extension, config file or existing window. Sessions and restarts do not restore it.
+
+To adapt your own component, copy [client.rs](../examples/native_app/client.rs) and
+[wire.rs](../src/ops/native_app/wire.rs) beside your main file. The helper uses
+`tui-lipan` 0.62 with `image` and `terminal-serde`, `serde` 1 with `derive`,
+`serde_json` 1 and `base64` 0.23. Your app need not depend on Rozi or a window toolkit.
+
+```rust
+mod client;
+mod wire;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    client::run(tui_lipan::App::new(), MyApp, ())
+}
+```
+
+Pass the root's properties as the last argument. Reserve `--rozi-native-v1` as the first
+argument and use stderr for logs. In that mode the helper runs a `HostedApp` and exchanges
+bounded JSON lines over stdin and stdout. Otherwise it mounts the same component in the
+terminal. The desktop forwards key presses, clicks, focus changes, scroll and resize events
+and draws styled cells and visible image crops through its own GPU renderer. It keeps only
+the newest pending frame. A message can occupy up to 4 MiB including the newline. A frame
+can carry up to 32 image regions totalling 524,288 pixels at a nominal 10 × 20 pixels per cell.
+
+This prototype targets small local tools. It flattens child surfaces into one grid and
+approximates cursors with reverse video. It does not forward clipboard access, IME composition,
+dragging, accessibility actions or other host services. The private v1 stream is independent
+of the Rozi session protocol. Use matching copies of the helper and desktop.

@@ -47,6 +47,8 @@ pub struct AppRoot {
     config: Config,
     #[cfg(feature = "native-pane")]
     native_pane: bool,
+    #[cfg(feature = "native-pane")]
+    native_app: Option<std::path::PathBuf>,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
     initial_window_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     /// The desktop window this root draws, when it owns workspaces apart from the main view.
@@ -115,6 +117,8 @@ impl Default for AppRoot {
             config,
             #[cfg(feature = "native-pane")]
             native_pane: false,
+            #[cfg(feature = "native-pane")]
+            native_app: None,
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
@@ -175,6 +179,8 @@ impl AppRoot {
             config,
             #[cfg(feature = "native-pane")]
             native_pane: false,
+            #[cfg(feature = "native-pane")]
+            native_app: None,
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
@@ -543,6 +549,11 @@ impl Component for AppRoot {
             workbar_tick: ctx.state.config.workbar.has_clock(),
         };
         let startup = Update::command_only(ctx.link().command(move |link| tasks.run(link)));
+        #[cfg(feature = "native-pane")]
+        let startup = match self.native_app.take() {
+            Some(path) => startup.merge(ops::native_app::start(ctx, &path)),
+            None => startup,
+        };
         let Some((placement, title)) = self.drop_placement.take() else {
             return startup;
         };
@@ -658,6 +669,10 @@ impl Component for AppRoot {
         event: tui_lipan::UnhandledScrollEvent,
         ctx: &mut Context<Self>,
     ) -> Update {
+        #[cfg(feature = "native-pane")]
+        if view::native_pane::scroll(ctx, event) {
+            return Update::none();
+        }
         if event.delta_x.abs() <= 1e-4
             || ctx.state.has_modal_overlay()
             || ctx.state.scratch_visible
@@ -705,6 +720,11 @@ impl Component for AppRoot {
                 .is_some_and(|entry| entry.is_within_key(view::native_pane::BODY));
             if ctx.state.native_pane_focused != focused {
                 ctx.state.native_pane_focused = focused;
+                if let Some(app) = &ctx.state.native_app {
+                    let _ = app
+                        .input
+                        .try_send(ops::native_app::wire::Input::Focus(focused));
+                }
                 commands::sync_if_needed(ctx);
             }
         }
@@ -3324,6 +3344,96 @@ mod tests {
                 lines.iter().all(|line| !line.contains("kill")),
                 "forgetting a snapshot is not a live kill\n{joined}"
             );
+        });
+    }
+
+    #[cfg(all(feature = "native-pane", unix))]
+    #[test]
+    fn native_pane_program_receives_focused_keys_and_returns_the_terminal_on_exit() {
+        use std::{os::unix::fs::PermissionsExt, time::Instant};
+
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use crate::view::native_pane::BODY;
+
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("test app");
+            std::fs::write(&path, r#"#!/bin/sh
+test "$1" = --rozi-native-v1 || exit 1
+while IFS= read -r event; do
+    case "$event" in
+      *Resize*) sized=yes ;;
+      *'"character":"n"'*)
+        test "$sized" = yes || exit 1
+        echo '{"columns":40,"rows":25,"runs":[{"x":1,"y":1,"text":"First checkpoint","ink":{"fg":"Reset","bg":"Reset","bold":true,"dim":false,"italic":false,"underline":false,"reverse":false,"strike":false}}],"pictures":[]}' ;;
+      *'"character":"q"'*) exit 0 ;;
+    esac
+done
+"#).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let (client, rx) = SessionClient::test_channel();
+            let mut root = with_test_workspaces(AppRoot::default().with_native_pane());
+            root.native_app = Some(path);
+            root.config.input.frontend = config::InputFrontend::Desktop;
+            root.config.animations.enabled = false;
+            root.test_session_client = Some(client);
+            let mut backend = TestBackend::new_with_app_and_viewport(
+                super::desktop_client_app(&root.config),
+                root,
+                (),
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 120,
+                    h: 26,
+                },
+            );
+            backend.render();
+            let terminal = crate::view::pane_terminal_key(1);
+            assert!(backend.focus_key(&terminal.clone().into()));
+            let key = |code| KeyEvent::new(code, KeyMods::NONE);
+            backend.send_key(key(KeyCode::F(6))).unwrap();
+            backend.render();
+            assert!(backend.has_focus_within_key(BODY));
+            backend.send_key(key(KeyCode::Char('n'))).unwrap();
+            fn wait_for(
+                backend: &mut TestBackend<AppRoot>,
+                ready: impl Fn(&mut TestBackend<AppRoot>) -> bool,
+            ) {
+                let deadline = Instant::now() + std::time::Duration::from_secs(3);
+                loop {
+                    backend.pump().unwrap();
+                    if ready(backend) {
+                        return;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "{}",
+                        backend.capture_frame().plain_text()
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            wait_for(&mut backend, |app| {
+                app.capture_frame()
+                    .plain_text()
+                    .contains("First checkpoint")
+            });
+            backend.send_key(key(KeyCode::Char('q'))).unwrap();
+            wait_for(&mut backend, |app| app.state().native_app.is_none());
+            backend.render();
+            assert!(backend.has_focus_within_key(terminal));
+            assert!(backend.rect_of_key(&BODY.into()).is_none());
+            backend.send_key(key(KeyCode::Char('z'))).unwrap();
+            let inputs: Vec<_> = rx
+                .try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::PaneInput { bytes, .. } => Some(bytes),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(inputs, vec![b"z".to_vec()]);
         });
     }
 

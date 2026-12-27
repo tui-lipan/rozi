@@ -61,6 +61,10 @@ pub unsafe fn run_desktop(
     if new_window {
         args.remove(0);
     }
+    #[cfg(feature = "native-pane")]
+    let native_app = take_native_app(&mut args)?;
+    #[cfg(feature = "native-pane")]
+    let new_window = new_window || native_app.is_some();
     let parsed = if args.first().is_some_and(|arg| arg == "--open") {
         ParsedCli::Run(open_path(&args)?)
     } else {
@@ -172,6 +176,10 @@ pub unsafe fn run_desktop(
     };
     let handover = crate::state::HandoverSlot::default();
     let mut root = client_root(plan).with_handover(handover.clone());
+    #[cfg(feature = "native-pane")]
+    {
+        root.native_app = native_app;
+    }
     root.watch_hangup = false;
     root.desktop_listener = listener;
     let result = frontend(app, root, token, window);
@@ -186,12 +194,30 @@ pub unsafe fn run_desktop(
     result
 }
 
+#[cfg(feature = "native-pane")]
+fn take_native_app(args: &mut Vec<String>) -> io::Result<Option<PathBuf>> {
+    if args.first().is_none_or(|arg| arg != "--native-app") {
+        return Ok(None);
+    }
+    let path = args
+        .get(1)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            invalid_input("--native-app requires an absolute path to a trusted local executable")
+        })?;
+    args.drain(..2);
+    Ok(Some(path))
+}
+
 fn print_help() {
     println!(
         "rozi-desktop [--runtime-dir DIR] [--new-window] [TARGET | sessions attach NAME | sessions new NAME]\n\
          rozi-desktop [--runtime-dir DIR] --open PATH\n\
          Use --open to start a session in a directory or in the parent directory of a file."
     );
+    #[cfg(feature = "native-pane")]
+    println!("rozi-desktop [--runtime-dir DIR] --native-app /path/to/app sessions attach NAME");
 }
 
 fn open_path(args: &[String]) -> io::Result<CliArgs> {

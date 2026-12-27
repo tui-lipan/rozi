@@ -6,6 +6,9 @@ use tui_lipan::prelude::*;
 
 use crate::{AppRoot, state::State};
 
+mod app;
+pub(crate) use app::scroll;
+
 pub(crate) const BODY: &str = "rozi-native-guide";
 
 pub(crate) fn can_interact(state: &State) -> bool {
@@ -25,17 +28,22 @@ pub(super) fn compose(ctx: &Context<AppRoot>, workspace: Element) -> Element {
     let mut row = HStack::new().child(workspace.key("rozi-native-workspace"));
     let width = ctx.state.native_pane_width(ctx.viewport());
     if width > 0 {
-        let props = GuideProps {
-            commands: ctx.command_registry().generation(),
-            interactive: can_interact(&ctx.state),
-            motion: ctx.state.config.animations.enabled && super::animation::desktop_effects(ctx),
+        let pane = if let Some(slot) = &ctx.state.native_app {
+            app::pane(ctx, slot, width)
+        } else {
+            let props = GuideProps {
+                commands: ctx.command_registry().generation(),
+                interactive: can_interact(&ctx.state),
+                motion: ctx.state.config.animations.enabled
+                    && super::animation::desktop_effects(ctx),
+            };
+            tui_lipan::child(
+                || Guide {
+                    logo: Arc::from(include_bytes!("../../assets/logo.png").as_slice()),
+                },
+                props,
+            )
         };
-        let pane = tui_lipan::child(
-            || Guide {
-                logo: Arc::from(include_bytes!("../../assets/logo.png").as_slice()),
-            },
-            props,
-        );
         row = row.child(
             Frame::new()
                 .border(false)

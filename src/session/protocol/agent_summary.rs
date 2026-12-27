@@ -54,6 +54,10 @@ pub struct AgentSummary {
     /// [`super::AgentRecord::answered`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub answered: u64,
+    /// Of [`Self::noticed_runs`], how many finished runs have already been looked at. Absent when
+    /// the session server does not track seen runs. See [`super::AgentRecord::seen`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
     /// Unix milliseconds when this pane's semantic agent state last changed.
     pub changed_at: u64,
     /// The agent's handle, such as `codex-2`. See [`super::AgentRuntime::handle`].
@@ -122,6 +126,7 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            seen: None,
             changed_at: 0,
             handle: None,
             numbered: false,

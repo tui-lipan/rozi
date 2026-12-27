@@ -68,6 +68,7 @@ pub fn bundle() -> Value {
     add::<crate::control::AgentQuestion>(&mut generator, &mut roots);
     add::<crate::control::AgentQuestionLookup>(&mut generator, &mut roots);
     add::<crate::control::AgentAnswered>(&mut generator, &mut roots);
+    add::<crate::control::AgentSeenResult>(&mut generator, &mut roots);
     add::<crate::control::PublishedAgentResponse>(&mut generator, &mut roots);
     add::<crate::control::AgentResponseLookup>(&mut generator, &mut roots);
     add::<crate::control::AgentResponseList>(&mut generator, &mut roots);

@@ -25,6 +25,9 @@ pub enum ControlCapability {
     /// `agents prompt` and `agents wait` return the agent's own reply when its integration reports
     /// one, instead of only a terminal capture.
     AgentResponses,
+    /// The server tracks how many noticed runs of each agent have been looked at (`seen`), and
+    /// serves `agent-seen`.
+    AgentSeen,
     /// `agent-session` names a pane's conversation for restore without reporting its state, from
     /// the pane or from an extension.
     AgentSessionReports,
@@ -144,7 +147,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 52] = [
+    pub const ALL: [ControlCapability; 53] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -152,6 +155,7 @@ impl ControlCapability {
         ControlCapability::AgentReplies,
         ControlCapability::AgentRequests,
         ControlCapability::AgentResponses,
+        ControlCapability::AgentSeen,
         ControlCapability::AgentSessionReports,
         ControlCapability::AgentWaits,
         ControlCapability::AttachedControl,
@@ -209,6 +213,7 @@ impl ControlCapability {
             ControlCapability::AgentReplies => "agent-replies",
             ControlCapability::AgentRequests => "agent-requests",
             ControlCapability::AgentResponses => "agent-responses",
+            ControlCapability::AgentSeen => "agent-seen",
             ControlCapability::AgentSessionReports => "agent-session-reports",
             ControlCapability::AgentWaits => "agent-waits",
             ControlCapability::AttachedControl => "attached-control",

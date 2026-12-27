@@ -266,10 +266,15 @@ pub(crate) fn pane_runtime_changed(
                 flush_attachment_replay_input(attachment, pane_id, generation);
             }
         }
-        ctx.state
+        let attention_changed = ctx
+            .state
             .agent_attention
             .observe_records(&agents, crate::state::FirstSighting::New);
-        return Update::none();
+        return if attention_changed {
+            Update::full()
+        } else {
+            Update::none()
+        };
     }
     let input_ready = state.command_phase == crate::session::protocol::PaneCommandPhase::Input;
     let mut transition = None;
@@ -677,6 +682,7 @@ mod tests {
             reference: AgentRef::for_test(3, 1, None),
             completions,
             answered,
+            seen: None,
             request_task: None,
             task_updated_at_unix_ms: None,
             handle: None,
@@ -694,6 +700,7 @@ mod tests {
             reference: AgentRef::for_test(3, 1, Some(RowKey::new("1/s", id))),
             completions,
             answered: 0,
+            seen: None,
             request_task: None,
             task_updated_at_unix_ms: None,
             handle: None,

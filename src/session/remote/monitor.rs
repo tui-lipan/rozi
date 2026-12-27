@@ -29,6 +29,7 @@ const CAPABILITIES: &[&str] = &[
     "session-list",
     "health-check",
     crate::session::protocol::Capability::AgentSummaries.as_str(),
+    crate::session::protocol::Capability::AgentSeen.as_str(),
     crate::session::protocol::Capability::ProjectSummaries.as_str(),
     PULL_REQUESTS,
     HOLD,
@@ -194,6 +195,7 @@ type Standing = BTreeMap<
         crate::session::protocol::AgentState,
         Option<String>,
         u64,
+        Option<u64>,
     )>,
 >;
 
@@ -256,6 +258,7 @@ impl Snapshot {
                 agent.state,
                 agent.reason.clone(),
                 agent.changed_at,
+                agent.seen,
             ));
         }
         for session in &self.busy {
@@ -1062,6 +1065,71 @@ mod tests {
         assert_eq!(answer(&mut client).len(), 1);
 
         hold(&mut client, 600);
+        drop(client);
+        host.join().unwrap().unwrap();
+    }
+
+    /// The watch hello announces `agent-seen`, and advancing `seen` wakes a held snapshot even
+    /// when the agent's raw state and `changed_at` stay the same.
+    #[test]
+    fn hello_announces_agent_seen_and_held_snapshot_wakes_on_seen_change() {
+        use crate::session::protocol::{AgentState, Capability};
+        let agent = |seen: Option<u64>| {
+            serde_json::from_value::<crate::session::protocol::AgentSummary>(serde_json::json!({
+                "session": "dev",
+                "reference": {
+                    "pane": {
+                        "session_instance": crate::session::protocol::SessionInstanceId::for_test("dev"),
+                        "pane_id": 1,
+                        "generation": 1,
+                    },
+                    "incarnation": 1,
+                },
+                "agent": "claude",
+                "label": "Claude Code",
+                "state": AgentState::Done,
+                "completions": 1,
+                "seen": seen,
+                "changed_at": 10,
+            }))
+            .unwrap()
+        };
+        let current = Arc::new(Mutex::new(agent(Some(0))));
+        let (host_in, client_out) = std::io::pipe().unwrap();
+        let (client_in, mut host_out) = std::io::pipe().unwrap();
+        let shown = current.clone();
+        let host = std::thread::spawn(move || {
+            serve_with(
+                host_in,
+                &mut host_out,
+                Duration::from_secs(5),
+                || {},
+                Duration::from_millis(5),
+                |_| {
+                    Ok(Snapshot {
+                        sessions: serde_json::json!([]),
+                        busy: Vec::new(),
+                        agents: vec![shown.lock().unwrap().clone()],
+                        projects: Vec::new(),
+                        theme: None,
+                    })
+                },
+            )
+        });
+        let mut client = Channel(client_in, client_out);
+        let peer = handshake(&mut client).unwrap();
+        assert!(peer.supports(Capability::AgentSeen.as_str()));
+
+        hold(&mut client, 600);
+        let first = read_message::<Snapshot>(&mut client).unwrap();
+        assert_eq!(first.agents[0].seen, Some(0));
+
+        hold(&mut client, 600);
+        *current.lock().unwrap() = agent(Some(1));
+        let second = read_message::<Snapshot>(&mut client).unwrap();
+        assert_eq!(second.agents[0].seen, Some(1));
+        assert_eq!(second.agents[0].state, AgentState::Done);
+
         drop(client);
         host.join().unwrap().unwrap();
     }

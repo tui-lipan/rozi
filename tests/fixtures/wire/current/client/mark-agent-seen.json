@@ -1,0 +1,16 @@
+{
+  "type": "mark-agent-seen",
+  "reference": {
+    "pane": {
+      "session_instance": "example",
+      "pane_id": 1,
+      "generation": 1
+    },
+    "slot": {
+      "publisher": "example",
+      "id": "example"
+    },
+    "incarnation": 1
+  },
+  "runs": 1
+}

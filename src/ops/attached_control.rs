@@ -67,6 +67,7 @@ pub(crate) fn forward_agent(
     if matches!(
         request.command,
         ControlCommand::AgentQuestion { .. }
+            | ControlCommand::AgentSeen { .. }
             | ControlCommand::AgentResponse { .. }
             | ControlCommand::AgentResponses { .. }
     ) {

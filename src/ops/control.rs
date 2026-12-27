@@ -515,7 +515,8 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentPrompt { .. }
         | ControlCommand::AgentQuestion { .. }
-        | ControlCommand::AgentAnswer { .. } => {
+        | ControlCommand::AgentAnswer { .. }
+        | ControlCommand::AgentSeen { .. } => {
             return crate::ops::attached_control::forward_agent(
                 ctx,
                 envelope.request,
@@ -1396,6 +1397,8 @@ fn list_agents(
                     task: runtime.task,
                     task_updated_at_unix_ms: runtime.task_updated_at_unix_ms,
                     completions: runtime.completions,
+                    answered: runtime.answered,
+                    seen: runtime.seen,
                     cwd: crate::session::protocol::occupant_cwd(
                         &pane.terminal.published_rows,
                         runtime.reference.slot.as_ref(),

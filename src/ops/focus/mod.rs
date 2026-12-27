@@ -122,12 +122,51 @@ pub(crate) fn acknowledge_pane_input_in_namespace(
     // A blocked agent stays blocked until it is answered, so its mark stays; it only stops pulsing.
     let blocked_seen = pane.see_blockers();
     let mut agent_cleared = false;
+    let mut to_mark = Vec::new();
     for runtime in on_screen {
-        agent_cleared |= state
-            .agent_attention
-            .acknowledge(&runtime.reference, runtime.noticed_runs());
+        let noticed = runtime.noticed_runs();
+        let cleared =
+            state
+                .agent_attention
+                .acknowledge_with_seen(&runtime.reference, noticed, runtime.seen);
+        agent_cleared |= cleared;
+        // Whatever this client cleared before: a look while the connection was down told nobody.
+        if !local && runtime.seen.is_some_and(|seen| seen < noticed) {
+            to_mark.push((runtime.reference, noticed));
+        }
+    }
+    if !to_mark.is_empty() {
+        send_agents_seen(state, &to_mark);
     }
     changed || blocked_seen || agent_cleared
+}
+
+/// Tell the session server that this client looked at these agents' finished runs, up to each
+/// agent's noticed count. A read-only client keeps its own local answer and sends nothing; an
+/// older server without `agent-seen` is skipped.
+pub(crate) fn send_agents_seen(
+    state: &State,
+    agents: &[(crate::session::protocol::AgentRef, u64)],
+) {
+    let attachment = state.current();
+    if attachment.reconnect_read_only
+        || attachment
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.read_only)
+    {
+        return;
+    }
+    let Some(client) = attachment
+        .session_client
+        .as_ref()
+        .filter(|client| client.supports(crate::session::protocol::Capability::AgentSeen))
+    else {
+        return;
+    };
+    for (reference, runs) in agents {
+        client.mark_agent_seen(reference.clone(), Some(*runs));
+    }
 }
 
 fn acknowledge_pane(state: &mut State, pane_id: PaneId) -> bool {

@@ -8,6 +8,7 @@
 
 mod catalog;
 mod definition;
+mod draft;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod process;
@@ -20,6 +21,7 @@ pub use definition::{
     AgentDefinition, AgentDetectionInput, AgentHistory, AgentStateOutcome, AgentStateRule,
     FOOTER_ROWS, LaunchPrompt, MatchScope, MatchSource, Pattern,
 };
+pub(crate) use draft::holds_draft;
 pub(crate) use question::{Axis, ScreenOption, ScreenQuestion};
 pub use spec::{AgentMatchSpec, AgentOrigin, AgentSpec, AgentStateSpec, build_definitions};
 

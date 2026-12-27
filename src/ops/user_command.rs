@@ -136,6 +136,29 @@ pub(crate) fn execute_with_env_from_pane(
     }
 }
 
+/// Open `launch` in the session on screen, beside pane `source` and in its directory, or in the
+/// focused pane's when no pane is named.
+pub(crate) fn open_in_session(
+    ctx: &mut Context<AppRoot>,
+    launch: crate::pane::launch::PaneLaunch,
+    source: Option<PaneId>,
+) -> Update {
+    let state = &ctx.state;
+    let cwd = match (source, state.current().remote_host.is_some()) {
+        (Some(id), true) => source_host_cwd(state, id),
+        (Some(id), false) => source_local_cwd(state, id),
+        (None, true) => crate::pane::lifecycle::session_spawn_cwd(state),
+        (None, false) => crate::pane::lifecycle::focused_spawn_cwd(state),
+    };
+    let identity = PaneIdentity {
+        launch: Some(launch),
+        cwd,
+        ..PaneIdentity::default()
+    };
+    let workspace = state.current().active_workspace;
+    crate::pane::lifecycle::spawn_interactive_pane(ctx, workspace, source, identity).1
+}
+
 /// Pane `id`'s directory, if it is one on this machine. A scratch pane runs here whatever session is
 /// on screen.
 fn source_local_cwd(state: &crate::state::State, id: PaneId) -> Option<String> {

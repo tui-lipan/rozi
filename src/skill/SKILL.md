@@ -250,7 +250,8 @@ an attached client holds layout control, that client opens the pane instead.
 
 Rozi detects coding-agent CLIs in panes and tracks each one's state: `working`, `blocked`, `idle`,
 `done`, `error` (the run failed), or `unknown`. To delegate, start the agent's CLI in a pane with
-`split`, wait for Rozi to detect it, then prompt it. Use the `agents` commands rather than scraping
+`split`, or with `agents launch <ID>` to use the arguments the user configured (`agents available`
+lists the ids; it takes the options of `split`), wait for Rozi to detect it, then prompt it. Use the `agents` commands rather than scraping
 the screen or typing into an agent pane with `send-keys`:
 
 ```bash

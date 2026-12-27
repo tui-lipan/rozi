@@ -24,6 +24,38 @@ not match the version you run.
 **Focus next blocked pane** jumps to the next pane waiting for input, across workspaces. The command
 palette lists it only while a pane other than the focused one is blocked.
 
+## Open an agent
+
+Right-click a pane or an empty workspace and choose **Open agent pane** to start one of the
+installed agents, beside that pane and in its directory. The scratchpad's menu does not offer it.
+
+From a script, list what can start and open one by its id:
+
+```bash
+rozi agents available
+rozi agents launch codex --cwd ~/src/app --focus
+```
+
+`agents launch` takes the same placement options as [`split`](control.md#commands), and like `split`
+it leaves focus where it is unless you pass `--focus`.
+
+rozi looks for each agent on the `PATH` of the session server and in the usual install directories,
+such as `~/.local/bin`. Choose which agents to offer, give them arguments, or add entries of your own
+in [`[agent_launch]`](configuration.md#agent_launch):
+
+```toml
+[agent_launch]
+agents = ["claude", "codex"]
+custom = [{ label = "Review", command = 'claude "/review"' }]
+
+[agent_launch.args]
+claude = ["--model", "opus"]
+```
+
+The host the session runs on decides: a [remote session](remote.md) starts that host's agents with
+that host's config. To open agents in a floating pane or another workspace, add a
+[rule](configuration.md#rules) that matches the command.
+
 ## Add an agent
 
 Start with a process match:
@@ -59,7 +91,7 @@ screen = {
 Give your entry the same `id` as a built-in to replace that built-in. You can omit `match` to keep
 the built-in's process match while replacing its label or state rules. The override also keeps the
 built-in's [native resume](#declare-native-resume-support) and
-[launch prompt](#recognize-a-launch-prompt) and `follow_ups` settings unless you set them.
+[launch prompt](#recognize-a-launch-prompt), `launch`, and `follow_ups` settings unless you set them.
 
 ## Test a definition
 
@@ -96,6 +128,7 @@ session. After updating rozi, restart running sessions to pick up its new built-
 | `base` | no | Apply rozi's [common rules](#common-rules). Defaults to `true`. |
 | `match.names` | one match field | Executable basenames. |
 | `match.paths` | one match field | Substrings of executable paths or argument tokens. |
+| `launch` | no | Programs that [start the agent](#open-an-agent), tried in order. Defaults to `match.names`. Set it when one of those names is something else, such as an editor. |
 | `states` | no | Screen or title rules. |
 | `resume.argv` | no | Native resume command; see [Declare native resume support](#declare-native-resume-support). |
 | `resume.attach` | no | Command for a conversation that is still running; see the same section. |

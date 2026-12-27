@@ -365,6 +365,10 @@ pub fn run() -> Result<()> {
             apply_config_path(command.config_path.clone());
             return cli::run_agent_answer(command, options);
         }
+        cli::ParsedCli::AgentLaunch { control, agent } => {
+            apply_config_path(control.config_path.clone());
+            return cli::run_agent_launch(control, &agent);
+        }
         cli::ParsedCli::Publish(command) => return cli::run_publish_cli(command),
         cli::ParsedCli::Subscribe(command) => return cli::run_subscribe_cli(command),
         cli::ParsedCli::Pick(command) => return cli::run_pick_cli(command),
@@ -518,6 +522,7 @@ pub fn run() -> Result<()> {
         }
         cli::ParsedCli::Control(_)
         | cli::ParsedCli::AgentAnswer(..)
+        | cli::ParsedCli::AgentLaunch { .. }
         | cli::ParsedCli::Publish(_)
         | cli::ParsedCli::Subscribe(_)
         | cli::ParsedCli::Pick(_)

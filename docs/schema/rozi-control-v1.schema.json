@@ -3132,6 +3132,19 @@
           "type": "object"
         },
         {
+          "description": "List the coding agents the session's host can start, and what to give `new-pane` for each.",
+          "properties": {
+            "cmd": {
+              "const": "agents-available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the question an agent's dialog waits at, and the options it offers.",
           "properties": {
             "cmd": {
@@ -5590,6 +5603,19 @@
           "type": "object"
         },
         {
+          "description": "List the coding agents the session's host can start, and what to give `new-pane` for each.",
+          "properties": {
+            "cmd": {
+              "const": "agents-available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the question an agent's dialog waits at, and the options it offers.",
           "properties": {
             "cmd": {
@@ -7346,6 +7372,55 @@
       "required": [
         "invocation_id",
         "result"
+      ],
+      "type": "object"
+    },
+    "LaunchableAgent": {
+      "description": "One agent a pane can start. Exactly one of `argv` and `command` is set, to pass on to\n`new-pane` as it is.",
+      "properties": {
+        "argv": {
+          "description": "The program's absolute path on the session's host and its configured arguments.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "command": {
+          "description": "A command line for the shell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The agent definition's id, or `custom:<label>` for an entry of the user's own.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "LaunchableAgentList": {
+      "description": "The coding agents `agents-available` found.",
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/LaunchableAgent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agents"
       ],
       "type": "object"
     },

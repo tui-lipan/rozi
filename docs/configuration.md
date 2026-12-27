@@ -126,6 +126,7 @@ session's panes.
 | `rules` | New pane spawns that carry a command. |
 | `services` | On reload. Changed services restart, removed services stop, and unchanged services keep running. |
 | `agents` | On reload, in the controlled session server and the local scratch session. |
+| `agent_launch` | The next menu or `rozi agents` command, from the config of the session's host. |
 | `extensions.disabled` | When the config file changes. |
 | Extension manifests | Automatically on install, update, or removal; after `reload-extensions` for edited checkouts. |
 
@@ -1062,6 +1063,7 @@ The control command `split --workspace` and `--focus` override `workspace` and `
 | `base` | bool | `true` | Enables the shared state patterns. |
 | `match.names` | array of strings | `[]` | Executable names. |
 | `match.paths` | array of strings | `[]` | Lowercase substrings of the path or arguments. |
+| `launch` | array of strings | `match.names` | Programs that start the agent, tried in order. An override of a built-in keeps the built-in's. |
 | `states` | array of state tables | `[]` | State rules. |
 | `follow_ups` | bool | `false` | Text typed in while the agent works reaches it as a follow-up, so waiting [messages](agents.md#ask-another-agent) may be typed in mid-turn. Built-in Claude Code, Codex, and Antigravity set it. |
 | `history` | string | `"mouse-scroll"` | `"mouse-scroll"` lets `agents prompt --result` scroll the agent's transcript with the mouse wheel to read its [alternate-screen history](agents.md#read-the-agents-response); `"none"` never does. Use `"none"` if the wheel does anything else in this agent. |
@@ -1081,6 +1083,17 @@ defaults to `false`. At least one of `all_of` or `any_of` is required. Matching 
 text. An invalid rule is skipped; an invalid definition is dropped.
 
 See [Agent definitions](agents.md).
+
+## `[agent_launch]`
+
+What **Open agent pane** in the right-click menus and `rozi agents launch` [offer](agents.md#open-an-agent).
+Agents that are not installed are left out.
+
+| Key | Type | Default | Constraints and behavior |
+| --- | --- | --- | --- |
+| `agents` | array of strings | `[]` | Agent IDs to offer, in this order. Empty offers every installed agent. |
+| `args` | table of string arrays | `{}` | Arguments an agent starts with, by its ID. |
+| `custom` | array of tables | `[]` | Up to 32 entries of your own, each with a unique `label` and a `command` that `command_shell` runs. Listed after the agents, with the ID `custom:<label>`. |
 
 ## `[[context_menus]]`
 

@@ -416,7 +416,7 @@ What the client honors depends on the command:
 - `menu publish` works anywhere, into the extension's own stream menus. A process on another host
   may publish only to a menu whose `command` has a placement.
 - Commands that act on panes, such as `list-panes`, `capture-pane`, `send-text`, `send-keys`,
-  `split`, `focus`, `publish`, `agents list`, `agents question`, `agents prompt`, and
+  `split`, `focus`, `publish`, `agents list`, `agents available`, `agents launch`, `agents question`, `agents prompt`, and
   `agents report` without `--state`, apply only while the session on screen is on the process's host
   (and, for an `active-session` or `each-session` placement, is its session).
   Otherwise they fail with `out-of-scope`, and `list-panes` and `agents list` return nothing. Panes

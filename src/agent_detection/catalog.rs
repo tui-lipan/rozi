@@ -67,6 +67,11 @@ impl AgentCatalog {
         self.definitions.is_empty()
     }
 
+    /// Every definition, the user's own first.
+    pub fn definitions(&self) -> impl Iterator<Item = &AgentDefinition> {
+        self.definitions.iter()
+    }
+
     pub fn by_id(&self, id: &str) -> Option<&AgentDefinition> {
         self.definitions
             .iter()

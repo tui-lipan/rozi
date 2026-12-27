@@ -134,6 +134,8 @@ pub enum Capability {
     /// The server takes a reply with the `agent-session` control command, and answers
     /// `agent-responses` with the latest ones it keeps.
     AgentReplies,
+    /// The server answers the `agents-available` control command.
+    AgentLaunch,
     /// The server tracks how many noticed runs of each agent have been looked at (`seen` on
     /// [`super::AgentRecord`] and [`super::AgentSummary`]), accepts
     /// [`super::ClientMessage::MarkAgentSeen`], and serves the `agent-seen` control command.
@@ -142,13 +144,14 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 35] = [
+    pub const ALL: [Capability; 36] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
         Capability::AgentAttachments,
         Capability::AgentConversations,
         Capability::AgentHookSessionReports,
+        Capability::AgentLaunch,
         Capability::AgentReplies,
         Capability::AgentReplyLater,
         Capability::AgentRequestUpdates,
@@ -198,6 +201,7 @@ impl Capability {
             Capability::PaneFit => "pane-fit",
             Capability::AgentAnswers => "agent-answers",
             Capability::AgentReplies => "agent-replies",
+            Capability::AgentLaunch => "agent-launch",
             Capability::SessionSharing => "session-sharing",
             Capability::SessionPublish => "session-publish",
             Capability::AgentConversations => "agent-conversations",
@@ -253,7 +257,7 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentSeen => "0.5.3",
+            Self::AgentLaunch | Self::AgentSeen => "0.5.3",
         }
     }
 
@@ -406,6 +410,11 @@ pub const GATED_VOCABULARY: &[GatedValue] = &[
         vocabulary: "ControlRequest",
         value: "agent-answer",
         capability: Capability::AgentAnswers,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "agents-available",
+        capability: Capability::AgentLaunch,
     },
     GatedValue {
         vocabulary: "ControlRequest",

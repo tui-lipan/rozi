@@ -297,6 +297,7 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
         client.reload_spawn_policy();
     }
     reload_sleep_policy(ctx);
+    crate::ops::context_menu::agents::refresh(ctx);
     let _ = crate::ops::pick::unload_extensions(ctx, &stale_extensions);
     let _ = crate::ops::published_rows::unload_extensions(ctx, &stale_extensions);
     crate::ops::sidebar_streams::unload_extensions(&mut ctx.state, &stale_extensions);

@@ -510,7 +510,8 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
                 envelope.caller,
             );
         }
-        ControlCommand::AgentResponse { .. }
+        ControlCommand::AgentsAvailable
+        | ControlCommand::AgentResponse { .. }
         | ControlCommand::AgentResponses { .. }
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentPrompt { .. }

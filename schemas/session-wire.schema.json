@@ -4623,6 +4623,19 @@
           "type": "object"
         },
         {
+          "description": "List the coding agents the session's host can start, and what to give `new-pane` for each.",
+          "properties": {
+            "cmd": {
+              "const": "agents-available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the question an agent's dialog waits at, and the options it offers.",
           "properties": {
             "cmd": {
@@ -11141,6 +11154,7 @@
     "agent-attachments",
     "agent-conversations",
     "agent-hook-session-reports",
+    "agent-launch",
     "agent-replies",
     "agent-reply-later",
     "agent-request-updates",

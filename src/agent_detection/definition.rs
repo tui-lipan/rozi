@@ -244,6 +244,8 @@ pub struct AgentDefinition {
     /// Lowercased `/`-separated substrings of an executable path or argv token, for an agent whose
     /// binary name says nothing - a package path such as `@anthropic-ai/claude-code`.
     pub paths: Vec<String>,
+    /// Executables that start this agent, tried in order.
+    pub launch: Vec<String>,
     /// Whether the shared base rules apply when none of this agent's own rules match.
     pub base: bool,
     pub states: Vec<AgentStateRule>,
@@ -510,6 +512,7 @@ mod tests {
             identity: AgentIdentity::new("test", "Test").into(),
             names: vec!["test".into()],
             paths: Vec::new(),
+            launch: Vec::new(),
             base: true,
             states,
             resume_argv: None,

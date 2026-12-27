@@ -106,6 +106,7 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::PaneSwap { .. }
         | ControlCommand::PaneClose { .. }
         | ControlCommand::AgentsList
+        | ControlCommand::AgentsAvailable
         | ControlCommand::AgentGet { .. }
         | ControlCommand::AgentResponse { .. }
         | ControlCommand::AgentResponses { .. }
@@ -236,6 +237,7 @@ pub fn attached_control_refusal(
         // direction asks nothing of the caller; `serve_control` still checks permissions
         // (`AgentContent` for a request's text, `View` for the summary list).
         ControlCommand::RecordList
+        | ControlCommand::AgentsAvailable
         | ControlCommand::AgentWait { .. }
         | ControlCommand::AgentResponse { .. }
         | ControlCommand::AgentResponses { .. }
@@ -765,6 +767,9 @@ impl SessionServer {
                 | ControlCommand::ExtensionsStatus) => {
                     Some(self.submit_deployment(client_id, reply.clone(), command.clone()))
                 }
+                ControlCommand::AgentsAvailable => {
+                    Some(self.submit_agents_available(client_id, reply.clone()))
+                }
                 ControlCommand::Publish { .. } => Some(Some(
                     self.open_session_publisher(client_id, &request, reply),
                 )),
@@ -1113,6 +1118,9 @@ impl SessionServer {
             | ControlCommand::RecordList
             | ControlCommand::RecordMark { .. } => {
                 unreachable!("record commands are served above")
+            }
+            ControlCommand::AgentsAvailable => {
+                unreachable!("available agents are looked for above")
             }
             ControlCommand::AgentQuestion { target } => self.agent_question(target),
             ControlCommand::AgentSeen { target, runs } => {

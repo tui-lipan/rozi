@@ -152,6 +152,7 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         | ControlCommand::PaneReveal { .. }
         | ControlCommand::PaneClose { .. }
         | ControlCommand::AgentsList
+        | ControlCommand::AgentsAvailable
         | ControlCommand::AgentGet { .. }
         | ControlCommand::AgentResponse { .. }
         | ControlCommand::AgentResponses { .. }

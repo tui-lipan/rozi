@@ -408,6 +408,7 @@ fn session_worker_permitted(command: &ControlCommand) -> bool {
         | ControlCommand::PaneSwap { .. }
         | ControlCommand::PaneClose { .. }
         | ControlCommand::AgentsList
+        | ControlCommand::AgentsAvailable
         | ControlCommand::AgentGet { .. }
         | ControlCommand::AgentResponse { .. }
         | ControlCommand::AgentResponses { .. }

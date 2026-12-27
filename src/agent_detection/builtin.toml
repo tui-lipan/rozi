@@ -410,6 +410,8 @@ match = { names = ["gemini", "gemini-cli"], paths = ["@google/gemini-cli"] }
 id = "github-copilot"
 label = "GitHub Copilot"
 match = { names = ["copilot", "github-copilot", "ghcs"], paths = ["@github/copilot"] }
+# `ghcs` suggests one command and ends.
+launch = ["copilot", "github-copilot"]
 
 [[agents]]
 id = "cursor"
@@ -418,6 +420,8 @@ label = "Cursor Agent"
 # `MainThread`, so a pane running Cursor was not recognized as an agent at all - the version path
 # in its argv is the only thing that names it.
 match = { names = ["cursor", "cursor-agent"], paths = ["cursor-agent"] }
+# `cursor` starts the editor.
+launch = ["cursor-agent"]
 
 # Signed out, this line is nearly all it draws, and any key starts the sign-in.
 [[agents.states]]
@@ -458,6 +462,8 @@ id = "antigravity"
 label = "Antigravity"
 follow_ups = true
 match = { names = ["agy", "antigravity", "antigravity-cli"] }
+# `antigravity` starts the editor.
+launch = ["agy", "antigravity-cli"]
 [agents.resume]
 argv = ["agy", "--conversation", "{session}"]
 
@@ -535,6 +541,8 @@ screen = { all_of = ["↵ confirm"], any_of = ["1/2/3/4 choose"] }
 id = "kiro"
 label = "Kiro CLI"
 match = { names = ["kiro", "kiro-cli"] }
+# `kiro` starts the editor.
+launch = ["kiro-cli"]
 
 # Its sign-in prompt.
 [[agents.states]]
@@ -592,6 +600,8 @@ match = { names = ["kilo", "kilo-code"] }
 id = "qoder-cli"
 label = "Qoder CLI"
 match = { names = ["qoder", "qodercn", "qodercli", "qoderclicn"] }
+# `qoder` and `qodercn` start the editor.
+launch = ["qodercli", "qoderclicn"]
 
 [[agents]]
 id = "maki"

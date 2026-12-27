@@ -431,6 +431,7 @@ impl SessionServer {
             && !self.controller_relays.holds(id)
             && !self.holds_recording_reply(id)
             && !self.holds_deployment_reply(id)
+            && !self.holds_agents_available_reply(id)
             && !self.holds_invocation_reply(id)
             && !self.holds_attachment_reply(id)
             && !self.is_session_subscriber(id)

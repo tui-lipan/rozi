@@ -58,6 +58,7 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
 - Use independent left and right sidebars with up to three panels each to browse panes, sessions,
   files, Git changes, and coding-agent activity. Resize panels, move tabs between docks, and manage
   hidden or unavailable tabs through a searchable picker.
+- Open any installed coding agent from the right-click menu, with the arguments you configured.
 - See at a glance whether each coding agent is working, blocked on your input, or finished.
 - Jump to panes that need input and show alerts in pane borders or workspace tabs.
 - See which agents want attention on a connected remote host, without attaching to a session there.
@@ -72,7 +73,7 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
 See [Sidebar](sidebar.md#activity), [the Agents tab](sidebar.md#agents),
 [the Projects tab](sidebar.md#projects), [custom tabs](sidebar.md#custom-tabs),
 [the Agents view](sessions.md#go-to-an-agent),
-[agent definitions](configuration.md#agents),
+[opening agents](agents.md#open-an-agent), [agent definitions](configuration.md#agents),
 [Agents on a machine you are not in](remote.md#agents-on-a-machine-you-are-not-in), and
 [Agent skill](agent-skill.md).
 

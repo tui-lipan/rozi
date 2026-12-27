@@ -15,6 +15,9 @@ pub enum ControlCapability {
     /// ignores the field and queues the request.
     AgentAskNow,
     AgentAskNoReply,
+    /// `agents-available` lists the coding agents a session's host can start, and `agents launch`
+    /// opens one in a pane.
+    AgentLaunch,
     AgentPromptResults,
     /// `agent-session` hands over the reply that ended a turn, and `agent-responses` reads the latest
     /// ones kept for an agent.
@@ -147,10 +150,11 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 53] = [
+    pub const ALL: [ControlCapability; 54] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
+        ControlCapability::AgentLaunch,
         ControlCapability::AgentPromptResults,
         ControlCapability::AgentReplies,
         ControlCapability::AgentRequests,
@@ -209,6 +213,7 @@ impl ControlCapability {
             ControlCapability::AgentAnswers => "agent-answers",
             ControlCapability::AgentAskNow => "agent-ask-now",
             ControlCapability::AgentAskNoReply => "agent-ask-no-reply",
+            ControlCapability::AgentLaunch => "agent-launch",
             ControlCapability::AgentPromptResults => "agent-prompt-results",
             ControlCapability::AgentReplies => "agent-replies",
             ControlCapability::AgentRequests => "agent-requests",

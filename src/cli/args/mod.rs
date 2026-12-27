@@ -284,6 +284,12 @@ pub(crate) enum ParsedCli {
     Control(ControlCli),
     /// `agents ask --wait`, or `agents await --require-reply`: collect a request's answer.
     AgentAnswer(ControlCli, crate::cli::control::AnswerOptions),
+    /// `agents launch`: open the agent with this id as `control` says, a `new-pane` naming nothing
+    /// to run yet.
+    AgentLaunch {
+        control: ControlCli,
+        agent: String,
+    },
     Publish(PublishCli),
     Subscribe(SubscribeCli),
     Pick(PickCli),
@@ -808,6 +814,20 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 let args = iter.collect::<Vec<_>>();
                 if agents::wants_help(&args) {
                     return Ok(ParsedCli::AgentsHelp);
+                }
+                if args.first().is_some_and(|arg| arg == "launch") {
+                    let (agent, command, output_format) =
+                        parse_agent_launch(args.into_iter().skip(1))?;
+                    return Ok(ParsedCli::AgentLaunch {
+                        control: ControlCli {
+                            config_path: cli.config_path.clone(),
+                            endpoint: control_endpoint(&cli, socket, &command)?,
+                            request: control_request(command),
+                            output_format,
+                            output: None,
+                        },
+                        agent,
+                    });
                 }
                 let agents::ParsedAgents {
                     command,
@@ -1578,138 +1598,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 }));
             }
             "split" => {
-                let mut command = None;
-                let mut argv = None;
-                let mut cwd = None;
-                let mut title = None;
-                let mut keep_open = false;
-                let mut focus = false;
-                let mut workspace = None;
-                let mut size = None;
-                let mut target = None;
-                let mut split_ratio = None;
-                let mut direction = None;
-                let mut output_format = None;
-                let mut passthrough = false;
-                while let Some(arg) = iter.next() {
-                    match arg.as_str() {
-                        "--" if !passthrough => passthrough = true,
-                        "--focus" if !passthrough => focus = true,
-                        "--target" if !passthrough && target.is_none() => {
-                            let value =
-                                require_value(&mut iter, "split --target requires a pane id")?;
-                            target = Some(value.parse().map_err(|_| {
-                                "split --target requires a numeric pane id".to_string()
-                            })?);
-                        }
-                        "--target" if !passthrough => {
-                            return Err("split --target specified more than once".to_string());
-                        }
-                        "--split-ratio" if !passthrough && split_ratio.is_none() => {
-                            let message = "split --split-ratio requires a ratio such as 0.6";
-                            split_ratio = Some(
-                                require_value(&mut iter, message)?
-                                    .parse::<f64>()
-                                    .ok()
-                                    .filter(|value| value.is_finite())
-                                    .ok_or_else(|| message.to_string())?,
-                            );
-                        }
-                        "--split-ratio" if !passthrough => {
-                            return Err("split --split-ratio specified more than once".to_string());
-                        }
-                        "--direction" if !passthrough && direction.is_none() => {
-                            let message = "split --direction requires right or down";
-                            let value = require_value(&mut iter, message)?;
-                            direction = Some(
-                                control::SplitDirection::parse(&value)
-                                    .ok_or_else(|| message.to_string())?,
-                            );
-                        }
-                        "--direction" if !passthrough => {
-                            return Err("split --direction specified more than once".to_string());
-                        }
-                        "--format" if !passthrough && output_format.is_none() => {
-                            let value = require_value(&mut iter, "--format requires text or json")?;
-                            output_format = Some(parse_list_format(&value, "split")?);
-                        }
-                        "--format" if !passthrough => {
-                            return Err("split --format specified more than once".to_string());
-                        }
-                        "--size" if !passthrough && size.is_none() => {
-                            let value = require_value(
-                                &mut iter,
-                                "split --size requires COLSxROWS, for example 100x220",
-                            )?;
-                            size = Some(control::PaneSize::parse(&value)?);
-                        }
-                        "--size" if !passthrough => {
-                            return Err("split --size specified more than once".to_string());
-                        }
-                        "--keep-open" if !passthrough => keep_open = true,
-                        "--argv" if !passthrough && command.is_none() => {
-                            let direct: Vec<String> = iter.by_ref().collect();
-                            crate::pane::launch::PaneLaunch::direct(direct.clone())?;
-                            argv = Some(direct);
-                            break;
-                        }
-                        "--argv" if !passthrough => {
-                            return Err(
-                                "split accepts either COMMAND or --argv, not both".to_string()
-                            );
-                        }
-                        "--cwd" if !passthrough && cwd.is_none() => {
-                            cwd = Some(require_value(
-                                &mut iter,
-                                "split --cwd requires a directory",
-                            )?);
-                        }
-                        "--cwd" if !passthrough => {
-                            return Err("split --cwd specified more than once".to_string());
-                        }
-                        "--title" if !passthrough && title.is_none() => {
-                            title = Some(require_value(&mut iter, "split --title requires text")?);
-                        }
-                        "--title" if !passthrough => {
-                            return Err("split --title specified more than once".to_string());
-                        }
-                        "--workspace" if !passthrough && workspace.is_none() => {
-                            let value = require_value(
-                                &mut iter,
-                                "split --workspace requires a workspace number",
-                            )?;
-                            workspace = Some(value.parse().map_err(|_| {
-                                "split --workspace requires a workspace number".to_string()
-                            })?);
-                        }
-                        "--workspace" if !passthrough => {
-                            return Err("split --workspace specified more than once".to_string());
-                        }
-                        // A mistyped `--focu` must not become the command that gets run; `--` ends
-                        // flag parsing for the rare command that really does start with a dash.
-                        other if !passthrough && other.starts_with('-') && other != "-" => {
-                            return Err(format!("unexpected split flag `{other}`"));
-                        }
-                        _ if command.is_none() => command = Some(arg),
-                        _ => {
-                            return Err(format!("unexpected argument `{arg}` after split"));
-                        }
-                    }
-                }
-                let command = control::ControlCommand::NewPane {
-                    command,
-                    argv,
-                    local_cwd: None,
-                    cwd,
-                    title,
-                    keep_open,
-                    focus,
-                    workspace,
-                    size,
-                    target,
-                    split_ratio,
-                    direction,
-                };
+                let (command, output_format) = parse_new_pane(iter.by_ref(), "split")?;
                 return Ok(ParsedCli::Control(ControlCli {
                     config_path: cli.config_path.clone(),
                     endpoint: control_endpoint(&cli, socket, &command)?,
@@ -2359,6 +2248,169 @@ fn parse_args_json(text: String) -> std::result::Result<serde_json::Value, Strin
         text
     };
     serde_json::from_str(&text).map_err(|error| format!("--args-json: {error}"))
+}
+
+/// Parse what `split` takes. `agents launch` takes the same, with an agent id for the command, so
+/// both place a pane alike; `verb` names the one being parsed in its errors.
+fn parse_new_pane(
+    mut iter: impl Iterator<Item = String>,
+    verb: &str,
+) -> std::result::Result<(control::ControlCommand, Option<ListFormat>), String> {
+    let mut command = None;
+    let mut argv = None;
+    let mut cwd = None;
+    let mut title = None;
+    let mut keep_open = false;
+    let mut focus = false;
+    let mut workspace = None;
+    let mut size = None;
+    let mut target = None;
+    let mut split_ratio = None;
+    let mut direction = None;
+    let mut output_format = None;
+    let mut passthrough = false;
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--" if !passthrough => passthrough = true,
+            "--focus" if !passthrough => focus = true,
+            "--target" if !passthrough && target.is_none() => {
+                let value =
+                    require_value(&mut iter, &format!("{verb} --target requires a pane id"))?;
+                target = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("{verb} --target requires a numeric pane id"))?,
+                );
+            }
+            "--target" if !passthrough => {
+                return Err(format!("{verb} --target specified more than once"));
+            }
+            "--split-ratio" if !passthrough && split_ratio.is_none() => {
+                let message = &format!("{verb} --split-ratio requires a ratio such as 0.6");
+                split_ratio = Some(
+                    require_value(&mut iter, message)?
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|value| value.is_finite())
+                        .ok_or_else(|| message.to_string())?,
+                );
+            }
+            "--split-ratio" if !passthrough => {
+                return Err(format!("{verb} --split-ratio specified more than once"));
+            }
+            "--direction" if !passthrough && direction.is_none() => {
+                let message = &format!("{verb} --direction requires right or down");
+                let value = require_value(&mut iter, message)?;
+                direction = Some(
+                    control::SplitDirection::parse(&value).ok_or_else(|| message.to_string())?,
+                );
+            }
+            "--direction" if !passthrough => {
+                return Err(format!("{verb} --direction specified more than once"));
+            }
+            "--format" if !passthrough && output_format.is_none() => {
+                let value = require_value(&mut iter, "--format requires text or json")?;
+                output_format = Some(parse_list_format(&value, verb)?);
+            }
+            "--format" if !passthrough => {
+                return Err(format!("{verb} --format specified more than once"));
+            }
+            "--size" if !passthrough && size.is_none() => {
+                let value = require_value(
+                    &mut iter,
+                    &format!("{verb} --size requires COLSxROWS, for example 100x220"),
+                )?;
+                size = Some(control::PaneSize::parse(&value)?);
+            }
+            "--size" if !passthrough => {
+                return Err(format!("{verb} --size specified more than once"));
+            }
+            "--keep-open" if !passthrough => keep_open = true,
+            "--argv" if !passthrough && command.is_none() => {
+                let direct: Vec<String> = iter.by_ref().collect();
+                crate::pane::launch::PaneLaunch::direct(direct.clone())?;
+                argv = Some(direct);
+                break;
+            }
+            "--argv" if !passthrough => {
+                return Err(format!("{verb} accepts either COMMAND or --argv, not both"));
+            }
+            "--cwd" if !passthrough && cwd.is_none() => {
+                cwd = Some(require_value(
+                    &mut iter,
+                    &format!("{verb} --cwd requires a directory"),
+                )?);
+            }
+            "--cwd" if !passthrough => {
+                return Err(format!("{verb} --cwd specified more than once"));
+            }
+            "--title" if !passthrough && title.is_none() => {
+                title = Some(require_value(
+                    &mut iter,
+                    &format!("{verb} --title requires text"),
+                )?);
+            }
+            "--title" if !passthrough => {
+                return Err(format!("{verb} --title specified more than once"));
+            }
+            "--workspace" if !passthrough && workspace.is_none() => {
+                let value = require_value(
+                    &mut iter,
+                    &format!("{verb} --workspace requires a workspace number"),
+                )?;
+                workspace = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("{verb} --workspace requires a workspace number"))?,
+                );
+            }
+            "--workspace" if !passthrough => {
+                return Err(format!("{verb} --workspace specified more than once"));
+            }
+            // A mistyped `--focu` must not become the command that gets run; `--` ends
+            // flag parsing for the rare command that really does start with a dash.
+            other if !passthrough && other.starts_with('-') && other != "-" => {
+                return Err(format!("unexpected {verb} flag `{other}`"));
+            }
+            _ if command.is_none() => command = Some(arg),
+            _ => {
+                return Err(format!("unexpected argument `{arg}` after {verb}"));
+            }
+        }
+    }
+    let command = control::ControlCommand::NewPane {
+        command,
+        argv,
+        local_cwd: None,
+        cwd,
+        title,
+        keep_open,
+        focus,
+        workspace,
+        size,
+        target,
+        split_ratio,
+        direction,
+    };
+    Ok((command, output_format))
+}
+
+/// `agents launch <ID>` with `split`'s placement flags: the agent, and the pane to put it in.
+fn parse_agent_launch(
+    args: impl Iterator<Item = String>,
+) -> std::result::Result<(String, control::ControlCommand, Option<ListFormat>), String> {
+    const VERB: &str = "agents launch";
+    let (mut pane, output_format) = parse_new_pane(args, VERB)?;
+    let control::ControlCommand::NewPane { command, argv, .. } = &mut pane else {
+        unreachable!("parse_new_pane gives a new-pane");
+    };
+    if argv.is_some() {
+        return Err(format!("unexpected {VERB} flag `--argv`"));
+    }
+    let agent = command
+        .take()
+        .ok_or("agents launch requires an agent id, from `rozi agents available`")?;
+    Ok((agent, pane, output_format))
 }
 
 /// Decide which endpoint a control command talks to, rejecting launch-only options.

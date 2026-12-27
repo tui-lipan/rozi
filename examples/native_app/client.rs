@@ -42,9 +42,13 @@ pub fn run<C: Component + 'static>(app: App, component: C, props: C::Properties)
         }
         let _ = sender.send(Event::Closed);
     });
+    // The shell initially owns focus. A hidden app can receive focus updates
+    // before the first window large enough to give it a viewport.
+    let mut focused = false;
     let (columns, rows) = loop {
         match events.recv()? {
             Event::Input(Input::Resize(w, h)) => break (w, h),
+            Event::Input(Input::Focus(value)) => focused = value,
             Event::Closed => return Ok(()),
             _ => {}
         }
@@ -55,6 +59,7 @@ pub fn run<C: Component + 'static>(app: App, component: C, props: C::Properties)
     };
     let profile = HostProfile::new(columns, rows, cell);
     let mut host = HostedApp::new(app, component, props, profile, ())?;
+    host.dispatch(HostEvent::Focus(focused));
     host.set_waker(Arc::new(move || {
         let _ = wake.try_send(Event::Wake);
     }));

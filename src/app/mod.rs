@@ -643,7 +643,10 @@ impl Component for AppRoot {
     }
 
     fn on_window_focus_changed(&mut self, focused: bool, ctx: &mut Context<Self>) -> Update {
-        ops::focus::window_focus_changed(ctx, focused)
+        let update = ops::focus::window_focus_changed(ctx, focused);
+        #[cfg(feature = "native-pane")]
+        ops::native_app::sync_focus(ctx);
+        update
     }
 
     fn on_host_drag_and_drop(
@@ -720,11 +723,7 @@ impl Component for AppRoot {
                 .is_some_and(|entry| entry.is_within_key(view::native_pane::BODY));
             if ctx.state.native_pane_focused != focused {
                 ctx.state.native_pane_focused = focused;
-                if let Some(app) = &ctx.state.native_app {
-                    let _ = app
-                        .input
-                        .try_send(ops::native_app::wire::Input::Focus(focused));
-                }
+                ops::native_app::sync_focus(ctx);
                 commands::sync_if_needed(ctx);
             }
         }
@@ -3364,10 +3363,15 @@ test "$1" = --rozi-native-v1 || exit 1
 while IFS= read -r event; do
     case "$event" in
       *Resize*) sized=yes ;;
+      *'"Focus":false'*) focus="${focus}-" ;;
+      *'"Focus":true'*) focus="${focus}+" ;;
       *'"character":"n"'*)
-        test "$sized" = yes || exit 1
+        test "$sized" = yes && test "$focus" = "-+-+" || exit 1
         echo '{"columns":40,"rows":25,"runs":[{"x":1,"y":1,"text":"First checkpoint","ink":{"fg":"Reset","bg":"Reset","bold":true,"dim":false,"italic":false,"underline":false,"reverse":false,"strike":false}}],"pictures":[]}' ;;
-      *'"character":"q"'*) exit 0 ;;
+      *'"character":"q"'*)
+        # This descendant inherits stdout. The host must notice the app's exit independently.
+        sleep 60 &
+        exit 0 ;;
     esac
 done
 "#).unwrap();
@@ -3396,6 +3400,8 @@ done
             backend.send_key(key(KeyCode::F(6))).unwrap();
             backend.render();
             assert!(backend.has_focus_within_key(BODY));
+            backend.set_window_focused(false).unwrap();
+            backend.set_window_focused(true).unwrap();
             backend.send_key(key(KeyCode::Char('n'))).unwrap();
             fn wait_for(
                 backend: &mut TestBackend<AppRoot>,
@@ -3403,6 +3409,7 @@ done
             ) {
                 let deadline = Instant::now() + std::time::Duration::from_secs(3);
                 loop {
+                    backend.advance(std::time::Duration::from_millis(20));
                     backend.pump().unwrap();
                     if ready(backend) {
                         return;

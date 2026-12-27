@@ -7,6 +7,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
+    time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -14,6 +15,7 @@ use tui_lipan::prelude::*;
 
 use crate::{
     AppRoot, Msg,
+    msg::NativeAppEvent,
     platform::command::{CommandGroup, configure_command_group, kill_on_supervisor_death},
 };
 
@@ -71,7 +73,7 @@ type Mailbox = Arc<Mutex<Option<io::Result<Option<Display>>>>>;
 
 pub(crate) struct Slot {
     child: Child,
-    group: CommandGroup,
+    group: Option<CommandGroup>,
     pub name: String,
     pub input: mpsc::SyncSender<Input>,
     size: Cell<(u16, u16)>,
@@ -83,7 +85,9 @@ pub(crate) struct Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         // Also interrupts blocked pipe workers if the app stops reading or writing.
-        self.group.terminate(&mut self.child);
+        if let Some(group) = self.group.take() {
+            group.terminate(&mut self.child);
+        }
     }
 }
 
@@ -99,7 +103,7 @@ impl Slot {
 
 pub(crate) fn start(ctx: &mut Context<AppRoot>, path: &Path) -> Update {
     match launch(path, ctx) {
-        Ok(update) => update,
+        Ok(update) => update.merge(watch_exit(ctx)),
         Err(error) => {
             ctx.state.native_pane = false;
             crate::pane::pty_events::notify_error(
@@ -133,7 +137,7 @@ fn launch(path: &Path, ctx: &mut Context<AppRoot>) -> io::Result<Update> {
     let pending = Mailbox::default();
     let slot = Slot {
         child,
-        group,
+        group: Some(group),
         name: path
             .file_name()
             .unwrap_or_default()
@@ -155,13 +159,14 @@ fn launch(path: &Path, ctx: &mut Context<AppRoot>) -> io::Result<Update> {
             }
         })?;
     ctx.state.native_app = Some(slot);
+    sync_focus(ctx);
     Ok(Update::command_only(ctx.link().command(move |link| {
         loop {
             let next =
                 wire::read(&mut stdout).and_then(|frame| frame.map(Display::decode).transpose());
             let ended = !matches!(next, Ok(Some(_)));
             if pending.lock().unwrap().replace(next).is_none() {
-                link.send(Msg::NativeAppFrame);
+                link.send(Msg::NativeApp(NativeAppEvent::Frame));
             }
             if ended {
                 break;
@@ -170,12 +175,48 @@ fn launch(path: &Path, ctx: &mut Context<AppRoot>) -> io::Result<Update> {
     })))
 }
 
-pub(crate) fn present(ctx: &mut Context<AppRoot>) -> Update {
+pub(crate) fn sync_focus(ctx: &Context<AppRoot>) {
+    if let Some(app) = &ctx.state.native_app {
+        let focused = ctx.state.native_pane_focused && ctx.state.window_focused;
+        let _ = app.input.try_send(Input::Focus(focused));
+    }
+}
+
+// A program can exit while a background command still holds its stdout open.
+fn watch_exit(ctx: &Context<AppRoot>) -> Update {
+    Update::command_only(
+        ctx.link()
+            .command_after(Duration::from_millis(250), |link| {
+                link.send(Msg::NativeApp(NativeAppEvent::CheckExit));
+            }),
+    )
+}
+
+pub(crate) fn handle(ctx: &mut Context<AppRoot>, event: NativeAppEvent) -> Update {
     let Some(slot) = &mut ctx.state.native_app else {
         return Update::none();
     };
-    let Some(next) = slot.pending.lock().unwrap().take() else {
-        return Update::none();
+    let next = match event {
+        NativeAppEvent::Frame => {
+            let Some(frame) = slot.pending.lock().unwrap().take() else {
+                return Update::none();
+            };
+            frame
+        }
+        NativeAppEvent::CheckExit => {
+            let Some(group) = &slot.group else {
+                return Update::none();
+            };
+            let status = match group.reap_if_exited(&mut slot.child) {
+                Ok(None) => return watch_exit(ctx),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => return watch_exit(ctx),
+                result => result,
+            };
+            // The group was contained before the direct child was reaped. Drop must
+            // never signal that group again now its id is free to be reused.
+            slot.group = None;
+            status.map(|_| None)
+        }
     };
     if let Ok(Some(display)) = next {
         slot.display = Some(Arc::new(display));

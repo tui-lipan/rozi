@@ -12,6 +12,13 @@ use crate::{control, session};
 
 pub use crate::extension_installation::{ExtensionInstallOutcome, ExtensionUpdateOutcome};
 
+#[cfg(feature = "native-pane")]
+#[derive(Clone, Copy)]
+pub enum NativeAppEvent {
+    Frame,
+    CheckExit,
+}
+
 /// Remote hosts in the Sessions picker: opening and managing them, and the connections doing so
 /// starts.
 #[derive(Clone, Debug)]
@@ -174,7 +181,7 @@ pub enum Msg {
     /// One handoff or completion paint for a node-owned visual fade, never a frame ticker.
     RefreshPaintLayers,
     #[cfg(feature = "native-pane")]
-    NativeAppFrame,
+    NativeApp(NativeAppEvent),
     SchedulePaintRefresh(std::time::Duration),
     ClosePalette,
     CommandPaletteHandoffFinished {

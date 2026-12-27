@@ -38,7 +38,7 @@ enum PostUpdateKind {
     Full,
     SessionOutputOnly,
     #[cfg(feature = "native-pane")]
-    NativeFrame,
+    NativeApp,
     /// A UI recording's own traffic: a painted frame, or one of its timers. Unless it ended the
     /// recording it changes nothing on screen, and the epilogue's timers and syncs would make every
     /// recorded frame schedule work that paints the next one.
@@ -66,8 +66,8 @@ pub(crate) fn handle_msg(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot
 
 fn post_update_kind(msg: &Msg) -> PostUpdateKind {
     #[cfg(feature = "native-pane")]
-    if matches!(msg, Msg::NativeAppFrame) {
-        return PostUpdateKind::NativeFrame;
+    if matches!(msg, Msg::NativeApp(_)) {
+        return PostUpdateKind::NativeApp;
     }
     if matches!(msg, Msg::SessionOutput { .. }) {
         PostUpdateKind::SessionOutputOnly
@@ -121,7 +121,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             Update::full()
         }
         #[cfg(feature = "native-pane")]
-        Msg::NativeAppFrame => crate::ops::native_app::present(ctx),
+        Msg::NativeApp(event) => crate::ops::native_app::handle(ctx, event),
         Msg::RefreshPaintLayers => Update::full(),
         Msg::SchedulePaintRefresh(delay) => Update::command_only(
             ctx.link()
@@ -1489,7 +1489,7 @@ fn post_update_sync(
     post_update: PostUpdateKind,
 ) -> Update {
     #[cfg(feature = "native-pane")]
-    if post_update == PostUpdateKind::NativeFrame && ctx.state.native_app.is_some() {
+    if post_update == PostUpdateKind::NativeApp && ctx.state.native_app.is_some() {
         // Painting a local app cannot change session state. On exit, run the usual focus
         // and layout repairs because the workspace has regained the column.
         return update;

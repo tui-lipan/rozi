@@ -63,7 +63,7 @@ pub(crate) fn forward_agent(
     mut request: ControlRequest,
     reply: Sender<ControlResponse>,
 ) -> Update {
-    // A read ends at once, so that its extension was active when it asked is enough.
+    // These end at once, so that the extension was active when it asked is enough.
     if matches!(
         request.command,
         ControlCommand::AgentQuestion { .. }

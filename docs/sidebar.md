@@ -147,7 +147,7 @@ activity.
 When an agent runs more than once in one project, its runs are listed beneath one row for the
 agent, titled by what each works on, with its state and elapsed time beneath. The agent's row shows
 its most urgent run's state, and selecting it collapses or expands the runs. Collapsed, it counts its
-runs by state, such as `▲1 ⠋2 ✓1`, leaving idle ones out.
+runs by state, such as `▲1 ⠋2 ●1`, leaving idle ones out.
 
 A run that its program keeps in the background, such as a background session of Claude Code, has an
 italic title and `⧉` on its second line. Focusing its pane does not show it; selecting the row does.

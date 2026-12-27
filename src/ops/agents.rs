@@ -234,7 +234,7 @@ pub(crate) fn overview(state: &crate::state::State) -> Vec<crate::control::Globa
         .into_iter()
         .map(|row| {
             let here = row.is_here();
-            let state_word = row.display_status().to_string();
+            let state_word = row.raw_status().to_string();
             let (target, pane, slot) = match row.location {
                 AgentLocation::Here { pane, row: slot } => {
                     (state.current().remote_target.clone(), pane, slot)
@@ -256,6 +256,7 @@ pub(crate) fn overview(state: &crate::state::State) -> Vec<crate::control::Globa
                 label: row.agent,
                 task: row.task,
                 state: state_word,
+                unseen: row.finished_unseen,
                 reason: row.reason,
                 blocker: row.blocker,
                 project: row.project,
@@ -756,7 +757,7 @@ mod tests {
             .expect("background published row in overview");
         assert_eq!(bg.blocker, None);
 
-        // Seen `done` agents read as `idle` in `overview`, while unseen finishes read as `done`.
+        // `overview` keeps the reported state and says beside it whether the finish was looked at.
         let seen_done = crate::session::protocol::AgentSummary {
             reference: crate::session::protocol::AgentRef::for_test(9, 1, None),
             session: "backend".into(),
@@ -788,15 +789,15 @@ mod tests {
             overview
                 .iter()
                 .find(|agent| agent.task.as_deref() == Some("Seen finish"))
-                .map(|agent| agent.state.as_str()),
-            Some("idle")
+                .map(|agent| (agent.state.as_str(), agent.unseen)),
+            Some(("done", false))
         );
         assert_eq!(
             overview
                 .iter()
                 .find(|agent| agent.task.as_deref() == Some("Unseen finish"))
-                .map(|agent| agent.state.as_str()),
-            Some("done")
+                .map(|agent| (agent.state.as_str(), agent.unseen)),
+            Some(("idle", true))
         );
     }
 

@@ -2479,9 +2479,12 @@ pub struct GlobalAgentInfo {
     /// What the agent works on, when it named its work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// `working`, `blocked`, `done`, `idle`, or a publisher's own word. `done` covers a finished
-    /// run the user has not looked at yet.
+    /// `working`, `blocked`, `done`, `idle`, `error`, or a publisher's own word, as the agent
+    /// reported it. Looking at the agent does not change it; see [`Self::unseen`].
     pub state: String,
+    /// The agent is idle or done after a run the user has not looked at yet.
+    #[serde(default)]
+    pub unseen: bool,
     /// Why the agent is in its state, as it said (`Permission required`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

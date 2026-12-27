@@ -107,6 +107,9 @@ pub unsafe fn run_desktop(
     platform::desktop_identity::set()?;
     platform::desktop_drop::init();
 
+    if resume.is_some() {
+        platform::paths::refresh_desktop_restart_path();
+    }
     let bootstrap = platform::paths::find_bootstrap_desktop_companion()?;
     let environment_warning = platform::login_environment::prepare_desktop_environment(&bootstrap)
         .err()

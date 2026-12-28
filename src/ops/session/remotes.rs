@@ -353,43 +353,61 @@ fn show_host_tab(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
     let Some(picker) = ctx.state.session_picker.as_mut() else {
         return;
     };
-    if picker.tab.remote_target() != Some(target) {
+    let kept = if picker.tab.remote_target() == Some(target) {
+        picker.selected_entry().is_some()
+    } else {
         let visit = HostVisit {
             target: target.clone(),
             from: picker.tab.clone(),
             query: picker.input.text().to_string(),
             launcher_scope: ctx.state.launcher_scope.clone(),
         };
-        picker.switch_tab(SessionPickerTab::Host(Some(target.clone())));
+        let kept = picker.switch_tab(SessionPickerTab::Host(Some(target.clone())));
         picker.visit = Some(visit);
-    }
+        kept
+    };
     picker.input.set_text(String::new());
     picker.opened_host = Some(target.clone());
-    let listed = picker.selected_entry().is_some();
     scope_launcher_to(ctx, target);
     // Its remembered sessions had no tab to be listed on until now.
     crate::update::hosts::publish_rows(ctx, target);
-    if !listed {
-        highlight_likely_session(ctx, target);
+    if !kept {
+        highlight_likely_session(ctx, Some(target));
     }
     ctx.state.commands_dirty = true;
     crate::ops::focus::request_session_picker_focus(ctx);
 }
 
-/// Put the highlight where the user most likely wants to go on `target`: the session they last used
-/// there, or else the first one running.
-fn highlight_likely_session(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
-    let last = crate::session::read_last_session(Some(target));
+/// Put the highlight where the user most likely wants to go on `target`, or on this machine without
+/// one: the session they last used there, or else the first one running.
+///
+/// The sessions this client holds come before the saved one, which another client may have written.
+pub(crate) fn highlight_likely_session(ctx: &mut Context<AppRoot>, target: Option<&RemoteTarget>) {
+    let state = &ctx.state;
+    let held = state
+        .parked_by_recency()
+        .into_iter()
+        .filter_map(|id| state.background.get(&id));
+    let last_used: Vec<String> = std::iter::once(state.current())
+        .chain(held)
+        .filter(|attachment| attachment.remote_target.as_ref() == target)
+        .filter_map(|attachment| attachment.session_name.clone())
+        .chain(crate::session::read_last_session(target))
+        .collect();
     let Some(picker) = ctx.state.session_picker.as_mut() else {
         return;
     };
     let on_host = |entry: &crate::session::discovery::DiscoveredSession| {
-        entry.remote_target.as_ref() == Some(target)
+        entry.remote_target.as_ref() == target
     };
-    let index = picker
-        .entries
+    let index = last_used
         .iter()
-        .position(|entry| on_host(entry) && Some(&entry.name) == last.as_ref())
+        .find_map(|name| {
+            picker
+                .entries
+                .iter()
+                .position(|entry| on_host(entry) && &entry.name == name)
+        })
         .or_else(|| {
             picker.entries.iter().position(|entry| {
                 on_host(entry)
@@ -688,17 +706,7 @@ fn host_reached(
         .live_sessions
         .retain(|row| row.remote_target.as_ref() != Some(target));
     ctx.state.remote.live_sessions.extend(rows);
-    // A tab with nothing remembered had nothing to highlight until now.
-    let first_look = picker_shows(&ctx.state, target)
-        && ctx
-            .state
-            .session_picker
-            .as_ref()
-            .is_some_and(|picker| picker.selected_entry().is_none());
     crate::update::hosts::publish_rows(ctx, target);
-    if first_look {
-        highlight_likely_session(ctx, target);
-    }
 }
 
 /// Reopen the session `startup = "last"` remembered, if the host still lists it and the user is

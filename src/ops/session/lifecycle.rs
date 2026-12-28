@@ -196,8 +196,11 @@ pub(crate) fn select_session_picker_tab(ctx: &mut Context<AppRoot>, index: usize
     let Some(picker) = ctx.state.session_picker.as_mut() else {
         return Update::none();
     };
-    picker.switch_tab(tab.clone());
+    let kept = picker.switch_tab(tab.clone());
     picker.input.set_text(String::new());
+    if !kept && let SessionPickerTab::Host(target) = &tab {
+        super::remotes::highlight_likely_session(ctx, target.as_ref());
+    }
     if ctx.state.is_launcher()
         && let SessionPickerTab::Host(target) = tab
     {
@@ -213,16 +216,22 @@ pub(crate) fn open_session_picker(ctx: &mut Context<AppRoot>) -> Update {
     // recurring watcher refreshes local state only; contacting a host takes opening it.
     let rows = immediate_picker_rows(ctx);
     let mut picker = SessionPickerState::new(rows);
-    picker.tab = initial_session_picker_tab(&ctx.state);
+    let tab = initial_session_picker_tab(&ctx.state);
+    picker.tab = tab.clone();
     picker.keep_selection_in_tab();
-    if let Some(pos) = picker
+    let current = picker
         .entries
         .iter()
-        .position(|entry| session_row_is_current(&ctx.state, entry))
-    {
-        picker.selected = pos;
+        .position(|entry| session_row_is_current(&ctx.state, entry));
+    if let Some(index) = current {
+        picker.selected = index;
     }
     ctx.state.session_picker = Some(picker);
+    if current.is_none()
+        && let SessionPickerTab::Host(target) = &tab
+    {
+        super::remotes::highlight_likely_session(ctx, target.as_ref());
+    }
     ctx.state.show_session_picker = true;
     if let Some(link) = ctx.state.command_link.clone() {
         super::remotes::read_ssh_config(link);
@@ -247,19 +256,34 @@ pub(crate) fn open_startup_session_picker(
     ctx: &mut Context<AppRoot>,
     highlight: Option<String>,
 ) -> u64 {
+    let tab = initial_session_picker_tab(&ctx.state);
+    open_startup_session_picker_tab(ctx, tab, highlight)
+}
+
+fn open_startup_session_picker_tab(
+    ctx: &mut Context<AppRoot>,
+    tab: SessionPickerTab,
+    highlight: Option<String>,
+) -> u64 {
     let rows = immediate_picker_rows(ctx);
     let mut picker = SessionPickerState::new(rows);
-    picker.tab = initial_session_picker_tab(&ctx.state);
+    picker.tab = tab.clone();
     picker.keep_selection_in_tab();
-    if let Some(highlight) = highlight
-        && let Some(index) = picker
+    let highlighted = highlight.and_then(|name| {
+        picker
             .entries
             .iter()
-            .position(|entry| entry.name == highlight && picker.in_tab(entry))
-    {
+            .position(|entry| entry.name == name && picker.in_tab(entry))
+    });
+    if let Some(index) = highlighted {
         picker.selected = index;
     }
     ctx.state.session_picker = Some(picker);
+    if highlighted.is_none()
+        && let SessionPickerTab::Host(target) = &tab
+    {
+        super::remotes::highlight_likely_session(ctx, target.as_ref());
+    }
     ctx.state.show_session_picker = true;
     ctx.state.session_picker_epoch = ctx.state.session_picker_epoch.wrapping_add(1);
     ctx.state.commands_dirty = true;
@@ -280,11 +304,10 @@ pub(crate) fn open_startup_session_picker_on(
     // into the picker, it is saved once it is reached.
     super::seed_host_registry(ctx);
     super::remotes::list_unsaved_host(ctx, &target);
-    let epoch = open_startup_session_picker(ctx, highlight);
+    let tab = SessionPickerTab::Host(Some(target.clone()));
+    let epoch = open_startup_session_picker_tab(ctx, tab, highlight);
     if let Some(picker) = ctx.state.session_picker.as_mut() {
-        picker.tab = SessionPickerTab::Host(Some(target.clone()));
         picker.opened_host = Some(target);
-        picker.keep_selection_in_tab();
     }
     epoch
 }

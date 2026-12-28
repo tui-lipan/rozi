@@ -383,8 +383,8 @@ Saving the config applies font changes in an open window. The window keeps
 its pixel dimensions and its panes reflow. On macOS, use Cmd+Plus, Cmd+Minus,
 and Cmd+0 to zoom in, out, or reset. On Linux and Windows, use Ctrl with the
 same keys. Equals and Shift+Equals also zoom in. Each step is one point.
-Zoom belongs to the current window and resets when its base font changes. A new window starts at
-the zoom of the window you open it from.
+These keys change `size`, the font size shown in Settings. Rozi saves it when you stop pressing
+them, so it survives a relaunch and applies to every open window. Reset returns to the default of 12.
 
 Rebind `zoom-in`, `zoom-out`, and `zoom-reset` in `[keys]`. Set an entry to
 `"none"` to pass its default keys through to the pane. If you have enabled

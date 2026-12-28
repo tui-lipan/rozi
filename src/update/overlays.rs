@@ -838,6 +838,7 @@ fn apply_settings_number(
             }
         }
         (DesktopSize, &[Decimal(points)]) => {
+            ctx.state.font_size_unsaved = None;
             if let Err(error) = persist_desktop_setting(
                 ctx,
                 crate::state::DesktopSetting::Size,

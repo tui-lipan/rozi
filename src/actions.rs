@@ -621,17 +621,7 @@ fn dispatch_action(
         Action::RenamePane => open_rename_pane(ctx),
         Action::RenameWorkspace => crate::ops::identity::open_rename_workspace(ctx),
         Action::Paste => paste_from_focused_pane(ctx),
-        Action::Zoom(zoom) => {
-            if let Err(error) = ctx.host().zoom_window(zoom) {
-                return crate::pane::pty_events::notify_error(
-                    ctx,
-                    "Window zoom",
-                    error.to_string(),
-                )
-                .update();
-            }
-            Update::none()
-        }
+        Action::Zoom(zoom) => crate::ops::font_size::zoom(ctx, zoom),
         Action::NewWindow => crate::ops::window::open_new_window(ctx),
         Action::TearOffPane => {
             let Some(id) = ctx.state.focused_pane() else {

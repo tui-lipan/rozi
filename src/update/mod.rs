@@ -305,6 +305,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::ReleaseNotesTab(index) => crate::ops::release_notes::select_tab(ctx, index),
         Msg::CloseSettingsNumberEditor => overlays::close_settings_number_editor(ctx),
         Msg::DesktopSettingsSaved => crate::ops::config::reload_config_quiet(ctx),
+        Msg::FontSizeRested(changed) => crate::ops::font_size::rested(ctx, changed),
         Msg::SettingsNumberChanged(field, event) => {
             overlays::settings_number_changed(ctx, field, event)
         }

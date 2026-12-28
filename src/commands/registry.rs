@@ -563,6 +563,9 @@ pub(crate) fn action_disabled_reason(action: Action, state: &State) -> Option<St
             return Some("attached read-only".to_string());
         }
     }
+    if action == Action::PairPhone && state.current().is_guest_session() {
+        return Some("only the session owner can let a phone in".to_string());
+    }
     if action == Action::RequestControl
         && state
             .current()
@@ -2313,13 +2316,14 @@ mod tests {
         assert_eq!(capability_disabled_reason(required, None), None);
         assert_eq!(capability_disabled_reason(None, Some(&without)), None);
         // Every built-in action is baseline of this wire generation, except those that need a
-        // newer session: listing the requests only it sends, sharing, and minimizing.
+        // newer session: listing the requests only it sends, sharing, pairing, and minimizing.
         for command in crate::commands::BUILTIN_COMMANDS {
             let expected = match command.action {
                 crate::input::Action::OpenAgentConversations => {
                     Some(Capability::AgentRequestUpdates)
                 }
                 crate::input::Action::OpenSharing => Some(Capability::SessionSharing),
+                crate::input::Action::PairPhone => Some(Capability::PhonePairing),
                 crate::input::Action::MinimizePane
                 | crate::input::Action::RestoreMinimized
                 | crate::input::Action::ToggleMinimizeAll => Some(Capability::MinimizedPanes),

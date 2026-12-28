@@ -1,81 +1,134 @@
 //! `rozi pair`: shows a code that lets a phone sign in to this host over SSH.
 
+use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tui_lipan::prelude::*;
-use tui_lipan::{QrCode, QrEcc};
+use tui_lipan::{QrCode, QrEcc, TransitionConfig};
 
 use super::args::PairCli;
 use crate::pairing::{self, Offer, Pairing};
 
 /// How often it looks for the phone's answer.
 const LOOK: Duration = Duration::from_millis(250);
+/// The code turns green before the phone's name takes its place, which then stays for a moment.
+const GREEN: Duration = Duration::from_millis(700);
+const GOODBYE: Duration = Duration::from_secs(4);
+/// The time left is worth a look from here on.
+const SOON: Duration = Duration::from_secs(30);
 
 /// Set when the process is asked to end, so that it takes the key back first.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
-    if cfg!(not(unix)) {
-        return Err(
-            "pairing works on Linux, macOS and NetBSD. On Windows, add the key that the phone shows to `authorized_keys` by hand."
-                .into(),
-        );
-    }
-    let offer = Offer::find(cli.hosts, cli.port)?;
-    let keys = match cli.authorized_keys {
-        Some(path) => std::path::absolute(path).map_err(|error| error.to_string())?,
-        None => PathBuf::from(crate::platform::paths::home_directory().ok_or("HOME is not set")?)
-            .join(".ssh/authorized_keys"),
-    };
-    let env = crate::platform::paths::PlatformEnv::from_process();
-    let state = crate::platform::paths::private_state_dir(&env)
-        .map_err(|error| format!("could not use the state directory: {error}"))?;
     let stop = Box::new(|| STOPPED.store(true, Ordering::Relaxed));
     crate::platform::server_lifecycle::on_hangup(stop).map_err(|error| error.to_string())?;
-    let pairing = Pairing::open(state.join("pairing"), keys.clone()).map_err(|error| {
-        format!(
-            "could not let a phone in through {}: {error}",
-            keys.display()
-        )
-    })?;
-    let pairing = Rc::new(pairing);
-    let link = offer.link(pairing.secret());
-    if cli.link || !std::io::stdout().is_terminal() {
-        println!("{link}");
-        std::io::stdout()
-            .flush()
-            .map_err(|error| error.to_string())?;
-        crate::platform::server_lifecycle::interrupt_is_hangup()
-            .map_err(|error| error.to_string())?;
-        while !is_over(&pairing) {
-            std::thread::sleep(LOOK);
-        }
+    let end = if cli.link || !std::io::stdout().is_terminal() {
+        wait_beside_link(&cli)?
     } else {
+        let end = Rc::new(RefCell::new(End::Cancelled));
         App::new()
             .mount(PairScreen {
-                pairing: pairing.clone(),
-                link: link.into(),
-                place: format!("{}@{}", offer.user, offer.addresses[0]).into(),
+                cli: Arc::new(cli),
+                end: end.clone(),
             })
             .run()
             .map_err(|error| error.to_string())?;
-    }
-    match pairing.paired() {
-        Some(phone) => {
-            eprintln!(
-                "Paired with {phone}. It can sign in as {} from now on.",
-                offer.user
-            );
+        end.replace(End::Cancelled)
+    };
+    match end {
+        End::Paired { phone, user } => {
+            eprintln!("Paired with {phone}. It can sign in as {user} from now on.");
             Ok(())
         }
-        None if pairing.left().is_zero() => {
+        End::RanOut => {
             Err("no phone answered in time. Run `rozi pair` again for a new code.".into())
         }
-        None => Err("cancelled. The code is no longer valid.".into()),
+        End::Failed(error) => Err(error),
+        End::Cancelled => Err("cancelled. The code is no longer valid.".into()),
+    }
+}
+
+/// How a pairing ended.
+enum End {
+    Paired { phone: String, user: String },
+    RanOut,
+    Failed(String),
+    Cancelled,
+}
+
+/// A pairing a phone can answer now.
+struct Open {
+    pairing: Pairing,
+    link: Arc<str>,
+    user: String,
+    place: Arc<str>,
+}
+
+impl Open {
+    /// Asks this machine and its SSH server, so it can take some seconds.
+    fn new(cli: &PairCli) -> std::result::Result<Self, String> {
+        if cfg!(not(unix)) {
+            return Err(
+                "A code works on Linux, macOS and NetBSD. On Windows, add the key that the phone shows to `authorized_keys` by hand."
+                    .into(),
+            );
+        }
+        let offer = Offer::find(cli.hosts.clone(), cli.port)?;
+        let keys = match &cli.authorized_keys {
+            Some(path) => std::path::absolute(path).map_err(|error| error.to_string())?,
+            None => {
+                PathBuf::from(crate::platform::paths::home_directory().ok_or("HOME is not set")?)
+                    .join(".ssh/authorized_keys")
+            }
+        };
+        let env = crate::platform::paths::PlatformEnv::from_process();
+        let state = crate::platform::paths::private_state_dir(&env)
+            .map_err(|error| format!("could not use the state directory: {error}"))?;
+        let pairing = Pairing::open(state.join("pairing"), keys.clone()).map_err(|error| {
+            format!(
+                "could not let a phone in through {}: {error}",
+                keys.display()
+            )
+        })?;
+        Ok(Self {
+            link: offer.link(pairing.secret())?.into(),
+            pairing,
+            place: format!("{}@{}", offer.user, offer.addresses[0]).into(),
+            user: offer.user,
+        })
+    }
+
+    fn end(&self) -> Option<End> {
+        if let Some(phone) = self.pairing.paired() {
+            let user = self.user.clone();
+            return Some(End::Paired { phone, user });
+        }
+        self.pairing.left().is_zero().then_some(End::RanOut)
+    }
+}
+
+/// For a terminal that cannot show a code, and for scripts.
+fn wait_beside_link(cli: &PairCli) -> std::result::Result<End, String> {
+    let open = Open::new(cli)?;
+    println!("{}", open.link);
+    std::io::stdout()
+        .flush()
+        .map_err(|error| error.to_string())?;
+    crate::platform::server_lifecycle::interrupt_is_hangup().map_err(|error| error.to_string())?;
+    loop {
+        if let Some(end) = open.end() {
+            return Ok(end);
+        }
+        if STOPPED.load(Ordering::Relaxed) {
+            return Ok(End::Cancelled);
+        }
+        std::thread::sleep(LOOK);
     }
 }
 
@@ -88,23 +141,34 @@ pub(crate) fn run_pair_accept_cli(ticket: PathBuf) -> std::result::Result<(), St
     Ok(())
 }
 
-fn is_over(pairing: &Pairing) -> bool {
-    STOPPED.load(Ordering::Relaxed) || pairing.left().is_zero() || pairing.paired().is_some()
+struct PairScreen {
+    cli: Arc<PairCli>,
+    /// What to say in the terminal once the screen is gone.
+    end: Rc<RefCell<End>>,
 }
 
-struct PairScreen {
-    pairing: Rc<Pairing>,
-    link: std::sync::Arc<str>,
-    place: std::sync::Arc<str>,
+#[derive(Default)]
+enum Stage {
+    #[default]
+    Opening,
+    Open(Open),
+    Paired {
+        open: Open,
+        phone: String,
+        since: Instant,
+    },
+    /// Nothing more comes of it, and why.
+    Over(String),
 }
 
 #[derive(Default)]
 struct State {
+    stage: Stage,
     copied: bool,
 }
 
-#[derive(Clone, Debug)]
 enum Msg {
+    Opened(Box<std::result::Result<Open, String>>),
     Look,
 }
 
@@ -124,23 +188,55 @@ impl Component for PairScreen {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        Update::command_only(look_again(ctx))
+        let cli = self.cli.clone();
+        Update::command_only(ctx.link().command(move |link| {
+            // Looking goes on until the end, for the process can be asked to stop at any time.
+            link.send(Msg::Look);
+            link.send(Msg::Opened(Box::new(Open::new(&cli))));
+        }))
     }
 
-    fn update(&mut self, Msg::Look: Msg, ctx: &mut Context<Self>) -> Update {
-        if is_over(&self.pairing) {
-            ctx.quit();
-            return Update::none();
+    fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            Msg::Opened(opened) => {
+                ctx.state.stage = match *opened {
+                    Ok(open) => Stage::Open(open),
+                    Err(error) => {
+                        self.end.replace(End::Failed(error.clone()));
+                        Stage::Over(error)
+                    }
+                };
+                Update::full()
+            }
+            Msg::Look => {
+                self.look(ctx);
+                Update::render_with_command(look_again(ctx))
+            }
         }
-        Update::render_with_command(look_again(ctx))
     }
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        let stage = &ctx.state.stage;
         match key.code {
+            _ if matches!(stage, Stage::Paired { .. }) => ctx.quit(),
             KeyCode::Char('q') | KeyCode::Esc => ctx.quit(),
             KeyCode::Char('c') if key.mods.ctrl => ctx.quit(),
             KeyCode::Char('c') => {
-                ctx.state.copied = ctx.clipboard().copy(&self.link).is_ok();
+                let Stage::Open(open) = stage else {
+                    return KeyUpdate::unhandled(Update::none());
+                };
+                ctx.state.copied = ctx.clipboard().copy(&open.link).is_ok();
+            }
+            KeyCode::Char('r') if matches!(stage, Stage::Over(_)) => {
+                ctx.state.stage = Stage::Opening;
+                ctx.state.copied = false;
+                self.end.replace(End::Cancelled);
+                let cli = self.cli.clone();
+                return KeyUpdate::handled(Update::render_with_command(ctx.link().command(
+                    move |link| {
+                        link.send(Msg::Opened(Box::new(Open::new(&cli))));
+                    },
+                )));
             }
             _ => return KeyUpdate::unhandled(Update::none()),
         }
@@ -148,57 +244,154 @@ impl Component for PairScreen {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        let viewport = ctx.viewport();
-        let room = (viewport.w, viewport.h);
-        let left = self.pairing.left().as_secs();
-        let words = Words {
-            place: self.place.clone(),
-            left: format!("{}:{:02} left", left / 60, left % 60),
-            copied: ctx.state.copied,
-        };
-        let code = |margin| {
-            QrCode::new(self.link.clone())
-                .ecc(QrEcc::Low)
-                .quiet_zone(margin)
-        };
-        // The widest margin there is room for, first with the words above and below.
-        let shown = MARGINS.into_iter().find_map(|margin| {
-            let size = code(margin).size()?;
-            Shape::of(size, room).map(|shape| (code(margin), shape))
-        });
-        let content: Element = match shown {
-            Some((code, Shape::Stacked)) => VStack::new()
-                .align(Align::Center)
-                .children(words.around(Some(code.into())))
+        let dim = Style::new().dim();
+        let line = |text: &str, style| -> Element { Text::new(text).style(style).into() };
+        let green = ctx.transition(
+            "green",
+            if matches!(ctx.state.stage, Stage::Paired { .. }) {
+                1.0_f32
+            } else {
+                0.0
+            },
+            TransitionConfig {
+                duration: GREEN / 2,
+                ..TransitionConfig::default()
+            },
+        );
+        let content = match &ctx.state.stage {
+            Stage::Opening => Spinner::new()
+                .label("Looking for a way into this machine")
+                .label_style(dim)
                 .into(),
-            Some((code, Shape::Beside)) => HStack::new()
+            Stage::Open(open) => code_view(open, ctx.state.copied, ctx.viewport(), 0.0),
+            Stage::Paired { open, since, .. } if since.elapsed() < GREEN => {
+                code_view(open, false, ctx.viewport(), green)
+            }
+            Stage::Paired { open, phone, .. } => VStack::new()
                 .align(Align::Center)
-                .gap(GAP)
-                .child(code)
-                .child(
-                    VStack::new()
-                        .width(Length::Px(BESIDE))
-                        .children(words.around(None)),
-                )
+                .children([
+                    line(&format!("✓ {phone} is in"), Style::new().fg(PAIRED).bold()),
+                    line("", dim),
+                    line(
+                        &format!("It can sign in as {} from now on.", open.user),
+                        Style::new(),
+                    ),
+                    line("any key closes", dim),
+                ])
                 .into(),
-            None => {
-                let (width, height) = code(MARGINS[MARGINS.len() - 1]).size().unwrap_or_default();
-                let warning = format!(
-                    "The code needs {}x{height} cells, and there are {}x{}.\n\
-                     Make the window larger or its text smaller.",
-                    width + GAP + BESIDE,
-                    room.0,
-                    room.1
-                );
-                let warning = Text::new(warning).style(Style::new().fg(Color::Yellow));
+            Stage::Over(why) => {
+                let width = ctx.viewport().w.saturating_sub(4).clamp(1, 60);
+                let why = Text::new(why.clone()).overflow(Overflow::Wrap);
                 VStack::new()
-                    .align(Align::Center)
-                    .children(words.around(Some(warning.into())))
+                    .width(Length::Px(width))
+                    .children([
+                        why.into(),
+                        line("", dim),
+                        line("r try again  ·  q close", dim),
+                    ])
                     .into()
             }
         };
         Center::new().child(content).into()
     }
+}
+
+impl PairScreen {
+    /// Moves on when a phone answered or the time is up.
+    fn look(&self, ctx: &mut Context<Self>) {
+        if STOPPED.load(Ordering::Relaxed) {
+            return ctx.quit();
+        }
+        if let Stage::Paired { since, .. } = &ctx.state.stage {
+            if since.elapsed() > GOODBYE {
+                ctx.quit();
+            }
+            return;
+        }
+        let Stage::Open(open) = &ctx.state.stage else {
+            return;
+        };
+        let Some(end) = open.end() else { return };
+        let Stage::Open(open) = std::mem::take(&mut ctx.state.stage) else {
+            return;
+        };
+        ctx.state.stage = match &end {
+            End::Paired { phone, .. } => Stage::Paired {
+                open,
+                phone: phone.clone(),
+                since: Instant::now(),
+            },
+            // Dropping the pairing takes its key back.
+            _ => Stage::Over("No phone answered in time, so the code is no longer valid.".into()),
+        };
+        self.end.replace(end);
+    }
+}
+
+/// Dark enough for the code to stay readable while it turns.
+const PAIRED: Color = Color::Rgb(0x2e, 0xa0, 0x43);
+
+/// The code with the widest margin there is room for, and as many words as fit.
+fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
+    let room = (viewport.w, viewport.h);
+    let left = open.pairing.left();
+    let words = Words {
+        place: open.place.clone(),
+        left: format!("{}:{:02} left", left.as_secs() / 60, left.as_secs() % 60),
+        soon: left < SOON,
+        copied,
+    };
+    let code = |margin| {
+        QrCode::new(open.link.clone())
+            .ecc(QrEcc::Low)
+            .quiet_zone(margin)
+            .dark(Color::Rgb(0, 0, 0).blend_toward(PAIRED, green))
+            // A theme may give the terminal another white.
+            .light(Color::Rgb(255, 255, 255))
+    };
+    let Some((code, shape)) =
+        fitting(|margin| code(margin).size(), room).map(|(margin, shape)| (code(margin), shape))
+    else {
+        let (width, height) = code(MARGINS[MARGINS.len() - 1]).size().unwrap_or_default();
+        let warning = format!(
+            "The code needs {width}x{height} cells, and there are {}x{}.\n\
+             Make the window larger or its text smaller.",
+            room.0, room.1
+        );
+        let warning = Text::new(warning).style(Style::new().fg(Color::Yellow));
+        return VStack::new()
+            .align(Align::Center)
+            .children(words.around(Some(warning.into())))
+            .into();
+    };
+    match shape {
+        Shape::Stacked => VStack::new()
+            .align(Align::Center)
+            .children(words.around(Some(code.into())))
+            .into(),
+        Shape::Beside => HStack::new()
+            .align(Align::Center)
+            .gap(GAP)
+            .child(code)
+            .child(
+                VStack::new()
+                    .width(Length::Px(BESIDE))
+                    .height(Length::Auto)
+                    .children(words.around(None)),
+            )
+            .into(),
+        Shape::Alone => code.into(),
+    }
+}
+
+/// Words matter more than a wide margin, and the code more than words.
+fn fitting(size: impl Fn(u16) -> Option<(u16, u16)>, room: (u16, u16)) -> Option<(u16, Shape)> {
+    let fits = |margin| Some((margin, Shape::of(size(margin)?, room)?));
+    let with_words = |margin| fits(margin).filter(|(_, shape)| *shape != Shape::Alone);
+    MARGINS
+        .into_iter()
+        .find_map(with_words)
+        .or_else(|| MARGINS.into_iter().find_map(fits))
 }
 
 /// Four is what the standard asks for. Phones read a code with less as well.
@@ -213,6 +406,8 @@ const GAP: u16 = 2;
 enum Shape {
     Stacked,
     Beside,
+    /// Without any words.
+    Alone,
 }
 
 impl Shape {
@@ -222,6 +417,8 @@ impl Shape {
             Some(Self::Stacked)
         } else if width + GAP + BESIDE <= room.0 && height <= room.1 {
             Some(Self::Beside)
+        } else if width <= room.0 && height <= room.1 {
+            Some(Self::Alone)
         } else {
             None
         }
@@ -229,8 +426,10 @@ impl Shape {
 }
 
 struct Words {
-    place: std::sync::Arc<str>,
+    place: Arc<str>,
     left: String,
+    /// Not much is left.
+    soon: bool,
     copied: bool,
 }
 
@@ -257,7 +456,13 @@ impl Words {
             Text::new(self.place.clone())
                 .overflow(Overflow::Ellipsis)
                 .into(),
-            Text::new(self.left.clone()).into(),
+            Text::new(self.left.clone())
+                .style(if self.soon {
+                    Style::new().fg(Color::Yellow)
+                } else {
+                    Style::new()
+                })
+                .into(),
             Text::new(format!("c {copy}  ·  q cancel"))
                 .style(dim)
                 .into(),
@@ -272,17 +477,21 @@ mod tests {
 
     #[test]
     fn a_common_code_fits_a_small_terminal() {
-        // Three addresses and names of a usual length.
-        let link = format!("rozi://pair?{}", "x".repeat(140));
-        let size = |margin| {
-            QrCode::new(link.clone())
-                .ecc(QrEcc::Low)
-                .quiet_zone(margin)
-                .size()
-                .unwrap()
+        // Two addresses, and a user and a name of a usual length.
+        let link = format!("ROZI://PAIR/{}", "A7".repeat(50));
+        let shape = |room| {
+            let size = |margin| {
+                QrCode::new(link.clone())
+                    .ecc(QrEcc::Low)
+                    .quiet_zone(margin)
+                    .size()
+            };
+            fitting(size, room)
         };
-        assert_eq!(Shape::of(size(1), (80, 24)), Some(Shape::Beside));
-        assert_eq!(Shape::of(size(4), (80, 40)), Some(Shape::Stacked));
-        assert_eq!(Shape::of(size(1), (60, 24)), None);
+        assert_eq!(shape((80, 24)), Some((4, Shape::Beside)));
+        assert_eq!(shape((80, 40)), Some((4, Shape::Stacked)));
+        assert_eq!(shape((40, 20)), Some((2, Shape::Alone)));
+        assert_eq!(shape((35, 18)), Some((1, Shape::Alone)));
+        assert_eq!(shape((34, 18)), None);
     }
 }

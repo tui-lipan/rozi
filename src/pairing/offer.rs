@@ -4,12 +4,12 @@ use std::net::{IpAddr, UdpSocket};
 use std::time::Duration;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 
+use super::link::Link;
 use crate::platform::command::run_bounded_argv_command;
 
-const LINK: &str = "rozi://pair?";
 const ANSWER: Duration = Duration::from_secs(4);
 const MOST: usize = 256 * 1024;
 /// The app on macOS does not put it on `PATH`.
@@ -18,9 +18,9 @@ const TAILSCALE: [&str; 2] = [
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 ];
 
-/// Such as `ed25519`, and the first half of the key's SHA-256 fingerprint. Another key with the
+/// Its kind as in [`Link::key_kind`], and the first half of the key's SHA-256 fingerprint. Another key with the
 /// same half cannot be found, and the whole of it would make the code larger.
-type HostKey = (&'static str, [u8; 16]);
+type HostKey = (u8, [u8; 16]);
 
 /// Everything but the one-time key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,27 +75,18 @@ impl Offer {
         })
     }
 
-    /// As few characters as possible, for a code with large squares.
-    pub(crate) fn link(&self, secret: &[u8; 16]) -> String {
-        let mut query = url::form_urlencoded::Serializer::for_suffix(LINK.to_string(), LINK.len());
-        query.append_pair("v", "1");
-        query.append_pair("u", &self.user);
-        if self.port != 22 {
-            query.append_pair("p", &self.port.to_string());
+    /// What the code stands for.
+    pub(crate) fn link(&self, secret: &[u8; 16]) -> Result<String, String> {
+        Link {
+            key_kind: self.host_key.0,
+            fingerprint: &self.host_key.1,
+            secret,
+            port: self.port,
+            user: &self.user,
+            name: &self.name,
+            addresses: &self.addresses,
         }
-        for address in &self.addresses {
-            query.append_pair("h", address);
-        }
-        let (kind, fingerprint) = self.host_key;
-        query.append_pair(
-            "k",
-            &format!("{kind}.{}", URL_SAFE_NO_PAD.encode(fingerprint)),
-        );
-        query.append_pair("s", &URL_SAFE_NO_PAD.encode(secret));
-        if !self.name.is_empty() {
-            query.append_pair("n", &self.name);
-        }
-        query.finish()
+        .write()
     }
 }
 
@@ -107,27 +98,26 @@ const START: &str =
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const START: &str = "Start it, or name its port with --port.";
 
-/// Tailscale's name and address first, for they work away from home too.
+/// Tailscale's first, for it works away from home too.
 fn addresses() -> Vec<String> {
-    let mut found = tailscale();
+    let mut found = Vec::from_iter(tailscale());
     if let Some(local) = local_address() {
         found.push(local.to_string());
     }
-    let mut seen = std::collections::HashSet::new();
-    found.retain(|address| seen.insert(address.clone()));
+    found.dedup();
     found
 }
 
-fn tailscale() -> Vec<String> {
+fn tailscale() -> Option<String> {
     let arguments = ["status", "--json", "--peers=false"];
     TAILSCALE
         .iter()
         .find_map(|program| run_bounded_argv_command(program, &arguments, ANSWER, MOST).ok())
-        .map(|output| tailscale_addresses(&output.stdout))
-        .unwrap_or_default()
+        .and_then(|output| tailscale_address(&output.stdout))
 }
 
-fn tailscale_addresses(status: &[u8]) -> Vec<String> {
+/// Its IPv4 address never changes, and takes the least room in a code.
+fn tailscale_address(status: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Status {
@@ -142,23 +132,16 @@ fn tailscale_addresses(status: &[u8]) -> Vec<String> {
         #[serde(rename = "TailscaleIPs", default)]
         addresses: Vec<IpAddr>,
     }
-    let Ok(status) = serde_json::from_slice::<Status>(status) else {
-        return Vec::new();
-    };
+    let status = serde_json::from_slice::<Status>(status).ok()?;
     if status.backend_state != "Running" {
-        return Vec::new();
+        return None;
     }
-    let name = status.this.name.trim_end_matches('.').to_string();
-    let address = status
-        .this
-        .addresses
-        .iter()
-        .find(|address| address.is_ipv4());
-    [name]
-        .into_iter()
-        .filter(|name| !name.is_empty())
-        .chain(address.map(ToString::to_string))
-        .collect()
+    let mut addresses = status.this.addresses.iter();
+    let name = status.this.name.trim_end_matches('.');
+    addresses
+        .find(|address| address.is_ipv4())
+        .map(ToString::to_string)
+        .or_else(|| (!name.is_empty()).then(|| name.to_string()))
 }
 
 /// The address of the interface that leads to the network. Nothing is sent.
@@ -182,12 +165,12 @@ fn host_key(address: &str, port: u16) -> Option<HostKey> {
 /// The kind of key that phones ask for first, of those the host has.
 fn best_key(scanned: &str) -> Option<HostKey> {
     [
-        ("ssh-ed25519", "ed25519"),
-        ("ecdsa-sha2-nistp256", "ecdsa"),
-        ("ssh-rsa", "rsa"),
+        ("ssh-ed25519", 0),
+        ("ecdsa-sha2-nistp256", 1),
+        ("ssh-rsa", 2),
     ]
     .into_iter()
-    .find_map(|(kind, short)| {
+    .find_map(|(kind, number)| {
         let encoded = scanned
             .lines()
             .filter(|line| !line.starts_with('#'))
@@ -197,7 +180,7 @@ fn best_key(scanned: &str) -> Option<HostKey> {
                 _ => None,
             })?;
         Some((
-            short,
+            number,
             *Sha256::digest(STANDARD.decode(encoded).ok()?).first_chunk()?,
         ))
     })
@@ -208,29 +191,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_link_holds_what_the_phone_needs() {
-        let offer = Offer {
-            name: "work box".into(),
-            user: "ada".into(),
-            port: 2222,
-            addresses: vec!["workbox.tail.ts.net".into(), "fd7a::1".into()],
-            host_key: ("ed25519", [0xff; 16]),
-        };
-        assert_eq!(
-            offer.link(&[0; 16]),
-            "rozi://pair?v=1&u=ada&p=2222&h=workbox.tail.ts.net&h=fd7a%3A%3A1\
-             &k=ed25519._____________________w\
-             &s=AAAAAAAAAAAAAAAAAAAAAA&n=work+box"
-        );
-    }
-
-    #[test]
     fn the_fingerprint_is_the_one_ssh_keygen_prints() {
         let scanned = "# box:22 SSH-2.0-OpenSSH_10.0\n\
             box ssh-rsa AAAA\n\
             box ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGPKSUEcM0ZbAY7Wu/DzRt7yBnuqiFDl4gGjjgXjxWm0\n";
         let (kind, fingerprint) = best_key(scanned).unwrap();
-        assert_eq!(kind, "ed25519");
+        assert_eq!(kind, 0);
         assert_eq!(STANDARD.encode(fingerprint), "/GMpPSLSATpn+OyrZA6xAQ==");
         assert_eq!(best_key("# nothing answered\n"), None);
     }
@@ -242,11 +208,11 @@ mod tests {
                 r#"{{"BackendState":"{state}","Self":{{"DNSName":"box.tail.ts.net.","TailscaleIPs":["100.64.0.7","fd7a::7"]}}}}"#
             )
         };
-        assert_eq!(
-            tailscale_addresses(status("Running").as_bytes()),
-            ["box.tail.ts.net", "100.64.0.7"]
-        );
-        assert!(tailscale_addresses(status("Stopped").as_bytes()).is_empty());
-        assert!(tailscale_addresses(b"not running").is_empty());
+        let address = |status: &str| tailscale_address(status.as_bytes());
+        assert_eq!(address(&status("Running")).as_deref(), Some("100.64.0.7"));
+        assert_eq!(address(&status("Stopped")), None);
+        assert_eq!(address("not running"), None);
+        let new = status("Running").replace(r#""100.64.0.7","#, "");
+        assert_eq!(address(&new).as_deref(), Some("box.tail.ts.net"));
     }
 }

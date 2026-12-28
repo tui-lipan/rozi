@@ -140,11 +140,13 @@ pub enum Capability {
     /// [`super::AgentRecord`] and [`super::AgentSummary`]), accepts
     /// [`super::ClientMessage::MarkAgentSeen`], and serves the `agent-seen` control command.
     AgentSeen,
+    /// The server's rozi has `rozi pair`, which a client runs in a popup on the session's host.
+    PhonePairing,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 36] = [
+    pub const ALL: [Capability; 37] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -170,6 +172,7 @@ impl Capability {
         Capability::NativePaneSnapshot1,
         Capability::PaneFit,
         Capability::PaneProgramTitle,
+        Capability::PhonePairing,
         Capability::ProjectSummaries,
         Capability::RemoteAskerAddress,
         Capability::RuntimeMetrics,
@@ -199,6 +202,7 @@ impl Capability {
             Capability::AgentRequestUpdates => "agent-request-updates",
             Capability::PaneProgramTitle => "pane-program-title",
             Capability::PaneFit => "pane-fit",
+            Capability::PhonePairing => "phone-pairing",
             Capability::AgentAnswers => "agent-answers",
             Capability::AgentReplies => "agent-replies",
             Capability::AgentLaunch => "agent-launch",
@@ -257,7 +261,7 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentLaunch | Self::AgentSeen => "0.5.3",
+            Self::AgentLaunch | Self::AgentSeen | Self::PhonePairing => "0.5.3",
         }
     }
 

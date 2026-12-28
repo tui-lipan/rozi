@@ -1903,6 +1903,7 @@ dependencies = [
  "base64",
  "chrono",
  "criterion",
+ "data-encoding",
  "ed25519-dalek",
  "getrandom 0.4.4",
  "jsonschema",

@@ -89,6 +89,8 @@ unicode-segmentation = "1.13.3"
 getrandom = "0.4.3"
 # The one-time SSH key of `rozi pair`. relswap checks release signatures with the same version.
 ed25519-dalek = { version = "3", default-features = false }
+# Base32, for the code of `rozi pair`.
+data-encoding = { version = "2", default-features = false, features = ["alloc"] }
 url = "2.5.8"
 tempfile = "3.27.0"
 # Generates `docs/schema/rozi-control-v1.schema.json` from the control API types. Optional so a

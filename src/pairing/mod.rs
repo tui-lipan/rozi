@@ -10,6 +10,7 @@
 //! worth nothing, and the next pairing removes it.
 
 mod authorized_keys;
+mod link;
 mod offer;
 
 use std::fs::{self, File, TryLockError};
@@ -219,13 +220,13 @@ fn rewrite(path: &Path, change: impl FnOnce(&mut Vec<String>)) -> io::Result<()>
 
 /// As `ssh` makes `~/.ssh`. sshd ignores keys in a directory others can write to.
 fn create_private_directory(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(path)
     }
-    builder.create(path)
+    #[cfg(not(unix))]
+    fs::create_dir(path)
 }
 
 fn read_ticket(path: &Path) -> io::Result<Ticket> {
@@ -242,7 +243,8 @@ fn unix(time: SystemTime) -> u64 {
         .as_secs()
 }
 
-#[cfg(test)]
+// The command in `authorized_keys` cannot hold a Windows path, and nothing pairs there.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -306,7 +308,6 @@ mod tests {
         drop(next);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_new_file_is_private_and_a_linked_one_stays_linked() {
         use std::os::unix::fs::PermissionsExt;

@@ -711,6 +711,7 @@ fn dispatch_action(
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
         Action::OpenCollaborators => crate::ops::session::open_collaborators(ctx),
         Action::OpenSharing => crate::ops::sharing::open(ctx),
+        Action::PairPhone => crate::ops::popup::pair_phone(ctx),
         Action::RenameSession => crate::ops::session::open_rename_session(ctx),
         Action::NewTemporarySession => {
             if ctx.state.current().session_attached

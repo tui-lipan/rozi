@@ -541,23 +541,25 @@ session.
 
 `rozi pair` lets the rozi app on a phone sign in to this machine without copying a key by hand:
 
-1. Run `rozi pair` on the machine the phone should reach.
+1. Run `rozi pair` on the machine the phone should reach. Or pick **Pair a phone…** from the command
+   palette, which pairs the machine that the session on screen runs on.
 2. In the app, open **Hosts**, then **Add host**, and scan the code.
 
 The phone's own public key is added to `~/.ssh/authorized_keys`, under the phone's name. Delete its
 line there to end the access. A code works once and for five minutes, and stops working when you
 close `rozi pair`. Until then, whoever scans it can sign in as you, so do not share a picture of it.
 
-An SSH server must run on the machine. rozi puts its Tailscale name and address in the code when it
-has them, which also work away from home, and then its address in the local network. Use `--host` to
-name other addresses, once for each, and `--port` for an SSH server on another port:
+An SSH server must run on the machine. rozi puts its Tailscale address in the code when it has one,
+which also works away from home, and then its address in the local network. Use `--host` to name
+other addresses, once for each, and `--port` for an SSH server on another port:
 
 ```bash
 rozi pair --host box.example.com --port 2222
 ```
 
-`rozi pair --link` prints the link behind the code instead. Pairing is not available on Windows. Add
-the key the app shows to `authorized_keys` there.
+The code needs 35 by 18 cells, or a few more for long names. `rozi pair --link` prints the link
+behind it instead. Pairing is not available on Windows. Add the key the app shows to
+`authorized_keys` there.
 
 ## Port forwarding
 

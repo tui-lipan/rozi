@@ -17,6 +17,7 @@ pub(crate) mod extension_workers;
 pub(crate) mod extensions;
 pub(crate) mod extensions_manager;
 pub(crate) mod focus;
+pub(crate) mod font_size;
 pub(crate) mod git_diff;
 pub(crate) mod hints;
 pub(crate) mod identity;

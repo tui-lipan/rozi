@@ -85,6 +85,7 @@ pub(crate) fn leave_client(ctx: &mut Context<AppRoot>) -> Update {
 /// running does. Every path out of the client ends here.
 pub(crate) fn leave_client_now(ctx: &mut Context<AppRoot>, close_temporary: bool) -> Update {
     crate::ops::sidebar_memory::save_for_exit(&ctx.state);
+    let _ = crate::ops::font_size::save_unsaved(&mut ctx.state);
     clear_pending(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("detached"));
     crate::ops::popup::kill_if_open(ctx);
@@ -130,6 +131,7 @@ pub(crate) fn leave_for_relaunch(
     tokens: &std::collections::HashMap<crate::state::AttachmentId, String>,
 ) -> Update {
     crate::ops::sidebar_memory::save_for_exit(&ctx.state);
+    let _ = crate::ops::font_size::save_unsaved(&mut ctx.state);
     clear_pending(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("relaunched"));
     crate::ops::popup::kill_if_open(ctx);
@@ -235,6 +237,7 @@ pub(crate) fn detach_window(ctx: &mut Context<AppRoot>) -> Update {
 
 fn detach_client(ctx: &mut Context<AppRoot>, hangup: bool) -> Update {
     crate::ops::sidebar_memory::save_for_exit(&ctx.state);
+    let _ = crate::ops::font_size::save_unsaved(&mut ctx.state);
     crate::ops::session::flush_layout_commit(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("detached"));
     mark_session_detached(ctx, None);

@@ -354,6 +354,8 @@ pub struct State {
     /// A sidebar tab's settings picker, opened from Sidebar tabs or the command palette.
     pub tab_settings: Option<TabSettingsState>,
     pub show_settings: bool,
+    /// When the zoom keys last changed the font size, until that size is saved.
+    pub font_size_unsaved: Option<std::time::Instant>,
     /// Highlighted settings row. Drives the choice card and
     /// `initial_selected_item_index` while the overlay is open.
     pub settings_selected: Option<SettingsAction>,
@@ -868,6 +870,7 @@ impl State {
             sidebar_manager: None,
             tab_settings: None,
             show_settings: false,
+            font_size_unsaved: None,
             settings_selected: None,
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,

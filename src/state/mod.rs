@@ -411,6 +411,8 @@ pub struct State {
     pub search: Option<ScrollbackSearchState>,
     pub rename: Option<PaneRenameState>,
     pub context_menu: Option<ContextMenuState>,
+    /// The Spatial canvas cell a menu entry opens its pane at. Set only while the entry runs.
+    pub(crate) spatial_spawn_at: Option<(i32, i32)>,
     pub rename_session: Option<SessionRenameState>,
     pub save_profile_prompt: Option<SaveProfileState>,
     pub show_profile_picker: bool,
@@ -914,6 +916,7 @@ impl State {
             search: None,
             rename: None,
             context_menu: None,
+            spatial_spawn_at: None,
             rename_session: None,
             save_profile_prompt: None,
             show_profile_picker: false,

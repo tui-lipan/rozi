@@ -23,12 +23,26 @@ covers on screen, because a tile can be clipped or drawn smaller.
 code, so a pane opened by a script lands where the UI would put it.
 
 - Tiles never overlap. Overlap hides output and needs a stacking order, and floating panes already
-  offer both. A resize stops at the first neighbor for the same reason.
+  offer both. A resize stops at the first neighbor for the same reason, and a tile dropped on
+  others takes the nearest free place.
+- There is no drop preview. A tile lands where it is held, so the tile itself is the preview.
+- The menu on the background opens panes at the cell under the pointer when the menu opened, or at
+  the nearest free place to it.
 - The first switch to Spatial pushes the current tiles apart and keeps their sizes, so the arrangement
   stays recognizable. Tiles that lie on top of each other, as in Monocle, go into a grid.
 - Panes remember their places under other layouts. Coming back restores them and finds room only for
   new panes.
 - A closed tile leaves its gap, so the others stay where they were put. Tidying is a separate command.
+
+## Motion finer than a cell
+
+A place and an origin are whole cells, but a desktop window reports the pointer in pixels. Rounding
+each event would drop slow movement entirely, so the view keeps the fraction in `pan_rest` and a
+resize keeps it in `place_rest`. With full desktop effects tiles are drawn that far off the grid,
+and glide back onto it on release. A terminal has nothing to draw between cells.
+
+Under those effects a tile wears a floating pane's border, corners, shadow and opacity. It stays a
+tile in the layout document, so its grid still comes from its place.
 
 ## Older clients and servers
 

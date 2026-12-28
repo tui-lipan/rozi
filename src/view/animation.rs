@@ -203,6 +203,16 @@ pub(crate) fn float_settle_key(pane: crate::pane::id::PaneId) -> String {
     format!("rozi-float-settle-{pane}")
 }
 
+/// The offset, in cells, that a dropped Spatial tile still has to glide to its place.
+pub(crate) fn spatial_settle_key(pane: crate::pane::id::PaneId) -> String {
+    format!("rozi-spatial-settle-{pane}")
+}
+
+/// The offset, in cells, that a Spatial canvas is drawn off the cell grid during and after a pan.
+pub(crate) fn spatial_pan_key(workspace: crate::state::WorkspaceId) -> String {
+    format!("rozi-spatial-pan-{workspace:?}")
+}
+
 /// Rounded corners and a shadow for a floating pane at rest.
 pub(crate) fn floating_pane_chrome() -> tui_lipan::style::OverlayChrome {
     tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
@@ -246,6 +256,13 @@ pub(crate) fn rounds_tiles(
     const RESERVED: usize = 3;
     tiles_are_cards(ctx, border_mode)
         && panes + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
+}
+
+/// Whether `visible` Spatial tiles can all be drawn as the floating panes they behave like. Beyond
+/// what the host has surfaces for, all of them stay flat rather than some.
+pub(crate) fn floats_spatial_tiles(ctx: &Context<AppRoot>, visible: usize) -> bool {
+    const RESERVED: usize = 3;
+    desktop_effects(ctx) && visible + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
 }
 
 /// A deeper shadow for a pane the pointer is carrying.

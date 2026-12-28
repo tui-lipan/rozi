@@ -409,6 +409,9 @@ pub(crate) fn pane_frame_chrome(
         PaneKind::Floating | PaneKind::Popup => {
             ctx.state.config.pane.float_border_style.to_border_style()
         }
+        PaneKind::Spatial if animation::desktop_effects(ctx) => {
+            ctx.state.config.pane.float_border_style.to_border_style()
+        }
         PaneKind::Tiled | PaneKind::Spatial => ctx.state.config.pane.border_style.to_border_style(),
     };
     let mode_color = (focused

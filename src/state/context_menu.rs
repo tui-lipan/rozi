@@ -54,6 +54,9 @@ pub enum ContextMenuTarget {
     },
     Workspace(WorkspaceId),
     EmptyWorkspace(WorkspaceId),
+    /// The Spatial canvas between tiles, and the canvas cell under the pointer: what the menu opens
+    /// goes there.
+    SpatialCanvas(WorkspaceId, (i32, i32)),
     Session {
         identity: SessionIdentity,
         sidebar: bool,

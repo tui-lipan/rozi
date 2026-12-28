@@ -321,11 +321,7 @@ pub(crate) fn end_move(
         } else {
             let viewport = ctx.viewport();
             if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
-                if let Some((place, _)) = spatial_drop(&ctx.state, session, viewport)
-                    && let Some(pane) = active_pane_mut(&mut ctx.state, id)
-                {
-                    pane.place = Some(place);
-                }
+                drop_spatial_tile(ctx, session, viewport);
             } else {
                 drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
             }
@@ -356,8 +352,29 @@ pub(crate) fn hand_move_to_platform(ctx: &mut Context<AppRoot>) {
 /// `(x, y)`. A floating pane keeps its own place.
 pub(crate) fn place_dropped_pane(ctx: &mut Context<AppRoot>, id: PaneId, x: u16, y: u16) {
     let floating = active_pane_mut(&mut ctx.state, id).is_none_or(|pane| pane.floating);
-    if !floating {
-        let viewport = ctx.viewport();
+    if floating {
+        return;
+    }
+    let viewport = ctx.viewport();
+    if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
+        // The pointer carries the pane by its top-left corner.
+        let at = crate::ops::spatial::canvas_cell(&ctx.state, x, y, viewport);
+        let tile = workspace_tile_bounds(
+            ctx.state.layout_bounds(viewport),
+            ctx.state.layout_top_gap(),
+        );
+        let ws = ctx.state.active_workspace_mut();
+        let Some(pane) = ws.panes.iter_mut().find(|pane| pane.id == id) else {
+            return;
+        };
+        let size = pane.place.take().map(|place| (place.cols, place.rows));
+        let anchor = ws.focused_pane.filter(|focused| *focused != id);
+        let place = ws.free_place_at(at, size, anchor, (tile.w as u16, tile.h as u16));
+        if let Some(pane) = active_pane_mut(&mut ctx.state, id) {
+            pane.place = Some(place);
+        }
+        ctx.state.animation = GeometryAnimation::TileFloat;
+    } else {
         drop_tiled_pane_at(&mut ctx.state, id, x, y, viewport);
     }
 }
@@ -452,6 +469,7 @@ pub(crate) fn begin_resize(
         start_split_ratios: ctx.state.workspace_for(workspace).split_ratios.clone(),
         start_floating_rect,
         start_place: crate::layout::TileSource::place(ctx.state.workspace_for(workspace), id),
+        place_rest: FloatRect::default(),
         start_scrollable_width,
         start_scratch_height,
     });
@@ -579,9 +597,12 @@ fn resize_pane_state(
 
     let layout_kind = state.active_workspace_ref().layout_kind;
     if layout_kind == LayoutKind::Spatial {
-        state
+        let rest = state
             .active_workspace_mut()
             .resize_spatial(id, corner, dx, dy);
+        if let Some(session) = state.resizing_pane.as_mut() {
+            session.place_rest = rest;
+        }
         return;
     }
     if layout_kind == LayoutKind::Master {
@@ -905,7 +926,39 @@ pub(crate) fn drag_edge_scroll_tick(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-/// Resolve both preview and drop in the camera that began the move.
+/// Set a Spatial tile down where the pointer left it. Tiles snap beside a near neighbour and never
+/// overlap, so one released on top of others goes to the nearest free place.
+fn drop_spatial_tile(ctx: &mut Context<AppRoot>, session: MoveSession, viewport: Rect) {
+    let Some((place, landing)) = spatial_drop(&ctx.state, session, viewport) else {
+        return;
+    };
+    if let Some(pane) = active_pane_mut(&mut ctx.state, session.id) {
+        pane.place = Some(place);
+    }
+    let from = FloatRect {
+        x: session.drag_rect.x - landing.x,
+        y: session.drag_rect.y - landing.y,
+        ..FloatRect::default()
+    };
+    // Onto the grid or a snap line it settles like a floating pane. Farther, it needs time to be
+    // followed.
+    let animations = ctx.state.config.animations;
+    let config = if from.x.abs().max(from.y.abs()) <= 3.0 {
+        crate::view::animation::FLOAT_SETTLE
+    } else if animations.enabled && animations.tile_float {
+        crate::layout::anim::geometry_transition(animations.geometry_duration)
+    } else {
+        crate::layout::anim::instant_transition()
+    };
+    ctx.restart_transition_from(
+        crate::view::animation::spatial_settle_key(session.id),
+        from,
+        FloatRect::default(),
+        config,
+    );
+}
+
+/// The place a Spatial tile takes when released now, and where that is on the canvas.
 fn spatial_drop(
     state: &State,
     session: MoveSession,
@@ -917,17 +970,21 @@ fn spatial_drop(
     let (x, y) = ws.spatial_view(bounds).origin.unwrap_or_default();
     let current = ws.place(session.id)?;
     let others = ws.other_places(session.id);
-    let next = crate::layout::spatial::Place {
+    let released = crate::layout::spatial::Place {
         x: x + (session.drag_rect.x - bounds.x).round() as i32,
         y: y + (session.drag_rect.y - bounds.y).round() as i32,
         ..current
-    }
-    .snapped(&others);
-    let place = if next.valid() && !others.iter().any(|p| next.overlaps(*p)) {
-        next
-    } else {
-        current
     };
+    let free = |place: crate::layout::spatial::Place| {
+        place.valid() && !others.iter().any(|p| place.overlaps(*p))
+    };
+    let mut place = released.snapped(&others);
+    if !free(place) {
+        place = crate::layout::spatial::free_place(released, &others);
+    }
+    if !free(place) {
+        place = current;
+    }
     Some((
         place,
         FloatRect {
@@ -943,14 +1000,13 @@ fn refresh_drop_preview(ctx: &mut Context<AppRoot>) {
     let Some(session) = ctx.state.moving_pane else {
         return;
     };
-    let rect = (ctx.state.config.pane.drop_preview && !session.was_floating)
+    // A Spatial tile lands where it is held, so there is no slot to outline.
+    let spatial = ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial;
+    let rect = (ctx.state.config.pane.drop_preview && !session.was_floating && !spatial)
         .then(|| {
             let viewport = ctx.viewport();
             let x = session.pointer_x.clamp(0, i32::from(u16::MAX)) as u16;
             let y = session.pointer_y.clamp(0, i32::from(u16::MAX)) as u16;
-            if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
-                return spatial_drop(&ctx.state, session, viewport).map(|(_, rect)| rect);
-            }
             tiled_drop_preview(&mut ctx.state, session.id, x, y, viewport)
         })
         .flatten();

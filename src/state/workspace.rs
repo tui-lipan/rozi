@@ -149,13 +149,47 @@ impl Workspace {
             .collect()
     }
 
+    /// The free place nearest to one at `(x, y)`, sized `size` or else like tile `like`, or like
+    /// the whole `canvas` without one.
+    pub(crate) fn free_place_at(
+        &self,
+        (x, y): (i32, i32),
+        size: Option<(u16, u16)>,
+        like: Option<PaneId>,
+        canvas: (u16, u16),
+    ) -> crate::layout::spatial::Place {
+        let (cols, rows) = size
+            .or_else(|| {
+                let place = crate::layout::TileSource::place(self, like?)?;
+                Some((place.cols, place.rows))
+            })
+            .unwrap_or(canvas);
+        let wanted = crate::layout::spatial::Place::from_rect(tui_lipan::FloatRect {
+            x: x as f32,
+            y: y as f32,
+            w: cols.into(),
+            h: rows.into(),
+        });
+        let taken: Vec<_> = self
+            .panes
+            .iter()
+            .filter(|p| !p.closing && !p.floating)
+            .filter_map(|p| p.place)
+            .collect();
+        crate::layout::spatial::free_place(wanted, &taken)
+    }
+
+    /// Resize a tile by whole cells, and return the fractions left over on the edges that are free
+    /// to follow the pointer.
     pub(crate) fn resize_spatial(
         &mut self,
         id: PaneId,
         corner: crate::layout::model::ResizeCorner,
         dx: f32,
         dy: f32,
-    ) {
+    ) -> tui_lipan::FloatRect {
+        use crate::layout::model::ResizeCorner::{LowerLeft, UpperLeft, UpperRight};
+        let mut rest = tui_lipan::FloatRect::default();
         let others = self.other_places(id);
         if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id && !p.floating)
             && let Some(start) = pane.place
@@ -163,7 +197,23 @@ impl Workspace {
             let next = start.resized(corner, dx.round() as i32, dy.round() as i32, &others);
             if next.valid() {
                 pane.place = Some(next);
+                // An edge stopped by a neighbour or a size limit holds still.
+                let left = matches!(corner, UpperLeft | LowerLeft);
+                let top = matches!(corner, UpperLeft | UpperRight);
+                let reached = |start: u16, next: u16, back: bool, delta: f32| {
+                    let grown = i32::from(next) - i32::from(start);
+                    grown == if back { -delta.round() } else { delta.round() } as i32
+                };
+                if reached(start.cols, next.cols, left, dx) {
+                    let part = dx - dx.round();
+                    (rest.x, rest.w) = if left { (part, -part) } else { (0., part) };
+                }
+                if reached(start.rows, next.rows, top, dy) {
+                    let part = dy - dy.round();
+                    (rest.y, rest.h) = if top { (part, -part) } else { (0., part) };
+                }
             }
         }
+        rest
     }
 }

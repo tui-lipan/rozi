@@ -274,6 +274,9 @@ pub fn explode(places: &mut [Place]) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpatialView {
     pub origin: Option<(i32, i32)>,
+    /// Screen cells a drag has panned beyond the whole canvas cells in `origin`. A host that
+    /// reports the pointer in pixels moves it by fractions, which would be lost one by one.
+    pub pan_rest: (f32, f32),
     pub scale: f32,
     pub overview: bool,
 }
@@ -282,6 +285,7 @@ impl Default for SpatialView {
     fn default() -> Self {
         Self {
             origin: None,
+            pan_rest: (0., 0.),
             scale: 1.,
             overview: false,
         }
@@ -292,7 +296,24 @@ impl SpatialView {
     pub fn preview(self) -> bool {
         self.overview || self.scale < 1.
     }
+    /// Move the content by screen cells, starting at the origin the view is drawn from.
+    pub fn pan(&mut self, from: (i32, i32), dx: f32, dy: f32) {
+        let axis = |origin: i32, rest: f32, delta: f32| {
+            let total = rest + delta;
+            let cells = (total / self.scale).round();
+            (
+                origin.saturating_sub(cells as i32),
+                total - cells * self.scale,
+            )
+        };
+        let (x, rest_x) = axis(from.0, self.pan_rest.0, dx);
+        let (y, rest_y) = axis(from.1, self.pan_rest.1, dy);
+        self.origin = Some((x, y));
+        self.pan_rest = (rest_x, rest_y);
+    }
+
     pub fn reveal(&mut self, p: Place, bounds: FloatRect) {
+        self.pan_rest = (0., 0.);
         let (x, y) = self.origin.unwrap_or_default();
         let reveal_axis = |pos: i32, start: i32, end: i32, span: f32| {
             let size = (span / self.scale).floor() as i32;

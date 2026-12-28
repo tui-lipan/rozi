@@ -565,6 +565,22 @@ On Windows, add **OpenSSH Server** in Settings, System, Optional features, and s
 `%ProgramData%\ssh\administrators_authorized_keys`, as Windows' own `sshd_config` says, so Windows
 asks for your permission before rozi adds one.
 
+### Pair with another machine
+
+`rozi --remote <HOST> pair` shows the code of another machine, so you do not have to sign in there
+first. Both machines need a rozi that can pair. The phone still has to reach the other machine, or
+goes through this one: in the app, open **Add host** and pick it under **Through another computer**.
+The phone then connects to this machine's SSH server and from there to the other's, like `ssh -J`.
+This machine passes on encrypted data and cannot read it. Its SSH server has to allow TCP forwarding,
+as OpenSSH does unless `AllowTcpForwarding` is off.
+
+`rozi pair --list` names the machines the app offers: those in rozi's configuration, those you
+connected to lately, and those in `~/.ssh/config`. rozi signs in to them without asking, so one that
+needs a password or a passphrase does not work.
+
+Scripts can use `rozi --remote <HOST> pair --link --attended`, which ends when its standard input
+closes.
+
 ## Port forwarding
 
 When you open an `http` or `https` link to `localhost`, `127.0.0.1`, `0.0.0.0`, or `::` from a

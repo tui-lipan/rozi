@@ -37,14 +37,26 @@ pub(crate) struct Offer {
 
 impl Offer {
     /// Looks for the addresses of this host, unless some are `given`, and asks the SSH server there
-    /// for its key.
-    pub(crate) fn find(given: Vec<String>, port: u16) -> Result<Self, String> {
+    /// for its key. `also` is an address that works from elsewhere, and maybe not from here.
+    pub(crate) fn find(
+        given: Vec<String>,
+        port: Option<u16>,
+        also: Option<String>,
+    ) -> Result<Self, String> {
+        // Whoever is here over SSH came through the right server.
+        let door = std::env::var("SSH_CONNECTION")
+            .ok()
+            .and_then(|connection| door_of(&connection));
+        let port = port.or(door.map(|(_, port)| port)).unwrap_or(22);
         if !crate::platform::command::program_exists("ssh-keyscan") {
             return Err("`ssh-keyscan` was not found. Install OpenSSH.".into());
         }
         let user = crate::platform::user::sign_in_name()
             .ok_or("could not find out the name of your account")?;
-        let candidates = if given.is_empty() { addresses() } else { given };
+        let door = door.map(|(address, _)| address);
+        let mut candidates = if given.is_empty() { addresses() } else { given };
+        let named = candidates.len();
+        candidates.extend(door.map(|door| door.to_string()));
         let asked: Vec<_> = candidates
             .into_iter()
             .map(|address| {
@@ -56,14 +68,19 @@ impl Offer {
             .collect();
         let mut addresses = Vec::new();
         let mut host_key = None;
-        for (address, key) in asked.into_iter().filter_map(|asked| asked.join().ok()) {
-            let Some(key) = key else { continue };
+        for (at, asked) in asked.into_iter().enumerate() {
+            let Ok((address, Some(key))) = asked.join() else {
+                continue;
+            };
             // Another key is another server, such as Tailscale's own.
-            if *host_key.get_or_insert(key) == key {
+            let ours = *host_key.get_or_insert(key) == key;
+            let leads_here = at < named || door.is_some_and(|door| !door.is_loopback());
+            if ours && leads_here && !addresses.contains(&address) {
                 addresses.push(address);
             }
         }
-        let Some(host_key) = host_key else {
+        addresses.extend(also.filter(|also| !addresses.contains(also)));
+        let Some(host_key) = host_key.filter(|_| !addresses.is_empty()) else {
             return Err(format!("no SSH server answers on port {port}. {START}"));
         };
         let name = crate::platform::user::hostname().unwrap_or_default();
@@ -104,11 +121,15 @@ const START: &str = "Start it, or name its port with --port.";
 /// Tailscale's first, for it works away from home too.
 fn addresses() -> Vec<String> {
     let mut found = Vec::from_iter(tailscale());
-    if let Some(local) = local_address() {
-        found.push(local.to_string());
-    }
+    found.extend(local_address().map(|address| address.to_string()));
     found.dedup();
     found
+}
+
+/// The server's end of `SSH_CONNECTION`.
+fn door_of(connection: &str) -> Option<(IpAddr, u16)> {
+    let mut parts = connection.split_whitespace().skip(2);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 fn tailscale() -> Option<String> {
@@ -209,6 +230,13 @@ fn best_key(scanned: &str) -> Option<HostKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_names_its_server() {
+        let door = door_of("192.0.2.9 51234 10.0.0.7 2222");
+        assert_eq!(door, Some(("10.0.0.7".parse().unwrap(), 2222)));
+        assert_eq!(door_of("192.0.2.9 51234"), None);
+    }
 
     #[test]
     fn the_fingerprint_is_the_one_ssh_keygen_prints() {

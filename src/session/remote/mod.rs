@@ -78,6 +78,12 @@ pub(crate) fn spawn_rozi_channel(
     Ok((connection, stderr))
 }
 
+/// The name or address that this machine's SSH connects to for `target`.
+pub(crate) fn host_name(target: &RemoteTarget, config: &RemoteConfig) -> Option<String> {
+    let settings = key_login::SshSettings::read(&ResolvedRemote::resolve(target, config), config)?;
+    Some(settings.address).filter(|address| !address.is_empty() && !address.starts_with('-'))
+}
+
 /// Format a failed namespaced session command, translating an old remote parser's diagnostics into
 /// a version-skew message while preserving stderr for unrelated failures.
 pub(crate) fn sessions_command_failure(verb: &str, stderr: &str) -> String {

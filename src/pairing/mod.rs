@@ -16,6 +16,7 @@
 mod authorized_keys;
 mod link;
 mod offer;
+mod relay;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Read};
@@ -29,6 +30,7 @@ use crate::platform::elevation::Elevated;
 use crate::platform::persist;
 use crate::platform::ssh_server::{self, LoginShell};
 pub(crate) use offer::Offer;
+pub(crate) use relay::{Relay, Said};
 
 /// How long a code can be used.
 pub(crate) const LIFETIME: Duration = Duration::from_secs(5 * 60);

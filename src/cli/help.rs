@@ -312,6 +312,15 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "pair [--host <ADDR>]... [--port <N>] [--link]",
                 "Show a code that lets a phone sign in here",
             ),
+            row(
+                "--remote <HOST> pair [--link]",
+                "Show the code of another machine",
+            ),
+            row(
+                "pair --list [--format json]",
+                "List the machines it can name",
+            ),
+            advanced_row("    --attended", "End when standard input closes"),
             advanced_row(
                 "    --authorized-keys <FILE>",
                 "Where the SSH server looks for keys",

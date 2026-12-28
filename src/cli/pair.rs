@@ -12,7 +12,8 @@ use tui_lipan::prelude::*;
 use tui_lipan::{QrCode, QrEcc, TransitionConfig};
 
 use super::args::PairCli;
-use crate::pairing::{self, Offer, Pairing};
+use crate::pairing::{self, Offer, Pairing, Relay, Said};
+use crate::session::remote::RemoteTarget;
 
 /// How often it looks for the phone's answer.
 const LOOK: Duration = Duration::from_millis(250);
@@ -28,6 +29,9 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
     let stop = Box::new(|| STOPPED.store(true, Ordering::Relaxed));
     crate::platform::server_lifecycle::on_hangup(stop).map_err(|error| error.to_string())?;
+    if cli.attended {
+        end_with_input();
+    }
     let end = if cli.link || !std::io::stdout().is_terminal() {
         wait_beside_link(&cli)?
     } else {
@@ -64,16 +68,32 @@ enum End {
 
 /// A pairing a phone can answer now.
 struct Open {
-    pairing: Pairing,
+    run: Run,
     link: Arc<str>,
     user: String,
     place: Arc<str>,
 }
 
+/// Where a pairing runs.
+enum Run {
+    Here(Pairing),
+    There(Relay),
+}
+
 impl Open {
-    /// Asks this machine and its SSH server, so it can take some seconds.
+    /// Asks the machine and its SSH server, so it can take some seconds.
     fn new(cli: &PairCli) -> std::result::Result<Self, String> {
-        let offer = Offer::find(cli.hosts.clone(), cli.port)?;
+        if let Some(target) = &cli.remote {
+            let config = crate::config::load_config().config.remote;
+            let relay = Relay::open(target, &config)?;
+            return Ok(Self {
+                link: relay.link.as_str().into(),
+                place: relay.place.as_str().into(),
+                user: relay.user.clone(),
+                run: Run::There(relay),
+            });
+        }
+        let offer = Offer::find(cli.hosts.clone(), cli.port, cli.also.clone())?;
         let keys = match &cli.authorized_keys {
             Some(path) => std::path::absolute(path).map_err(|error| error.to_string())?,
             None => crate::platform::ssh_server::keys_file().ok_or("HOME is not set")?,
@@ -89,38 +109,135 @@ impl Open {
         })?;
         Ok(Self {
             link: offer.link(pairing.secret())?.into(),
-            pairing,
+            run: Run::Here(pairing),
             place: format!("{}@{}", offer.user, offer.addresses[0]).into(),
             user: offer.user,
         })
     }
 
     fn end(&self) -> Option<End> {
-        if let Some(phone) = self.pairing.paired() {
+        let phone = match &self.run {
+            Run::Here(pairing) => pairing.paired(),
+            Run::There(relay) => match relay.end() {
+                Some(Err(_)) if self.left().is_zero() => None,
+                Some(Err(why)) => return Some(End::Failed(why)),
+                paired => paired.and_then(std::result::Result::ok),
+            },
+        };
+        if let Some(phone) = phone {
             let user = self.user.clone();
             return Some(End::Paired { phone, user });
         }
-        self.pairing.left().is_zero().then_some(End::RanOut)
+        self.left().is_zero().then_some(End::RanOut)
+    }
+
+    fn left(&self) -> Duration {
+        match &self.run {
+            Run::Here(pairing) => pairing.left(),
+            Run::There(relay) => relay.left(),
+        }
     }
 }
 
 /// For a terminal that cannot show a code, and for scripts.
 fn wait_beside_link(cli: &PairCli) -> std::result::Result<End, String> {
     let open = Open::new(cli)?;
-    println!("{}", open.link);
-    std::io::stdout()
-        .flush()
-        .map_err(|error| error.to_string())?;
+    print_now(&open.link)?;
     crate::platform::server_lifecycle::interrupt_is_hangup().map_err(|error| error.to_string())?;
+    Ok(wait_for(&open))
+}
+
+fn wait_for(open: &Open) -> End {
     loop {
         if let Some(end) = open.end() {
-            return Ok(end);
+            return end;
         }
         if STOPPED.load(Ordering::Relaxed) {
-            return Ok(End::Cancelled);
+            return End::Cancelled;
         }
         std::thread::sleep(LOOK);
     }
+}
+
+fn print_now(line: &str) -> std::result::Result<(), String> {
+    let mut out = std::io::stdout();
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .map_err(|error| error.to_string())
+}
+
+/// Whoever started this is gone once standard input closes, also when they went without a word.
+fn end_with_input() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        STOPPED.store(true, Ordering::Relaxed);
+    });
+}
+
+/// Runs on the host that `rozi --remote <HOST> pair` named.
+pub(crate) fn run_pair_serve_cli(also: Option<String>) -> std::result::Result<(), String> {
+    end_with_input();
+    let open = Open::new(&PairCli {
+        also,
+        ..PairCli::default()
+    })?;
+    let say =
+        |said: &Said| print_now(&serde_json::to_string(said).map_err(|error| error.to_string())?);
+    say(&Said::Open {
+        link: open.link.to_string(),
+        user: open.user.clone(),
+        place: open.place.to_string(),
+        seconds: open.left().as_secs(),
+    })?;
+    match wait_for(&open) {
+        End::Paired { phone, .. } => say(&Said::Paired(phone)),
+        End::Failed(why) => Err(why),
+        End::RanOut | End::Cancelled => Err("the code is no longer valid".into()),
+    }
+}
+
+/// The hosts a phone could be let in to from here.
+pub(crate) fn run_pair_list_cli(json: bool) {
+    let hosts = known_hosts();
+    if json {
+        let hosts: Vec<_> = hosts
+            .iter()
+            .map(|host| serde_json::json!({ "host": host.to_spec(), "name": host.display_label() }))
+            .collect();
+        println!("{}", serde_json::json!({ "hosts": hosts }));
+    } else {
+        for host in hosts {
+            println!("{}", host.to_spec());
+        }
+    }
+}
+
+/// Those in rozi's configuration, then those used last, then those of `~/.ssh/config`.
+fn known_hosts() -> Vec<RemoteTarget> {
+    let mut registry = crate::state::HostRegistry::default();
+    let recent = crate::session::read_recent_remotes();
+    registry.seed(
+        &crate::config::load_config().config.remote,
+        &[],
+        &recent,
+        &[],
+    );
+    let mut hosts: Vec<_> = registry.iter().map(|entry| entry.target.clone()).collect();
+    if let Some(home) = crate::platform::paths::home_directory() {
+        for host in crate::session::remote::ssh_config::hosts(home.as_ref()) {
+            if !hosts.contains(&host) && !only_has_git(host.host()) {
+                hosts.push(host);
+            }
+        }
+    }
+    hosts
+}
+
+/// Many people name these in `~/.ssh/config` for a key, and nobody signs in there.
+fn only_has_git(host: &str) -> bool {
+    ["github.com", "gitlab.com", "bitbucket.org", "codeberg.org"]
+        .iter()
+        .any(|forge| host.starts_with(forge))
 }
 
 pub(crate) fn run_pair_hold_cli(ticket: PathBuf, public: &str) -> std::result::Result<(), String> {
@@ -317,6 +434,7 @@ impl PairScreen {
                 since: Instant::now(),
             },
             // Dropping the pairing takes its key back.
+            End::Failed(why) => Stage::Over(why.clone()),
             _ => Stage::Over("No phone answered in time, so the code is no longer valid.".into()),
         };
         self.end.replace(end);
@@ -329,7 +447,7 @@ const PAIRED: Color = Color::Rgb(0x2e, 0xa0, 0x43);
 /// The code with the widest margin there is room for, and as many words as fit.
 fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
     let room = (viewport.w, viewport.h);
-    let left = open.pairing.left();
+    let left = open.left();
     let words = Words {
         place: open.place.clone(),
         left: format!("{}:{:02} left", left.as_secs() / 60, left.as_secs() % 60),

@@ -322,6 +322,17 @@ pub fn run() -> Result<()> {
             }
             return Ok(());
         }
+        cli::ParsedCli::PairList { json } => {
+            cli::run_pair_list_cli(json);
+            return Ok(());
+        }
+        cli::ParsedCli::PairServe { also } => {
+            if let Err(message) = cli::run_pair_serve_cli(also) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         cli::ParsedCli::PairAccept(ticket) => {
             if let Err(message) = cli::run_pair_accept_cli(ticket) {
                 eprintln!("rozi: {message}");
@@ -555,6 +566,8 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::ResumeProgram(_)
         | cli::ParsedCli::Doctor { .. }
         | cli::ParsedCli::Pair(_)
+        | cli::ParsedCli::PairList { .. }
+        | cli::ParsedCli::PairServe { .. }
         | cli::ParsedCli::PairAccept(_)
         | cli::ParsedCli::PairHold { .. }
         | cli::ParsedCli::ReleaseNotes(_)

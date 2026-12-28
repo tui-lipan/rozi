@@ -252,6 +252,14 @@ pub(crate) enum ParsedCli {
         config_path: Option<String>,
     },
     Pair(PairCli),
+    /// The hosts of [`PairCli::remote`] that this machine knows.
+    PairList {
+        json: bool,
+    },
+    /// The far side of a pairing over `--remote`.
+    PairServe {
+        also: Option<String>,
+    },
     /// What the one-time key of a [`Self::Pair`] runs.
     PairAccept(std::path::PathBuf),
     /// What a [`Self::Pair`] has an administrator run on Windows.
@@ -606,12 +614,16 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 return Ok(ParsedCli::Doctor { config_path });
             }
             "pair" => {
+                let remote = cli.remote.take();
                 if cli != CliArgs::default() || socket_flag_seen {
-                    return Err(
-                        "pair lets a phone in to this machine and takes no launch options; run it on the host".into(),
-                    );
+                    return Err("pair takes no launch options but --remote".into());
                 }
-                return pair::parse(&mut iter);
+                return pair::parse(&mut iter, remote.as_deref());
+            }
+            "--pair-serve" => {
+                let also = iter.next();
+                reject_trailing_control_args(&mut iter, "--pair-serve")?;
+                return Ok(ParsedCli::PairServe { also });
             }
             "--pair-accept" => {
                 let ticket = require_value(&mut iter, "--pair-accept requires a file")?;

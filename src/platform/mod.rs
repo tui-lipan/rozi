@@ -73,6 +73,7 @@ pub mod ansi;
 pub mod clipboard;
 pub mod command;
 pub mod cursor;
+pub mod elevation;
 pub mod environment;
 #[cfg(unix)]
 pub(crate) mod errno;
@@ -88,6 +89,7 @@ pub mod shell_integration;
 /// Host system-sleep guards; display sleep remains allowed.
 pub mod sleep_inhibit;
 pub mod sound;
+pub mod ssh_server;
 
 mod opener;
 pub use opener::{open_file, reaches_network, runs_when_opened};

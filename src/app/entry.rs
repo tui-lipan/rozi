@@ -329,6 +329,13 @@ pub fn run() -> Result<()> {
             }
             return Ok(());
         }
+        cli::ParsedCli::PairHold { ticket, public } => {
+            if let Err(message) = cli::run_pair_hold_cli(ticket, &public) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         cli::ParsedCli::Version => {
             cli::print_version();
             return Ok(());
@@ -549,6 +556,7 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::Doctor { .. }
         | cli::ParsedCli::Pair(_)
         | cli::ParsedCli::PairAccept(_)
+        | cli::ParsedCli::PairHold { .. }
         | cli::ParsedCli::ReleaseNotes(_)
         | cli::ParsedCli::ApiDescribe
         | cli::ParsedCli::PrintEnvironment { .. }

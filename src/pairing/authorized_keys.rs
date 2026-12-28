@@ -6,6 +6,8 @@ use std::path::Path;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
+use crate::platform::ssh_server::LoginShell;
+
 /// Starts the comment of a one-time key, before the pairing's id.
 const MARK: &str = "rozi-pair-";
 /// A phone's name is shown to a person, in one line.
@@ -16,11 +18,20 @@ const LONGEST_NAME: usize = 64;
 /// time zone sshd may have. The ticket is what ends it after minutes.
 pub(super) fn one_time_line(
     id: &str,
+    shell: LoginShell,
     executable: &Path,
     ticket: &Path,
     public: &[u8; 32],
 ) -> io::Result<String> {
-    let command = format!("{} --pair-accept {}", quoted(executable)?, quoted(ticket)?);
+    let command = shell
+        .command(executable, "--pair-accept", ticket)
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "{} or {} has characters that an SSH key's command cannot hold",
+                executable.display(),
+                ticket.display()
+            ))
+        })?;
     let until = (chrono::Local::now() + chrono::Duration::days(2)).format("%Y%m%d");
     let mut blob = Vec::new();
     for part in [b"ssh-ed25519".as_slice(), public] {
@@ -33,20 +44,6 @@ pub(super) fn one_time_line(
         command.replace('"', "\\\""),
         STANDARD.encode(blob),
     ))
-}
-
-/// A path as one word for the login shell, which sshd hands the command to. Single quotes mean the
-/// same to every shell in use, except for what is refused here.
-fn quoted(path: &Path) -> io::Result<String> {
-    path.to_str()
-        .filter(|path| !path.contains(['\'', '\\', '\n', '\r']))
-        .map(|path| format!("'{path}'"))
-        .ok_or_else(|| {
-            io::Error::other(format!(
-                "{} has characters that an SSH key's command cannot hold",
-                path.display()
-            ))
-        })
 }
 
 /// The ids of the pairings that have a line.
@@ -171,7 +168,10 @@ mod tests {
 
     #[test]
     fn a_path_is_one_word_or_refused() {
-        let line = |path: &str| one_time_line("ab", Path::new(path), Path::new("/t"), &[7; 32]);
+        let line = |path: &str| {
+            let (path, ticket) = (Path::new(path), Path::new("/t"));
+            one_time_line("ab", LoginShell::Posix, path, ticket, &[7; 32])
+        };
         let spaced = line("/opt/my \"own\" $HOME/rozi").unwrap();
         assert!(
             spaced.starts_with(
@@ -181,5 +181,14 @@ mod tests {
         );
         assert_eq!(pairings(&[spaced, KEY.into()]), ["ab"]);
         assert!(line("/opt/it's/rozi").is_err() && line("/opt/a\nb").is_err());
+    }
+
+    #[test]
+    fn a_windows_path_keeps_its_backslashes() {
+        let rozi = Path::new(r"C:\Program Files\Rozi\rozi.exe");
+        let ticket = Path::new(r"C:\Users\ada\ab.json");
+        let line = one_time_line("ab", LoginShell::Cmd, rozi, ticket, &[7; 32]).unwrap();
+        let command = r#"restrict,command="\"C:\Program Files\Rozi\rozi.exe\" --pair-accept C:\Users\ada\ab.json","#;
+        assert!(line.starts_with(command), "{line}");
     }
 }

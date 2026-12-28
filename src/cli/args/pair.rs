@@ -77,5 +77,9 @@ mod tests {
             Ok(ParsedCli::PairAccept(ticket)) if ticket.to_str() == Some("/state/ab.json")
         ));
         assert!(parsed(&["--pair-accept", "/state/ab.json", "more"]).is_err());
+        assert!(matches!(
+            parsed(&["--pair-hold", "/state/ab.json", "07"]),
+            Ok(ParsedCli::PairHold { public, .. }) if public == "07"
+        ));
     }
 }

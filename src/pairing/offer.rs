@@ -1,6 +1,7 @@
 //! What a phone needs to find this host and to know it again.
 
-use std::net::{IpAddr, UdpSocket};
+use std::io::Read;
+use std::net::{IpAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -12,10 +13,11 @@ use crate::platform::command::run_bounded_argv_command;
 
 const ANSWER: Duration = Duration::from_secs(4);
 const MOST: usize = 256 * 1024;
-/// The app on macOS does not put it on `PATH`.
-const TAILSCALE: [&str; 2] = [
+/// The app on macOS does not put it on `PATH`, and on Windows only new programs see that it did.
+const TAILSCALE: [&str; 3] = [
     "tailscale",
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    r"C:\Program Files\Tailscale\tailscale.exe",
 ];
 
 /// Its kind as in [`Link::key_kind`], and the first half of the key's SHA-256 fingerprint. Another key with the
@@ -40,9 +42,8 @@ impl Offer {
         if !crate::platform::command::program_exists("ssh-keyscan") {
             return Err("`ssh-keyscan` was not found. Install OpenSSH.".into());
         }
-        let user = crate::platform::user::account_of(crate::platform::user::current_user_id())
-            .ok_or("could not find out the name of your account")?
-            .name;
+        let user = crate::platform::user::sign_in_name()
+            .ok_or("could not find out the name of your account")?;
         let candidates = if given.is_empty() { addresses() } else { given };
         let asked: Vec<_> = candidates
             .into_iter()
@@ -95,7 +96,9 @@ const START: &str = "Turn on Remote Login in System Settings, General, Sharing."
 #[cfg(target_os = "linux")]
 const START: &str =
     "Start it, such as with `sudo systemctl enable --now sshd`, or name its port with --port.";
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+const START: &str = "Add OpenSSH Server in Settings, System, Optional features. Then run `Start-Service sshd` as an administrator, or name its port with --port.";
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 const START: &str = "Start it, or name its port with --port.";
 
 /// Tailscale's first, for it works away from home too.
@@ -158,8 +161,25 @@ fn host_key(address: &str, port: u16) -> Option<HostKey> {
     }
     let port = port.to_string();
     let arguments = ["-T", "3", "-p", &port, "-t", "ed25519,ecdsa,rsa", address];
-    let output = run_bounded_argv_command("ssh-keyscan", &arguments, ANSWER, MOST).ok()?;
-    best_key(&String::from_utf8_lossy(&output.stdout))
+    let output = run_bounded_argv_command("ssh-keyscan", &arguments, ANSWER, MOST);
+    output
+        .ok()
+        .and_then(|output| best_key(&String::from_utf8_lossy(&output.stdout)))
+        .or_else(|| own_key(address, arguments[3].parse().ok()?))
+}
+
+/// For the `ssh-keyscan` that comes with Windows, which cannot talk to every server: what this
+/// machine's own server has in its files, if one answers.
+fn own_key(address: &str, port: u16) -> Option<HostKey> {
+    let keys = crate::platform::ssh_server::public_host_keys();
+    let keys: String = keys.lines().map(|line| format!("own {line}\n")).collect();
+    let key = best_key(&keys)?;
+    let target = (address, port).to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&target, ANSWER).ok()?;
+    stream.set_read_timeout(Some(ANSWER)).ok()?;
+    let mut greeting = [0; 4];
+    stream.read_exact(&mut greeting).ok()?;
+    (&greeting == b"SSH-").then_some(key)
 }
 
 /// The kind of key that phones ask for first, of those the host has.

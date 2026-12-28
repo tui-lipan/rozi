@@ -12,9 +12,6 @@ use crate::pane::lifecycle::{
 };
 use crate::state::{Pane, PaneIdentity};
 
-/// Runs in the session host's `command_shell`. Every shell for Unix reads it alike.
-const PAIR_COMMAND: &str = "\"$ROZI_BIN\" pair";
-
 pub(crate) fn popup_rect(bounds: FloatRect, top_gap: f32, width: f32, height: f32) -> FloatRect {
     let bounds = workspace_tile_bounds(bounds, top_gap);
     let width = width.clamp(0.2, 0.95);
@@ -64,10 +61,9 @@ pub(crate) fn pair_phone(ctx: &mut Context<AppRoot>) -> Update {
         ctx.state.workspace_top_gap(),
     );
     let identity = PaneIdentity {
-        // The server fills the variable in with its own path where this client's does not apply.
-        launch: Some(crate::pane::launch::PaneLaunch::shell(
-            PAIR_COMMAND.to_string(),
-        )),
+        launch: Some(crate::pane::launch::PaneLaunch::Direct {
+            argv: vec![crate::pane::launch::OWN_ROZI.into(), "pair".into()],
+        }),
         custom_title: Some("Pair a phone".to_string()),
         ..PaneIdentity::default()
     };

@@ -16,12 +16,23 @@ const MAX_SYMLINK_FOLLOW: usize = 8;
 /// If `path` is a symlink, the target file is replaced and the symlink remains. Parent directories
 /// must already exist.
 pub fn replace_file(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    replace_file_created_by(path, contents, |temporary| {
+        create_private_file(temporary, false)
+    })
+}
+
+/// [`replace_file`] for a file with other access rights: those `create` gives a new one.
+pub fn replace_file_created_by(
+    path: &Path,
+    contents: impl AsRef<[u8]>,
+    create: impl Fn(&Path) -> io::Result<fs::File>,
+) -> io::Result<()> {
     let dest = follow_leaf_symlinks(path)?;
     let parent = dest
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let temporary = write_temporary_sibling(parent, &dest, contents.as_ref())?;
+    let temporary = write_temporary_sibling(parent, &dest, contents.as_ref(), create)?;
     match replace_existing(&temporary, &dest) {
         Ok(()) => {
             sync_parent_dir(parent);
@@ -183,7 +194,12 @@ fn follow_leaf_symlinks(path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
-fn write_temporary_sibling(parent: &Path, dest: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+fn write_temporary_sibling(
+    parent: &Path,
+    dest: &Path,
+    contents: &[u8],
+    create: impl Fn(&Path) -> io::Result<fs::File>,
+) -> io::Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let stem = dest
         .file_name()
@@ -196,7 +212,7 @@ fn write_temporary_sibling(parent: &Path, dest: &Path, contents: &[u8]) -> io::R
             std::process::id(),
             unique
         ));
-        let mut file = match create_private_file(&temporary, false) {
+        let mut file = match create(&temporary) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),

@@ -254,6 +254,11 @@ pub(crate) enum ParsedCli {
     Pair(PairCli),
     /// What the one-time key of a [`Self::Pair`] runs.
     PairAccept(std::path::PathBuf),
+    /// What a [`Self::Pair`] has an administrator run on Windows.
+    PairHold {
+        ticket: std::path::PathBuf,
+        public: String,
+    },
     /// Print the release notes this binary embeds for a release, or for itself, byte for byte
     /// (`--release-notes [VERSION]`).
     ReleaseNotes(Option<semver::Version>),
@@ -612,6 +617,12 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 let ticket = require_value(&mut iter, "--pair-accept requires a file")?;
                 reject_trailing_control_args(&mut iter, "--pair-accept")?;
                 return Ok(ParsedCli::PairAccept(ticket.into()));
+            }
+            "--pair-hold" => {
+                let ticket = require_value(&mut iter, "--pair-hold requires a file")?.into();
+                let public = require_value(&mut iter, "--pair-hold requires a key")?;
+                reject_trailing_control_args(&mut iter, "--pair-hold")?;
+                return Ok(ParsedCli::PairHold { ticket, public });
             }
             "install" => {
                 reject_peer(&cli, "install")?;

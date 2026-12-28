@@ -8,20 +8,26 @@
 //! A pairing is open for exactly as long as `rozi pair` runs, which holds a lock on its ticket.
 //! The kernel lets go of that lock however the process ends, so a line it could not remove is
 //! worth nothing, and the next pairing removes it.
+//!
+//! On Windows only an administrator may change the file with the keys of administrators. There,
+//! `rozi pair` starts a second rozi as one, after Windows asked the person: [`hold`] keeps the
+//! line in the file for as long as the pairing is open.
 
 mod authorized_keys;
 mod link;
 mod offer;
 
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::platform::elevation::Elevated;
 use crate::platform::persist;
+use crate::platform::ssh_server::{self, LoginShell};
 pub(crate) use offer::Offer;
 
 /// How long a code can be used.
@@ -30,6 +36,9 @@ pub(crate) const LIFETIME: Duration = Duration::from_secs(5 * 60);
 const LONGEST_KEY: u64 = 4096;
 /// Bytes that nobody can guess, and few enough to keep the code small.
 const SECRET: usize = 16;
+/// How long the administrator's rozi may take to add the line, once it was allowed.
+const HOLD_STARTS: Duration = Duration::from_secs(20);
+const LOOK: Duration = Duration::from_millis(100);
 
 /// What `accept` and the waiting `rozi pair` tell each other.
 #[derive(Serialize, Deserialize)]
@@ -39,6 +48,9 @@ struct Ticket {
     until: u64,
     /// The name of the phone that was let in.
     paired: Option<String>,
+    /// How the [`hold`] of this pairing went, where there is one.
+    #[serde(default)]
+    held: Option<Result<(), String>>,
 }
 
 /// A pairing that a phone can answer. Dropping it closes it and takes its key back.
@@ -85,17 +97,37 @@ impl Pairing {
                 authorized_keys: self.authorized_keys.clone(),
                 until: unix(self.until),
                 paired: None,
+                held: None,
             },
         )?;
-        let executable = std::env::current_exe()?;
         let public = ed25519_dalek::SigningKey::from_bytes(&Sha256::digest(self.secret).into())
             .verifying_key()
             .to_bytes();
-        let line = authorized_keys::one_time_line(&self.id, &executable, &self.ticket, &public)?;
-        edit(&self.directory, &self.authorized_keys, |lines| {
-            remove_closed(lines, &self.directory);
-            lines.push(line);
-        })
+        if ssh_server::needs_administrator(&self.authorized_keys) {
+            return self.have_it_held(&public);
+        }
+        add_line(&self.ticket, &self.id, &public, &self.authorized_keys)
+    }
+
+    fn have_it_held(&self, public: &[u8; 32]) -> io::Result<()> {
+        // What an administrator creates belongs to all of them, so this account does it first.
+        drop(turn(&self.directory)?);
+        let ticket = self.ticket.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
+        let public: String = public.iter().map(|byte| format!("{byte:02x}")).collect();
+        let holder = Elevated::start(&["--pair-hold", ticket, &public])?;
+        let given_up = Instant::now() + HOLD_STARTS;
+        loop {
+            // It says so before it ends.
+            let last = holder.has_ended() || Instant::now() > given_up;
+            match read_ticket(&self.ticket)
+                .ok()
+                .and_then(|ticket| ticket.held)
+            {
+                Some(held) => return held.map_err(io::Error::other),
+                None if last => return Err(io::Error::other("the administrator's rozi ended")),
+                None => std::thread::sleep(LOOK),
+            }
+        }
     }
 
     /// Its SHA-256 is the seed of the ed25519 key that the phone signs in with, once.
@@ -117,23 +149,83 @@ impl Pairing {
 
 impl Drop for Pairing {
     fn drop(&mut self) {
-        let _ = edit(&self.directory, &self.authorized_keys, |lines| {
-            authorized_keys::remove(lines, &self.id);
-        });
+        // Elsewhere the one who holds the line sees that the ticket is gone.
+        if !ssh_server::needs_administrator(&self.authorized_keys) {
+            let _ = edit(&self.directory, &self.authorized_keys, |lines| {
+                authorized_keys::remove(lines, &self.id);
+            });
+        }
         let _ = fs::remove_file(&self.ticket);
         let _ = fs::remove_file(lock_of(&self.ticket));
     }
 }
 
+fn add_line(ticket: &Path, id: &str, public: &[u8; 32], keys: &Path) -> io::Result<()> {
+    let directory = ticket.parent().ok_or(io::ErrorKind::InvalidFilename)?;
+    let executable = std::env::current_exe()?;
+    let shell = LoginShell::current();
+    let line = authorized_keys::one_time_line(id, shell, &executable, ticket, public)?;
+    edit(directory, keys, |lines| {
+        remove_closed(lines, directory);
+        lines.push(line);
+    })
+}
+
+/// Runs as an administrator: keeps the line of a pairing in the file that this account's keys are
+/// in, until the pairing closes.
+pub(crate) fn hold(ticket: &Path, public: &str) -> Result<(), String> {
+    let keys = ssh_server::keys_file().ok_or("this account has no place for keys")?;
+    hold_in(&keys, ticket, public)
+}
+
+fn hold_in(keys: &Path, ticket: &Path, public: &str) -> Result<(), String> {
+    let (directory, id) = place_of(ticket).ok_or(CLOSED)?;
+    let public = public_key_of(public).ok_or("this is not a public key")?;
+    if !is_open(ticket) {
+        return Err(CLOSED.into());
+    }
+    let added = add_line(ticket, id, &public, keys)
+        .map_err(|error| format!("could not write {}: {error}", keys.display()));
+    let told = turn(directory).and_then(|_turn| {
+        let mut known = read_ticket(ticket)?;
+        known.held = Some(added.clone());
+        write_ticket(ticket, &known)
+    });
+    let until = SystemTime::now() + LIFETIME;
+    while added.is_ok() && told.is_ok() && is_open(ticket) && SystemTime::now() < until {
+        std::thread::sleep(LOOK);
+    }
+    edit(directory, keys, |lines| authorized_keys::remove(lines, id))
+        .map_err(|error| error.to_string())?;
+    added
+}
+
+fn public_key_of(hex: &str) -> Option<[u8; 32]> {
+    let digits = hex.as_bytes();
+    let mut key = [0; 32];
+    if digits.len() != 2 * key.len() || !digits.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    for (byte, pair) in key.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
+}
+
+/// The directory of a ticket, and the id of its pairing.
+fn place_of(ticket: &Path) -> Option<(&Path, &str)> {
+    let id = ticket.file_stem()?.to_str()?;
+    id.bytes()
+        .all(|byte| byte.is_ascii_hexdigit())
+        .then_some((ticket.parent()?, id))
+}
+
+const CLOSED: &str = "This code is no longer valid. Run `rozi pair` again.";
+
 /// Runs on the host as the throwaway key's only command: puts the public key it reads in that
 /// key's place. The first phone to answer is the only one.
 pub(crate) fn accept(ticket: &Path, from: impl Read) -> Result<(), String> {
-    const CLOSED: &str = "This code is no longer valid. Run `rozi pair` again.";
-    let directory = ticket.parent().ok_or(CLOSED)?;
-    let id = ticket
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or(CLOSED)?;
+    let (directory, id) = place_of(ticket).ok_or(CLOSED)?;
     let mut line = String::new();
     from.take(LONGEST_KEY)
         .read_to_string(&mut line)
@@ -145,9 +237,17 @@ pub(crate) fn accept(ticket: &Path, from: impl Read) -> Result<(), String> {
     if !is_open(ticket) || known.paired.is_some() || known.until < unix(SystemTime::now()) {
         return Err(CLOSED.into());
     }
+    // This may run with more rights than whoever can write the ticket, so the file has to be the
+    // one with the pairing's own line.
+    let mut ours = false;
     rewrite(&known.authorized_keys, |lines| {
-        authorized_keys::remove(lines, id);
-        key.add(lines);
+        ours = authorized_keys::pairings(lines)
+            .iter()
+            .any(|there| there == id);
+        if ours {
+            authorized_keys::remove(lines, id);
+            key.add(lines);
+        }
     })
     .map_err(|error| {
         format!(
@@ -155,6 +255,9 @@ pub(crate) fn accept(ticket: &Path, from: impl Read) -> Result<(), String> {
             known.authorized_keys.display()
         )
     })?;
+    if !ours {
+        return Err(CLOSED.into());
+    }
     known.paired = Some(key.name().to_string());
     write_ticket(ticket, &known).map_err(|error| error.to_string())
 }
@@ -208,25 +311,7 @@ fn rewrite(path: &Path, change: impl FnOnce(&mut Vec<String>)) -> io::Result<()>
     if after == before {
         return Ok(());
     }
-    if !path.exists() {
-        if let Some(parent) = path.parent().filter(|parent| !parent.exists()) {
-            create_private_directory(parent)?;
-        }
-        // Its mode is what sshd wants, and replacing a file keeps it.
-        persist::create_private_file(path, false)?.flush()?;
-    }
-    persist::replace_file(path, after)
-}
-
-/// As `ssh` makes `~/.ssh`. sshd ignores keys in a directory others can write to.
-fn create_private_directory(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(path)
-    }
-    #[cfg(not(unix))]
-    fs::create_dir(path)
+    ssh_server::replace_keys_file(path, &after)
 }
 
 fn read_ticket(path: &Path) -> io::Result<Ticket> {
@@ -234,7 +319,22 @@ fn read_ticket(path: &Path) -> io::Result<Ticket> {
 }
 
 fn write_ticket(path: &Path, ticket: &Ticket) -> io::Result<()> {
-    persist::replace_file(path, serde_json::to_vec(ticket)?)
+    let bytes = serde_json::to_vec(ticket)?;
+    let mut tries = 0;
+    loop {
+        match persist::replace_file(path, &bytes) {
+            // Windows does not replace a file while somebody reads it, which takes a moment.
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == io::ErrorKind::PermissionDenied
+                    && tries < 50 =>
+            {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
 }
 
 fn unix(time: SystemTime) -> u64 {
@@ -243,8 +343,7 @@ fn unix(time: SystemTime) -> u64 {
         .as_secs()
 }
 
-// The command in `authorized_keys` cannot hold a Windows path, and nothing pairs there.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -308,6 +407,48 @@ mod tests {
         drop(next);
     }
 
+    #[test]
+    fn an_administrator_holds_the_line_until_the_pairing_closes() {
+        let (_home, state, keys) = host();
+        let pairing = Pairing::open(state, keys.clone()).unwrap();
+        let ticket = pairing.ticket.clone();
+        // As if this account could not have written it.
+        fs::write(&keys, OWN).unwrap();
+        let public = "07".repeat(32);
+        let holder = {
+            let (keys, ticket) = (keys.clone(), ticket.clone());
+            std::thread::spawn(move || hold_in(&keys, &ticket, &public))
+        };
+        let given_up = Instant::now() + HOLD_STARTS;
+        while read_ticket(&ticket).unwrap().held.is_none() {
+            assert!(Instant::now() < given_up);
+            std::thread::sleep(LOOK);
+        }
+        let open = fs::read_to_string(&keys).unwrap();
+        assert!(open.contains("--pair-accept"), "{open}");
+        accept(&ticket, PHONE.as_bytes()).unwrap();
+        fs::remove_file(&ticket).unwrap();
+        fs::remove_file(lock_of(&ticket)).unwrap();
+        holder.join().unwrap().unwrap();
+        let expected = format!("{OWN}{PHONE}\n");
+        assert_eq!(fs::read_to_string(&keys).unwrap(), expected);
+        assert!(hold_in(&keys, &ticket, "07").is_err());
+    }
+
+    #[test]
+    fn a_ticket_cannot_name_another_file() {
+        let (home, state, keys) = host();
+        let pairing = Pairing::open(state, keys).unwrap();
+        let other = home.path().join("other");
+        fs::write(&other, OWN).unwrap();
+        let mut known = read_ticket(&pairing.ticket).unwrap();
+        known.authorized_keys = other.clone();
+        write_ticket(&pairing.ticket, &known).unwrap();
+        assert!(accept(&pairing.ticket, PHONE.as_bytes()).is_err());
+        assert_eq!(fs::read_to_string(&other).unwrap(), OWN);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_new_file_is_private_and_a_linked_one_stays_linked() {
         use std::os::unix::fs::PermissionsExt;

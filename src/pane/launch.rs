@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 /// the input-ready marker. Both client profile replay and server resurrection use this policy.
 pub(crate) const REPLAY_PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// As the program of a [`PaneLaunch::Direct`]: the rozi that the pane gets as `ROZI_BIN`, on the
+/// machine it runs on.
+pub(crate) const OWN_ROZI: &str = "$ROZI_BIN";
+
 /// How a pane's initial child process is launched.
 ///
 /// Shell commands are intentionally distinct from direct argv. Direct execution never joins or

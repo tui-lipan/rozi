@@ -243,6 +243,12 @@ impl SessionServer {
                 .env
                 .push(("ROZI_BIN".to_string(), path.display().to_string()));
         }
+        if let Some(crate::pane::launch::PaneLaunch::Direct { argv }) = &mut request.launch
+            && argv[0] == crate::pane::launch::OWN_ROZI
+            && let Some((_, path)) = request.env.iter().find(|(key, _)| key == "ROZI_BIN")
+        {
+            argv[0].clone_from(path);
+        }
         crate::platform::environment::fill_default_locale(&mut request.env);
         let effective_cwd = effective_spawn_cwd(request.cwd.as_deref());
         // Built per attempt rather than once, because a native agent resume that cannot start gets

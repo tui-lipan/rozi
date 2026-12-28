@@ -73,19 +73,10 @@ struct Open {
 impl Open {
     /// Asks this machine and its SSH server, so it can take some seconds.
     fn new(cli: &PairCli) -> std::result::Result<Self, String> {
-        if cfg!(not(unix)) {
-            return Err(
-                "A code works on Linux, macOS and NetBSD. On Windows, add the key that the phone shows to `authorized_keys` by hand."
-                    .into(),
-            );
-        }
         let offer = Offer::find(cli.hosts.clone(), cli.port)?;
         let keys = match &cli.authorized_keys {
             Some(path) => std::path::absolute(path).map_err(|error| error.to_string())?,
-            None => {
-                PathBuf::from(crate::platform::paths::home_directory().ok_or("HOME is not set")?)
-                    .join(".ssh/authorized_keys")
-            }
+            None => crate::platform::ssh_server::keys_file().ok_or("HOME is not set")?,
         };
         let env = crate::platform::paths::PlatformEnv::from_process();
         let state = crate::platform::paths::private_state_dir(&env)
@@ -130,6 +121,10 @@ fn wait_beside_link(cli: &PairCli) -> std::result::Result<End, String> {
         }
         std::thread::sleep(LOOK);
     }
+}
+
+pub(crate) fn run_pair_hold_cli(ticket: PathBuf, public: &str) -> std::result::Result<(), String> {
+    pairing::hold(&ticket, public)
 }
 
 pub(crate) fn run_pair_accept_cli(ticket: PathBuf) -> std::result::Result<(), String> {

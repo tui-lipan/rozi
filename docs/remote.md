@@ -558,8 +558,12 @@ rozi pair --host box.example.com --port 2222
 ```
 
 The code needs 35 by 18 cells, or a few more for long names. `rozi pair --link` prints the link
-behind it instead. Pairing is not available on Windows. Add the key the app shows to
-`authorized_keys` there.
+behind it instead.
+
+On Windows, add **OpenSSH Server** in Settings, System, Optional features, and start its service
+`sshd`. Its firewall rule may allow private networks only. The keys of an administrator go to
+`%ProgramData%\ssh\administrators_authorized_keys`, as Windows' own `sshd_config` says, so Windows
+asks for your permission before rozi adds one.
 
 ## Port forwarding
 

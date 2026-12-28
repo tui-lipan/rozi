@@ -1396,6 +1396,15 @@ impl State {
         candidates.into_iter().map(|(id, _)| id).collect()
     }
 
+    /// The session to go back to: the one left most recently that its host still has.
+    pub fn previous_session(&self) -> Option<AttachmentId> {
+        self.parked_by_recency().into_iter().find(|id| {
+            self.background
+                .get(id)
+                .is_some_and(|attachment| !attachment.remote_session_lost)
+        })
+    }
+
     /// Drop queued replay inputs whose spawn can no longer complete (see
     /// [`Attachment::prune_replay_inputs_to_pending_spawns`]).
     pub fn prune_replay_inputs_to_pending_spawns(&mut self) {

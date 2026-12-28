@@ -199,6 +199,18 @@ pub(crate) fn switch_to_parked(
     update.merge(rearmed)
 }
 
+/// Go back to the session this client left most recently. The one on screen takes its place, so
+/// doing it again returns.
+pub(crate) fn switch_to_previous(ctx: &mut Context<AppRoot>) -> Update {
+    match ctx.state.previous_session() {
+        Some(parked) => switch_to_parked(ctx, parked),
+        None => {
+            crate::pane::pty_events::notify_info(ctx, "No previous session to go back to");
+            Update::full()
+        }
+    }
+}
+
 /// How long a fresh attach may keep the previous session's picture before the Connecting scene
 /// is shown. Long enough to cover a local attach, short enough that a slow one is admitted at
 /// once.

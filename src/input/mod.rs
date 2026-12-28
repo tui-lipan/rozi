@@ -85,6 +85,8 @@ pub enum Action {
     OpenWorktrees,
     ApplyProfile,
     OpenSessionPicker,
+    /// Go back to the session left most recently, so pressing it again returns.
+    PreviousSession,
     OpenPorts,
     /// The global Agents view: every agent this client knows about, here and on every connected
     /// host, with `Enter` landing on the one under the cursor.
@@ -274,6 +276,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::OpenWorktrees,
     Action::ApplyProfile,
     Action::OpenSessionPicker,
+    Action::PreviousSession,
     Action::OpenPorts,
     Action::OpenAgentPicker,
     Action::OpenAgentConversations,
@@ -439,6 +442,7 @@ impl Action {
             Action::OpenWorktrees => "worktrees",
             Action::ApplyProfile => "apply-profile",
             Action::OpenSessionPicker => "sessions",
+            Action::PreviousSession => "previous-session",
             Action::OpenPorts => "ports",
             Action::OpenAgentPicker => "agents",
             Action::OpenAgentConversations => "agent-conversations",
@@ -610,6 +614,7 @@ impl Action {
             | Action::OpenWorktrees
             | Action::ApplyProfile
             | Action::OpenSessionPicker
+            | Action::PreviousSession
             | Action::OpenPorts
             | Action::OpenAgentPicker
             | Action::OpenAgentPeers

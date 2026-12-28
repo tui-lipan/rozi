@@ -1063,6 +1063,33 @@ fn unfocused_dim_percent(dim: f32) -> u16 {
 }
 
 impl super::State {
+    pub(crate) fn editing_font_size(&self) -> bool {
+        self.settings_number_editor
+            .as_ref()
+            .is_some_and(|editor| editor.action == SettingsAction::DesktopSize)
+    }
+
+    /// The size in the open font size editor, once it is a complete one.
+    pub(crate) fn font_size_draft(&self) -> Option<f32> {
+        let editor = self.settings_number_editor.as_ref()?;
+        if editor.action != SettingsAction::DesktopSize {
+            return None;
+        }
+        match editor.fields.first()?.value()? {
+            SettingsNumberValue::Decimal(points) => Some(points),
+            SettingsNumberValue::Whole(points) => Some(f32::from(points)),
+        }
+    }
+
+    /// The configured desktop font, at the size being previewed if there is one.
+    pub(crate) fn shown_desktop_font(&self) -> tui_lipan::host::WindowFont {
+        let mut font = self.config.desktop_font.clone();
+        if let Some(points) = self.font_size_preview {
+            font.points = points;
+        }
+        font
+    }
+
     /// The pane dim currently being edited. Incomplete input previews the saved value.
     pub(crate) fn unfocused_dim_preview(&self) -> Option<f32> {
         let editor = self.settings_number_editor.as_ref()?;

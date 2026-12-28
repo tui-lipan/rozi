@@ -703,7 +703,7 @@ pub(super) fn settings_number_changed(
         event.apply_to(&mut slot.input);
     }
     editor.clear_field_error(field);
-    Update::full()
+    Update::full().merge(crate::ops::font_size::preview_when_rested(ctx))
 }
 
 pub(super) fn settings_number_step(
@@ -728,7 +728,13 @@ pub(super) fn settings_number_step(
     if focus_slider && !ctx.has_focus_within_key(slider_key) {
         ctx.request_focus(slider_key);
     }
-    Update::full()
+    // Keys select the value they step to. Clicks do not, and need the button to stay put.
+    if select_value {
+        crate::ops::font_size::preview(ctx);
+        Update::full()
+    } else {
+        Update::full().merge(crate::ops::font_size::preview_when_rested(ctx))
+    }
 }
 
 pub(super) fn settings_number_focus(ctx: &mut Context<AppRoot>, index: usize) -> Update {
@@ -838,7 +844,7 @@ fn apply_settings_number(
             }
         }
         (DesktopSize, &[Decimal(points)]) => {
-            ctx.state.font_size_unsaved = None;
+            crate::ops::font_size::set(ctx, points);
             if let Err(error) = persist_desktop_setting(
                 ctx,
                 crate::state::DesktopSetting::Size,

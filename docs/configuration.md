@@ -386,6 +386,9 @@ same keys. Equals and Shift+Equals also zoom in. Each step is one point.
 These keys change `size`, the font size shown in Settings. Rozi saves it when you stop pressing
 them, so it survives a relaunch and applies to every open window. Reset returns to the default of 12.
 
+While you change the font size in Settings, the window already shows it. `Enter` keeps the new size
+and `Esc` puts the old one back.
+
 Rebind `zoom-in`, `zoom-out`, and `zoom-reset` in `[keys]`. Set an entry to
 `"none"` to pass its default keys through to the pane. If you have enabled
 the Super modifier mirror on macOS, Cmd+Equals and Cmd+Minus keep their

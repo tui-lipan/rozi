@@ -356,6 +356,10 @@ pub struct State {
     pub show_settings: bool,
     /// When the zoom keys last changed the font size, until that size is saved.
     pub font_size_unsaved: Option<std::time::Instant>,
+    /// The font size this window shows in place of the configured one while its editor is open.
+    pub font_size_preview: Option<f32>,
+    /// When the font size editor last changed, while its preview waits for more changes.
+    pub font_size_preview_due: Option<std::time::Instant>,
     /// Highlighted settings row. Drives the choice card and
     /// `initial_selected_item_index` while the overlay is open.
     pub settings_selected: Option<SettingsAction>,
@@ -871,6 +875,8 @@ impl State {
             tab_settings: None,
             show_settings: false,
             font_size_unsaved: None,
+            font_size_preview: None,
+            font_size_preview_due: None,
             settings_selected: None,
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,

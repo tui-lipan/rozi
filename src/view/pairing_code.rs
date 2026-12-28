@@ -12,8 +12,8 @@ pub(crate) const TURNS: Duration = Duration::from_millis(350);
 /// The time left is worth a look from here on.
 pub(crate) const SOON: Duration = Duration::from_secs(30);
 
-/// Four is what the standard asks for. Phones read a code with less as well.
-const MARGINS: [u16; 3] = [4, 2, 1];
+/// The standard asks for four, but phones read a code with less as well, and it looks better.
+const MARGINS: [u16; 2] = [2, 1];
 /// Rows of words above and below the code, with an empty one next to it on each side.
 const STACKED: u16 = 7;
 /// Columns for the words beside the code, and the gap before them.
@@ -81,8 +81,8 @@ mod tests {
             fitting(&link, room, &[Shape::Stacked, Shape::Beside])
                 .or_else(|| fitting(&link, room, &[Shape::Alone]))
         };
-        assert_eq!(shape((80, 24)), Some((4, Shape::Beside)));
-        assert_eq!(shape((80, 40)), Some((4, Shape::Stacked)));
+        assert_eq!(shape((80, 24)), Some((2, Shape::Beside)));
+        assert_eq!(shape((80, 40)), Some((2, Shape::Stacked)));
         assert_eq!(shape((40, 20)), Some((2, Shape::Alone)));
         assert_eq!(shape((35, 18)), Some((1, Shape::Alone)));
         assert_eq!(shape((34, 18)), None);

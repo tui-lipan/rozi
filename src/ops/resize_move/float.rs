@@ -175,6 +175,7 @@ pub(crate) fn begin_move(
                 id,
                 was_floating,
                 drag_rect,
+                start_rect: drag_rect,
                 pointer_x,
                 pointer_y,
                 pointer_exact_x: pointer_x as f32,
@@ -259,7 +260,10 @@ pub(crate) fn move_pane(
         if session.was_floating {
             persisted_floating_rect = Some(session.drag_rect);
         }
-        ctx.state.animation = if session.was_floating {
+        // A scrolling canvas moves the other tiles a little every tick. Easing them there would
+        // leave them trailing behind.
+        let scrolling = spatial && ctx.state.drag_edge_scroll_armed;
+        ctx.state.animation = if session.was_floating || scrolling {
             GeometryAnimation::None
         } else {
             GeometryAnimation::TileFloat
@@ -344,6 +348,7 @@ pub(crate) fn hand_move_to_platform(ctx: &mut Context<AppRoot>) {
     };
     if !session.was_floating {
         ctx.state.animation = GeometryAnimation::TileFloat;
+        crate::ops::spatial::end_pan(ctx);
         crate::ops::session::finish_published_drag(ctx);
     }
 }
@@ -896,23 +901,60 @@ fn drag_edge_side(state: &State, viewport: Rect) -> Option<bool> {
     }
 }
 
-/// Queue a strip scroll when a tiled drag reaches the edge of a Scrollable strip with columns
-/// clipped beyond it. The tick scrolls only if the pointer is still there by then.
+/// How often a Spatial canvas follows a tile held past the edge of the view.
+const CANVAS_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// How fast, in cells per second, a Spatial tile held past the edge scrolls the canvas, if it does.
+fn canvas_scroll_speed(state: &State, viewport: Rect) -> Option<(f32, f32)> {
+    let session = state
+        .moving_pane
+        .filter(|session| !session.was_floating && !session.outside_window)?;
+    let ws = state.active_workspace_ref();
+    if ws.layout_kind != LayoutKind::Spatial || ws.spatial.preview() {
+        return None;
+    }
+    let view = workspace_tile_bounds(state.layout_bounds(viewport), state.layout_top_gap());
+    let pointer = (
+        session.pointer_exact_x - f32::from(state.terminal_content_left_offset(viewport)),
+        session.pointer_exact_y - f32::from(state.content_top_offset()),
+    );
+    let speed =
+        crate::layout::spatial::edge_scroll(session.start_rect, session.drag_rect, pointer, view);
+    (speed != (0., 0.)).then_some(speed)
+}
+
+/// Queue a scroll when a tiled drag reaches the edge of a Scrollable strip with columns clipped
+/// beyond it, or carries a Spatial tile out of view. The tick scrolls only if it is still there.
 fn arm_drag_edge_scroll(ctx: &mut Context<AppRoot>) {
-    if ctx.state.drag_edge_scroll_armed || drag_edge_side(&ctx.state, ctx.viewport()).is_none() {
+    if ctx.state.drag_edge_scroll_armed {
         return;
     }
+    let viewport = ctx.viewport();
+    let interval = if canvas_scroll_speed(&ctx.state, viewport).is_some() {
+        CANVAS_SCROLL_INTERVAL
+    } else if drag_edge_side(&ctx.state, viewport).is_some() {
+        DRAG_EDGE_SCROLL_INTERVAL
+    } else {
+        return;
+    };
     let Some(link) = ctx.state.command_link.clone() else {
         return;
     };
     ctx.state.drag_edge_scroll_armed = true;
-    link.send_after(DRAG_EDGE_SCROLL_INTERVAL, crate::Msg::DragEdgeScrollTick);
+    link.send_after(interval, crate::Msg::DragEdgeScrollTick);
 }
 
-/// Scroll the strip one column toward the edge the dragged pane rests against, then wait for the
-/// next one.
+/// Scroll the strip one column toward the edge the dragged pane rests against, or a Spatial canvas
+/// a little toward the tile held past its edge, then wait for the next one.
 pub(crate) fn drag_edge_scroll_tick(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.drag_edge_scroll_armed = false;
+    if let Some((x, y)) = canvas_scroll_speed(&ctx.state, ctx.viewport()) {
+        let step = CANVAS_SCROLL_INTERVAL.as_secs_f32();
+        // The tile stays under the pointer, so only the canvas below it moves.
+        let update = crate::ops::spatial::pan(ctx, -x * step, -y * step);
+        arm_drag_edge_scroll(ctx);
+        return update;
+    }
     let Some(rightward) = drag_edge_side(&ctx.state, ctx.viewport()) else {
         return Update::none();
     };
@@ -937,6 +979,8 @@ fn drop_spatial_tile(ctx: &mut Context<AppRoot>, session: MoveSession, viewport:
     if let Some(pane) = active_pane_mut(&mut ctx.state, session.id) {
         pane.place = Some(place);
     }
+    // Scrolling while the tile was held may have left the canvas between two cells.
+    crate::ops::spatial::end_pan(ctx);
     let from = FloatRect {
         x: session.drag_rect.x - landing.x,
         y: session.drag_rect.y - landing.y,
@@ -969,12 +1013,16 @@ fn spatial_drop(
     use crate::layout::TileSource;
     let ws = state.active_workspace_ref();
     let bounds = workspace_tile_bounds(state.layout_bounds(viewport), state.layout_top_gap());
-    let (x, y) = ws.spatial_view(bounds).origin.unwrap_or_default();
+    let view = ws.spatial_view(bounds);
+    let (x, y) = view.origin.unwrap_or_default();
+    // Where the canvas cell at the view's origin is drawn.
+    let left = bounds.x + view.pan_rest.0;
+    let top = bounds.y + view.pan_rest.1;
     let current = ws.place(session.id)?;
     let others = ws.other_places(session.id);
     let released = crate::layout::spatial::Place {
-        x: x + (session.drag_rect.x - bounds.x).round() as i32,
-        y: y + (session.drag_rect.y - bounds.y).round() as i32,
+        x: x + (session.drag_rect.x - left).round() as i32,
+        y: y + (session.drag_rect.y - top).round() as i32,
         ..current
     };
     let free = |place: crate::layout::spatial::Place| {
@@ -990,8 +1038,8 @@ fn spatial_drop(
     Some((
         place,
         FloatRect {
-            x: bounds.x + (place.x - x) as f32,
-            y: bounds.y + (place.y - y) as f32,
+            x: left + (place.x - x) as f32,
+            y: top + (place.y - y) as f32,
             w: f32::from(place.cols),
             h: f32::from(place.rows),
         },

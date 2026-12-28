@@ -1998,6 +1998,7 @@ fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes_bod
             id: 1,
             was_floating: false,
             drag_rect: tui_lipan::FloatRect::default(),
+            start_rect: tui_lipan::FloatRect::default(),
             pointer_x: 0,
             pointer_y: 0,
             drop_rect: None,

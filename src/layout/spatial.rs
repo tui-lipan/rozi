@@ -271,6 +271,41 @@ pub fn explode(places: &mut [Place]) {
     }
 }
 
+/// How fast, in cells per second, the view follows a tile dragged past its edge.
+///
+/// The speed grows with the square of the part of the tile that is out, so a tile only nudged over
+/// the edge can still be put down there. A pointer that reaches the edge has no room left to push
+/// the tile out farther, so it counts as well. Whatever was out at `start`, when the tile was
+/// picked up, does not count: a tile larger than the view would otherwise scroll at once.
+pub fn edge_scroll(
+    start: FloatRect,
+    tile: FloatRect,
+    pointer: (f32, f32),
+    view: FloatRect,
+) -> (f32, f32) {
+    // Each axis as (start, end), and how near its edge the pointer counts.
+    let axis = |start: (f32, f32), tile: (f32, f32), pointer: f32, view: (f32, f32), near: f32| {
+        let span = view.1 - view.0;
+        let speed = |out: f32, start_out: f32, room: f32| {
+            let out = out - start_out.max(0.) - 1.;
+            if out <= 0. {
+                return 0.;
+            }
+            let half = ((tile.1 - tile.0).min(span) / 2.).max(1.);
+            let push = 0.7 * (1. - room / near).clamp(0., 1.);
+            (out / half).max(push).min(1.).powi(2) * span
+        };
+        speed(tile.1 - view.1, start.1 - view.1, view.1 - 1. - pointer)
+            - speed(view.0 - tile.0, view.0 - start.0, pointer - view.0)
+    };
+    let x = |r: FloatRect| (r.x, r.x + r.w);
+    let y = |r: FloatRect| (r.y, r.y + r.h);
+    (
+        axis(x(start), x(tile), pointer.0, x(view), 4.),
+        axis(y(start), y(tile), pointer.1, y(view), 2.),
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpatialView {
     pub origin: Option<(i32, i32)>,

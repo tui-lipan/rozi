@@ -140,7 +140,8 @@ Borderless tiles still scroll with the mouse wheel and keep the last column for 
 
 - Drag the background to pan. Directional focus moves to a nearby pane and pans just enough to
   bring it into view. Each client pans independently, so a smaller window sees less of the canvas.
-- Drag a tile with `Alt` held to move it. Its edges snap to nearby tiles. Resize it with an
+- Drag a tile with `Alt` held to move it. Its edges snap to nearby tiles. Hold it partly past the
+  edge of the screen and the canvas scrolls that way, faster the farther out it is. Resize it with an
   `Alt` right drag, the `=` and `-` command keys, or resize mode. Either way the canvas scrolls
   to show the whole tile. Tiles cannot overlap: one you drop on another moves to the nearest free
   spot.

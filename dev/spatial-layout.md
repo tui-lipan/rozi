@@ -48,6 +48,9 @@ A tile that takes focus by a click or a key is scrolled into view. A resize scro
 again when it ends. It glides the canvas as a whole through `spatial_pan`, because the rect of the
 resized tile follows the pointer and can't be animated by itself.
 
+A tile dragged past the edge scrolls the canvas with `edge_scroll`. The tile's edge starts it instead of
+the pointer's, because a pointer that leaves a desktop window tears the pane off into a new one.
+
 ## Older clients and servers
 
 `SharedLayoutKind` is a closed vocabulary. A new `spatial` value would fail to decode in released

@@ -34,6 +34,9 @@ pub struct MoveSession {
     pub id: PaneId,
     pub was_floating: bool,
     pub drag_rect: FloatRect,
+    /// `drag_rect` when the pane was picked up. A Spatial canvas scrolls once the pane is dragged
+    /// farther out of view than it was then.
+    pub start_rect: FloatRect,
     /// Last pointer position in root coordinates, retained so a keyboard action can finish the
     /// drop exactly like a mouse release before changing the pane's mode.
     pub pointer_x: i32,

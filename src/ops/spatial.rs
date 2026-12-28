@@ -38,7 +38,10 @@ pub(crate) fn hold_view(state: &mut State) {
 }
 
 pub(crate) fn reveal(state: &mut State, id: PaneId) -> bool {
-    if state.active_workspace_ref().layout_kind != LayoutKind::Spatial {
+    if state.active_workspace_ref().layout_kind != LayoutKind::Spatial
+        // A carried tile is where the pointer is, not at its place.
+        || state.moving_pane.is_some_and(|session| session.id == id)
+    {
         return false;
     }
     let Some(viewport) = state.last_viewport.get() else {
@@ -515,6 +518,92 @@ mod tests {
                 (Some(2), Some((25, 0)), (75, 50))
             );
         });
+    }
+
+    #[test]
+    fn spatial_drag_past_the_edge_scrolls_until_the_tile_is_pulled_back() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = canvas();
+            let state = backend.state_mut();
+            state.active_workspace_mut().spatial.origin = Some((0, 0));
+            state.active_workspace_mut().panes[1]
+                .place
+                .as_mut()
+                .unwrap()
+                .y = 100;
+            backend.render();
+            let top = f32::from(backend.state().content_top_offset());
+            let rect = FloatRect {
+                x: 0.,
+                y: top,
+                w: 40.,
+                h: 15.,
+            };
+            let scrolled = |backend: &mut TestBackend<AppRoot>, dx| {
+                backend.dispatch(Msg::MovePane(1, dx, 0., false)).unwrap();
+                let origin = |backend: &TestBackend<AppRoot>| {
+                    let view = backend.state().active_workspace_ref().spatial;
+                    let (x, y) = view.origin.unwrap();
+                    (x as f32 - view.pan_rest.0, y)
+                };
+                let before = origin(backend);
+                for _ in 0..30 {
+                    backend.dispatch(Msg::DragEdgeScrollTick).unwrap();
+                }
+                backend.render();
+                let after = origin(backend);
+                assert_eq!(after.1, before.1, "only sideways");
+                after.0 - before.0
+            };
+            backend
+                .dispatch(Msg::BeginMove(1, rect, 2, 2, 40, 15, true))
+                .unwrap();
+            assert_eq!(scrolled(&mut backend, 60.), 0., "flush with the edge");
+            let slow = scrolled(&mut backend, 5.);
+            let fast = scrolled(&mut backend, 10.);
+            assert!(slow > 0. && fast > 4. * slow, "{slow} {fast}");
+            assert_eq!(scrolled(&mut backend, -20.), 0., "back inside");
+            assert!(scrolled(&mut backend, -70.) < 0., "the other way");
+
+            // A key that reaffirms focus must not scroll back to where the tile came from.
+            let view = backend.state().active_workspace_ref().spatial;
+            crate::ops::focus::focus_pane(backend.state_mut(), 1);
+            assert_eq!(backend.state().active_workspace_ref().spatial, view);
+
+            backend.dispatch(Msg::EndMove(1, 0, 4, false)).unwrap();
+            let ws = backend.state().active_workspace_ref();
+            assert_eq!(ws.spatial.pan_rest, (0., 0.));
+            // Dropped at column -15 of the screen, wherever the canvas is by now.
+            let left = view.origin.unwrap().0 as f32 - 15. - view.pan_rest.0;
+            assert_eq!(ws.place(1).unwrap().x, left.round() as i32);
+        });
+    }
+
+    #[test]
+    fn spatial_edge_scroll_ignores_what_was_out_of_view_at_pickup() {
+        let rect = |x, w| FloatRect {
+            x,
+            y: 0.,
+            w,
+            h: 10.,
+        };
+        let view = FloatRect {
+            x: 0.,
+            y: 0.,
+            w: 100.,
+            h: 30.,
+        };
+        let speed = |start, moved, pointer| {
+            crate::layout::spatial::edge_scroll(start, moved, (pointer, 5.), view).0
+        };
+        let wide = rect(-50., 200.);
+        assert_eq!(speed(wide, wide, 50.), 0.);
+        assert!(speed(wide, rect(-30., 200.), 70.) > 0.);
+        assert!(speed(wide, rect(-70., 200.), 30.) < 0.);
+        // Held by its right end, a tile can't go far out before the pointer meets the edge.
+        let start = rect(50., 40.);
+        let pushed = speed(start, rect(63., 40.), 99.);
+        assert!(pushed > 4. * speed(start, rect(63., 40.), 80.), "{pushed}");
     }
 
     #[test]

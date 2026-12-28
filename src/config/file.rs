@@ -2338,7 +2338,7 @@ mod file_tests {
     }
 
     #[test]
-    fn macos_option_as_alt_loads_with_a_safe_default() {
+    fn macos_option_as_alt_defaults_to_the_left_key() {
         for (value, expected) in [
             ("none", DesktopMacosOptionAsAlt::None),
             ("left", DesktopMacosOptionAsAlt::Left),
@@ -2355,7 +2355,7 @@ mod file_tests {
             let loaded = load_config_from_text(text, Path::new("config.toml"));
             assert_eq!(
                 loaded.config.desktop_macos_option_as_alt,
-                DesktopMacosOptionAsAlt::None
+                DesktopMacosOptionAsAlt::Left
             );
             assert_eq!(loaded.warnings.len(), usize::from(!text.is_empty()));
         }

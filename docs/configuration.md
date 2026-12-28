@@ -337,7 +337,7 @@ Relaunch for the other desktop settings.
 | `rounded_tiles` | bool | `false` | Rounds tiled panes and gives them a soft shadow under full effects with separate borders. A workspace with more panes than the window can give a surface each keeps square tiles. |
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane under full effects. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
-| `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
+| `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
 | `background_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the desktop window background; `1.0` is opaque. Values outside `0.0..=1.0` are clamped with a warning. Applies immediately. |
@@ -350,9 +350,9 @@ On Windows 11 the caption tracks the current Rozi background. On Wayland, the la
 taskbar get the icon from the `Icon=` field of `dev.tui_lipan.rozi.desktop`. Wayland client-side
 decorations follow the app's light or dark background.
 
-On layouts such as Polish Pro, use `"none"` to type with either Option key or `"left"` to keep
-the right Option key for composed text and the left key for shortcuts. Option+Enter and
-Option+arrow still work as Alt shortcuts when Option produces no text.
+On macOS, the left Option key runs shortcuts and the right one types characters such as `ą` on
+Polish Pro or `@` on German. Set `macos_option_as_alt = "none"` to type them with either key.
+Option+Enter and Option+arrow work as Alt shortcuts with every value.
 
 ### `[desktop.font]`
 

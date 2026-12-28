@@ -1535,10 +1535,13 @@ pub enum DesktopEffects {
 }
 
 /// Which macOS Option keys the native frontend treats as Alt.
+///
+/// The left key by default, so the default held modifier works. The right key still types the
+/// layout's characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DesktopMacosOptionAsAlt {
-    #[default]
     None,
+    #[default]
     Left,
     Right,
     Both,

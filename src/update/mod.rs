@@ -63,6 +63,12 @@ pub(crate) fn handle_msg(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot
 }
 
 fn post_update_kind(msg: &Msg) -> PostUpdateKind {
+    #[cfg(all(unix, feature = "native-pane"))]
+    match msg {
+        Msg::NativePaneUpdated => return PostUpdateKind::SessionOutputOnly,
+        Msg::NativePaneActivity(..) => return PostUpdateKind::Passive,
+        _ => {}
+    }
     if matches!(msg, Msg::SessionOutput { .. }) {
         PostUpdateKind::SessionOutputOnly
     } else if matches!(
@@ -143,6 +149,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::UiRecordingFinished { stopped, notify } => {
             crate::ops::ui_recording::finished(ctx, stopped, notify)
         }
+        #[cfg(all(unix, feature = "native-pane"))]
+        Msg::NativePaneUpdated => ctx.state.native_panes.drain(),
+        #[cfg(all(unix, feature = "native-pane"))]
+        Msg::NativePaneActivity(key, mods) => crate::ops::native_panes::activity(ctx, key, mods),
         Msg::CommandLinkReady(link) => overlays::command_link_ready(ctx, link),
         Msg::UpdateAvailable { update, announce } => {
             overlays::update_available(ctx, update, announce)
@@ -1496,6 +1506,10 @@ fn post_update_sync(
     // Repairs: which panes the session is told this client is showing, after focus, workspace,
     // layout or attachment changes.
     session::presentation::sync_interest(ctx);
+    #[cfg(all(unix, feature = "native-pane"))]
+    {
+        update = update.merge(crate::ops::native_panes::sync(ctx));
+    }
     // Repairs: a desktop window's workbar, after its workspaces or their panes change.
     if ctx.state.sync_window_workbar() {
         update = update.merge(Update::full());

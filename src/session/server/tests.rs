@@ -4734,10 +4734,17 @@ fn colliding_local_and_shared_pane_input_is_namespaced() {
     const GENERATION: u64 = 1;
 
     for local in [true, false] {
-        let spawned = server.handle_message(
-            owner,
-            colliding_spawn(PANE, local, GENERATION, "printf 'READY\\n'; cat"),
+        let mut message = colliding_spawn(
+            PANE,
+            local,
+            GENERATION,
+            r#"printf '[%s]\nREADY\n' "$TUI_LIPAN_PANE"; cat"#,
         );
+        if let ClientMessage::SpawnPane { env, cols, .. } = &mut message {
+            env.push((crate::pane::NATIVE_PANE_ENV.into(), "/wrong/pane".into()));
+            *cols = 120;
+        }
+        let spawned = server.handle_message(owner, message);
         assert!(
             matches!(
                 spawned.as_slice(),
@@ -4761,6 +4768,12 @@ fn colliding_local_and_shared_pane_input_is_namespaced() {
         pane_text(server, None, PANE).contains("READY")
             && pane_text(server, Some(owner), PANE).contains("READY")
     });
+
+    let socket =
+        crate::platform::native_pane::endpoint(server.instance_id().as_str(), PANE, GENERATION)
+            .unwrap();
+    assert!(pane_text(&mut server, None, PANE).contains(&format!("[{}]", socket.path().display())));
+    assert!(pane_text(&mut server, Some(owner), PANE).contains("[]"));
 
     server.process_client_frame(
         owner,

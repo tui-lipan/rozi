@@ -127,14 +127,15 @@ fn store_pane_metadata(
             .pane_scrollback
             .insert((meta.pane_id, meta.generation), meta.scrollback);
     }
-    for pane in attachment
-        .workspaces
-        .iter_mut()
-        .flat_map(|workspace| &mut workspace.panes)
+    if let Some(pane) = attachment.find_pane_mut(meta.pane_id)
+        && pane.pty_generation == meta.generation
     {
-        if pane.id == meta.pane_id && pane.pty_generation == meta.generation {
-            pane.terminal.use_server_scrollback(meta.scrollback);
-        }
+        pane.terminal.use_server_scrollback(meta.scrollback);
+        pane.terminal.child_pid = meta.pid;
+    } else if let Some(shared) = attachment.shared.as_mut() {
+        shared
+            .orphan_child_pids
+            .insert((meta.pane_id, meta.generation), meta.pid);
     }
 }
 

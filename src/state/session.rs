@@ -531,6 +531,8 @@ pub struct SharedSessionState {
     /// Whether a trailing-edge `Msg::FlushLayoutCommit` is already in flight.
     pub layout_commit_scheduled: bool,
     pub pane_scrollback: HashMap<(PaneId, u64), usize>,
+    /// Metadata for a server-created PTY can arrive before the layout adds it.
+    pub(crate) orphan_child_pids: HashMap<(PaneId, u64), Option<u32>>,
     pub(crate) spawn_in_flight: Option<SharedSpawnInFlight>,
     /// The desktop window this client draws, when it owns workspaces apart from the main view.
     pub window: Option<crate::layout::shared::WindowToken>,
@@ -558,6 +560,7 @@ impl SharedSessionState {
             orphan_geometry: HashMap::new(),
             layout_commit_scheduled: false,
             pane_scrollback: HashMap::new(),
+            orphan_child_pids: HashMap::new(),
             spawn_in_flight: None,
             window: None,
             left_in_control: false,

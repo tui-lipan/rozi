@@ -255,6 +255,19 @@ impl SessionServer {
             .offers_program_resume(owner)
             .then(|| tui_lipan::program_resume::ProgramResumeToken::generate().ok())
             .flatten();
+        // A terminal-only client can start a session that Desktop attaches to later. Name
+        // the socket at spawn, without storing it in the request or trusting client input.
+        request
+            .env
+            .retain(|(key, _)| key != crate::pane::NATIVE_PANE_ENV);
+        #[cfg(unix)]
+        let presentation = owner
+            .is_none()
+            .then(|| {
+                crate::platform::native_pane::endpoint(self.instance_id.as_str(), id, generation)
+                    .ok()
+            })
+            .flatten();
         let build_config = |launch: Option<&crate::pane::launch::PaneLaunch>| {
             let mut config =
                 pty_config(launch, &request.shell, &request.command_shell, login_shell)
@@ -268,6 +281,14 @@ impl SessionServer {
             }
             for (key, value) in &request.env {
                 config = config.env(key.clone(), value.clone());
+            }
+            config = config.env_remove(crate::pane::NATIVE_PANE_ENV);
+            #[cfg(unix)]
+            if let Some(path) = presentation
+                .as_ref()
+                .and_then(|endpoint| endpoint.path().to_str())
+            {
+                config = config.env(crate::pane::NATIVE_PANE_ENV, path);
             }
             with_runtime_marker(config, runtime_marker.as_deref())
         };

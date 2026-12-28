@@ -487,6 +487,56 @@ fn a_press_forwarded_to_a_mouse_tracking_child_answers_the_mark() {
     });
 }
 
+#[cfg(all(unix, feature = "native-pane"))]
+#[test]
+fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
+    use crate::session::protocol::{PaneRef, SessionInstanceId};
+    use tui_lipan::TestBackend;
+
+    crate::test_support::on_large_stack(|| {
+        let mut backend = TestBackend::new(AppRoot::default());
+        let session_instance = SessionInstanceId::for_test("native");
+        let attachment = backend.state_mut().current_mut();
+        attachment.session_instance = Some(session_instance.clone());
+        attachment.engaged = false;
+        let pane = &mut attachment.workspaces[0].panes[0];
+        pane.activity.bell = true;
+        let key = PaneRef {
+            session_instance,
+            pane_id: pane.id,
+            generation: pane.pty_generation,
+        };
+        let stale = PaneRef {
+            generation: key.generation.wrapping_add(1),
+            ..key.clone()
+        };
+        backend
+            .dispatch(crate::Msg::NativePaneActivity(stale, Some(KeyMods::NONE)))
+            .unwrap();
+        assert!(
+            backend.state().current().workspaces[0].panes[0]
+                .activity
+                .bell
+        );
+        backend
+            .dispatch(crate::Msg::NativePaneActivity(
+                key.clone(),
+                Some(KeyMods::NONE),
+            ))
+            .unwrap();
+        assert!(
+            !backend.state().current().workspaces[0].panes[0]
+                .activity
+                .bell
+        );
+        assert!(!backend.state().current().engaged);
+        backend
+            .dispatch(crate::Msg::NativePaneActivity(key, None))
+            .unwrap();
+        assert!(backend.state().current().engaged);
+    });
+}
+
 #[test]
 fn scrolling_answers_only_the_target_panes_marks() {
     use crate::Msg;

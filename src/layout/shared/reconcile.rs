@@ -694,6 +694,12 @@ fn drain_orphan_output(
     let Some(shared) = shared else {
         return Vec::new();
     };
+    if let Some(pid) = shared
+        .orphan_child_pids
+        .remove(&(shared_pane.pane_id, shared_pane.generation))
+    {
+        pane.terminal.child_pid = pid;
+    }
     // Geometry the server reported before this layout created the pane comes first: the buffered
     // output was written against it, pictures included.
     if let Some(geometry) = shared.take_orphan_geometry(shared_pane.pane_id, shared_pane.generation)
@@ -936,15 +942,17 @@ mod reconciler_tests {
                 let (client, _rx) = SessionClient::test_channel();
                 attach_follower(&mut backend, client);
                 for (id, generation, capacity) in [(7, 1, 7), (8, 1, 19), (7, 2, 11)] {
+                    let mut meta =
+                        crate::session::protocol::PaneMeta::for_test(id, generation, capacity);
+                    let pid = Some(id * 1000 + generation as u32);
+                    meta.pid = pid;
                     backend
                         .dispatch(Msg::SessionPaneMetadata {
                             cell_width: 9,
                             cell_height: 18,
                             epoch: 0,
                             local: false,
-                            meta: crate::session::protocol::PaneMeta::for_test(
-                                id, generation, capacity,
-                            ),
+                            meta,
                         })
                         .unwrap();
                     let panes = if id == 8 {
@@ -964,6 +972,7 @@ mod reconciler_tests {
                         })
                         .unwrap();
                     let pane = find_pane_mut(backend.state_mut(), id).unwrap();
+                    assert_eq!(pane.terminal.child_pid, pid);
                     assert_eq!(pane.terminal.scrollback_capacity(), capacity);
                     assert_eq!((pane.terminal.cols, pane.terminal.rows), (80, 24));
                     assert_eq!(

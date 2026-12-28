@@ -579,6 +579,10 @@ impl Component for AppRoot {
         // Key routing can mutate the layout without going through `handle_msg` (prefix-mode window
         // management), so schedule the same commit chokepoint here to publish those changes.
         crate::ops::session::schedule_layout_commit(ctx);
+        #[cfg(all(unix, feature = "native-pane"))]
+        {
+            update = update.merge(crate::ops::native_panes::sync(ctx));
+        }
         if handled {
             KeyUpdate::handled(update)
         } else {
@@ -616,6 +620,10 @@ impl Component for AppRoot {
     }
 
     fn on_viewport_changed(&mut self, _viewport: Rect, ctx: &mut Context<Self>) -> Update {
+        #[cfg(all(unix, feature = "native-pane"))]
+        let update = crate::ops::native_panes::sync(ctx);
+        #[cfg(not(all(unix, feature = "native-pane")))]
+        let update = Update::none();
         #[cfg(feature = "native-pane")]
         if ctx.has_focus_within_key(view::native_pane::BODY)
             && ctx.state.native_pane_width(_viewport) == 0
@@ -623,7 +631,7 @@ impl Component for AppRoot {
             ops::focus::request_current_pane_focus(ctx);
         }
         crate::view::animation::sync_workspace_slide(ctx);
-        Update::none()
+        update
     }
 
     fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {

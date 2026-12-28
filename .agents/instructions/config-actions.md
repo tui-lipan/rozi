@@ -57,7 +57,9 @@
   agent reports/releases can find the caller's server by matching `SessionInfo.instance`.
 - Preserve the [pane environment](../../docs/scripting.md). Suppress the local `ROZI_SOCKET` on
   remote, headless and resurrected panes. Supply the server executable when `ROZI_BIN` is missing.
-  Use the server version for terminal identity at spawn, respecting pane overrides.
+  Use the server version for terminal identity at spawn, respecting pane overrides. Only the server
+  stamps `TUI_LIPAN_PANE` for [local presentation](../../dev/architecture.md#native-app-pane-experiment).
+  Strip it from hooks, services and other processes outside panes alongside `ROZI_TERMINAL`.
 - Never persist `PaneIdentity::env`. Pass selected paths through `ROZI_FILE`, never interpolate
   filenames into commands. Use `events::EventKind::ALL` and [the hook contract](../../docs/hooks.md)
   for event fields and remote context.

@@ -38,25 +38,37 @@ Build both executables and run the desktop client with a private session from th
 
 ```sh
 cargo build --locked
-cargo build --locked --manifest-path desktop/Cargo.toml --features native-pane
+cargo build --locked --manifest-path desktop/Cargo.toml
 lab=$(mktemp -d /tmp/rz.XXXXXX)
 target/debug/rozi --runtime-dir "$lab" sessions new lab --detach --no-resurrect --cwd "$lab"
 desktop/target/debug/rozi-desktop --runtime-dir "$lab" sessions attach lab
 target/debug/rozi --runtime-dir "$lab" sessions kill lab
 ```
 
-With this feature the first window shows a shortcut guide beside the session when at least
-90 columns and 10 rows remain after the sidebar docks. Press `F6` or click the list to focus it.
-The guide shows a complete key sequence per command. While focused, it suspends terminal
-shortcuts, including clipboard paste and prefix forwarding. Scroll with the wheel, arrow keys
-or `PageUp` and `PageDown`. Press `Esc` or `F6` to return to
-the terminal. A smaller window gives the session all available columns and restores terminal
-focus. The usual terminal forwarding of `F6` applies when the guide is absent.
+Desktop enables `native-pane` by default. To build without it, add `--no-default-features`
+to the Desktop build. The CLI keeps its usual terminal renderer.
 
-The [guide](../src/view/native_pane.rs) is a child component of the window's `HostedApp`.
-Its PNG, scroll view and animated focus transition share the host renderer, input loop and
-theme. Set `animations.enabled = false` or `desktop.effects = "plain"` to skip motion.
-The client reserves space before calculating terminal sizes. The guide has no PTY, pane ID
-or shared layout entry. Other attachments can still see the controller's terminal sizes.
-Only trusted components compiled into the client run here. Launching a component from a
-shell and restoring its state across reconnects remain outside this experiment.
+In a regular shell pane, launch a full-screen application built with tui-lipan's
+`native-pane` feature. A compatible application can supply its desktop presentation,
+including images and layers, inside that same pane. Open another split for a second
+app. Each connection carries its own drawing operations and returns pointer, scroll
+and input method events while the frame is visible. A bounded writer queue keeps
+socket writes off the UI thread. Keyboard shortcuts, focus, paste, selection and
+resize still use the terminal.
+Exit the application to return to the shell. The shortcut guide is available separately
+to embedders through `AppRoot::with_native_pane()`.
+
+Use a fresh session server and PTY. On Unix the server names a private socket in
+`TUI_LIPAN_PANE` for each ordinary PTY, even when a CLI started the session. The
+[name](../src/platform/native_pane.rs) depends on the session instance, pane ID and
+PTY generation. [Desktop](../src/ops/native_panes.rs) listens only for the local
+controller's active workspace and accepts applications from the same user. The
+application connects and learns the cell dimensions in device pixels. Desktop keeps
+the latest complete frame per application. Workspace, attachment and cell metric
+changes let the application reconnect.
+
+The PTY stays live throughout. Followers, remote connections, scratch and popups
+use the terminal view. Copy mode, search and hints use the underlying terminal
+grid. A missing or malformed stream, mismatched size or app exit returns the pane
+to terminal rendering. The presentation stream stays out of session history and
+the session wire protocol.

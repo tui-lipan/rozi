@@ -43,6 +43,25 @@ A new pane starts in the focused pane's current working directory when rozi can 
 otherwise in the configured `cwd`. See
 [Terminal features](terminal.md#working-directories-and-shell-metadata).
 
+## Native applications in Rozi Desktop
+
+On Unix, open an ordinary pane and run a fullscreen tui-lipan app built with
+`native-pane`. Desktop can draw the app's controls, shape text and show original
+image pixels. For example, run a compatible `opencode-tui` and press Ctrl+P.
+The command palette casts a shadow and dims only that pane. Pointer movement,
+trackpad scrolling and input method composition go directly to the visible app.
+Keyboard shortcuts and paste still work through the terminal.
+Exit the app to return to the shell.
+
+If you upgraded an existing installation, start a new session server and open
+a fresh pane. Older shells lack the [connection details](scripting.md#before-you-start).
+This works in a local session that you control. Followers, remote connections,
+popup panes and the scratchpad use terminal rendering.
+
+The terminal stays live for copy mode, search and selection. If you close
+Desktop and attach to the same named session later, a running app can reconnect
+without losing its place.
+
 ## Compare layouts
 
 | Layout | Arrangement | Resizable |

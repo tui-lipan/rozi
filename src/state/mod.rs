@@ -231,6 +231,8 @@ pub struct State {
     /// Next candidate attachment id. Allocation also checks current/background ids so restored
     /// sessions can never cause an id to be reused.
     pub(crate) next_attachment_id: AttachmentId,
+    #[cfg(all(unix, feature = "native-pane"))]
+    pub(crate) native_panes: crate::ops::native_panes::NativePanes,
     pub command_link: Option<tui_lipan::CommandLink<crate::Msg>>,
     pub mode: Mode,
     pub moving_pane: Option<MoveSession>,
@@ -816,6 +818,8 @@ impl State {
             runtime_epoch: 0,
             session_view_revision: 0,
             next_attachment_id: 1,
+            #[cfg(all(unix, feature = "native-pane"))]
+            native_panes: Default::default(),
             command_link: None,
             mode: Mode::Normal,
             moving_pane: None,

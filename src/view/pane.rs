@@ -1494,6 +1494,26 @@ pub(crate) fn pane_element(
         .on_resize(ctx.link().callback(move |viewport: TerminalViewport| {
             Msg::PaneResize(id, viewport.cols, viewport.rows)
         }));
+    // Keep Rozi's input handlers and the live screen for selection, search and fallback.
+    #[cfg(all(unix, feature = "native-pane"))]
+    if terminal_ready
+        && !matches!(kind, PaneKind::Popup | PaneKind::Scratch)
+        && pinned_target.is_none()
+        && ctx.state.mode == crate::state::Mode::Normal
+        && !ctx.state.consumed_pointer_click
+        && ctx.state.pane_input_block_reason().is_none()
+        && !crate::ops::spatial::is_preview(&ctx.state, id)
+        && !ctx.state.drag_and_drop.is_away(id)
+        && ctx
+            .state
+            .search
+            .as_ref()
+            .is_none_or(|search| search.target != id)
+        && pane.terminal.is_alternate_screen()
+        && let Some(frame) = crate::ops::native_panes::NativePanes::frame(ctx, pane)
+    {
+        terminal_widget = terminal_widget.pane_frame(frame);
+    }
     // A scroll callback alone makes the terminal a hit target, even without focus or input.
     // Retained closing panes must be paint-only all the way down to their terminal.
     if !pane.closing {

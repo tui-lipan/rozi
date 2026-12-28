@@ -149,6 +149,7 @@ pub(super) fn command_entries_with_groups<T>(
 
 pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
     match id {
+        "pair-phone" => alias_list(&["mobile", "android", "qr code", "connect phone", "rozi pair"]),
         "extensions" => alias_list(&["plugins", "addons", "extension manager"]),
         "settings" => alias_list(&[
             "settings",

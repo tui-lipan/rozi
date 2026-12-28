@@ -691,6 +691,13 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::PairPhone,
+        label: "Pair a phone…",
+        category: "App",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::RenameSession,
         label: "Rename session",
         category: "Session",

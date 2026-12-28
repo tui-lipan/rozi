@@ -186,6 +186,7 @@ These actions are available in the command palette, and you can bind them under 
 - `apply-profile`
 - `collaborators`
 - `open-sharing`
+- `pair-phone`; see [Pair a phone](remote.md#pair-a-phone)
 - `new-temporary-session`
 - `toggle-input-lock`
 - `toggle-control-takeover`

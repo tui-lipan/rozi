@@ -44,6 +44,7 @@ See [Terminal features](terminal.md).
 - Optionally keep the system awake while agents work, including after detaching.
 - Attach several clients to one named session and hand layout control between them.
 - Attach to sessions on another machine over SSH.
+- Let a phone in [by scanning a code](remote.md#pair-a-phone).
 - Use temporary sessions for work that does not need a durable name.
 - Save reusable launch setups as profiles.
 - Create Git worktrees and open each in its own session, from the sidebar's Worktrees tab, a picker,

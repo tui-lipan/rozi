@@ -11,6 +11,7 @@ mod agents;
 mod context;
 mod extensions;
 mod layout;
+mod pair;
 mod ports;
 mod record;
 mod sessions;
@@ -27,6 +28,7 @@ pub(crate) use extensions::print_help as print_extensions_help;
 pub(crate) use extensions::print_install_help as print_extensions_install_help;
 pub(crate) use extensions::print_remove_help as print_extensions_remove_help;
 pub(crate) use extensions::print_update_help as print_extensions_update_help;
+pub(crate) use pair::PairCli;
 #[cfg(test)]
 pub(super) use ports::HELP_SECTIONS as PORTS_HELP_SECTIONS;
 pub(crate) use ports::print_help as print_ports_help;
@@ -248,6 +250,26 @@ pub(crate) enum ParsedCli {
     Version,
     Doctor {
         config_path: Option<String>,
+    },
+    Pair(PairCli),
+    /// The hosts of [`PairCli::remote`] that this machine knows.
+    PairList {
+        json: bool,
+        config_path: Option<String>,
+    },
+    /// The far side of a pairing over `--remote`.
+    PairServe {
+        also: Option<String>,
+    },
+    /// What the one-time key of a [`Self::Pair`] runs.
+    PairAccept {
+        ticket: std::path::PathBuf,
+        keys: std::path::PathBuf,
+    },
+    /// What a [`Self::Pair`] has an administrator run on Windows.
+    PairHold {
+        ticket: std::path::PathBuf,
+        public: String,
     },
     /// Print the release notes this binary embeds for a release, or for itself, byte for byte
     /// (`--release-notes [VERSION]`).
@@ -594,6 +616,31 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     }
                 }
                 return Ok(ParsedCli::Doctor { config_path });
+            }
+            "pair" => {
+                let (remote, config_path) = (cli.remote.take(), cli.config_path.take());
+                if cli != CliArgs::default() || socket_flag_seen {
+                    return Err("pair takes no launch options but --remote and --config".into());
+                }
+                return pair::parse(&mut iter, remote, config_path);
+            }
+            "--pair-serve" => {
+                let also = iter.next();
+                reject_trailing_control_args(&mut iter, "--pair-serve")?;
+                return Ok(ParsedCli::PairServe { also });
+            }
+            "--pair-accept" => {
+                let ticket = require_value(&mut iter, "--pair-accept requires a file")?.into();
+                let keys =
+                    require_value(&mut iter, "--pair-accept requires a file of keys")?.into();
+                reject_trailing_control_args(&mut iter, "--pair-accept")?;
+                return Ok(ParsedCli::PairAccept { ticket, keys });
+            }
+            "--pair-hold" => {
+                let ticket = require_value(&mut iter, "--pair-hold requires a file")?.into();
+                let public = require_value(&mut iter, "--pair-hold requires a key")?;
+                reject_trailing_control_args(&mut iter, "--pair-hold")?;
+                return Ok(ParsedCli::PairHold { ticket, public });
             }
             "install" => {
                 reject_peer(&cli, "install")?;
@@ -1914,7 +1961,8 @@ fn take_launch_option(
             // Host is optional when `[remote] default_host` is set (resolved in app::run).
             let target = match iter.peek().map(|s| s.as_str()) {
                 Some(next)
-                    if !next.starts_with('-') && !matches!(next, "sessions" | "worktrees") =>
+                    if !next.starts_with('-')
+                        && !matches!(next, "sessions" | "worktrees" | "pair") =>
                 {
                     let target = iter.next().expect("peeked");
                     session::remote::parse_remote_target(&target)?;

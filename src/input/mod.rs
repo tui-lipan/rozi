@@ -95,6 +95,7 @@ pub enum Action {
     OpenAgentPeers,
     OpenCollaborators,
     OpenSharing,
+    PairPhone,
     RenameSession,
     NewTemporarySession,
     RequestControl,
@@ -279,6 +280,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::OpenAgentPeers,
     Action::OpenCollaborators,
     Action::OpenSharing,
+    Action::PairPhone,
     Action::RenameSession,
     Action::NewTemporarySession,
     Action::RequestControl,
@@ -443,6 +445,7 @@ impl Action {
             Action::OpenAgentPeers => "agent-peers",
             Action::OpenCollaborators => "collaborators",
             Action::OpenSharing => "open-sharing",
+            Action::PairPhone => "pair-phone",
             Action::RenameSession => "rename-session",
             Action::NewTemporarySession => "new-temporary-session",
             Action::RequestControl => "request-control",
@@ -612,6 +615,7 @@ impl Action {
             | Action::OpenAgentPeers
             | Action::FocusNextAgentNeedingAttention
             | Action::OpenCollaborators
+            | Action::PairPhone
             | Action::RenameSession
             | Action::NewTemporarySession
             | Action::RequestControl

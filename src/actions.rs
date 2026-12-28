@@ -701,6 +701,7 @@ fn dispatch_action(
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
         Action::OpenCollaborators => crate::ops::session::open_collaborators(ctx),
         Action::OpenSharing => crate::ops::sharing::open(ctx),
+        Action::PairPhone => crate::ops::phone_pairing::open(ctx),
         Action::RenameSession => crate::ops::session::open_rename_session(ctx),
         Action::NewTemporarySession => {
             if ctx.state.current().session_attached
@@ -891,6 +892,7 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenAgentPeers
             | Action::OpenCollaborators
             | Action::OpenSharing
+            | Action::PairPhone
             | Action::OpenExtensions
     )
 }
@@ -941,6 +943,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.extensions = None;
     ctx.state.collaboration = None;
     ctx.state.sharing = None;
+    ctx.state.phone_pairing = None;
     ctx.state.follow_prompt = None;
     ctx.state.overlay_return = None;
 }

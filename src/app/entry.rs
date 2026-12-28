@@ -315,6 +315,40 @@ pub fn run() -> Result<()> {
             cli::doctor::run();
             return Ok(());
         }
+        cli::ParsedCli::Pair(pair) => {
+            apply_config_path(pair.config_path.clone());
+            if let Err(message) = cli::run_pair_cli(pair) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairList { json, config_path } => {
+            apply_config_path(config_path);
+            cli::run_pair_list_cli(json);
+            return Ok(());
+        }
+        cli::ParsedCli::PairServe { also } => {
+            if let Err(message) = cli::run_pair_serve_cli(also) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairAccept { ticket, keys } => {
+            if let Err(message) = cli::run_pair_accept_cli(&ticket, &keys) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairHold { ticket, public } => {
+            if let Err(message) = cli::run_pair_hold_cli(ticket, &public) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         cli::ParsedCli::Version => {
             cli::print_version();
             return Ok(());
@@ -533,6 +567,11 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::Version
         | cli::ParsedCli::ResumeProgram(_)
         | cli::ParsedCli::Doctor { .. }
+        | cli::ParsedCli::Pair(_)
+        | cli::ParsedCli::PairList { .. }
+        | cli::ParsedCli::PairServe { .. }
+        | cli::ParsedCli::PairAccept { .. }
+        | cli::ParsedCli::PairHold { .. }
         | cli::ParsedCli::ReleaseNotes(_)
         | cli::ParsedCli::ApiDescribe
         | cli::ParsedCli::PrintEnvironment { .. }

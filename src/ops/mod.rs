@@ -29,6 +29,7 @@ pub(crate) mod menu_streams;
 pub(crate) mod minimize;
 pub(crate) mod overlay_return;
 pub(crate) mod peers;
+pub(crate) mod phone_pairing;
 pub(crate) mod pick;
 pub(crate) mod placement;
 pub(crate) mod popup;

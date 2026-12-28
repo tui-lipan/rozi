@@ -125,9 +125,9 @@ pub struct SettingSpec {
 
 impl SettingSpec {
     pub fn visible_in(&self, frontend: crate::config::InputFrontend) -> bool {
-        match self.control {
-            SettingControl::Desktop(setting) => setting.available_on(frontend),
-            _ if self.action == SettingsAction::ToggleCopyToast => {
+        match (&self.control, self.action) {
+            (SettingControl::Desktop(setting), _) => setting.available_on(frontend),
+            (_, SettingsAction::ToggleCopyToast | SettingsAction::ToggleDetachedTitlebar) => {
                 frontend != crate::config::InputFrontend::Terminal
             }
             _ => true,
@@ -561,6 +561,17 @@ pub static SETTINGS: &[SettingSpec] = {
             "Layout",
             &["title bar", "show titles", "integrated", "inset"],
             Custom,
+        ),
+        row(
+            ToggleDetachedTitlebar,
+            G::Titlebar,
+            "Detached bar",
+            &["floating", "gap", "spacing", "separate"],
+            toggle(
+                config_field!(pane.detached_titlebar),
+                "pane",
+                "detached_titlebar",
+            ),
         ),
         row(
             CycleTitleStyle,

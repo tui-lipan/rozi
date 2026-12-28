@@ -174,6 +174,11 @@ the frame. `title_style` shapes the title's ends: `padded`, `half`, `round`, or 
 `arrow` use [Nerd Font](https://www.nerdfonts.com/) glyphs, which rozi uses by default. Set
 `show_titles = false` to hide titles and keep your chosen layout for later.
 
+In rozi-desktop with full effects, choose **Bar** with **Separate** borders, then turn on **Detached bar**
+under **Settings → Appearance → Titlebar**. The title floats above the frame while keeping
+its shape and the same number of terminal rows. Dashed borders and theme gradients
+keep their terminal spacing.
+
 ```toml
 [pane]
 titlebar = "integrated"

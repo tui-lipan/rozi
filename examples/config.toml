@@ -102,7 +102,7 @@
 [desktop]
 # Use "plain" for the terminal appearance.
 #effects = "full"
-# Round tiled panes with separate borders under full effects.
+# With full effects and separate borders, shadow each tile and follow its corner style.
 #rounded_tiles = false
 # Floating pane opacity under full effects. Dragging uses the inactive value.
 #floating_active_opacity = 1.0
@@ -166,6 +166,8 @@
 # the first row inside the frame, beneath an unbroken top border, with no fill behind it.
 # "border" and "integrated" give back the terminal row that "bar" and "inset" cost.
 #titlebar = "bar"
+# With full desktop effects, leave a small gap between a bar and its separate frame.
+#detached_titlebar = false
 # separate = one frame per pane, merged = shared junctions between neighbors,
 # none = no frames, dividers = lines along internal splits only.
 #border_mode = "separate"

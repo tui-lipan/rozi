@@ -1109,41 +1109,51 @@ mod tests {
     fn hosted_rounded_tiles_need_separate_borders_and_room_for_every_tile() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            // The rounded surfaces of a settled frame, as (corner radius, shadow opacity).
-            let rounded = |max_surfaces: usize, border_mode| {
+            use crate::pane::chrome::PaneBorderMode;
+            use crate::state::PaneBorderStyle;
+            let shadowed_tiles = |max_surfaces, border_mode, border_style| {
                 let mut app = hosted_test_app_with(false, max_surfaces, |config| {
                     config.desktop_rounded_tiles = true;
                     config.pane.border_mode = border_mode;
+                    config.pane.border_style = border_style;
                 });
                 let frame = app.frame().expect("draw").expect("first frame");
-                frame
-                    .surfaces
-                    .iter()
-                    .skip(1)
-                    .filter(|surface| surface.corner_radius > 0.0)
-                    .map(|surface| {
-                        assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
-                        let shadow = surface.shadow.expect("a rounded tile casts a shadow");
-                        let floating = crate::view::animation::floating_pane_chrome()
-                            .shadow
-                            .expect("floating shadow");
-                        assert!(
-                            shadow.opacity < floating.opacity,
-                            "floating panes must stand out above tiles"
-                        );
-                        surface.corner_radius
-                    })
-                    .count()
+                let floating = crate::view::animation::floating_pane_chrome()
+                    .shadow
+                    .expect("floating shadow");
+                let mut count = 0;
+                for surface in frame.surfaces.iter().skip(1) {
+                    let Some(shadow) = surface.shadow else {
+                        continue;
+                    };
+                    assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
+                    assert!(
+                        shadow.opacity < floating.opacity,
+                        "floating panes must stand out above tiles"
+                    );
+                    assert_eq!(
+                        surface.corner_radius > 0.0,
+                        border_style == PaneBorderStyle::Rounded,
+                        "the clip must follow the visible {border_style:?} frame"
+                    );
+                    count += 1;
+                }
+                count
             };
-            use crate::pane::chrome::PaneBorderMode;
-            assert_eq!(rounded(32, PaneBorderMode::Separate), 2, "both tiles round");
+            for &style in PaneBorderStyle::all() {
+                assert_eq!(
+                    shadowed_tiles(32, PaneBorderMode::Separate, style),
+                    2,
+                    "both {style:?} tiles keep their shadow"
+                );
+            }
             assert_eq!(
-                rounded(32, PaneBorderMode::Merged),
+                shadowed_tiles(32, PaneBorderMode::Merged, PaneBorderStyle::Rounded),
                 0,
                 "merged tiles share edges"
             );
             assert_eq!(
-                rounded(9, PaneBorderMode::Separate),
+                shadowed_tiles(9, PaneBorderMode::Separate, PaneBorderStyle::Rounded),
                 0,
                 "a host without room for every tile keeps them all square"
             );
@@ -3860,7 +3870,7 @@ mod tests {
                             .iter()
                             .filter(|s| s.chrome_box == Some(chrome_box))
                             .all(|s| s.corner_radius == body.corner_radius),
-                        "every piece of the pane rounds on the same box"
+                        "every piece of the pane clips to the same corners"
                     );
                     resized_float_frames +=
                         u32::from(u32::from(body.cells.width()) * 10 > chrome_box.width);
@@ -3875,7 +3885,7 @@ mod tests {
             );
 
             // Drag the floating pane across 30 consecutive 1px steps and verify exact 1px motion,
-            // shadow, rounded corners, and translucency on every single frame.
+            // shadow, square double-border corners, and translucency on every single frame.
             app.dispatch(ptr(
                 HostPointerKind::Down(MouseButton::Left),
                 25,
@@ -3901,7 +3911,7 @@ mod tests {
                     .skip(1)
                     .find(|s| s.shadow.is_some())
                     .expect("dragged floating pane must promote to a shadowed GPU surface");
-                assert!(dragged.corner_radius > 0.0);
+                assert_eq!(dragged.corner_radius, 0.0);
                 assert_eq!(
                     dragged.opacity,
                     crate::config::DEFAULT_FLOATING_INACTIVE_OPACITY,
@@ -3949,9 +3959,9 @@ mod tests {
                     float_prev.y + 1,
                     "floating pane y must move +1px on step {step}"
                 );
-                assert!(
-                    dragged.corner_radius > 0.0,
-                    "floating drag lost rounded corners on step {step}"
+                assert_eq!(
+                    dragged.corner_radius, 0.0,
+                    "floating drag clipped double border corners on step {step}"
                 );
                 assert_eq!(
                     dragged.opacity,
@@ -4026,9 +4036,9 @@ mod tests {
                     "a settled pane sits on the cell grid, got {:?}",
                     settled.origin
                 );
-                assert!(
-                    settled.corner_radius > 0.0,
-                    "a floating pane at rest keeps rounded corners"
+                assert_eq!(
+                    settled.corner_radius, 0.0,
+                    "a floating pane at rest keeps double border corners"
                 );
                 assert_eq!(settled.opacity, 1.0, "the focused floating pane is opaque");
                 let clip = settled

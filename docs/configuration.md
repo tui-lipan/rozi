@@ -259,6 +259,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `workbar_at_bottom` | bool | `false` | Places the workbar below panes. |
 | `show_titles` | bool | `true` | Shows pane titles without changing `titlebar`. |
 | `titlebar` | string | `"bar"` | `"bar"`, `"border"`, `"integrated"`, or `"inset"`. |
+| `detached_titlebar` | bool | `false` | With full desktop effects, leaves a gap below the title without using another terminal row. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
 | `border_mode` | string | `"separate"` | `"separate"`, `"merged"`, `"none"`, or `"dividers"`. |
 | `alert_border` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. Whether pane alerts show and whether they breathe. |
 | `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `content` lays a faint wash of the alert color over the pane; it works in every `border_mode`. |
@@ -333,8 +334,8 @@ Relaunch for the other desktop settings.
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
-| `effects` | `"full"`, `"plain"` | `"full"` | `"full"` gives dialogs and floating panes rounded corners and shadows, fades floating panes without focus, and moves panes smoothly between cells. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
-| `rounded_tiles` | bool | `false` | Rounds tiled panes and gives them a soft shadow under full effects with separate borders. A workspace with more panes than the window can give a surface each keeps square tiles. |
+| `effects` | `"full"`, `"plain"` | `"full"` | `"full"` adds shadows to dialogs and floating panes, fades floating panes without focus, and moves panes smoothly between cells. A visible square border keeps its corners, even while dragging. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
+| `rounded_tiles` | bool | `false` | With full effects and separate borders, adds a soft shadow to each tile. Only rounded borders get rounded corners. The effect requires a free surface for every tile in the workspace. |
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane under full effects. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |

@@ -1332,7 +1332,8 @@ pub(crate) fn pane_element(
     // neighbor's border glyph before this pane's border draws and fuses with it. The bar title
     // row and the body frame each paint their own background, covering the full rect anyway.
     let mut window_stack = VStack::new().align(Align::Stretch);
-    if show_titles && titlebar == PaneTitlebarMode::Bar {
+    let show_bar = show_titles && titlebar == PaneTitlebarMode::Bar;
+    if show_bar {
         let title_text: Element = pane
             .live_title
             .bind(
@@ -1662,6 +1663,14 @@ pub(crate) fn pane_element(
     // back to plain junctions for arcs.
     let mut body = Frame::new()
         .border(show_border)
+        .detached_heading(
+            pane_config.detached_titlebar
+                && ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full
+                && show_bar
+                && show_border
+                && !hide_frame_border
+                && border_mode == PaneBorderMode::Separate,
+        )
         .border_style(border_style)
         .border_gradient(border_gradient.filter(|_| !hide_frame_border))
         .border_merge_mode(if border_mode.merges_frames() && merge.enabled {
@@ -1896,7 +1905,7 @@ pub(crate) fn pane_element(
     // whole-pane fade follows the lifecycle; animation gates choose timed or instant transitions.
     let animations = ctx.state.config.animations;
     let opacity = crate::layout::anim::pane_opacity_target(animations, pane);
-    let bar_rows = u16::from(show_titles && titlebar == PaneTitlebarMode::Bar);
+    let bar_rows = u16::from(show_bar);
     let window_stack =
         border_menu_region(ctx, pane, animated_rect, show_border, bar_rows).child(window_stack);
     let window_region = window_region.child(window_stack);

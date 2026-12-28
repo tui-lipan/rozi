@@ -252,8 +252,10 @@ pub(crate) fn parse_user_command_action(
 
 fn parse_modifier(value: &str) -> Option<WmModifier> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "alt" | "mod" => Some(WmModifier::Alt),
-        "super" | "meta" | "logo" | "win" | "windows" => Some(WmModifier::Super),
+        "alt" | "option" | "mod" => Some(WmModifier::Alt),
+        "super" | "cmd" | "command" | "meta" | "logo" | "win" | "windows" => {
+            Some(WmModifier::Super)
+        }
         _ => None,
     }
 }

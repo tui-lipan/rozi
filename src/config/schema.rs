@@ -751,7 +751,7 @@ impl HoverFocusPauseModifier {
             "none" => Some(Self::None),
             "shift" => Some(Self::Shift),
             "ctrl" => Some(Self::Ctrl),
-            "alt" => Some(Self::Alt),
+            "alt" | "option" => Some(Self::Alt),
             _ => None,
         }
     }
@@ -1082,9 +1082,9 @@ pub fn parse_context_menu_modifier(value: &str) -> Option<Option<KeyMods>> {
     for part in value.split(['-', '+']) {
         match part {
             "ctrl" | "control" => mods.ctrl = true,
-            "alt" => mods.alt = true,
+            "alt" | "option" => mods.alt = true,
             "shift" => mods.shift = true,
-            "super" => mods.super_key = true,
+            "super" | "cmd" | "command" => mods.super_key = true,
             _ => return None,
         }
     }

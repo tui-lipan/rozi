@@ -317,19 +317,27 @@ fn help_row_haystack(row: &HelpRow) -> String {
         row.category
             .to_ascii_lowercase()
             .replace(['·', '+', '/'], " "),
-        normalize_help_keys(&row.keys),
+        normalize_help_keys(&crate::view::keys_display::format_keys(&row.keys)),
         row.label.to_ascii_lowercase(),
         row.extra.to_ascii_lowercase()
     ))
 }
 
 fn normalize_help_keys(keys: &str) -> String {
-    keys.to_ascii_lowercase()
+    let keys = keys
+        .to_ascii_lowercase()
         .replace('←', " left ")
         .replace('→', " right ")
         .replace('↑', " up ")
         .replace('↓', " down ")
-        .replace(['+', '/', ',', '·'], " ")
+        .replace(['+', '/', ',', '·'], " ");
+    // macOS labels say Option and Cmd, but the guides and config say alt and super.
+    let config_names = keys.replace("option", "alt").replace("cmd", "super");
+    if config_names == keys {
+        keys
+    } else {
+        format!("{keys} {config_names}")
+    }
 }
 
 fn collapse_ws(text: &str) -> String {
@@ -1630,6 +1638,10 @@ mod palette_alias_tests {
         assert_eq!(floating[0].1[0].label, "New floating pane");
         let sidebar = filtered_help_groups(rows.clone(), HelpTab::Modes, "alt left");
         assert_eq!(sidebar[0].1[0].label, "Reorder the active tab");
+        let mac = super::normalize_help_keys("Option+W / Cmd+V");
+        for query in ["option w", "alt w", "cmd v", "super v"] {
+            assert!(mac.contains(query), "{query}: {mac}");
+        }
         let unbound = filtered_help_groups(rows, HelpTab::Unbound, "unbound");
         assert_eq!(unbound[0].1[0].label, "Open config file");
     }

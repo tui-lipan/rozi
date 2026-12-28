@@ -63,20 +63,14 @@ fn format_handwritten_step(step: &str) -> String {
         return label;
     }
     let mut rest = normalized.as_str();
-    let mut modifiers = Vec::new();
-    while let Some((modifier, after)) = take_modifier(rest) {
-        modifiers.push(modifier);
+    let mut modifiers = KeyMods::NONE;
+    while let Some(after) = take_modifier(rest, &mut modifiers) {
         rest = after;
     }
     if modifiers.is_empty() {
         return step.to_string();
     }
-    let mut parts: Vec<&str> = ["Ctrl", "Alt", "Super", "Shift"]
-        .into_iter()
-        .filter(|wanted| modifiers.contains(wanted))
-        .collect();
-    parts.push(rest);
-    parts.join("+")
+    format!("{}+{rest}", modifiers.label())
 }
 
 fn is_standalone_letter(step: &str) -> bool {
@@ -84,20 +78,18 @@ fn is_standalone_letter(step: &str) -> bool {
     matches!(chars.next(), Some(ch) if ch.is_ascii_alphabetic()) && chars.next().is_none()
 }
 
-fn take_modifier(step: &str) -> Option<(&'static str, &str)> {
+/// Move the modifier `step` starts with into `held` and return what follows it.
+fn take_modifier<'a>(step: &'a str, held: &mut KeyMods) -> Option<&'a str> {
     let index = step.find(['+', '-'])?;
     let (modifier, rest) = step.split_at(index);
-    let rest = &rest[1..];
-    Some((
-        match modifier.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => "Ctrl",
-            "alt" | "option" => "Alt",
-            "super" | "cmd" | "win" | "meta" => "Super",
-            "shift" => "Shift",
-            _ => return None,
-        },
-        rest,
-    ))
+    match modifier.to_ascii_lowercase().as_str() {
+        "ctrl" | "control" => held.ctrl = true,
+        "alt" | "option" => held.alt = true,
+        "super" | "cmd" | "win" | "meta" => held.super_key = true,
+        "shift" => held.shift = true,
+        _ => return None,
+    }
+    Some(&rest[1..])
 }
 
 #[cfg(test)]

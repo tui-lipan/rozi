@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
 use tui_lipan::prelude::*;
-use tui_lipan::{CapStyle, DEFAULT_FRAME_RATE};
+use tui_lipan::{CapStyle, DEFAULT_FRAME_RATE, ModifierNames};
 
 use crate::layout::anim::WindowAnimationConfig;
 use crate::layout::model::DEFAULT_SPLIT_WIDTH_MULTIPLIER;
@@ -18,8 +18,8 @@ pub enum WmModifier {
 impl WmModifier {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Super => "Super",
-            Self::Alt => "Alt",
+            Self::Super => ModifierNames::current().super_key(),
+            Self::Alt => ModifierNames::current().alt(),
         }
     }
 

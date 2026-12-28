@@ -559,6 +559,7 @@ pub fn run() -> Result<()> {
 
     apply_config_path(cli.config_path.clone());
 
+    use_native_key_names();
     let mut plan = StartupPlan::resolve(&cli, config::load_config());
     if let Some(id) = resume {
         plan.session = super::relaunch::resume_session(&id, &mut plan.messages);
@@ -612,6 +613,12 @@ pub fn run() -> Result<()> {
         std::process::exit(1);
     }
     outcome
+}
+
+/// Show Option and Cmd in key labels on macOS. Only the UI does this, before it loads the config:
+/// CLI output keeps one spelling on every system.
+pub(super) fn use_native_key_names() {
+    tui_lipan::set_modifier_names(tui_lipan::ModifierNames::native());
 }
 
 pub(crate) fn desktop_client_app(config: &Config) -> App {

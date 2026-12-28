@@ -133,6 +133,7 @@ pub unsafe fn run_desktop(
     } else {
         config::InputFrontend::Desktop
     };
+    super::entry::use_native_key_names();
     let loaded = config::load_client_config(input_frontend);
     let (guard, listener) = match loaded.config.desktop_second_instance {
         DesktopSecondInstance::NewWindow => (None, None),

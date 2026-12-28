@@ -40,6 +40,9 @@ and in the which-key strip.
 
 So `S` after the prefix means `Shift+S`, while `Ctrl+S` never includes `Shift`.
 
+On macOS, rozi shows `Alt` as `Option` and `Super` as `Cmd`. These guides use `Alt` and `Super`, and
+`config.toml` accepts either name on every system.
+
 A footer hint is also a button: clicking it does what pressing its key does, including the second
 press a destructive action asks for. Hints for moving between fields, such as `Tab` for the next
 field, are reminders only.

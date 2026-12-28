@@ -203,7 +203,7 @@ pub(crate) fn float_settle_key(pane: crate::pane::id::PaneId) -> String {
     format!("rozi-float-settle-{pane}")
 }
 
-/// The offset, in cells, that a dropped Spatial tile still has to glide to its place.
+/// How far, in cells, a Spatial tile that was just let go is drawn from its place.
 pub(crate) fn spatial_settle_key(pane: crate::pane::id::PaneId) -> String {
     format!("rozi-spatial-settle-{pane}")
 }
@@ -211,6 +211,24 @@ pub(crate) fn spatial_settle_key(pane: crate::pane::id::PaneId) -> String {
 /// The offset, in cells, that a Spatial canvas is drawn off the cell grid during and after a pan.
 pub(crate) fn spatial_pan_key(workspace: crate::state::WorkspaceId) -> String {
     format!("rozi-spatial-pan-{workspace:?}")
+}
+
+/// The offset, in cells, that a Spatial canvas is drawn from where its view rests: the fraction a
+/// pan holds, or the rest of a glide.
+pub(crate) fn spatial_pan(
+    ctx: &Context<AppRoot>,
+    workspace: &crate::state::Workspace,
+) -> FloatRect {
+    let (x, y) = workspace.spatial.pan_rest;
+    ctx.transition(
+        spatial_pan_key(workspace.id),
+        FloatRect {
+            x,
+            y,
+            ..FloatRect::default()
+        },
+        anim::instant_transition(),
+    )
 }
 
 /// Rounded corners and a shadow for a floating pane at rest.

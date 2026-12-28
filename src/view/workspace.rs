@@ -516,7 +516,7 @@ pub(crate) fn render_workspace_panes(
         .filter(|drag| !drag.floating)
         .map(|drag| drag.pane_id)
         .or(away_tiled);
-    let placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
+    let mut placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
         workspace,
         bounds,
         layer.floating_bounds,
@@ -564,6 +564,20 @@ pub(crate) fn render_workspace_panes(
             && rect.y < screen.y + screen.h + MARGIN
             && screen.y < rect.y + rect.h + MARGIN
     };
+    // How far the whole canvas is drawn from where its view rests. Whole cells move the tiles
+    // here; only a floating tile can show the fraction.
+    let mut pan = (0.0, 0.0);
+    if spatial {
+        let offset = animation::spatial_pan(ctx, workspace);
+        let cells = (offset.x.trunc(), offset.y.trunc());
+        pan = (offset.x - cells.0, offset.y - cells.1);
+        for placement in &mut placements {
+            if crate::layout::TileSource::place(workspace, placement.id).is_some() {
+                placement.rect.x += cells.0;
+                placement.rect.y += cells.1;
+            }
+        }
+    }
     let floating_tiles = spatial
         && animation::floats_spatial_tiles(
             ctx,
@@ -572,20 +586,6 @@ pub(crate) fn render_workspace_panes(
                 .filter(|placement| on_screen(placement.rect))
                 .count(),
         );
-    // How far off the cell grid a pan has the whole canvas.
-    let pan = if spatial && pane_surfaces {
-        ctx.transition(
-            animation::spatial_pan_key(workspace.id),
-            FloatRect {
-                x: workspace.spatial.pan_rest.0,
-                y: workspace.spatial.pan_rest.1,
-                ..FloatRect::default()
-            },
-            crate::layout::anim::instant_transition(),
-        )
-    } else {
-        FloatRect::default()
-    };
     for pane in ordered_panes(workspace, focused_pane, |pane| {
         pane_border_alert(
             pane,
@@ -896,10 +896,10 @@ pub(crate) fn render_workspace_panes(
                     .map(|session| session.place_rest)
                     .unwrap_or_default();
                 let shown = FloatRect {
-                    x: render_rect.x + pan.x + settle.x + rest.x,
-                    y: render_rect.y + pan.y + settle.y + rest.y,
-                    w: (render_rect.w + rest.w).max(1.0),
-                    h: (render_rect.h + rest.h).max(1.0),
+                    x: render_rect.x + pan.0 + settle.x + rest.x,
+                    y: render_rect.y + pan.1 + settle.y + rest.y,
+                    w: (render_rect.w + settle.w + rest.w).max(1.0),
+                    h: (render_rect.h + settle.h + rest.h).max(1.0),
                 };
                 let cell = FloatRect {
                     x: shown.x.round(),

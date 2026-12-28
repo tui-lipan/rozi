@@ -41,8 +41,12 @@ each event would drop slow movement entirely, so the view keeps the fraction in 
 resize keeps it in `place_rest`. With full desktop effects tiles are drawn that far off the grid,
 and glide back onto it on release. A terminal has nothing to draw between cells.
 
-Under those effects a tile wears a floating pane's border, corners, shadow and opacity. It stays a
-tile in the layout document, so its grid still comes from its place.
+Under those effects a tile has a floating pane's corners, shadow and opacity, and keeps the border
+of a tiled pane. It stays a tile in the layout document, so its grid still comes from its place.
+
+A tile that takes focus by a click or a key is scrolled into view. A resize scrolls when it begins and
+again when it ends. It glides the canvas as a whole through `spatial_pan`, because the rect of the
+resized tile follows the pointer and can't be animated by itself.
 
 ## Older clients and servers
 

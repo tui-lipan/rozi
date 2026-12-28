@@ -432,6 +432,8 @@ pub(crate) fn begin_resize(
     ctx.state.animation = GeometryAnimation::None;
     if ctx.state.active_workspace_ref().layout_kind == LayoutKind::Spatial {
         focus_pane_in_place(&mut ctx.state, id);
+        // Unlike a left press, a right press has not focused the pane and brought it into view.
+        crate::ops::spatial::glide_to_reveal(ctx, id);
     } else {
         focus_pane(&mut ctx.state, id);
     }

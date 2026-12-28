@@ -24,6 +24,19 @@ pub(crate) fn is_preview(state: &State, id: PaneId) -> bool {
             .any(|pane| pane.id == id && !pane.floating && !pane.fullscreen)
 }
 
+/// Keep the canvas where it is drawn. A view nobody has moved yet follows the focused tile, so
+/// without this a focus change would move the canvas at once, even one that must not scroll.
+pub(crate) fn hold_view(state: &mut State) {
+    let Some(viewport) = state.last_viewport.get() else {
+        return;
+    };
+    let bounds = workspace_tile_bounds(state.layout_bounds(viewport), state.layout_top_gap());
+    let ws = state.active_workspace_mut();
+    if ws.layout_kind == LayoutKind::Spatial {
+        ws.spatial.origin = ws.spatial_view(bounds).origin;
+    }
+}
+
 pub(crate) fn reveal(state: &mut State, id: PaneId) -> bool {
     if state.active_workspace_ref().layout_kind != LayoutKind::Spatial {
         return false;
@@ -49,6 +62,45 @@ pub(crate) fn reveal_in(
     let old = workspace.spatial.origin;
     workspace.spatial.reveal(place, bounds);
     workspace.spatial.origin != old
+}
+
+/// [`reveal`] by gliding the whole canvas, including a tile the pointer is resizing. Animating each
+/// tile's rect instead would leave that one out, because its rect has to follow the pointer.
+pub(crate) fn glide_to_reveal(ctx: &mut Context<AppRoot>, id: PaneId) {
+    let bounds = workspace_tile_bounds(
+        ctx.state.layout_bounds(ctx.viewport()),
+        ctx.state.layout_top_gap(),
+    );
+    let ws = ctx.state.active_workspace_ref();
+    if ws.layout_kind != LayoutKind::Spatial {
+        return;
+    }
+    let key = crate::view::animation::spatial_pan_key(ws.id);
+    let view = ws.spatial_view(bounds);
+    // An earlier glide may still be under way.
+    let shown = crate::view::animation::spatial_pan(ctx, ws);
+    let old = view.origin.unwrap_or_default();
+    if !reveal(&mut ctx.state, id) {
+        return;
+    }
+    let new = ctx
+        .state
+        .active_workspace_ref()
+        .spatial
+        .origin
+        .unwrap_or_default();
+    let from = FloatRect {
+        x: shown.x + (new.0 - old.0) as f32 * view.scale,
+        y: shown.y + (new.1 - old.1) as f32 * view.scale,
+        ..FloatRect::default()
+    };
+    let animations = ctx.state.config.animations;
+    let config = if animations.enabled && animations.axis_change {
+        crate::layout::anim::geometry_transition(animations.geometry_duration)
+    } else {
+        crate::layout::anim::instant_transition()
+    };
+    ctx.restart_transition_from(key, from, FloatRect::default(), config);
 }
 
 pub(crate) fn pan(ctx: &mut Context<AppRoot>, dx: f32, dy: f32) -> Update {
@@ -408,6 +460,60 @@ mod tests {
             assert_eq!(other.x, 120, "the tile underneath stays");
             assert!(!moved.overlaps(other));
             assert_eq!((moved.x, moved.cols, moved.rows), (78, 40, 15));
+        });
+    }
+
+    #[test]
+    fn spatial_mouse_resize_brings_the_tile_into_view_and_keeps_it_there() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = canvas();
+            let ws = backend.state_mut().active_workspace_mut();
+            // The screen shows columns 0 to 100, so tile 2 starts out half hidden.
+            ws.spatial.origin = Some((0, 0));
+            ws.panes[1].place.as_mut().unwrap().x = 80;
+            backend.render();
+            let mut send = |x, kind| {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y: 12,
+                        kind,
+                        mods: KeyMods::ALT,
+                    })
+                    .unwrap();
+                backend.render();
+                let state = backend.state();
+                let ws = state.active_workspace_ref();
+                let place = ws.place(2).unwrap();
+                (
+                    state.focused_pane(),
+                    ws.spatial.origin,
+                    (place.x, place.cols),
+                )
+            };
+            let right = MouseButton::Right;
+            // The press alone may still become a menu, which must not scroll.
+            assert_eq!(
+                send(97, MouseKind::Down(right)),
+                (Some(1), Some((0, 0)), (80, 40))
+            );
+            // The pointer has the left edge here: 5 cells left make the tile 5 wider.
+            assert_eq!(
+                send(92, MouseKind::Drag(right)),
+                (Some(2), Some((20, 0)), (75, 45))
+            );
+            send(92, MouseKind::Up(right));
+
+            // Its right edge is now at the edge of the screen. Growing it there scrolls on release.
+            send(90, MouseKind::Down(right));
+            assert_eq!(
+                send(95, MouseKind::Drag(right)),
+                (Some(2), Some((20, 0)), (75, 50))
+            );
+            assert_eq!(
+                send(95, MouseKind::Up(right)),
+                (Some(2), Some((25, 0)), (75, 50))
+            );
         });
     }
 

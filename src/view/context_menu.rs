@@ -454,7 +454,7 @@ fn agent_menu(
 }
 
 /// A footer verb (`go to`) as a menu entry (`Go to`).
-fn capitalized(verb: &str) -> String {
+pub(super) fn capitalized(verb: &str) -> String {
     let mut chars = verb.chars();
     chars
         .next()

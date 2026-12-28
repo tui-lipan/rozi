@@ -26,6 +26,7 @@ mod menu_streams;
 mod mode;
 mod pane;
 mod peers;
+mod phone_pairing;
 mod pickers;
 mod ports;
 pub(crate) mod projects;
@@ -63,6 +64,7 @@ pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
 pub use peers::*;
+pub(crate) use phone_pairing::*;
 pub use pickers::*;
 pub use ports::*;
 pub use pull_requests::*;
@@ -446,6 +448,7 @@ pub struct State {
     pub ports: PortForwardRuntimeState,
     pub collaboration: Option<CollaborationState>,
     pub sharing: Option<SharingState>,
+    pub(crate) phone_pairing: Option<PhonePairing>,
     /// Raised when an attach lands on a session another client is actively controlling, so
     /// following is something the user chooses rather than something that happens to them.
     pub follow_prompt: Option<FollowPromptState>,
@@ -931,6 +934,7 @@ impl State {
             agent_peers_overlay: None,
             collaboration: None,
             sharing: None,
+            phone_pairing: None,
             follow_prompt: None,
             askpass: None,
             askpass_history: AskpassHistory::default(),
@@ -1751,6 +1755,7 @@ impl State {
             (self.follow_prompt.is_some(), "follow-prompt"),
             (self.collaboration.is_some(), "collaboration"),
             (self.sharing.is_some(), "sharing"),
+            (self.phone_pairing.is_some(), "phone-pairing"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),
             (self.ports_overlay.is_some(), "ports"),

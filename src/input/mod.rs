@@ -558,7 +558,6 @@ impl Action {
                 Some(crate::session::protocol::Capability::AgentRequestUpdates)
             }
             Action::OpenSharing => Some(crate::session::protocol::Capability::SessionSharing),
-            Action::PairPhone => Some(crate::session::protocol::Capability::PhonePairing),
             // An older server drops the flag, so the pane would come straight back.
             Action::MinimizePane | Action::RestoreMinimized | Action::ToggleMinimizeAll => {
                 Some(crate::session::protocol::Capability::MinimizedPanes)
@@ -616,6 +615,7 @@ impl Action {
             | Action::OpenAgentPeers
             | Action::FocusNextAgentNeedingAttention
             | Action::OpenCollaborators
+            | Action::PairPhone
             | Action::RenameSession
             | Action::NewTemporarySession
             | Action::RequestControl

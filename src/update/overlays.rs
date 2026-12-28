@@ -112,7 +112,6 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         | Action::OpenAgentPeers
         | Action::OpenCollaborators
         | Action::OpenSharing
-        // The popup takes it.
         | Action::PairPhone => {}
         // The scratchpad manages its own focus (the scratch terminal on show, the previously
         // focused pane on hide); don't override it.

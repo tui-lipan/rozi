@@ -1303,4 +1303,6 @@ pub enum Msg {
     ContextMenu(crate::ops::context_menu::ContextMenuMsg),
     /// In-app session sharing picker actions.
     Sharing(crate::update::sharing::Msg),
+    /// The dialog that lets a phone in.
+    PhonePairing(crate::update::phone_pairing::Msg),
 }

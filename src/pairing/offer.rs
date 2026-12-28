@@ -135,12 +135,11 @@ impl Offer {
 #[cfg(target_os = "macos")]
 const START: &str = "Turn on Remote Login in System Settings, General, Sharing.";
 #[cfg(target_os = "linux")]
-const START: &str =
-    "Start it, such as with `sudo systemctl enable --now sshd`, or name its port with --port.";
+const START: &str = "Start it, such as with `sudo systemctl enable --now sshd`, or name its port with `rozi pair --port`.";
 #[cfg(windows)]
-const START: &str = "Add OpenSSH Server in Settings, System, Optional features. Then run `Start-Service sshd` as an administrator, or name its port with --port.";
+const START: &str = "Add OpenSSH Server in Settings, System, Optional features. Then run `Start-Service sshd` as an administrator, or name its port with `rozi pair --port`.";
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-const START: &str = "Start it, or name its port with --port.";
+const START: &str = "Start it, or name its port with `rozi pair --port`.";
 
 /// Tailscale's first, for it works away from home too.
 fn addresses() -> Vec<String> {

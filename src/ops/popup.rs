@@ -51,35 +51,6 @@ pub(crate) fn open(
     open_with_identity(ctx, identity, width, height)
 }
 
-/// Shows the code that lets a phone in, on the machine the session runs on.
-pub(crate) fn pair_phone(ctx: &mut Context<AppRoot>) -> Update {
-    // Room for the code with its words beside it.
-    const SIZE: (f32, f32) = (74.0, 24.0);
-    let bounds = workspace_tile_bounds(
-        ctx.state
-            .canvas_bounds_from_terminal_viewport(ctx.viewport()),
-        ctx.state.workspace_top_gap(),
-    );
-    let identity = PaneIdentity {
-        launch: Some(crate::pane::launch::PaneLaunch::Direct {
-            argv: vec![crate::pane::launch::OWN_ROZI.into(), "pair".into()],
-        }),
-        custom_title: Some("Pair a phone".to_string()),
-        ..PaneIdentity::default()
-    };
-    let share = |cells: f32, of: f32| Some(cells / of.max(1.0));
-    open_with_identity(
-        ctx,
-        identity,
-        share(SIZE.0, bounds.w),
-        share(SIZE.1, bounds.h),
-    )
-    .unwrap_or_else(|error| {
-        crate::pane::pty_events::notify_error(ctx, "Popup failed", error);
-        Update::full()
-    })
-}
-
 fn open_with_identity(
     ctx: &mut Context<AppRoot>,
     mut identity: PaneIdentity,

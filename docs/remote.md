@@ -547,7 +547,7 @@ session.
 
 The phone's own public key is added to `~/.ssh/authorized_keys`, under the phone's name. Delete its
 line there to end the access. A code works once and for five minutes, and stops working when you
-close `rozi pair`. Until then, whoever scans it can sign in as you, so do not share a picture of it.
+close the dialog or `rozi pair`. Until then, whoever scans it can sign in as you, so do not share a picture of it.
 
 An SSH server must run on the machine. rozi puts its Tailscale address in the code when it has one,
 which also works away from home, and then its address in the local network. Use `--host` to name

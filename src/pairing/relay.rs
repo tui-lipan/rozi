@@ -37,8 +37,8 @@ pub(crate) struct Relay {
     until: Instant,
     /// The phone's name, or why nothing comes of it.
     end: Arc<Mutex<Option<Result<String, String>>>>,
-    /// The far rozi ends its pairing when this closes.
-    connection: IpcConnection,
+    /// The far rozi ends its pairing when this closes. Only the lock lets threads share it.
+    connection: Mutex<IpcConnection>,
 }
 
 impl Relay {
@@ -88,7 +88,7 @@ impl Relay {
                 place,
                 until: Instant::now() + Duration::from_secs(seconds),
                 end,
-                connection,
+                connection: Mutex::new(connection),
             }),
             _ => {
                 let _ = connection.shutdown(Shutdown::Both);
@@ -112,7 +112,10 @@ impl Relay {
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        let _ = self.connection.shutdown(Shutdown::Both);
+        let connection = self.connection.get_mut();
+        let _ = connection
+            .unwrap_or_else(PoisonError::into_inner)
+            .shutdown(Shutdown::Both);
     }
 }
 

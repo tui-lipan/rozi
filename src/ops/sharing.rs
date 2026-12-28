@@ -284,12 +284,6 @@ mod tests {
                     .as_deref(),
                 Some("only the session owner can share it")
             );
-            // It would let the guest's phone into the owner's account.
-            assert_eq!(
-                crate::commands::action_disabled_reason(Action::PairPhone, backend.state())
-                    .as_deref(),
-                Some("only the session owner can let a phone in")
-            );
             backend.state_mut().current_mut().session_name = Some("dev".into());
 
             backend

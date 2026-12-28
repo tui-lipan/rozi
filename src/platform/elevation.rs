@@ -28,7 +28,7 @@ impl Elevated {
         }
         let wide =
             |text: &std::ffi::OsStr| -> Vec<u16> { text.encode_wide().chain(Some(0)).collect() };
-        let program = wide(std::env::current_exe()?.as_os_str());
+        let program = wide(crate::platform::paths::rozi_of_this_release()?.as_os_str());
         let arguments = arguments.iter().map(|argument| format!("\"{argument}\""));
         let arguments = wide(arguments.collect::<Vec<_>>().join(" ").as_ref());
         let verb = wide("runas".as_ref());

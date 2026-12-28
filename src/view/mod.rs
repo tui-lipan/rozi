@@ -10,6 +10,7 @@ mod minimized_tray;
 pub(crate) mod native_pane;
 mod overlays;
 pub(crate) use overlays::GIT_DIFF_CONTENT;
+pub(crate) mod pairing_code;
 mod pane;
 pub(crate) mod pane_particles;
 mod pane_reveal;
@@ -36,12 +37,13 @@ pub use widget_keys::{
     extension_install_input_key, extensions_key, follow_prompt_key, help_filter_key,
     host_form_input_key, keybinding_capture_key, layout_picker_key, palette_key, pane_body_key,
     pane_id_from_window_key, pane_terminal_key, peer_form_bridge_key, peer_form_input_key,
-    peer_identity_input_key, pick_key, pick_prompt_input_key, port_form_input_key,
-    ports_overlay_key, profile_picker_key, recording_mark_input_key, release_notes_key,
-    rename_input_key, rename_session_input_key, save_profile_key, search_input_key,
-    session_picker_key, settings_choice_key, settings_number_field_key, settings_number_slider_key,
-    settings_palette_key, sharing_key, sidebar_body_key, sidebar_region_key, theme_picker_key,
-    welcome_key, worktree_form_input_key, worktree_picker_key,
+    peer_identity_input_key, phone_pairing_keys_key, pick_key, pick_prompt_input_key,
+    port_form_input_key, ports_overlay_key, profile_picker_key, recording_mark_input_key,
+    release_notes_key, rename_input_key, rename_session_input_key, save_profile_key,
+    search_input_key, session_picker_key, settings_choice_key, settings_number_field_key,
+    settings_number_slider_key, settings_palette_key, sharing_key, sidebar_body_key,
+    sidebar_region_key, theme_picker_key, welcome_key, worktree_form_input_key,
+    worktree_picker_key,
 };
 pub(crate) use workbar::{
     UiRecordingChip, ui_recording_chip, ui_recording_label, workspace_tab_shows_recording,
@@ -716,6 +718,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.sharing.is_some() {
         root = root.child(sharing_overlay(ctx));
+    }
+    if ctx.state.phone_pairing.is_some() {
+        root = root.child(overlays::phone_pairing_overlay(ctx));
     }
     if ctx.state.follow_prompt.is_some() {
         root = root.child(follow_prompt_overlay(ctx));

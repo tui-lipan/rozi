@@ -16,6 +16,7 @@
 mod authorized_keys;
 mod link;
 mod offer;
+mod open;
 mod relay;
 
 use std::fs::{self, File, TryLockError};
@@ -29,8 +30,10 @@ use sha2::{Digest, Sha256};
 use crate::platform::elevation::Elevated;
 use crate::platform::persist;
 use crate::platform::ssh_server::{self, LoginShell};
-pub(crate) use offer::Offer;
-pub(crate) use relay::{Relay, Said};
+use offer::Offer;
+pub(crate) use open::{End, Open, Terms};
+use relay::Relay;
+pub(crate) use relay::Said;
 
 /// How long a code can be used.
 pub(crate) const LIFETIME: Duration = Duration::from_secs(5 * 60);
@@ -160,7 +163,7 @@ impl Drop for Pairing {
 
 fn add_line(ticket: &Path, id: &str, public: &[u8; 32], keys: &Path) -> io::Result<()> {
     let directory = ticket.parent().ok_or(io::ErrorKind::InvalidFilename)?;
-    let executable = std::env::current_exe()?;
+    let executable = crate::platform::paths::rozi_of_this_release()?;
     let shell = LoginShell::current();
     let line = authorized_keys::one_time_line(id, shell, &executable, ticket, keys, public)?;
     edit(directory, keys, |lines| {

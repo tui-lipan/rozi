@@ -8,6 +8,7 @@ pub(crate) mod keybindings;
 mod overlays;
 pub(crate) use overlays::discard_settings_choice;
 mod panes;
+pub(crate) mod phone_pairing;
 mod ports;
 mod prompts;
 pub(crate) use prompts::{
@@ -99,6 +100,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Peers(msg) => crate::ops::peers::handle(ctx, msg),
         Msg::ContextMenu(msg) => crate::ops::context_menu::handle(ctx, msg),
         Msg::Sharing(msg) => sharing::handle(ctx, msg),
+        Msg::PhonePairing(msg) => phone_pairing::handle(ctx, msg),
         Msg::LocalAgentMetadata(snapshot) => local_agents::apply(ctx, snapshot),
         Msg::PullRequests {
             target,

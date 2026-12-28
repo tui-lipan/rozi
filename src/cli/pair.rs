@@ -8,20 +8,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use tui_lipan::TransitionConfig;
 use tui_lipan::prelude::*;
-use tui_lipan::{QrCode, QrEcc, TransitionConfig};
 
 use super::args::PairCli;
-use crate::pairing::{self, Offer, Pairing, Relay, Said};
+use crate::pairing::{self, End, Open, Said, Terms};
 use crate::session::remote::RemoteTarget;
+use crate::view::pairing_code::{
+    BESIDE, GAP, PAIRED, SOON, Shape, TURNS, code, fitting, smallest, time_left,
+};
 
 /// How often it looks for the phone's answer.
 const LOOK: Duration = Duration::from_millis(250);
-/// The code turns green before the phone's name takes its place, which then stays for a moment.
+/// The code stays green for a moment before the phone's name takes its place.
 const GREEN: Duration = Duration::from_millis(700);
 const GOODBYE: Duration = Duration::from_secs(4);
-/// The time left is worth a look from here on.
-const SOON: Duration = Duration::from_secs(30);
 
 const CANCELLED: &str = "cancelled. The code is no longer valid.";
 
@@ -61,88 +62,18 @@ pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
     }
 }
 
-/// How a pairing ended.
-enum End {
-    Paired { phone: String, user: String },
-    RanOut,
-    Failed(String),
-    Cancelled,
-}
-
-/// A pairing a phone can answer now.
-struct Open {
-    run: Run,
-    link: Arc<str>,
-    user: String,
-    place: Arc<str>,
-}
-
-/// Where a pairing runs.
-enum Run {
-    Here(Pairing),
-    There(Relay),
-}
-
-impl Open {
-    /// Asks the machine and its SSH server, so it can take some seconds.
-    fn new(cli: &PairCli) -> std::result::Result<Self, String> {
-        if let Some(target) = super::worktrees::resolve_target(cli.remote.as_deref())? {
-            let config = crate::config::load_config().config.remote;
-            let relay = Relay::open(&target, &config)?;
-            return Ok(Self {
-                link: relay.link.as_str().into(),
-                place: relay.place.as_str().into(),
-                user: relay.user.clone(),
-                run: Run::There(relay),
-            });
-        }
-        let offer = Offer::find(cli.hosts.clone(), cli.port, cli.also.clone())?;
-        let keys = match &cli.authorized_keys {
-            Some(path) => std::path::absolute(path).map_err(|error| error.to_string())?,
-            None => crate::platform::ssh_server::keys_file().ok_or("HOME is not set")?,
-        };
-        let env = crate::platform::paths::PlatformEnv::from_process();
-        let state = crate::platform::paths::private_state_dir(&env)
-            .map_err(|error| format!("could not use the state directory: {error}"))?;
-        if STOPPED.load(Ordering::Relaxed) {
-            return Err(CANCELLED.into());
-        }
-        let pairing = Pairing::open(state.join("pairing"), keys.clone()).map_err(|error| {
-            format!(
-                "could not let a phone in through {}: {error}",
-                keys.display()
-            )
-        })?;
-        Ok(Self {
-            link: offer.link(pairing.secret())?.into(),
-            run: Run::Here(pairing),
-            place: format!("{}@{}", offer.user, offer.addresses[0]).into(),
-            user: offer.user,
-        })
+/// Lets a phone in to this machine, or to the one that `--remote` names.
+fn open(cli: &PairCli) -> std::result::Result<Open, String> {
+    if let Some(target) = super::worktrees::resolve_target(cli.remote.as_deref())? {
+        return Open::there(&target, &crate::config::load_config().config.remote);
     }
-
-    fn end(&self) -> Option<End> {
-        let phone = match &self.run {
-            Run::Here(pairing) => pairing.paired(),
-            Run::There(relay) => match relay.end() {
-                Some(Err(_)) if self.left().is_zero() => None,
-                Some(Err(why)) => return Some(End::Failed(why)),
-                paired => paired.and_then(std::result::Result::ok),
-            },
-        };
-        if let Some(phone) = phone {
-            let user = self.user.clone();
-            return Some(End::Paired { phone, user });
-        }
-        self.left().is_zero().then_some(End::RanOut)
-    }
-
-    fn left(&self) -> Duration {
-        match &self.run {
-            Run::Here(pairing) => pairing.left(),
-            Run::There(relay) => relay.left(),
-        }
-    }
+    let terms = Terms {
+        hosts: cli.hosts.clone(),
+        also: cli.also.clone(),
+        port: cli.port,
+        authorized_keys: cli.authorized_keys.clone(),
+    };
+    Open::here(terms, || !STOPPED.load(Ordering::Relaxed))
 }
 
 /// For a terminal that cannot show a code, and for scripts.
@@ -154,7 +85,7 @@ fn wait_beside_link(cli: &PairCli) -> std::result::Result<End, String> {
     if cli.remote.is_none() {
         interrupt()?;
     }
-    let open = Open::new(cli)?;
+    let open = open(cli)?;
     interrupt()?;
     print_now(&open.link)?;
     Ok(wait_for(&open))
@@ -196,7 +127,7 @@ fn end_with_input() {
 pub(crate) fn run_pair_serve_cli(also: Option<String>) -> std::result::Result<(), String> {
     stop_on_hangup()?;
     end_with_input();
-    let open = Open::new(&PairCli {
+    let open = open(&PairCli {
         also,
         ..PairCli::default()
     })?;
@@ -323,7 +254,7 @@ impl Component for PairScreen {
         Update::command_only(ctx.link().command(move |link| {
             // Looking goes on until the end, for the process can be asked to stop at any time.
             link.send(Msg::Look);
-            link.send(Msg::Opened(Box::new(Open::new(&cli))));
+            link.send(Msg::Opened(Box::new(open(&cli))));
         }))
     }
 
@@ -365,7 +296,7 @@ impl Component for PairScreen {
                 let cli = self.cli.clone();
                 return KeyUpdate::handled(Update::render_with_command(ctx.link().command(
                     move |link| {
-                        link.send(Msg::Opened(Box::new(Open::new(&cli))));
+                        link.send(Msg::Opened(Box::new(open(&cli))));
                     },
                 )));
             }
@@ -385,7 +316,7 @@ impl Component for PairScreen {
                 0.0
             },
             TransitionConfig {
-                duration: GREEN / 2,
+                duration: TURNS,
                 ..TransitionConfig::default()
             },
         );
@@ -460,31 +391,21 @@ impl PairScreen {
     }
 }
 
-/// Dark enough for the code to stay readable while it turns.
-const PAIRED: Color = Color::Rgb(0x2e, 0xa0, 0x43);
-
 /// The code with the widest margin there is room for, and as many words as fit.
 fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
     let room = (viewport.w, viewport.h);
     let left = open.left();
     let words = Words {
         place: open.place.clone(),
-        left: format!("{}:{:02} left", left.as_secs() / 60, left.as_secs() % 60),
+        left: time_left(left),
         soon: left < SOON,
         copied,
     };
-    let code = |margin| {
-        QrCode::new(open.link.clone())
-            .ecc(QrEcc::Low)
-            .quiet_zone(margin)
-            .dark(Color::Rgb(0, 0, 0).blend_toward(PAIRED, green))
-            // A theme may give the terminal another white.
-            .light(Color::Rgb(255, 255, 255))
-    };
-    let Some((code, shape)) =
-        fitting(|margin| code(margin).size(), room).map(|(margin, shape)| (code(margin), shape))
+    let fits = |shapes: &[Shape]| fitting(&open.link, room, shapes);
+    let Some((margin, shape)) =
+        fits(&[Shape::Stacked, Shape::Beside]).or_else(|| fits(&[Shape::Alone]))
     else {
-        let (width, height) = code(MARGINS[MARGINS.len() - 1]).size().unwrap_or_default();
+        let (width, height) = smallest(&open.link);
         let warning = format!(
             "The code needs {width}x{height} cells, and there are {}x{}.\n\
              Make the window larger or its text smaller.",
@@ -496,6 +417,7 @@ fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
             .children(words.around(Some(warning.into())))
             .into();
     };
+    let code = code(&open.link, margin, green);
     match shape {
         Shape::Stacked => VStack::new()
             .align(Align::Center)
@@ -513,47 +435,6 @@ fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
             )
             .into(),
         Shape::Alone => code.into(),
-    }
-}
-
-/// Words matter more than a wide margin, and the code more than words.
-fn fitting(size: impl Fn(u16) -> Option<(u16, u16)>, room: (u16, u16)) -> Option<(u16, Shape)> {
-    let fits = |margin| Some((margin, Shape::of(size(margin)?, room)?));
-    let with_words = |margin| fits(margin).filter(|(_, shape)| *shape != Shape::Alone);
-    MARGINS
-        .into_iter()
-        .find_map(with_words)
-        .or_else(|| MARGINS.into_iter().find_map(fits))
-}
-
-/// Four is what the standard asks for. Phones read a code with less as well.
-const MARGINS: [u16; 3] = [4, 2, 1];
-/// Rows of words above and below the code, with an empty one next to it on each side.
-const STACKED: u16 = 7;
-/// Columns for the words beside the code, and the gap before them.
-const BESIDE: u16 = 30;
-const GAP: u16 = 2;
-
-#[derive(Debug, PartialEq, Eq)]
-enum Shape {
-    Stacked,
-    Beside,
-    /// Without any words.
-    Alone,
-}
-
-impl Shape {
-    /// How a code of this size fits, if it does.
-    fn of((width, height): (u16, u16), room: (u16, u16)) -> Option<Self> {
-        if width <= room.0 && height + STACKED <= room.1 {
-            Some(Self::Stacked)
-        } else if width + GAP + BESIDE <= room.0 && height <= room.1 {
-            Some(Self::Beside)
-        } else if width <= room.0 && height <= room.1 {
-            Some(Self::Alone)
-        } else {
-            None
-        }
     }
 }
 
@@ -600,30 +481,5 @@ impl Words {
                 .into(),
         ]);
         words
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_common_code_fits_a_small_terminal() {
-        // Two addresses, and a user and a name of a usual length.
-        let link = format!("ROZI://PAIR/{}", "A7".repeat(50));
-        let shape = |room| {
-            let size = |margin| {
-                QrCode::new(link.clone())
-                    .ecc(QrEcc::Low)
-                    .quiet_zone(margin)
-                    .size()
-            };
-            fitting(size, room)
-        };
-        assert_eq!(shape((80, 24)), Some((4, Shape::Beside)));
-        assert_eq!(shape((80, 40)), Some((4, Shape::Stacked)));
-        assert_eq!(shape((40, 20)), Some((2, Shape::Alone)));
-        assert_eq!(shape((35, 18)), Some((1, Shape::Alone)));
-        assert_eq!(shape((34, 18)), None);
     }
 }

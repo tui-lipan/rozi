@@ -484,7 +484,7 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
                 .iter()
                 .any(|client| client.id != shared.client_id)
         }),
-        Action::OpenSharing | Action::PairPhone => state.current().session_attached,
+        Action::OpenSharing => state.current().session_attached,
         // A disabled shortcut does not match, so the key reaches a full-screen program instead.
         Action::ScrollPageUp
         | Action::ScrollPageDown
@@ -553,19 +553,15 @@ pub(crate) fn action_disabled_reason(action: Action, state: &State) -> Option<St
         if state.current().is_guest_session() {
             return Some("only the session owner can share it".to_string());
         }
-    }
-    if action == Action::PairPhone && state.current().is_guest_session() {
-        return Some("only the session owner can let a phone in".to_string());
-    }
-    if matches!(action, Action::OpenSharing | Action::PairPhone)
-        && (state.current().reconnect_read_only
-            || state
-                .current()
-                .shared
-                .as_ref()
-                .is_some_and(|shared| shared.read_only))
-    {
-        return Some("attached read-only".to_string());
+        if state
+            .current()
+            .shared
+            .as_ref()
+            .is_some_and(|shared| shared.read_only)
+            || state.current().reconnect_read_only
+        {
+            return Some("attached read-only".to_string());
+        }
     }
     if action == Action::RequestControl
         && state
@@ -1982,17 +1978,6 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_is_let_in_only_from_a_session_that_takes_new_panes() {
-        let mut state = State::new(Config::default(), Theme::default());
-        assert!(!command_available(Action::PairPhone, &state));
-        state.current_mut().session_attached = true;
-        assert!(command_available(Action::PairPhone, &state));
-        assert_eq!(action_disabled_reason(Action::PairPhone, &state), None);
-        let viewer = shared_state(2, 1, true, 2);
-        assert!(action_disabled_reason(Action::PairPhone, &viewer).is_some());
-    }
-
-    #[test]
     fn restart_rozi_is_listed_in_the_terminal_and_desktop_clients() {
         use crate::config::InputFrontend;
         let mut state = State::new(Config::default(), Theme::default());
@@ -2328,14 +2313,13 @@ mod tests {
         assert_eq!(capability_disabled_reason(required, None), None);
         assert_eq!(capability_disabled_reason(None, Some(&without)), None);
         // Every built-in action is baseline of this wire generation, except those that need a
-        // newer session: listing the requests only it sends, sharing, pairing, and minimizing.
+        // newer session: listing the requests only it sends, sharing, and minimizing.
         for command in crate::commands::BUILTIN_COMMANDS {
             let expected = match command.action {
                 crate::input::Action::OpenAgentConversations => {
                     Some(Capability::AgentRequestUpdates)
                 }
                 crate::input::Action::OpenSharing => Some(Capability::SessionSharing),
-                crate::input::Action::PairPhone => Some(Capability::PhonePairing),
                 crate::input::Action::MinimizePane
                 | crate::input::Action::RestoreMinimized
                 | crate::input::Action::ToggleMinimizeAll => Some(Capability::MinimizedPanes),

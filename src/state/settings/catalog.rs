@@ -563,17 +563,6 @@ pub static SETTINGS: &[SettingSpec] = {
             Custom,
         ),
         row(
-            ToggleDetachedTitlebar,
-            G::Titlebar,
-            "Detached bar",
-            &["floating", "gap", "spacing", "separate"],
-            toggle(
-                config_field!(pane.detached_titlebar),
-                "pane",
-                "detached_titlebar",
-            ),
-        ),
-        row(
             CycleTitleStyle,
             G::Titlebar,
             "Shape",
@@ -1651,6 +1640,17 @@ pub static SETTINGS: &[SettingSpec] = {
             "Rounded tiles",
             &["rounded corners", "shadow", "tiled", "windows"],
             SettingControl::Desktop(DesktopSetting::RoundedTiles),
+        ),
+        row(
+            ToggleDetachedTitlebar,
+            G::DesktopWindow,
+            "Detached bar",
+            &["titlebar", "floating", "gap", "spacing", "separate"],
+            toggle(
+                config_field!(pane.detached_titlebar),
+                "pane",
+                "detached_titlebar",
+            ),
         ),
         row(
             DesktopSecondInstance,

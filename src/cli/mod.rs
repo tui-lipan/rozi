@@ -14,6 +14,7 @@ pub(crate) mod doctor;
 pub(crate) mod extension;
 pub(crate) mod help;
 pub(crate) mod output;
+mod pair;
 pub(crate) mod record;
 pub(crate) mod session;
 pub(crate) mod skill;
@@ -39,6 +40,7 @@ pub(crate) use extension::{
     run_remove_extension_cli, run_update_extension_cli,
 };
 pub(crate) use help::{print_help, print_version};
+pub(crate) use pair::{run_pair_accept_cli, run_pair_cli};
 pub(crate) use record::run_record_cli;
 pub(crate) use session::{
     run_kill_session_cli, run_list_sessions_cli, run_new_detached_session_cli, run_remote_call_cli,

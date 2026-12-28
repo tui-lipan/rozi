@@ -315,6 +315,20 @@ pub fn run() -> Result<()> {
             cli::doctor::run();
             return Ok(());
         }
+        cli::ParsedCli::Pair(pair) => {
+            if let Err(message) = cli::run_pair_cli(pair) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairAccept(ticket) => {
+            if let Err(message) = cli::run_pair_accept_cli(ticket) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         cli::ParsedCli::Version => {
             cli::print_version();
             return Ok(());
@@ -533,6 +547,8 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::Version
         | cli::ParsedCli::ResumeProgram(_)
         | cli::ParsedCli::Doctor { .. }
+        | cli::ParsedCli::Pair(_)
+        | cli::ParsedCli::PairAccept(_)
         | cli::ParsedCli::ReleaseNotes(_)
         | cli::ParsedCli::ApiDescribe
         | cli::ParsedCli::PrintEnvironment { .. }

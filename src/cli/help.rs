@@ -304,6 +304,21 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
         ],
     },
     HelpSection {
+        heading: "PHONE",
+        advanced_only: false,
+        note: "",
+        rows: &[
+            row(
+                "pair [--host <ADDR>]... [--port <N>] [--link]",
+                "Show a code that lets a phone sign in here",
+            ),
+            advanced_row(
+                "    --authorized-keys <FILE>",
+                "Where the SSH server looks for keys",
+            ),
+        ],
+    },
+    HelpSection {
         heading: "SCRIPTING",
         advanced_only: false,
         note: "",

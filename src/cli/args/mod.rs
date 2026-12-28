@@ -11,6 +11,7 @@ mod agents;
 mod context;
 mod extensions;
 mod layout;
+mod pair;
 mod ports;
 mod record;
 mod sessions;
@@ -27,6 +28,7 @@ pub(crate) use extensions::print_help as print_extensions_help;
 pub(crate) use extensions::print_install_help as print_extensions_install_help;
 pub(crate) use extensions::print_remove_help as print_extensions_remove_help;
 pub(crate) use extensions::print_update_help as print_extensions_update_help;
+pub(crate) use pair::PairCli;
 #[cfg(test)]
 pub(super) use ports::HELP_SECTIONS as PORTS_HELP_SECTIONS;
 pub(crate) use ports::print_help as print_ports_help;
@@ -249,6 +251,9 @@ pub(crate) enum ParsedCli {
     Doctor {
         config_path: Option<String>,
     },
+    Pair(PairCli),
+    /// What the one-time key of a [`Self::Pair`] runs.
+    PairAccept(std::path::PathBuf),
     /// Print the release notes this binary embeds for a release, or for itself, byte for byte
     /// (`--release-notes [VERSION]`).
     ReleaseNotes(Option<semver::Version>),
@@ -594,6 +599,19 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     }
                 }
                 return Ok(ParsedCli::Doctor { config_path });
+            }
+            "pair" => {
+                if cli != CliArgs::default() || socket_flag_seen {
+                    return Err(
+                        "pair lets a phone in to this machine and takes no launch options; run it on the host".into(),
+                    );
+                }
+                return pair::parse(&mut iter);
+            }
+            "--pair-accept" => {
+                let ticket = require_value(&mut iter, "--pair-accept requires a file")?;
+                reject_trailing_control_args(&mut iter, "--pair-accept")?;
+                return Ok(ParsedCli::PairAccept(ticket.into()));
             }
             "install" => {
                 reject_peer(&cli, "install")?;

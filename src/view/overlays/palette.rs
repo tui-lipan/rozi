@@ -204,17 +204,25 @@ pub(crate) fn overlay_hints(ctx: &Context<AppRoot>, actions: &[OverlayAction]) -
 }
 
 pub(crate) fn overlay_interceptor(ctx: &Context<AppRoot>, actions: &[OverlayAction]) -> KeyHandler {
-    let actions = actions
+    let actions = overlay_action_keys(actions);
+    ctx.link()
+        .key_handler(move |key| matching_action(&actions, key))
+}
+
+/// The keys `actions` listen for, for a widget whose own handler has more to do than run them.
+pub(super) fn overlay_action_keys(actions: &[OverlayAction]) -> Vec<(KeyBinding, Msg)> {
+    actions
         .iter()
         .filter(|action| action.enabled && action.intercept)
         .map(|action| (action.key.clone(), action.msg.clone()))
-        .collect::<Vec<_>>();
-    ctx.link().key_handler(move |key| {
-        actions
-            .iter()
-            .find(|(binding, _)| binding.matches_sequence(&[key]))
-            .map(|(_, msg)| msg.clone())
-    })
+        .collect()
+}
+
+pub(super) fn matching_action(actions: &[(KeyBinding, Msg)], key: KeyEvent) -> Option<Msg> {
+    actions
+        .iter()
+        .find(|(binding, _)| binding.matches_sequence(&[key]))
+        .map(|(_, msg)| msg.clone())
 }
 
 /// Pages of an [`OverlayPalette`], drawn below the query, above the results.

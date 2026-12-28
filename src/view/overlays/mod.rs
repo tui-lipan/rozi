@@ -85,11 +85,15 @@ pub(crate) use settings::{
 };
 pub(crate) use sharing::sharing_overlay;
 pub(crate) use task_card::task_card_overlay;
-pub(crate) use welcome::{tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay};
+pub(crate) use welcome::{
+    preferred_shortcut, tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay,
+};
 pub(crate) use worktrees::worktree_overlay;
 
 pub(in crate::view::overlays) use common::{ctrl_letter, hint_button, hint_pill, hint_row};
-pub(in crate::view::overlays) use confirm::{DialogButton, DialogChrome, dialog_overlay};
+pub(in crate::view::overlays) use confirm::{
+    DialogButton, DialogChrome, dialog_button_row, dialog_overlay,
+};
 pub(crate) use palette::PICKER_DESCRIPTION_GAP;
 pub(in crate::view::overlays) use palette::{
     OverlayAction, OverlayItemRenderer, OverlayPalette, OverlayTabs, overlay_hints,

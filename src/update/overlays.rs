@@ -1426,7 +1426,12 @@ mod tests {
                 "a notice not yet shown is not recorded"
             );
 
+            // A skipped first launch leaves its own toast, which the notice does not cover.
+            backend.state_mut().tutorial.as_mut().unwrap().first_launch = true;
             backend.dispatch(Msg::CloseWelcome).unwrap();
+            assert!(!crate::ops::usage_count::notice_recorded_for_test());
+            backend.state_mut().replaceable_toasts.clear();
+            backend.dispatch(Msg::UsageCountNotice).unwrap();
             assert!(
                 crate::ops::usage_count::notice_recorded_for_test(),
                 "showing the notice records it as shown"

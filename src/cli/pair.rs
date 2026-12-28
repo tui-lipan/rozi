@@ -10,10 +10,13 @@ use std::time::{Duration, Instant};
 
 use tui_lipan::TransitionConfig;
 use tui_lipan::prelude::*;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use super::args::PairCli;
 use crate::pairing::{self, End, Open, Said, Terms};
 use crate::session::remote::RemoteTarget;
+use crate::view::capitalized;
 use crate::view::pairing_code::{
     BESIDE, GAP, PAIRED, SOON, Shape, TURNS, code, fitting, smallest, time_left,
 };
@@ -343,14 +346,10 @@ impl Component for PairScreen {
                 .into(),
             Stage::Over(why) => {
                 let width = ctx.viewport().w.saturating_sub(4).clamp(1, 60);
-                let why = Text::new(why.clone()).overflow(Overflow::Wrap);
+                let keys = ["", "r try again  ·  q close"].map(|text| line(text, dim));
                 VStack::new()
-                    .width(Length::Px(width))
-                    .children([
-                        why.into(),
-                        line("", dim),
-                        line("r try again  ·  q close", dim),
-                    ])
+                    .align(Align::Center)
+                    .children(centered(&capitalized(why), width, Style::new()).chain(keys))
                     .into()
             }
         };
@@ -411,7 +410,11 @@ fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
              Make the window larger or its text smaller.",
             room.0, room.1
         );
-        let warning = Text::new(warning).style(Style::new().fg(Color::Yellow));
+        let warning = centered(&warning, room.0.max(1), Style::new().fg(Color::Yellow));
+        let warning = VStack::new()
+            .align(Align::Center)
+            .height(Length::Auto)
+            .children(warning);
         return VStack::new()
             .align(Align::Center)
             .children(words.around(Some(warning.into())))
@@ -436,6 +439,39 @@ fn code_view(open: &Open, copied: bool, viewport: Rect, green: f32) -> Element {
             .into(),
         Shape::Alone => code.into(),
     }
+}
+
+/// A row for each line of `text`, for a wrapped [`Text`] keeps its lines to the left.
+fn centered(text: &str, width: u16, style: Style) -> impl Iterator<Item = Element> {
+    lines(text, width)
+        .into_iter()
+        .map(move |line| Text::new(line).style(style).into())
+}
+
+/// `text` in lines of up to `width` cells. Only words that need more, such as paths, are broken.
+fn lines(text: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width);
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if !line.is_empty() {
+                if line.width() + 1 + word.width() <= width {
+                    line.push(' ');
+                } else {
+                    lines.push(std::mem::take(&mut line));
+                }
+            }
+            for letter in word.graphemes(true) {
+                if !line.is_empty() && line.width() + letter.width() > width {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push_str(letter);
+            }
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 struct Words {
@@ -481,5 +517,21 @@ impl Words {
                 .into(),
         ]);
         words
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_break_between_words_and_only_long_words_break_themselves() {
+        assert_eq!(lines("one two three", 7), ["one two", "three"]);
+        assert_eq!(lines("one\ntwo", 7), ["one", "two"]);
+        assert_eq!(
+            lines(r"in C:\ssh\keys: no", 7),
+            ["in", r"C:\ssh\", "keys:", "no"]
+        );
+        assert_eq!(lines("日本語", 4), ["日本", "語"]);
     }
 }

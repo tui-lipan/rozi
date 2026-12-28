@@ -100,9 +100,7 @@ pub(crate) fn phone_pairing_overlay(ctx: &Context<AppRoot>) -> Element {
             "No phone answered in time, so the code is no longer valid.",
             false,
         ),
-        PairingStage::Failed(why) => {
-            prose_dialog(ctx, &crate::view::context_menu::capitalized(why), true)
-        }
+        PairingStage::Failed(why) => prose_dialog(ctx, &crate::view::capitalized(why), true),
     }
 }
 

@@ -9,6 +9,7 @@ mod minimized_tray;
 #[cfg(feature = "native-pane")]
 pub(crate) mod native_pane;
 mod overlays;
+pub(crate) use context_menu::capitalized;
 pub(crate) use overlays::GIT_DIFF_CONTENT;
 pub(crate) mod pairing_code;
 mod pane;

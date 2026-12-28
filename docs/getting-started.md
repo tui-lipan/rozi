@@ -41,19 +41,22 @@ The picker offers two kinds of session:
 
 Type `dev` in the picker and press `Ctrl+N`. A new session named `dev` opens with a shell.
 
-The first time a session opens after you install rozi, a **Welcome to rozi** card introduces the
-words rozi uses and the keys to start with, as they are bound in your config. Press `Enter` to start
-the interactive quick tour (live-preview setup over a three-pane preview for theme, borders,
-titlebar, nerd icons, animations, sounds, workbar, drop preview, and hover focus, followed by a
-floating five-step hands-on coach), `Space` to jump straight to live practice, `n` to go straight to
-the Power features tour, `Ctrl+L` to open this guide, or `Esc` to skip it. After finishing, you can
-start working right away or press `n` for the optional six-step **Power features tour**
-(workspaces, resize & layouts, floating panes — move with keyboard or mouse, pin, and minimize —
-scratchpad & sidebar panels, copy & hints, and sessions & extensions). When moving or swapping with `Ctrl+A` + `Shift` + `h/j/k/l` or arrow keys, keep
-holding `Shift` to repeat without re-pressing the prefix, then release `Shift` when done. The
-welcome shows automatically only once (and
-not if a config file was already in place). To see it again, choose **Interactive tutorial…** in the
-command palette; from there you can take either tour.
+The first time a session opens after you install rozi, a **Welcome to rozi** card offers a tour. You
+try everything in your own panes and can leave at any time. It has two parts:
+
+1. **The basics.** Pick a theme, borders and other looks with a live preview, then follow five short
+   steps in a small card that floats in a corner.
+2. **Power features.** Six more steps: workspaces, resizing and layouts, floating panes, the
+   scratchpad and sidebar, copy mode and hints, and sessions and extensions.
+
+Press `Enter` to start, or `Esc` to skip it. If you skip, a small reminder stays for a moment, and
+clicking it starts the tour. After part 1, `Enter` continues to part 2.
+
+A few keys on the welcome card take you elsewhere: `p` goes straight to the practice steps, `n` to
+part 2, `w` to a page with the words rozi uses and your first keys, and `Ctrl+L` to this guide.
+
+The card appears by itself only once, and not if a config file was already in place. To see it
+again, choose **Interactive tutorial…** in the command palette.
 
 ## 4. Work with panes
 

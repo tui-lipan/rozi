@@ -1167,6 +1167,8 @@ pub(crate) enum ToastChannel {
     /// The newer release this client offers, so a newer one replaces it and starting the update
     /// puts it away.
     UpdateNotice,
+    /// The part of the tour a user left unseen, put away once a tour opens.
+    TourReminder,
 }
 
 impl SessionPickerState {

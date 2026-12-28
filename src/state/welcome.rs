@@ -21,8 +21,10 @@ pub const TUTORIAL_THEME_PRESETS: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TutorialStage {
-    /// Centered welcome card with the mark, core concepts, and tour entry point.
+    /// Centered welcome card with the mark and one question: take the tour, or skip it.
     Welcome,
+    /// The words rozi uses and the keys to start with, a page behind the welcome card.
+    Reference,
     /// Compact live-preview preference card; workspace behind stays un-dimmed.
     Setup,
     /// Non-modal floating coach HUD in a corner while the user tries real actions in live panes.
@@ -147,6 +149,14 @@ impl TutorialTrack {
         match self {
             Self::Basics => "rozi tour",
             Self::Power => "power tour",
+        }
+    }
+
+    /// Where the track stands in the whole tour, so finishing the first reads as halfway.
+    pub const fn part_label(self) -> &'static str {
+        match self {
+            Self::Basics => "part 1 of 2",
+            Self::Power => "part 2 of 2",
         }
     }
 }
@@ -390,9 +400,21 @@ impl TutorialPowerChecks {
     }
 }
 
+/// What to point at when the user leaves the tour with some of it still unseen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TutorialReminder {
+    /// The tour itself, for a new user who skipped or dropped the first part.
+    Tour,
+    /// The second part, for a user who closed the first part's wrap-up card.
+    PowerTour,
+}
+
 #[derive(Clone, Debug)]
 pub struct TutorialState {
     pub stage: TutorialStage,
+    /// Opened by itself on a first install rather than asked for. Whoever asked for it knows where
+    /// to find it again.
+    pub first_launch: bool,
     pub track: TutorialTrack,
     pub setup_row: TutorialSetupRow,
     pub setup_snapshot: Option<TutorialSetupSnapshot>,
@@ -430,6 +452,7 @@ impl TutorialState {
     pub fn welcome() -> Self {
         Self {
             stage: TutorialStage::Welcome,
+            first_launch: false,
             track: TutorialTrack::Basics,
             setup_row: TutorialSetupRow::Theme,
             setup_snapshot: None,
@@ -478,6 +501,20 @@ impl TutorialState {
 
     pub const fn is_modal(&self) -> bool {
         !matches!(self.stage, TutorialStage::Practice)
+    }
+
+    /// What leaving now would miss. Quick setup's own close dialog already says how to come back.
+    pub const fn reminder_on_close(&self) -> Option<TutorialReminder> {
+        match (self.track, self.stage) {
+            (TutorialTrack::Basics, TutorialStage::Complete) => Some(TutorialReminder::PowerTour),
+            (_, TutorialStage::Welcome | TutorialStage::Reference)
+            | (TutorialTrack::Basics, TutorialStage::Practice)
+                if self.first_launch =>
+            {
+                Some(TutorialReminder::Tour)
+            }
+            _ => None,
+        }
     }
 
     pub const fn previews_workspace(&self) -> bool {

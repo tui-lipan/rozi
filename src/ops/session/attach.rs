@@ -124,6 +124,17 @@ pub(crate) fn discard_parked_if_disposable(
     }
 }
 
+/// Go to the next or previous session this client has open.
+pub(crate) fn switch_to_neighbour(ctx: &mut Context<AppRoot>, forward: bool) -> Update {
+    match ctx.state.neighbour_session(forward) {
+        Some(parked) => switch_to_parked(ctx, parked),
+        None => {
+            crate::pane::pty_events::notify_info(ctx, "No other session is open");
+            Update::full()
+        }
+    }
+}
+
 /// Switch to a session already retained in the background: park the current one and bring the parked
 /// attachment (id `parked`) to the foreground. Its client and screens are already live, so no
 /// reconnect is needed - only the view is re-seeded.

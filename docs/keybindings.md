@@ -187,6 +187,8 @@ These actions are available in the command palette, and you can bind them under 
 - `collaborators`
 - `open-sharing`
 - `pair-phone`; see [Pair a phone](remote.md#pair-a-phone)
+- `cycle-session-next`, `cycle-session-prev` (key binding only); see
+  [Switch sessions](sessions.md#switch-sessions)
 - `new-temporary-session`
 - `toggle-input-lock`
 - `toggle-control-takeover`
@@ -484,6 +486,38 @@ copy-mode = "mod:b"         # Alt+B, dormant while modifier_shortcuts is off
 quit = "ctrl-a d"           # always Ctrl+A D
 ```
 
+### Bind the wheel or a mouse button
+
+Mouse input is bound like a key:
+
+```toml
+[keys]
+cycle-session-prev = "alt-wheelup"
+cycle-session-next = "alt-wheeldown"
+toggle-fullscreen = { add = "mousemiddle" }
+sessions = { add = "mouseback" }
+```
+
+| Name | Input |
+| --- | --- |
+| `wheelup`, `wheeldown`, `wheelleft`, `wheelright` | One notch of the wheel |
+| `mousemiddle` or `wheel-click` | Pressing the wheel |
+| `mouseback`, `mouseforward` | The side buttons |
+| `mouse10`, `mouse11` | Two more buttons some mice have |
+
+- A bare wheel follows the prefix and modifier scheme like any other command key, so scrolling keeps
+  working: `wheelup` means `Ctrl+A WheelUp` and `Alt+WheelUp`.
+- A mouse button works on its own. Write `scheme:mouseback`, `prefix:mouseback` or `mod:mouseback`
+  to make it follow the scheme.
+- A bound button or wheel runs its command wherever the pointer is, and the program in the pane does
+  not get it. The left and right buttons cannot be bound, and the prefix
+  has to be a key.
+- Shortcuts are off while a dialog is open and in copy, resize and hint mode, so the wheel scrolls
+  there as usual.
+
+Some terminals keep a part of the mouse for themselves, often the wheel with `Shift` or the side
+buttons, and then rozi never hears of it. The Windows console does not report the side buttons.
+
 See [Configuration](configuration.md#keys) for lists, `run`, `send`, and named commands.
 
 ## Edit keybindings in rozi
@@ -512,7 +546,8 @@ Type to filter the list; the search field keeps focus while you navigate.
 
 1. Select a row and press `Enter`.
 2. Press the new key or chord. On terminals with enhanced keyboard support, held modifiers appear as
-   you press them (`Ctrl+`, then `Ctrl+Shift+`, then `Ctrl+Shift+A`).
+   you press them (`Ctrl+`, then `Ctrl+Shift+`, then `Ctrl+Shift+A`). Turning the wheel or pressing
+   its button or a side button records [that](#bind-the-wheel-or-a-mouse-button).
 3. Review the captured binding. Press `Enter` to save it, or `Esc` to discard it and record again.
    Other keys are ignored at this step.
 

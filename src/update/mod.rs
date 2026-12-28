@@ -214,7 +214,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::KeybindingSelect(id) => keybindings::keybinding_select(ctx, id),
         Msg::KeybindingCapture(id) => keybindings::keybinding_capture(ctx, id),
         Msg::KeybindingCapturePrefix => keybindings::keybinding_capture_prefix(ctx),
-        Msg::KeybindingCaptured(key) => keybindings::keybinding_captured(ctx, key),
+        Msg::KeybindingCaptured(binding) => keybindings::keybinding_captured(ctx, binding),
         Msg::KeybindingSaveCaptured => keybindings::keybinding_save_captured(ctx),
         Msg::KeybindingRetryCapture => keybindings::keybinding_retry_capture(ctx),
         Msg::KeybindingCancelCapture => keybindings::keybinding_cancel_capture(ctx),

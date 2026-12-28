@@ -642,6 +642,20 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::CycleSession(true),
+        label: "Cycle session next",
+        category: "Session",
+        default_keys: &[],
+        palette: false,
+    },
+    BuiltinCommand {
+        action: Action::CycleSession(false),
+        label: "Cycle session previous",
+        category: "Session",
+        default_keys: &[],
+        palette: false,
+    },
+    BuiltinCommand {
         action: Action::OpenPorts,
         label: "Ports…",
         category: "Session",

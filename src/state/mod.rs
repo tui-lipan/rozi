@@ -1417,6 +1417,36 @@ impl State {
         current.session_name.as_deref()
     }
 
+    /// The open session after (`forward`) or before the one on screen, going round at the ends:
+    /// this machine's by name, then each host's. The order never depends on which was used last, so
+    /// going on in one direction reaches them all.
+    pub fn neighbour_session(&self, forward: bool) -> Option<AttachmentId> {
+        let place = |attachment: &Attachment| {
+            let host = attachment.remote_target.as_ref();
+            (
+                host.map(|target| target.display_label()),
+                attachment.session_name.clone(),
+            )
+        };
+        let current = place(self.current());
+        let mut others: Vec<_> = self
+            .background
+            .iter()
+            .filter(|(_, attachment)| {
+                attachment.session_attached && attachment.session_name.is_some()
+            })
+            .map(|(id, attachment)| (place(attachment), *id))
+            .collect();
+        others.sort();
+        let next = others.partition_point(|(other, _)| *other <= current);
+        let index = if forward {
+            next % others.len().max(1)
+        } else {
+            next.checked_sub(1).or(others.len().checked_sub(1))?
+        };
+        others.get(index).map(|(_, id)| *id)
+    }
+
     /// Whether the client currently has no session in the foreground: nothing attached, nothing
     /// connecting, and no panes to draw. This is the launcher — a legitimate resting state, not a
     /// failure — reached by dismissing the startup picker or by killing the last session. Parked
@@ -2192,6 +2222,60 @@ mod retention_tests {
 
     fn state() -> State {
         State::new(Config::default(), Theme::default())
+    }
+
+    #[test]
+    fn neighbouring_sessions_go_round_in_one_order() {
+        let mut state = state();
+        let held = |epoch, name: &str, host: Option<&str>| {
+            let mut attachment = Attachment::new();
+            attachment.epoch = epoch;
+            attachment.session_attached = true;
+            attachment.session_name = Some(name.into());
+            attachment.remote_target =
+                host.map(|host| crate::session::remote::RemoteTarget::Alias(host.into()));
+            attachment
+        };
+        *state.current_mut() = held(1, "dev", None);
+        state.runtime_epoch = 1;
+        assert_eq!(state.neighbour_session(true), None);
+        assert_eq!(state.neighbour_session(false), None);
+
+        for (id, name, host) in [
+            (2, "web", None),
+            (3, "db", Some("workbox")),
+            (4, "api", Some("attic")),
+            (5, "api", None),
+        ] {
+            state.background.insert(id, held(id, name, host));
+        }
+        // One that lost its connection would have to be reached again first.
+        let mut offline = held(6, "offline", None);
+        offline.session_attached = false;
+        state.background.insert(6, offline);
+        // What the launcher leaves behind is no session.
+        state.background.insert(7, Attachment::new());
+
+        let mut walk = |forward: bool| -> Vec<String> {
+            (0..5)
+                .map(|_| {
+                    let next = state.neighbour_session(forward).expect("another session");
+                    state.runtime_epoch = state.unpark(next, state.runtime_epoch).unwrap();
+                    let current = state.current();
+                    let host = current
+                        .remote_target
+                        .as_ref()
+                        .map(|host| host.display_label());
+                    let name = current.session_name.clone().unwrap();
+                    host.map_or(name.clone(), |host| format!("{name}@{host}"))
+                })
+                .collect()
+        };
+        assert_eq!(walk(true), ["web", "api@attic", "db@workbox", "api", "dev"]);
+        assert_eq!(
+            walk(false),
+            ["api", "db@workbox", "api@attic", "web", "dev"]
+        );
     }
 
     #[test]

@@ -877,13 +877,20 @@ fn keybinding_card_keys(ctx: &Context<AppRoot>) -> Element {
         .as_ref()
         .map(|editor| editor.stage.clone())
         .unwrap_or_default();
-    Element::from(
-        KeyCapture::new().tab_stop(false).on_key(
-            ctx.link()
-                .key_handler(move |key| crate::update::keybindings::capture_key_msg(&stage, key)),
-        ),
-    )
-    .key(keybinding_capture_key())
+    let takes_mouse = matches!(
+        stage,
+        crate::state::KeybindingEditorStage::Capture {
+            target: crate::state::KeybindingTarget::Action(_)
+        }
+    );
+    let mut capture = KeyCapture::new().tab_stop(false).on_key(
+        ctx.link()
+            .key_handler(move |key| crate::update::keybindings::capture_key_msg(&stage, key)),
+    );
+    if takes_mouse {
+        capture = capture.on_mouse_binding(ctx.link().callback(Msg::KeybindingCaptured));
+    }
+    Element::from(capture).key(keybinding_capture_key())
 }
 
 fn keybinding_field_body(capture: Element, leading: Option<Element>, center: Element) -> Element {

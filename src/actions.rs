@@ -360,6 +360,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::OpenWorktrees
                 | Action::ApplyProfile
                 | Action::OpenSessionPicker
+                | Action::PreviousSession
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
                 | Action::FocusNextAgentNeedingAttention
@@ -695,6 +696,7 @@ fn dispatch_action(
         Action::OpenWorktrees => crate::ops::worktrees::open(ctx),
         Action::ApplyProfile => crate::ops::profile::open_apply_profile_picker(ctx),
         Action::OpenSessionPicker => crate::ops::session::open_session_picker(ctx),
+        Action::PreviousSession => crate::ops::session::switch_to_previous(ctx),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
         Action::OpenAgentConversations => crate::ops::agent_conversations::open(ctx),

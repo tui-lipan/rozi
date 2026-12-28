@@ -187,6 +187,8 @@ These actions are available in the command palette, and you can bind them under 
 - `collaborators`
 - `open-sharing`
 - `pair-phone`; see [Pair a phone](remote.md#pair-a-phone)
+- `previous-session`, which goes back to the session you were in before (listed while there is
+  one); see [Switch sessions](sessions.md#switch-sessions)
 - `new-temporary-session`
 - `toggle-input-lock`
 - `toggle-control-takeover`

@@ -170,6 +170,14 @@ receiving output. A background session gives up [layout control](shared-sessions
 without passing it to another client; returning to it takes control again when no other client has
 taken it meanwhile. `Ctrl+W` in the picker disconnects a background session.
 
+To flip between two sessions, even on different hosts, bind `previous-session`. It goes back to the
+session you were in before, and pressing it again returns. It has no default key:
+
+```toml
+[keys]
+previous-session = ";"
+```
+
 An untouched temporary session is discarded when you switch away. A temporary session you have used
 stays in the background.
 

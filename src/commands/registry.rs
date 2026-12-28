@@ -588,6 +588,7 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
     command_available(action, state)
         && match action {
             Action::OpenWorktrees => crate::ops::worktrees::repository_scope_ref(state).is_ok(),
+            Action::PreviousSession => state.previous_session().is_some(),
             Action::OpenPorts => state.current().remote_target.is_some() || !state.ports.is_empty(),
             Action::PromoteToMaster => crate::ops::focus::can_promote_focused_to_master(state),
             Action::MinimizePane => focused_pane(state).is_some_and(|pane| pane.floating),

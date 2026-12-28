@@ -21,7 +21,9 @@ impl Elevated {
         use windows_sys::Win32::UI::Shell::{
             SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
         };
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_HIDE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, SW_HIDE, SetForegroundWindow,
+        };
 
         if arguments.iter().any(|argument| argument.contains('"')) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -52,6 +54,10 @@ impl Elevated {
             };
             let started = ShellExecuteExW(&mut info) != 0;
             let error = io::Error::last_os_error();
+            // The prompt leaves no window in front, so keys would go nowhere.
+            if GetForegroundWindow().is_null() && !info.hwnd.is_null() {
+                SetForegroundWindow(info.hwnd);
+            }
             if com >= 0 {
                 CoUninitialize();
             }

@@ -149,6 +149,13 @@ pub(crate) fn switch_to_parked(
     discard_parked_if_disposable(ctx, old_epoch, disposition);
     ctx.state.runtime_epoch = restored_epoch;
     ctx.state.session_view_revision += 1;
+    // Coming back to a session uses it as much as attaching to it does. A disconnected one is
+    // recorded once its reconnect lands.
+    if ctx.state.current().session_attached
+        && let Some(name) = ctx.state.named_session()
+    {
+        crate::session::record_last_session(ctx.state.current().remote_target.as_ref(), name);
+    }
     // Back in the foreground: reclaim the lease, which the server grants outright when nobody took
     // it meanwhile — parking leaves it free. The cached controller is current: a parked attachment
     // still follows controller changes.

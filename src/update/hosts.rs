@@ -271,7 +271,14 @@ pub(crate) fn publish_rows(ctx: &mut Context<AppRoot>, target: &RemoteTarget) {
                 .cloned(),
         );
         crate::ops::session::discovery::sort_session_rows(&mut rows);
+        // The host's tab may have had nothing to highlight until now.
+        let first_look =
+            picker.tab.remote_target() == Some(target) && picker.selected_entry().is_none();
         crate::ops::session::discovery::replace_picker_rows(ctx, rows);
+        if first_look {
+            crate::ops::session::remotes::highlight_likely_session(ctx, Some(target));
+            crate::ops::session::remotes::keep_highlight_visible(ctx);
+        }
     }
 }
 

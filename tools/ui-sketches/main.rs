@@ -39,7 +39,7 @@ const SCENARIOS: [(&str, &str, fn()); 26] = [
     ),
     (
         "welcome",
-        "the first-install welcome card, with and without its logo",
+        "the first-install card, its words and keys, part 1's wrap-up card, and the reminder",
         welcome,
     ),
     (
@@ -363,6 +363,7 @@ fn dialogs() {
     let mut card = backend();
     card.state_mut().current_mut().session_attached = true;
     card.dispatch(Msg::RunAction(Action::OpenTutorial)).unwrap();
+    card.state_mut().tutorial.as_mut().unwrap().stage = rozi::state::TutorialStage::Reference;
     write(&mut card, "card");
 
     let mut toast = backend();
@@ -376,17 +377,29 @@ fn dialogs() {
 }
 
 fn welcome() {
-    for (width, height) in [(140, 42), (96, 39), (100, 30), (80, 24)] {
+    use rozi::state::TutorialStage;
+
+    for (width, height) in [(140, 42), (80, 24), (60, 18)] {
         let mut backend = TestBackend::new(AppRoot::default());
         backend.set_viewport(viewport(width, height));
         let state = backend.state_mut();
         state.config.animations.enabled = false;
         state.current_mut().session_attached = true;
-        backend
-            .dispatch(Msg::RunAction(rozi::input::Action::OpenTutorial))
-            .expect("open the welcome");
+        for (name, stage) in [
+            ("welcome", TutorialStage::Welcome),
+            ("welcome-words", TutorialStage::Reference),
+            ("welcome-complete", TutorialStage::Complete),
+        ] {
+            backend
+                .dispatch(Msg::RunAction(rozi::input::Action::OpenTutorial))
+                .expect("open the welcome");
+            backend.state_mut().tutorial.as_mut().unwrap().stage = stage;
+            backend.render();
+            write_png(&mut backend, &format!("{name}-{width}x{height}"));
+        }
+        backend.dispatch(Msg::CloseWelcome).expect("close the card");
         backend.render();
-        write_png(&mut backend, &format!("welcome-{width}x{height}"));
+        write_png(&mut backend, &format!("welcome-reminder-{width}x{height}"));
     }
 }
 

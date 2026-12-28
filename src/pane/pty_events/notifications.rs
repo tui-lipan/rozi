@@ -28,7 +28,7 @@ const TOAST_TRACKING_TTL: std::time::Duration = std::time::Duration::from_secs(2
 /// How long a once-only announcement stays up. A toast that is raised a single time for a whole
 /// release cannot be as fleeting as feedback on a keypress: it usually lands while the user is
 /// looking at something else. It still leaves on its own, and a click dismisses it sooner.
-const ANNOUNCEMENT_TOAST_SECS: f64 = 15.0;
+pub(crate) const ANNOUNCEMENT_TOAST_SECS: f64 = 15.0;
 
 /// A toast this app is still tracking, so a repeat of it can be recognized.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,9 +406,46 @@ pub(crate) fn notify_update_installed(
     )
 }
 
+/// Point at the part of the tour a user just left unseen. A click sends `on_click`, which starts
+/// it, and dismisses the toast.
+pub(crate) fn notify_tour_reminder(
+    ctx: &mut Context<AppRoot>,
+    title: &str,
+    message: ToastBody,
+    on_click: crate::Msg,
+) -> Notified {
+    let content = toast_content(Some(title), &message.source());
+    let callback = ctx.link().callback(move |_| on_click.clone());
+    let toast = titled_toast(
+        &ctx.state.theme,
+        ctx.state.theme.status.info,
+        ctx.state.config.pane.toast_opacity,
+        title.to_string(),
+        message,
+    )
+    .duration(ANNOUNCEMENT_TOAST_SECS)
+    .max_width(Length::Px(48))
+    .on_click(callback);
+    notify(
+        ctx,
+        ToastKey::Channel(ToastChannel::TourReminder),
+        content,
+        toast,
+    )
+}
+
+/// Put the tour reminder away: a tour is open.
+pub(crate) fn dismiss_tour_reminder(ctx: &mut Context<AppRoot>) {
+    dismiss_channel(ctx, ToastChannel::TourReminder);
+}
+
 /// Put the newer-release toast away: the update it offered has started, and its card says more.
 pub(crate) fn dismiss_update_notice(ctx: &mut Context<AppRoot>) {
-    let key = ToastKey::Channel(crate::state::ToastChannel::UpdateNotice);
+    dismiss_channel(ctx, ToastChannel::UpdateNotice);
+}
+
+fn dismiss_channel(ctx: &mut Context<AppRoot>, channel: ToastChannel) {
+    let key = ToastKey::Channel(channel);
     if let Some(tracked) = ctx.state.replaceable_toasts.remove(&key) {
         ctx.toast().dismiss(tracked.id);
     }

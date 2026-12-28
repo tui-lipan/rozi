@@ -60,7 +60,8 @@ use crate::layout::geometry::{empty_workspace_rect, viewport_bounds};
 use crate::state::WORKBAR_HEIGHT;
 
 pub(crate) use overlays::{
-    DIALOG_AFFIRM, DIALOG_REFUSE, neighbor_keybinding_id, settings_query_selection,
+    DIALOG_AFFIRM, DIALOG_REFUSE, neighbor_keybinding_id, preferred_shortcut,
+    settings_query_selection,
 };
 
 use overlays::{

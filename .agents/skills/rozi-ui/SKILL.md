@@ -50,7 +50,7 @@ Change a helper when every dialog of that kind should change.
 | One text field | `prompt_overlay` with `PromptChrome` | `text-prompt` (Rename pane) |
 | A question answered by choosing | `dialog_overlay` with `DialogChrome` and `DialogButton` | `choice-dialog` (Reset all keybindings) |
 | An answer that takes a while to carry out | `TaskCard` in `ops::task_card` | `progress-dialog` (installing rozi on a host) |
-| A card of prose with key actions | `styled_modal`, `overlay_hints`, `overlay_interceptor` | `card` (Welcome) |
+| A card of prose with key actions | `styled_modal`, `overlay_hints`, `overlay_interceptor` | `card` (Words and keys, behind Welcome) |
 | An outcome off-screen or a failure | `notify_error`, `notify_warning`, `notify_info` in `pane::pty_events` | `toast` |
 
 A modal opened over another overlay is layered: build it with `nested_action_palette_modal`,

@@ -585,6 +585,12 @@ pub(crate) fn spawn_pane_in_workspace(
         crate::layout::shared::SharedPaneGeometry::from_config(ctx.state.workspace_pane_config())
             .tile_size((size.cols, size.rows))
     });
+    // The point was on the workspace on screen. A rule can send the pane to another.
+    let spawn_at = ctx
+        .state
+        .spatial_spawn_at
+        .take()
+        .filter(|_| workspace_index == ctx.state.current().active_workspace);
     let workspace = &mut ctx.state.current_mut().workspaces[workspace_index];
     if fullscreen {
         // At most one pane per workspace is fullscreen: two would stack, and which one you saw
@@ -593,9 +599,16 @@ pub(crate) fn spawn_pane_in_workspace(
             other.fullscreen = false;
         }
     }
+    let tile = crate::layout::geometry::workspace_tile_bounds(bounds, top_gap);
+    if let Some(at) = spawn_at
+        && !pane.floating
+        && workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
+    {
+        let canvas = (tile.w as u16, tile.h as u16);
+        pane.place = Some(workspace.free_place_at(at, requested, previous_focused, canvas));
+    }
     workspace.panes.push(pane);
     if requested.is_some() {
-        let tile = crate::layout::geometry::workspace_tile_bounds(bounds, top_gap);
         workspace.ensure_sized_places(previous_focused, (tile.w as u16, tile.h as u16), requested);
     }
     let tiled_placement = place_spawned_pane(

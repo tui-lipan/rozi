@@ -26,8 +26,9 @@ palette lists it only while a pane other than the focused one is blocked.
 
 ## Open an agent
 
-Right-click a pane or an empty workspace and choose **Open agent pane** to start one of the
-installed agents, beside that pane and in its directory. The scratchpad's menu does not offer it.
+Right-click a pane, an empty workspace, or the background of a
+[Spatial](layouts-and-panes.md#spatial) one and choose **Open agent pane** to start one of the
+installed agents. It opens beside that pane and in its directory, or at that spot in Spatial. The scratchpad's menu does not offer it.
 
 From a script, list what can start and open one by its id:
 

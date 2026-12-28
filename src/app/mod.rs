@@ -1254,6 +1254,209 @@ mod tests {
         });
     }
 
+    /// Rozi with two Spatial tiles, 40x15 cells each, in a window of 120x35 cells of 10x20 pixels.
+    struct SpatialWindow {
+        app: HostedApp<AppRoot>,
+        /// Each tile's (left, top, width, height) in pixels, left to right, as last drawn.
+        drawn: Vec<(i32, i32, i32, i32)>,
+    }
+
+    impl SpatialWindow {
+        fn new(lefts: [i32; 2], animations: bool) -> Self {
+            let mut root = AppRoot::default();
+            root.config.input.modifier = crate::config::WmModifier::Alt;
+            root.config.animations.enabled = animations;
+            // Opening ends on a real timer, which this window's clock does not drive.
+            root.config.animations.spawn = false;
+            let mut root = with_test_workspaces(root);
+            let build = &mut root.startup_profile.as_mut().unwrap().profile.workspaces[0];
+            build.layout = crate::layout::model::LayoutKind::Spatial;
+            for (pane, x) in build.panes.iter_mut().zip(lefts) {
+                pane.place = Some(crate::layout::spatial::Place {
+                    x,
+                    y: 0,
+                    cols: 40,
+                    rows: 15,
+                });
+            }
+            let cell = PixelSize {
+                width: 10,
+                height: 20,
+            };
+            let mut profile = HostProfile::new(120, 35, cell);
+            profile.max_surfaces = 32;
+            profile.clock = tui_lipan::ClockMode::Controlled;
+            let app =
+                HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).expect("mount rozi");
+            Self {
+                app,
+                drawn: Vec::new(),
+            }
+        }
+
+        /// Advance by `after` milliseconds and return the tiles. An unchanged screen draws no
+        /// frame and keeps the last one.
+        fn tiles(&mut self, after: u64) -> Vec<(i32, i32, i32, i32)> {
+            self.app.advance_clock(Duration::from_millis(after));
+            self.app.advance().expect("advance");
+            let Some(frame) = self.app.frame().expect("draw") else {
+                return self.drawn.clone();
+            };
+            let floating = crate::view::animation::floating_pane_chrome()
+                .shadow
+                .expect("floating shadow");
+            let mut rects: Vec<_> = frame
+                .surfaces
+                .iter()
+                .skip(1)
+                .filter(|surface| surface.shadow.is_some())
+                .map(|surface| {
+                    assert!(surface.corner_radius > 0.0);
+                    assert!(surface.shadow.unwrap().opacity >= floating.opacity);
+                    // A resized pane draws its right and bottom borders as strips of their own.
+                    let (x, y) = (surface.origin.x, surface.origin.y);
+                    let near = |other: &tui_lipan::host::PixelRect| {
+                        (x..=x + surface.clip.width as i32).contains(&other.x)
+                            && (y..=y + surface.clip.height as i32).contains(&other.y)
+                    };
+                    let (right, bottom) = frame.surfaces[1..]
+                        .iter()
+                        .map(|other| other.clip)
+                        .filter(near)
+                        .map(|other| (other.x + other.width as i32, other.y + other.height as i32))
+                        .fold((x, y), |far, edge| (far.0.max(edge.0), far.1.max(edge.1)));
+                    (x, y, right - x, bottom - y)
+                })
+                .collect();
+            rects.sort_unstable();
+            let generation = frame.generation;
+            drop(frame);
+            self.app.presented(generation, PresentOutcome::Presented);
+            self.drawn.clone_from(&rects);
+            rects
+        }
+
+        /// A pointer event at pixel `(x, y)`.
+        fn point(&mut self, kind: tui_lipan::host::HostPointerKind, x: i32, y: i32, mods: KeyMods) {
+            let mut pointer =
+                tui_lipan::host::HostPointer::new(kind, (x / 10) as u16, (y / 20) as u16);
+            pointer.sub_cell = Some(((x % 10) as u16, (y % 20) as u16));
+            pointer.modifiers = mods;
+            self.app.dispatch(HostEvent::Pointer(pointer));
+        }
+    }
+
+    /// Spatial tiles look like floating panes on the desktop, and a slow pan, move or resize
+    /// follows the pointer by the pixel instead of waiting for it to cross a cell.
+    #[test]
+    fn hosted_spatial_tiles_float_and_follow_the_pointer_by_the_pixel() {
+        use tui_lipan::core::event::MouseButton;
+        use tui_lipan::host::HostPointerKind;
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut app = SpatialWindow::new([0, 70], false);
+            app.tiles(600);
+            let rest = app.tiles(600);
+            assert_eq!(rest.len(), 2, "both tiles float: {rest:?}");
+
+            // Press, cross the drag threshold, then follow the pointer one pixel per event.
+            let mut gesture =
+                |button, (mut x, mut y): (i32, i32), mods, moved: &dyn Fn(i32) -> Vec<_>| {
+                    app.point(HostPointerKind::Down(button), x, y, mods);
+                    (x, y) = (x + 40, y + 40);
+                    app.point(HostPointerKind::Drag(button), x, y, mods);
+                    assert_eq!(app.tiles(16), moved(40));
+                    for step in 41..=64 {
+                        (x, y) = (x + 1, y + 1);
+                        app.point(HostPointerKind::Drag(button), x, y, mods);
+                        assert_eq!(app.tiles(16), moved(step), "step {step}");
+                    }
+                    app.point(HostPointerKind::Up(button), x, y, mods);
+                    for _ in 0..20 {
+                        app.tiles(16);
+                    }
+                    app.tiles(16)
+                };
+            let shifted = |rects: &[(i32, i32, i32, i32)], by: i32| -> Vec<_> {
+                rects
+                    .iter()
+                    .map(|r| (r.0 + by, r.1 + by, r.2, r.3))
+                    .collect()
+            };
+            let panned = gesture(MouseButton::Left, (500, 400), KeyMods::NONE, &|by| {
+                shifted(&rest, by)
+            });
+            // 64 pixels are 6.4 columns and 3.2 rows: the canvas rests on whole cells.
+            let on_grid: Vec<_> = rest
+                .iter()
+                .map(|r| (r.0 + 60, r.1 + 60, r.2, r.3))
+                .collect();
+            assert_eq!(panned, on_grid);
+
+            let first = |moved: (i32, i32, i32, i32)| vec![moved, panned[1]];
+            let (x, y, w, h) = panned[0];
+            let dropped = gesture(MouseButton::Left, (x + 100, y + 100), KeyMods::ALT, &|by| {
+                first((x + by, y + by, w, h))
+            });
+            assert_eq!(dropped, first((x + 60, y + 60, w, h)));
+
+            let (x, y, w, h) = dropped[0];
+            let corner = (x + w - 25, y + h - 45);
+            let resized = gesture(MouseButton::Right, corner, KeyMods::ALT, &|by| {
+                first((x, y, w + by, h + by))
+            });
+            assert_eq!(resized, first((x, y, w + 60, h + 60)));
+        });
+    }
+
+    /// Resizing a tile that is partly off screen scrolls the canvas to it in one glide. The tile
+    /// under the pointer must travel with the others instead of jumping ahead of them.
+    #[test]
+    fn hosted_spatial_resize_glides_the_whole_canvas_to_the_tile() {
+        use tui_lipan::core::event::MouseButton;
+        use tui_lipan::host::HostPointerKind;
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut app = SpatialWindow::new([50, 100], true);
+            let settle = |app: &mut SpatialWindow| {
+                for _ in 0..80 {
+                    app.tiles(16);
+                }
+                app.tiles(16)
+            };
+            app.tiles(600);
+            let rest = settle(&mut app);
+            assert_eq!(rest.len(), 2, "{rest:?}");
+            let gap = rest[1].0 - rest[0].0;
+            assert_eq!(gap, 500);
+
+            let right = MouseButton::Right;
+            // In the visible left part of tile 2, so the drag holds its left edge.
+            let (x, y) = (rest[1].0 + 60, rest[1].1 + 200);
+            app.point(HostPointerKind::Down(right), x, y, KeyMods::ALT);
+            app.point(HostPointerKind::Drag(right), x + 40, y, KeyMods::ALT);
+            let mut path = vec![app.tiles(16)];
+            for _ in 0..60 {
+                path.push(app.tiles(16));
+            }
+            for tiles in &path {
+                // The pointer took the left edge 40 pixels to the right.
+                assert_eq!(tiles[1].0 - tiles[0].0, gap + 40, "{path:?}");
+            }
+            let lefts: Vec<_> = path.iter().map(|tiles| tiles[0].0).collect();
+            assert!(lefts.is_sorted_by(|a, b| a >= b), "one way: {lefts:?}");
+            let end = *lefts.last().unwrap();
+            assert!(
+                lefts.iter().any(|x| *x < rest[0].0 && *x > end),
+                "a glide: {lefts:?}"
+            );
+            let shown = path.last().unwrap()[1];
+            assert_eq!((shown.2, shown.0 + shown.2), (360, 1200), "fully on screen");
+            app.point(HostPointerKind::Up(right), x + 40, y, KeyMods::ALT);
+            assert_eq!(settle(&mut app), *path.last().unwrap());
+        });
+    }
+
     #[test]
     fn hosted_pane_geometry_uses_surfaces_only_when_the_host_supports_them() {
         crate::test_support::on_large_stack(|| {

@@ -17,6 +17,9 @@ pub struct ResizeSession {
     pub start_split_ratios: Vec<f32>,
     pub start_floating_rect: Option<FloatRect>,
     pub start_place: Option<crate::layout::spatial::Place>,
+    /// What the pointer asks of a Spatial tile beyond the whole cells its place holds, drawn while
+    /// the resize lasts.
+    pub place_rest: FloatRect,
     /// Snapshot of the pane's Scrollable width fraction at drag start (absolute deltas).
     pub start_scrollable_width: Option<f32>,
     /// Snapshot of the scratchpad height fraction, set only when the grabbed corner is an upper
@@ -31,6 +34,9 @@ pub struct MoveSession {
     pub id: PaneId,
     pub was_floating: bool,
     pub drag_rect: FloatRect,
+    /// `drag_rect` when the pane was picked up. A Spatial canvas scrolls once the pane is dragged
+    /// farther out of view than it was then.
+    pub start_rect: FloatRect,
     /// Last pointer position in root coordinates, retained so a keyboard action can finish the
     /// drop exactly like a mouse release before changing the pane's mode.
     pub pointer_x: i32,

@@ -140,10 +140,18 @@ Borderless tiles still scroll with the mouse wheel and keep the last column for 
 
 - Drag the background to pan. Directional focus moves to a nearby pane and pans just enough to
   bring it into view. Each client pans independently, so a smaller window sees less of the canvas.
-- Drag a tile with `Alt` held to move it. Its edges snap to nearby tiles. Resize it with an
-  `Alt` right drag, the `=` and `-` command keys, or resize mode. Tiles cannot overlap.
+- Drag a tile with `Alt` held to move it. Its edges snap to nearby tiles. Hold it partly past the
+  edge of the screen and the canvas scrolls that way, faster the farther out it is. Resize it with an
+  `Alt` right drag, the `=` and `-` command keys, or resize mode. Either way the canvas scrolls
+  to show the whole tile. Tiles cannot overlap: one you drop on another moves to the nearest free
+  spot.
+- Right-click the background to open a pane or an [agent](agents.md#open-an-agent) at that spot,
+  tidy the canvas, see the overview, or choose another layout.
 - A new tile opens beside the focused one at the same size. Closing one leaves a gap. Choose
   **Tidy spatial canvas** in the command palette to pack tiles together while keeping their sizes.
+
+In `rozi-desktop` tiles look like floating panes, with rounded corners, a shadow and the same
+[opacity settings](configuration.md#desktop), and the canvas follows the pointer smoothly.
 
 Press `Ctrl+A`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
 and press `Enter` to work in it. The overview shows pane titles and status. In a terminal it shows
@@ -191,7 +199,8 @@ the modifier (`Alt` by default) held. Once the drag starts, you can release the 
 keep dragging.
 Instead of holding the modifier, you can press the prefix before dragging.
 To see where a dragged tiled pane will land before you release it, turn on `[pane].drop_preview`
-or **Input › Drop preview** in Settings. An empty frame then shows the slot it would take.
+or **Input › Drop preview** in Settings. An empty frame then shows the slot it would take. Spatial
+has no slots, so it shows no frame.
 
 Press `f` to make the focused pane fill the workspace. Focus and layout commands stay on that pane
 until you leave fullscreen. If a new pane opens and takes focus, it becomes the fullscreen pane, and

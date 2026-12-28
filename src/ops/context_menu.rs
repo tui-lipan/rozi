@@ -48,7 +48,8 @@ pub enum ContextMenuMsg {
     SidebarFile(crate::state::SidebarFileMenu, (u16, u16)),
     SidebarTab(crate::config::SidebarTabId, (u16, u16)),
     SidebarPanel(crate::config::SidebarPosition, Option<usize>, (u16, u16)),
-    EmptyWorkspace(crate::state::WorkspaceId, (u16, u16)),
+    /// Right click on a workspace beside its panes, when it is empty or a Spatial canvas.
+    WorkspaceBackground(crate::state::WorkspaceId, (u16, u16)),
     /// A pane's terminal reported its mouse selection.
     PaneSelection(PaneId, u64, Option<TerminalSelection>),
     Activate(Arc<str>),
@@ -73,8 +74,15 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
         ContextMenuMsg::SidebarPanel(side, home, anchor) => {
             open(ctx, ContextMenuTarget::SidebarPanel(side, home), anchor)
         }
-        ContextMenuMsg::EmptyWorkspace(id, anchor) => {
-            open(ctx, ContextMenuTarget::EmptyWorkspace(id), anchor)
+        ContextMenuMsg::WorkspaceBackground(id, anchor) => {
+            let target = if empty_workspace(&ctx.state).is_some() {
+                ContextMenuTarget::EmptyWorkspace(id)
+            } else {
+                let (x, y) = anchor;
+                let at = crate::ops::spatial::canvas_cell(&ctx.state, x, y, ctx.viewport());
+                ContextMenuTarget::SpatialCanvas(id, at)
+            };
+            open(ctx, target, anchor)
         }
         ContextMenuMsg::PaneSelection(id, generation, selection) => {
             if let Some(pane) = crate::pane::lifecycle::find_pane_mut(&mut ctx.state, id)
@@ -110,7 +118,9 @@ fn open(ctx: &mut Context<AppRoot>, target: ContextMenuTarget, anchor: (u16, u16
     let agents = agents::offered(&ctx.state, &target);
     if matches!(
         target,
-        ContextMenuTarget::Pane { .. } | ContextMenuTarget::EmptyWorkspace(_)
+        ContextMenuTarget::Pane { .. }
+            | ContextMenuTarget::EmptyWorkspace(_)
+            | ContextMenuTarget::SpatialCanvas(..)
     ) {
         agents::refresh(ctx);
     }
@@ -302,6 +312,12 @@ pub(crate) fn target_live(state: &State, target: &ContextMenuTarget) -> bool {
         ContextMenuTarget::EmptyWorkspace(id) => {
             empty_workspace(state).is_some_and(|workspace| workspace == *id)
         }
+        ContextMenuTarget::SpatialCanvas(id, _) => {
+            workspace_on_screen(state).is_some_and(|workspace| {
+                workspace.id == *id
+                    && workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
+            })
+        }
         ContextMenuTarget::Session { identity, sidebar } => {
             session_row(state, identity, *sidebar).is_some()
         }
@@ -354,11 +370,16 @@ pub(crate) fn target_live(state: &State, target: &ContextMenuTarget) -> bool {
     }
 }
 
-pub(crate) fn empty_workspace(state: &State) -> Option<crate::state::WorkspaceId> {
+/// The workspace whose background the pointer can reach, if nothing covers it.
+fn workspace_on_screen(state: &State) -> Option<&crate::state::Workspace> {
     if state.is_launcher() || state.scratch_visible || crate::view::workspace_is_covered(state) {
         return None;
     }
-    let workspace = state.active_workspace_ref();
+    Some(state.active_workspace_ref())
+}
+
+pub(crate) fn empty_workspace(state: &State) -> Option<crate::state::WorkspaceId> {
+    let workspace = workspace_on_screen(state)?;
     workspace
         .panes
         .iter()
@@ -435,6 +456,16 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
     if !target_live(&ctx.state, &menu.target) {
         return Update::full();
     }
+    if let ContextMenuTarget::SpatialCanvas(_, at) = menu.target {
+        ctx.state.spatial_spawn_at = Some(at);
+    }
+    let update = activate_entry(ctx, menu, entry);
+    // For this entry alone, whether or not it opened a pane.
+    ctx.state.spatial_spawn_at = None;
+    update.merge(Update::full())
+}
+
+fn activate_entry(ctx: &mut Context<AppRoot>, menu: ContextMenuState, entry: &str) -> Update {
     if entry.starts_with(contributed::PREFIX) {
         return contributed::activate(
             ctx,
@@ -442,20 +473,19 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
             &menu.contributed,
             entry,
             menu.pane_selection.as_deref(),
-        )
-        .merge(Update::full());
+        );
     }
     if entry.starts_with(agents::PREFIX) {
-        return agents::activate(ctx, &menu.target, &menu.agents, entry).merge(Update::full());
+        return agents::activate(ctx, &menu.target, &menu.agents, entry);
     }
-    let update = match menu.target {
+    match menu.target {
         ContextMenuTarget::Pane { id, sidebar, .. } => {
             let visible =
                 (!sidebar || !ctx.state.scratch_visible) && visible_pane(&ctx.state, id).is_some();
             if visible {
                 pane_entry(ctx, id, entry, menu.pane_selection.as_deref(), None)
             } else if sidebar && entry == pane_entries::GO {
-                return crate::update::sidebar::focus_pane(ctx, id).merge(Update::full());
+                crate::update::sidebar::focus_pane(ctx, id)
             } else if sidebar
                 && !ctx.state.scratch_visible
                 && let Some(source) = sidebar_pane_workspace(&ctx.state, id)
@@ -469,10 +499,18 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
             Some(slot) => workspace_entry(ctx, slot, entry),
             None => Update::full(),
         },
-        ContextMenuTarget::EmptyWorkspace(_) => match entry {
-            workspace_entries::NEW_FLOAT => crate::actions::execute_action(ctx, Action::SpawnFloat),
-            _ => workspace_entry(ctx, ctx.state.current().active_workspace, entry),
-        },
+        ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => {
+            match entry {
+                workspace_entries::NEW_FLOAT => {
+                    crate::actions::execute_action(ctx, Action::SpawnFloat)
+                }
+                workspace_entries::TIDY => crate::actions::execute_action(ctx, Action::SpatialTidy),
+                workspace_entries::OVERVIEW => {
+                    crate::actions::execute_action(ctx, Action::SpatialOverview)
+                }
+                _ => workspace_entry(ctx, ctx.state.current().active_workspace, entry),
+            }
+        }
         ContextMenuTarget::Session { identity, sidebar } => {
             session_entry(ctx, &identity, sidebar, entry)
         }
@@ -485,8 +523,7 @@ fn activate(ctx: &mut Context<AppRoot>, entry: &str) -> Update {
             sidebar::worktree_entry(ctx, path, entry)
         }
         ContextMenuTarget::SidebarPanel(side, home) => sidebar::panel_entry(ctx, side, home, entry),
-    };
-    update.merge(Update::full())
+    }
 }
 
 /// Pane menu entry ids, shared with the view that lists them.
@@ -632,6 +669,8 @@ fn copy_text(ctx: &mut Context<AppRoot>, text: Option<&str>) -> Update {
 pub(crate) mod workspace_entries {
     pub(crate) const NEW: &str = "new-pane";
     pub(crate) const NEW_FLOAT: &str = "new-floating-pane";
+    pub(crate) const TIDY: &str = "tidy";
+    pub(crate) const OVERVIEW: &str = "overview";
     pub(crate) const LAYOUT_PREFIX: &str = "layout:";
     pub(crate) const SYNC: &str = "synchronize";
     pub(crate) const SWITCH: &str = "switch";

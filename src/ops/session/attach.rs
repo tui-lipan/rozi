@@ -136,6 +136,7 @@ pub(crate) fn switch_to_parked(
     crate::scratchpad::hide_for_session_switch(ctx);
     crate::ops::session::flush_layout_commit(ctx);
     let disposition = current_disposition(ctx);
+    let from_launcher = ctx.state.is_launcher();
     mark_current_parked(ctx, true);
     let old_epoch = ctx.state.runtime_epoch;
     let Some(restored_epoch) = ctx.state.unpark(parked, old_epoch) else {
@@ -146,6 +147,10 @@ pub(crate) fn switch_to_parked(
         }
         return Update::none();
     };
+    if from_launcher {
+        // No session was on screen, so there is none to keep or to go back to.
+        ctx.state.background.remove(&old_epoch);
+    }
     discard_parked_if_disposable(ctx, old_epoch, disposition);
     ctx.state.runtime_epoch = restored_epoch;
     ctx.state.session_view_revision += 1;

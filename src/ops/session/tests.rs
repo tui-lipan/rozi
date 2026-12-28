@@ -545,6 +545,15 @@ fn previous_session_flips_between_the_last_two_sessions() {
         assert_eq!(go_back(&mut backend), "dev");
         assert_eq!(go_back(&mut backend), "api");
         assert_eq!(go_back(&mut backend), "dev");
+
+        // From the launcher there is a session to return to, and none to come back from.
+        let state = backend.state_mut();
+        *state.current_mut() = Attachment::new();
+        state.background.retain(|id, _| *id == 1);
+        assert!(state.is_launcher());
+        assert_eq!(go_back(&mut backend), "api");
+        assert!(backend.state().background.is_empty());
+        assert_eq!(go_back(&mut backend), "api");
     });
 }
 

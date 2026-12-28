@@ -369,7 +369,7 @@ pub(crate) fn sync_desktop_font(ctx: &Context<AppRoot>) {
     let host = ctx.host();
     if host.supports_window_font() {
         let _ = host.set_window_font(
-            ctx.state.config.desktop_font.clone(),
+            ctx.state.shown_desktop_font(),
             ctx.link().callback(Msg::DesktopFontApplied),
         );
     }

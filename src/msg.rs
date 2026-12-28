@@ -278,6 +278,8 @@ pub enum Msg {
     DesktopSettingsSaved,
     /// The zoom keys last changed the font size at this instant, a save delay ago.
     FontSizeRested(std::time::Instant),
+    /// The font size editor last changed at this instant, a preview delay ago.
+    FontSizePreviewRested(std::time::Instant),
     /// An edit to the Settings number editor's field at this index.
     SettingsNumberChanged(usize, InputEvent),
     SettingsNumberStep {

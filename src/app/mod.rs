@@ -885,6 +885,15 @@ mod tests {
         max_surfaces: usize,
         configure: impl FnOnce(&mut crate::config::Config),
     ) -> HostedApp<AppRoot> {
+        hosted_test_app_on((), animations, max_surfaces, configure)
+    }
+
+    fn hosted_test_app_on(
+        services: impl tui_lipan::host::HostServices + 'static,
+        animations: bool,
+        max_surfaces: usize,
+        configure: impl FnOnce(&mut crate::config::Config),
+    ) -> HostedApp<AppRoot> {
         let config = tui_lipan::App::new()
             .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
             .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
@@ -904,7 +913,76 @@ mod tests {
         if animations {
             profile.clock = tui_lipan::ClockMode::Controlled;
         }
-        HostedApp::new(config, root, (), profile, ()).expect("mount rozi")
+        HostedApp::new(config, root, (), profile, services).expect("mount rozi")
+    }
+
+    /// A window that only takes font sizes, and remembers each one it was given.
+    struct FontSizes(std::rc::Rc<std::cell::RefCell<Vec<f32>>>);
+
+    impl tui_lipan::host::HostServices for FontSizes {
+        fn supports_window_font(&self) -> bool {
+            true
+        }
+
+        fn set_window_font(
+            &mut self,
+            font: tui_lipan::host::WindowFont,
+            reply: tui_lipan::host::Reply<Vec<String>>,
+        ) {
+            self.0.borrow_mut().push(font.points);
+            reply.answer(Ok(Vec::new()));
+        }
+    }
+
+    #[test]
+    fn the_size_editor_previews_on_the_window_until_applied_or_dropped() {
+        crate::test_support::on_large_stack(|| {
+            let _guard = crate::test_support::lock_config_file();
+            let sizes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let mut app = hosted_test_app_on(FontSizes(sizes.clone()), false, 1, |config| {
+                config.input.frontend = crate::config::InputFrontend::Desktop;
+                config.desktop_font.points = 12.0;
+            });
+            let key =
+                |app: &mut HostedApp<AppRoot>, code| send_hosted_key(app, code, KeyMods::NONE);
+            let text = |app: &mut HostedApp<AppRoot>, text: &str| {
+                for ch in text.chars() {
+                    send_hosted_key(app, KeyCode::Char(ch), KeyMods::NONE);
+                }
+            };
+            let given = || std::mem::take(&mut *sizes.borrow_mut());
+            assert_eq!(given(), [12.0], "a window starts at the configured size");
+
+            send_hosted_key(&mut app, KeyCode::Char('+'), KeyMods::CTRL);
+            assert_eq!(given(), [13.0]);
+
+            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            key(&mut app, KeyCode::Char('p'));
+            text(&mut app, "settings");
+            key(&mut app, KeyCode::Enter);
+            text(&mut app, "font size");
+            key(&mut app, KeyCode::Enter);
+            assert!(given().is_empty(), "opening the editor changes nothing");
+
+            key(&mut app, KeyCode::Right);
+            key(&mut app, KeyCode::Right);
+            assert_eq!(given(), [13.5, 14.0]);
+            key(&mut app, KeyCode::Esc);
+            assert_eq!(given(), [13.0], "Esc puts the saved size back");
+
+            key(&mut app, KeyCode::Enter);
+            key(&mut app, KeyCode::Left);
+            assert_eq!(given(), [12.5]);
+            // Enter does not wait for typing to rest, and the saved file changes nothing more.
+            text(&mut app, "18");
+            key(&mut app, KeyCode::Enter);
+            app.advance().expect("reload the saved config");
+            assert_eq!(given(), [18.0]);
+            assert_eq!(
+                crate::config::load_config().config.desktop_font.points,
+                18.0
+            );
+        });
     }
 
     fn present_hosted_frame(app: &mut HostedApp<AppRoot>) {

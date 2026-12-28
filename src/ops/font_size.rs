@@ -1,4 +1,5 @@
-//! The zoom keys step `[desktop.font] size`, the value Settings edits, and save it once they rest.
+//! The desktop font size: the zoom keys step `[desktop.font] size` and save it once they rest, and
+//! its Settings editor previews a draft on the window until the draft is applied or dropped.
 
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,10 @@ use crate::{AppRoot, Msg};
 
 /// How long the zoom keys rest before the size is written, so holding one saves once.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// How long clicks and typing rest before a draft previews. A new size moves the dialog, so a
+/// button would leave the pointer between two clicks, and typing `72` would show `7` first.
+const PREVIEW_DELAY: Duration = Duration::from_millis(300);
 
 /// Apply one zoom step to this window now and save it after [`SAVE_DELAY`]. Other windows follow
 /// the saved file.
@@ -23,7 +28,17 @@ pub(crate) fn zoom(ctx: &mut Context<AppRoot>, zoom: WindowZoom) -> Update {
         return Update::none();
     }
     ctx.state.config.desktop_font.points = points;
-    // Only the size changed, so a font family already reported missing is not reported again.
+    show_size(ctx);
+    let changed = Instant::now();
+    ctx.state.font_size_unsaved = Some(changed);
+    Update::command_only(ctx.link().command_after(SAVE_DELAY, move |link| {
+        link.send(Msg::FontSizeRested(changed));
+    }))
+}
+
+/// Give this window the size in state. Only the size changed, so a font family already reported
+/// missing is not reported again.
+fn show_size(ctx: &Context<AppRoot>) {
     let applied = ctx
         .link()
         .callback(|result: tui_lipan::host::ServiceResult<Vec<String>>| {
@@ -31,13 +46,66 @@ pub(crate) fn zoom(ctx: &mut Context<AppRoot>, zoom: WindowZoom) -> Update {
         });
     let host = ctx.host();
     if host.supports_window_font() {
-        let _ = host.set_window_font(ctx.state.config.desktop_font.clone(), applied);
+        let _ = host.set_window_font(ctx.state.shown_desktop_font(), applied);
+    }
+}
+
+/// Preview the draft in the font size editor at once.
+pub(crate) fn preview(ctx: &mut Context<AppRoot>) {
+    ctx.state.font_size_preview_due = None;
+    // An unfinished number keeps the last size that was shown.
+    let Some(points) = ctx.state.font_size_draft() else {
+        return;
+    };
+    let shown = ctx.state.shown_desktop_font().points;
+    ctx.state.font_size_preview = Some(points);
+    if points.to_bits() != shown.to_bits() {
+        show_size(ctx);
+    }
+}
+
+/// Preview the draft in the font size editor after [`PREVIEW_DELAY`] without another change.
+pub(crate) fn preview_when_rested(ctx: &mut Context<AppRoot>) -> Update {
+    if !ctx.state.editing_font_size() {
+        return Update::none();
     }
     let changed = Instant::now();
-    ctx.state.font_size_unsaved = Some(changed);
-    Update::command_only(ctx.link().command(move |link| {
-        link.send_after(SAVE_DELAY, Msg::FontSizeRested(changed));
+    ctx.state.font_size_preview_due = Some(changed);
+    Update::command_only(ctx.link().command_after(PREVIEW_DELAY, move |link| {
+        link.send(Msg::FontSizePreviewRested(changed));
     }))
+}
+
+pub(crate) fn preview_rested(ctx: &mut Context<AppRoot>, changed: Instant) -> Update {
+    if ctx.state.font_size_preview_due == Some(changed) {
+        preview(ctx);
+    }
+    Update::none()
+}
+
+/// Make `points` the configured size, as the editor does when it applies its draft.
+pub(crate) fn set(ctx: &mut Context<AppRoot>, points: f32) {
+    let shown = ctx.state.shown_desktop_font().points;
+    ctx.state.font_size_unsaved = None;
+    ctx.state.font_size_preview_due = None;
+    ctx.state.font_size_preview = None;
+    ctx.state.config.desktop_font.points = points;
+    if points.to_bits() != shown.to_bits() {
+        show_size(ctx);
+    }
+}
+
+/// Bring the configured size back once the editor is gone, however it closed.
+pub(crate) fn sync_preview(ctx: &mut Context<AppRoot>) {
+    if ctx.state.editing_font_size() {
+        return;
+    }
+    ctx.state.font_size_preview_due = None;
+    if let Some(points) = ctx.state.font_size_preview.take()
+        && points.to_bits() != ctx.state.config.desktop_font.points.to_bits()
+    {
+        show_size(ctx);
+    }
 }
 
 /// Save the size unless a later step restarted the wait.
@@ -127,6 +195,40 @@ mod tests {
             // Leaving right after a zoom does not wait for the save delay.
             crate::ops::font_size::save_unsaved(backend.state_mut()).unwrap();
             assert_eq!(saved_points(), 12.0);
+        });
+    }
+
+    #[test]
+    fn clicks_in_the_size_editor_preview_once_they_rest() {
+        crate::test_support::on_large_stack(|| {
+            let _guard = crate::test_support::lock_config_file();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.input.frontend = InputFrontend::Desktop;
+            backend.state_mut().config.desktop_font.points = 12.0;
+            backend.state_mut().show_settings = true;
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopSize))
+                .unwrap();
+
+            let click = |backend: &mut TestBackend<AppRoot>| {
+                backend
+                    .dispatch(Msg::SettingsNumberStep {
+                        field: 0,
+                        direction: 1,
+                        select_value: false,
+                    })
+                    .unwrap();
+                backend.state().font_size_preview_due.unwrap()
+            };
+            let shown =
+                |backend: &TestBackend<AppRoot>| backend.state().shown_desktop_font().points;
+            let first = click(&mut backend);
+            let last = click(&mut backend);
+            backend.dispatch(Msg::FontSizePreviewRested(first)).unwrap();
+            assert_eq!(shown(&backend), 12.0, "a later click restarts the wait");
+            backend.dispatch(Msg::FontSizePreviewRested(last)).unwrap();
+            assert_eq!(shown(&backend), 13.0);
+            assert_eq!(backend.state().config.desktop_font.points, 12.0);
         });
     }
 }

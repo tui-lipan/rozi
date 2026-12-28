@@ -1411,7 +1411,8 @@ pub(crate) fn pane_element(
             }
         };
 
-        let mut title_bar: Element = title_region(ctx, pane).child(title_row).into();
+        let mut title_bar = Element::from(title_region(ctx, pane).child(title_row))
+            .semantic_role(tui_lipan::automation::SemanticRole::Heading);
         if merge.left_seam && title_cap_style(ctx).chars().is_none() {
             // A `Padded` title has no cap to sit on the seam, so keep its row off the shared
             // border column: the spacer is an empty Text that leaves the seam cell untouched for

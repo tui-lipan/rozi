@@ -17,7 +17,7 @@ pub(crate) fn search_overlay(ctx: &Context<AppRoot>) -> Element {
 
     let panel: Element = Frame::new()
         .title(title.clone())
-        .title_style(rozi_chrome(&ctx.state.theme).bold())
+        .title_style(modal_title_style(rozi_chrome(&ctx.state.theme)))
         .border_style(overlay_border_style(ctx))
         .padding(0)
         .style(Style::new().bg(ctx.state.theme.surface.element))

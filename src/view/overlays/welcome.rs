@@ -132,7 +132,7 @@ fn setup_choice_overlay(
     // choice live, so it must not dim.
     let modal = Modal::new()
         .title(choice.title)
-        .title_style(rozi_chrome(&ctx.state.theme).bold())
+        .title_style(modal_title_style(rozi_chrome(&ctx.state.theme)))
         .width(Length::Px(40))
         .height(Length::Auto)
         .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
@@ -1792,7 +1792,7 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
 
     let card = Frame::new()
         .title("You're ready")
-        .title_style(rozi_chrome(theme).bold())
+        .title_style(modal_title_style(rozi_chrome(theme)))
         .border_style(overlay_border_style(ctx))
         .border_merge_mode(BorderMergeMode::Replace)
         .style(Style::new().bg(theme.surface.element).fg(border_color))

@@ -45,7 +45,6 @@ const LOOK: Duration = Duration::from_millis(100);
 /// What `accept` and the waiting `rozi pair` tell each other.
 #[derive(Serialize, Deserialize)]
 struct Ticket {
-    authorized_keys: PathBuf,
     /// Unix seconds.
     until: u64,
     /// The name of the phone that was let in.
@@ -96,7 +95,6 @@ impl Pairing {
         write_ticket(
             &self.ticket,
             &Ticket {
-                authorized_keys: self.authorized_keys.clone(),
                 until: unix(self.until),
                 paired: None,
                 held: None,
@@ -112,8 +110,6 @@ impl Pairing {
     }
 
     fn have_it_held(&self, public: &[u8; 32]) -> io::Result<()> {
-        // What an administrator creates belongs to all of them, so this account does it first.
-        drop(turn(&self.directory)?);
         let ticket = self.ticket.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
         let public: String = public.iter().map(|byte| format!("{byte:02x}")).collect();
         let holder = Elevated::start(&["--pair-hold", ticket, &public])?;
@@ -166,10 +162,10 @@ fn add_line(ticket: &Path, id: &str, public: &[u8; 32], keys: &Path) -> io::Resu
     let directory = ticket.parent().ok_or(io::ErrorKind::InvalidFilename)?;
     let executable = std::env::current_exe()?;
     let shell = LoginShell::current();
-    let line = authorized_keys::one_time_line(id, shell, &executable, ticket, public)?;
+    let line = authorized_keys::one_time_line(id, shell, &executable, ticket, keys, public)?;
     edit(directory, keys, |lines| {
         remove_closed(lines, directory);
-        lines.push(line);
+        authorized_keys::push(lines, &line);
     })
 }
 
@@ -188,7 +184,7 @@ fn hold_in(keys: &Path, ticket: &Path, public: &str) -> Result<(), String> {
     }
     let added = add_line(ticket, id, &public, keys)
         .map_err(|error| format!("could not write {}: {error}", keys.display()));
-    let told = turn(directory).and_then(|_turn| {
+    let told = turn(directory, keys).and_then(|_turn| {
         let mut known = read_ticket(ticket)?;
         known.held = Some(added.clone());
         write_ticket(ticket, &known)
@@ -217,16 +213,17 @@ fn public_key_of(hex: &str) -> Option<[u8; 32]> {
 /// The directory of a ticket, and the id of its pairing.
 fn place_of(ticket: &Path) -> Option<(&Path, &str)> {
     let id = ticket.file_stem()?.to_str()?;
-    id.bytes()
-        .all(|byte| byte.is_ascii_hexdigit())
-        .then_some((ticket.parent()?, id))
+    authorized_keys::is_id(id).then_some((ticket.parent()?, id))
 }
 
 const CLOSED: &str = "This code is no longer valid. Run `rozi pair` again.";
 
 /// Runs on the host as the throwaway key's only command: puts the public key it reads in that
-/// key's place. The first phone to answer is the only one.
-pub(crate) fn accept(ticket: &Path, from: impl Read) -> Result<(), String> {
+/// key's place in `keys`. The first phone to answer is the only one.
+///
+/// This may run with more rights than whoever can write the ticket. So the command of the key names
+/// the file, not the ticket.
+pub(crate) fn accept(ticket: &Path, keys: &Path, from: impl Read) -> Result<(), String> {
     let (directory, id) = place_of(ticket).ok_or(CLOSED)?;
     let mut line = String::new();
     from.take(LONGEST_KEY)
@@ -234,29 +231,20 @@ pub(crate) fn accept(ticket: &Path, from: impl Read) -> Result<(), String> {
         .map_err(|error| format!("could not read the phone's key: {error}"))?;
     let key = authorized_keys::PhoneKey::parse(&line)
         .ok_or("what the phone sent is not a public key this host can take")?;
-    let _turn = turn(directory).map_err(|error| error.to_string())?;
+    let _turn = turn(directory, keys).map_err(|error| error.to_string())?;
     let mut known = read_ticket(ticket).map_err(|_| CLOSED)?;
     if !is_open(ticket) || known.paired.is_some() || known.until < unix(SystemTime::now()) {
         return Err(CLOSED.into());
     }
-    // This may run with more rights than whoever can write the ticket, so the file has to be the
-    // one with the pairing's own line.
     let mut ours = false;
-    rewrite(&known.authorized_keys, |lines| {
-        ours = authorized_keys::pairings(lines)
-            .iter()
-            .any(|there| there == id);
+    rewrite(keys, |lines| {
+        ours = authorized_keys::has(lines, id);
         if ours {
             authorized_keys::remove(lines, id);
             key.add(lines);
         }
     })
-    .map_err(|error| {
-        format!(
-            "could not write {}: {error}",
-            known.authorized_keys.display()
-        )
-    })?;
+    .map_err(|error| format!("could not write {}: {error}", keys.display()))?;
     if !ours {
         return Err(CLOSED.into());
     }
@@ -265,8 +253,8 @@ pub(crate) fn accept(ticket: &Path, from: impl Read) -> Result<(), String> {
 }
 
 /// Drops what pairings left behind that ended without tidying up.
-fn remove_closed(lines: &mut Vec<String>, directory: &Path) {
-    for id in authorized_keys::pairings(lines) {
+fn remove_closed(lines: &mut Vec<Vec<u8>>, directory: &Path) {
+    for id in authorized_keys::pairings_of(lines, directory) {
         let ticket = directory.join(format!("{id}.json"));
         if !is_open(&ticket) {
             authorized_keys::remove(lines, &id);
@@ -286,34 +274,35 @@ fn lock_of(ticket: &Path) -> PathBuf {
     ticket.with_extension("lock")
 }
 
-/// Several pairings and phones change the same file, one after another.
-fn turn(directory: &Path) -> io::Result<File> {
-    let lock = persist::open_private_lock(&directory.join("edit"))?;
+/// Several pairings and phones change the same file, one after another. The lock is that of the
+/// file where accounts share it, else that of this account.
+fn turn(directory: &Path, keys: &Path) -> io::Result<File> {
+    let lock = match ssh_server::shared_lock(keys)? {
+        Some(lock) => lock,
+        None => persist::open_private_lock(&directory.join("edit"))?,
+    };
     lock.lock()?;
     Ok(lock)
 }
 
-fn edit(directory: &Path, path: &Path, change: impl FnOnce(&mut Vec<String>)) -> io::Result<()> {
-    let _turn = turn(directory)?;
+fn edit(directory: &Path, path: &Path, change: impl FnOnce(&mut Vec<Vec<u8>>)) -> io::Result<()> {
+    let _turn = turn(directory, path)?;
     rewrite(path, change)
 }
 
-fn rewrite(path: &Path, change: impl FnOnce(&mut Vec<String>)) -> io::Result<()> {
-    let before = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+fn rewrite(path: &Path, change: impl FnOnce(&mut Vec<Vec<u8>>)) -> io::Result<()> {
+    let before = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
-    let mut lines: Vec<String> = before.lines().map(Into::into).collect();
+    let mut lines = authorized_keys::lines_of(&before);
     change(&mut lines);
-    let mut after = lines.join("\n");
-    if !after.is_empty() {
-        after.push('\n');
-    }
+    let after = lines.concat();
     if after == before {
         return Ok(());
     }
-    ssh_server::replace_keys_file(path, &after)
+    patiently(|| ssh_server::replace_keys_file(path, &after))
 }
 
 fn read_ticket(path: &Path) -> io::Result<Ticket> {
@@ -322,13 +311,19 @@ fn read_ticket(path: &Path) -> io::Result<Ticket> {
 
 fn write_ticket(path: &Path, ticket: &Ticket) -> io::Result<()> {
     let bytes = serde_json::to_vec(ticket)?;
+    patiently(|| persist::replace_file_itself(path, &bytes))
+}
+
+/// Windows does not replace a file while somebody reads it, which takes a moment.
+fn patiently(replace: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    const SHARING_VIOLATION: i32 = 32;
     let mut tries = 0;
     loop {
-        match persist::replace_file(path, &bytes) {
-            // Windows does not replace a file while somebody reads it, which takes a moment.
+        match replace() {
             Err(error)
                 if cfg!(windows)
-                    && error.kind() == io::ErrorKind::PermissionDenied
+                    && (error.kind() == io::ErrorKind::PermissionDenied
+                        || error.raw_os_error() == Some(SHARING_VIOLATION))
                     && tries < 50 =>
             {
                 tries += 1;
@@ -372,14 +367,14 @@ mod tests {
         );
         assert_eq!(pairing.paired(), None);
 
-        accept(&pairing.ticket, PHONE.as_bytes()).unwrap();
+        accept(&pairing.ticket, &keys, PHONE.as_bytes()).unwrap();
         assert_eq!(
             fs::read_to_string(&keys).unwrap(),
             format!("{OWN}{PHONE}\n")
         );
         assert_eq!(pairing.paired().as_deref(), Some("Pixel 9"));
         // Somebody who photographed the code is too late.
-        assert!(accept(&pairing.ticket, PHONE.as_bytes()).is_err());
+        assert!(accept(&pairing.ticket, &keys, PHONE.as_bytes()).is_err());
         drop(pairing);
         assert_eq!(
             fs::read_to_string(&keys).unwrap(),
@@ -396,13 +391,13 @@ mod tests {
         let known = fs::read(&ticket).unwrap();
         drop(pairing);
         assert_eq!(fs::read_to_string(&keys).unwrap(), "");
-        assert!(accept(&ticket, PHONE.as_bytes()).is_err());
+        assert!(accept(&ticket, &keys, PHONE.as_bytes()).is_err());
 
         // What a killed one leaves behind: all but the lock it held.
         fs::write(&keys, &left).unwrap();
         fs::write(&ticket, known).unwrap();
         fs::write(lock_of(&ticket), "").unwrap();
-        assert!(accept(&ticket, PHONE.as_bytes()).is_err());
+        assert!(accept(&ticket, &keys, PHONE.as_bytes()).is_err());
         let next = Pairing::open(state, keys.clone()).unwrap();
         assert_eq!(fs::read_to_string(&keys).unwrap().lines().count(), 1);
         assert!(!ticket.exists());
@@ -428,26 +423,72 @@ mod tests {
         }
         let open = fs::read_to_string(&keys).unwrap();
         assert!(open.contains("--pair-accept"), "{open}");
-        accept(&ticket, PHONE.as_bytes()).unwrap();
+        accept(&ticket, &keys, PHONE.as_bytes()).unwrap();
         fs::remove_file(&ticket).unwrap();
         fs::remove_file(lock_of(&ticket)).unwrap();
         holder.join().unwrap().unwrap();
         let expected = format!("{OWN}{PHONE}\n");
         assert_eq!(fs::read_to_string(&keys).unwrap(), expected);
-        assert!(hold_in(&keys, &ticket, "07").is_err());
+        let public = "07".repeat(32);
+        assert_eq!(hold_in(&keys, &ticket, &public).unwrap_err(), CLOSED);
+        assert_eq!(fs::read_to_string(&keys).unwrap(), expected);
     }
 
     #[test]
-    fn a_ticket_cannot_name_another_file() {
+    fn an_administrator_takes_the_line_back_when_nobody_came() {
+        let (home, state, keys) = host();
+        let pairing = Pairing::open(state, home.path().join("not-ours")).unwrap();
+        let ticket = pairing.ticket.clone();
+        fs::create_dir_all(keys.parent().unwrap()).unwrap();
+        fs::write(&keys, OWN).unwrap();
+        let holder = {
+            let keys = keys.clone();
+            std::thread::spawn(move || hold_in(&keys, &ticket, &"07".repeat(32)))
+        };
+        let given_up = Instant::now() + HOLD_STARTS;
+        while read_ticket(&pairing.ticket).unwrap().held.is_none() {
+            assert!(Instant::now() < given_up);
+            std::thread::sleep(LOOK);
+        }
+        assert!(fs::read_to_string(&keys).unwrap().contains("--pair-accept"));
+        drop(pairing);
+        holder.join().unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&keys).unwrap(), OWN);
+    }
+
+    #[test]
+    fn a_file_without_the_one_time_key_is_left_alone() {
         let (home, state, keys) = host();
         let pairing = Pairing::open(state, keys).unwrap();
         let other = home.path().join("other");
         fs::write(&other, OWN).unwrap();
-        let mut known = read_ticket(&pairing.ticket).unwrap();
-        known.authorized_keys = other.clone();
-        write_ticket(&pairing.ticket, &known).unwrap();
-        assert!(accept(&pairing.ticket, PHONE.as_bytes()).is_err());
+        assert!(accept(&pairing.ticket, &other, PHONE.as_bytes()).is_err());
         assert_eq!(fs::read_to_string(&other).unwrap(), OWN);
+    }
+
+    #[test]
+    fn an_open_pairing_of_another_account_stays() {
+        let (home, state, keys) = host();
+        let theirs = Pairing::open(home.path().join("theirs"), keys.clone()).unwrap();
+        let ours = Pairing::open(state, keys.clone()).unwrap();
+        assert_eq!(fs::read_to_string(&keys).unwrap().lines().count(), 2);
+        accept(&theirs.ticket, &keys, PHONE.as_bytes()).unwrap();
+        drop(ours);
+        assert_eq!(fs::read_to_string(&keys).unwrap(), format!("{PHONE}\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_ticket_that_became_a_link_is_replaced_and_not_followed() {
+        let (home, state, keys) = host();
+        let pairing = Pairing::open(state, keys.clone()).unwrap();
+        let target = home.path().join("target");
+        fs::rename(&pairing.ticket, &target).unwrap();
+        let known = fs::read(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &pairing.ticket).unwrap();
+        accept(&pairing.ticket, &keys, PHONE.as_bytes()).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), known);
+        assert!(pairing.paired().is_some());
     }
 
     #[cfg(unix)]
@@ -460,11 +501,14 @@ mod tests {
         assert_eq!((mode(keys.parent().unwrap()), mode(&keys)), (0o700, 0o600));
 
         let real = home.path().join("dotfiles-keys");
-        fs::write(&real, OWN).unwrap();
         fs::remove_file(&keys).unwrap();
         std::os::unix::fs::symlink(&real, &keys).unwrap();
+        // The link may come before the file.
+        drop(Pairing::open(state.clone(), keys.clone()).unwrap());
+        assert_eq!(mode(&real), 0o600);
+        fs::write(&real, OWN).unwrap();
         let pairing = Pairing::open(state, keys.clone()).unwrap();
-        accept(&pairing.ticket, PHONE.as_bytes()).unwrap();
+        accept(&pairing.ticket, &keys, PHONE.as_bytes()).unwrap();
         assert!(fs::symlink_metadata(&keys).unwrap().is_symlink());
         assert_eq!(
             fs::read_to_string(&real).unwrap(),

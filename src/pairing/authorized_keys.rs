@@ -12,6 +12,7 @@ use crate::platform::ssh_server::LoginShell;
 const MARK: &str = "rozi-pair-";
 /// A phone's name is shown to a person, in one line.
 const LONGEST_NAME: usize = 64;
+const ID_DIGITS: usize = 16;
 
 /// The line of a key that can only run `rozi --pair-accept`, with no terminal and no forwarding.
 /// OpenSSH refuses the key altogether from the day after tomorrow, which is late enough for any
@@ -21,15 +22,17 @@ pub(super) fn one_time_line(
     shell: LoginShell,
     executable: &Path,
     ticket: &Path,
+    keys: &Path,
     public: &[u8; 32],
 ) -> io::Result<String> {
     let command = shell
-        .command(executable, "--pair-accept", ticket)
+        .command(executable, "--pair-accept", &[ticket, keys])
         .ok_or_else(|| {
             io::Error::other(format!(
-                "{} or {} has characters that an SSH key's command cannot hold",
+                "{}, {} or {} has characters that an SSH key's command cannot hold",
                 executable.display(),
-                ticket.display()
+                ticket.display(),
+                keys.display()
             ))
         })?;
     let until = (chrono::Local::now() + chrono::Duration::days(2)).format("%Y%m%d");
@@ -46,28 +49,64 @@ pub(super) fn one_time_line(
     ))
 }
 
-/// The ids of the pairings that have a line.
-pub(super) fn pairings(lines: &[String]) -> Vec<String> {
-    lines
-        .iter()
-        .filter_map(|line| pairing_of(line))
+/// The lines of a file with their ends, so that those of others stay as they are in every byte.
+pub(super) fn lines_of(file: &[u8]) -> Vec<Vec<u8>> {
+    file.split_inclusive(|byte| *byte == b'\n')
         .map(Into::into)
         .collect()
 }
 
-pub(super) fn remove(lines: &mut Vec<String>, id: &str) {
+/// Adds a line that ends as the others do.
+pub(super) fn push(lines: &mut Vec<Vec<u8>>, line: &str) {
+    let end = if lines.iter().any(|line| line.ends_with(b"\r\n")) {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if let Some(last) = lines.last_mut().filter(|last| !last.ends_with(b"\n")) {
+        last.extend_from_slice(end.as_bytes());
+    }
+    lines.push(format!("{line}{end}").into_bytes());
+}
+
+pub(super) fn has(lines: &[Vec<u8>], id: &str) -> bool {
+    lines.iter().any(|line| pairing_of(line) == Some(id))
+}
+
+/// The ids of the pairings that have a line and their ticket in `directory`. Another account or
+/// another state directory looks after its own.
+pub(super) fn pairings_of(lines: &[Vec<u8>], directory: &Path) -> Vec<String> {
+    // Without what a shell's quotes change.
+    let bare = |text: &str| text.replace(['\\', '/', '"', '\''], "");
+    let directory = bare(&directory.to_string_lossy());
+    lines
+        .iter()
+        .filter_map(|line| {
+            let id = pairing_of(line)?;
+            let ticket = format!("{directory}{id}.json");
+            bare(std::str::from_utf8(line).ok()?)
+                .contains(&ticket)
+                .then(|| id.to_owned())
+        })
+        .collect()
+}
+
+pub(super) fn remove(lines: &mut Vec<Vec<u8>>, id: &str) {
     lines.retain(|line| pairing_of(line) != Some(id));
 }
 
-fn pairing_of(line: &str) -> Option<&str> {
+fn pairing_of(line: &[u8]) -> Option<&str> {
+    let line = std::str::from_utf8(line).ok()?.trim_end();
     let id = line
         .starts_with("restrict,command=")
         .then(|| line.rsplit_once(' '))??
         .1
         .strip_prefix(MARK)?;
-    id.bytes()
-        .all(|byte| byte.is_ascii_hexdigit())
-        .then_some(id)
+    is_id(id).then_some(id)
+}
+
+pub(super) fn is_id(id: &str) -> bool {
+    id.len() == ID_DIGITS && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// A public key without any options, and the phone's name for it.
@@ -116,13 +155,13 @@ impl PhoneKey {
     }
 
     /// Adds it, unless it is there already.
-    pub(super) fn add(&self, lines: &mut Vec<String>) {
+    pub(super) fn add(&self, lines: &mut Vec<Vec<u8>>) {
         let known = lines.iter().any(|line| {
-            line.strip_prefix(&self.key)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            line.strip_prefix(self.key.as_bytes())
+                .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
         });
         if !known {
-            lines.push(format!("{} {}", self.key, self.name).trim_end().to_string());
+            push(lines, format!("{} {}", self.key, self.name).trim_end());
         }
     }
 }
@@ -159,27 +198,67 @@ mod tests {
 
     #[test]
     fn a_known_key_is_not_added_twice() {
-        let mut lines = vec![format!("{KEY} old name")];
-        PhoneKey::parse(&format!("{KEY} new name"))
-            .unwrap()
-            .add(&mut lines);
-        assert_eq!(lines, [format!("{KEY} old name")]);
+        for old in [format!("{KEY} old name"), format!("{KEY}\r\n")] {
+            let mut lines = lines_of(old.as_bytes());
+            PhoneKey::parse(&format!("{KEY} new name"))
+                .unwrap()
+                .add(&mut lines);
+            assert_eq!(lines.concat(), old.as_bytes());
+        }
+    }
+
+    #[test]
+    fn lines_of_others_keep_every_byte() {
+        // A comment in an old encoding, an end from Windows, and no end at all.
+        let old = [b"# Miko\xb3aj\r\n".as_slice(), KEY.as_bytes()].concat();
+        let mut lines = lines_of(&old);
+        push(&mut lines, "new");
+        assert_eq!(lines.concat(), [&old, b"\r\nnew\r\n".as_slice()].concat());
+    }
+
+    #[test]
+    fn each_state_directory_looks_after_its_own_pairings() {
+        let id = "0123456789abcdef";
+        for (shell, directory, other) in [
+            (LoginShell::Posix, "/home/ada/state", "/home/bob/state"),
+            (
+                LoginShell::Cmd,
+                r"C:\Users\Ada L\state",
+                r"C:\Users\Bob\state",
+            ),
+            (LoginShell::PowerShell, r"C:\it's\state", r"C:\its\other"),
+        ] {
+            let ticket = format!("{directory}/{id}.json");
+            let ticket = Path::new(&ticket);
+            // A quote in a path is refused by the first.
+            let line = one_time_line(
+                id,
+                shell,
+                Path::new("/rozi"),
+                ticket,
+                Path::new("/k"),
+                &[7; 32],
+            );
+            let lines = [line.unwrap().into_bytes()];
+            assert_eq!(pairings_of(&lines, Path::new(directory)), [id]);
+            assert!(pairings_of(&lines, Path::new(other)).is_empty());
+            assert!(has(&lines, id) && !has(&lines, ""));
+        }
     }
 
     #[test]
     fn a_path_is_one_word_or_refused() {
         let line = |path: &str| {
-            let (path, ticket) = (Path::new(path), Path::new("/t"));
-            one_time_line("ab", LoginShell::Posix, path, ticket, &[7; 32])
+            let (path, ticket, keys) = (Path::new(path), Path::new("/t"), Path::new("/k"));
+            one_time_line("ab", LoginShell::Posix, path, ticket, keys, &[7; 32])
         };
         let spaced = line("/opt/my \"own\" $HOME/rozi").unwrap();
         assert!(
             spaced.starts_with(
-                "restrict,command=\"'/opt/my \\\"own\\\" $HOME/rozi' --pair-accept '/t'\",expiry-time=\""
+                "restrict,command=\"'/opt/my \\\"own\\\" $HOME/rozi' --pair-accept '/t' '/k'\",expiry-time=\""
             ),
             "{spaced}"
         );
-        assert_eq!(pairings(&[spaced, KEY.into()]), ["ab"]);
         assert!(line("/opt/it's/rozi").is_err() && line("/opt/a\nb").is_err());
     }
 
@@ -187,8 +266,10 @@ mod tests {
     fn a_windows_path_keeps_its_backslashes() {
         let rozi = Path::new(r"C:\Program Files\Rozi\rozi.exe");
         let ticket = Path::new(r"C:\Users\ada\ab.json");
-        let line = one_time_line("ab", LoginShell::Cmd, rozi, ticket, &[7; 32]).unwrap();
-        let command = r#"restrict,command="\"C:\Program Files\Rozi\rozi.exe\" --pair-accept C:\Users\ada\ab.json","#;
+        let keys = Path::new(r"C:\Users\Ada L\keys");
+        let line = one_time_line("ab", LoginShell::Cmd, rozi, ticket, keys, &[7; 32]).unwrap();
+        // sshd puts the whole in quotes once more, and cmd.exe takes only those off.
+        let command = r#"restrict,command="\"C:\Program Files\Rozi\rozi.exe\" --pair-accept C:\Users\ada\ab.json \"C:\Users\Ada L\keys\"","#;
         assert!(line.starts_with(command), "{line}");
     }
 }

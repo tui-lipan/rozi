@@ -27,13 +27,49 @@ pub fn replace_file_created_by(
     contents: impl AsRef<[u8]>,
     create: impl Fn(&Path) -> io::Result<fs::File>,
 ) -> io::Result<()> {
-    let dest = follow_leaf_symlinks(path)?;
+    swap(
+        &follow_leaf_symlinks(path)?,
+        contents,
+        create,
+        replace_existing,
+    )
+}
+
+/// [`replace_file`] that leaves an existing file's access rights as they are on Windows as well.
+pub fn replace_file_keeping_access(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let create = |temporary: &Path| create_private_file(temporary, false);
+    #[cfg(windows)]
+    let put = |from: &Path, to: &Path| {
+        if to.exists() {
+            replace_keeping_access(from, to)
+        } else {
+            replace_existing(from, to)
+        }
+    };
+    #[cfg(not(windows))]
+    let put = replace_existing;
+    swap(&follow_leaf_symlinks(path)?, contents, create, put)
+}
+
+/// [`replace_file`] that replaces a symlink instead of its target, for a directory that somebody
+/// with fewer rights than this process can write to.
+pub fn replace_file_itself(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let create = |temporary: &Path| create_private_file(temporary, false);
+    swap(path, contents, create, replace_existing)
+}
+
+fn swap(
+    dest: &Path,
+    contents: impl AsRef<[u8]>,
+    create: impl Fn(&Path) -> io::Result<fs::File>,
+    put: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = dest
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let temporary = write_temporary_sibling(parent, &dest, contents.as_ref(), create)?;
-    match replace_existing(&temporary, &dest) {
+    let temporary = write_temporary_sibling(parent, dest, contents.as_ref(), create)?;
+    match put(&temporary, dest) {
         Ok(()) => {
             sync_parent_dir(parent);
             Ok(())
@@ -236,6 +272,31 @@ fn sync_parent_dir(parent: &Path) {
     }
 }
 
+#[cfg(windows)]
+fn replace_keeping_access(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    let wide =
+        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both paths are NUL-terminated and outlive the call, and the rest may be null.
+    let replaced = unsafe {
+        ReplaceFileW(
+            to.as_ptr(),
+            from.as_ptr(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if replaced == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn replace_existing(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
@@ -283,6 +344,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_keeps_who_may_use_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys");
+        fs::write(&path, "old").unwrap();
+        let icacls = |arguments: &[&str]| {
+            let output = std::process::Command::new("icacls")
+                .arg(&path)
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        icacls(&[
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-32-544:F",
+            "*S-1-3-4:F",
+        ]);
+        let before = icacls(&[]);
+        replace_file_keeping_access(&path, "new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(icacls(&[]), before);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

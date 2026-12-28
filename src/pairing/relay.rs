@@ -138,7 +138,7 @@ fn wait(opened: &Receiver<Said>, end: &End, limit: Duration) -> Option<Said> {
 
 /// Why the far rozi ended, in one line.
 fn refusal(label: &str, said: &str) -> String {
-    if said.contains("--pair-serve") {
+    if said.contains("unknown flag `--pair-serve`") {
         return format!("the rozi on {label} is too old to pair a phone; update it first");
     }
     let last = said.lines().rev().find(|line| !line.trim().is_empty());

@@ -43,13 +43,17 @@ impl LoginShell {
         }
     }
 
-    /// A command line that runs `program` with one `option` and its `value`. None for a path that
+    /// A command line that runs `program` with one `option` and its `values`. None for a path that
     /// this shell has no safe spelling for.
-    pub fn command(self, program: &Path, option: &str, value: &Path) -> Option<String> {
-        let (program, value) = (self.word(program)?, self.word(value)?);
+    pub fn command(self, program: &Path, option: &str, values: &[&Path]) -> Option<String> {
+        let program = self.word(program)?;
+        let values: Vec<_> = values
+            .iter()
+            .map(|value| self.word(value))
+            .collect::<Option<_>>()?;
         // PowerShell takes a quoted first word for text, not for a program.
         let call = if self == Self::PowerShell { "& " } else { "" };
-        Some(format!("{call}{program} {option} {value}"))
+        Some(format!("{call}{program} {option} {}", values.join(" ")))
     }
 
     fn word(self, path: &Path) -> Option<String> {
@@ -114,8 +118,10 @@ pub fn needs_administrator(file: &Path) -> bool {
 fn is_administrators_file(file: &Path) -> bool {
     #[cfg(windows)]
     {
-        windows_impl::administrators_file()
-            .is_some_and(|shared| shared.as_os_str().eq_ignore_ascii_case(file))
+        windows_impl::administrators_file().is_some_and(|shared| {
+            shared.as_os_str().eq_ignore_ascii_case(file)
+                || super::persist::same_file(&shared, file)
+        })
     }
     #[cfg(not(windows))]
     {
@@ -124,8 +130,18 @@ fn is_administrators_file(file: &Path) -> bool {
     }
 }
 
+/// What everyone who changes `file` locks, where accounts share it. Only administrators can.
+pub fn shared_lock(file: &Path) -> io::Result<Option<std::fs::File>> {
+    #[cfg(windows)]
+    if is_administrators_file(file) {
+        return windows_impl::administrators_lock().map(Some);
+    }
+    let _ = file;
+    Ok(None)
+}
+
 /// Replaces a file of keys, creating it if there is none, so that the server accepts it.
-pub fn replace_keys_file(file: &Path, contents: &str) -> io::Result<()> {
+pub fn replace_keys_file(file: &Path, contents: &[u8]) -> io::Result<()> {
     #[cfg(windows)]
     if is_administrators_file(file) {
         return super::persist::replace_file_created_by(
@@ -134,14 +150,10 @@ pub fn replace_keys_file(file: &Path, contents: &str) -> io::Result<()> {
             windows_impl::create_for_administrators,
         );
     }
-    if !file.exists() {
-        if let Some(parent) = file.parent().filter(|parent| !parent.exists()) {
-            create_private_directory(parent)?;
-        }
-        // Its mode is what sshd wants, and replacing a file keeps it.
-        drop(super::persist::create_private_file(file, false)?);
+    if let Some(parent) = file.parent().filter(|parent| !parent.exists()) {
+        create_private_directory(parent)?;
     }
-    super::persist::replace_file(file, contents)
+    super::persist::replace_file_keeping_access(file, contents)
 }
 
 /// As `ssh` makes `~/.ssh`. sshd ignores keys in a directory others can write to.
@@ -231,6 +243,16 @@ mod windows_impl {
 
     pub(super) fn administrators_file() -> Option<PathBuf> {
         Some(directory()?.join("administrators_authorized_keys"))
+    }
+
+    pub(super) fn administrators_lock() -> io::Result<File> {
+        let directory = directory().ok_or(io::ErrorKind::NotFound)?;
+        let path = directory.join("rozi-pair.lock");
+        match create_for_administrators(&path) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => {}
+        }
+        crate::platform::persist::open_private_lock(&path)
     }
 
     pub(super) fn administrators_share_keys() -> bool {
@@ -338,7 +360,7 @@ mod tests {
     #[test]
     fn each_shell_gets_its_own_quotes() {
         let command = |shell: LoginShell, program: &str| {
-            shell.command(Path::new(program), "--pair-accept", Path::new("t"))
+            shell.command(Path::new(program), "--pair-accept", &[Path::new("t")])
         };
         let plain = r"C:\rozi\rozi.exe";
         let spaced = r"C:\Program Files\Rozi\rozi.exe";

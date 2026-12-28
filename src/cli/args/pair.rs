@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
 use super::{ParsedCli, require_value};
-use crate::session::remote::{RemoteTarget, parse_remote_target};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct PairCli {
-    /// Pairs the phone with this host instead, from here.
-    pub(crate) remote: Option<RemoteTarget>,
+    pub(crate) config_path: Option<String>,
+    /// Pairs the phone with this host instead, from here. Empty for the default one.
+    pub(crate) remote: Option<String>,
     /// Where the phone reaches this host. Looked for when empty.
     pub(crate) hosts: Vec<String>,
     /// An address to name as well, which this host may not be able to check.
@@ -21,14 +21,16 @@ pub(crate) struct PairCli {
 
 pub(super) fn parse(
     iter: &mut impl Iterator<Item = String>,
-    remote: Option<&str>,
+    remote: Option<String>,
+    config_path: Option<String>,
 ) -> Result<ParsedCli, String> {
     let mut pair = PairCli {
-        remote: remote.map(parse_remote_target).transpose()?,
+        remote,
+        config_path,
         ..PairCli::default()
     };
     let mut list = false;
-    let mut json = false;
+    let mut json = None;
     while let Some(option) = iter.next() {
         match option.as_str() {
             "--host" => pair
@@ -44,9 +46,15 @@ pub(super) fn parse(
             "--list" => list = true,
             "--format" => {
                 json = match require_value(iter, "--format requires text or json")?.as_str() {
-                    "text" => false,
-                    "json" => true,
+                    "text" => Some(false),
+                    "json" => Some(true),
                     _ => return Err("--format requires text or json".into()),
+                }
+            }
+            "--config" => {
+                let path = require_value(iter, "--config requires a path")?;
+                if pair.config_path.replace(path).is_some() {
+                    return Err("--config specified more than once".into());
                 }
             }
             "--authorized-keys" => {
@@ -57,13 +65,17 @@ pub(super) fn parse(
         }
     }
     if list {
+        let config_path = pair.config_path.take();
         return if pair == PairCli::default() {
-            Ok(ParsedCli::PairList { json })
+            Ok(ParsedCli::PairList {
+                json: json.unwrap_or_default(),
+                config_path,
+            })
         } else {
-            Err("pair --list takes only --format".into())
+            Err("pair --list takes only --format and --config".into())
         };
     }
-    if json {
+    if json.is_some() {
         return Err("--format goes with pair --list".into());
     }
     let here = !pair.hosts.is_empty() || pair.port.is_some() || pair.authorized_keys.is_some();
@@ -99,6 +111,8 @@ mod tests {
             &["--remote", "box", "pair", "--list"],
             &["--session", "dev", "pair"],
             &["pair", "--format", "json"],
+            &["pair", "--format", "text"],
+            &["--config", "a", "pair", "--config", "b"],
         ] {
             assert!(parsed(wrong).is_err(), "{wrong:?}");
         }
@@ -108,12 +122,18 @@ mod tests {
     fn pair_reaches_other_hosts_and_lists_them() {
         assert!(matches!(
             parsed(&["--remote", "box", "pair", "--link", "--attended"]),
-            Ok(ParsedCli::Pair(PairCli { remote: Some(RemoteTarget::Alias(name)), attended: true, .. }))
+            Ok(ParsedCli::Pair(PairCli { remote: Some(name), attended: true, .. }))
                 if name == "box"
         ));
+        // The default host.
         assert!(matches!(
-            parsed(&["pair", "--list", "--format", "json"]),
-            Ok(ParsedCli::PairList { json: true })
+            parsed(&["--config", "mine.toml", "--remote", "pair"]),
+            Ok(ParsedCli::Pair(PairCli { remote: Some(name), config_path: Some(config), .. }))
+                if name.is_empty() && config == "mine.toml"
+        ));
+        assert!(matches!(
+            parsed(&["--config", "mine.toml", "pair", "--list", "--format", "json"]),
+            Ok(ParsedCli::PairList { json: true, config_path: Some(config) }) if config == "mine.toml"
         ));
         assert!(matches!(
             parsed(&["--pair-serve", "box.example.com"]),
@@ -122,12 +142,14 @@ mod tests {
     }
 
     #[test]
-    fn the_one_time_key_names_its_ticket() {
+    fn the_one_time_key_names_its_ticket_and_file() {
         assert!(matches!(
-            parsed(&["--pair-accept", "/state/ab.json"]),
-            Ok(ParsedCli::PairAccept(ticket)) if ticket.to_str() == Some("/state/ab.json")
+            parsed(&["--pair-accept", "/state/ab.json", "/keys"]),
+            Ok(ParsedCli::PairAccept { ticket, keys })
+                if ticket.to_str() == Some("/state/ab.json") && keys.to_str() == Some("/keys")
         ));
-        assert!(parsed(&["--pair-accept", "/state/ab.json", "more"]).is_err());
+        assert!(parsed(&["--pair-accept", "/state/ab.json"]).is_err());
+        assert!(parsed(&["--pair-accept", "/state/ab.json", "/keys", "more"]).is_err());
         assert!(matches!(
             parsed(&["--pair-hold", "/state/ab.json", "07"]),
             Ok(ParsedCli::PairHold { public, .. }) if public == "07"

@@ -557,6 +557,8 @@ other addresses, once for each, and `--port` for an SSH server on another port:
 rozi pair --host box.example.com --port 2222
 ```
 
+rozi leaves out an address where this machine's SSH server does not answer.
+
 The code needs 35 by 18 cells, or a few more for long names. `rozi pair --link` prints the link
 behind it instead.
 
@@ -575,7 +577,7 @@ This machine passes on encrypted data and cannot read it. Its SSH server has to 
 as OpenSSH does unless `AllowTcpForwarding` is off.
 
 `rozi pair --list` names the machines the app offers: those in rozi's configuration, those you
-connected to lately, and those in `~/.ssh/config`. rozi signs in to them without asking, so one that
+added in the Sessions view or connected to lately, and those in `~/.ssh/config`. rozi signs in to them without asking, so one that
 needs a password or a passphrase does not work.
 
 Scripts can use `rozi --remote <HOST> pair --link --attended`, which ends when its standard input

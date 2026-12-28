@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,12 +23,13 @@ const GOODBYE: Duration = Duration::from_secs(4);
 /// The time left is worth a look from here on.
 const SOON: Duration = Duration::from_secs(30);
 
+const CANCELLED: &str = "cancelled. The code is no longer valid.";
+
 /// Set when the process is asked to end, so that it takes the key back first.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
-    let stop = Box::new(|| STOPPED.store(true, Ordering::Relaxed));
-    crate::platform::server_lifecycle::on_hangup(stop).map_err(|error| error.to_string())?;
+    stop_on_hangup()?;
     if cli.attended {
         end_with_input();
     }
@@ -43,6 +44,8 @@ pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
             })
             .run()
             .map_err(|error| error.to_string())?;
+        // It may still be looking for a way in, and need not open one any more.
+        STOPPED.store(true, Ordering::Relaxed);
         end.replace(End::Cancelled)
     };
     match end {
@@ -54,7 +57,7 @@ pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
             Err("no phone answered in time. Run `rozi pair` again for a new code.".into())
         }
         End::Failed(error) => Err(error),
-        End::Cancelled => Err("cancelled. The code is no longer valid.".into()),
+        End::Cancelled => Err(CANCELLED.into()),
     }
 }
 
@@ -83,9 +86,9 @@ enum Run {
 impl Open {
     /// Asks the machine and its SSH server, so it can take some seconds.
     fn new(cli: &PairCli) -> std::result::Result<Self, String> {
-        if let Some(target) = &cli.remote {
+        if let Some(target) = super::worktrees::resolve_target(cli.remote.as_deref())? {
             let config = crate::config::load_config().config.remote;
-            let relay = Relay::open(target, &config)?;
+            let relay = Relay::open(&target, &config)?;
             return Ok(Self {
                 link: relay.link.as_str().into(),
                 place: relay.place.as_str().into(),
@@ -101,6 +104,9 @@ impl Open {
         let env = crate::platform::paths::PlatformEnv::from_process();
         let state = crate::platform::paths::private_state_dir(&env)
             .map_err(|error| format!("could not use the state directory: {error}"))?;
+        if STOPPED.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
         let pairing = Pairing::open(state.join("pairing"), keys.clone()).map_err(|error| {
             format!(
                 "could not let a phone in through {}: {error}",
@@ -141,9 +147,16 @@ impl Open {
 
 /// For a terminal that cannot show a code, and for scripts.
 fn wait_beside_link(cli: &PairCli) -> std::result::Result<End, String> {
+    let interrupt = || {
+        crate::platform::server_lifecycle::interrupt_is_hangup().map_err(|error| error.to_string())
+    };
+    // The far rozi tidies up by itself, and signing in there can take a while.
+    if cli.remote.is_none() {
+        interrupt()?;
+    }
     let open = Open::new(cli)?;
+    interrupt()?;
     print_now(&open.link)?;
-    crate::platform::server_lifecycle::interrupt_is_hangup().map_err(|error| error.to_string())?;
     Ok(wait_for(&open))
 }
 
@@ -166,6 +179,11 @@ fn print_now(line: &str) -> std::result::Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn stop_on_hangup() -> std::result::Result<(), String> {
+    let stop = Box::new(|| STOPPED.store(true, Ordering::Relaxed));
+    crate::platform::server_lifecycle::on_hangup(stop).map_err(|error| error.to_string())
+}
+
 /// Whoever started this is gone once standard input closes, also when they went without a word.
 fn end_with_input() {
     std::thread::spawn(|| {
@@ -176,6 +194,7 @@ fn end_with_input() {
 
 /// Runs on the host that `rozi --remote <HOST> pair` named.
 pub(crate) fn run_pair_serve_cli(also: Option<String>) -> std::result::Result<(), String> {
+    stop_on_hangup()?;
     end_with_input();
     let open = Open::new(&PairCli {
         also,
@@ -212,13 +231,13 @@ pub(crate) fn run_pair_list_cli(json: bool) {
     }
 }
 
-/// Those in rozi's configuration, then those used last, then those of `~/.ssh/config`.
+/// Those in rozi's configuration, then those saved in it, those used last, then those of `~/.ssh/config`.
 fn known_hosts() -> Vec<RemoteTarget> {
     let mut registry = crate::state::HostRegistry::default();
     let recent = crate::session::read_recent_remotes();
     registry.seed(
         &crate::config::load_config().config.remote,
-        &[],
+        &crate::session::read_saved_hosts(),
         &recent,
         &[],
     );
@@ -244,8 +263,8 @@ pub(crate) fn run_pair_hold_cli(ticket: PathBuf, public: &str) -> std::result::R
     pairing::hold(&ticket, public)
 }
 
-pub(crate) fn run_pair_accept_cli(ticket: PathBuf) -> std::result::Result<(), String> {
-    pairing::accept(&ticket, std::io::stdin().lock())?;
+pub(crate) fn run_pair_accept_cli(ticket: &Path, keys: &Path) -> std::result::Result<(), String> {
+    pairing::accept(ticket, keys, std::io::stdin().lock())?;
     println!(
         "{}",
         serde_json::json!({ "rozi": env!("CARGO_PKG_VERSION") })

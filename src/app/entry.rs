@@ -316,13 +316,15 @@ pub fn run() -> Result<()> {
             return Ok(());
         }
         cli::ParsedCli::Pair(pair) => {
+            apply_config_path(pair.config_path.clone());
             if let Err(message) = cli::run_pair_cli(pair) {
                 eprintln!("rozi: {message}");
                 std::process::exit(1);
             }
             return Ok(());
         }
-        cli::ParsedCli::PairList { json } => {
+        cli::ParsedCli::PairList { json, config_path } => {
+            apply_config_path(config_path);
             cli::run_pair_list_cli(json);
             return Ok(());
         }
@@ -333,8 +335,8 @@ pub fn run() -> Result<()> {
             }
             return Ok(());
         }
-        cli::ParsedCli::PairAccept(ticket) => {
-            if let Err(message) = cli::run_pair_accept_cli(ticket) {
+        cli::ParsedCli::PairAccept { ticket, keys } => {
+            if let Err(message) = cli::run_pair_accept_cli(&ticket, &keys) {
                 eprintln!("rozi: {message}");
                 std::process::exit(1);
             }
@@ -568,7 +570,7 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::Pair(_)
         | cli::ParsedCli::PairList { .. }
         | cli::ParsedCli::PairServe { .. }
-        | cli::ParsedCli::PairAccept(_)
+        | cli::ParsedCli::PairAccept { .. }
         | cli::ParsedCli::PairHold { .. }
         | cli::ParsedCli::ReleaseNotes(_)
         | cli::ParsedCli::ApiDescribe

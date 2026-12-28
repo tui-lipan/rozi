@@ -54,11 +54,23 @@ impl Offer {
         let user = crate::platform::user::sign_in_name()
             .ok_or("could not find out the name of your account")?;
         let door = door.map(|(address, _)| address);
-        let mut candidates = if given.is_empty() { addresses() } else { given };
-        let named = candidates.len();
-        candidates.extend(door.map(|door| door.to_string()));
-        let asked: Vec<_> = candidates
+        // An address of IPv6 is often written as in a URL.
+        let given: Vec<_> = given
+            .iter()
+            .map(|address| {
+                address
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_owned()
+            })
+            .collect();
+        let named = !given.is_empty();
+        let candidates = if named { given.clone() } else { addresses() };
+        // The key of that server counts, so it comes first.
+        let asked: Vec<_> = door
+            .map(|door| door.to_string())
             .into_iter()
+            .chain(candidates)
             .map(|address| {
                 std::thread::spawn(move || {
                     let key = host_key(&address, port);
@@ -74,12 +86,24 @@ impl Offer {
             };
             // Another key is another server, such as Tailscale's own.
             let ours = *host_key.get_or_insert(key) == key;
-            let leads_here = at < named || door.is_some_and(|door| !door.is_loopback());
-            if ours && leads_here && !addresses.contains(&address) {
+            if ours && !(at == 0 && door.is_some()) && !addresses.contains(&address) {
                 addresses.push(address);
             }
         }
-        addresses.extend(also.filter(|also| !addresses.contains(also)));
+        // It is known to lead here, unless the person said which ones to use.
+        let door = door.filter(|door| !named && !door.is_loopback() && host_key.is_some());
+        let more = door.map(|door| door.to_string()).into_iter().chain(also);
+        for address in more {
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+        if named && addresses.is_empty() {
+            return Err(format!(
+                "no SSH server of this machine answers at {} on port {port}",
+                given.join(" or ")
+            ));
+        }
         let Some(host_key) = host_key.filter(|_| !addresses.is_empty()) else {
             return Err(format!("no SSH server answers on port {port}. {START}"));
         };
@@ -170,10 +194,14 @@ fn tailscale_address(status: &[u8]) -> Option<String> {
 
 /// The address of the interface that leads to the network. Nothing is sent.
 fn local_address() -> Option<IpAddr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("192.0.2.1:9").ok()?;
-    let address = socket.local_addr().ok()?.ip();
-    (!address.is_loopback() && !address.is_unspecified()).then_some(address)
+    [("0.0.0.0:0", "192.0.2.1:9"), ("[::]:0", "[2001:db8::1]:9")]
+        .into_iter()
+        .find_map(|(from, to)| {
+            let socket = UdpSocket::bind(from).ok()?;
+            socket.connect(to).ok()?;
+            let address = socket.local_addr().ok()?.ip();
+            (!address.is_loopback() && !address.is_unspecified()).then_some(address)
+        })
 }
 
 fn host_key(address: &str, port: u16) -> Option<HostKey> {
@@ -195,12 +223,14 @@ fn own_key(address: &str, port: u16) -> Option<HostKey> {
     let keys = crate::platform::ssh_server::public_host_keys();
     let keys: String = keys.lines().map(|line| format!("own {line}\n")).collect();
     let key = best_key(&keys)?;
-    let target = (address, port).to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&target, ANSWER).ok()?;
-    stream.set_read_timeout(Some(ANSWER)).ok()?;
-    let mut greeting = [0; 4];
-    stream.read_exact(&mut greeting).ok()?;
-    (&greeting == b"SSH-").then_some(key)
+    let greets = |target| {
+        let mut stream = TcpStream::connect_timeout(&target, ANSWER).ok()?;
+        stream.set_read_timeout(Some(ANSWER)).ok()?;
+        let mut greeting = [0; 4];
+        stream.read_exact(&mut greeting).ok()?;
+        (&greeting == b"SSH-").then_some(key)
+    };
+    (address, port).to_socket_addrs().ok()?.find_map(greets)
 }
 
 /// The kind of key that phones ask for first, of those the host has.

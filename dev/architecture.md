@@ -32,7 +32,7 @@ follower lifecycle and restore, and [wire compatibility](wire-compatibility.md) 
    Splits use the focused tile's aspect ratio and `layout.split_width_multiplier`.
    Terminal dimensions snap to avoid repeated PTY resize and SIGWINCH reflow.
 
-## Native app pane experiment
+## Native applications in shell panes
 
 Build both executables and run the desktop client with a private session from the repository root.
 
@@ -54,9 +54,7 @@ including images and layers, inside that same pane. Open another split for a sec
 app. Each connection carries its own drawing operations and returns pointer, scroll
 and input method events while the frame is visible. A bounded writer queue keeps
 socket writes off the UI thread. Keyboard shortcuts, focus, paste, selection and
-resize still use the terminal.
-Exit the application to return to the shell. The shortcut guide is available separately
-to embedders through `AppRoot::with_native_pane()`.
+resize still use the terminal. Exit the application to return to the shell.
 
 Use a fresh session server and PTY. On Unix the server names a private socket in
 `TUI_LIPAN_PANE` for each ordinary PTY, even when a CLI started the session. The

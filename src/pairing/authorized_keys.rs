@@ -7,6 +7,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::platform::ssh_server::LoginShell;
+use sha2::{Digest, Sha256};
+
+/// Permanent entries have a distinct comment. A name alone is never evidence of pairing.
+const DEVICE: &str = " rozi-device-";
 
 /// Starts the comment of a one-time key, before the pairing's id.
 const MARK: &str = "rozi-pair-";
@@ -155,15 +159,38 @@ impl PhoneKey {
     }
 
     /// Adds it, unless it is there already.
-    pub(super) fn add(&self, lines: &mut Vec<Vec<u8>>) {
+    pub(super) fn add(&self, lines: &mut Vec<Vec<u8>>, id: &str) {
         let known = lines.iter().any(|line| {
             line.strip_prefix(self.key.as_bytes())
                 .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
         });
         if !known {
-            push(lines, format!("{} {}", self.key, self.name).trim_end());
+            push(lines, &format!("{}{DEVICE}{id} {}", self.key, self.name()));
         }
     }
+}
+
+/// Bind the identifier to the exact entry so a stale selection cannot remove a
+/// replacement, even if a phone pairs again with the same key.
+pub(super) fn device(line: &[u8]) -> Option<super::Device> {
+    let line = std::str::from_utf8(line)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    let (key, comment) = line.split_once(DEVICE)?;
+    let (id, name) = comment.split_once(' ')?;
+    if !is_id(id)
+        || name.trim().is_empty()
+        || name.chars().count() > LONGEST_NAME
+        || name.contains(char::is_control)
+        || PhoneKey::parse(key)?.key != key
+    {
+        return None;
+    }
+    let digest = Sha256::digest(line.as_bytes());
+    Some(super::Device {
+        id: digest[..8].iter().map(|b| format!("{b:02x}")).collect(),
+        name: name.into(),
+    })
 }
 
 #[cfg(test)]
@@ -202,8 +229,30 @@ mod tests {
             let mut lines = lines_of(old.as_bytes());
             PhoneKey::parse(&format!("{KEY} new name"))
                 .unwrap()
-                .add(&mut lines);
+                .add(&mut lines, "0123456789abcdef");
             assert_eq!(lines.concat(), old.as_bytes());
+        }
+    }
+
+    #[test]
+    fn only_a_managed_entry_is_listed_and_a_repair_gets_a_new_id() {
+        let old = format!("{KEY} rozi-device-0123456789abcdef Office phone");
+        let new = old.replace("0123456789abcdef", "fedcba9876543210");
+        let entry = device(old.as_bytes()).unwrap();
+        assert_eq!(entry.name, "Office phone");
+        assert_ne!(entry.id, device(new.as_bytes()).unwrap().id);
+        assert_eq!(
+            entry.id,
+            device(format!("{old}\r\n").as_bytes()).unwrap().id
+        );
+        for unmanaged in [
+            format!("{KEY} Office phone"),
+            format!("# {old}"),
+            format!("restrict {old}"),
+            format!("{KEY} desk rozi-device-0123456789abcdef Office phone"),
+            format!("{KEY} rozi-device-id Someone"),
+        ] {
+            assert!(device(unmanaged.as_bytes()).is_none());
         }
     }
 

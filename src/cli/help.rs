@@ -317,6 +317,14 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "Show the code of another machine",
             ),
             row(
+                "pair list [--format json]",
+                "List devices paired with this host",
+            ),
+            row(
+                "pair revoke <ID> [--format json]",
+                "Remove a paired device's SSH key",
+            ),
+            row(
                 "pair --list [--format json]",
                 "List the machines it can name",
             ),

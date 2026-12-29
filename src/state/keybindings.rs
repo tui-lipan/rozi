@@ -87,8 +87,8 @@ impl ModifierChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Alt => "Alt",
-            Self::Super => "Super",
+            Self::Alt => crate::config::WmModifier::Alt.label(),
+            Self::Super => crate::config::WmModifier::Super.label(),
             Self::Off => "Off",
         }
     }

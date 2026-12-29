@@ -222,7 +222,7 @@ instead on Linux with a systemd user session.
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `modifier` | string | `"alt"` | `"alt"` or `"super"`. `mod` is an alias for Alt; `meta`, `logo`, `win`, and `windows` are aliases for Super. |
+| `modifier` | string | `"alt"` | `"alt"` or `"super"`. `option` and `mod` are aliases for Alt; `cmd`, `command`, `meta`, `logo`, `win`, and `windows` are aliases for Super. |
 | `prefix` | string | `"ctrl-a"` | One key step in [config key syntax](keybindings.md#key-notation), such as `"ctrl-b"`. |
 | `modifier_shortcuts` | bool | `true` | Mirrors the generated prefix bindings onto held-modifier chords. |
 | `which_key` | string | `"short"` | Delay before the which-key strip appears: `"off"`, `"instant"`, `"short"` (500 ms), or `"long"` (1000 ms). |
@@ -246,7 +246,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | --- | --- | --- | --- |
 | `resize_debounce_ms` | integer | `16` | Minimum delay between batches of terminal resize reports. `0` forwards each report. |
 | `focus_on_hover` | bool | `true` | Focuses a pane when the pointer enters it. In a Scrollable layout, a clipped column scrolls into view on the next key or click. |
-| `focus_on_hover_pause_modifier` | string | `"shift"` | Holding this modifier pauses hover focus; click focus still works. `"shift"`, `"ctrl"`, `"alt"`, or `"none"` for no pause. Other modifiers may be held too. |
+| `focus_on_hover_pause_modifier` | string | `"shift"` | Holding this modifier pauses hover focus; click focus still works. `"shift"`, `"ctrl"`, `"alt"` (or `"option"`), or `"none"` for no pause. Other modifiers may be held too. |
 | `drop_preview` | bool | `false` | Outlines the slot a dragged tiled pane would drop into. Not used in Spatial, which has no slots. |
 | `hold_on_exit` | bool | `false` | Keeps shell panes open after they exit on their own. Command panes use their `keep_open` value. |
 | `highlight_focused_background` | bool | `false` | Uses the panel background for the focused pane. |
@@ -626,7 +626,7 @@ These settings apply on reload and are also in the General category of Settings.
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `context_menus` | bool | `true` | Right-click [menus](terminal.md#context-menus) on panes, workspace tabs, and Sessions and Agents rows. |
-| `context_menu_modifier` | string | `"ctrl"` | Held with a right click, opens the pane menu even over a program that tracks the mouse. `"off"`, or `ctrl`, `alt`, `shift`, and `super` joined with `-`. |
+| `context_menu_modifier` | string | `"ctrl"` | Held with a right click, opens the pane menu even over a program that tracks the mouse. `"off"`, or `ctrl`, `alt` (or `option`), `shift`, and `super` (or `cmd`) joined with `-`. |
 | `hidden_menus` | string array | `[]` | IDs of extension menus to hide, such as `"agent-launcher.agents"`. `rozi extensions list --verbose` prints them. |
 
 ## `[updates]`

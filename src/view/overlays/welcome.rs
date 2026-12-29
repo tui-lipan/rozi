@@ -2060,24 +2060,6 @@ fn keys_markdown(ctx: &Context<AppRoot>) -> String {
     markdown.trim_end().to_string()
 }
 
-/// Format a configured `KeyMods` bitmask for human-facing hints (e.g. `Ctrl`, `Ctrl+Shift`).
-fn format_key_mods(mods: KeyMods) -> String {
-    let mut parts = Vec::new();
-    if mods.ctrl {
-        parts.push("Ctrl");
-    }
-    if mods.alt {
-        parts.push("Alt");
-    }
-    if mods.shift {
-        parts.push("Shift");
-    }
-    if mods.super_key {
-        parts.push("Super");
-    }
-    parts.join("+")
-}
-
 /// Reliable mouse gesture for opening a pane's context menu, respecting `[mouse].context_menus`,
 /// `[mouse].context_menu_modifier`, and `[clipboard].right_click`.
 fn pane_menu_open_hint(ctx: &Context<AppRoot>) -> Option<String> {
@@ -2085,7 +2067,7 @@ fn pane_menu_open_hint(ctx: &Context<AppRoot>) -> Option<String> {
         return None;
     }
     if let Some(mods) = ctx.state.config.mouse.context_menu_modifier {
-        let label = format_key_mods(mods);
+        let label = mods.label();
         if !label.is_empty() {
             return Some(format!("{label}+RMB"));
         }
@@ -2112,7 +2094,7 @@ fn welcome_menu_clause(ctx: &Context<AppRoot>) -> Option<String> {
         return None;
     }
     if let Some(mods) = ctx.state.config.mouse.context_menu_modifier {
-        let label = format_key_mods(mods);
+        let label = mods.label();
         if !label.is_empty() {
             return Some(format!("`{label}+RMB` for menu"));
         }

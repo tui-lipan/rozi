@@ -3076,6 +3076,37 @@ mod file_tests {
     }
 
     #[test]
+    fn modifier_settings_accept_the_names_macos_labels_show() {
+        for (option, cmd) in [("option", "cmd"), ("alt", "super")] {
+            let loaded = load_config_from_text(
+                &format!(
+                    "[input]\nmodifier = \"{cmd}\"\n\
+                     [pane]\nfocus_on_hover_pause_modifier = \"{option}\"\n\
+                     [mouse]\ncontext_menu_modifier = \"{option}-{cmd}\""
+                ),
+                Path::new("config.toml"),
+            );
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.input.modifier, WmModifier::Super);
+            assert_eq!(
+                loaded.config.pane.focus_on_hover_pause_modifier,
+                HoverFocusPauseModifier::Alt
+            );
+            assert_eq!(
+                loaded.config.mouse.context_menu_modifier,
+                Some(tui_lipan::KeyMods {
+                    super_key: true,
+                    ..tui_lipan::KeyMods::ALT
+                })
+            );
+        }
+        let option =
+            load_config_from_text("[input]\nmodifier = \"option\"", Path::new("config.toml"));
+        assert!(option.warnings.is_empty(), "{:?}", option.warnings);
+        assert_eq!(option.config.input.modifier, WmModifier::Alt);
+    }
+
+    #[test]
     fn hover_focus_pause_modifier_loads_and_rejects_unknown_values() {
         for (name, expected) in [
             ("none", HoverFocusPauseModifier::None),

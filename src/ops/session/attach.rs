@@ -209,6 +209,9 @@ pub(crate) fn switch_to_parked(
         if ctx.state.current().remote_session_lost {
             return update.merge(rearmed);
         }
+        // One may be under way from the background. This one replaces it, because the user is here
+        // now to answer a prompt.
+        cancel_pending_reconnect(ctx);
         // The reconnect arms them again under the epoch it starts.
         return update.merge(reconnect_current_session(ctx));
     }
@@ -362,16 +365,20 @@ pub(crate) fn handle_offline_session_key(
 /// Stop the worker and any ssh prompt of an in-flight remote reconnect. The caller replaces the
 /// attachment or its epoch, which makes a late result stale.
 pub(crate) fn cancel_pending_reconnect(ctx: &mut Context<AppRoot>) {
-    let Some(epoch) = ctx
-        .state
-        .current()
+    if let Some(epoch) = pending_remote_reconnect(ctx.state.current()) {
+        stop_remote_attach(ctx, epoch);
+    }
+}
+
+fn pending_remote_reconnect(attachment: &crate::state::Attachment) -> Option<u64> {
+    attachment
         .pending_session_attach
         .as_ref()
         .filter(|pending| pending.request.is_reconnect() && pending.request.remote.is_some())
         .map(|pending| pending.epoch)
-    else {
-        return;
-    };
+}
+
+fn stop_remote_attach(ctx: &mut Context<AppRoot>, epoch: u64) {
     crate::session::bootstrap::cancel_remote_attach(epoch);
     crate::update::cancel_attach_askpass(ctx, epoch);
 }
@@ -400,7 +407,9 @@ pub(crate) fn abandon_session_reconnect(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.commands_dirty = true;
     let rearmed = crate::pane::lifecycle::rearm_pane_transitions(ctx.link(), &ctx.state);
     if was_remote {
-        ctx.state.current_mut().connection = crate::state::ConnectionState::Unreachable;
+        let current = ctx.state.current_mut();
+        current.connection = crate::state::ConnectionState::Unreachable;
+        current.reconnect_stopped = true;
         if let Some(target) = ctx.state.current().remote_target.clone() {
             ctx.state.settle_lost_sessions(&target);
         }
@@ -410,21 +419,20 @@ pub(crate) fn abandon_session_reconnect(ctx: &mut Context<AppRoot>) -> Update {
     }
 }
 
-/// Make `pending` the current attachment's attach attempt, pointed at the request's host. The
-/// caller starts the attempt; [`start_attach`] does both.
+/// Make `pending` the attachment's attach attempt, pointed at the request's host. The caller
+/// starts the attempt; [`start_attach`] does both for the current attachment.
 pub(crate) fn install_pending_attach(
-    ctx: &mut Context<AppRoot>,
+    attachment: &mut crate::state::Attachment,
     pending: crate::state::PendingSessionAttach,
 ) {
-    let current = ctx.state.current_mut();
-    current.connection = if pending.request.is_reconnect() {
+    attachment.connection = if pending.request.is_reconnect() {
         crate::state::ConnectionState::Reconnecting
     } else {
         crate::state::ConnectionState::Connecting
     };
-    current.remote_host = pending.request.remote_label();
-    current.remote_target = pending.request.remote.clone();
-    current.pending_session_attach = Some(pending);
+    attachment.remote_host = pending.request.remote_label();
+    attachment.remote_target = pending.request.remote.clone();
+    attachment.pending_session_attach = Some(pending);
 }
 
 /// Install `pending` on the current attachment and start its attempt on a worker thread.
@@ -432,17 +440,138 @@ pub(crate) fn start_attach(
     ctx: &mut Context<AppRoot>,
     pending: crate::state::PendingSessionAttach,
 ) -> Update {
-    let epoch = pending.epoch;
     let mut pending = pending;
     pending.request.window = ctx.state.desktop_window;
+    let command = attach_command(ctx, &pending);
+    install_pending_attach(ctx.state.current_mut(), pending);
+    command
+}
+
+/// Carry out `pending` on a worker thread.
+fn attach_command(ctx: &Context<AppRoot>, pending: &crate::state::PendingSessionAttach) -> Update {
+    let epoch = pending.epoch;
     let request = pending.request.clone();
-    install_pending_attach(ctx, pending);
     let remote_config = ctx.state.config.remote.clone();
     Update::full_with_command(ctx.link().command(move |link| {
         std::thread::spawn(move || {
             crate::session::bootstrap::run_attach(epoch, request, &remote_config, link)
         });
     }))
+}
+
+/// Bring back the sessions on `target` whose connection dropped, now that the host answers. The
+/// one on screen reconnects in place under its overlay. Those in the background stay there, and
+/// only their rows change.
+///
+/// Nobody asked, so ssh never prompts: a host that needs an answer leaves its sessions offline
+/// until the user reconnects them.
+pub(crate) fn reconnect_dropped_sessions(
+    ctx: &mut Context<AppRoot>,
+    target: &crate::session::remote::RemoteTarget,
+) -> Update {
+    let mut update = Update::none();
+    if ctx.state.current().remote_target.as_ref() == Some(target)
+        && ctx.state.current_is_due_for_reconnect()
+    {
+        update = reconnect_after_transport_loss(ctx);
+        ctx.state.current_mut().auto_reconnect_at = Some(std::time::Instant::now());
+        ctx.state.sidebar.invalidate_sessions();
+    }
+    for id in ctx.state.parked_sessions_to_reconnect(target) {
+        update = update.merge(reconnect_parked_session(ctx, id));
+    }
+    update
+}
+
+fn reconnect_parked_session(ctx: &mut Context<AppRoot>, id: crate::state::AttachmentId) -> Update {
+    let window = ctx.state.desktop_window;
+    let Some(epoch) = ctx.state.renumber_parked(id) else {
+        return Update::none();
+    };
+    let Some(attachment) = ctx.state.background.get_mut(&epoch) else {
+        return Update::none();
+    };
+    let Some(mut request) = reconnect_request(
+        attachment,
+        crate::state::AttachMode::Reconnect,
+        crate::state::AttachPrompting::Forbidden,
+    ) else {
+        return Update::none();
+    };
+    request.window = window;
+    attachment.auto_reconnect_at = Some(std::time::Instant::now());
+    attachment.resize_flush_scheduled = false;
+    let pending = crate::state::PendingSessionAttach::new(epoch, request);
+    let command = attach_command(ctx, &pending);
+    if let Some(attachment) = ctx.state.background.get_mut(&epoch) {
+        install_pending_attach(attachment, pending);
+    }
+    ctx.state.sidebar.invalidate_sessions();
+    command
+}
+
+/// The request that brings `attachment`'s session back with the access it had.
+fn reconnect_request(
+    attachment: &crate::state::Attachment,
+    mode: crate::state::AttachMode,
+    prompting: crate::state::AttachPrompting,
+) -> Option<crate::state::AttachRequest> {
+    let access = if attachment.reconnect_read_only {
+        crate::state::AttachAccess::ReadOnly
+    } else {
+        crate::state::AttachAccess::WRITABLE
+    };
+    Some(
+        crate::state::AttachRequest::new(attachment.session_name.clone()?, mode)
+            .on_host(attachment.remote_target.clone())
+            .with_access(access)
+            .with_prompting(prompting),
+    )
+}
+
+/// Take the attachment `id` out of the background for good, giving up a reconnect it has under way.
+/// The caller decides what becomes of its server.
+pub(crate) fn remove_parked(
+    ctx: &mut Context<AppRoot>,
+    id: crate::state::AttachmentId,
+) -> Option<crate::state::Attachment> {
+    let attachment = ctx.state.background.remove(&id)?;
+    if let Some(epoch) = pending_remote_reconnect(&attachment) {
+        stop_remote_attach(ctx, epoch);
+    }
+    Some(attachment)
+}
+
+/// Run `action` with the background attachment `id` in the place of the one on screen, then put
+/// both back. For work written against the current attachment that must not show: what it does to
+/// the gesture and the motion on screen is undone.
+pub(crate) fn with_parked_in_front<R>(
+    ctx: &mut Context<AppRoot>,
+    id: crate::state::AttachmentId,
+    action: impl FnOnce(&mut Context<AppRoot>) -> R,
+) -> Option<R> {
+    let parked = ctx.state.background.remove(&id)?;
+    let shown = std::mem::replace(&mut ctx.state.attachment, parked);
+    let shown_epoch = std::mem::replace(&mut ctx.state.runtime_epoch, id);
+    let moving_pane = ctx.state.moving_pane.take();
+    let resizing_pane = ctx.state.resizing_pane.take();
+    let split_drag = ctx.state.split_drag.take();
+    let animation = ctx.state.animation;
+    let pane_event_animation = ctx.state.pane_event_animation;
+    let pane_canvas_epoch = ctx.state.pane_canvas_epoch;
+
+    let result = action(ctx);
+
+    ctx.state.moving_pane = moving_pane;
+    ctx.state.resizing_pane = resizing_pane;
+    ctx.state.split_drag = split_drag;
+    ctx.state.animation = animation;
+    ctx.state.pane_event_animation = pane_event_animation;
+    ctx.state.pane_canvas_epoch = pane_canvas_epoch;
+    ctx.state.runtime_epoch = shown_epoch;
+    let parked = std::mem::replace(&mut ctx.state.attachment, shown);
+    ctx.state.background.insert(id, parked);
+    Some(result)
 }
 
 /// Reconnect the current attachment without replacing its retained screens or window-manager state.
@@ -458,9 +587,9 @@ pub(crate) fn reconnect_current_session(ctx: &mut Context<AppRoot>) -> Update {
     )
 }
 
-/// Reconnect after the transport dropped on its own. Nobody is waiting on this attempt, so it must
-/// not open a dialog over the session: an attempt that would need one fails and leaves the session
-/// offline, where Enter retries with prompts allowed.
+/// Reconnect after the transport dropped on its own, at once or when the host answers again. Nobody
+/// is waiting on this attempt, so it must not open a dialog over the session: an attempt that would
+/// need one fails and leaves the session offline, where Enter retries with prompts allowed.
 pub(crate) fn reconnect_after_transport_loss(ctx: &mut Context<AppRoot>) -> Update {
     begin_current_session_reconnect(
         ctx,
@@ -487,18 +616,9 @@ fn begin_current_session_reconnect(
     mode: crate::state::AttachMode,
     prompting: crate::state::AttachPrompting,
 ) -> Update {
-    let Some(name) = ctx.state.current().session_name.clone() else {
+    let Some(request) = reconnect_request(ctx.state.current(), mode, prompting) else {
         return Update::none();
     };
-    let access = if ctx.state.current().reconnect_read_only {
-        crate::state::AttachAccess::ReadOnly
-    } else {
-        crate::state::AttachAccess::WRITABLE
-    };
-    let request = crate::state::AttachRequest::new(name, mode)
-        .on_host(ctx.state.current().remote_target.clone())
-        .with_access(access)
-        .with_prompting(prompting);
     // The popup ran on the server as a pane of the client that just went, and went with it. Nothing
     // brings it back, so do not leave it on screen taking input.
     if ctx.state.popup_is_present() {
@@ -511,7 +631,10 @@ fn begin_current_session_reconnect(
     // A timer from the dead transport carries the previous epoch and will now be ignored. Disarm
     // it so a geometry change during reconnect can schedule a replacement; retained sizes remain
     // queued and are force-flushed when the new client is installed.
-    ctx.state.current_mut().resize_flush_scheduled = false;
+    let current = ctx.state.current_mut();
+    current.resize_flush_scheduled = false;
+    current.auto_reconnect_at = None;
+    current.reconnect_stopped = false;
     ctx.state.commands_dirty = true;
     // The same holds for a pane's open or close transition: arm it again under the new epoch.
     let rearmed = crate::pane::lifecycle::rearm_pane_transitions(ctx.link(), &ctx.state);
@@ -1367,7 +1490,7 @@ pub(crate) fn disconnect_host(
         .map(|(id, _)| *id)
         .collect();
     for id in ids {
-        if let Some(attachment) = ctx.state.background.remove(&id)
+        if let Some(attachment) = remove_parked(ctx, id)
             && let Some(client) = attachment.session_client.as_ref()
         {
             if attachment.disposition() == crate::state::SessionDisposition::Discard {

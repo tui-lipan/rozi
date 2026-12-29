@@ -446,7 +446,8 @@ If an SSH connection drops — including a connection that silently stopped work
 lost network, or missed heartbeats from the session — rozi shows a reconnecting overlay and retries
 in place for up to two minutes. It reuses the rozi binary it already found on the host.
 
-- `Esc` stops waiting and opens Sessions.
+- `Esc` stops waiting and opens Sessions. rozi then leaves the session offline until you reconnect
+  it, with `Enter` on its row.
 - These automatic retries never prompt. If the host now needs a password, passphrase, or host-key
   approval, they fail until the session goes **Offline**; a retry you start with `Enter` can then
   show the SSH dialog.
@@ -457,11 +458,16 @@ in place for up to two minutes. It reuses the rozi binary it already found on th
   replacement on its own: press `Enter` to recreate the session from the panes still on screen, or
   `Esc` to open Sessions without recreating it.
 - If the host is still unreachable after two minutes, the session stays on screen as **Offline**.
-  `Enter` retries and `Esc` opens Sessions.
+  On a connected host it reconnects on its own once the host answers again. `Enter` retries right
+  away and `Esc` opens Sessions.
 - If the host still answers but the session's connection is down, the overlay shows **Disconnected**.
 
-On a connected host, a background session that ends there is marked `Session lost` in Sessions.
-Open it to recreate it, or press `Ctrl+K` twice to remove it.
+Background sessions on a connected host also reconnect once it answers again, and stay in the
+background. rozi tries each session once every time the host comes back, never showing an SSH prompt.
+One it could not reconnect stays marked `×` in Sessions until you open it.
+
+A background session that ends on its host is marked `Session lost` in Sessions. Open it to recreate
+it, or press `Ctrl+K` twice to remove it.
 
 Dismissing Sessions with `Esc` while the current session is offline shows the launcher. The offline
 session remains available in Sessions with its retained panes.

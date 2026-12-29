@@ -217,15 +217,24 @@ pub(crate) fn apply(
             if let Some(host) = ctx.state.remote.hosts.get_mut(&target) {
                 host.probe = crate::state::HostProbe::Failed(error);
             }
+            // Once the host is back, the sessions this client holds there get another try.
+            for attachment in
+                std::iter::once(&mut ctx.state.attachment).chain(ctx.state.background.values_mut())
+            {
+                if attachment.remote_target.as_ref() == Some(&target) {
+                    attachment.auto_reconnect_at = None;
+                }
+            }
         }
     }
+    let reconnecting = crate::ops::session::reconnect_dropped_sessions(ctx, &target);
     publish_rows(ctx, &target);
     if reached
         && let Some(update) = crate::ops::session::remotes::resume_startup_session(ctx, &target)
     {
-        return update;
+        return update.merge(reconnecting);
     }
-    Update::full()
+    Update::full().merge(reconnecting)
 }
 
 /// Show what is now known about `target`'s sessions in the sidebar and an open Sessions picker:

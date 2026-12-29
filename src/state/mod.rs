@@ -1258,6 +1258,109 @@ impl State {
             })
     }
 
+    /// The attachment waiting for the attach attempt `epoch` to land, on screen or in the
+    /// background.
+    pub(crate) fn attachment_awaiting_mut(&mut self, epoch: u64) -> Option<&mut Attachment> {
+        std::iter::once(&mut self.attachment)
+            .chain(self.background.values_mut())
+            .find(|attachment| {
+                attachment
+                    .pending_session_attach
+                    .as_ref()
+                    .is_some_and(|pending| pending.epoch == epoch)
+            })
+    }
+
+    /// The background attachment whose reconnect is attempt `epoch`.
+    pub(crate) fn parked_reconnect(&self, epoch: u64) -> Option<AttachmentId> {
+        self.background.iter().find_map(|(id, attachment)| {
+            attachment
+                .pending_session_attach
+                .as_ref()
+                .is_some_and(|pending| pending.epoch == epoch && pending.request.is_reconnect())
+                .then_some(*id)
+        })
+    }
+
+    /// Whether to reconnect `attachment` without being asked, now that its host answers: its
+    /// connection is down, the host's current list does not say it stopped, and this outage has
+    /// not had its try yet.
+    ///
+    /// Sessions a host never lists, temporary ones and other accounts', count too. Reconnecting
+    /// only joins a running server, so it finds out about those without starting anything.
+    fn is_due_for_reconnect(&self, attachment: &Attachment) -> bool {
+        use crate::session::discovery::DiscoveredSessionStatus as Status;
+        let (Some(name), Some(target)) = (
+            attachment.session_name.as_deref(),
+            attachment.remote_target.as_ref(),
+        ) else {
+            return false;
+        };
+        attachment.connection_is_down()
+            && !attachment.remote_session_lost
+            && attachment.auto_reconnect_at.is_none()
+            && self.host_list_is_current(target)
+            && !self.remote.live_sessions.iter().any(|row| {
+                row.name == name
+                    && row.remote_target.as_ref() == Some(target)
+                    && matches!(row.status, Status::Restorable | Status::Unreadable)
+            })
+    }
+
+    /// Whether the session on screen is due for a reconnect nobody asked for. Not after the user
+    /// stopped one, until they start the next.
+    pub(crate) fn current_is_due_for_reconnect(&self) -> bool {
+        !self.attachment.reconnect_stopped && self.is_due_for_reconnect(&self.attachment)
+    }
+
+    /// The background sessions on `target` due for a reconnect nobody asked for.
+    pub(crate) fn parked_sessions_to_reconnect(
+        &self,
+        target: &crate::session::remote::RemoteTarget,
+    ) -> Vec<AttachmentId> {
+        let mut ids: Vec<_> = self
+            .background
+            .iter()
+            .filter(|(_, attachment)| {
+                attachment.remote_target.as_ref() == Some(target)
+                    && self.is_due_for_reconnect(attachment)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Move the background attachment `id` to a newly minted id, so nothing its dead connection
+    /// still delivers can reach it.
+    pub(crate) fn renumber_parked(&mut self, id: AttachmentId) -> Option<AttachmentId> {
+        if !self.background.contains_key(&id) {
+            return None;
+        }
+        // Minted while the old id is still taken, so it cannot be handed out again.
+        let fresh = self.mint_attachment_id();
+        let mut attachment = self.background.remove(&id)?;
+        attachment.epoch = fresh;
+        self.background.insert(fresh, attachment);
+        // An attach under way goes back to this session if it fails.
+        if let Some(pending) = self.attachment.pending_session_attach.as_mut()
+            && pending.parked_epoch == Some(id)
+        {
+            pending.parked_epoch = Some(fresh);
+        }
+        Some(fresh)
+    }
+
+    /// Whether the host answered and the sessions listed for it are its latest answer.
+    pub(crate) fn host_list_is_current(
+        &self,
+        target: &crate::session::remote::RemoteTarget,
+    ) -> bool {
+        // Each list replaces the host's agents and a failed poll drops them, so an entry there
+        // means the live rows are current.
+        self.host_is_reached(target) && self.remote.agents.contains_key(target)
+    }
+
     /// Whether the last attempt to reach `target` succeeded.
     pub(crate) fn host_is_reached(&self, target: &crate::session::remote::RemoteTarget) -> bool {
         self.remote
@@ -1272,9 +1375,7 @@ impl State {
     /// Does nothing without a current list from the host. Sessions a host never lists, temporary
     /// ones and other accounts', are left alone: their absence says nothing.
     pub(crate) fn settle_lost_sessions(&mut self, target: &crate::session::remote::RemoteTarget) {
-        // Each list replaces the host's agents and a failed poll drops them, so an entry here
-        // means the live rows are the host's latest answer.
-        if !self.host_is_reached(target) || !self.remote.agents.contains_key(target) {
+        if !self.host_list_is_current(target) {
             return;
         }
         for attachment in std::iter::once(&mut self.attachment).chain(self.background.values_mut())
@@ -1283,12 +1384,7 @@ impl State {
                 continue;
             };
             if attachment.remote_target.as_ref() != Some(target)
-                || attachment.session_attached
-                || attachment.pending_session_attach.is_some()
-                || !matches!(
-                    attachment.connection,
-                    ConnectionState::Disconnected | ConnectionState::Unreachable
-                )
+                || !attachment.connection_is_down()
                 || attachment.is_ephemeral_session()
                 || crate::session::naming::is_shared_target(name)
             {
@@ -1380,12 +1476,17 @@ impl State {
     ///
     /// Attachments still mid-connect are skipped outright: they have nothing on screen to come back
     /// to, so landing on one trades an empty session for another empty session — which is the whole
-    /// complaint about defaulting to a fresh ephemeral.
+    /// complaint about defaulting to a fresh ephemeral. One that is reconnecting kept its panes.
     pub fn parked_by_recency(&self) -> Vec<AttachmentId> {
         let mut candidates: Vec<_> = self
             .background
             .iter()
-            .filter(|(_, attachment)| attachment.pending_session_attach.is_none())
+            .filter(|(_, attachment)| {
+                attachment
+                    .pending_session_attach
+                    .as_ref()
+                    .is_none_or(|pending| pending.request.is_reconnect())
+            })
             .map(|(id, attachment)| (*id, attachment.parked_seq))
             .collect();
         candidates.sort_by_key(|(_, parked_seq)| std::cmp::Reverse(*parked_seq));

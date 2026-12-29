@@ -20,6 +20,14 @@ pub(crate) fn session_row_is_current(state: &State, entry: &DiscoveredSession) -
         && state.current().remote_target == entry.remote_target
 }
 
+/// The session on screen with its connection to a host lost and no reconnect under way. Opening
+/// its row reconnects it, unlike any other row for the session already here.
+pub(crate) fn session_row_is_current_offline(state: &State, entry: &DiscoveredSession) -> bool {
+    session_row_is_current(state, entry)
+        && entry.remote_target.is_some()
+        && state.current().connection_is_down()
+}
+
 /// A row with a saved snapshot and no server: restorable, or saved in a snapshot this build cannot
 /// read. Either one is forgotten rather than killed, and has no server to restart.
 pub(crate) fn session_row_is_restorable(entry: &DiscoveredSession) -> bool {
@@ -434,6 +442,18 @@ fn activate_discovered_session_in(
 ) -> Update {
     if ctx.state.remote.session_is_killing(&entry) {
         return Update::none();
+    }
+    if session_row_is_current_offline(&ctx.state, &entry)
+        && matches!(destination, super::SessionDestination::Here)
+    {
+        super::attach::dismiss_session_pickers(ctx);
+        ctx.state.commands_dirty = true;
+        // One that is gone needs a yes before it is recreated, which the overlay underneath asks
+        // for.
+        if ctx.state.current().remote_session_lost {
+            return Update::full();
+        }
+        return super::reconnect_current_session(ctx);
     }
     // The footer omits Enter on the session already in the foreground. Repeating that destination
     // is not an error, and it is not worth a toast.
@@ -999,7 +1019,7 @@ fn detach_parked_instance(
     remote_target: Option<&crate::session::remote::RemoteTarget>,
 ) {
     if let Some(id) = ctx.state.parked_attachment_id(name, remote_target)
-        && let Some(attachment) = ctx.state.background.remove(&id)
+        && let Some(attachment) = super::attach::remove_parked(ctx, id)
         && let Some(client) = attachment.session_client.as_ref()
     {
         client.detach();
@@ -1237,7 +1257,7 @@ pub(crate) fn disconnect_discovered_attachment(
     else {
         return Update::none();
     };
-    if let Some(attachment) = ctx.state.background.remove(&id)
+    if let Some(attachment) = super::attach::remove_parked(ctx, id)
         && let Some(client) = attachment.session_client.as_ref()
     {
         client.detach();

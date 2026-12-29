@@ -12,12 +12,13 @@ pub(crate) use attach::{
     disconnect_host, ensure_session_for_pty, enter_launcher, enter_sessionless,
     handle_offline_session_key, held_ephemeral_session_in, holding_previous_view,
     install_fresh_attachment, install_pending_attach, kill_current_session,
-    land_on_surviving_session, may_shutdown_ephemeral, needs_session_for_pty,
+    land_on_surviving_session, mark_current_parked, may_shutdown_ephemeral, needs_session_for_pty,
     park_current_and_install, park_current_session, reconnect_after_transport_loss,
-    reconnect_current_session, recreate_lost_remote_session, release_background_for_exit,
-    release_current_session, restart_current_session, run_pending_session_action, start_attach,
-    start_launcher_shell, swap_to_fresh_ephemeral, switch_to_neighbour, switch_to_parked,
-    switch_to_previous, upgrade_current_session,
+    reconnect_current_session, reconnect_dropped_sessions, recreate_lost_remote_session,
+    release_background_for_exit, release_current_session, restart_current_session,
+    run_pending_session_action, start_attach, start_launcher_shell, swap_to_fresh_ephemeral,
+    switch_to_neighbour, switch_to_parked, switch_to_previous, upgrade_current_session,
+    with_parked_in_front,
 };
 pub(crate) use control_lease::{
     apply_attach_policy_if_occupied, can_evict, can_restore_pane_size, decline_control,
@@ -43,7 +44,8 @@ pub(crate) use lifecycle::{
     session_picker_can_create, session_picker_creation_target, session_picker_disconnect_target,
     session_picker_tabs, session_picker_unreached_host, session_row_can_disconnect,
     session_row_can_kill, session_row_can_restart, session_row_is_current,
-    session_row_is_last_seen, session_row_is_restorable, set_session_picker_query,
+    session_row_is_current_offline, session_row_is_last_seen, session_row_is_restorable,
+    set_session_picker_query,
 };
 
 #[cfg(test)]
@@ -51,3 +53,6 @@ mod tests;
 
 #[cfg(test)]
 mod reconnect_tests;
+
+#[cfg(test)]
+mod background_reconnect_tests;

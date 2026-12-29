@@ -417,6 +417,13 @@ fn session_menu(
     let last_seen = crate::ops::session::session_row_is_last_seen(entry);
     if restorable {
         entries.push(ContextMenuEntry::action(OPEN, "Restore").disabled(killing));
+    } else if crate::ops::session::session_row_is_current_offline(&ctx.state, entry) {
+        let label = if ctx.state.current().remote_session_lost {
+            "Open"
+        } else {
+            "Reconnect"
+        };
+        entries.push(ContextMenuEntry::action(OPEN, label).disabled(killing));
     } else if !crate::ops::session::session_row_is_current(&ctx.state, entry) {
         let verb = crate::view::vocabulary::session_presence_for(
             &ctx.state,

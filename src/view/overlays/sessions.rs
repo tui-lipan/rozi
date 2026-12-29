@@ -479,6 +479,20 @@ fn push_session_activation(
             readable && ctx.host().supports_windows(),
         ));
         actions.push(session_forget_action(ctx, picker));
+    } else if crate::ops::session::session_row_is_current_offline(&ctx.state, entry) {
+        actions.push(
+            OverlayAction::new(
+                "enter",
+                if ctx.state.current().remote_session_lost {
+                    "open"
+                } else {
+                    "reconnect"
+                },
+                Msg::SessionPickerActivate(picker.selected),
+                true,
+            )
+            .hint_only(),
+        );
     } else if !crate::ops::session::session_row_is_current(&ctx.state, entry) {
         let label =
             vocabulary::session_presence_for(&ctx.state, &entry.name, entry.remote_target.as_ref())

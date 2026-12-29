@@ -255,9 +255,10 @@ shared filesystem or separate transfer. See
 ### Remote connection keeps reconnecting
 
 When an SSH connection drops or stops answering, rozi shows a reconnecting overlay and retries for
-up to two minutes. After that the session shows **Offline**; if the remote session is gone, it shows
-**Session lost**. Background reconnects to a connected host never prompt, so a host that needs a
-password or host-key answer keeps failing until you reconnect it yourself.
+up to two minutes. After that the session shows **Offline** until a connected host answers again; if
+the remote session is gone, it shows **Session lost**. Background reconnects to a connected host
+never prompt, so a host that needs a password or host-key answer keeps failing until you reconnect it
+yourself.
 
 1. Test with `ssh <HOST>`, or run `rozi sessions list --remote <HOST>` in a shell to see the SSH error.
 2. Select the host in the **Hosts** tab (`Ctrl+R` in Sessions) and press `Enter`, or `Ctrl+R` if it still

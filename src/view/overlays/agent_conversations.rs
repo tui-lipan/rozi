@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use super::*;
 use tui_lipan::{
     DecorationGlyph, Edge, EdgeDecoration, MarkdownSpacing, SearchEntry, SourceSpacing,
@@ -423,87 +426,34 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         }
         return gone_overlay(ctx);
     };
-    let earlier_evicted = conversation.earlier_evicted(view.history.is_some());
-    let speakers = Speakers::new(&ctx.state, conversation);
-    let messages = transcript(all, id);
-    let selected = view
-        .message
-        .clone()
-        .filter(|message| messages.contains(message))
-        .or_else(|| messages.last().cloned());
-    let now = crate::view::agent_requests::server_now_ms(&ctx.state).unwrap_or(0);
-
-    let mut body = ScrollView::new()
-        .gap(1)
-        .padding((1, 1, 0, 1))
-        .ambient_page_scroll(true)
-        .scrollbar(true)
-        .scrollbar_config(modal_scrollbar_config(theme))
-        .height(Length::Auto);
-    if earlier_evicted {
-        body = body.child(
-            Text::new("Older messages were evicted from this session")
-                .style(fg_only(&theme.muted).italic()),
-        );
-    }
-    let mut speaker_of_selected = None;
-    let mut fold_of_selected = Fold::Short;
+    let rows = Rc::new(TranscriptRows::new(ctx, conversation, view));
+    let speakers = &rows.speakers;
+    let selected = rows.index.map(|i| &rows.messages[i]);
+    let selected_request = selected.map(|message| (&rows.requests[&message.request], message));
     let width = transcript_width(ctx);
-    for message in &messages {
-        let Some(request) = conversation
-            .requests
-            .iter()
-            .find(|request| request.id == message.request)
-        else {
-            continue;
-        };
-        let (speaker, addressee) = if message.reply {
-            (to_name(&ctx.state, request), from_name(&ctx.state, request))
-        } else {
-            (from_name(&ctx.state, request), to_name(&ctx.state, request))
-        };
-        let is_selected = selected.as_ref() == Some(message);
-        let depth = nesting(&conversation.requests, request);
-        let text = message_body(theme, message, request, view.texts.get(&request.id));
-        let fold = Fold::of(&text.content, width, depth, view.expanded.contains(message));
-        if is_selected {
-            speaker_of_selected = Some(speaker.clone());
-            fold_of_selected = fold;
-        }
-        body = body.child(message_element(
-            ctx,
-            MessageParts {
-                message,
-                request,
-                speaker: &speaker,
-                addressee: &addressee,
-                selected: is_selected,
-                body: text,
-                fold,
-                now,
-                depth,
-            },
-            &speakers,
-        ));
-    }
-    if let Some(message) = selected.as_ref() {
-        body = body.reveal_key(message_key(message));
-    }
-
-    let spotlight = speaker_of_selected
-        .as_deref()
-        .map_or_else(Vec::new, |name| speakers.panes(&ctx.state, &[name]));
-    let go_to = speaker_of_selected.as_deref().and_then(|name| {
+    let speaker_of_selected = selected_request.map(|(request, message)| request.parties(message).0);
+    let fold_of_selected = selected_request.map_or(Fold::Short, |(request, message)| {
+        let body = message_body(theme, message, &request.summary, request.text.as_ref());
+        Fold::of(
+            &body.content,
+            width,
+            request.depth,
+            view.expanded.contains(message),
+        )
+    });
+    let spotlight =
+        speaker_of_selected.map_or_else(Vec::new, |name| speakers.panes(&ctx.state, &[name]));
+    let go_to = speaker_of_selected.and_then(|name| {
         speakers
             .agents
             .iter()
             .find(|(_, known)| known == name)
             .and_then(|(agent, _)| pane_of(&ctx.state, agent.as_ref()?))
     });
-    let actions = vec![
+    let mut actions = vec![
         OverlayAction::new(
             "ctrl-g",
-            match speaker_of_selected.as_deref() {
+            match speaker_of_selected {
                 Some(name) if go_to.is_some() => format!("go to {name}"),
                 _ => "go to".to_string(),
             },
@@ -514,35 +464,20 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         ),
         OverlayAction::new("esc", "back", Msg::AgentConversationsBack, true),
     ];
-    let mut actions = actions;
-    if let (Some(label), Some(message)) = (fold_of_selected.action(), selected.clone()) {
+    if let (Some(label), Some(message)) = (fold_of_selected.action(), selected.cloned()) {
         actions.insert(
             0,
             OverlayAction::new("enter", label, Msg::AgentConversationsToggle(message), true),
         );
     }
-    let index = selected
-        .as_ref()
-        .and_then(|message| messages.iter().position(|candidate| candidate == message));
-    let step = {
-        let messages = messages.clone();
-        move |delta: isize| -> Option<Msg> {
-            let last = messages.len().checked_sub(1)?;
-            let next = match (index, delta) {
-                (_, isize::MIN) => 0,
-                (_, isize::MAX) => last,
-                (Some(index), delta) => index.saturating_add_signed(delta).min(last),
-                (None, _) => last,
-            };
-            Some(Msg::AgentConversationsMessage(messages[next].clone()))
-        }
-    };
+    let body = rows.clone().scroll_view(ctx, fold_of_selected);
+    let navigation = rows.clone();
     let actions_keys = overlay_interceptor(ctx, &actions);
     let moves = ctx.link().key_handler(move |key| match key.code {
-        KeyCode::Up | KeyCode::Char('k') => step(-1),
-        KeyCode::Down | KeyCode::Char('j') => step(1),
-        KeyCode::Home => step(isize::MIN),
-        KeyCode::End => step(isize::MAX),
+        KeyCode::Up | KeyCode::Char('k') => navigation.step(-1),
+        KeyCode::Down | KeyCode::Char('j') => navigation.step(1),
+        KeyCode::Home => navigation.step(isize::MIN),
+        KeyCode::End => navigation.step(isize::MAX),
         KeyCode::Esc => Some(Msg::AgentConversationsBack),
         _ => None,
     });
@@ -567,13 +502,13 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         .filter(|request| request.waiting())
         .count();
     let count = fields([
-        crate::view::vocabulary::count(messages.len(), "message"),
+        crate::view::vocabulary::count(rows.messages.len(), "message"),
         if waiting > 0 {
             format!("{waiting} waiting")
         } else {
             String::new()
         },
-        if earlier_evicted {
+        if rows.earlier_evicted {
             "older evicted".to_string()
         } else {
             String::new()
@@ -590,7 +525,7 @@ fn transcript_overlay(ctx: &Context<AppRoot>, id: &str) -> Element {
         "rozi-agent-conversation-transcript",
         Msg::AgentConversationsBack,
         content,
-        Length::Px(transcript_width(ctx)),
+        Length::Px(width),
         0,
         Some(spotlight),
     )
@@ -637,13 +572,13 @@ fn status_transcript_overlay(ctx: &Context<AppRoot>, message: &str) -> Element {
 }
 
 /// How many of `request`'s ancestors in its conversation it was asked on behalf of.
-fn nesting(requests: &[&AgentRequestSummary], request: &AgentRequestSummary) -> u16 {
+fn nesting(requests: &HashMap<&str, &AgentRequestSummary>, request: &AgentRequestSummary) -> u16 {
     let mut depth = 0;
     let mut parent = request.parent.as_deref();
     while let Some(id) = parent
         && depth < 3
     {
-        let Some(above) = requests.iter().find(|candidate| candidate.id == id) else {
+        let Some(above) = requests.get(id) else {
             break;
         };
         depth += 1;
@@ -660,13 +595,175 @@ fn message_key(message: &TranscriptMessage) -> String {
     )
 }
 
+/// A scroll can build another row after the view returns. Keep its metadata
+/// together and share the loaded prompts and replies with the picker.
+struct TranscriptRows {
+    speakers: Speakers,
+    messages: Vec<TranscriptMessage>,
+    requests: HashMap<String, TranscriptRequest>,
+    expanded: std::collections::HashSet<TranscriptMessage>,
+    earlier_evicted: bool,
+    index: Option<usize>,
+}
+
+impl TranscriptRows {
+    fn new(
+        ctx: &Context<AppRoot>,
+        conversation: &Conversation<'_>,
+        view: &crate::state::AgentConversationsState,
+    ) -> Self {
+        let earlier_evicted = conversation.earlier_evicted(view.history.is_some());
+        let speakers = Speakers::new(&ctx.state, conversation);
+        let messages = transcript(conversation_requests(&ctx.state), conversation.id);
+        let index = view
+            .message
+            .as_ref()
+            .and_then(|current| messages.iter().position(|message| message == current))
+            .or_else(|| messages.len().checked_sub(1));
+        let by_id: HashMap<_, _> = conversation
+            .requests
+            .iter()
+            .map(|&request| (request.id.as_str(), request))
+            .collect();
+        let requests: HashMap<_, _> = conversation
+            .requests
+            .iter()
+            .map(|&request| {
+                (
+                    request.id.clone(),
+                    TranscriptRequest {
+                        summary: request.clone(),
+                        from: from_name(&ctx.state, request),
+                        to: to_name(&ctx.state, request),
+                        depth: nesting(&by_id, request),
+                        text: view.texts.get(&request.id).cloned(),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            speakers,
+            messages,
+            requests,
+            expanded: view.expanded.clone(),
+            earlier_evicted,
+            index,
+        }
+    }
+
+    fn step(&self, delta: isize) -> Option<Msg> {
+        let last = self.messages.len().checked_sub(1)?;
+        let next = match (self.index, delta) {
+            (_, isize::MIN) => 0,
+            (_, isize::MAX) => last,
+            (Some(index), delta) => index.saturating_add_signed(delta).min(last),
+            (None, _) => last,
+        };
+        Some(Msg::AgentConversationsMessage(self.messages[next].clone()))
+    }
+
+    fn scroll_view(self: Rc<Self>, ctx: &Context<AppRoot>, fold_of_selected: Fold) -> ScrollView {
+        let theme = &ctx.state.theme;
+        let now = crate::view::agent_requests::server_now_ms(&ctx.state).unwrap_or(0);
+        let mut body = ScrollView::new()
+            .gap(1)
+            .padding((1, 1, 0, 1))
+            .ambient_page_scroll(true)
+            .scrollbar(true)
+            .scrollbar_config(modal_scrollbar_config(theme))
+            .height(Length::Auto);
+        let width = transcript_width(ctx);
+        // The eviction notice participates in the same keyed source. Appending it
+        // with child() would turn lazy construction off.
+        let first = usize::from(self.earlier_evicted);
+        let keys: Vec<Key> = self
+            .earlier_evicted
+            .then(|| Key::from("rozi-agent-evicted"))
+            .into_iter()
+            .chain(self.messages.iter().map(|m| Key::from(message_key(m))))
+            .collect();
+        let positions: HashMap<_, _> = keys
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect();
+        if let Some(i) = self.index {
+            body = body.reveal_key(keys[first + i].clone());
+        }
+        let link = ctx.link().clone();
+        let palette = theme.clone();
+        body.estimated_child_height(4).lazy_children_indexed(
+            keys.len(),
+            move |i| keys[i].clone(),
+            move |key| positions.get(key).copied(),
+            move |i| {
+                let Some(i) = i.checked_sub(first) else {
+                    return Text::new("Older messages were evicted from this session")
+                        .style(fg_only(&palette.muted).italic())
+                        .into();
+                };
+                let message = &self.messages[i];
+                let request = &self.requests[&message.request];
+                let (speaker, addressee) = request.parties(message);
+                let text = message_body(&palette, message, &request.summary, request.text.as_ref());
+                let selected = Some(i) == self.index;
+                let fold = if selected {
+                    fold_of_selected
+                } else {
+                    Fold::of(
+                        &text.content,
+                        width,
+                        request.depth,
+                        self.expanded.contains(message),
+                    )
+                };
+                message_element(
+                    &palette,
+                    &link,
+                    MessageParts {
+                        message,
+                        request: &request.summary,
+                        speaker,
+                        addressee,
+                        selected,
+                        body: text,
+                        fold,
+                        now,
+                        depth: request.depth,
+                    },
+                    &self.speakers,
+                )
+            },
+        )
+    }
+}
+
+struct TranscriptRequest {
+    summary: AgentRequestSummary,
+    from: String,
+    to: String,
+    depth: u16,
+    text: Option<RequestText>,
+}
+
+impl TranscriptRequest {
+    fn parties(&self, message: &TranscriptMessage) -> (&str, &str) {
+        if message.reply {
+            (&self.to, &self.from)
+        } else {
+            (&self.from, &self.to)
+        }
+    }
+}
+
 struct MessageParts<'a> {
     message: &'a TranscriptMessage,
     request: &'a AgentRequestSummary,
     speaker: &'a str,
     addressee: &'a str,
     selected: bool,
-    body: MessageBody,
+    body: MessageBody<'a>,
     fold: Fold,
     now: u64,
     /// How many requests up the chain this one was asked on behalf of.
@@ -675,11 +772,11 @@ struct MessageParts<'a> {
 
 /// One message: who sent it to whom and when, then what it said, rendered as Markdown.
 fn message_element(
-    ctx: &Context<AppRoot>,
+    theme: &Theme,
+    link: &Link<Msg>,
     parts: MessageParts<'_>,
     speakers: &Speakers,
 ) -> Element {
-    let theme = &ctx.state.theme;
     let MessageParts {
         message,
         request,
@@ -734,7 +831,6 @@ fn message_element(
             })
             .style(muted),
         );
-    let key = message_key(message);
     // The highlighted message folds wherever it is clicked; another is highlighted, and folds only
     // by its label.
     let folds_on_click = selected && fold != Fold::Short;
@@ -747,15 +843,27 @@ fn message_element(
     let header = {
         let click = click.clone();
         MouseRegion::new()
-            .on_click(ctx.link().callback(move |_| click.clone()))
+            .on_click(link.callback(move |_| click.clone()))
             .child(header)
     };
     let mut content = VStack::new().height(Length::Auto).child(header);
     content = match body.content {
-        Body::Markdown(text) => {
-            content.child(message_document(ctx, text, true, fold, click.clone()))
-        }
-        Body::Plain(text) => content.child(message_document(ctx, text, false, fold, click.clone())),
+        Body::Markdown(text) => content.child(message_document(
+            theme,
+            link,
+            text,
+            true,
+            fold,
+            click.clone(),
+        )),
+        Body::Plain(text) => content.child(message_document(
+            theme,
+            link,
+            text,
+            false,
+            fold,
+            click.clone(),
+        )),
         Body::Note(note, style) => content.child(Text::new(note).style(style)),
     };
     if body.truncated {
@@ -763,7 +871,7 @@ fn message_element(
     }
     if let Some(label) = fold.label() {
         let mut label = MouseRegion::new()
-            .on_click(ctx.link().callback(move |_| toggle.clone()))
+            .on_click(link.callback(move |_| toggle.clone()))
             .child(Text::new(label).style(muted));
         if !folds_on_click {
             label = label.hover_effect(VisualEffect::transform_fg(crate::view::hover_lift()));
@@ -810,14 +918,15 @@ fn message_element(
         .height(Length::Auto)
         .padding((0, 0, 0, NEST_INDENT * depth))
         .child(frame)
-        .key(key)
+        .into()
 }
 
 /// A message's text, read-only and selectable with the rest of the transcript, cut to its first
 /// rows while `fold` keeps it collapsed. A click sends `click`.
 fn message_document(
-    ctx: &Context<AppRoot>,
-    text: String,
+    theme: &Theme,
+    link: &Link<Msg>,
+    text: &str,
     markdown: bool,
     fold: Fold,
     click: Msg,
@@ -835,9 +944,9 @@ fn message_document(
         .border(false)
         .scrollbar(false)
         .focusable(false)
-        .style(fg_only(&ctx.state.theme.primary))
+        .style(fg_only(&theme.primary))
         .shared_selection_id(TRANSCRIPT_SELECTION)
-        .on_click(ctx.link().callback(move |_| click.clone()));
+        .on_click(link.callback(move |_| click.clone()));
     if fold == Fold::Collapsed {
         document
             .height(Length::Px(PREVIEW_ROWS))
@@ -897,11 +1006,12 @@ impl Fold {
     }
 }
 
-/// About how many rows `markdown` takes wrapped at `width`: its source lines, each wrapped.
+/// Estimate wrapped rows, stopping after enough source lines to trigger folding.
 fn estimated_rows(markdown: &str, width: u16) -> usize {
     let width = usize::from(width.max(1));
     markdown
         .lines()
+        .take(COLLAPSE_OVER + 1)
         .map(|line| {
             unicode_width::UnicodeWidthStr::width(line)
                 .div_ceil(width)
@@ -918,12 +1028,12 @@ fn indented(text: String, style: Style) -> VStack {
         .child(Text::new(text).style(style))
 }
 
-struct MessageBody {
-    content: Body,
+struct MessageBody<'a> {
+    content: Body<'a>,
     truncated: bool,
 }
 
-impl MessageBody {
+impl MessageBody<'_> {
     fn note(text: String, style: Style) -> Self {
         Self {
             content: Body::Note(text, style),
@@ -933,20 +1043,20 @@ impl MessageBody {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Body {
-    Markdown(String),
+enum Body<'a> {
+    Markdown(&'a str),
     /// Text read off an agent's screen rather than given as its answer, shown as it was drawn.
-    Plain(String),
+    Plain(&'a str),
     /// A line about the message rather than its text.
     Note(String, Style),
 }
 
-fn message_body(
+fn message_body<'a>(
     theme: &Theme,
     message: &TranscriptMessage,
     request: &AgentRequestSummary,
-    text: Option<&RequestText>,
-) -> MessageBody {
+    text: Option<&'a RequestText>,
+) -> MessageBody<'a> {
     let muted = fg_only(&theme.muted).italic();
     if message.reply {
         match request.state {
@@ -983,16 +1093,16 @@ fn message_body(
         Some(RequestText::Loaded(info)) if message.reply => match info.response.as_ref() {
             Some(response) => MessageBody {
                 content: if response.content.source.is_screen() {
-                    Body::Plain(response.content.text.clone())
+                    Body::Plain(&response.content.text)
                 } else {
-                    Body::Markdown(response.content.text.clone())
+                    Body::Markdown(&response.content.text)
                 },
                 truncated: response.content.truncated,
             },
             None => MessageBody::note("Answered with nothing to show".into(), muted),
         },
         Some(RequestText::Loaded(info)) => MessageBody {
-            content: Body::Markdown(info.prompt.clone()),
+            content: Body::Markdown(&info.prompt),
             truncated: false,
         },
         Some(RequestText::Unavailable(reason)) => MessageBody::note(reason.clone(), muted),
@@ -1074,6 +1184,64 @@ mod tests {
     }
 
     #[test]
+    fn transcript_navigation_reaches_both_ends_past_the_lazy_window() {
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 24,
+            });
+            let mut view = AgentConversationsState::new(Some("thread".into()));
+            let mut history = Vec::new();
+            for i in 0..180 {
+                let id = format!("request-{i}");
+                let mut info = answered_info(
+                    &id,
+                    AgentResponseSource::AgentCli,
+                    &format!("answer number {i}"),
+                    false,
+                );
+                info.prompt = format!("question number {i}");
+                info.conversation = Some("thread".into());
+                info.created_at_unix_ms = 2 * i;
+                info.updated_at_unix_ms = 2 * i + 1;
+                history.push(AgentRequestSummary::from(&info));
+                view.texts.insert(id, RequestText::Loaded(info.into()));
+            }
+            // The retained history begins after the original request, so row zero
+            // is an eviction notice and the first selectable message is row one.
+            view.history = Some(history);
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            state.current_mut().session_attached = true;
+            state.current_mut().session_name = Some("dev".into());
+            state.agent_conversations = Some(view);
+            backend
+                .dispatch(Msg::AgentConversationsOpen("thread".into()))
+                .unwrap();
+            for (key, expected) in [
+                (None, "answer number 179"),
+                (Some(KeyCode::Home), "question number 0"),
+                (Some(KeyCode::End), "answer number 179"),
+            ] {
+                if let Some(code) = key {
+                    backend
+                        .send_key(KeyEvent::new(code, KeyMods::NONE))
+                        .unwrap();
+                }
+                backend.render();
+                backend.advance(std::time::Duration::from_secs(1));
+                backend.render();
+                let screen = backend.capture_frame().to_fixed_grid_lines().join("\n");
+                assert!(screen.contains(expected), "missing {expected}\n{screen}");
+            }
+        });
+    }
+
+    #[test]
     fn screen_responses_stay_plain_and_show_truncation_in_any_format() {
         let theme = Theme::default();
         let reply = TranscriptMessage {
@@ -1086,28 +1254,16 @@ mod tests {
         ] {
             let info = answered_info("r1", source, "# not markdown", true);
             let summary = AgentRequestSummary::from(&info);
-            let body = message_body(
-                &theme,
-                &reply,
-                &summary,
-                Some(&RequestText::Loaded(Box::new(info))),
-            );
-            assert_eq!(
-                body.content,
-                Body::Plain("# not markdown".into()),
-                "{source:?}"
-            );
+            let text = RequestText::Loaded(info.into());
+            let body = message_body(&theme, &reply, &summary, Some(&text));
+            assert_eq!(body.content, Body::Plain("# not markdown"), "{source:?}");
             assert!(body.truncated, "{source:?}");
         }
         let semantic = answered_info("r1", AgentResponseSource::AgentCli, "# heading", true);
         let summary = AgentRequestSummary::from(&semantic);
-        let body = message_body(
-            &theme,
-            &reply,
-            &summary,
-            Some(&RequestText::Loaded(Box::new(semantic))),
-        );
-        assert_eq!(body.content, Body::Markdown("# heading".into()));
+        let text = RequestText::Loaded(semantic.into());
+        let body = message_body(&theme, &reply, &summary, Some(&text));
+        assert_eq!(body.content, Body::Markdown("# heading"));
         assert!(body.truncated);
 
         // Rendering an alternate-screen response keeps literal Markdown syntax and shows the
@@ -1136,7 +1292,7 @@ mod tests {
                 let mut view = AgentConversationsState::new(Some("r1".into()));
                 view.open = Some("r1".into());
                 view.texts
-                    .insert("r1".into(), RequestText::Loaded(Box::new(info)));
+                    .insert("r1".into(), RequestText::Loaded(info.into()));
                 state.agent_conversations = Some(view);
             }
             backend.render();

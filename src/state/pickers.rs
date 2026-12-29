@@ -646,7 +646,8 @@ pub struct TranscriptMessage {
 #[derive(Clone, Debug)]
 pub enum RequestText {
     Loading,
-    Loaded(Box<crate::control::AgentRequestInfo>),
+    // Lazy rows share the loaded prompt and response across view rebuilds.
+    Loaded(std::sync::Arc<crate::control::AgentRequestInfo>),
     /// The server would not give it, saying why.
     Unavailable(String),
 }

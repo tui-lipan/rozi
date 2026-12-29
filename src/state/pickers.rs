@@ -1963,3 +1963,26 @@ mod worktree_cache_tests {
         );
     }
 }
+
+/// Snapshot the host or workspace when opening. A session switch while the
+/// picker is up must not redirect a deletion to the new session.
+pub(crate) enum SavedSource {
+    Bookmarks(super::WorkspaceId),
+    Devices(Option<crate::session::remote::RemoteTarget>),
+}
+
+pub(crate) struct SavedPicker {
+    pub source: SavedSource,
+    pub rows: Vec<SavedRow>,
+    pub query: String,
+    pub selected: Option<String>,
+    pub armed: Option<String>,
+    pub loading: Option<u64>,
+}
+
+#[derive(Clone)]
+pub struct SavedRow {
+    pub id: String,
+    pub label: String,
+    pub detail: String,
+}

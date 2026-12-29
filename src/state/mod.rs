@@ -466,6 +466,7 @@ pub struct State {
     pub ports: PortForwardRuntimeState,
     pub collaboration: Option<CollaborationState>,
     pub sharing: Option<SharingState>,
+    pub(crate) saved_picker: Option<SavedPicker>,
     pub(crate) phone_pairing: Option<PhonePairing>,
     /// Raised when an attach lands on a session another client is actively controlling, so
     /// following is something the user chooses rather than something that happens to them.
@@ -961,6 +962,7 @@ impl State {
             agent_peers_overlay: None,
             collaboration: None,
             sharing: None,
+            saved_picker: None,
             phone_pairing: None,
             follow_prompt: None,
             askpass: None,
@@ -1932,6 +1934,7 @@ impl State {
             (self.follow_prompt.is_some(), "follow-prompt"),
             (self.collaboration.is_some(), "collaboration"),
             (self.sharing.is_some(), "sharing"),
+            (self.saved_picker.is_some(), "saved-picker"),
             (self.phone_pairing.is_some(), "phone-pairing"),
             (self.pane_preview.is_some(), "pane-preview"),
             (self.agent_picker.is_some(), "agent-picker"),

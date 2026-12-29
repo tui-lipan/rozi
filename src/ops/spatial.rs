@@ -106,6 +106,30 @@ pub(crate) fn glide_to_reveal(ctx: &mut Context<AppRoot>, id: PaneId) {
     ctx.restart_transition_from(key, from, FloatRect::default(), config);
 }
 
+pub(crate) fn map_click(
+    ctx: &mut Context<AppRoot>,
+    id: crate::state::WorkspaceId,
+    target: Option<PaneId>,
+    center: (i32, i32),
+) -> Update {
+    let ws = ctx.state.active_workspace_mut();
+    if ws.id != id || !ws.minimap || !ws.spatial_canvas_visible() || ws.spatial.overview {
+        return Update::none();
+    }
+    if let Some(target) = target {
+        if ws.place(target).is_none() {
+            return Update::none();
+        }
+        super::focus::focus_pane(&mut ctx.state, target);
+        reveal(&mut ctx.state, target);
+        super::focus::request_pane_focus(ctx, target);
+    } else {
+        ws.spatial.origin = Some(center);
+        ws.spatial.pan_rest = (0., 0.);
+    }
+    Update::full()
+}
+
 pub(crate) fn pan(ctx: &mut Context<AppRoot>, dx: f32, dy: f32) -> Update {
     let bounds = workspace_tile_bounds(
         ctx.state.layout_bounds(ctx.viewport()),
@@ -178,8 +202,7 @@ pub(crate) fn action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
     );
     let focused = ctx.state.focused_pane();
     let ws = ctx.state.active_workspace_mut();
-    if ws.layout_kind != LayoutKind::Spatial || ws.panes.iter().any(|p| p.fullscreen && !p.closing)
-    {
+    if !ws.spatial_canvas_visible() {
         return Update::none();
     }
     let Some(id) = focused
@@ -325,6 +348,226 @@ mod tests {
         state.current_mut().focused_pane = Some(1);
         backend.render();
         backend
+    }
+
+    #[test]
+    fn spatial_minimap_draws_over_crossing_pane_borders() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = canvas();
+            let ws = backend.state_mut().active_workspace_mut();
+            ws.panes[0].place = Some(Place {
+                x: 0,
+                y: 0,
+                cols: 86,
+                rows: 27,
+            });
+            backend.render();
+            let before = backend.capture_frame().to_fixed_grid_lines();
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialMinimap))
+                .unwrap();
+            backend.render();
+            let lines = backend.capture_frame().to_fixed_grid_lines();
+            let top = lines.iter().position(|line| line.contains("Map")).unwrap();
+            // A 160-column canvas fits the width limit, using only five map rows.
+            assert_eq!(top, 24, "{}", lines.join("\n"));
+            // The tile's right edge crosses the top of the map and its bottom edge crosses the left.
+            let x = (81..98)
+                .find(|&x| before[top].chars().nth(x) == Some('│'))
+                .unwrap();
+            assert_eq!(lines[top].chars().nth(x), Some('─'), "{}", lines.join("\n"));
+            let y = (top + 1..top + 6)
+                .find(|&y| before[y].chars().nth(73) == Some('─'))
+                .unwrap();
+            assert_eq!(lines[y].chars().nth(73), Some('│'), "{}", lines.join("\n"));
+        });
+    }
+
+    #[test]
+    fn stacked_tiles_shrink_the_minimap_width_and_clicks_use_the_same_scale() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = canvas();
+            let ws = backend.state_mut().active_workspace_mut();
+            ws.panes[1].place = Some(Place {
+                x: 0,
+                y: 85,
+                cols: 40,
+                rows: 15,
+            });
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialMinimap))
+                .unwrap();
+            backend.render();
+            // The viewport and tiles span 100 by 100 canvas cells. The ten-by-ten
+            // map starts at (88, 20) inside its frame, one cell from the window edges.
+            let lines = backend.capture_frame().to_fixed_grid_lines();
+            assert!(
+                lines[19]
+                    .chars()
+                    .skip(87)
+                    .take(12)
+                    .collect::<String>()
+                    .contains("Map"),
+                "{}",
+                lines.join("\n")
+            );
+            let click = |backend: &mut TestBackend<AppRoot>, x, y| {
+                for kind in [
+                    MouseKind::Down(MouseButton::Left),
+                    MouseKind::Up(MouseButton::Left),
+                ] {
+                    backend
+                        .send_mouse(MouseEvent {
+                            x,
+                            y,
+                            kind,
+                            mods: KeyMods::NONE,
+                        })
+                        .unwrap();
+                    backend.render();
+                }
+            };
+            // Center on a gap at (65, 55), then click the bottom tile.
+            click(&mut backend, 94, 25);
+            assert_eq!(
+                backend.state().active_workspace_ref().spatial.origin,
+                Some((15, 40))
+            );
+            click(&mut backend, 89, 29);
+            assert_eq!(backend.state().focused_pane(), Some(2));
+        });
+    }
+
+    #[test]
+    fn spatial_bookmarks_restore_the_view_and_the_map_focuses_without_layout_edits() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = canvas();
+            let before = shared_layout_from_state(backend.state(), (100, 31));
+            let press = |backend: &mut TestBackend<AppRoot>, code, mods| {
+                backend.send_key(KeyEvent::new(code, mods)).unwrap();
+                backend.render();
+            };
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialBookmarks))
+                .unwrap();
+            backend.render();
+            press(&mut backend, KeyCode::Char('a'), KeyMods::NONE);
+            press(&mut backend, KeyCode::Char('n'), KeyMods::CTRL);
+            assert!(backend.state().saved_picker.is_none());
+            assert!(
+                backend
+                    .state()
+                    .active_workspace_ref()
+                    .bookmarks
+                    .contains_key("a")
+            );
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialMinimap))
+                .unwrap();
+            backend.render();
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x: 95,
+                        y: 25,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+                backend.render();
+            }
+            assert_eq!(backend.state().focused_pane(), Some(2));
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialBookmarks))
+                .unwrap();
+            backend.render();
+            // The footer is clickable as well as a reminder of the Enter shortcut.
+            let (y, x) = backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .iter()
+                .enumerate()
+                .find_map(|(y, line)| {
+                    let start = line.find("go Enter")?;
+                    Some((y as u16, line[..start].chars().count() as u16))
+                })
+                .unwrap();
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            backend.render();
+            assert_eq!(backend.state().focused_pane(), Some(1));
+            assert_eq!(
+                backend.state().active_workspace_ref().spatial.origin,
+                Some((0, 0))
+            );
+            assert_eq!(before, shared_layout_from_state(backend.state(), (100, 31)));
+
+            // A different client may make a pane fullscreen while the picker is open.
+            backend.dispatch(Msg::FocusPane(2)).unwrap();
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialBookmarks))
+                .unwrap();
+            backend.render();
+            backend
+                .state_mut()
+                .active_workspace_mut()
+                .panes
+                .iter_mut()
+                .find(|p| p.id == 2)
+                .unwrap()
+                .fullscreen = true;
+            press(&mut backend, KeyCode::Enter, KeyMods::NONE);
+            assert_eq!(backend.state().focused_pane(), Some(2));
+            backend
+                .state_mut()
+                .active_workspace_mut()
+                .panes
+                .iter_mut()
+                .find(|p| p.id == 2)
+                .unwrap()
+                .fullscreen = false;
+            // A replacement in the same slot must not be activated by an old bookmark.
+            backend.render();
+            let ws = backend.state_mut().active_workspace_mut();
+            ws.panes
+                .iter_mut()
+                .find(|p| p.id == 1)
+                .unwrap()
+                .pty_generation += 1;
+            ws.spatial.origin = Some((60, 0));
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialBookmarks))
+                .unwrap();
+            backend.render();
+            press(&mut backend, KeyCode::Enter, KeyMods::NONE);
+            assert_eq!(backend.state().focused_pane(), Some(2));
+            assert_eq!(
+                backend.state().active_workspace_ref().spatial.origin,
+                Some((0, 0))
+            );
+            backend
+                .dispatch(Msg::RunAction(Action::SpatialBookmarks))
+                .unwrap();
+            backend.render();
+            for _ in 0..2 {
+                press(&mut backend, KeyCode::Char('k'), KeyMods::CTRL);
+            }
+            assert!(backend.state().active_workspace_ref().bookmarks.is_empty());
+        });
     }
 
     #[test]

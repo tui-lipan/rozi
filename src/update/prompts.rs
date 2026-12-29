@@ -576,6 +576,10 @@ fn close_or_advance_askpass(ctx: &mut Context<AppRoot>) -> Update {
 pub(crate) fn focus_beneath_ssh_prompts(ctx: &mut Context<AppRoot>) {
     if ctx.state.show_release_notes {
         crate::ops::focus::request_release_notes_focus(ctx);
+    } else if ctx.state.saved_picker.is_some() {
+        crate::ops::focus::focus_key(ctx, crate::ops::saved::KEY);
+    } else if ctx.state.pane_preview.is_some() {
+        ctx.request_focus(crate::view::PANE_PREVIEW_KEYS);
     } else if ctx
         .state
         .ports_overlay

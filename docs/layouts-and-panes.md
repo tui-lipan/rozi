@@ -178,6 +178,18 @@ rows around each cursor at normal text size. In `rozi-desktop` use `+` and `-` t
 Panning and zooming keep programs at their original sizes. A zoomed-out tile receives no typing
 or mouse input.
 
+Choose **Spatial bookmarks…** from Commands or **Bookmarks…** from the background menu.
+Type a name and press `Ctrl+N` to save the view. Reuse a name to update it.
+Press `Enter` on a bookmark to return to its position and zoom, and focus the original pane
+if it is still there. Press `Ctrl+K` twice to delete a bookmark.
+
+Choose **Toggle spatial minimap** from Commands or **Minimap** from the background menu.
+The map fits the tiles and your view into the bottom-right corner at the same scale on both axes.
+It outlines your view and fills in the focused tile. Click a tile to focus it or a gap to
+center the view there. The map hides in the overview, in fullscreen and
+when the window is too small. Bookmarks and the minimap belong to this window's workspace and
+last while the window holds the session.
+
 The session must support Spatial. An older client sees a grid and can resize programs if it takes
 layout control. The session keeps the places for clients that support them.
 

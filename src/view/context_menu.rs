@@ -479,6 +479,17 @@ fn workspace_background_menu(
             ),
             with_shortcut(
                 ctx,
+                ContextMenuEntry::action(workspace_entries::BOOKMARKS, "Bookmarks…"),
+                Action::SpatialBookmarks,
+            ),
+            with_shortcut(
+                ctx,
+                ContextMenuEntry::action(workspace_entries::MINIMAP, "Minimap")
+                    .checked(ctx.state.active_workspace_ref().minimap),
+                Action::SpatialMinimap,
+            ),
+            with_shortcut(
+                ctx,
                 ContextMenuEntry::action(workspace_entries::TIDY, "Tidy canvas"),
                 Action::SpatialTidy,
             ),

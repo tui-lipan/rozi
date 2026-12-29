@@ -8,6 +8,7 @@ pub(crate) mod keys_display;
 mod minimized_tray;
 mod overlays;
 pub(crate) use context_menu::capitalized;
+mod minimap;
 pub(crate) use overlays::{GIT_DIFF_CONTENT, PANE_PREVIEW_KEYS};
 pub(crate) mod pairing_code;
 mod pane;
@@ -726,6 +727,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.sharing.is_some() {
         root = root.child(sharing_overlay(ctx));
+    }
+    if let Some(picker) = &ctx.state.saved_picker {
+        root = root.child(overlays::saved::overlay(ctx, picker));
     }
     if ctx.state.phone_pairing.is_some() {
         root = root.child(overlays::phone_pairing_overlay(ctx));

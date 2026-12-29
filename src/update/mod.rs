@@ -547,6 +547,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::WorktreePreviewTick { epoch, revision } => {
             crate::ops::worktrees::preview_tick(ctx, epoch, revision)
         }
+        Msg::SpatialMapClick(id, target, center) => {
+            crate::ops::spatial::map_click(ctx, id, target, center)
+        }
+        Msg::Saved(msg) => crate::ops::saved::handle(ctx, msg),
         Msg::CloseLayoutPicker => crate::ops::layout_picker::cancel_layout_picker(ctx),
         Msg::LayoutPickerQueryChanged(query) => {
             crate::ops::layout_picker::layout_picker_query_changed(ctx, query)

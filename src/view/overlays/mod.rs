@@ -49,6 +49,7 @@ mod prompts;
 mod relaunch;
 mod release_notes;
 mod remotes;
+pub(crate) mod saved;
 mod search;
 mod self_update;
 mod sessions;

@@ -588,6 +588,12 @@ fn activate_entry(ctx: &mut Context<AppRoot>, menu: ContextMenuState, entry: &st
                 workspace_entries::NEW_FLOAT => {
                     crate::actions::execute_action(ctx, Action::SpawnFloat)
                 }
+                workspace_entries::BOOKMARKS => {
+                    crate::actions::execute_action(ctx, Action::SpatialBookmarks)
+                }
+                workspace_entries::MINIMAP => {
+                    crate::actions::execute_action(ctx, Action::SpatialMinimap)
+                }
                 workspace_entries::TIDY => crate::actions::execute_action(ctx, Action::SpatialTidy),
                 workspace_entries::OVERVIEW => {
                     crate::actions::execute_action(ctx, Action::SpatialOverview)
@@ -759,6 +765,8 @@ fn copy_text(ctx: &mut Context<AppRoot>, text: Option<&str>) -> Update {
 pub(crate) mod workspace_entries {
     pub(crate) const NEW: &str = "new-pane";
     pub(crate) const NEW_FLOAT: &str = "new-floating-pane";
+    pub(crate) const BOOKMARKS: &str = "bookmarks";
+    pub(crate) const MINIMAP: &str = "minimap";
     pub(crate) const TIDY: &str = "tidy";
     pub(crate) const OVERVIEW: &str = "overview";
     pub(crate) const LAYOUT_PREFIX: &str = "layout:";

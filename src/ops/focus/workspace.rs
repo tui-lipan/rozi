@@ -431,6 +431,8 @@ fn swap_workspace_fields(a: &mut Workspace, b: &mut Workspace) {
     std::mem::swap(&mut a.tile_tree, &mut b.tile_tree);
     std::mem::swap(&mut a.focused_pane, &mut b.focused_pane);
     std::mem::swap(&mut a.synchronized, &mut b.synchronized);
+    std::mem::swap(&mut a.bookmarks, &mut b.bookmarks);
+    std::mem::swap(&mut a.minimap, &mut b.minimap);
     std::mem::swap(&mut a.spatial, &mut b.spatial);
     std::mem::swap(&mut a.layout_kind, &mut b.layout_kind);
     std::mem::swap(&mut a.start_axis, &mut b.start_axis);
@@ -449,6 +451,8 @@ fn transfer_workspace_fields(from: &mut Workspace, to: &mut Workspace) {
     to.tile_tree = from.tile_tree.take();
     to.focused_pane = from.focused_pane.take();
     to.synchronized = from.synchronized;
+    to.bookmarks = std::mem::take(&mut from.bookmarks);
+    to.minimap = std::mem::take(&mut from.minimap);
     to.spatial = std::mem::take(&mut from.spatial);
     to.layout_kind = from.layout_kind;
     to.start_axis = from.start_axis;

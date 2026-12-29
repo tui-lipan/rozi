@@ -190,6 +190,8 @@ These actions are available in the command palette, and you can bind them under 
 - `apply-profile`
 - `collaborators`
 - `open-sharing`
+- `spatial-bookmarks` and `spatial-minimap` in [Spatial](layouts-and-panes.md#spatial)
+- `paired-devices` to [list or revoke paired keys](remote.md#manage-paired-devices)
 - `pair-phone`; see [Pair a phone](remote.md#pair-a-phone)
 - `cycle-session-next`, `cycle-session-prev` (key binding only); see
   [Switch sessions](sessions.md#switch-sessions)

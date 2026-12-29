@@ -1860,6 +1860,13 @@ pub(crate) fn workspace_pages(
                 panes: LayerPanes::Unpinned,
             },
         );
+        if spatial
+            && index == ctx.state.current().active_workspace
+            && let Some((rect, map)) =
+                super::minimap::draw(ctx, workspace, local_bounds, top_offset)
+        {
+            page = page.child_at(rect, map);
+        }
         let mut page = ZStack::new().passthrough(true).child(page);
         if index != ctx.state.current().active_workspace
             || offset != 0.0

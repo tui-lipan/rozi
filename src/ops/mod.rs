@@ -47,6 +47,7 @@ pub(crate) mod relaunch;
 pub(crate) mod release_notes;
 pub(crate) mod remote_install;
 pub(crate) mod resize_move;
+pub(crate) mod saved;
 pub(crate) mod screenshot;
 pub(crate) mod scrollback;
 pub(crate) mod search;

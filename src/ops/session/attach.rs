@@ -687,6 +687,7 @@ pub(crate) fn dismiss_session_pickers(ctx: &mut Context<AppRoot>) {
     ctx.state.pane_preview = None;
     ctx.state.agent_conversations = None;
     ctx.state.sharing = None;
+    ctx.state.saved_picker = None;
     ctx.state.phone_pairing = None;
     ctx.state.show_profile_picker = false;
     ctx.state.profile_picker = None;

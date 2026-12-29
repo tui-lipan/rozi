@@ -74,6 +74,8 @@ pub enum Action {
     AdjustRatio(bool),
     EnterResizeMode,
     ToggleLayout,
+    SpatialBookmarks,
+    SpatialMinimap,
     SpatialOverview,
     SpatialTidy,
     SpatialZoom(bool),
@@ -103,6 +105,7 @@ pub enum Action {
     OpenAgentPeers,
     OpenCollaborators,
     OpenSharing,
+    PairedDevices,
     PairPhone,
     RenameSession,
     NewTemporarySession,
@@ -270,6 +273,8 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::AdjustRatio(false),
     Action::EnterResizeMode,
     Action::ToggleLayout,
+    Action::SpatialBookmarks,
+    Action::SpatialMinimap,
     Action::SpatialOverview,
     Action::SpatialTidy,
     Action::SpatialZoom(true),
@@ -294,6 +299,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::OpenAgentPeers,
     Action::OpenCollaborators,
     Action::OpenSharing,
+    Action::PairedDevices,
     Action::PairPhone,
     Action::RenameSession,
     Action::NewTemporarySession,
@@ -441,6 +447,8 @@ impl Action {
             Action::AdjustRatio(false) => "shrink-split",
             Action::EnterResizeMode => "resize-mode",
             Action::ToggleLayout => "toggle-layout",
+            Action::SpatialBookmarks => "spatial-bookmarks",
+            Action::SpatialMinimap => "spatial-minimap",
             Action::SpatialOverview => "spatial-overview",
             Action::SpatialTidy => "spatial-tidy",
             Action::SpatialZoom(true) => "spatial-zoom-in",
@@ -465,6 +473,7 @@ impl Action {
             Action::OpenAgentPeers => "agent-peers",
             Action::OpenCollaborators => "collaborators",
             Action::OpenSharing => "open-sharing",
+            Action::PairedDevices => "paired-devices",
             Action::PairPhone => "pair-phone",
             Action::RenameSession => "rename-session",
             Action::NewTemporarySession => "new-temporary-session",
@@ -618,6 +627,8 @@ impl Action {
             | Action::AdjustRatio(_)
             | Action::EnterResizeMode
             | Action::ToggleLayout
+            | Action::SpatialBookmarks
+            | Action::SpatialMinimap
             | Action::SpatialOverview
             | Action::SpatialTidy
             | Action::SpatialZoom(_)
@@ -639,6 +650,7 @@ impl Action {
             | Action::OpenAgentPeers
             | Action::FocusNextAgentNeedingAttention
             | Action::OpenCollaborators
+            | Action::PairedDevices
             | Action::PairPhone
             | Action::RenameSession
             | Action::NewTemporarySession

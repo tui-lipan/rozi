@@ -582,6 +582,8 @@ pub enum Msg {
         epoch: u64,
         revision: u64,
     },
+    SpatialMapClick(crate::state::WorkspaceId, Option<PaneId>, (i32, i32)),
+    Saved(crate::ops::saved::Msg),
     CloseLayoutPicker,
     LayoutPickerQueryChanged(String),
     /// Highlight moved to a different layout row (keeps `set default` acting on the visible row).

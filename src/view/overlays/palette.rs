@@ -872,7 +872,7 @@ fn picker_tab_bar(
         .caps(caps)
         .style(
             Style::new()
-                .fg(crate::ops::theme::chrome_label_fg(theme, strip))
+                .fg(crate::ops::theme::tab_strip_fg(theme, strip))
                 .bg(strip),
         )
         .active_style(crate::view::active_tab_style(theme, false))

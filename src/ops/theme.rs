@@ -1,6 +1,6 @@
 use tui_lipan::prelude::*;
 use tui_lipan::style::ThemeRole;
-use tui_lipan::utils::color_contrast::readable_text_color;
+use tui_lipan::utils::color_contrast::{readable_text_color, readable_text_color_black_or_white};
 use tui_lipan::{CaretPalette, CaretShape, TerminalColorPalette, ThemeWatcher};
 
 use crate::config::BadgeColor;
@@ -657,24 +657,30 @@ pub(crate) fn tab_alert_background_trough(theme: &Theme) -> Color {
 /// same fade the background is already doing. The tab style pairs this with
 /// `ContrastPolicy::Off` - without that the renderer would overwrite it again every frame.
 pub(crate) fn tab_alert_foreground(theme: &Theme, color: BadgeColor) -> Color {
-    chrome_label_fg(theme, tab_alert_background(theme, color))
+    tab_strip_fg(theme, tab_alert_background(theme, color))
 }
 
-/// Readable label colour for a chrome chip (tabs, workbar badges) on `background`.
-///
-/// Some themes (Lipan) put `surface.menu` below the readable threshold on `surface.panel` already,
-/// so even an untinted tab needs resolving rather than using `menu` as ink.
-pub(crate) fn chrome_label_fg(theme: &Theme, background: Color) -> Color {
-    let preferred = theme
+fn label_override(theme: &Theme) -> Option<Color> {
+    theme
         .extension::<crate::state::RoziChrome>()
         .and_then(|chrome| chrome.label)
-        .unwrap_or(theme.surface.menu);
+}
+
+/// Filled tabs and badges start with the same foreground and fallback as picker selections.
+pub(crate) fn chrome_label_fg(theme: &Theme, background: Color) -> Color {
+    let preferred = label_override(theme).unwrap_or(theme.surface.backdrop);
+    readable_text_color_black_or_white(Some(preferred), background)
+}
+
+/// Inactive tabs keep the strip's hue, including both ends of a pulsing alert.
+pub(crate) fn tab_strip_fg(theme: &Theme, background: Color) -> Color {
+    let preferred = label_override(theme).unwrap_or(theme.surface.menu);
     readable_text_color(Some(preferred), background)
 }
 
 /// The label colour of an unmarked tab, and so the resting end of a marked tab's fade.
 pub(crate) fn tab_foreground(theme: &Theme) -> Color {
-    chrome_label_fg(theme, tab_alert_background_trough(theme))
+    tab_strip_fg(theme, tab_alert_background_trough(theme))
 }
 
 /// Whether a marked tab's breathe can actually fade, for the channel that moves.

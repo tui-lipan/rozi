@@ -30,7 +30,7 @@ pub(crate) struct RoziChrome {
 /// Rozi's persistent interface color, stored on the active [`Theme`].
 ///
 /// Framework `accent` stays the interaction color. This extension is the color of Rozi's own
-/// chrome. Built-in themes seed it from `accent`, and the Rozi theme sets it to [`ROZI_ROSE`].
+/// chrome. Presets can supply a second color for headings, with `accent` as the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoziColor {
     pub style: Style,
@@ -593,7 +593,16 @@ impl ThemePreset {
             tui_lipan::style::presets::preset_by_name(self.0)
                 .expect("ThemePreset only wraps tui_lipan::style::presets::PRESET_NAMES")
         };
-        ensure_rozi_color(theme)
+        // Keep focus and selection on the original accent family. These palettes have a
+        // second hue that reads well on both the sidebar and the dialog surface.
+        let header = match self.id() {
+            "dracula" | "rose-pine-dawn" => theme.file_icons.cyan,
+            "kanagawa" => theme.file_icons.orange,
+            _ => return ensure_rozi_color(theme),
+        };
+        theme.with_extension(RoziColor {
+            style: Style::new().fg(header),
+        })
     }
 }
 
@@ -874,15 +883,28 @@ mod tests {
     }
 
     #[test]
-    fn every_builtin_theme_seeds_chrome_from_its_accent() {
+    fn builtin_headers_use_the_accent_or_a_readable_secondary_color() {
+        use tui_lipan::utils::color_contrast::{MIN_READABLE_CONTRAST, contrast_ratio};
+
         for preset in ThemePreset::all() {
             let theme = preset.theme();
-            assert_eq!(
-                rozi_style(&theme).fg,
-                theme.accent.fg,
-                "{} chrome diverges from accent",
-                preset.id()
-            );
+            let header = rozi_style(&theme).resolved_fg().unwrap();
+            if matches!(preset.id(), "dracula" | "rose-pine-dawn" | "kanagawa") {
+                assert_ne!(Some(header), theme.accent.resolved_fg());
+                for bg in [
+                    theme.surface.backdrop,
+                    theme.surface.panel,
+                    theme.surface.element,
+                ] {
+                    assert!(
+                        contrast_ratio(header, bg) >= MIN_READABLE_CONTRAST,
+                        "{}",
+                        preset.id()
+                    );
+                }
+            } else {
+                assert_eq!(Some(header), theme.accent.resolved_fg(), "{}", preset.id());
+            }
         }
     }
 

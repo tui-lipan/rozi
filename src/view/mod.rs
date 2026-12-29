@@ -121,6 +121,7 @@ fn active_tab_style(theme: &Theme, workspace: bool) -> Style {
         .unwrap_or(theme.border_active);
     Style::new()
         .fg(crate::ops::theme::chrome_label_fg(theme, fill))
+        .contrast_policy(ContrastPolicy::BlackOrWhite)
         .bg(fill)
         .bold()
 }

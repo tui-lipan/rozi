@@ -779,7 +779,12 @@ fn badge_chip(
         )
         .position(BadgePosition::TopStart)
         .style(Style::new().bg(badge_bg))
-        .text_style(Style::new().fg(text_fg).bold())
+        .text_style(
+            Style::new()
+                .fg(text_fg)
+                .bold()
+                .contrast_policy(ContrastPolicy::BlackOrWhite),
+        )
         .width(Length::Auto)
         .height(Length::Px(1))
         .cap(cap_style)
@@ -1348,7 +1353,7 @@ fn workspace_tabs(ctx: &Context<AppRoot>) -> DraggableTabBar {
         .drag_preview(false)
         .style(
             Style::new()
-                .fg(crate::ops::theme::chrome_label_fg(theme, fill))
+                .fg(crate::ops::theme::tab_strip_fg(theme, fill))
                 .bg(fill),
         )
         .active_style(crate::view::active_tab_style(theme, true))
@@ -2258,6 +2263,37 @@ mod tests {
         assert_eq!(collaboration_status(&state, &theme).unwrap().0, " CTRL ");
         assert_eq!(super::company(&state, false), 2);
         crate::ops::window_registry::pretend_window(None);
+    }
+
+    #[test]
+    fn active_tabs_and_badges_use_the_picker_ink_unless_the_theme_sets_a_label() {
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = attached_backend();
+            let backdrop = Color::hex_u24(0x060B1E);
+            let fill = Color::hex_u24(0x878CDC);
+            let mut theme = backend.state().theme.clone();
+            theme.surface.backdrop = backdrop;
+            theme.surface.menu = Color::hex_u24(0xFFCEAD);
+            theme.border_active = fill;
+            let custom = Color::hex_u24(0x201030);
+            for (label, expected) in [
+                (None, backdrop),
+                (Some(custom), custom),
+                (Some(fill), Color::Rgb(0, 0, 0)),
+            ] {
+                backend.state_mut().theme =
+                    theme.clone().with_extension(crate::state::RoziChrome {
+                        label,
+                        ..Default::default()
+                    });
+                let (width, cells) = frame_cells(&mut backend);
+                for text in ["rozi", "1", "dev"] {
+                    let (x, y) = find_run(&cells, width, text).expect("workbar label");
+                    let cell = &cells[usize::from(y * width + x)];
+                    assert_eq!((cell.fg, cell.bg), (expected, fill), "{text}");
+                }
+            }
+        });
     }
 
     #[test]

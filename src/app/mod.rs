@@ -364,7 +364,7 @@ impl AppRoot {
         };
         let epoch = ctx.state.runtime_epoch;
         ops::session::install_pending_attach(
-            ctx,
+            ctx.state.current_mut(),
             state::PendingSessionAttach::new(epoch, request.clone()),
         );
         ctx.state.current_mut().auto_created = auto_created;

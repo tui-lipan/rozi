@@ -16,15 +16,24 @@ pub(crate) fn connected(
     name: String,
     client: SessionClient,
 ) -> Update {
-    let Some(pending) = ctx.state.current_mut().pending_session_attach.as_mut() else {
+    let Some(pending) = ctx
+        .state
+        .attachment_awaiting_mut(epoch)
+        .and_then(|attachment| attachment.pending_session_attach.as_mut())
+    else {
         return Update::none();
     };
-    if pending.epoch != epoch || pending.request.name != name {
+    if pending.request.name != name {
         return Update::none();
     }
     pending.client = Some(client);
     Update::full()
 }
+
+/// How long a connection rozi brought back in the background has to last before losing it counts as
+/// a new outage, with a reconnect of its own. A session that drops every connection it accepts is
+/// left offline instead of being dialled without end.
+const BACKGROUND_RECONNECT_HELD: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String) -> Update {
     let pending = ctx
@@ -82,13 +91,21 @@ pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String)
             .filter(|attachment| attachment.pending_session_attach.is_none());
         if let Some(attachment) = disconnected {
             attachment.mark_disconnected();
+            if attachment
+                .background_reconnect_at
+                .is_some_and(|at| at.elapsed() >= BACKGROUND_RECONNECT_HELD)
+            {
+                attachment.background_reconnect_at = None;
+            }
             let target = attachment.remote_target.clone();
+            ctx.state.sidebar.invalidate_sessions();
             // The host may have dropped the session from its list before this hang-up arrived, and
-            // it reports only changes.
+            // it reports only changes. For the same reason a reconnect does not wait for its next
+            // report.
             if let Some(target) = target {
                 ctx.state.settle_lost_sessions(&target);
+                return crate::ops::session::reconnect_parked_sessions(ctx, &target);
             }
-            ctx.state.sidebar.invalidate_sessions();
         }
         return Update::none();
     }
@@ -129,7 +146,29 @@ pub(crate) fn transport_failed(
     disconnected(ctx, epoch, name)
 }
 
+/// A background session's reconnect did not land. Its row says so; nobody is looking at the session
+/// and nobody asked for the attempt, so there is nothing to announce.
+fn parked_reconnect_failed(
+    ctx: &mut Context<AppRoot>,
+    id: crate::state::AttachmentId,
+    epoch: u64,
+    session_lost: bool,
+) -> Update {
+    crate::update::cancel_attach_askpass(ctx, epoch);
+    let Some(attachment) = ctx.state.background.get_mut(&id) else {
+        return Update::none();
+    };
+    attachment.pending_session_attach = None;
+    attachment.connection = crate::state::ConnectionState::Unreachable;
+    attachment.remote_session_lost |= session_lost;
+    ctx.state.sidebar.invalidate_sessions();
+    Update::full()
+}
+
 pub(crate) fn attach_failed(ctx: &mut Context<AppRoot>, epoch: u64, message: String) -> Update {
+    if let Some(id) = ctx.state.parked_reconnect(epoch) {
+        return parked_reconnect_failed(ctx, id, epoch, false);
+    }
     let Some(pending) = ctx.state.current().pending_session_attach.as_ref() else {
         return Update::none();
     };
@@ -221,6 +260,9 @@ pub(crate) fn attach_failed(ctx: &mut Context<AppRoot>, epoch: u64, message: Str
 }
 
 pub(crate) fn lost(ctx: &mut Context<AppRoot>, epoch: u64, message: String) -> Update {
+    if let Some(id) = ctx.state.parked_reconnect(epoch) {
+        return parked_reconnect_failed(ctx, id, epoch, true);
+    }
     let current_lost = ctx
         .state
         .current()
@@ -250,6 +292,104 @@ pub(crate) fn lost(ctx: &mut Context<AppRoot>, epoch: u64, message: String) -> U
     Update::full()
 }
 
+/// What the server said about the session and this client's place in it when an attach landed.
+struct AttachReply {
+    session_instance: crate::session::protocol::SessionInstanceId,
+    session: String,
+    client_id: ClientId,
+    layout_rev: u64,
+    controller: Option<ClientId>,
+    clients: Vec<ClientInfo>,
+    input_locked: bool,
+    allow_takeover: bool,
+    read_only: bool,
+    origin: crate::session::origin::SessionOrigin,
+}
+
+/// Make the current attachment the one `client` just attached. Only the attachment changes: what a
+/// session arriving does to the rest of the client is the caller's.
+fn adopt_client(
+    ctx: &mut Context<AppRoot>,
+    client: SessionClient,
+    requested_read_only: bool,
+    panes: &[PaneMeta],
+    reply: AttachReply,
+) {
+    let window = ctx.state.desktop_window;
+    let mut shared = crate::state::SharedSessionState::new(reply.client_id);
+    shared.layout_rev = reply.layout_rev;
+    shared.assumed_rev = reply.layout_rev;
+    shared.controller = reply.controller;
+    shared.window = window;
+    shared.read_only = reply.read_only;
+    shared.sync_roster(reply.clients, reply.input_locked, reply.allow_takeover);
+    shared.pane_scrollback = panes
+        .iter()
+        .map(|pane| ((pane.pane_id, pane.generation), pane.scrollback))
+        .collect();
+
+    let attachment = ctx.state.current_mut();
+    attachment.path_family = client.path_family;
+    attachment.ssh_connection = client.ssh_connection.clone();
+    attachment.session_client = Some(client);
+    attachment.session_name = Some(reply.session);
+    attachment.session_instance = Some(reply.session_instance);
+    attachment.origin = reply.origin;
+    attachment.connection = crate::state::ConnectionState::Connected;
+    attachment.remote_session_lost = false;
+    attachment.reconnect_read_only = requested_read_only;
+    attachment.session_attached = true;
+    attachment.deferred_profile_seed = None;
+    attachment.shared = Some(shared);
+}
+
+/// A background session is back. Bring its panes up to date where they are, so switching to it
+/// shows it at once, and leave the session on screen alone.
+fn reattached_in_background(
+    ctx: &mut Context<AppRoot>,
+    id: crate::state::AttachmentId,
+    panes: Vec<PaneMeta>,
+    layout: Option<SharedLayout>,
+    reply: AttachReply,
+) -> Update {
+    let Some(attachment) = ctx.state.background.get_mut(&id) else {
+        return Update::none();
+    };
+    let Some(pending) = attachment
+        .pending_session_attach
+        .take_if(|pending| pending.request.name == reply.session)
+    else {
+        return Update::none();
+    };
+    let (Some(client), Some(layout)) = (pending.client.as_ref(), layout) else {
+        // The server holds no panes. Starting them again from the ones kept here takes layout
+        // control and a size, which come with being on screen: opening the session does it.
+        if let Some(client) = pending.client {
+            client.detach();
+        }
+        attachment.mark_disconnected();
+        ctx.state.sidebar.invalidate_sessions();
+        return Update::full();
+    };
+    let client = client.clone();
+    ctx.state.sidebar.invalidate_sessions();
+    let requested_read_only = pending.request.access.is_read_only();
+    crate::ops::session::with_parked_in_front(ctx, id, |ctx| {
+        let layout_rev = reply.layout_rev;
+        adopt_client(ctx, client, requested_read_only, &panes, reply);
+        ctx.state.current_mut().drop_overtaken_closes(&layout);
+        // Transitions this starts are armed when the session comes to the front.
+        let _ = crate::layout::shared::apply_shared_layout(ctx, &layout, layout_rev);
+        bind_attached_pane_backends(ctx, panes);
+        // The server gives a free lease to whoever attaches. Nobody is looking at this session
+        // here, so it goes back at once.
+        crate::ops::session::mark_current_parked(ctx, true);
+    });
+    ctx.state.commands_dirty = true;
+    crate::ops::published_rows::resend_rows(&mut ctx.state);
+    Update::full()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attached(
     ctx: &mut Context<AppRoot>,
@@ -267,6 +407,21 @@ pub(crate) fn attached(
     read_only: bool,
     origin: crate::session::origin::SessionOrigin,
 ) -> Update {
+    let reply = AttachReply {
+        session_instance,
+        session: session.clone(),
+        client_id,
+        layout_rev,
+        controller,
+        clients,
+        input_locked,
+        allow_takeover,
+        read_only,
+        origin,
+    };
+    if let Some(id) = ctx.state.parked_reconnect(epoch) {
+        return reattached_in_background(ctx, id, panes, layout, reply);
+    }
     let Some(pending) = ctx.state.current().pending_session_attach.as_ref() else {
         return Update::none();
     };
@@ -295,21 +450,17 @@ pub(crate) fn attached(
         // A delayed attach can land after the picker has closed and the Connecting scene drew.
         ctx.skip_cursor_trail();
     }
-    ctx.state.current_mut().path_family = client.path_family;
-    ctx.state.current_mut().ssh_connection = client.ssh_connection.clone();
-    ctx.state.current_mut().session_client = Some(client);
-    ctx.state.current_mut().session_name = Some(session.clone());
-    ctx.state.current_mut().session_instance = Some(session_instance);
-    ctx.state.current_mut().origin = origin;
-    ctx.state.current_mut().connection = crate::state::ConnectionState::Connected;
-    ctx.state.current_mut().remote_session_lost = false;
-    ctx.state.current_mut().reconnect_read_only = requested_read_only;
-    ctx.state.current_mut().session_attached = true;
+    adopt_client(ctx, client, requested_read_only, &panes, reply);
+    let effective_read_only = ctx
+        .state
+        .current()
+        .shared
+        .as_ref()
+        .is_some_and(|shared| shared.read_only);
     // Working somewhere sets the scope you come back to: killing this session leaves the launcher
     // pointed at the same machine rather than silently back on this one.
     ctx.state.launcher_scope = ctx.state.current().remote_target.clone();
     ctx.state.sidebar.invalidate_sessions();
-    ctx.state.current_mut().deferred_profile_seed = None;
     ctx.state.show_profile_picker = false;
     ctx.state.profile_picker = None;
     if !crate::session::naming::is_ephemeral_session_name(&session) {
@@ -318,19 +469,6 @@ pub(crate) fn attached(
         crate::session::record_last_session(ctx.state.current().remote_target.as_ref(), &session);
     }
 
-    let mut shared = crate::state::SharedSessionState::new(client_id);
-    shared.layout_rev = layout_rev;
-    shared.assumed_rev = layout_rev;
-    shared.controller = controller;
-    shared.window = ctx.state.desktop_window;
-    shared.read_only = read_only;
-    shared.sync_roster(clients, input_locked, allow_takeover);
-    let effective_read_only = shared.read_only;
-    shared.pane_scrollback = panes
-        .iter()
-        .map(|pane| ((pane.pane_id, pane.generation), pane.scrollback))
-        .collect();
-    ctx.state.current_mut().shared = Some(shared);
     crate::ops::context_menu::agents::refresh(ctx);
 
     crate::events::emit(

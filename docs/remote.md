@@ -460,8 +460,12 @@ in place for up to two minutes. It reuses the rozi binary it already found on th
   `Enter` retries and `Esc` opens Sessions.
 - If the host still answers but the session's connection is down, the overlay shows **Disconnected**.
 
-On a connected host, a background session that ends there is marked `Session lost` in Sessions.
-Open it to recreate it, or press `Ctrl+K` twice to remove it.
+On a connected host, background sessions reconnect on their own once the host answers again, and
+stay in the background. rozi tries this once each time the host comes back, never showing an SSH
+prompt. A session it could not reconnect stays marked `×` in Sessions until you open it.
+
+A background session that ends on its host is marked `Session lost` in Sessions. Open it to recreate
+it, or press `Ctrl+K` twice to remove it.
 
 Dismissing Sessions with `Esc` while the current session is offline shows the launcher. The offline
 session remains available in Sessions with its retained panes.

@@ -999,7 +999,7 @@ fn detach_parked_instance(
     remote_target: Option<&crate::session::remote::RemoteTarget>,
 ) {
     if let Some(id) = ctx.state.parked_attachment_id(name, remote_target)
-        && let Some(attachment) = ctx.state.background.remove(&id)
+        && let Some(attachment) = super::attach::remove_parked(ctx, id)
         && let Some(client) = attachment.session_client.as_ref()
     {
         client.detach();
@@ -1237,7 +1237,7 @@ pub(crate) fn disconnect_discovered_attachment(
     else {
         return Update::none();
     };
-    if let Some(attachment) = ctx.state.background.remove(&id)
+    if let Some(attachment) = super::attach::remove_parked(ctx, id)
         && let Some(client) = attachment.session_client.as_ref()
     {
         client.detach();

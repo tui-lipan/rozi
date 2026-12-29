@@ -460,6 +460,70 @@ mod tests {
     }
 
     #[test]
+    fn launcher_picker_configuration_is_a_shortcut_outside_the_search_results() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 60,
+                h: 18,
+            });
+            let (client, _outbound) = crate::session::client::SessionClient::test_channel();
+            let state = backend.state_mut();
+            state.current_mut().session_client = Some(client);
+            state.launcher_picker = Some(crate::state::LauncherPicker {
+                epoch: state.runtime_epoch,
+                configuring: false,
+                agents: Some(vec![LaunchableAgent {
+                    id: "codex".into(),
+                    label: "Codex".into(),
+                    argv: Some(vec!["codex".into()]),
+                    command: None,
+                }]),
+            });
+            backend.render();
+            for ch in "configure".chars() {
+                backend
+                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
+                    .unwrap();
+                backend.render();
+            }
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert!(
+                !backend
+                    .state()
+                    .launcher_picker
+                    .as_ref()
+                    .unwrap()
+                    .configuring
+            );
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('e'), KeyMods::CTRL))
+                .unwrap();
+            backend.render();
+            assert!(
+                backend
+                    .state()
+                    .launcher_picker
+                    .as_ref()
+                    .unwrap()
+                    .configuring
+            );
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            assert_eq!(
+                backend.state().launcher_editor.as_ref().unwrap().id,
+                "codex"
+            );
+        });
+    }
+
+    #[test]
     fn launcher_editor_preserves_literal_arguments() {
         let args = [
             "--model",

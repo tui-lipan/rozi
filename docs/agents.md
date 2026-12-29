@@ -34,8 +34,9 @@ You can also right-click a pane, an empty workspace, or the background of a
 [Spatial](layouts-and-panes.md#spatial) one and choose **Open agent pane** to start one of the
 installed agents. It opens beside that pane and in its directory, or at that spot in Spatial. The scratchpad's menu does not offer it.
 
-To change how an installed agent starts, open **Open agent pane → Configure launchers** and
-choose the agent. You can also open the pane menu with `Ctrl+A`, then `c`. Enter just the arguments,
+To change how an installed agent starts, press `Ctrl+E` in the launcher picker and choose the
+agent. You can also choose **Open agent pane → Configure launchers** from the pane menu
+(`Ctrl+A`, then `c`). Enter just the arguments,
 such as `--model opus`. Single or double quotes group words into one argument. Backslashes are
 literal. Press `Enter` to save or clear the field and save to reset. Changes apply to future launches.
 The menu shows an explicit `--model` value when available. It cannot tell which model the agent

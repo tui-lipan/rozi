@@ -149,22 +149,11 @@ pub(crate) fn launcher_picker(
             continue;
         }
         can_configure |= local;
-        let callback = ctx
-            .link()
-            .callback(move |_| Msg::ContextMenu(ContextMenuMsg::LauncherChoose(index)));
-        let mut item = SearchEntry::item(launcher_label(agent), callback);
+        let mut item = SearchEntry::item(launcher_label(agent), index);
         if let Some(detail) = launcher_detail(agent) {
             item = item.description(picker_description(detail));
         }
         entries.push(item);
-    }
-    if can_configure && !picker.configuring {
-        entries.push(SearchEntry::spacer());
-        entries.push(SearchEntry::item(
-            "Configure launchers…",
-            ctx.link()
-                .callback(|_| Msg::ContextMenu(ContextMenuMsg::LauncherConfigure)),
-        ));
     }
     let empty = if picker.agents.is_none() {
         "Looking for agents…"
@@ -178,15 +167,26 @@ pub(crate) fn launcher_picker(
     } else {
         ("Open agent pane", PICKER_KEY)
     };
-    let palette = action_search_palette(ctx, entries, "Search launchers…").empty_text(empty);
-    action_palette(
-        ctx,
+    OverlayPalette::new(
         title,
         key,
         Msg::ContextMenu(ContextMenuMsg::LauncherBack),
-        palette,
         60,
     )
+    .entries(entries)
+    .placeholder("Search launchers…")
+    .empty_text(empty)
+    .preserve_groups(false)
+    .actions(vec![OverlayAction::new(
+        "ctrl-e",
+        "configure launchers",
+        Msg::ContextMenu(ContextMenuMsg::LauncherConfigure),
+        can_configure && !picker.configuring,
+    )])
+    .on_activate(ctx.link().callback(|event: SearchEvent<usize>| {
+        Msg::ContextMenu(ContextMenuMsg::LauncherChoose(event.item.value))
+    }))
+    .render(ctx)
 }
 
 /// Flatten command groups with one non-selectable blank row between adjacent sections. SearchPalette

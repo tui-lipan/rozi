@@ -218,14 +218,16 @@ pub(crate) fn apply(
                 host.probe = crate::state::HostProbe::Failed(error);
             }
             // Once the host is back, the sessions this client holds there get another try.
-            for attachment in ctx.state.background.values_mut() {
+            for attachment in
+                std::iter::once(&mut ctx.state.attachment).chain(ctx.state.background.values_mut())
+            {
                 if attachment.remote_target.as_ref() == Some(&target) {
-                    attachment.background_reconnect_at = None;
+                    attachment.auto_reconnect_at = None;
                 }
             }
         }
     }
-    let reconnecting = crate::ops::session::reconnect_parked_sessions(ctx, &target);
+    let reconnecting = crate::ops::session::reconnect_dropped_sessions(ctx, &target);
     publish_rows(ctx, &target);
     if reached
         && let Some(update) = crate::ops::session::remotes::resume_startup_session(ctx, &target)

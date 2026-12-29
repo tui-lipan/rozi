@@ -119,10 +119,14 @@ pub struct Attachment {
     pub reconnect_read_only: bool,
     pub session_attached: bool,
     pub pending_session_attach: Option<PendingSessionAttach>,
-    /// When rozi last reconnected this session by itself while it was in the background. Set, it
-    /// holds back another try, so a host that refuses is not asked again on every change it
-    /// reports. Cleared when the host goes away, or when the connection it brought back lasted.
-    pub(crate) background_reconnect_at: Option<std::time::Instant>,
+    /// When rozi last reconnected this session by itself because its host answered. Set, it holds
+    /// back another try, so a host that refuses is not asked again on every change it reports.
+    /// Cleared when the host goes away, when the user reconnects, or when the connection it
+    /// brought back lasted.
+    pub(crate) auto_reconnect_at: Option<std::time::Instant>,
+    /// The user stopped this session's reconnect. While it stays on screen, only they start
+    /// another.
+    pub(crate) reconnect_stopped: bool,
     /// Deferred launches, including requests made before attach and shared creations waiting
     /// for the preceding transaction. Only one shared creation is submitted at a time;
     /// owner-local launches do not wait for shared layout publication.
@@ -287,7 +291,8 @@ impl Attachment {
             reconnect_read_only: false,
             session_attached: false,
             pending_session_attach: None,
-            background_reconnect_at: None,
+            auto_reconnect_at: None,
+            reconnect_stopped: false,
             pending_spawns: Vec::new(),
             pending_replay_inputs: HashMap::new(),
             pending_background_layout: None,

@@ -1,4 +1,4 @@
-//! Background sessions coming back by themselves once their host answers again.
+//! Sessions coming back by themselves once their host answers again.
 
 use std::sync::mpsc::Receiver;
 
@@ -34,12 +34,12 @@ impl Rig {
             let state = backend.state_mut();
             state.command_link = None;
             state.sidebar.hide_all();
-            state.remote.hosts.seed(
-                &state.config.remote,
-                std::slice::from_ref(&target),
-                &[],
-                &[],
+            // Configured, so that opening Sessions keeps it.
+            state.config.remote.hosts.insert(
+                target.display_label(),
+                crate::config::RemoteHostConfig::default(),
             );
+            state.remote.hosts.seed(&state.config.remote, &[], &[], &[]);
             state.remote.hosts.get_mut(&target).unwrap().probe = HostProbe::Reached;
             state
                 .remote
@@ -403,5 +403,136 @@ fn a_reconnect_left_for_another_session_still_lands() {
         assert_eq!(rig.label(), "Reconnecting");
         rig.land(epoch, Some(layout));
         assert_eq!(rig.label(), "Background");
+    });
+}
+
+const OFFLINE: &str = "ssh: connect to host workbox port 22: Connection timed out";
+
+impl Rig {
+    /// `dev` on screen, its connection dropped and the first reconnect under way.
+    fn run_on_screen(body: impl FnOnce(Rig) + Send + 'static) {
+        Rig::run(|mut rig| {
+            rig.host_lists_dev();
+            rig.send(Msg::RunAction(crate::input::Action::PreviousSession));
+            let epoch = rig.backend.state().runtime_epoch;
+            rig.send(Msg::SessionDisconnected {
+                epoch,
+                name: "dev".into(),
+            });
+            assert!(rig.attempt_on_screen().is_some());
+            body(rig);
+        });
+    }
+
+    /// The reconnect under way on screen, with its worker stopped.
+    fn attempt_on_screen(&self) -> Option<u64> {
+        let current = self.backend.state().current();
+        assert_eq!(current.session_name.as_deref(), Some("dev"));
+        let pending = current.pending_session_attach.as_ref()?;
+        crate::session::bootstrap::cancel_remote_attach(pending.epoch);
+        Some(pending.epoch)
+    }
+
+    fn fail_on_screen(&mut self, message: &str) {
+        let epoch = self.attempt_on_screen().expect("a reconnect under way");
+        self.send(Msg::SessionAttachFailed {
+            epoch,
+            message: message.into(),
+        });
+    }
+
+    fn host_goes_away(&mut self) {
+        self.host_reports(Err("Connection timed out".into()));
+    }
+}
+
+/// The host was away for longer than the reconnect window.
+#[test]
+fn an_offline_session_on_screen_comes_back_once_its_host_answers() {
+    Rig::run_on_screen(|mut rig| {
+        rig.host_goes_away();
+        rig.fail_on_screen(OFFLINE);
+        assert_eq!(rig.attempt_on_screen(), None);
+        assert_eq!(
+            rig.backend.state().current().connection,
+            ConnectionState::Unreachable
+        );
+
+        rig.host_lists_dev();
+        let epoch = rig.attempt_on_screen().expect("a reconnect under way");
+        let current = rig.backend.state().current();
+        let request = &current.pending_session_attach.as_ref().unwrap().request;
+        assert!(request.is_reconnect());
+        assert_eq!(request.prompting, AttachPrompting::Forbidden);
+
+        // One try each time the host comes back.
+        rig.fail_on_screen("Permission denied (publickey,password)");
+        rig.host_lists_dev();
+        assert_eq!(rig.attempt_on_screen(), None);
+        rig.host_goes_away();
+        rig.host_lists_dev();
+        assert!(rig.attempt_on_screen().is_some_and(|next| next != epoch));
+    });
+}
+
+/// `Esc` means leave it. Only the user starts the next one.
+#[test]
+fn a_reconnect_the_user_stopped_is_not_started_again() {
+    Rig::run_on_screen(|mut rig| {
+        rig.host_goes_away();
+        rig.send(Msg::AbandonSessionReconnect);
+        rig.host_lists_dev();
+        assert_eq!(rig.attempt_on_screen(), None);
+
+        // `Esc` left them in Sessions, on this session's row.
+        let picker = rig.backend.state().session_picker.as_ref().unwrap();
+        assert_eq!(picker.entries[picker.selected].name, "dev");
+        let selected = picker.selected;
+        rig.send(Msg::SessionPickerActivate(selected));
+        assert!(!rig.backend.state().show_session_picker);
+        assert_eq!(
+            rig.backend
+                .state()
+                .current()
+                .pending_session_attach
+                .as_ref()
+                .map(|pending| pending.request.prompting),
+            Some(AttachPrompting::Allowed)
+        );
+        rig.host_goes_away();
+        rig.fail_on_screen(OFFLINE);
+        rig.host_lists_dev();
+        assert!(
+            rig.attempt_on_screen().is_some(),
+            "reconnecting takes the stop back"
+        );
+    });
+}
+
+/// The host's report arrives while the last try of the window is still waiting on the old
+/// connection, and no other report follows.
+#[test]
+fn a_host_that_came_back_as_the_window_ran_out_gets_another_try() {
+    Rig::run_on_screen(|mut rig| {
+        rig.host_goes_away();
+        rig.host_lists_dev();
+        rig.fail_on_screen(OFFLINE);
+        assert!(rig.attempt_on_screen().is_some());
+        rig.fail_on_screen(OFFLINE);
+        assert_eq!(rig.attempt_on_screen(), None, "once, not in a loop");
+    });
+}
+
+/// A host that answers and refuses would be asked for another two minutes on each change.
+#[test]
+fn a_refused_reconnect_on_screen_waits_for_the_user() {
+    Rig::run_on_screen(|mut rig| {
+        rig.fail_on_screen("Permission denied (publickey,password)");
+        rig.host_lists_dev();
+        assert_eq!(rig.attempt_on_screen(), None);
+        assert_eq!(
+            rig.backend.state().current().connection,
+            ConnectionState::Unreachable
+        );
     });
 }

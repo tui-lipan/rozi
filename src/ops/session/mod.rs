@@ -14,7 +14,7 @@ pub(crate) use attach::{
     install_fresh_attachment, install_pending_attach, kill_current_session,
     land_on_surviving_session, mark_current_parked, may_shutdown_ephemeral, needs_session_for_pty,
     park_current_and_install, park_current_session, reconnect_after_transport_loss,
-    reconnect_current_session, reconnect_parked_sessions, recreate_lost_remote_session,
+    reconnect_current_session, reconnect_dropped_sessions, recreate_lost_remote_session,
     release_background_for_exit, release_current_session, restart_current_session,
     run_pending_session_action, start_attach, start_launcher_shell, swap_to_fresh_ephemeral,
     switch_to_neighbour, switch_to_parked, switch_to_previous, upgrade_current_session,
@@ -44,7 +44,8 @@ pub(crate) use lifecycle::{
     session_picker_can_create, session_picker_creation_target, session_picker_disconnect_target,
     session_picker_tabs, session_picker_unreached_host, session_row_can_disconnect,
     session_row_can_kill, session_row_can_restart, session_row_is_current,
-    session_row_is_last_seen, session_row_is_restorable, set_session_picker_query,
+    session_row_is_current_offline, session_row_is_last_seen, session_row_is_restorable,
+    set_session_picker_query,
 };
 
 #[cfg(test)]

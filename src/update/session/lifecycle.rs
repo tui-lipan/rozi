@@ -30,10 +30,10 @@ pub(crate) fn connected(
     Update::full()
 }
 
-/// How long a connection rozi brought back in the background has to last before losing it counts as
+/// How long a connection rozi brought back by itself has to last before losing it counts as
 /// a new outage, with a reconnect of its own. A session that drops every connection it accepts is
 /// left offline instead of being dialled without end.
-const BACKGROUND_RECONNECT_HELD: std::time::Duration = std::time::Duration::from_secs(60);
+const AUTO_RECONNECT_HELD: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String) -> Update {
     let pending = ctx
@@ -92,10 +92,10 @@ pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String)
         if let Some(attachment) = disconnected {
             attachment.mark_disconnected();
             if attachment
-                .background_reconnect_at
-                .is_some_and(|at| at.elapsed() >= BACKGROUND_RECONNECT_HELD)
+                .auto_reconnect_at
+                .is_some_and(|at| at.elapsed() >= AUTO_RECONNECT_HELD)
             {
-                attachment.background_reconnect_at = None;
+                attachment.auto_reconnect_at = None;
             }
             let target = attachment.remote_target.clone();
             ctx.state.sidebar.invalidate_sessions();
@@ -104,7 +104,7 @@ pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String)
             // report.
             if let Some(target) = target {
                 ctx.state.settle_lost_sessions(&target);
-                return crate::ops::session::reconnect_parked_sessions(ctx, &target);
+                return crate::ops::session::reconnect_dropped_sessions(ctx, &target);
             }
         }
         return Update::none();
@@ -167,7 +167,17 @@ fn parked_reconnect_failed(
 
 pub(crate) fn attach_failed(ctx: &mut Context<AppRoot>, epoch: u64, message: String) -> Update {
     if let Some(id) = ctx.state.parked_reconnect(epoch) {
-        return parked_reconnect_failed(ctx, id, epoch, false);
+        let target = ctx.state.background[&id].remote_target.clone();
+        let update = parked_reconnect_failed(ctx, id, epoch, false);
+        // As for the session on screen below: the host may have come back in the meantime.
+        return match target {
+            Some(target) if crate::session::discovery::ssh_connect_found_host_offline(&message) => {
+                update.merge(crate::ops::session::reconnect_dropped_sessions(
+                    ctx, &target,
+                ))
+            }
+            _ => update,
+        };
     }
     let Some(pending) = ctx.state.current().pending_session_attach.as_ref() else {
         return Update::none();
@@ -206,6 +216,18 @@ pub(crate) fn attach_failed(ctx: &mut Context<AppRoot>, epoch: u64, message: Str
             message,
         );
         return update;
+    }
+    if was_reconnect
+        && let Some(target) = ctx.state.current().remote_target.clone()
+        && ctx.state.host_list_is_current(&target)
+    {
+        // The host came back while this attempt was running out, and it reports only changes, so
+        // nothing else would start the next one.
+        if unreached.is_some() && ctx.state.current_is_due_for_reconnect() {
+            return crate::ops::session::reconnect_dropped_sessions(ctx, &target);
+        }
+        // It answers and refused. Asking again on each change it reports would not help.
+        ctx.state.current_mut().auto_reconnect_at = Some(std::time::Instant::now());
     }
     if let Some(target) = unreached {
         // The host is down, not the session: say so in the host's words, and let the sidebar and

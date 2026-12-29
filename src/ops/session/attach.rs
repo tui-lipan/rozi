@@ -407,7 +407,9 @@ pub(crate) fn abandon_session_reconnect(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.commands_dirty = true;
     let rearmed = crate::pane::lifecycle::rearm_pane_transitions(ctx.link(), &ctx.state);
     if was_remote {
-        ctx.state.current_mut().connection = crate::state::ConnectionState::Unreachable;
+        let current = ctx.state.current_mut();
+        current.connection = crate::state::ConnectionState::Unreachable;
+        current.reconnect_stopped = true;
         if let Some(target) = ctx.state.current().remote_target.clone() {
             ctx.state.settle_lost_sessions(&target);
         }
@@ -457,16 +459,24 @@ fn attach_command(ctx: &Context<AppRoot>, pending: &crate::state::PendingSession
     }))
 }
 
-/// Bring back the background sessions on `target` whose connection dropped, now that the host
-/// answers. They stay in the background, and nothing on screen changes but their rows.
+/// Bring back the sessions on `target` whose connection dropped, now that the host answers. The
+/// one on screen reconnects in place under its overlay. Those in the background stay there, and
+/// only their rows change.
 ///
 /// Nobody asked, so ssh never prompts: a host that needs an answer leaves its sessions offline
-/// until the user opens one.
-pub(crate) fn reconnect_parked_sessions(
+/// until the user reconnects them.
+pub(crate) fn reconnect_dropped_sessions(
     ctx: &mut Context<AppRoot>,
     target: &crate::session::remote::RemoteTarget,
 ) -> Update {
     let mut update = Update::none();
+    if ctx.state.current().remote_target.as_ref() == Some(target)
+        && ctx.state.current_is_due_for_reconnect()
+    {
+        update = reconnect_after_transport_loss(ctx);
+        ctx.state.current_mut().auto_reconnect_at = Some(std::time::Instant::now());
+        ctx.state.sidebar.invalidate_sessions();
+    }
     for id in ctx.state.parked_sessions_to_reconnect(target) {
         update = update.merge(reconnect_parked_session(ctx, id));
     }
@@ -489,7 +499,7 @@ fn reconnect_parked_session(ctx: &mut Context<AppRoot>, id: crate::state::Attach
         return Update::none();
     };
     request.window = window;
-    attachment.background_reconnect_at = Some(std::time::Instant::now());
+    attachment.auto_reconnect_at = Some(std::time::Instant::now());
     attachment.resize_flush_scheduled = false;
     let pending = crate::state::PendingSessionAttach::new(epoch, request);
     let command = attach_command(ctx, &pending);
@@ -577,9 +587,9 @@ pub(crate) fn reconnect_current_session(ctx: &mut Context<AppRoot>) -> Update {
     )
 }
 
-/// Reconnect after the transport dropped on its own. Nobody is waiting on this attempt, so it must
-/// not open a dialog over the session: an attempt that would need one fails and leaves the session
-/// offline, where Enter retries with prompts allowed.
+/// Reconnect after the transport dropped on its own, at once or when the host answers again. Nobody
+/// is waiting on this attempt, so it must not open a dialog over the session: an attempt that would
+/// need one fails and leaves the session offline, where Enter retries with prompts allowed.
 pub(crate) fn reconnect_after_transport_loss(ctx: &mut Context<AppRoot>) -> Update {
     begin_current_session_reconnect(
         ctx,
@@ -621,7 +631,10 @@ fn begin_current_session_reconnect(
     // A timer from the dead transport carries the previous epoch and will now be ignored. Disarm
     // it so a geometry change during reconnect can schedule a replacement; retained sizes remain
     // queued and are force-flushed when the new client is installed.
-    ctx.state.current_mut().resize_flush_scheduled = false;
+    let current = ctx.state.current_mut();
+    current.resize_flush_scheduled = false;
+    current.auto_reconnect_at = None;
+    current.reconnect_stopped = false;
     ctx.state.commands_dirty = true;
     // The same holds for a pane's open or close transition: arm it again under the new epoch.
     let rearmed = crate::pane::lifecycle::rearm_pane_transitions(ctx.link(), &ctx.state);

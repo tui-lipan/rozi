@@ -1282,39 +1282,48 @@ impl State {
         })
     }
 
-    /// The background sessions on `target` to reconnect without being asked: their connection is
-    /// down, the host's current list does not say they stopped, and this outage has not had its
-    /// try yet.
+    /// Whether to reconnect `attachment` without being asked, now that its host answers: its
+    /// connection is down, the host's current list does not say it stopped, and this outage has
+    /// not had its try yet.
     ///
     /// Sessions a host never lists, temporary ones and other accounts', count too. Reconnecting
     /// only joins a running server, so it finds out about those without starting anything.
-    pub(crate) fn parked_sessions_to_reconnect(
-        &self,
-        target: &crate::session::remote::RemoteTarget,
-    ) -> Vec<AttachmentId> {
+    fn is_due_for_reconnect(&self, attachment: &Attachment) -> bool {
         use crate::session::discovery::DiscoveredSessionStatus as Status;
-        if !self.host_list_is_current(target) {
-            return Vec::new();
-        }
-        let stopped = |name: &str| {
-            self.remote.live_sessions.iter().any(|row| {
+        let (Some(name), Some(target)) = (
+            attachment.session_name.as_deref(),
+            attachment.remote_target.as_ref(),
+        ) else {
+            return false;
+        };
+        attachment.connection_is_down()
+            && !attachment.remote_session_lost
+            && attachment.auto_reconnect_at.is_none()
+            && self.host_list_is_current(target)
+            && !self.remote.live_sessions.iter().any(|row| {
                 row.name == name
                     && row.remote_target.as_ref() == Some(target)
                     && matches!(row.status, Status::Restorable | Status::Unreadable)
             })
-        };
+    }
+
+    /// Whether the session on screen is due for a reconnect nobody asked for. Not after the user
+    /// stopped one, until they start the next.
+    pub(crate) fn current_is_due_for_reconnect(&self) -> bool {
+        !self.attachment.reconnect_stopped && self.is_due_for_reconnect(&self.attachment)
+    }
+
+    /// The background sessions on `target` due for a reconnect nobody asked for.
+    pub(crate) fn parked_sessions_to_reconnect(
+        &self,
+        target: &crate::session::remote::RemoteTarget,
+    ) -> Vec<AttachmentId> {
         let mut ids: Vec<_> = self
             .background
             .iter()
             .filter(|(_, attachment)| {
                 attachment.remote_target.as_ref() == Some(target)
-                    && attachment.connection_is_down()
-                    && !attachment.remote_session_lost
-                    && attachment.background_reconnect_at.is_none()
-                    && attachment
-                        .session_name
-                        .as_deref()
-                        .is_some_and(|name| !stopped(name))
+                    && self.is_due_for_reconnect(attachment)
             })
             .map(|(id, _)| *id)
             .collect();
@@ -1343,7 +1352,10 @@ impl State {
     }
 
     /// Whether the host answered and the sessions listed for it are its latest answer.
-    fn host_list_is_current(&self, target: &crate::session::remote::RemoteTarget) -> bool {
+    pub(crate) fn host_list_is_current(
+        &self,
+        target: &crate::session::remote::RemoteTarget,
+    ) -> bool {
         // Each list replaces the host's agents and a failed poll drops them, so an entry there
         // means the live rows are current.
         self.host_is_reached(target) && self.remote.agents.contains_key(target)

@@ -38,10 +38,10 @@ pub enum LauncherField {
         id: String,
         original: Vec<String>,
     },
-    Name,
-    Command {
-        label: String,
-        original: Option<String>,
+    Custom {
+        name: Box<tui_lipan::TextInput>,
+        original: Option<crate::config::CustomAgentLaunch>,
+        name_error: Option<String>,
     },
 }
 

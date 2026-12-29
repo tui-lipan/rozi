@@ -211,7 +211,7 @@ pub(super) fn new_launcher(ctx: &mut Context<AppRoot>) -> Update {
     if !can_add(&ctx.state) {
         return Update::none();
     }
-    open_editor(ctx, LauncherField::Name, String::new())
+    open_custom_editor(ctx, None)
 }
 
 pub(super) fn choose(ctx: &mut Context<AppRoot>, index: usize) -> Update {
@@ -237,6 +237,8 @@ pub(super) fn choose(ctx: &mut Context<AppRoot>, index: usize) -> Update {
 }
 
 pub(crate) const EDIT_PREFIX: &str = "agent:edit:";
+pub(crate) const NAME_KEY: &str = "rozi-launcher-name";
+pub(crate) const COMMAND_KEY: &str = "rozi-launcher-command";
 pub(crate) const EDITOR_KEY: &str = "rozi-launcher-args";
 
 fn can_edit(state: &State) -> bool {
@@ -304,13 +306,12 @@ fn edit(ctx: &mut Context<AppRoot>, agent: &LaunchableAgent) -> Update {
         return Update::none();
     }
     if let Some(command) = &agent.command {
-        return open_editor(
+        return open_custom_editor(
             ctx,
-            LauncherField::Command {
+            Some(crate::config::CustomAgentLaunch {
                 label: agent.label.clone(),
-                original: Some(command.clone()),
-            },
-            command.clone(),
+                command: command.clone(),
+            }),
         );
     }
     let original = ctx
@@ -332,7 +333,35 @@ fn edit(ctx: &mut Context<AppRoot>, agent: &LaunchableAgent) -> Update {
     )
 }
 
+fn open_custom_editor(
+    ctx: &mut Context<AppRoot>,
+    original: Option<crate::config::CustomAgentLaunch>,
+) -> Update {
+    let name = original
+        .as_ref()
+        .map(|old| old.label.clone())
+        .unwrap_or_default();
+    let command = original
+        .as_ref()
+        .map(|old| old.command.clone())
+        .unwrap_or_default();
+    open_editor(
+        ctx,
+        LauncherField::Custom {
+            name: Box::new(TextInput::new(name)),
+            original,
+            name_error: None,
+        },
+        command,
+    )
+}
+
 fn open_editor(ctx: &mut Context<AppRoot>, field: LauncherField, text: String) -> Update {
+    let key = if matches!(field, LauncherField::Custom { .. }) {
+        NAME_KEY
+    } else {
+        EDITOR_KEY
+    };
     ctx.state.launcher_editor = Some(LauncherEditor {
         epoch: ctx.state.runtime_epoch,
         field,
@@ -340,7 +369,19 @@ fn open_editor(ctx: &mut Context<AppRoot>, field: LauncherField, text: String) -
         error: None,
     });
     ctx.state.sidebar.focused = false;
-    ctx.request_focus(EDITOR_KEY);
+    ctx.request_focus(key);
+    Update::full()
+}
+
+pub(super) fn name_changed(ctx: &mut Context<AppRoot>, event: InputEvent) -> Update {
+    if let Some(editor) = ctx.state.launcher_editor.as_mut()
+        && let LauncherField::Custom {
+            name, name_error, ..
+        } = &mut editor.field
+    {
+        event.apply_to(name);
+        *name_error = None;
+    }
     Update::full()
 }
 
@@ -376,33 +417,46 @@ pub(super) fn save(ctx: &mut Context<AppRoot>) -> Update {
         return cancel(ctx);
     }
     let input = editor.input.text();
-    let result = match &editor.field {
-        LauncherField::Name => {
-            let label = input.trim();
-            let taken = ctx
-                .state
-                .launcher_picker
-                .as_ref()
-                .and_then(|picker| picker.agents.as_ref())
-                .is_some_and(|agents| agents.iter().any(|agent| agent.label == label));
-            if let Err(error) = crate::config::validate_launcher_label(label) {
-                Err(error)
-            } else if taken {
-                Err("A launcher with that name already exists".into())
-            } else {
-                let field = LauncherField::Command {
-                    label: label.to_string(),
-                    original: None,
-                };
-                return open_editor(ctx, field, String::new());
-            }
-        }
-        LauncherField::Command { label, original } => {
+    let mut reveal_new_name = false;
+    let result = match &mut editor.field {
+        LauncherField::Custom {
+            name,
+            original,
+            name_error,
+        } => {
+            let label = name.text().trim();
             let command = input.trim();
-            if original.as_deref() == Some(command) {
+            reveal_new_name = original.as_ref().is_none_or(|old| old.label != label);
+            let taken = reveal_new_name
+                && ctx
+                    .state
+                    .attachment
+                    .launchable_agents
+                    .iter()
+                    .any(|agent| agent.label == label);
+            *name_error = if taken {
+                Some("That name is already in use".into())
+            } else {
+                crate::config::validate_launcher_label(label).err()
+            };
+            editor.error = (command.is_empty() || command.contains(char::is_control))
+                .then(|| "Enter a single-line shell command".into());
+            if name_error.is_some() || editor.error.is_some() {
+                let key = if name_error.is_some() {
+                    NAME_KEY
+                } else {
+                    COMMAND_KEY
+                };
+                ctx.request_focus(key);
+                return Update::full();
+            }
+            if original
+                .as_ref()
+                .is_some_and(|old| old.label == label && old.command == command)
+            {
                 return cancel(ctx);
             }
-            crate::config::persist_custom_launcher(label, original.as_deref(), command)
+            crate::config::persist_custom_launcher(label, original.as_ref(), command)
                 .map(|()| format!("custom:{label}"))
         }
         LauncherField::Arguments { id, original } => {
@@ -420,16 +474,20 @@ pub(super) fn save(ctx: &mut Context<AppRoot>) -> Update {
         Ok(id) => id,
         Err(error) => {
             editor.error = Some(error);
-            ctx.request_focus(EDITOR_KEY);
+            let key = if matches!(editor.field, LauncherField::Custom { .. }) {
+                COMMAND_KEY
+            } else {
+                EDITOR_KEY
+            };
+            ctx.request_focus(key);
             return Update::full();
         }
     };
-    let created = matches!(editor.field, LauncherField::Command { original: None, .. });
     let epoch = editor.epoch;
     if let Some(picker) = ctx.state.launcher_picker.as_mut() {
         picker.agents = None;
         picker.reveal = Some(id);
-        if created {
+        if reveal_new_name {
             picker.query.clear();
         }
     }
@@ -612,7 +670,7 @@ mod tests {
             press(&mut backend, KeyCode::Char('n'), KeyMods::CTRL);
             assert!(matches!(
                 backend.state().launcher_editor.as_ref().unwrap().field,
-                LauncherField::Name
+                LauncherField::Custom { original: None, .. }
             ));
         });
     }
@@ -628,9 +686,10 @@ mod tests {
             backend.set_viewport(Rect {
                 x: 0,
                 y: 0,
-                w: 60,
-                h: 18,
+                w: 42,
+                h: 16,
             });
+            backend.state_mut().config.animations.enabled = false;
             let (client, _outbound) = crate::session::client::SessionClient::test_channel();
             backend.state_mut().current_mut().session_client = Some(client);
             backend
@@ -646,19 +705,55 @@ mod tests {
                 .unwrap();
             backend.render();
             let command = "claude --model opus '/review'";
-            for value in ["Review", command] {
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(NAME_KEY)
+            );
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            let screen = backend.capture_frame().plain_text();
+            for text in [
+                "Name",
+                "printable characters",
+                "Command",
+                "single-line shell command",
+                "save",
+            ] {
+                assert!(screen.contains(text), "missing {text:?} in {screen}");
+            }
+            let type_text = |backend: &mut TestBackend<AppRoot>, value: &str| {
                 for ch in value.chars() {
                     backend
                         .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE))
                         .unwrap();
                     backend.render();
                 }
-                assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
-                backend
-                    .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
-                    .unwrap();
-                backend.render();
-            }
+            };
+            type_text(&mut backend, "Review");
+            backend
+                .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(COMMAND_KEY)
+            );
+            type_text(&mut backend, command);
+            backend
+                .send_key(KeyEvent::new(KeyCode::BackTab, KeyMods::SHIFT))
+                .unwrap();
+            backend.render();
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some(NAME_KEY)
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            backend.render();
             let state = backend.state();
             assert_eq!(state.config.agent_launch.custom[0].command, command);
             assert_eq!(

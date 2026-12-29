@@ -755,14 +755,14 @@ fn toml_value_at<'a>(mut value: &'a toml::Value, path: &[&str]) -> Option<&'a to
 
 pub(crate) fn validate_launcher_label(label: &str) -> Result<(), String> {
     if super::menus::clean_label(label).as_deref() != Some(label) {
-        return Err("Use a name of 1–60 printable characters".into());
+        return Err("Use 1–60 printable characters".into());
     }
     Ok(())
 }
 
 pub(crate) fn persist_custom_launcher(
     label: &str,
-    original: Option<&str>,
+    original: Option<&super::CustomAgentLaunch>,
     command: &str,
 ) -> Result<(), String> {
     let _edit = config_edit_lock();
@@ -776,14 +776,14 @@ pub(crate) fn persist_custom_launcher(
 fn edit_custom_launcher(
     text: &str,
     label: &str,
-    original: Option<&str>,
+    original: Option<&super::CustomAgentLaunch>,
     command: &str,
 ) -> Result<String, String> {
     use toml::Spanned;
 
     #[derive(serde::Deserialize)]
     struct Entry {
-        label: String,
+        label: Spanned<String>,
         command: Spanned<String>,
     }
     #[derive(Default, serde::Deserialize)]
@@ -806,25 +806,45 @@ fn edit_custom_launcher(
         .as_ref()
         .map(|a| a.get_ref().as_slice())
         .unwrap_or_default();
-    let mut matching = entries.iter().enumerate().filter(|(_, entry)| {
-        super::menus::clean_label(&entry.get_ref().label).as_deref() == Some(label)
-    });
     let mut updated = text.to_string();
     let mut expected = toml::from_str::<toml::Value>(text).map_err(|e| e.to_string())?;
-    if let Some(original) = original {
-        let Some((index, entry)) = matching.next() else {
-            return Err("Launcher removed. Reopen the picker.".into());
-        };
-        let old = &entry.get_ref().command;
-        if old.get_ref().trim() != original || matching.next().is_some() {
-            return Err("Launcher changed or duplicated. Check your config.".into());
-        }
-        updated.replace_range(old.span(), &toml_string(command));
-        expected["agent_launch"]["custom"][index]["command"] = command.into();
-    } else {
-        if matching.next().is_some() {
+    let old_name = original.map(|old| old.label.as_str());
+    let mut found = None;
+    for (index, entry) in entries.iter().enumerate() {
+        let name = super::menus::clean_label(entry.get_ref().label.get_ref());
+        if old_name.is_some() && name.as_deref() == old_name {
+            if found.replace((index, entry.get_ref())).is_some() {
+                return Err("Launcher duplicated. Check your config.".into());
+            }
+        } else if name.as_deref() == Some(label) {
             return Err("A launcher with that name already exists".into());
         }
+    }
+    if let Some(original) = original {
+        let Some((index, entry)) = found else {
+            return Err("Launcher removed. Reopen the picker.".into());
+        };
+        if entry.command.get_ref().trim() != original.command {
+            return Err("Launcher changed. Reopen the picker.".into());
+        }
+        // Replace the later value first so the earlier byte range stays valid in either order.
+        let mut changes = [
+            ("label", entry.label.span(), original.label.as_str(), label),
+            (
+                "command",
+                entry.command.span(),
+                original.command.as_str(),
+                command,
+            ),
+        ];
+        changes.sort_by_key(|(_, span, _, _)| std::cmp::Reverse(span.start));
+        for (key, span, old, new) in changes {
+            if old != new {
+                updated.replace_range(span, &toml_string(new));
+                expected["agent_launch"]["custom"][index][key] = new.into();
+            }
+        }
+    } else {
         if entries.len() >= super::agent_launch::MAX_CUSTOM {
             return Err("Too many custom launchers".into());
         }
@@ -2321,15 +2341,24 @@ mod tests {
             let cmd = r#"claude --model opus "/review""#;
             let added = edit(original, "Review", None, cmd).unwrap();
             assert!(edit(&added, "Review", None, "duplicate").is_err());
-            assert!(edit(&added, "Review", Some("stale"), "changed").is_err());
+            let review = |command: &str| crate::config::CustomAgentLaunch {
+                label: "Review".into(),
+                command: command.into(),
+            };
+            assert!(edit(&added, "Renamed", Some(&review("stale")), "changed").is_err());
             let second = edit(&added, "Other", None, "codex").unwrap();
-            let edited = edit(&second, "Review", Some(cmd), "echo '$HOME'").unwrap();
+            assert!(edit(&second, "Other", Some(&review(cmd)), "changed").is_err());
+            let edited = edit(&second, "Deep review", Some(&review(cmd)), "echo '$HOME'").unwrap();
             assert!(edited.contains("# keep"));
             let doc: toml::Value = toml::from_str(&edited).unwrap();
             let entries = doc["agent_launch"]["custom"].as_array().unwrap();
             assert_eq!(
                 entries[entries.len() - 2]["command"].as_str(),
                 Some("echo '$HOME'")
+            );
+            assert_eq!(
+                entries[entries.len() - 2]["label"].as_str(),
+                Some("Deep review")
             );
             assert_eq!(entries.last().unwrap()["label"].as_str(), Some("Other"));
         }

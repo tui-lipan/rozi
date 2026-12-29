@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) use crate::view::{receding_backdrop, receding_tint};
 
-/// Footer hints shared by the single-input prompt overlays (rename pane/workspace/session, save
+/// Footer hints shared by the prompt overlays (rename pane/workspace/session, save
 /// profile) so they read like the command palette instead of a bare dialog.
 ///
 /// A prompt raised from a picker returns to it on Esc, but that goes unsaid: "back esc" is the one
@@ -192,6 +192,19 @@ impl<'a> PromptChrome<'a> {
     }
 }
 
+fn prompt_input(theme: &Theme, input_state: &TextInput) -> Input {
+    Input::bound(input_state)
+        .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
+        .focus_style(
+            Style::new()
+                .bg(theme.surface.element)
+                .patch(input_focus_style(theme)),
+        )
+        .selection_style(theme.text_selection)
+        .width(Length::Flex(1))
+        .border(false)
+}
+
 /// Shared chrome for the single-input prompt overlays so they all read like the command palette:
 /// palette placement/border, no inner input border, a leading gap, and a submit hint footer.
 /// Callers supply only what differs (see [`PromptChrome`], plus the bound state, focus key, and
@@ -227,18 +240,9 @@ pub(super) fn prompt_overlay(
         .map(|document| document.scroll_down.clone());
     let close_on_key = close.clone();
     let submit_on_click = submit.clone();
-    let input = Input::bound(input_state)
+    let input = prompt_input(theme, input_state)
         .placeholder(placeholder)
         .mask(mask)
-        .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-        .focus_style(
-            Style::new()
-                .bg(theme.surface.element)
-                .patch(input_focus_style(theme)),
-        )
-        .selection_style(theme.text_selection)
-        .width(Length::Flex(1))
-        .border(false)
         .padding((0, 1))
         .on_change(ctx.link().callback(on_change))
         .on_key(ctx.link().key_handler(move |key| {
@@ -415,31 +419,112 @@ pub(crate) fn launcher_overlay(
 ) -> Element {
     use crate::ops::context_menu::{ContextMenuMsg, agents::EDITOR_KEY};
     use crate::state::LauncherField;
-    let title;
-    let chrome = match &editor.field {
-        LauncherField::Arguments { id, .. } => {
-            title = format!("Launch arguments · {id}");
-            PromptChrome::new(&title, "No extra arguments", &[("save", "enter")])
-                .detail("Quote values with spaces. Clear to reset in your local config.")
+    match &editor.field {
+        LauncherField::Arguments { id, .. } => prompt_overlay(
+            ctx,
+            PromptChrome::new(
+                &format!("Launch arguments · {id}"),
+                "No extra arguments",
+                &[("save", "enter")],
+            )
+            .detail("Quote values with spaces. Clear to reset in your local config.")
+            .caption(editor.error.as_deref().map(PromptCaption::Note)),
+            &editor.input,
+            EDITOR_KEY,
+            |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),
+            Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
+            Msg::ContextMenu(ContextMenuMsg::LauncherSave),
+        ),
+        LauncherField::Custom {
+            name,
+            name_error,
+            original,
+        } => {
+            use crate::ops::context_menu::agents::{COMMAND_KEY, NAME_KEY};
+            use tui_lipan::{Field, Form};
+            let title = if original.is_some() {
+                "Edit launcher"
+            } else {
+                "New launcher"
+            };
+            let theme = &ctx.state.theme;
+            // Keep both fields and their errors visible inside the palette height cap.
+            let rows = ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100;
+            let field = |key: &'static str,
+                         label: &'static str,
+                         placeholder: &'static str,
+                         value: &TextInput,
+                         error: Option<&str>,
+                         change: fn(InputEvent) -> ContextMenuMsg| {
+                let input = prompt_input(theme, value)
+                    .placeholder(placeholder)
+                    .padding(0)
+                    .on_change(
+                        ctx.link()
+                            .callback(move |event| Msg::ContextMenu(change(event))),
+                    )
+                    .on_key(ctx.link().key_handler(|key| {
+                        if key.is(KeyCode::Esc) {
+                            Some(Msg::ContextMenu(ContextMenuMsg::LauncherCancel))
+                        } else if key.is(KeyCode::Enter) {
+                            Some(Msg::ContextMenu(ContextMenuMsg::LauncherSave))
+                        } else {
+                            None
+                        }
+                    }));
+                let field = Field::new(label)
+                    .padding((0, HINT_PAD_X))
+                    .label_style(fg_only(&theme.primary).bold())
+                    .child(crate::view::scripted(input, key))
+                    .error(error)
+                    .error_style(Style::new().fg(theme.status.warning).italic());
+                if error.is_some() || rows < 11 {
+                    field
+                } else {
+                    field.help(
+                        Divider::horizontal()
+                            .ch('⎺')
+                            .join_frame(false)
+                            .style(fg_only(&theme.border)),
+                    )
+                }
+            };
+            let save = Msg::ContextMenu(ContextMenuMsg::LauncherSave);
+            let form = Form::new()
+                .name(title)
+                .gap(u16::from(rows >= 11))
+                .padding((u16::from(rows >= 12), 0, 0, 0))
+                .child(field(
+                    NAME_KEY,
+                    "Name",
+                    "Review",
+                    name,
+                    name_error.as_deref(),
+                    ContextMenuMsg::LauncherNameChanged,
+                ))
+                .child(field(
+                    COMMAND_KEY,
+                    "Command",
+                    "Shell command",
+                    &editor.input,
+                    editor.error.as_deref(),
+                    ContextMenuMsg::LauncherChanged,
+                ))
+                .child(prompt_hints(
+                    ctx,
+                    &[("save", "enter"), ("next field", "tab")],
+                    &save,
+                ));
+            action_palette(
+                ctx,
+                title,
+                "rozi-launcher-form",
+                Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
+                form,
+                60,
+            )
         }
-        LauncherField::Name => {
-            PromptChrome::new("New launcher", "Name, e.g. Review", &[("next", "enter")])
-        }
-        LauncherField::Command { label, .. } => {
-            title = format!("Launch command · {label}");
-            PromptChrome::new(&title, "Shell command", &[("save", "enter")])
-                .detail("The shell runs this command when you launch it.")
-        }
-    };
-    prompt_overlay(
-        ctx,
-        chrome.caption(editor.error.as_deref().map(PromptCaption::Note)),
-        &editor.input,
-        EDITOR_KEY,
-        |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),
-        Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
-        Msg::ContextMenu(ContextMenuMsg::LauncherSave),
-    )
+    }
 }
 
 pub(crate) fn recording_mark_overlay(ctx: &Context<AppRoot>) -> Element {

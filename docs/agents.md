@@ -39,11 +39,14 @@ Configure launchers** from the pane menu (`Ctrl+A`, then `c`).
 
 - For an installed agent, enter just the arguments, such as `--model opus`. Single or double
   quotes group words into one argument. Backslashes are literal. Clear the field to reset.
-- For a custom launcher, edit the full shell command. To add one, press `Ctrl+N` in the picker,
-  enter a name such as `Review`, press `Enter`, then enter a command such as
-  `claude --model sonnet "/review"`.
+- For a custom launcher, edit **Name** and **Command** in the same dialog. Use `Tab` or
+  `Shift+Tab` to move between them. To add a launcher, press `Ctrl+N` in the picker and
+  enter a name such as `Review` and a shell command such as `claude --model sonnet "/review"`.
+  Renaming a launcher changes its CLI ID. Update scripts that use the old ID, such as
+  `custom:Review`.
 
-Press `Enter` to save. The picker highlights the saved launcher. Press `Enter` again to run it.
+Press `Esc` to cancel or `Enter` to save. The picker highlights the saved launcher.
+Press `Enter` again to run it.
 For installed agents the picker shows an explicit `--model` value when available. It cannot
 tell which model the agent actually uses after startup.
 

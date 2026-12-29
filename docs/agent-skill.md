@@ -17,6 +17,8 @@ a real terminal:
 - start coding agents in other panes, prompt them, wait for them, and read their answers through
   `rozi agents`, or ask them a question and answer theirs without waiting;
 - control a detached named session with `--session`, on this machine or over SSH with `--remote`;
+- open a remote server on your machine with `rozi ports forward`, and ask agents on a
+  [trusted peer](remote.md#cross-machine-agent-peers) with `--peer`;
 - start a session of its own with `rozi sessions new <NAME> --detach --no-resurrect` for test
   runs and captures you did not ask to see, so its panes stay out of your workspaces and it is
   never offered for restoring.

@@ -23,6 +23,7 @@ single command, needs keystrokes, or its result is what the screen looks like.
 | Show the user a live preview beside their work | [`split` in their session](#show-the-user-a-preview) |
 | Screenshot a pane or the whole UI for a report or pull request | `capture-pane --render png`, `capture-ui --render png` |
 | Record a flow and export it as frames, video input, or an asciinema cast | [`record`](#record-a-pane-or-the-ui) |
+| Start a coding agent with the user’s preferences | [`agents available --format json`, then `agents launch <ID>`](#coding-agents-in-panes) |
 | Ask another coding agent, or several in parallel, and get each answer as it arrives | [`agents ask --wait`](#coding-agents-in-panes) as a background command |
 | Type exact input into an agent, such as a slash command | [`agents prompt`](#coding-agents-in-panes) |
 | Read what another pane shows, such as a failing build beside you | `list-panes`, then `capture-pane --scrollback` |
@@ -47,8 +48,8 @@ rozi api schema      # JSON Schema of every control command, response, and event
 rozi api commands    # control commands by id; `rozi api command <ID>` for one's full contract
 ```
 
-`api describe` lists, for example, `session-no-resurrect`, `split-placement`, and `remote-control`
-when the binary supports those features.
+`api describe` lists, for example, `session-no-resurrect`, `split-placement`, `remote-control`,
+and `agent-launch` when the binary supports those features.
 
 Do not run bare `rozi` for discovery. It launches or attaches the TUI. Likewise, `rozi dev` launches
 a UI; `rozi --session dev <COMMAND>` controls the `dev` session server.
@@ -259,22 +260,37 @@ an attached client holds layout control, that client opens the pane instead.
 ## Coding agents in panes
 
 Rozi detects coding-agent CLIs in panes and tracks each one's state: `working`, `blocked`, `idle`,
-`done`, `error` (the run failed), or `unknown`. To delegate, start the agent's CLI in a pane with
-`split`, or with `agents launch <ID>` to use the arguments the user configured (`agents available`
-lists the ids; it takes the options of `split`), wait for Rozi to detect it, then prompt it. Use the `agents` commands rather than scraping
-the screen or typing into an agent pane with `send-keys`:
+`done`, `error` (the run failed), or `unknown`. Use the `agents` commands rather than scraping the
+screen or typing into an agent pane with `send-keys`:
 
 ```bash
-rozi agents list --format json
+rozi agents available --format json     # launchable ids on the target session's host
+rozi agents launch <ID> --cwd <DIR> --format json
+rozi agents list --format json          # agents already running in this session
 rozi agents list --all --format json    # every session and connected host; needs a UI
 rozi agents get --target <PANE_ID> --format json
 rozi agents read --target <PANE_ID> --scrollback 200
 rozi agents wait --target <PANE_ID> --until quiescent --timeout 2m
-rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Fix the failing test and tell me the cause'
+rozi agents ask --ref '<JSON>' --wait --timeout 30m --format text -- 'Fix the failing test and tell me the cause'
 rozi --here agents prompt --ref '<JSON>' --wait turn --timeout 10m '/compact'
 rozi agents response --target <PANE_ID> --format json
 rozi --session dev agents wait --target <PANE_ID> --until quiescent --timeout 2m
 ```
+
+**Launching.** Use the same endpoint throughout (`--here` in your verified session,
+`--session <NAME>` or `--remote <HOST> --session <NAME>`).
+
+1. Before starting a worker, check `agents available --format json`. Choose the requested ID
+   from `data.agents`, including `custom:<label>` entries. Prefer the user's configured launcher
+   when it clearly fits. If the requested choice is missing or ambiguous, say so. Never assume
+   the first entry is preferred or switch models silently.
+2. Run `agents launch <ID> --format json` with that ID and any `split` placement flags. It uses
+   the host's program and `[agent_launch]` arguments. Never evaluate a listed command, search
+   PATH or reconstruct the flags. Only use `split --argv` for an explicitly specified command
+   or a known command on older endpoints without `agent-launch`.
+3. With the new pane's `data.id`, run `agents wait --target <PANE_ID> --until quiescent --timeout 30s`.
+   Check the agent and its state with `agents get --target <PANE_ID> --format json` before sending
+   work. Use its `ref` with `agents ask` so a later occupant cannot receive the request.
 
 **Addressing.** The pane id or the agent's handle always goes after `--target`; `agents get 3` is
 refused. A handle, such as `codex-2` (`handle` in `list` JSON), names one agent for the life of the
@@ -300,8 +316,8 @@ or error), or `gone`.
 - To catch the end of someone else's turn, wait for `quiescent`, not `idle`: an agent that
   reports `done` itself stays `done` on the wire even after the user visits its pane. `quiescent`
   excludes `blocked`.
-- Right after `split`, `wait` waits for the new pane's agent to be detected. `get` and `prompt`
-  refuse a pane with no agent yet.
+- Right after `agents launch` or `split`, `wait` waits for the new pane's agent to be detected.
+  `get` and `prompt` refuse a pane with no agent yet.
 - **Startup prompts.** A CLI opened in a directory it has not seen, such as a new worktree, may ask
   you to trust it or to sign in. `wait`, `ask --wait`, and `await` fail with `agent-blocked` and
   the reason. They briefly allow the state to update after input. An open request stays queued.

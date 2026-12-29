@@ -690,6 +690,11 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if ctx.state.recording_mark.is_some() {
         root = root.child(recording_mark_overlay(ctx));
     }
+    if let Some(editor) = ctx.state.launcher_editor.as_ref() {
+        root = root.child(overlays::launcher_overlay(ctx, editor));
+    } else if let Some(picker) = ctx.state.launcher_picker.as_ref() {
+        root = root.child(overlays::launcher_picker(ctx, picker));
+    }
     if ctx.state.show_profile_picker {
         root = root.child(profile_picker_overlay(ctx));
     }

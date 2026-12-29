@@ -475,6 +475,7 @@ impl Attachment {
     /// ends. A background attachment can then be restored immediately and reconnect in place.
     pub fn mark_disconnected(&mut self) {
         self.connection = ConnectionState::Disconnected;
+        self.launchable_agents.clear();
         self.session_attached = false;
         self.session_client = None;
         self.session_instance = None;

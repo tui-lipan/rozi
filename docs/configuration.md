@@ -1091,7 +1091,8 @@ See [Agent definitions](agents.md).
 
 ## `[agent_launch]`
 
-What **Open agent pane** in the right-click menus and `rozi agents launch` [offer](agents.md#open-an-agent).
+What [Open agent pane](agents.md#open-an-agent) in Commands and the pane menu offers, and
+which launchers `rozi agents launch` can start.
 Agents that are not installed are left out.
 
 | Key | Type | Default | Constraints and behavior |

@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) use crate::view::{receding_backdrop, receding_tint};
 
-/// Footer hints shared by the single-input prompt overlays (rename pane/workspace/session, save
+/// Footer hints shared by the prompt overlays (rename pane/workspace/session, save
 /// profile) so they read like the command palette instead of a bare dialog.
 ///
 /// A prompt raised from a picker returns to it on Esc, but that goes unsaid: "back esc" is the one
@@ -192,6 +192,19 @@ impl<'a> PromptChrome<'a> {
     }
 }
 
+pub(super) fn prompt_input(theme: &Theme, input_state: &TextInput) -> Input {
+    Input::bound(input_state)
+        .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
+        .focus_style(
+            Style::new()
+                .bg(theme.surface.element)
+                .patch(input_focus_style(theme)),
+        )
+        .selection_style(theme.text_selection)
+        .width(Length::Flex(1))
+        .border(false)
+}
+
 /// Shared chrome for the single-input prompt overlays so they all read like the command palette:
 /// palette placement/border, no inner input border, a leading gap, and a submit hint footer.
 /// Callers supply only what differs (see [`PromptChrome`], plus the bound state, focus key, and
@@ -227,18 +240,9 @@ pub(super) fn prompt_overlay(
         .map(|document| document.scroll_down.clone());
     let close_on_key = close.clone();
     let submit_on_click = submit.clone();
-    let input = Input::bound(input_state)
+    let input = prompt_input(theme, input_state)
         .placeholder(placeholder)
         .mask(mask)
-        .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-        .focus_style(
-            Style::new()
-                .bg(theme.surface.element)
-                .patch(input_focus_style(theme)),
-        )
-        .selection_style(theme.text_selection)
-        .width(Length::Flex(1))
-        .border(false)
         .padding((0, 1))
         .on_change(ctx.link().callback(on_change))
         .on_key(ctx.link().key_handler(move |key| {
@@ -407,6 +411,77 @@ pub(crate) fn rename_overlay(ctx: &Context<AppRoot>) -> Element {
         Msg::CloseRenamePane,
         Msg::SubmitRenamePane,
     )
+}
+
+pub(crate) fn launcher_overlay(
+    ctx: &Context<AppRoot>,
+    editor: &crate::state::LauncherEditor,
+) -> Element {
+    use crate::ops::context_menu::{ContextMenuMsg, agents::EDITOR_KEY};
+    use crate::state::LauncherField;
+    match &editor.field {
+        LauncherField::Arguments { id, .. } => prompt_overlay(
+            ctx,
+            PromptChrome::new(
+                &format!("Launch arguments · {id}"),
+                "No extra arguments",
+                &[("save", "enter")],
+            )
+            .detail("Quote values with spaces. Clear to reset in your local config.")
+            .caption(editor.error.as_deref().map(PromptCaption::Note)),
+            &editor.input,
+            EDITOR_KEY,
+            |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),
+            Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
+            Msg::ContextMenu(ContextMenuMsg::LauncherSave),
+        ),
+        LauncherField::Custom {
+            name,
+            name_error,
+            original,
+        } => {
+            use crate::ops::context_menu::agents::{COMMAND_KEY, NAME_KEY};
+            let title = if original.is_some() {
+                "Edit launcher"
+            } else {
+                "New launcher"
+            };
+            let form = super::form::CompactForm::new(
+                ctx,
+                title,
+                9,
+                Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
+                "save",
+                Msg::ContextMenu(ContextMenuMsg::LauncherSave),
+            );
+            let name_input = form
+                .input(name, "Code review", |event| {
+                    Msg::ContextMenu(ContextMenuMsg::LauncherNameChanged(event))
+                })
+                .on_focus(ctx.link().callback(|_| Msg::RefreshPaintLayers));
+            let command_input = form
+                .input(
+                    &editor.input,
+                    r#"claude --model sonnet "/review""#,
+                    |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),
+                )
+                .on_focus(ctx.link().callback(|_| Msg::RefreshPaintLayers));
+            let command_active = ctx.has_focus_within_key(COMMAND_KEY);
+            form.row(
+                "Name",
+                !command_active,
+                crate::view::scripted(name_input, NAME_KEY),
+            )
+            .row(
+                "Command",
+                command_active,
+                crate::view::scripted(command_input, COMMAND_KEY),
+            )
+            .warning(name_error.as_deref())
+            .warning(editor.error.as_deref())
+            .render("rozi-launcher-form")
+        }
+    }
 }
 
 pub(crate) fn recording_mark_overlay(ctx: &Context<AppRoot>) -> Element {

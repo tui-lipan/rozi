@@ -167,6 +167,7 @@ These actions are available in the command palette, and you can bind them under 
 
 - `split-right`, `split-down`, which split the focused pane in that direction in Dwindle and open
   a new pane elsewhere
+- `open-agent-pane` to [choose an agent to start](agents.md#open-an-agent) on the session host
 - `toggle-pane-synchronization`
 - `toggle-pane-logging`
 - `restore-pane-size` (listed only while another client borrows the focused pane's size); see

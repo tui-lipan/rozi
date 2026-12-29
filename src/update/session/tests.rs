@@ -1970,6 +1970,32 @@ fn first_relayed_lift_arms_tile_animation_and_abnormal_clear_snaps_the_pane() {
 }
 
 #[test]
+fn disconnect_dismisses_the_launcher_picker_waiting_for_the_old_server() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = follower_backend();
+        let (client, _rx) = SessionClient::test_channel();
+        let epoch = backend.state().runtime_epoch;
+        let current = backend.state_mut().current_mut();
+        current.session_name = Some("dev".into());
+        current.session_client = Some(client);
+        current.session_attached = true;
+        current.pending_session_attach = None;
+        backend
+            .update_level(Msg::RunAction(crate::input::Action::OpenAgentPane))
+            .unwrap();
+        assert!(backend.state().launcher_picker.is_some());
+        backend
+            .update_level(Msg::SessionDisconnected {
+                epoch,
+                name: "dev".into(),
+            })
+            .unwrap();
+        assert_ne!(backend.state().runtime_epoch, epoch);
+        assert!(backend.state().launcher_picker.is_none());
+    });
+}
+
+#[test]
 fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes() {
     // Renders the whole app, a view tree deeper than the default test stack holds.
     crate::test_support::on_large_stack(

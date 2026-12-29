@@ -362,6 +362,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::OpenSessionPicker
                 | Action::CycleSession(_)
                 | Action::PreviousSession
+                | Action::OpenAgentPane
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
                 | Action::FocusNextAgentNeedingAttention
@@ -700,6 +701,7 @@ fn dispatch_action(
         Action::CycleSession(forward) => crate::ops::session::switch_to_neighbour(ctx, forward),
         Action::PreviousSession => crate::ops::session::switch_to_previous(ctx),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
+        Action::OpenAgentPane => crate::ops::context_menu::agents::open_picker(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
         Action::OpenAgentConversations => crate::ops::agent_conversations::open(ctx),
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
@@ -891,6 +893,7 @@ fn closes_settings(action: Action) -> bool {
             | Action::ApplyProfile
             | Action::OpenSessionPicker
             | Action::OpenPorts
+            | Action::OpenAgentPane
             | Action::OpenAgentPicker
             | Action::OpenAgentConversations
             | Action::OpenAgentPeers
@@ -932,6 +935,8 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.rename_session = None;
     ctx.state.save_profile_prompt = None;
     ctx.state.recording_mark = None;
+    ctx.state.launcher_editor = None;
+    ctx.state.launcher_picker = None;
     ctx.state.show_profile_picker = false;
     ctx.state.profile_picker = None;
     ctx.state.worktree_picker = None;

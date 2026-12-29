@@ -32,6 +32,7 @@ mod commands;
 mod common;
 mod confirm;
 mod extensions;
+mod form;
 mod git_diff;
 pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;
@@ -58,7 +59,7 @@ mod worktrees;
 
 pub(crate) use agent_conversations::agent_conversations_overlay;
 pub(crate) use agents::agent_picker_overlay;
-pub(crate) use commands::palette_overlay;
+pub(crate) use commands::{launcher_picker, palette_overlay};
 pub(crate) use confirm::{DIALOG_AFFIRM, DIALOG_REFUSE};
 pub(crate) use extensions::{
     extension_detail_overlay, extension_install_progress_overlay, extensions_overlay,
@@ -71,8 +72,8 @@ pub(crate) use pick::{pick_overlay, pick_prompt_overlay};
 pub(crate) use ports::ports_overlay;
 pub(crate) use profiles::profile_picker_overlay;
 pub(crate) use prompts::{
-    askpass_overlay, extension_install_prompt_overlay, recording_mark_overlay, rename_overlay,
-    rename_session_overlay, save_profile_overlay,
+    askpass_overlay, extension_install_prompt_overlay, launcher_overlay, recording_mark_overlay,
+    rename_overlay, rename_session_overlay, save_profile_overlay,
 };
 pub(crate) use relaunch::relaunch_overlay;
 pub(crate) use release_notes::release_notes_overlay;

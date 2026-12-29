@@ -312,6 +312,22 @@ fn dialogs() {
     prompt.dispatch(Msg::RunAction(Action::RenamePane)).unwrap();
     write(&mut prompt, "text-prompt");
 
+    let mut launcher = backend();
+    launcher.state_mut().launcher_picker = Some(rozi::state::LauncherPicker {
+        epoch: launcher.state().runtime_epoch,
+        agents: Some(Vec::new()),
+        query: String::new(),
+        selected: None,
+        reveal: None,
+    });
+    launcher.render();
+    launcher
+        .send_key(KeyEvent::new(KeyCode::Char('n'), KeyMods::CTRL))
+        .unwrap();
+    launcher.render();
+    launcher.send_key(key(KeyCode::Tab)).unwrap();
+    write(&mut launcher, "compact-form");
+
     let mut dialog = backend();
     // Reset all asks only when there is an override to remove.
     dialog.state_mut().config.key_sources.insert(

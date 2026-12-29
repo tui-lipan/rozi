@@ -474,6 +474,16 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
                 .iter()
                 .any(|client| client.id != shared.client_id)
         }),
+        Action::OpenAgentPane => {
+            shared.is_none_or(|shared| !shared.read_only)
+                && state
+                    .current()
+                    .session_client
+                    .as_ref()
+                    .is_some_and(|client| {
+                        client.supports(crate::session::protocol::Capability::AgentLaunch)
+                    })
+        }
         Action::OpenSharing => state.current().session_attached,
         // A disabled shortcut does not match, so the key reaches a full-screen program instead.
         Action::ScrollPageUp
@@ -1733,10 +1743,11 @@ mod tests {
 
         let panes = actions("Panes");
         assert_eq!(
-            &panes[..6],
+            &panes[..7],
             &[
                 Action::Spawn,
                 Action::SpawnFloat,
+                Action::OpenAgentPane,
                 Action::Split(crate::layout::model::SplitAxis::Horizontal),
                 Action::Split(crate::layout::model::SplitAxis::Vertical),
                 Action::Close,
@@ -2121,6 +2132,28 @@ mod tests {
     }
 
     #[test]
+    fn opening_an_agent_pane_requires_a_writable_session_with_launch_support() {
+        use crate::session::protocol::{Capabilities, Capability};
+
+        let mut state = shared_state(1, 1, false, 1);
+        let visible = |state: &State| palette_visible(Action::OpenAgentPane, state);
+        assert!(!visible(&state));
+
+        let (client, _outbound) = crate::session::client::SessionClient::test_channel();
+        let older = Capabilities::current().without(Capability::AgentLaunch);
+        state.current_mut().session_client = Some(client.clone().with_capabilities(older));
+        assert!(!visible(&state));
+
+        state.current_mut().session_client = Some(client);
+        assert!(visible(&state));
+        state.scratch_visible = true;
+        assert!(!visible(&state));
+        state.scratch_visible = false;
+        state.current_mut().shared.as_mut().unwrap().read_only = true;
+        assert!(!visible(&state));
+    }
+
+    #[test]
     fn recording_commands_need_a_writable_session_and_follow_the_focused_pane() {
         let mut state = State::new(Config::default(), Theme::default());
         let available = |state: &State| {
@@ -2304,9 +2337,10 @@ mod tests {
         assert_eq!(capability_disabled_reason(required, None), None);
         assert_eq!(capability_disabled_reason(None, Some(&without)), None);
         // Every built-in action is baseline of this wire generation, except those that need a
-        // newer session: listing the requests only it sends, sharing, and minimizing.
+        // newer session: finding launchers, listing requests, sharing, and minimizing.
         for command in crate::commands::BUILTIN_COMMANDS {
             let expected = match command.action {
+                crate::input::Action::OpenAgentPane => Some(Capability::AgentLaunch),
                 crate::input::Action::OpenAgentConversations => {
                     Some(Capability::AgentRequestUpdates)
                 }

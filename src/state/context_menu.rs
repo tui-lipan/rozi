@@ -23,6 +23,35 @@ pub struct ContextMenuState {
     pub agents: Vec<crate::control::LaunchableAgent>,
 }
 
+/// The keyboard picker waits for a fresh host list and keeps that snapshot while filtering.
+pub struct LauncherPicker {
+    pub epoch: super::AttachmentId,
+    pub agents: Option<Vec<crate::control::LaunchableAgent>>,
+    pub query: String,
+    pub selected: Option<usize>,
+    /// Restore the edited launcher by ID once the host returns the refreshed list.
+    pub reveal: Option<String>,
+}
+
+pub enum LauncherField {
+    Arguments {
+        id: String,
+        original: Vec<String>,
+    },
+    Custom {
+        name: Box<tui_lipan::TextInput>,
+        original: Option<crate::config::CustomAgentLaunch>,
+        name_error: Option<String>,
+    },
+}
+
+pub struct LauncherEditor {
+    pub epoch: super::AttachmentId,
+    pub field: LauncherField,
+    pub input: tui_lipan::TextInput,
+    pub error: Option<String>,
+}
+
 /// A row or submenu contributed to the open menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContributedMenu {

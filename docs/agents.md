@@ -26,35 +26,66 @@ palette lists it only while a pane other than the focused one is blocked.
 
 ## Open an agent
 
-Right-click a pane, an empty workspace, or the background of a
+Press `Ctrl+A`, then `p` and choose **Open agent pane…**. Type to filter the launchers on the
+session host and press `Enter` to open one beside the focused pane. To jump to an agent already
+running, use [Agents](sessions.md#go-to-an-agent) instead.
+
+You can also right-click a pane, an empty workspace, or the background of a
 [Spatial](layouts-and-panes.md#spatial) one and choose **Open agent pane** to start one of the
 installed agents. It opens beside that pane and in its directory, or at that spot in Spatial. The scratchpad's menu does not offer it.
 
-From a script, list what can start and open one by its id:
+Highlight a launcher and press `Ctrl+E` to edit it. You can also choose **Open agent pane →
+Configure launchers** from the pane menu (`Ctrl+A`, then `c`).
+
+- For an installed agent, enter just the arguments, such as `--model opus`. Single or double
+  quotes group words into one argument. Backslashes are literal. Clear the field to reset.
+- For a custom launcher, edit **Name** and **Command** in the same dialog. Use `Tab` or
+  `Shift+Tab` to move between them. To add a launcher, press `Ctrl+N` in the picker and
+  enter a name such as `Review` and a shell command such as `claude --model sonnet "/review"`.
+  Renaming a launcher changes its CLI ID. Update scripts that use the old ID, such as
+  `custom:Review`.
+
+Press `Esc` to cancel or `Enter` to save. The picker highlights the saved launcher.
+Press `Enter` again to run it.
+For installed agents the picker shows an explicit `--model` value when available. It cannot
+tell which model the agent actually uses after startup.
+
+The editor writes the local client's config. It is available for matching local launchers in
+writable sessions you own. For a remote session or a server using another config file, edit
+`[agent_launch]` in the server's config directly.
+
+### Launch from a script
+
+Use `agents available` to find launchers on the session host. [`agents list`](#inspect-and-wait-for-agents)
+shows agents already running. Pass an ID from `data.agents` to `agents launch` on the same session.
 
 ```bash
-rozi agents available
-rozi agents launch codex --cwd ~/src/app --focus
+rozi --session dev agents available --format json
+rozi --session dev agents launch codex --cwd ~/src/app --format json
 ```
 
-`agents launch` takes the same placement options as [`split`](control.md#commands), and like `split`
-it leaves focus where it is unless you pass `--focus`.
+`agents launch` accepts the placement options of [`split`](control.md#commands) except `--argv`.
+It leaves focus where it is unless you pass `--focus`. The returned `data.id` identifies the new pane.
+[Wait for the agent](#inspect-and-wait-for-agents) before sending work.
 
-rozi looks for each agent on the `PATH` of the session server and in the usual install directories,
-such as `~/.local/bin`. Choose which agents to offer, give them arguments, or add entries of your own
-in [`[agent_launch]`](configuration.md#agent_launch):
+rozi looks for programs on the session server's `PATH` and in common install directories such as
+`~/.local/bin`. Choose which ones to offer and how to start them in
+[`[agent_launch]`](configuration.md#agent_launch).
 
 ```toml
 [agent_launch]
 agents = ["claude", "codex"]
-custom = [{ label = "Review", command = 'claude "/review"' }]
+custom = [{ label = "Review", command = 'claude --model sonnet "/review"' }]
 
 [agent_launch.args]
 claude = ["--model", "opus"]
 ```
 
-The host the session runs on decides: a [remote session](remote.md) starts that host's agents with
-that host's config. To open agents in a floating pane or another workspace, add a
+Here `agents launch claude` passes `--model opus` directly to Claude Code.
+`agents launch custom:Review` runs the separate command through `command_shell`.
+Custom entries appear even when their program is missing and have their own arguments.
+
+To open agents in a floating pane or another workspace, add a
 [rule](configuration.md#rules) that matches the command.
 
 ## Add an agent
@@ -364,7 +395,7 @@ saw the agent working. Mark finished runs as looked at from a script or remote c
 `rozi agents seen --target <PANE_OR_HANDLE>` (or `--ref '<json>'`), optionally capped at `--runs N`
 so a run finishing meanwhile stays unseen.
 
-For agent automation, discover agents with `rozi --here agents list --format json`, save the
+For agent automation, discover running agents with `rozi --here agents list --format json`, save the
 chosen `ref`, and keep using `--ref`. To react when an agent starts, blocks, or finishes instead of
 polling, subscribe to the [`agent-state-changed`](hooks.md#events-and-fields) event, which carries
 the same `ref`. `rozi context --format json` verifies your own pane and session; see
@@ -422,9 +453,9 @@ An agent at a folder-trust or sign-in prompt cannot start, so a wait for any sta
 or `gone` fails with `agent-blocked`. If you just typed into the prompt, the wait gives the agent
 a moment to update its state. Approvals and questions keep the wait going.
 
-Waiting on a pane whose agent has not been detected yet, such as one you just opened with `split`,
-waits for the agent to appear. `gone` answers at once for a pane with no agent. Use `--format json`
-for stable responses and error codes.
+Waiting on a pane whose agent has not been detected yet, such as one you just opened with
+`agents launch` or `split`, waits for the agent to appear. `gone` answers at once for a pane with no agent.
+Use `--format json` for stable responses and error codes.
 
 ### Send a prompt safely
 

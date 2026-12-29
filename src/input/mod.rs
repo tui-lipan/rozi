@@ -15,6 +15,8 @@ pub enum Action {
     Spawn,
     /// Spawn a new pane already floating, centered on the mouse pointer.
     SpawnFloat,
+    /// Choose an agent to start in a new pane on the session host.
+    OpenAgentPane,
     /// Split the focused pane along this axis: `Horizontal` opens the new pane to its right,
     /// `Vertical` below it. Only Dwindle has splits to choose; elsewhere it acts as [`Self::Spawn`].
     Split(SplitAxis),
@@ -211,6 +213,7 @@ pub enum Action {
 const BINDABLE_ACTIONS: &[Action] = &[
     Action::Spawn,
     Action::SpawnFloat,
+    Action::OpenAgentPane,
     Action::Split(SplitAxis::Horizontal),
     Action::Split(SplitAxis::Vertical),
     Action::RespawnPane,
@@ -379,6 +382,7 @@ impl Action {
         Some(match self {
             Action::Spawn => "spawn",
             Action::SpawnFloat => "spawn-float",
+            Action::OpenAgentPane => "open-agent-pane",
             Action::Split(SplitAxis::Horizontal) => "split-right",
             Action::Split(SplitAxis::Vertical) => "split-down",
             Action::RespawnPane => "respawn-pane",
@@ -563,6 +567,7 @@ impl Action {
     /// negotiated [`crate::session::protocol::Capability`].
     pub const fn required_capability(self) -> Option<crate::session::protocol::Capability> {
         match self {
+            Action::OpenAgentPane => Some(crate::session::protocol::Capability::AgentLaunch),
             // Listed from the requests the session sends, which an older server never does.
             Action::OpenAgentConversations => {
                 Some(crate::session::protocol::Capability::AgentRequestUpdates)

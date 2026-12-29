@@ -100,6 +100,53 @@ fn agents_launch_opens_what_the_servers_config_offers() {
     assert!(!ok, "{refused}");
     let error = refused["error"].as_str().unwrap();
     assert!(error.contains("`custom:Review`"), "{error}");
+
+    // Change the model after discovery. A detached launch must read the new arguments from the
+    // session host and preserve each one literally. The stand-in prints its argv and stays open.
+    #[cfg(unix)]
+    {
+        let save_model = |model: &str| {
+            let text = format!(
+                r#"
+                [[agents]]
+                id = "probe"
+                match = {{ names = ["rozi-probe"] }}
+                launch = ["sh"]
+
+                [agent_launch]
+                agents = ["probe"]
+                args.probe = ["-c", 'printf "<%s>" "$@"; read answer', "probe", "--model", "{model}", "$HOME path"]
+                "#
+            );
+            std::fs::write(&config, text).unwrap();
+        };
+        save_model("first");
+        let (ok, listed) = run(&["available", "--format", "json"]);
+        assert!(ok, "{listed}");
+        let probe = &listed["data"]["agents"][0];
+        assert_eq!(probe["id"], "probe");
+        let argv = probe["argv"].as_array().unwrap();
+        assert_eq!(&argv[4..], ["--model", "first", "$HOME path"]);
+
+        save_model("second");
+        let (ok, opened) = run(&["launch", "probe"]);
+        assert!(ok, "{opened}");
+        let captured = cli(&root)
+            .args([
+                "--session",
+                server.session(),
+                "capture-pane",
+                "--target",
+                &opened["data"]["id"].to_string(),
+                "--wait-for",
+                "<--model><second><$HOME path>",
+                "--timeout",
+                &format!("{}s", common::io_timeout().as_secs()),
+            ])
+            .output()
+            .unwrap();
+        assert!(captured.status.success(), "{captured:?}");
+    }
     std::fs::remove_file(config).unwrap();
 }
 

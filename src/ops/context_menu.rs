@@ -52,6 +52,16 @@ pub enum ContextMenuMsg {
     WorkspaceBackground(crate::state::WorkspaceId, (u16, u16)),
     /// A pane's terminal reported its mouse selection.
     PaneSelection(PaneId, u64, Option<TerminalSelection>),
+    LauncherChoose(usize),
+    LauncherQuery(Arc<str>),
+    LauncherSelect(usize),
+    LauncherEdit(usize),
+    LauncherNew,
+    LauncherBack,
+    LauncherNameChanged(InputEvent),
+    LauncherChanged(InputEvent),
+    LauncherSave,
+    LauncherCancel,
     Activate(Arc<str>),
     Close,
 }
@@ -99,6 +109,26 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
             // Nothing on screen reads it until a menu opens.
             Update::none()
         }
+        ContextMenuMsg::LauncherChoose(index) => agents::choose(ctx, index),
+        ContextMenuMsg::LauncherQuery(query) => {
+            if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+                picker.query = query.to_string();
+            }
+            Update::full()
+        }
+        ContextMenuMsg::LauncherSelect(index) => {
+            if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+                picker.selected = Some(index);
+            }
+            Update::full()
+        }
+        ContextMenuMsg::LauncherEdit(index) => agents::edit_selected(ctx, index),
+        ContextMenuMsg::LauncherNew => agents::new_launcher(ctx),
+        ContextMenuMsg::LauncherBack => agents::back(ctx),
+        ContextMenuMsg::LauncherNameChanged(event) => agents::name_changed(ctx, event),
+        ContextMenuMsg::LauncherChanged(event) => agents::changed(ctx, event),
+        ContextMenuMsg::LauncherSave => agents::save(ctx),
+        ContextMenuMsg::LauncherCancel => agents::cancel(ctx),
         ContextMenuMsg::Activate(entry) => activate(ctx, &entry),
         ContextMenuMsg::Close => close(ctx),
     }

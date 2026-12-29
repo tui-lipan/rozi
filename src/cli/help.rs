@@ -429,7 +429,15 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
         rows: &[
             row(
                 "agents list [--format text|json]",
-                "List semantic agent occupants",
+                "List agents already running in this session",
+            ),
+            row(
+                "agents available [--format text|json]",
+                "List launch IDs and commands on the session host",
+            ),
+            row(
+                "agents launch <ID> [--cwd <DIR>] [--focus]",
+                "Start a listed ID with its saved arguments",
             ),
             row(
                 "agents get --target <PANE> [--format text|json]",

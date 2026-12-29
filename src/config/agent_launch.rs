@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 /// Entries `[[agent_launch.custom]]` may add.
-const MAX_CUSTOM: usize = 32;
+pub(super) const MAX_CUSTOM: usize = 32;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AgentLaunchConfig {
@@ -14,6 +14,12 @@ pub struct AgentLaunchConfig {
     /// Arguments an agent starts with, by its id.
     pub args: BTreeMap<String, Vec<String>>,
     pub custom: Vec<CustomAgentLaunch>,
+}
+
+impl AgentLaunchConfig {
+    pub(crate) fn can_add_custom(&self) -> bool {
+        self.custom.len() < MAX_CUSTOM
+    }
 }
 
 /// An entry of the user's own, run through `command_shell`.

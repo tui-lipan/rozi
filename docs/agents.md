@@ -34,13 +34,18 @@ You can also right-click a pane, an empty workspace, or the background of a
 [Spatial](layouts-and-panes.md#spatial) one and choose **Open agent pane** to start one of the
 installed agents. It opens beside that pane and in its directory, or at that spot in Spatial. The scratchpad's menu does not offer it.
 
-To change how an installed agent starts, press `Ctrl+E` in the launcher picker and choose the
-agent. You can also choose **Open agent pane → Configure launchers** from the pane menu
-(`Ctrl+A`, then `c`). Enter just the arguments,
-such as `--model opus`. Single or double quotes group words into one argument. Backslashes are
-literal. Press `Enter` to save or clear the field and save to reset. Changes apply to future launches.
-The menu shows an explicit `--model` value when available. It cannot tell which model the agent
-actually uses after startup.
+Highlight a launcher and press `Ctrl+E` to edit it. You can also choose **Open agent pane →
+Configure launchers** from the pane menu (`Ctrl+A`, then `c`).
+
+- For an installed agent, enter just the arguments, such as `--model opus`. Single or double
+  quotes group words into one argument. Backslashes are literal. Clear the field to reset.
+- For a custom launcher, edit the full shell command. To add one, press `Ctrl+N` in the picker,
+  enter a name such as `Review`, press `Enter`, then enter a command such as
+  `claude --model sonnet "/review"`.
+
+Press `Enter` to save. The picker highlights the saved launcher. Press `Enter` again to run it.
+For installed agents the picker shows an explicit `--model` value when available. It cannot
+tell which model the agent actually uses after startup.
 
 The editor writes the local client's config. It is available for matching local launchers in
 writable sessions you own. For a remote session or a server using another config file, edit

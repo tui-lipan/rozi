@@ -135,54 +135,78 @@ pub(crate) fn launcher_picker(
     ctx: &Context<AppRoot>,
     picker: &crate::state::LauncherPicker,
 ) -> Element {
-    use crate::ops::context_menu::{
-        ContextMenuMsg,
-        agents::{CONFIGURE_KEY, PICKER_KEY, editable},
-    };
+    use crate::ops::context_menu::{ContextMenuMsg, agents};
     use crate::view::context_menu::{launcher_detail, launcher_label};
 
-    let mut entries = Vec::new();
-    let mut can_configure = false;
-    for (index, agent) in picker.agents.iter().flatten().enumerate() {
-        let local = editable(&ctx.state, agent);
-        if picker.configuring && !local {
-            continue;
-        }
-        can_configure |= local;
-        let mut item = SearchEntry::item(launcher_label(agent), index);
-        if let Some(detail) = launcher_detail(agent) {
-            item = item.description(picker_description(detail));
-        }
-        entries.push(item);
+    let agents = picker.agents.as_deref().unwrap_or_default();
+    let rows: Vec<_> = agents
+        .iter()
+        .enumerate()
+        .map(|(index, agent)| {
+            let mut item = SearchItem::new(launcher_label(agent), index);
+            if let Some(detail) = launcher_detail(agent) {
+                item = item.description(picker_description(detail));
+            }
+            item
+        })
+        .collect();
+    // The edit shortcut must never reach a hidden row, including when a filter has no matches.
+    let visible = rank_search_palette_indices_with_mode(
+        &rows,
+        &picker.query,
+        tui_lipan::SearchMatchMode::Hybrid,
+        |_, _, score| score as f64,
+    );
+    let selected = picker
+        .selected
+        .filter(|i| visible.contains(i))
+        .or_else(|| visible.first().copied());
+    let mut actions = Vec::new();
+    if let Some(index) = selected
+        && agents::editable(&ctx.state, &agents[index])
+    {
+        actions.push(OverlayAction::new(
+            "ctrl-e",
+            "edit",
+            Msg::ContextMenu(ContextMenuMsg::LauncherEdit(index)),
+            true,
+        ));
     }
+    actions.push(OverlayAction::new(
+        "ctrl-n",
+        "new",
+        Msg::ContextMenu(ContextMenuMsg::LauncherNew),
+        agents::can_add(&ctx.state),
+    ));
     let empty = if picker.agents.is_none() {
         "Looking for agents…"
-    } else if entries.is_empty() {
+    } else if rows.is_empty() {
         "No agents available on this host"
     } else {
         "No matches"
     };
-    let (title, key) = if picker.configuring {
-        ("Configure launchers", CONFIGURE_KEY)
-    } else {
-        ("Open agent pane", PICKER_KEY)
-    };
     OverlayPalette::new(
-        title,
-        key,
+        "Open agent pane",
+        agents::PICKER_KEY,
         Msg::ContextMenu(ContextMenuMsg::LauncherBack),
         60,
     )
-    .entries(entries)
+    .entries(rows.into_iter().map(SearchEntry::Item).collect())
+    // A custom command can have the same display name as an installed agent.
+    .item_key(|item| item.value.to_string().into())
     .placeholder("Search launchers…")
+    .initial_query(picker.query.clone())
+    .selected(selected)
     .empty_text(empty)
     .preserve_groups(false)
-    .actions(vec![OverlayAction::new(
-        "ctrl-e",
-        "configure launchers",
-        Msg::ContextMenu(ContextMenuMsg::LauncherConfigure),
-        can_configure && !picker.configuring,
-    )])
+    .actions(actions)
+    .on_query_change(
+        ctx.link()
+            .callback(|query| Msg::ContextMenu(ContextMenuMsg::LauncherQuery(query))),
+    )
+    .on_select(ctx.link().callback(|event: SearchEvent<usize>| {
+        Msg::ContextMenu(ContextMenuMsg::LauncherSelect(event.item.value))
+    }))
     .on_activate(ctx.link().callback(|event: SearchEvent<usize>| {
         Msg::ContextMenu(ContextMenuMsg::LauncherChoose(event.item.value))
     }))
@@ -207,7 +231,12 @@ pub(super) fn command_entries_with_groups<T>(
 
 pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
     match id {
-        "open-agent-pane" => alias_list(&["launch agent", "new agent", "configure launchers"]),
+        "open-agent-pane" => alias_list(&[
+            "launch agent",
+            "new agent",
+            "configure launchers",
+            "new launcher",
+        ]),
         "pair-phone" => alias_list(&["mobile", "android", "qr code", "connect phone", "rozi pair"]),
         "extensions" => alias_list(&["plugins", "addons", "extension manager"]),
         "settings" => alias_list(&[

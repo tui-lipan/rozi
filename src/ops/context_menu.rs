@@ -53,7 +53,10 @@ pub enum ContextMenuMsg {
     /// A pane's terminal reported its mouse selection.
     PaneSelection(PaneId, u64, Option<TerminalSelection>),
     LauncherChoose(usize),
-    LauncherConfigure,
+    LauncherQuery(Arc<str>),
+    LauncherSelect(usize),
+    LauncherEdit(usize),
+    LauncherNew,
     LauncherBack,
     LauncherChanged(InputEvent),
     LauncherSave,
@@ -106,7 +109,20 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
             Update::none()
         }
         ContextMenuMsg::LauncherChoose(index) => agents::choose(ctx, index),
-        ContextMenuMsg::LauncherConfigure => agents::configure(ctx),
+        ContextMenuMsg::LauncherQuery(query) => {
+            if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+                picker.query = query.to_string();
+            }
+            Update::full()
+        }
+        ContextMenuMsg::LauncherSelect(index) => {
+            if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+                picker.selected = Some(index);
+            }
+            Update::full()
+        }
+        ContextMenuMsg::LauncherEdit(index) => agents::edit_selected(ctx, index),
+        ContextMenuMsg::LauncherNew => agents::new_launcher(ctx),
         ContextMenuMsg::LauncherBack => agents::back(ctx),
         ContextMenuMsg::LauncherChanged(event) => agents::changed(ctx, event),
         ContextMenuMsg::LauncherSave => agents::save(ctx),

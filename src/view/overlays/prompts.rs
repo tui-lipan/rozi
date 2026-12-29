@@ -414,12 +414,26 @@ pub(crate) fn launcher_overlay(
     editor: &crate::state::LauncherEditor,
 ) -> Element {
     use crate::ops::context_menu::{ContextMenuMsg, agents::EDITOR_KEY};
-    let title = format!("Launch arguments · {}", editor.id);
+    use crate::state::LauncherField;
+    let title;
+    let chrome = match &editor.field {
+        LauncherField::Arguments { id, .. } => {
+            title = format!("Launch arguments · {id}");
+            PromptChrome::new(&title, "No extra arguments", &[("save", "enter")])
+                .detail("Quote values with spaces. Clear to reset in your local config.")
+        }
+        LauncherField::Name => {
+            PromptChrome::new("New launcher", "Name, e.g. Review", &[("next", "enter")])
+        }
+        LauncherField::Command { label, .. } => {
+            title = format!("Launch command · {label}");
+            PromptChrome::new(&title, "Shell command", &[("save", "enter")])
+                .detail("The shell runs this command when you launch it.")
+        }
+    };
     prompt_overlay(
         ctx,
-        PromptChrome::new(&title, "No extra arguments", &[("save", "enter")])
-            .detail("Quote values with spaces. Clear to reset in your local config.")
-            .caption(editor.error.as_deref().map(PromptCaption::Note)),
+        chrome.caption(editor.error.as_deref().map(PromptCaption::Note)),
         &editor.input,
         EDITOR_KEY,
         |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),

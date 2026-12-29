@@ -753,6 +753,123 @@ fn toml_value_at<'a>(mut value: &'a toml::Value, path: &[&str]) -> Option<&'a to
     Some(value)
 }
 
+pub(crate) fn validate_launcher_label(label: &str) -> Result<(), String> {
+    if super::menus::clean_label(label).as_deref() != Some(label) {
+        return Err("Use a name of 1–60 printable characters".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn persist_custom_launcher(
+    label: &str,
+    original: Option<&str>,
+    command: &str,
+) -> Result<(), String> {
+    let _edit = config_edit_lock();
+    let text = read_config_text()?;
+    let updated = edit_custom_launcher(&text, label, original, command)?;
+    write_config_text(&config_path(), updated)
+}
+
+/// Keep comments and sibling commands intact, whether custom is an inline array or a series
+/// of [[agent_launch.custom]] tables. A label identifies the entry even after a manual reorder.
+fn edit_custom_launcher(
+    text: &str,
+    label: &str,
+    original: Option<&str>,
+    command: &str,
+) -> Result<String, String> {
+    use toml::Spanned;
+
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        label: String,
+        command: Spanned<String>,
+    }
+    #[derive(Default, serde::Deserialize)]
+    struct Launch {
+        custom: Option<Spanned<Vec<Spanned<Entry>>>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Document {
+        #[serde(default)]
+        agent_launch: Launch,
+    }
+
+    validate_launcher_label(label)?;
+    if command.trim().is_empty() || command.contains(char::is_control) {
+        return Err("Enter a single-line shell command".into());
+    }
+    let doc: Document = toml::from_str(text).map_err(|error| format!("Invalid config: {error}"))?;
+    let custom = doc.agent_launch.custom;
+    let entries = custom
+        .as_ref()
+        .map(|a| a.get_ref().as_slice())
+        .unwrap_or_default();
+    let mut matching = entries.iter().enumerate().filter(|(_, entry)| {
+        super::menus::clean_label(&entry.get_ref().label).as_deref() == Some(label)
+    });
+    let mut updated = text.to_string();
+    let mut expected = toml::from_str::<toml::Value>(text).map_err(|e| e.to_string())?;
+    if let Some(original) = original {
+        let Some((index, entry)) = matching.next() else {
+            return Err("Launcher removed. Reopen the picker.".into());
+        };
+        let old = &entry.get_ref().command;
+        if old.get_ref().trim() != original || matching.next().is_some() {
+            return Err("Launcher changed or duplicated. Check your config.".into());
+        }
+        updated.replace_range(old.span(), &toml_string(command));
+        expected["agent_launch"]["custom"][index]["command"] = command.into();
+    } else {
+        if matching.next().is_some() {
+            return Err("A launcher with that name already exists".into());
+        }
+        if entries.len() >= super::agent_launch::MAX_CUSTOM {
+            return Err("Too many custom launchers".into());
+        }
+        let entry = toml::Value::Table(toml::Table::from_iter([
+            ("label".into(), toml::Value::String(label.into())),
+            ("command".into(), toml::Value::String(command.into())),
+        ]));
+        let target = ["agent_launch", "custom"];
+        let mut array = toml_value_at(&expected, &target)
+            .cloned()
+            .unwrap_or(toml::Value::Array(vec![]));
+        array
+            .as_array_mut()
+            .ok_or("Expected an array of launchers")?
+            .push(entry.clone());
+        set_nested_table_entry(&mut expected, &target.map(String::from), array.clone());
+        if let Some(span) = custom.as_ref().map(Spanned::span)
+            && text[span.clone()].starts_with('[')
+            && !text[span.clone()].starts_with("[[")
+        {
+            // Insert before a trailing comma or comment, leaving it on the last row.
+            let value = format_toml_inline_value(&entry);
+            if let Some(last) = entries.last() {
+                updated.insert_str(last.span().end, &format!(", {value}"));
+            } else {
+                updated.insert_str(span.start + 1, &value);
+            }
+        } else if let Some(inline) = upsert_inline_toml_path(text, &target, &array, false) {
+            updated = inline;
+        } else {
+            updated.push_str(&format!(
+                "\n[[agent_launch.custom]]\nlabel = {}\ncommand = {}\n",
+                toml_string(label),
+                toml_string(command)
+            ));
+        }
+    }
+    let after: toml::Value = toml::from_str(&format_config_text(&updated))
+        .map_err(|error| format!("Cannot save launcher: {error}"))?;
+    if after != expected {
+        return Err("Cannot save the launcher without changing other settings".into());
+    }
+    Ok(updated)
+}
+
 /// Save one direct launcher's arguments. A manual edit made while the prompt was open wins.
 /// Clearing the field removes the override, including in an inline or dotted table.
 pub(crate) fn persist_agent_launch_args(
@@ -2190,6 +2307,34 @@ fn upsert_default_profile(text: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_launcher_edits_keep_comments_and_refuse_stale_commands() {
+        use super::edit_custom_launcher as edit;
+        for original in [
+            "# keep\n",
+            "agent_launch = { agents = ['codex'] } # keep\n",
+            "[agent_launch]\ncustom = [] # keep\n",
+            "agent_launch.custom = [{label='Old',command='old'}] # keep\n",
+            "[agent_launch]\ncustom = [\n {label='Old',command='old'}, # keep\n]\n",
+            "[[agent_launch.custom]]\nlabel = 'Old'\ncommand = 'old' # keep\n[theme]\nname = 'nord'\n",
+        ] {
+            let cmd = r#"claude --model opus "/review""#;
+            let added = edit(original, "Review", None, cmd).unwrap();
+            assert!(edit(&added, "Review", None, "duplicate").is_err());
+            assert!(edit(&added, "Review", Some("stale"), "changed").is_err());
+            let second = edit(&added, "Other", None, "codex").unwrap();
+            let edited = edit(&second, "Review", Some(cmd), "echo '$HOME'").unwrap();
+            assert!(edited.contains("# keep"));
+            let doc: toml::Value = toml::from_str(&edited).unwrap();
+            let entries = doc["agent_launch"]["custom"].as_array().unwrap();
+            assert_eq!(
+                entries[entries.len() - 2]["command"].as_str(),
+                Some("echo '$HOME'")
+            );
+            assert_eq!(entries.last().unwrap()["label"].as_str(), Some("Other"));
+        }
+    }
+
     #[test]
     fn launcher_edits_preserve_sibling_args_and_reject_stale_saves() {
         let id = "tool.agent";

@@ -27,14 +27,27 @@ pub struct ContextMenuState {
 pub struct LauncherPicker {
     pub epoch: super::AttachmentId,
     pub agents: Option<Vec<crate::control::LaunchableAgent>>,
-    pub configuring: bool,
+    pub query: String,
+    pub selected: Option<usize>,
+    /// Restore the edited launcher by ID once the host returns the refreshed list.
+    pub reveal: Option<String>,
 }
 
-/// Edits just the arguments of a direct launcher, never its executable or a shell command.
+pub enum LauncherField {
+    Arguments {
+        id: String,
+        original: Vec<String>,
+    },
+    Name,
+    Command {
+        label: String,
+        original: Option<String>,
+    },
+}
+
 pub struct LauncherEditor {
     pub epoch: super::AttachmentId,
-    pub id: String,
-    pub original: Vec<String>,
+    pub field: LauncherField,
     pub input: tui_lipan::TextInput,
     pub error: Option<String>,
 }

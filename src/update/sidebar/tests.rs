@@ -2357,6 +2357,50 @@ fn launchers_tab_starts_the_selected_host_command_and_respects_availability() {
     });
 }
 
+/// Looking at a finished command in another workspace must not acknowledge it, resize
+/// its terminal, or leave keyboard navigation in a different workspace or sidebar row.
+#[test]
+fn previewing_a_pane_keeps_the_sidebar_and_unread_output() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = focused_sidebar_backend(vec![SidebarTab::Panes]);
+        let mut pane = Pane::new(77, 100, FloatRect::default());
+        pane.opening = false;
+        pane.terminal.process_server_output(b"test run complete");
+        pane.terminal.command_unseen = true;
+        let size = (pane.terminal.cols, pane.terminal.rows);
+        backend.state_mut().current_mut().workspaces[1]
+            .panes
+            .push(pane);
+        backend.render();
+        let index = backend
+            .state()
+            .sidebar_rows(&SidebarTab::Panes)
+            .iter()
+            .position(|row| row.target == crate::state::RowTarget::Pane(77))
+            .unwrap();
+        backend
+            .dispatch(crate::Msg::SidebarRowSelected { panel: 0, index })
+            .unwrap();
+        backend.render();
+        let focus = backend.focused_key().cloned();
+        let focused_pane = backend.state().focused_pane();
+        send_sidebar_key(&mut backend, KeyCode::Char(' '), KeyMods::CTRL);
+        let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(frame.contains("test run complete"), "{frame}");
+        assert!(backend.state().pane_is_rendered(77));
+        send_sidebar_key(&mut backend, KeyCode::Esc, KeyMods::NONE);
+        assert!(backend.state().pane_preview.is_none());
+        assert_eq!(backend.focused_key(), focus.as_ref());
+        let state = backend.state();
+        assert_eq!(state.sidebar.panels[0].cursor, index);
+        assert_eq!(state.focused_pane(), focused_pane);
+        assert_eq!(state.current().active_workspace, 0);
+        let pane = &state.current().workspaces[1].panes[0];
+        assert!(pane.terminal.command_unseen);
+        assert_eq!(size, (pane.terminal.cols, pane.terminal.rows));
+    });
+}
+
 /// Sidebar tabs with nothing to show still have to hold the keyboard. In an empty workspace the
 /// file tree has no root and Worktrees has no repository, and cycling between them used to drop
 /// SIDEBAR mode because the tree's placeholder was not a focus target.

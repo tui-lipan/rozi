@@ -45,6 +45,7 @@ pub enum ContextMenuMsg {
         anchor: (u16, u16),
     },
     SidebarRow(crate::state::RowTarget, (u16, u16)),
+    ActivityRow(crate::state::RowTarget, (u16, u16)),
     SidebarFile(crate::state::SidebarFileMenu, (u16, u16)),
     SidebarTab(crate::config::SidebarTabId, (u16, u16)),
     SidebarPanel(crate::config::SidebarPosition, Option<usize>, (u16, u16)),
@@ -77,6 +78,20 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
             open(ctx, agent_target(&ctx.state, location, false), anchor)
         }
         ContextMenuMsg::SidebarRow(row, anchor) => open_sidebar_row(ctx, row, anchor),
+        ContextMenuMsg::ActivityRow(row, anchor) => {
+            let Some(location) = row.pane_location() else {
+                return Update::none();
+            };
+            let Some(pane) = menu_pane(&ctx.state, location.pane(), true) else {
+                return Update::none();
+            };
+            let target = ContextMenuTarget::Activity {
+                location,
+                epoch: ctx.state.runtime_epoch,
+                generation: pane.pty_generation,
+            };
+            open(ctx, target, anchor)
+        }
         ContextMenuMsg::SidebarFile(file, anchor) => {
             open(ctx, ContextMenuTarget::SidebarFile(file), anchor)
         }
@@ -371,6 +386,28 @@ pub(crate) fn target_live(state: &State, target: &ContextMenuTarget) -> bool {
             };
             state.runtime_epoch == *epoch && source_open && agent_listed(state, location)
         }
+        ContextMenuTarget::Activity {
+            location,
+            epoch,
+            generation,
+        } => {
+            *epoch == state.runtime_epoch
+                && sidebar_tab_visible(state, "activity")
+                && menu_pane(state, location.pane(), true)
+                    .is_some_and(|p| p.pty_generation == *generation)
+                && state
+                    .config
+                    .sidebar
+                    .tabs
+                    .iter()
+                    .find(|tab| matches!(tab, crate::config::SidebarTab::Activity { .. }))
+                    .is_some_and(|tab| {
+                        state
+                            .sidebar_rows(tab)
+                            .iter()
+                            .any(|row| row.target.pane_location().as_ref() == Some(location))
+                    })
+        }
         ContextMenuTarget::SidebarTab(id) => sidebar_tab_position(state, id)
             .is_some_and(|(panel, _)| state.sidebar_panel_visible(panel)),
         ContextMenuTarget::SidebarFile(file) => sidebar::file_live(state, file),
@@ -518,6 +555,15 @@ fn activate_entry(ctx: &mut Context<AppRoot>, menu: ContextMenuState, entry: &st
     }
     match menu.target {
         ContextMenuTarget::Pane { id, sidebar, .. } => {
+            if sidebar && entry == pane_entries::PREVIEW {
+                return crate::ops::pane_preview::open(
+                    ctx,
+                    crate::state::AgentLocation::Here {
+                        pane: id,
+                        row: None,
+                    },
+                );
+            }
             let visible =
                 (!sidebar || !ctx.state.scratch_visible) && visible_pane(&ctx.state, id).is_some();
             if visible {
@@ -555,6 +601,11 @@ fn activate_entry(ctx: &mut Context<AppRoot>, menu: ContextMenuState, entry: &st
         ContextMenuTarget::Agent {
             location, sidebar, ..
         } => agent_entry(ctx, location, sidebar, entry),
+        ContextMenuTarget::Activity { location, .. } => match entry {
+            pane_entries::PREVIEW => crate::ops::pane_preview::open(ctx, location),
+            pane_entries::GO => crate::ops::agents::go_to(ctx, location),
+            _ => Update::none(),
+        },
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_entry(ctx, id, entry),
         ContextMenuTarget::SidebarFile(file) => sidebar::file_entry(ctx, file, entry),
         ContextMenuTarget::SidebarWorktree { path, .. } => {
@@ -566,6 +617,7 @@ fn activate_entry(ctx: &mut Context<AppRoot>, menu: ContextMenuState, entry: &st
 
 /// Pane menu entry ids, shared with the view that lists them.
 pub(crate) mod pane_entries {
+    pub(crate) const PREVIEW: &str = "preview";
     pub(crate) const GO: &str = "go";
     pub(crate) const COPY: &str = "copy";
     pub(crate) const PASTE: &str = "paste";
@@ -822,6 +874,7 @@ fn agent_entry(
     entry: &str,
 ) -> Update {
     let alternate = match entry {
+        pane_entries::PREVIEW => return crate::ops::pane_preview::open(ctx, location),
         agent_entries::OPEN => false,
         agent_entries::OPEN_OTHER => true,
         _ => return Update::full(),

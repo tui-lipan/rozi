@@ -243,6 +243,7 @@ pub(super) fn tab(
         && matches!(
             tab,
             crate::config::SidebarTab::Panes
+                | crate::config::SidebarTab::Activity { .. }
                 | crate::config::SidebarTab::Sessions
                 | crate::config::SidebarTab::Worktrees
                 | crate::config::SidebarTab::Agents { .. }
@@ -337,16 +338,20 @@ pub(super) fn tab(
             }
         }));
     if let Some(targets) = menu_targets {
+        let activity = matches!(tab, crate::config::SidebarTab::Activity { .. });
         tree = tree.on_context_menu(ctx.link().callback(
             move |(event, mouse): (TreeEvent, MouseEvent)| {
                 let target = targets
                     .get(event.index)
                     .cloned()
                     .unwrap_or(RowTarget::Inert);
-                crate::Msg::ContextMenu(crate::ops::context_menu::ContextMenuMsg::SidebarRow(
-                    target,
-                    (mouse.x, mouse.y),
-                ))
+                use crate::ops::context_menu::ContextMenuMsg;
+                let anchor = (mouse.x, mouse.y);
+                crate::Msg::ContextMenu(if activity {
+                    ContextMenuMsg::ActivityRow(target, anchor)
+                } else {
+                    ContextMenuMsg::SidebarRow(target, anchor)
+                })
             },
         ));
     }

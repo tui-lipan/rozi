@@ -30,6 +30,7 @@ pub(crate) mod minimize;
 #[cfg(all(unix, feature = "native-pane"))]
 pub(crate) mod native_panes;
 pub(crate) mod overlay_return;
+pub(crate) mod pane_preview;
 pub(crate) mod peers;
 pub(crate) mod phone_pairing;
 pub(crate) mod pick;

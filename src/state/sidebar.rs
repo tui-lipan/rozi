@@ -88,6 +88,24 @@ pub enum RowTarget {
     StreamRow(crate::state::StreamRowRef),
 }
 
+impl RowTarget {
+    pub(crate) fn pane_location(&self) -> Option<super::AgentLocation> {
+        use super::AgentLocation;
+        match self {
+            Self::Pane(id) => Some(AgentLocation::Here {
+                pane: *id,
+                row: None,
+            }),
+            Self::PublishedRow { pane_id, row } => Some(AgentLocation::Here {
+                pane: *pane_id,
+                row: Some(row.clone()),
+            }),
+            Self::Agent(location) => Some(location.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// What a row's ✕ destroys. Held by identity rather than by row index or by the discovered entry
 /// itself: rows are rebuilt from scratch on every session sweep and pane change, so an armed
 /// confirmation has to survive its row moving, and a `DiscoveredSession` carries live client counts

@@ -237,6 +237,9 @@ background has an italic task.
 Search matches all of it — the task, the agent, the session, the host, the project and branch, the
 pull request number, and the reason — so typing a branch or a host name narrows the list to the agents there.
 
+Press `Ctrl+Space` to [preview the highlighted agent’s pane](sidebar.md#preview-a-pane) without
+clearing its attention marks.
+
 `Enter` goes to the highlighted agent. In the session on screen, it moves focus to the agent's pane;
 on the agent you are in, it only closes Agents. Anywhere else, rozi attaches to that session first
 and then focuses the pane — and, for a program running several agents, the agent's own row inside

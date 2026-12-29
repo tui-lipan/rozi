@@ -284,6 +284,7 @@ After the `B` command key focuses the sidebar:
 | `PageUp`, `PageDown` | Move by a page |
 | `g`, `G`, `Home`, `End` | First or last row |
 | `Enter` | Activate the selected row |
+| `Ctrl+Space` | [Preview a pane](sidebar.md#preview-a-pane) in Activity, Agents or Panes |
 | `x` | Close the selected row; press again to confirm |
 | `Tab`, `Shift+Tab` | Next or previous tab |
 | `h/l`, arrows, `Space` | Collapse, expand, or toggle file-tree directories |
@@ -372,7 +373,8 @@ In the add/edit peer dialog, `Tab` and `Shift+Tab` move between **Peer ID**, **R
 ### Agents
 
 **Agents** lists every agent rozi knows about, on this machine and on every connected host, with
-the ones that need attention first. `Enter` goes to the highlighted agent: rozi changes focus if
+the ones that need attention first. `Ctrl+Space` [previews its pane](sidebar.md#preview-a-pane).
+`Enter` goes to the highlighted agent: rozi changes focus if
 the agent is in the session on screen, or attaches to its session first if it is not. See
 [Go to an agent](sessions.md#go-to-an-agent).
 

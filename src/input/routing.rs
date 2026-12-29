@@ -222,6 +222,19 @@ fn handle_sidebar_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Option<Updat
             Direction::Down => Some(sidebar::move_active_tab_to_panel(ctx, true)),
         };
     }
+    if key.mods == KeyMods::CTRL
+        && key.code == KeyCode::Char(' ')
+        && matches!(
+            crate::view::sidebar::active_tab(ctx),
+            Some(
+                crate::config::SidebarTab::Panes
+                    | crate::config::SidebarTab::Agents { .. }
+                    | crate::config::SidebarTab::Activity { .. }
+            )
+        )
+    {
+        return Some(sidebar::preview_cursor(ctx));
+    }
     if key.mods.ctrl && !key.mods.shift && !key.mods.alt {
         return match direction? {
             Direction::Left => Some(sidebar::focus_dock(ctx, false)),

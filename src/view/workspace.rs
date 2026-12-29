@@ -21,6 +21,24 @@ use super::pane::{
     pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
 };
 
+/// A preview never accepts input or sends resizing events, even when the screen fits at 1:1.
+pub(super) fn terminal_preview(
+    pane: &crate::state::Pane,
+    width: f32,
+    height: f32,
+    style: Style,
+) -> Terminal {
+    let scale = (width / f32::from(pane.terminal.cols.max(1)))
+        .min(height / f32::from(pane.terminal.rows.max(1)));
+    Terminal::new()
+        .screen(pane.terminal.screen_handle())
+        .scale(scale.min(0.9999))
+        .style(style)
+        .focusable(false)
+        .width(Length::Flex(1))
+        .height(Length::Flex(1))
+}
+
 /// A preview has no terminal input, selection, scroll or resize callbacks. The title
 /// and status stay legible in host cells, even when the screen fits in a thumbnail.
 fn spatial_preview(
@@ -56,21 +74,16 @@ fn spatial_preview(
     let content: Element = if rect.h < 3. || rect.w < 5. {
         Text::new(title).style(style).into()
     } else {
-        let scale = ((rect.w - 2.) / f32::from(pane.terminal.cols.max(1)))
-            .min((rect.h - 2.) / f32::from(pane.terminal.rows.max(1)));
         Frame::new()
             .border(true)
             .style(style)
             .title(title)
-            .child(
-                Terminal::new()
-                    .screen(pane.terminal.screen_handle())
-                    .scale(scale.min(0.9999))
-                    .style(theme.primary.patch(Style::new().bg(bg)))
-                    .focusable(false)
-                    .width(Length::Flex(1))
-                    .height(Length::Flex(1)),
-            )
+            .child(terminal_preview(
+                pane,
+                rect.w - 2.,
+                rect.h - 2.,
+                theme.primary.patch(Style::new().bg(bg)),
+            ))
             .into()
     };
     MouseRegion::new()

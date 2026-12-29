@@ -641,6 +641,8 @@ pub enum Msg {
     SessionPickerNameCurrent,
     Host(HostMsg),
     CloseAgentPicker,
+    PreviewPane(crate::state::AgentLocation),
+    ClosePanePreview,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),
     /// Highlight a conversation, by id.

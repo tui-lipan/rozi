@@ -589,6 +589,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Host(msg) => crate::ops::session::remotes::handle(ctx, msg),
         Msg::SessionPickerNameCurrent => prompts::session_picker_name_current(ctx),
         Msg::AgentPickerTab(index) => crate::ops::agents::select_tab(ctx, index),
+        Msg::PreviewPane(location) => crate::ops::pane_preview::open(ctx, location),
+        Msg::ClosePanePreview => crate::ops::pane_preview::close(ctx),
         Msg::CloseAgentPicker => crate::ops::agents::close_agent_picker(ctx),
         Msg::CloseAgentConversations => crate::ops::agent_conversations::close(ctx),
         Msg::AgentConversationsQueryChanged(query) => {

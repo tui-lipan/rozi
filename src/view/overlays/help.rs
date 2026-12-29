@@ -149,6 +149,7 @@ fn direct_mode_rows() -> Vec<HelpRow> {
             SIDEBAR_EXTRA,
         ),
         HelpRow::direct(SIDEBAR, "Enter", "Activate", SIDEBAR_EXTRA),
+        HelpRow::direct(SIDEBAR, "Ctrl+Space", "Preview pane", SIDEBAR_EXTRA),
         HelpRow::direct(SIDEBAR, "x", "Close the selected row", SIDEBAR_EXTRA),
         HelpRow::direct(SIDEBAR, "Tab / Shift+Tab", "Cycle tabs", SIDEBAR_EXTRA),
         HelpRow::direct(SIDEBAR, "Ctrl+← / Ctrl+h", "Focus left dock", SIDEBAR_EXTRA),

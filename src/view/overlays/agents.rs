@@ -99,6 +99,18 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
                 .unwrap_or(Msg::CloseAgentPicker),
             background,
         ),
+        OverlayAction::new(
+            "ctrl-space",
+            "preview",
+            picker
+                .selected
+                .clone()
+                .map(Msg::PreviewPane)
+                .unwrap_or(Msg::ClosePanePreview),
+            selected_entry.is_some_and(|entry| {
+                crate::state::PanePreview::new(&ctx.state, &entry.row.location).is_ok()
+            }),
+        ),
     ];
     let fallback = ctx
         .link()

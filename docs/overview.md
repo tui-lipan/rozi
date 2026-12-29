@@ -61,6 +61,7 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
   hidden or unavailable tabs through a searchable picker.
 - Start an installed agent or saved command from the right-click menu or [Launchers tab](sidebar.md#launchers).
 - See at a glance whether each coding agent is working, blocked on your input, or finished.
+- [Preview a live pane](sidebar.md#preview-a-pane) without leaving your current workspace.
 - Jump to panes that need input and show alerts in pane borders or workspace tabs.
 - See which agents want attention on a connected remote host, without attaching to a session there.
 - List every agent on every connected machine in one view, and go to any of them with one key.

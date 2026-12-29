@@ -8,7 +8,7 @@ pub(crate) mod keys_display;
 mod minimized_tray;
 mod overlays;
 pub(crate) use context_menu::capitalized;
-pub(crate) use overlays::GIT_DIFF_CONTENT;
+pub(crate) use overlays::{GIT_DIFF_CONTENT, PANE_PREVIEW_KEYS};
 pub(crate) mod pairing_code;
 mod pane;
 pub(crate) mod pane_particles;
@@ -711,6 +711,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.agent_picker.is_some() {
         root = root.child(agent_picker_overlay(ctx));
+    }
+    if let Some(preview) = &ctx.state.pane_preview {
+        root = root.child(overlays::pane_preview_overlay(ctx, preview));
     }
     if ctx.state.agent_conversations.is_some() {
         root = root.child(overlays::agent_conversations_overlay(ctx));

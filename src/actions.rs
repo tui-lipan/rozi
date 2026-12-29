@@ -948,6 +948,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.session_picker = None;
     ctx.state.session_picker_epoch = ctx.state.session_picker_epoch.wrapping_add(1);
     ctx.state.agent_picker = None;
+    ctx.state.pane_preview = None;
     ctx.state.agent_conversations = None;
     ctx.state.extensions = None;
     ctx.state.collaboration = None;

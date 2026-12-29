@@ -99,6 +99,11 @@ pub enum ContextMenuTarget {
         sidebar: bool,
         epoch: super::AttachmentId,
     },
+    Activity {
+        location: AgentLocation,
+        epoch: super::AttachmentId,
+        generation: u64,
+    },
     SidebarTab(SidebarTabId),
     /// A mounted panel by saved home, or the empty dock placeholder.
     SidebarPanel(SidebarPosition, Option<usize>),

@@ -25,6 +25,7 @@ mod keybindings;
 mod menu_streams;
 mod mode;
 mod pane;
+mod pane_preview;
 mod peers;
 mod phone_pairing;
 mod pickers;
@@ -63,6 +64,7 @@ pub use keybindings::*;
 pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
+pub(crate) use pane_preview::PanePreview;
 pub use peers::*;
 pub(crate) use phone_pairing::*;
 pub use pickers::*;
@@ -442,6 +444,7 @@ pub struct State {
     /// is connected to. Holds no rows of its own: they are a pure projection of live pane state and
     /// the host monitors' latest snapshots, rebuilt each frame so a poll cannot leave it stale.
     pub agent_picker: Option<AgentPickerState>,
+    pub(crate) pane_preview: Option<PanePreview>,
     /// The requests between the session's agents, as a list or one chain's diagram.
     pub agent_conversations: Option<AgentConversationsState>,
     /// Latest metadata from running local session servers. The current session's live panes win
@@ -942,6 +945,7 @@ impl State {
             show_session_picker: false,
             session_picker: None,
             agent_picker: None,
+            pane_preview: None,
             agent_conversations: None,
             local_agent_snapshot: None,
             agent_pull_requests: AgentPullRequests::default(),
@@ -1605,8 +1609,8 @@ impl State {
 
     /// Whether a pane's contents reach the screen on the next frame.
     ///
-    /// `view::render` only builds panes from the active workspace, plus the scratch workspace and
-    /// popup (which live outside the attachment workspace lists). Output for anything else — a build running on
+    /// `view::render` builds panes from the active workspace, scratchpad, popup and preview
+    /// modal. Output for anything else — a build running on
     /// another workspace — changes state that nothing currently draws, so the frame it would cost
     /// is pure waste. Skipping the frame never loses content: the snapshot is still updated in
     /// place, and whatever makes the pane visible (workspace switch, scratchpad toggle) renders
@@ -1615,7 +1619,11 @@ impl State {
     /// Deliberately conservative — the scratchpad counts as rendered even while hidden, because it
     /// animates in and out and a stale frame there is worse than a redundant one.
     pub fn pane_is_rendered(&self, id: PaneId) -> bool {
-        if self.scratch.panes.iter().any(|pane| pane.id == id)
+        if self
+            .pane_preview
+            .as_ref()
+            .is_some_and(|preview| preview.epoch == self.runtime_epoch && preview.pane == id)
+            || self.scratch.panes.iter().any(|pane| pane.id == id)
             || self.popup.as_ref().is_some_and(|pane| pane.id == id)
         {
             return true;
@@ -1922,6 +1930,7 @@ impl State {
             (self.collaboration.is_some(), "collaboration"),
             (self.sharing.is_some(), "sharing"),
             (self.phone_pairing.is_some(), "phone-pairing"),
+            (self.pane_preview.is_some(), "pane-preview"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),
             (self.ports_overlay.is_some(), "ports"),

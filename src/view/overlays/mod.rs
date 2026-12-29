@@ -38,6 +38,8 @@ pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;
 mod layout;
 mod palette;
+mod pane_preview;
+pub(crate) use pane_preview::{PANE_PREVIEW_KEYS, pane_preview_overlay};
 mod peers;
 mod phone_pairing;
 mod pick;

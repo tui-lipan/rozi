@@ -20,7 +20,20 @@ use crate::state::{ContextMenuState, ContextMenuTarget, ContributedMenu};
 pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuState) -> Element {
     let entries = match &menu.target {
         ContextMenuTarget::Pane { id, sidebar, .. } => {
-            pane_menu(ctx, *id, *sidebar, menu.pane_selection.is_some(), menu)
+            let mut rows = pane_menu(ctx, *id, *sidebar, menu.pane_selection.is_some(), menu);
+            if *sidebar {
+                rows.insert(
+                    0,
+                    preview_entry(
+                        ctx,
+                        &crate::state::AgentLocation::Here {
+                            pane: *id,
+                            row: None,
+                        },
+                    ),
+                );
+            }
+            rows
         }
         ContextMenuTarget::Workspace(id) => {
             crate::ops::context_menu::workspace_slot(&ctx.state, *id)
@@ -32,7 +45,15 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
                 .map(|entry| session_menu(ctx, &entry))
                 .unwrap_or_default()
         }
-        ContextMenuTarget::Agent { location, .. } => agent_menu(ctx, location),
+        ContextMenuTarget::Agent { location, .. } => {
+            let mut rows = agent_menu(ctx, location);
+            rows.push(preview_entry(ctx, location));
+            rows
+        }
+        ContextMenuTarget::Activity { location, .. } => vec![
+            ContextMenuEntry::action(pane_entries::GO, "Go to activity"),
+            preview_entry(ctx, location),
+        ],
         ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => {
             workspace_background_menu(ctx, menu)
         }
@@ -512,6 +533,14 @@ fn session_menu(
             .disabled(killing || !crate::ops::session::session_row_can_kill(entry)),
     );
     entries
+}
+
+fn preview_entry(
+    ctx: &Context<AppRoot>,
+    location: &crate::state::AgentLocation,
+) -> ContextMenuEntry {
+    ContextMenuEntry::action(pane_entries::PREVIEW, "Preview pane")
+        .disabled(crate::state::PanePreview::new(&ctx.state, location).is_err())
 }
 
 fn agent_menu(

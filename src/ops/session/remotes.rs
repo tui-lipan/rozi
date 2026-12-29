@@ -101,6 +101,12 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: HostMsg) -> Update {
         HostMsg::Reconnect => reconnect_host(ctx),
         HostMsg::Forget => forget_host(ctx),
         HostMsg::Disconnect => super::disconnect_selected_host(ctx),
+        HostMsg::FormClicked(field) => {
+            if let Some(form) = host_form_mut(ctx) {
+                form.focus = field;
+            }
+            Update::full()
+        }
         HostMsg::FormChanged(field, event) => host_form_changed(ctx, field, event),
         HostMsg::SubmitForm => submit_host_form(ctx),
         HostMsg::CloseForm => close_host_form(ctx),
@@ -1364,6 +1370,34 @@ mod tests {
                 .update_level(Msg::SessionPickerActivate(index))
                 .unwrap();
             assert_eq!(pending(backend).as_deref(), Some("dev"));
+        });
+    }
+
+    #[test]
+    fn host_form_skips_a_login_supplied_by_the_host_in_both_directions() {
+        with_backend(|backend| {
+            backend.dispatch(Msg::Host(HostMsg::Browse)).unwrap();
+            backend.dispatch(Msg::Host(HostMsg::Add)).unwrap();
+            backend.render();
+            backend.send_text("demo@workbox").unwrap();
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
+                .unwrap();
+            backend.send_text("2222").unwrap();
+            backend.render();
+            let form = picker(backend).host_form.as_ref().unwrap();
+            assert_eq!(form.shown_user(), "demo");
+            assert!(form.user.text().is_empty());
+            assert_eq!(form.port.text(), "2222");
+            backend
+                .send_key(KeyEvent::new(KeyCode::BackTab, KeyMods::SHIFT))
+                .unwrap();
+            backend.render();
+            assert_eq!(
+                backend.focused_key().map(|key| key.as_ref()),
+                Some("rozi-host-form-input")
+            );
         });
     }
 

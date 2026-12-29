@@ -16,6 +16,17 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PortMsg) -> Update {
         PortMsg::Activate(key) => ports::activate_forward(ctx, key),
         PortMsg::OpenAddForm => ports::open_add_form(ctx),
         PortMsg::CloseAddForm => ports::close_add_form(ctx),
+        PortMsg::FormClicked(field) => {
+            if let Some(form) = ctx
+                .state
+                .ports_overlay
+                .as_mut()
+                .and_then(|overlay| overlay.form.as_mut())
+            {
+                form.focus = field;
+            }
+            Update::full()
+        }
         PortMsg::FormChanged(field, event) => ports::form_changed(ctx, field, event),
         PortMsg::SubmitAddForm => ports::submit_add_form(ctx),
         PortMsg::RetrySelected => ports::retry_selected(ctx),

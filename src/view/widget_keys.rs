@@ -64,8 +64,13 @@ pub fn worktree_picker_key() -> &'static str {
     "rozi-worktree-picker"
 }
 
-pub fn worktree_form_input_key() -> &'static str {
-    "rozi-worktree-form-input"
+pub fn worktree_form_input_key(field: crate::state::WorktreeFormField) -> &'static str {
+    use crate::state::WorktreeFormField;
+    match field {
+        WorktreeFormField::Branch => "rozi-worktree-form-input",
+        WorktreeFormField::Base => "rozi-worktree-form-base",
+        WorktreeFormField::Path => "rozi-worktree-form-path",
+    }
 }
 
 pub fn session_picker_key() -> &'static str {
@@ -76,20 +81,26 @@ pub fn ports_overlay_key() -> &'static str {
     "rozi-ports-overlay"
 }
 
-pub fn port_form_input_key() -> &'static str {
-    "rozi-port-form-input"
+pub fn port_form_input_key(field: crate::state::PortFormField) -> &'static str {
+    use crate::state::PortFormField;
+    match field {
+        PortFormField::RemoteHost => "rozi-port-form-host",
+        PortFormField::RemotePort => "rozi-port-form-input",
+        PortFormField::LocalPort => "rozi-port-form-local",
+    }
 }
 
 pub fn agent_peers_key() -> &'static str {
     "rozi-agent-peers"
 }
 
-pub fn peer_form_input_key() -> &'static str {
-    "rozi-peer-form-input"
-}
-
-pub fn peer_form_bridge_key() -> &'static str {
-    "rozi-peer-form-bridge"
+pub fn peer_form_input_key(field: crate::state::PeerFormField) -> &'static str {
+    use crate::state::PeerFormField;
+    match field {
+        PeerFormField::PeerId => "rozi-peer-form-input",
+        PeerFormField::Remote => "rozi-peer-form-remote",
+        PeerFormField::Bridge => "rozi-peer-form-bridge",
+    }
 }
 
 pub fn peer_identity_input_key() -> &'static str {
@@ -108,10 +119,13 @@ pub fn agent_picker_key() -> &'static str {
     "rozi-agent-picker"
 }
 
-/// The one editable line of the *Add host* / *Edit host* form. The dialog shows three lines but
-/// mounts an input only on the one the cursor is on, so this key is stable as the cursor moves.
-pub fn host_form_input_key() -> &'static str {
-    "rozi-host-form-input"
+pub fn host_form_input_key(field: crate::state::HostFormField) -> &'static str {
+    use crate::state::HostFormField;
+    match field {
+        HostFormField::Host => "rozi-host-form-input",
+        HostFormField::User => "rozi-host-form-user",
+        HostFormField::Port => "rozi-host-form-port",
+    }
 }
 
 /// The field that answers an OpenSSH password or host-key prompt.

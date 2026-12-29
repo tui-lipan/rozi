@@ -598,17 +598,7 @@ pub(crate) fn focus_beneath_ssh_prompts(ctx: &mut Context<AppRoot>) {
         .as_ref()
         .is_some_and(|overlay| overlay.form.is_some())
     {
-        if ctx
-            .state
-            .agent_peers_overlay
-            .as_ref()
-            .and_then(|overlay| overlay.form.as_ref())
-            .is_some_and(|form| form.focus.is_text())
-        {
-            crate::ops::focus::request_peer_form_focus(ctx);
-        } else {
-            crate::ops::focus::request_peer_form_bridge_focus(ctx);
-        }
+        crate::ops::focus::request_peer_form_focus(ctx);
     } else if ctx.state.agent_peers_overlay.is_some() {
         crate::ops::focus::request_agent_peers_focus(ctx);
     } else if ctx.state.show_session_picker {

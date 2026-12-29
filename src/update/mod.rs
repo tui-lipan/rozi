@@ -520,6 +520,17 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::WorktreeNew => crate::ops::worktrees::open_form(ctx),
         Msg::WorktreeRemoveSelected => crate::ops::worktrees::remove_selected(ctx),
         Msg::WorktreeUnlockSelected => crate::ops::worktrees::unlock_selected(ctx),
+        Msg::WorktreeFormClicked(field) => {
+            if let Some(form) = ctx
+                .state
+                .worktree_picker
+                .as_mut()
+                .and_then(|overlay| overlay.form.as_mut())
+            {
+                form.focus = field;
+            }
+            Update::full()
+        }
         Msg::WorktreeFormChanged(field, event) => {
             crate::ops::worktrees::form_changed(ctx, field, event)
         }

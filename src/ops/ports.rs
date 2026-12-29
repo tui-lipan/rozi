@@ -36,6 +36,7 @@ pub enum PortMsg {
     OpenAddForm,
     CloseAddForm,
     FormChanged(PortFormField, InputEvent),
+    FormClicked(PortFormField),
     SubmitAddForm,
     RetrySelected,
     CloseSelected,

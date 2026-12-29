@@ -26,6 +26,7 @@ pub enum PeerMsg {
     OpenEditForm,
     CloseForm,
     FormChanged(PeerFormField, InputEvent),
+    FormClicked(PeerFormField),
     FormToggleBridge,
     SubmitForm,
     OpenIdentityPrompt,
@@ -90,6 +91,17 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PeerMsg) -> Update {
         PeerMsg::OpenAddForm => open_add_form(ctx),
         PeerMsg::OpenEditForm => open_edit_form(ctx),
         PeerMsg::CloseForm => close_form(ctx),
+        PeerMsg::FormClicked(field) => {
+            if let Some(form) = ctx
+                .state
+                .agent_peers_overlay
+                .as_mut()
+                .and_then(|overlay| overlay.form.as_mut())
+            {
+                form.focus = field;
+            }
+            Update::full()
+        }
         PeerMsg::FormChanged(field, event) => {
             if let Some(form) = ctx
                 .state
@@ -99,6 +111,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PeerMsg) -> Update {
             {
                 if let Some(input) = form.input_mut(field) {
                     event.apply_to(input);
+                    form.focus = field;
                 }
                 form.error = None;
             }
@@ -111,6 +124,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: PeerMsg) -> Update {
                 .as_mut()
                 .and_then(|overlay| overlay.form.as_mut())
             {
+                form.focus = PeerFormField::Bridge;
                 form.bridge = !form.bridge;
                 form.error = None;
             }
@@ -188,11 +202,7 @@ pub(crate) fn peer_form_cycle_focus(ctx: &mut Context<AppRoot>, forward: bool) -
         return Update::none();
     };
     form.cycle_focus(forward);
-    if form.focus.is_text() {
-        crate::ops::focus::request_peer_form_focus(ctx);
-    } else {
-        crate::ops::focus::request_peer_form_bridge_focus(ctx);
-    }
+    crate::ops::focus::request_peer_form_focus(ctx);
     Update::full()
 }
 
@@ -639,11 +649,7 @@ fn reject_form(ctx: &mut Context<AppRoot>, error: String) -> Update {
         .and_then(|overlay| overlay.form.as_mut())
     {
         form.error = Some(error);
-        if form.focus.is_text() {
-            crate::ops::focus::request_peer_form_focus(ctx);
-        } else {
-            crate::ops::focus::request_peer_form_bridge_focus(ctx);
-        }
+        crate::ops::focus::request_peer_form_focus(ctx);
     }
     Update::full()
 }

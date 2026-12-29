@@ -179,171 +179,95 @@ fn peers_list_overlay(ctx: &Context<AppRoot>, overlay: &AgentPeersOverlayState) 
     .render(ctx)
 }
 
-fn peer_form_row(ctx: &Context<AppRoot>, form: &PeerFormState, field: PeerFormField) -> Element {
+fn bridge_control(ctx: &Context<AppRoot>, form: &PeerFormState) -> Element {
     let theme = &ctx.state.theme;
-    let focused = form.focus == field;
-    let label_style = if focused {
-        fg_only(&theme.primary).bold()
+    let focused = form.focus == PeerFormField::Bridge;
+    let value_text = if form.bridge { "Enabled" } else { "Disabled" };
+    let value_style = if form.bridge {
+        Style::new().fg(theme.status.success)
     } else {
         fg_only(&theme.muted)
     };
-    let control: Element = if let Some(input_state) = form.input(field) {
-        if focused {
-            Input::bound(input_state)
-                .placeholder(field.placeholder())
-                .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-                .focus_style(
-                    Style::new()
-                        .bg(theme.surface.element)
-                        .patch(input_focus_style(theme)),
-                )
-                .selection_style(theme.text_selection)
-                .width(Length::Flex(1))
-                .border(false)
-                .padding((0, 0))
-                .on_change(ctx.link().callback(move |event: InputEvent| {
-                    Msg::Peers(PeerMsg::FormChanged(field, event))
-                }))
-                .on_key(ctx.link().key_handler(|key| {
-                    if key.is(KeyCode::Esc) {
-                        Some(Msg::Peers(PeerMsg::CloseForm))
-                    } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
-                        Some(Msg::Peers(PeerMsg::SubmitForm))
-                    } else {
-                        None
-                    }
-                }))
-                .key(crate::view::peer_form_input_key())
-        } else {
-            let text = input_state.text();
-            let (text, style) = if text.is_empty() {
-                (field.placeholder(), fg_only(&theme.muted).italic())
-            } else {
-                (text, fg_only(&theme.primary))
-            };
-            Text::new(text)
-                .overflow(Overflow::Clip)
-                .width(Length::Flex(1))
-                .style(style)
-                .into()
-        }
+    let value_style = if focused {
+        value_style.bold()
     } else {
-        let value_text = if form.bridge { "Enabled" } else { "Disabled" };
-        let value_style = if form.bridge {
-            Style::new().fg(theme.status.success)
-        } else {
-            fg_only(&theme.muted)
-        };
-        let value_style = if focused {
-            value_style.bold()
-        } else {
-            value_style
-        };
-        let toggle = Button::new(value_text)
-            .variant(ButtonVariant::Filled)
-            .style(value_style.bg(theme.surface.panel))
-            .focus_style(value_style.bold().bg(theme.surface.element))
-            .padding(0)
-            .focusable(focused)
-            .on_click(
-                ctx.link()
-                    .callback(|_| Msg::Peers(PeerMsg::FormToggleBridge)),
-            )
-            .on_key(ctx.link().key_handler(|key| {
-                if key.is(KeyCode::Esc) {
-                    Some(Msg::Peers(PeerMsg::CloseForm))
-                } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
-                    Some(Msg::Peers(PeerMsg::SubmitForm))
-                } else if !key.mods.ctrl
-                    && !key.mods.alt
-                    && matches!(
-                        key.code,
-                        KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-                    )
-                {
-                    Some(Msg::Peers(PeerMsg::FormToggleBridge))
-                } else {
-                    None
-                }
-            }));
-        let toggle_el: Element = if focused {
-            toggle.key(crate::view::peer_form_bridge_key())
-        } else {
-            toggle.into()
-        };
-        let mut row = HStack::new()
-            .height(Length::Auto)
-            .width(Length::Flex(1))
-            .child(toggle_el);
-        if focused {
-            row = row.child(
-                Text::new("  reverse bridge over SSH")
-                    .overflow(Overflow::Clip)
-                    .style(fg_only(&theme.muted)),
-            );
-        }
-        row.into()
+        value_style
     };
-
-    HStack::new()
+    let toggle = Button::new(value_text)
+        .variant(ButtonVariant::Filled)
+        .style(value_style.bg(theme.surface.panel))
+        .focus_style(value_style.bold().bg(theme.surface.element))
+        .padding(0)
+        .on_click(
+            ctx.link()
+                .callback(|_| Msg::Peers(PeerMsg::FormToggleBridge)),
+        )
+        .on_key(ctx.link().key_handler(|key| {
+            if key.is(KeyCode::Esc) {
+                Some(Msg::Peers(PeerMsg::CloseForm))
+            } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
+                Some(Msg::Peers(PeerMsg::SubmitForm))
+            } else if !key.mods.ctrl
+                && !key.mods.alt
+                && matches!(
+                    key.code,
+                    KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
+                )
+            {
+                Some(Msg::Peers(PeerMsg::FormToggleBridge))
+            } else {
+                None
+            }
+        }));
+    let toggle_el = crate::view::scripted(
+        toggle,
+        crate::view::peer_form_input_key(PeerFormField::Bridge),
+    );
+    let mut row = HStack::new()
         .height(Length::Auto)
-        .padding((0, 1, 0, 0))
-        .child(
-            Text::new(if focused { "› " } else { "  " })
+        .width(Length::Flex(1))
+        .child(toggle_el);
+    if focused {
+        row = row.child(
+            Text::new("  reverse bridge over SSH")
                 .overflow(Overflow::Clip)
-                .width(Length::Px(2))
-                .style(fg_only(&theme.accent)),
-        )
-        .child(
-            Text::new(field.label())
-                .overflow(Overflow::Clip)
-                .width(Length::Px(PEER_FORM_LABEL_WIDTH))
-                .style(label_style),
-        )
-        .child(control)
-        .into()
+                .style(fg_only(&theme.muted)),
+        );
+    }
+    row.into()
 }
 
 fn peer_form_overlay(ctx: &Context<AppRoot>, form: &PeerFormState) -> Element {
-    let theme = &ctx.state.theme;
-    let mut body = VStack::new().height(Length::Auto).padding((1, 0, 0, 0));
-    for field in PeerFormField::ORDER {
-        body = body.child(peer_form_row(ctx, form, field));
-    }
-    if let Some(error) = form.error.as_deref() {
-        body = body.child(
-            HStack::new()
-                .height(Length::Auto)
-                .padding((1, 1, 0, 1))
-                .child(
-                    Text::new(error)
-                        .overflow(Overflow::Wrap)
-                        .width(Length::Flex(1))
-                        .style(Style::new().fg(theme.status.warning).italic()),
-                ),
-        );
-    }
-    let mut hints = hint_row().child(hint_button(
+    let mut dialog = super::form::CompactForm::new(
         ctx,
+        form.title(),
+        PEER_FORM_LABEL_WIDTH,
+        Msg::Peers(PeerMsg::CloseForm),
         "save",
-        "enter",
         Msg::Peers(PeerMsg::SubmitForm),
-    ));
-    if form.focus == PeerFormField::Bridge {
-        hints = hints.child(hint_button(
-            ctx,
-            "toggle",
-            "space",
-            Msg::Peers(PeerMsg::FormToggleBridge),
-        ));
+    );
+    for field in PeerFormField::ORDER {
+        let control = if let Some(value) = form.input(field) {
+            let input = dialog
+                .input(value, field.placeholder(), move |event| {
+                    Msg::Peers(PeerMsg::FormChanged(field, event))
+                })
+                .on_click(
+                    ctx.link()
+                        .callback(move |_| Msg::Peers(PeerMsg::FormClicked(field))),
+                );
+            crate::view::scripted(input, crate::view::peer_form_input_key(field))
+        } else {
+            bridge_control(ctx, form)
+        };
+        dialog = dialog.row(field.label(), form.focus == field, control);
     }
-    hints = hints.child(hint_pill(theme, "next field", "tab"));
-    body = body.child(hints);
-
-    action_palette_modal(ctx, form.title())
-        .on_close(ctx.link().callback(|_| Msg::Peers(PeerMsg::CloseForm)))
-        .child(body)
-        .key("rozi-peer-form-modal")
+    if form.focus == PeerFormField::Bridge {
+        dialog = dialog.hint("toggle", "space", Msg::Peers(PeerMsg::FormToggleBridge));
+    }
+    dialog
+        .warning(form.error.as_deref())
+        .render("rozi-peer-form-modal")
 }
 
 fn peer_identity_overlay(ctx: &Context<AppRoot>, prompt: &PeerIdentityPromptState) -> Element {
@@ -743,6 +667,11 @@ mod tests {
         assert!(edit_text.contains("Edit peer"), "{edit_text}");
         assert!(edit_text.contains("workstation"), "{edit_text}");
         assert!(edit_text.contains("Enabled"), "{edit_text}");
+
+        assert_eq!(
+            backend.focused_key().map(|key| key.as_ref()),
+            Some("rozi-peer-form-remote")
+        );
 
         // Edit peer starts on Remote; one Tab reaches the Bridge toggle, then Space disables it.
         backend

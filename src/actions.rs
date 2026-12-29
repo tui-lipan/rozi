@@ -362,6 +362,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::OpenSessionPicker
                 | Action::CycleSession(_)
                 | Action::PreviousSession
+                | Action::Jump(_)
                 | Action::OpenAgentPane
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
@@ -700,6 +701,7 @@ fn dispatch_action(
         Action::OpenSessionPicker => crate::ops::session::open_session_picker(ctx),
         Action::CycleSession(forward) => crate::ops::session::switch_to_neighbour(ctx, forward),
         Action::PreviousSession => crate::ops::session::switch_to_previous(ctx),
+        Action::Jump(forward) => crate::ops::focus::jump(ctx, forward),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPane => crate::ops::context_menu::agents::open_picker(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),

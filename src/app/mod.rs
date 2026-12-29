@@ -551,6 +551,7 @@ impl Component for AppRoot {
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
         let (handled, mut update) = routing::handle_key_routing(ctx, key, None);
+        ctx.state.sync_jump_history();
         if ops::theme::apply_terminal_palette_to_state(&mut ctx.state) {
             update = update.merge(Update::full());
         }

@@ -24,6 +24,7 @@ mod identity;
 mod keybindings;
 mod menu_streams;
 mod mode;
+mod navigation;
 mod pane;
 mod pane_preview;
 mod peers;
@@ -615,6 +616,7 @@ pub struct State {
     /// stays attached and their screens stay live (server output routes to them by epoch), so
     /// switching back is instant. Keyed by [`Attachment::epoch`]. Empty until a switch parks one.
     pub background: HashMap<AttachmentId, Attachment>,
+    jump_history: navigation::JumpHistory,
     /// The attachment a launcher-state client would hand to the session it starts: the panes a
     /// launch had prepared (the initial shell, or a restored profile/autosave layout) before the
     /// startup picker took the foreground. Taken by the first "start a shell" that follows, so
@@ -1015,6 +1017,7 @@ impl State {
             services: ServicesState::default(),
             attachment,
             background: HashMap::new(),
+            jump_history: Default::default(),
             launcher_seed: None,
             launcher_scope: None,
             pending_session_action: None,

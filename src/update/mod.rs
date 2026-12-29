@@ -1668,6 +1668,8 @@ fn post_update_sync(
     crate::ops::window::close_if_emptied(ctx);
     crate::ops::window::reopen_windows(ctx);
     crate::ops::workspace_drag::follow_workspaces(ctx);
+    // Record the final focus, including any fallback after a close or a switch.
+    ctx.state.sync_jump_history();
 
     // Layout commit chokepoint: after every message, schedule a bounded trailing-edge diff. The
     // flush message itself is excluded so an idle client does not perpetually re-arm the timer.

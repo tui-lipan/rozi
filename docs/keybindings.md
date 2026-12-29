@@ -195,6 +195,7 @@ These actions are available in the command palette, and you can bind them under 
   [Switch sessions](sessions.md#switch-sessions)
 - `previous-session`, which goes back to the session you were in before (listed while there is
   one); see [Switch sessions](sessions.md#switch-sessions)
+- `jump-back`, `jump-forward` to [revisit panes across sessions](sessions.md#revisit-panes)
 - `new-temporary-session`
 - `toggle-input-lock`
 - `toggle-control-takeover`

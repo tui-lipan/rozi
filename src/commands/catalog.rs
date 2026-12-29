@@ -670,6 +670,20 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::Jump(false),
+        label: "Jump back",
+        category: "Session",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::Jump(true),
+        label: "Jump forward",
+        category: "Session",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::OpenPorts,
         label: "Ports…",
         category: "Session",

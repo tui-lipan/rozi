@@ -197,6 +197,25 @@ stays in the background.
 Change the switch animation in **Settings** › Motion › Animations › Session switching, or with
 `session` in [`[animations]`](configuration.md#animations).
 
+### Revisit panes
+
+Choose **Jump back** in the command palette to return to the last pane or empty workspace you
+visited, even in another session or on another host. Choose **Jump forward** to retrace your
+steps. Going somewhere new after jumping back replaces the path forward.
+
+Each window keeps its own last 100 visits until it closes. In a [Spatial](layouts-and-panes.md#spatial)
+workspace a visit includes the pan and zoom. Panning alone adds no steps. Both commands skip
+closed or hidden panes and disconnected sessions, and never start a connection.
+
+Neither action has a default key. To use the [side buttons](keybindings.md#bind-the-wheel-or-a-mouse-button)
+on your mouse, add these bindings to `config.toml`.
+
+```toml
+[keys]
+jump-back = "mouseback"
+jump-forward = "mouseforward"
+```
+
 ## Go to an agent
 
 Press `Ctrl+A`, then `a` to open **Agents**. It lists agents, not every Activity row: detected

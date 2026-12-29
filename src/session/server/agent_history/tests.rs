@@ -44,8 +44,10 @@ fn tui_process() {
             }
             let up = sequence.starts_with(b"\x1b[<64;");
             sequence.clear();
-            // Each burst of ticks is answered late, as by a busy agent or a loaded machine.
-            if mode == "slow" && answered.elapsed() > Duration::from_millis(100) {
+            // Each burst of ticks is answered late, as by a busy agent or a loaded machine. The
+            // bound stays well under the 60 ms the reader waits between bursts, so that machine
+            // speed does not decide which bursts are late.
+            if mode == "slow" && answered.elapsed() > Duration::from_millis(20) {
                 std::thread::sleep(Duration::from_millis(800));
             }
             answered = Instant::now();

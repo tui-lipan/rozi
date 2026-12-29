@@ -251,6 +251,7 @@ fn event_part_name(kind: MouseKind) -> &'static str {
         MouseKind::Drag(_) => "drags",
         MouseKind::Moved => "pointer motion",
         MouseKind::ScrollUp | MouseKind::ScrollDown => "scroll",
+        _ => "this input",
     }
 }
 

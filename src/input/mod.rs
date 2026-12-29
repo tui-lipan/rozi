@@ -64,6 +64,8 @@ pub enum Action {
     /// which lifts the pane out and re-inserts it beside that neighbor, reshaping the tree.
     Swap(Direction),
     CycleFocus(bool),
+    /// Go to the next (`true`) or previous session this client has open, always in the same order.
+    CycleSession(bool),
     PromoteToMaster,
     FlipSplit,
     /// Grow (`true`) or shrink the focused pane against its immediate sibling.
@@ -239,6 +241,8 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::Swap(Direction::Right),
     Action::CycleFocus(true),
     Action::CycleFocus(false),
+    Action::CycleSession(true),
+    Action::CycleSession(false),
     Action::PromoteToMaster,
     Action::ToggleFloat,
     Action::TogglePin,
@@ -405,6 +409,8 @@ impl Action {
             Action::Swap(Right) => "swap-right",
             Action::CycleFocus(true) => "cycle-focus-next",
             Action::CycleFocus(false) => "cycle-focus-prev",
+            Action::CycleSession(true) => "cycle-session-next",
+            Action::CycleSession(false) => "cycle-session-prev",
             Action::PromoteToMaster => "promote-to-master",
             Action::ToggleFloat => "toggle-float",
             Action::TogglePin => "toggle-pin",
@@ -595,6 +601,7 @@ impl Action {
             | Action::ReturnWorkspace
             | Action::Swap(_)
             | Action::CycleFocus(_)
+            | Action::CycleSession(_)
             | Action::PromoteToMaster
             | Action::FlipSplit
             | Action::AdjustRatio(_)

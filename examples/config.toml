@@ -850,6 +850,8 @@
 #   "prefix:w"       only <prefix> w; follows prefix changes
 #   "mod:v"          only <modifier>-v; follows modifier changes, dormant while it is off
 #   "ctrl-a c"       literal binding, never mirrored or rewritten
+#   "alt-wheelup"    the wheel; also wheeldown, wheelleft and wheelright
+#   "mouseback"      a mouse button, which needs no prefix; also mouseforward and mousemiddle
 # Configuring an action replaces all of its defaults; `{ add = … }` keeps them. An empty
 # value clears an action's keys. Action ids are listed in docs/keybindings.md.
 [keys]
@@ -862,6 +864,8 @@
 #split-down = '"'
 #close = "prefix:w"
 #paste = "mod:v"
+#cycle-session-prev = "alt-wheelup"
+#cycle-session-next = "alt-wheeldown"
 #scratchpad = []
 # A trigger mapped to a table defines a new command instead of rebinding one. A bare key
 # expands through the [input] scheme like a built-in does, so `g` answers to both <prefix> g

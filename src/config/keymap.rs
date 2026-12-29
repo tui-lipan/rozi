@@ -590,6 +590,11 @@ mod tests {
             BindingExpr::Literal(binding("ctrl-b enter"))
         );
         assert_eq!(expr("alt-w"), BindingExpr::Literal(binding("alt-w")));
+        // A bare wheel has to go on scrolling, while a mouse button needs no prefix.
+        assert_eq!(expr("wheelup"), BindingExpr::Scheme(binding("wheelup")));
+        for button in ["mouseback", "wheel-click", "shift-mousemiddle"] {
+            assert_eq!(expr(button), BindingExpr::Literal(binding(button)));
+        }
         for marker in ["scheme:", "prefix:", "mod:"] {
             assert_eq!(
                 BindingExpr::parse(&format!("{marker}ctrl-a x")),
@@ -612,6 +617,10 @@ mod tests {
             "mod:shift-w",
             "ctrl-b enter",
             "alt-w",
+            "wheeldown",
+            "mod:shift-wheeldown",
+            "mouseforward",
+            "scheme:mousemiddle",
         ] {
             let parsed = expr(source);
             assert_eq!(expr(&parsed.source()), parsed, "{source}");
@@ -624,6 +633,10 @@ mod tests {
         assert_eq!(
             expr("enter").resolve(&default),
             bindings(&["ctrl-a enter", "alt-enter"])
+        );
+        assert_eq!(
+            expr("wheelup").resolve(&default),
+            bindings(&["ctrl-a wheelup", "alt-wheelup"])
         );
         assert_eq!(
             expr("scheme:ctrl-t").resolve(&default),

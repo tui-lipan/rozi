@@ -170,6 +170,18 @@ receiving output. A background session gives up [layout control](shared-sessions
 without passing it to another client; returning to it takes control again when no other client has
 taken it meanwhile. `Ctrl+W` in the picker disconnects a background session.
 
+To go through your open sessions without the picker, bind `cycle-session-next` and
+`cycle-session-prev`. They have no default keys, and the wheel suits them well:
+
+```toml
+[keys]
+cycle-session-prev = "alt-wheelup"
+cycle-session-next = "alt-wheeldown"
+```
+
+The order is always the same: this machine's sessions by name, then each host's. Only sessions
+connected in the background are included, so nothing new is started or connected.
+
 To flip between two sessions, even on different hosts, bind `previous-session`. It goes back to the
 session you were in before, and pressing it again returns. It has no default key:
 

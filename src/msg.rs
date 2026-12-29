@@ -198,7 +198,7 @@ pub enum Msg {
     HelpTabSelected(usize),
     KeybindingSelect(String),
     KeybindingCapture(String),
-    KeybindingCaptured(KeyEvent),
+    KeybindingCaptured(tui_lipan::KeyBinding),
     KeybindingSaveCaptured,
     KeybindingRetryCapture,
     KeybindingCancelCapture,

@@ -69,12 +69,10 @@ fn captured_binding(key: KeyEvent) -> KeyBinding {
     KeyBinding::from_key_event(key)
 }
 
-pub(super) fn keybinding_captured(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Update {
+pub(super) fn keybinding_captured(ctx: &mut Context<AppRoot>, binding: KeyBinding) -> Update {
     let Some(KeybindingEditorStage::Capture { target }) = current_stage(ctx) else {
         return Update::none();
     };
-    let binding = captured_binding(key);
-
     // A complete binding equal to the prefix occupies the prefix itself. Every scheme command's
     // prefix-half starts with that key, so a chord-level check would list them all. The conflict
     // is Prefix; those commands follow it.
@@ -678,7 +676,7 @@ pub(crate) fn capture_key_msg(stage: &KeybindingEditorStage, key: KeyEvent) -> O
         KeybindingEditorStage::Capture { .. } if key.is(KeyCode::Esc) => {
             Msg::KeybindingCancelCapture
         }
-        KeybindingEditorStage::Capture { .. } => Msg::KeybindingCaptured(key),
+        KeybindingEditorStage::Capture { .. } => Msg::KeybindingCaptured(captured_binding(key)),
         KeybindingEditorStage::Review { conversion, .. } => match key.code {
             KeyCode::Esc => Msg::KeybindingRetryCapture,
             KeyCode::Enter if plain => Msg::KeybindingSaveCaptured,

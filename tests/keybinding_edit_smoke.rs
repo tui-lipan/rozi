@@ -1,7 +1,9 @@
 use std::str::FromStr;
 
 use rozi::AppRoot;
+use tui_lipan::MouseEvent;
 use tui_lipan::TestBackend;
+use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::{KeyBinding, KeyCode, KeyEvent, KeyMods, Rect};
 
 fn backend() -> TestBackend<AppRoot> {
@@ -378,6 +380,68 @@ fn recording_the_prefix_names_prefix_not_every_command() {
             }
             other => panic!("expected prefix conflict, got {other:?}"),
         }
+    });
+}
+
+/// The wheel and the mouse buttons are recorded where they are used, and what was recorded runs.
+#[test]
+fn mouse_input_is_recorded_saved_and_run() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = backend();
+        let mouse = |backend: &mut TestBackend<AppRoot>, kind, mods| {
+            backend
+                .send_mouse(MouseEvent {
+                    kind,
+                    mods,
+                    x: 55,
+                    y: 25,
+                })
+                .expect("send mouse");
+            backend.render();
+        };
+        let back = MouseKind::Down(MouseButton::Back);
+        // The prefix has to be a key.
+        send(&mut backend, KeyCode::Enter);
+        mouse(&mut backend, back, KeyMods::NONE);
+        mouse(&mut backend, MouseKind::ScrollUp, KeyMods::NONE);
+        assert!(frame(&mut backend).contains("Press new prefix…"));
+        send(&mut backend, KeyCode::Esc);
+        for (id, kind, mods, shown, saved) in [
+            (
+                "toggle-float",
+                MouseKind::ScrollUp,
+                KeyMods::ALT,
+                "Alt+WheelUp",
+                vec!["alt-wheelup"],
+            ),
+            (
+                "toggle-layout",
+                MouseKind::ScrollDown,
+                KeyMods::NONE,
+                "WheelDown",
+                vec!["ctrl-a wheeldown", "alt-wheeldown"],
+            ),
+            ("help", back, KeyMods::NONE, "MouseBack", vec!["mouseback"]),
+        ] {
+            backend
+                .dispatch(rozi::Msg::KeybindingCapture(id.to_string()))
+                .expect("record");
+            frame(&mut backend);
+            mouse(&mut backend, kind, mods);
+            let review = frame(&mut backend);
+            assert!(review.contains(shown), "{review}");
+            send(&mut backend, KeyCode::Enter);
+            let saved: Vec<_> = saved
+                .into_iter()
+                .map(|key| KeyBinding::from_str(key).unwrap())
+                .collect();
+            assert_eq!(backend.state().config.key_overrides[id], saved, "{id}");
+        }
+
+        send(&mut backend, KeyCode::Esc);
+        assert!(backend.state().keybindings.is_none());
+        mouse(&mut backend, back, KeyMods::NONE);
+        assert!(backend.state().keybindings.is_some(), "the button opens it");
     });
 }
 

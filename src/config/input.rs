@@ -51,7 +51,10 @@ pub(super) fn apply_input_config(
     }
     if let Some(prefix) = prefix {
         match KeyBinding::from_str(&prefix) {
-            Ok(parsed) if parsed.step_count() == 1 => input.prefix = parsed,
+            // Mouse input has no key event. A wheel as the prefix would stop all scrolling.
+            Ok(parsed) if parsed.step_count() == 1 && parsed.key_events().is_ok() => {
+                input.prefix = parsed;
+            }
             Ok(_) => warnings.push(format!(
                 "Could not parse prefix `{prefix}`; prefix must be a single key"
             )),
@@ -64,6 +67,9 @@ pub(super) fn apply_input_config(
 
 /// True when a `[keys]` candidate is a bare key step: a single chord step carrying at most
 /// `shift`. Such bindings are expanded through the configured input scheme.
+///
+/// A mouse button is not one: nobody types with it, so it needs no prefix to be told apart. A bare
+/// wheel is, since on its own it has to go on scrolling.
 pub(crate) fn is_bare_key_step(candidate: &str) -> bool {
     let mut steps = candidate.split_whitespace();
     let (Some(step), None) = (steps.next(), steps.next()) else {
@@ -72,9 +78,10 @@ pub(crate) fn is_bare_key_step(candidate: &str) -> bool {
     const MODIFIERS: &[&str] = &[
         "ctrl", "control", "alt", "option", "super", "cmd", "command", "meta", "win", "windows",
     ];
-    !step
-        .split(['-', '+'])
-        .any(|token| MODIFIERS.contains(&token.to_ascii_lowercase().as_str()))
+    !step.split(['-', '+']).any(|token| {
+        let token = token.to_ascii_lowercase();
+        MODIFIERS.contains(&token.as_str()) || token.starts_with("mouse")
+    })
 }
 
 /// Build `[keys]` overrides resolved for `input`. See [`build_key_sources`].

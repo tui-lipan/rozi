@@ -1335,6 +1335,7 @@ trigger for an inline command.
 | `"scheme:ctrl-t"` | Expands one modified key through the prefix and modifier scheme. |
 | `"prefix:w"` | Binds only the prefix form of one key step. Follows `[input] prefix`. |
 | `"mod:v"` | Binds only the held-modifier form of one key step. Follows `[input] modifier`; inactive while `modifier_shortcuts` is `false`. |
+| `"alt-wheelup"`, `"mouseback"` | The wheel or a mouse button. A bare wheel expands through the scheme; a bare button is used as written. See [Bind the wheel or a mouse button](keybindings.md#bind-the-wheel-or-a-mouse-button). |
 | `{ add = "super-enter" }` | Adds a binding and keeps the defaults. `add` also accepts an array. |
 | `""` or `[]` | Removes every binding for that action. |
 

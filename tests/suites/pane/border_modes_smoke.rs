@@ -173,6 +173,12 @@ fn none_removes_frames_while_dividers_draw_only_internal_splits() {
                 w: 12.0,
                 h: 6.0,
             },
+            start_rect: FloatRect {
+                x: 4.0,
+                y: 2.0,
+                w: 12.0,
+                h: 6.0,
+            },
             pointer_x: 5,
             pointer_y: 3,
             drop_rect: None,

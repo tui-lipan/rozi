@@ -595,16 +595,7 @@ pub(crate) fn pane_alert(
         ),
         (
             PaneAlert::Idle,
-            !focused
-                && pane
-                    .terminal
-                    .agent_status()
-                    .as_deref()
-                    .is_some_and(|status| {
-                        status
-                            .trim()
-                            .eq_ignore_ascii_case(crate::session::protocol::pane_status::IDLE)
-                    }),
+            !focused && pane.reads_idle(attention),
             colors.idle,
         ),
     ]

@@ -973,11 +973,62 @@ pub(crate) fn prepend_path_directory(
     std::env::join_paths(entries).map_err(io::Error::other)
 }
 
+/// A handoff inherits the resolved CLI directory prepended by the previous window.
+/// Remove managed payloads before the login-shell probe and normal companion lookup
+/// so a retained release cannot masquerade as an external CLI.
+pub(crate) fn refresh_desktop_restart_path() {
+    if let Some(inherited) = std::env::var_os("PATH")
+        && let Some(path) = desktop_restart_path(&PlatformEnv::from_process(), &inherited)
+    {
+        // Desktop startup is still single-threaded, before the login environment is loaded.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
+fn desktop_restart_path(
+    env: &PlatformEnv,
+    inherited: &std::ffi::OsStr,
+) -> Option<std::ffi::OsString> {
+    // The injected directory is canonical, but PATH can also use a symlinked home.
+    let roots: Vec<_> = [data_dir(env), desktop_data_dir(env)]
+        .into_iter()
+        .flat_map(|root| root.canonicalize().ok().into_iter().chain([root]))
+        .collect();
+    let mut entries: Vec<_> = std::env::split_paths(inherited).collect();
+    let original_len = entries.len();
+    entries.retain(|dir| {
+        !roots.iter().any(|root| {
+            let Ok(relative) = dir.strip_prefix(root) else {
+                return false;
+            };
+            relative == std::path::Path::new("seed")
+                || relative.parent() == Some(std::path::Path::new("versions"))
+        })
+    });
+    if entries.len() == original_len {
+        return None;
+    }
+    // An empty PATH would search the current working directory on Unix.
+    if entries.is_empty() {
+        entries.push(managed_command_path(env).parent()?.to_owned());
+    }
+    std::env::join_paths(entries).ok()
+}
+
 /// Executable for terminal CLI operations and detached servers.
 pub(crate) fn rozi_executable() -> io::Result<PathBuf> {
     match DESKTOP_COMPANION.get() {
         Some(path) if path.is_file() => Ok(path.clone()),
         Some(_) => find_desktop_companion(),
+        None => std::env::current_exe(),
+    }
+}
+
+/// Like [`rozi_executable`], but the one that came with this program, for a command that a rozi of
+/// another release may not have.
+pub(crate) fn rozi_of_this_release() -> io::Result<PathBuf> {
+    match DESKTOP_COMPANION.get() {
+        Some(_) => find_bootstrap_desktop_companion(),
         None => std::env::current_exe(),
     }
 }
@@ -1692,6 +1743,80 @@ mod tests {
         assert_eq!(
             runnable.canonicalize().unwrap(),
             exe.canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_restart_follows_the_managed_cli_after_activation() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = tempfile::tempdir().unwrap();
+        let env = PlatformEnv {
+            home: Some(root.path().to_owned()),
+            xdg_data_home: Some(root.path().join("data")),
+            ..Default::default()
+        };
+        let versions = data_dir(&env).join("versions");
+        let old = versions.join("0.5.1/rozi");
+        let active = versions.join("0.5.2/rozi");
+        let managed = managed_command_path(&env);
+        fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        for cli in [&old, &active] {
+            fs::create_dir_all(cli.parent().unwrap()).unwrap();
+            fs::write(cli, b"cli executable fixture").unwrap();
+            fs::set_permissions(cli, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        symlink(&active, &managed).unwrap();
+        // The previous window prepended the resolved CLI directory before the link moved.
+        let previous = old.canonicalize().unwrap();
+        let inherited = prepend_path_directory(
+            previous.parent().unwrap(),
+            Some(managed.parent().unwrap().as_os_str()),
+        )
+        .unwrap();
+        let paths = desktop_restart_path(&env, &inherited).unwrap();
+        let sibling = root.path().join("rozi");
+        assert_eq!(
+            find_desktop_companion_with(sibling.clone(), Some(managed.clone()), &paths, |_| true)
+                .unwrap(),
+            active.canonicalize().unwrap()
+        );
+
+        // A third-party CLI replacing the managed command must also beat retained builds.
+        fs::remove_file(&managed).unwrap();
+        let other = root.path().join("other/versions/0.5.1");
+        fs::create_dir_all(&other).unwrap();
+        let external = other.join("rozi");
+        fs::copy(&old, &external).unwrap();
+        let inherited = std::env::join_paths([previous.parent().unwrap(), &other]).unwrap();
+        let paths = desktop_restart_path(&env, &inherited).unwrap();
+        assert_eq!(
+            find_desktop_companion_with(sibling, Some(managed), &paths, |_| true).unwrap(),
+            external.canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn desktop_restart_discards_bundled_cli_directories_but_keeps_user_path_order() {
+        let root = tempfile::tempdir().unwrap();
+        let env = PlatformEnv {
+            rozi_runtime_dir: Some(root.path().to_owned()),
+            ..Default::default()
+        };
+        let desktop = desktop_data_dir(&env);
+        let first = root.path().join("cargo/bin");
+        let second = root.path().join("other/versions/0.5.1");
+        let inherited = std::env::join_paths([
+            desktop.join("versions/0.5.1"),
+            first.clone(),
+            desktop.join("seed"),
+            second.clone(),
+        ])
+        .unwrap();
+        assert_eq!(
+            desktop_restart_path(&env, &inherited).unwrap(),
+            std::env::join_paths([first, second]).unwrap()
         );
     }
 

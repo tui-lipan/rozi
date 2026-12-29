@@ -124,6 +124,7 @@ struct FileConfig {
     sidebar: SidebarFileConfig,
     workbar: WorkbarFileConfig,
     agents: Vec<crate::agent_detection::AgentSpec>,
+    agent_launch: super::agent_launch::AgentLaunchFileConfig,
     rules: Vec<RuleFileConfig>,
     hints: Vec<HintFileConfig>,
     links: super::links::LinksFileConfig,
@@ -1772,6 +1773,13 @@ fn load_config_for_client(
         &mut warnings,
     );
     config.agents.extend(contributions.agents);
+    let known: HashSet<_> = crate::agent_detection::AgentCatalog::shared_builtin()
+        .definitions()
+        .chain(&config.agents)
+        .map(|agent| agent.id().to_string())
+        .collect();
+    config.agent_launch =
+        super::agent_launch::build(parsed.agent_launch, |id| known.contains(id), &mut warnings);
     let named_ids: HashSet<_> = config
         .commands
         .iter()
@@ -2330,7 +2338,7 @@ mod file_tests {
     }
 
     #[test]
-    fn macos_option_as_alt_loads_with_a_safe_default() {
+    fn macos_option_as_alt_defaults_to_the_left_key() {
         for (value, expected) in [
             ("none", DesktopMacosOptionAsAlt::None),
             ("left", DesktopMacosOptionAsAlt::Left),
@@ -2347,7 +2355,7 @@ mod file_tests {
             let loaded = load_config_from_text(text, Path::new("config.toml"));
             assert_eq!(
                 loaded.config.desktop_macos_option_as_alt,
-                DesktopMacosOptionAsAlt::None
+                DesktopMacosOptionAsAlt::Left
             );
             assert_eq!(loaded.warnings.len(), usize::from(!text.is_empty()));
         }
@@ -3453,6 +3461,38 @@ on_open = { send = "danger\n" }
             live.is_empty(),
             "reference example must ship inert; these carry live values: {live:?}"
         );
+    }
+
+    /// Whoever asks what can start sees only entries that would, and the mistake is named.
+    #[test]
+    fn agent_launch_keeps_what_can_start_and_names_the_rest() {
+        let loaded = load_config_from_text(
+            r#"
+            [[agents]]
+            id = "mycoolagent"
+            match = { names = ["mca"] }
+
+            [agent_launch]
+            agents = ["mycoolagent", "cluade", "claude", "claude"]
+            custom = [
+                { label = "Review", command = "claude /review" },
+                { label = "Review", command = "codex review" },
+                { label = "Empty" },
+            ]
+
+            [agent_launch.args]
+            claude = ["--model", "opus"]
+            gtp = ["--fast"]
+            "#,
+            Path::new("test.toml"),
+        );
+        let launch = &loaded.config.agent_launch;
+        assert_eq!(launch.agents, ["mycoolagent", "claude"]);
+        assert_eq!(launch.args.len(), 1);
+        assert_eq!(launch.args["claude"], ["--model", "opus"]);
+        assert_eq!(launch.custom.len(), 1);
+        assert_eq!(launch.custom[0].command, "claude /review");
+        assert_eq!(loaded.warnings.len(), 4, "{:?}", loaded.warnings);
     }
 
     #[test]

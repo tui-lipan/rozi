@@ -88,6 +88,8 @@ pub struct Attachment {
     pub session_instance: Option<crate::session::protocol::SessionInstanceId>,
     /// Actions deployed in this session that the palette can offer.
     pub session_actions: Vec<crate::control::PaletteAction>,
+    /// The agents this session's host can start, as it last answered.
+    pub launchable_agents: Vec<crate::control::LaunchableAgent>,
     /// The session's live and recently settled agent requests, without their text.
     pub agent_requests: Vec<crate::control::AgentRequestSummary>,
     /// The server's clock when it last sent them, and when they arrived here, so ages are
@@ -266,6 +268,7 @@ impl Attachment {
             session_name: None,
             session_instance: None,
             session_actions: Vec::new(),
+            launchable_agents: Vec::new(),
             agent_requests: Vec::new(),
             agent_requests_clock: None,
             remote_host: None,

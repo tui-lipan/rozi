@@ -33,6 +33,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "sidebar",
     "workbar",
     "agents",
+    "agent_launch",
     "rules",
     "hints",
     "links",
@@ -373,6 +374,22 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
     );
     collect_sidebar(table, unknown);
     collect_workbar(table, unknown);
+    collect_named_table(
+        table,
+        "",
+        "agent_launch",
+        &["agents", "args", "custom"],
+        unknown,
+    );
+    if let Some(launch) = named_table(table, "agent_launch") {
+        collect_array_tables(
+            launch,
+            "agent_launch",
+            "custom",
+            &["label", "command"],
+            unknown,
+        );
+    }
     collect_array_tables(table, "", "rules", RULE_KEYS, unknown);
     collect_array_tables(table, "", "hints", &["pattern", "open", "on_open"], unknown);
     if let Some(hints) = table.get("hints").and_then(toml::Value::as_array) {

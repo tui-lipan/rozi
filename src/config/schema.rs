@@ -1535,10 +1535,13 @@ pub enum DesktopEffects {
 }
 
 /// Which macOS Option keys the native frontend treats as Alt.
+///
+/// The left key by default, so the default held modifier works. The right key still types the
+/// layout's characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DesktopMacosOptionAsAlt {
-    #[default]
     None,
+    #[default]
     Left,
     Right,
     Both,
@@ -1653,6 +1656,7 @@ pub struct Config {
     /// catalog. Detection happens in the session server, so this is what the controller hands it;
     /// see [`crate::agent_detection::AgentCatalog`].
     pub agents: Vec<crate::agent_detection::AgentDefinition>,
+    pub agent_launch: super::AgentLaunchConfig,
     /// Stable IDs of extensions that are valid, compatible, unique, and enabled for this load.
     pub active_extensions: HashSet<String>,
     /// Chords extensions asked for and got: command id -> bindings. Separate from
@@ -2947,6 +2951,7 @@ impl Default for Config {
             commands: Vec::new(),
             services: Vec::new(),
             agents: Vec::new(),
+            agent_launch: super::AgentLaunchConfig::default(),
             active_extensions: HashSet::new(),
             installed_extensions: HashSet::new(),
             extension_problems: 0,

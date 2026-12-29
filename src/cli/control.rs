@@ -1415,6 +1415,68 @@ pub(crate) fn run_agent_answer(mut command: ControlCli, options: AnswerOptions) 
     Ok(())
 }
 
+/// `agents launch`: ask what the endpoint can start, then open that in the pane `command` places.
+pub(crate) fn run_agent_launch(mut command: ControlCli, agent: &str) -> Result<()> {
+    let listed = send_control(&ControlCli {
+        request: control::ControlRequest {
+            command: control::ControlCommand::AgentsAvailable,
+            ..command.request.clone()
+        },
+        ..command.clone()
+    })
+    .or_else(SendFailure::report)?;
+    if listed.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        return report_control(&command, None, listed);
+    }
+    let available: control::LaunchableAgentList =
+        serde_json::from_value(listed.get("data").cloned().unwrap_or_default())
+            .map_err(|error| std::io::Error::other(format!("unreadable agent list: {error}")))?;
+    let refusal = match choose_agent(available.agents, agent) {
+        Ok(chosen) => {
+            let control::ControlCommand::NewPane {
+                command: line,
+                argv,
+                ..
+            } = &mut command.request.command
+            else {
+                unreachable!("agents launch opens a pane");
+            };
+            *line = chosen.command;
+            *argv = chosen.argv;
+            return run_control_cli(command);
+        }
+        Err(refusal) => control::ControlResponse::error_with(
+            control::ControlErrorCode::InvalidArgument,
+            refusal,
+        ),
+    };
+    let refusal = serde_json::to_value(refusal).expect("a control response serializes");
+    report_control(&command, None, refusal)
+}
+
+fn choose_agent(
+    available: Vec<control::LaunchableAgent>,
+    id: &str,
+) -> std::result::Result<control::LaunchableAgent, String> {
+    let ids: Vec<_> = available
+        .iter()
+        .map(|agent| format!("`{}`", agent.id))
+        .collect();
+    available
+        .into_iter()
+        .find(|agent| agent.id == id)
+        .ok_or_else(|| {
+            if ids.is_empty() {
+                format!("cannot start `{id}`: no agents are installed on the session's host")
+            } else {
+                format!(
+                    "`{id}` is not among the agents this session can start: {}",
+                    ids.join(", ")
+                )
+            }
+        })
+}
+
 /// Make `files` reachable by the asked agent. On this host their own paths go after the
 /// request's text. A session on another host gets a copy of each first, and the ask names the
 /// copies, so the session lists them and keeps them only if the request is created. Every file
@@ -2026,6 +2088,7 @@ mod tests {
                 task_updated_at_unix_ms: None,
                 completions: 0,
                 answered: 0,
+                seen: None,
                 source: AgentAuthority::Published,
                 handle: Some("codex-1".into()),
             }),

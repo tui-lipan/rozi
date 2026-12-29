@@ -31,6 +31,9 @@ pub struct AgentSpec {
     /// Whether the shared base rules apply. Defaults to `true`.
     pub base: Option<bool>,
     pub r#match: AgentMatchSpec,
+    /// Executables that start this agent, tried in order. Unset keeps a built-in's; otherwise
+    /// `match.names` are tried, though not every name an agent runs under starts one.
+    pub launch: Option<Vec<String>>,
     pub states: Vec<AgentStateSpec>,
     pub resume: Option<AgentResumeSpec>,
     /// Whether Rozi may scroll this agent's transcript to read it. Unset keeps a built-in's
@@ -260,6 +263,16 @@ pub fn build_definitions(
             None => inherited.and_then(|definition| definition.launch_prompt.clone()),
         };
 
+        let launch = match spec.launch {
+            Some(launch) => launch
+                .into_iter()
+                .map(|program| program.trim().to_string())
+                .filter(|program| !program.is_empty())
+                .collect(),
+            None => inherited
+                .map(|definition| definition.launch.clone())
+                .unwrap_or_else(|| names.clone()),
+        };
         let label = spec
             .label
             .map(|label| label.trim().to_string())
@@ -269,6 +282,7 @@ pub fn build_definitions(
             identity: crate::session::protocol::AgentIdentity::new(id, label).into(),
             names,
             paths,
+            launch,
             base: spec.base.unwrap_or(true),
             states,
             resume_argv,
@@ -689,6 +703,7 @@ mod tests {
             identity: crate::session::protocol::AgentIdentity::new("claude", "Claude Code").into(),
             names: vec!["claude".into()],
             paths: vec!["@anthropic-ai/claude-code".into()],
+            launch: vec!["claude".into()],
             base: true,
             states: Vec::new(),
             resume_argv: Some(vec!["claude".into(), "--resume".into(), "{session}".into()]),
@@ -750,6 +765,7 @@ mod tests {
             identity: crate::session::protocol::AgentIdentity::new("grok", "Grok").into(),
             names: vec!["grok".into()],
             paths: Vec::new(),
+            launch: vec!["cli".into()],
             base: true,
             states: Vec::new(),
             resume_argv: None,
@@ -791,13 +807,14 @@ mod tests {
         }
     }
 
-    /// Retuning a built-in's screen rules must not drop how it reads a prompt from its launch.
+    /// Retuning a built-in's screen rules must not drop how it starts or reads a launch prompt.
     #[test]
-    fn an_override_keeps_the_launch_prompt_unless_it_drops_it() {
+    fn an_override_keeps_how_the_agent_launches_unless_it_says_otherwise() {
         let builtin = AgentDefinition {
             identity: crate::session::protocol::AgentIdentity::new("codex", "Codex").into(),
             names: vec!["codex".into()],
             paths: Vec::new(),
+            launch: vec!["cli".into()],
             base: true,
             states: Vec::new(),
             resume_argv: None,
@@ -821,8 +838,10 @@ mod tests {
         let kept = build("[[agents.states]]\nstate = \"working\"\nscreen = { any_of = [\"x\"] }");
         assert!(kept.launch_prompt.is_some());
         assert!(kept.follow_ups);
+        assert_eq!(kept.launch, ["cli"]);
         assert!(build("launch_prompt = false").launch_prompt.is_none());
         assert!(!build("follow_ups = false").follow_ups);
+        assert_eq!(build("launch = [\"other\"]").launch, ["other"]);
     }
 
     #[test]

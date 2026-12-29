@@ -14,6 +14,7 @@ pub(crate) mod doctor;
 pub(crate) mod extension;
 pub(crate) mod help;
 pub(crate) mod output;
+mod pair;
 pub(crate) mod record;
 pub(crate) mod session;
 pub(crate) mod skill;
@@ -30,8 +31,8 @@ pub(crate) use args::{
     print_ports_help, print_record_help, print_sessions_help, print_worktrees_help, usage_hint,
 };
 pub(crate) use control::{
-    run_agent_answer, run_control_cli, run_pick_cli, run_prompt_cli, run_publish_cli,
-    run_subscribe_cli,
+    run_agent_answer, run_agent_launch, run_control_cli, run_pick_cli, run_prompt_cli,
+    run_publish_cli, run_subscribe_cli,
 };
 pub(crate) use extension::{
     run_check_extension_cli, run_deploy_extension_cli, run_install_extension_cli,
@@ -39,6 +40,9 @@ pub(crate) use extension::{
     run_remove_extension_cli, run_update_extension_cli,
 };
 pub(crate) use help::{print_help, print_version};
+pub(crate) use pair::{
+    run_pair_accept_cli, run_pair_cli, run_pair_hold_cli, run_pair_list_cli, run_pair_serve_cli,
+};
 pub(crate) use record::run_record_cli;
 pub(crate) use session::{
     run_kill_session_cli, run_list_sessions_cli, run_new_detached_session_cli, run_remote_call_cli,

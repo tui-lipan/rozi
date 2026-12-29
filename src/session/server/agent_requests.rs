@@ -16,6 +16,8 @@ use crate::control::{
     AgentResponseSource, AgentTarget, ControlErrorCode, ControlResponse,
 };
 
+/// Why nothing is typed into an agent whose prompt holds text its user has not sent.
+const UNSENT_TEXT: &str = "the agent's prompt holds unsent text; send or clear it";
 const WAITING_FOR_RESUME: &str = "waiting for the agent to resume its conversation";
 
 use crate::session::protocol::MAX_AGENT_PROMPT_BYTES as MAX_PROMPT_BYTES;
@@ -101,6 +103,9 @@ pub(super) struct AgentRequestStore {
     /// When unsubmitted input was last written to a pane (keyboard input, `send-text`, or
     /// `send-keys`), kept for one quiet window so requests do not type over a draft.
     pane_input: HashMap<PaneId, Instant>,
+    /// When rozi last submitted a prompt to a pane, kept for one quiet window. Until the agent
+    /// takes it, that prompt is what its prompt box shows, and not someone's draft.
+    submitted: HashMap<PaneId, Instant>,
     /// Each watched pane's content generation, and since when it has had it.
     screens: HashMap<PaneId, (u64, Instant)>,
     /// Since when each target has been seen stopped.
@@ -132,6 +137,7 @@ impl Default for AgentRequestStore {
             retained_digests: HashMap::new(),
             awaits: HashMap::new(),
             pane_input: HashMap::new(),
+            submitted: HashMap::new(),
             screens: HashMap::new(),
             stopped_since: HashMap::new(),
             quiet: QUIET_WINDOW,
@@ -488,6 +494,7 @@ impl AgentRequestStore {
     /// stopped-state quiet timer.
     pub(super) fn note_prompt_submitted(&mut self, pane: PaneId) {
         self.pane_input.remove(&pane);
+        self.submitted.insert(pane, Instant::now());
         self.stopped_since
             .retain(|agent, _| agent.pane.pane_id != pane);
     }
@@ -928,6 +935,7 @@ impl AgentRequestStore {
     fn prune(&mut self) {
         let quiet = self.quiet;
         self.pane_input.retain(|_, input| input.elapsed() < quiet);
+        self.submitted.retain(|_, at| at.elapsed() < quiet);
         let targets: HashSet<protocol::AgentRef> = self
             .requests
             .iter()
@@ -1276,6 +1284,11 @@ impl SessionServer {
         }
         if let Some(reason) = self.typing_blocker(to) {
             return Err(conflict(reason));
+        }
+        if self.holds_unsent_text(to.pane.pane_id) {
+            return Err(conflict(format!(
+                "{UNSENT_TEXT}, or ask without --now to queue the request"
+            )));
         }
         if no_reply
             && !self
@@ -2343,7 +2356,8 @@ impl SessionServer {
             .is_some_and(|since| self.agent_requests.quiet_since(target.pane.pane_id, *since));
         let blocked = !quiet
             || self.typing_blocker(target).is_some()
-            || self.agent_screen_block(target.pane.pane_id).is_some();
+            || self.agent_screen_block(target.pane.pane_id).is_some()
+            || self.holds_unsent_text(target.pane.pane_id);
         if blocked {
             // Typed nowhere yet; the next pump looks again, until the turn is given up on.
             return true;
@@ -2760,6 +2774,9 @@ impl SessionServer {
                 }
             });
         }
+        if self.holds_unsent_text(to.pane.pane_id) {
+            return Readiness::Wait(UNSENT_TEXT.into());
+        }
         let stopped_since = self
             .agent_requests
             .observe_at(&to, true, now)
@@ -2797,6 +2814,28 @@ impl SessionServer {
             return Some("the agent has a prompt or history read in progress".into());
         }
         None
+    }
+
+    /// Whether the agent's prompt in `pane` holds text someone typed and has not sent. A request
+    /// typed after it would send both as one prompt.
+    fn holds_unsent_text(&mut self, pane: PaneId) -> bool {
+        let quiet = self.agent_requests.quiet;
+        let just_submitted = self
+            .agent_requests
+            .submitted
+            .get(&pane)
+            .is_some_and(|at| at.elapsed() < quiet);
+        if just_submitted {
+            return false;
+        }
+        let Some(pane) = self.panes.get_mut(&pane) else {
+            return false;
+        };
+        let Some(agent) = pane.agent.identity.clone() else {
+            return false;
+        };
+        let snapshot = pane.screen_without_change().render_snapshot();
+        crate::agent_detection::holds_draft(&agent, &snapshot)
     }
 
     /// Type request `ids[0]` into its target, armed to recognize the end of the turn it starts,

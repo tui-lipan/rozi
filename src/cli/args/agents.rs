@@ -26,6 +26,14 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "List agents in every session and on every host",
             ),
             row(
+                "available [--format text|json]",
+                "List agents this session's host can start",
+            ),
+            row(
+                "launch <ID> [--focus] [--cwd <DIR>] [--target <PANE>]",
+                "Open one in a pane, placed as `rozi split` does",
+            ),
+            row(
                 "response --target <PANE> [--recent <N>]",
                 "Read the latest agent response",
             ),
@@ -53,6 +61,10 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
             row(
                 "answer --target <PANE> --question <ID> --option <N>",
                 "Pick an option of that question",
+            ),
+            row(
+                "seen --target <PANE> [--runs <N>]",
+                "Mark an agent's finished runs as looked at",
             ),
             row(
                 "ask --target <PANE> [--for|--follows <ID>] [--attach <FILE>] -- <TEXT>",
@@ -156,6 +168,7 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
             row("    --state <STATE>", "working, blocked, idle, or done"),
             row("    --reason <TEXT>", "Why the agent is in this state"),
             row("    --native-session <ID>", "The agent's own session id"),
+            row("    --runs <N>", "Mark at most N noticed runs as looked at"),
             row("    --format text|json", "Output format"),
             row("-h, --help", "Print help"),
         ],
@@ -217,7 +230,7 @@ fn parse_agents_args(
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut iter = args.into_iter();
     let subcommand = iter.next().ok_or_else(|| {
-        "agents requires a subcommand (list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
+        "agents requires a subcommand (list, available, launch, go, get, read, response, question, answer, seen, wait, prompt, ask, reply, await, request, requests, cancel, report, or release)"
             .to_string()
     })?;
     let args = iter.collect::<Vec<_>>();
@@ -275,12 +288,18 @@ fn parse_agents_args(
             reject_rest(rest, "agents get")?;
             Ok((ControlCommand::AgentGet { target }, format))
         }
+        "available" => {
+            let (format, rest) = take_format(args, "agents available")?;
+            reject_rest(rest, "agents available")?;
+            Ok((ControlCommand::AgentsAvailable, format))
+        }
         "question" => {
             let (target, format, rest) = parse_target_and_format(args, "agents question")?;
             reject_rest(rest, "agents question")?;
             Ok((ControlCommand::AgentQuestion { target }, format))
         }
         "answer" => parse_answer(args),
+        "seen" => parse_seen(args),
         "read" => parse_read(args),
         "wait" => parse_wait(args),
         "prompt" => parse_prompt(args),
@@ -295,7 +314,7 @@ fn parse_agents_args(
         "report" => parse_report(args),
         "release" => parse_release(args),
         other => Err(format!(
-            "unknown agents subcommand `{other}`; expected list, go, get, read, response, question, answer, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
+            "unknown agents subcommand `{other}`; expected list, available, launch, go, get, read, response, question, answer, seen, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
         )),
     }
 }
@@ -341,6 +360,29 @@ fn parse_answer(
         },
         format,
     ))
+}
+
+fn parse_seen(
+    args: Vec<String>,
+) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
+    let (target, format, rest) = parse_target_and_format(args, "agents seen")?;
+    let mut runs = None;
+    let mut iter = rest.into_iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--runs" => {
+                let value = super::require_value(&mut iter, "--runs requires an integer")?;
+                let parsed = value
+                    .parse()
+                    .map_err(|_| "--runs requires an unsigned integer".to_string())?;
+                if runs.replace(parsed).is_some() {
+                    return Err("agents seen --runs specified more than once".into());
+                }
+            }
+            other => return Err(unexpected("agents seen", other)),
+        }
+    }
+    Ok((ControlCommand::AgentSeen { target, runs }, format))
 }
 
 fn parse_report(
@@ -1629,5 +1671,53 @@ mod tests {
         assert_eq!(read("12345678 \n"), refused);
         assert_eq!(read("do it        and more"), refused);
         assert_eq!(read("do it\n"), Ok("do it".to_string()));
+    }
+
+    #[test]
+    fn seen_parses_targets_runs_and_format() {
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_string()).collect();
+        let (command, format) = parse_agents_args(args(&[
+            "seen", "--target", "3", "--runs", "2", "--format", "json",
+        ]))
+        .unwrap();
+        assert_eq!(
+            command,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Pane(3),
+                runs: Some(2),
+            }
+        );
+        assert_eq!(format, Some(ListFormat::Json));
+
+        let (command, format) = parse_agents_args(args(&["seen", "--target", "codex-2"])).unwrap();
+        assert_eq!(
+            command,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Handle("codex-2".into()),
+                runs: None,
+            }
+        );
+        assert_eq!(format, None);
+
+        let reference = crate::session::protocol::AgentRef::for_test(4, 2, None);
+        let ref_json = serde_json::to_string(&reference).unwrap();
+        let (command, _) =
+            parse_agents_args(args(&["seen", "--ref", &ref_json, "--runs", "0"])).unwrap();
+        assert_eq!(
+            command,
+            ControlCommand::AgentSeen {
+                target: AgentTarget::Ref(reference),
+                runs: Some(0),
+            }
+        );
+
+        assert!(parse_agents_args(args(&["seen"])).is_err());
+        assert!(parse_agents_args(args(&["seen", "--target", "3", "--runs", "-1"])).is_err());
+        assert!(
+            parse_agents_args(args(&[
+                "seen", "--target", "3", "--runs", "1", "--runs", "2"
+            ]))
+            .is_err()
+        );
     }
 }

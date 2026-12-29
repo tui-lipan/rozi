@@ -360,6 +360,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::OpenWorktrees
                 | Action::ApplyProfile
                 | Action::OpenSessionPicker
+                | Action::PreviousSession
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
                 | Action::FocusNextAgentNeedingAttention
@@ -621,17 +622,7 @@ fn dispatch_action(
         Action::RenamePane => open_rename_pane(ctx),
         Action::RenameWorkspace => crate::ops::identity::open_rename_workspace(ctx),
         Action::Paste => paste_from_focused_pane(ctx),
-        Action::Zoom(zoom) => {
-            if let Err(error) = ctx.host().zoom_window(zoom) {
-                return crate::pane::pty_events::notify_error(
-                    ctx,
-                    "Window zoom",
-                    error.to_string(),
-                )
-                .update();
-            }
-            Update::none()
-        }
+        Action::Zoom(zoom) => crate::ops::font_size::zoom(ctx, zoom),
         Action::NewWindow => crate::ops::window::open_new_window(ctx),
         Action::TearOffPane => {
             let Some(id) = ctx.state.focused_pane() else {
@@ -705,12 +696,14 @@ fn dispatch_action(
         Action::OpenWorktrees => crate::ops::worktrees::open(ctx),
         Action::ApplyProfile => crate::ops::profile::open_apply_profile_picker(ctx),
         Action::OpenSessionPicker => crate::ops::session::open_session_picker(ctx),
+        Action::PreviousSession => crate::ops::session::switch_to_previous(ctx),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
         Action::OpenAgentConversations => crate::ops::agent_conversations::open(ctx),
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
         Action::OpenCollaborators => crate::ops::session::open_collaborators(ctx),
         Action::OpenSharing => crate::ops::sharing::open(ctx),
+        Action::PairPhone => crate::ops::phone_pairing::open(ctx),
         Action::RenameSession => crate::ops::session::open_rename_session(ctx),
         Action::NewTemporarySession => {
             if ctx.state.current().session_attached
@@ -901,6 +894,7 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenAgentPeers
             | Action::OpenCollaborators
             | Action::OpenSharing
+            | Action::PairPhone
             | Action::OpenExtensions
     )
 }
@@ -951,6 +945,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.extensions = None;
     ctx.state.collaboration = None;
     ctx.state.sharing = None;
+    ctx.state.phone_pairing = None;
     ctx.state.follow_prompt = None;
     ctx.state.overlay_return = None;
 }

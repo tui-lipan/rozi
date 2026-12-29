@@ -133,6 +133,15 @@ pub fn sharing_key() -> &'static str {
     "rozi-sharing"
 }
 
+pub fn phone_pairing_key() -> &'static str {
+    "rozi-phone-pairing"
+}
+
+/// What takes the dialog's keys: nothing in it can be selected.
+pub fn phone_pairing_keys_key() -> &'static str {
+    "rozi-phone-pairing-keys"
+}
+
 pub fn follow_prompt_key() -> &'static str {
     "rozi-follow-prompt"
 }

@@ -315,6 +315,40 @@ pub fn run() -> Result<()> {
             cli::doctor::run();
             return Ok(());
         }
+        cli::ParsedCli::Pair(pair) => {
+            apply_config_path(pair.config_path.clone());
+            if let Err(message) = cli::run_pair_cli(pair) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairList { json, config_path } => {
+            apply_config_path(config_path);
+            cli::run_pair_list_cli(json);
+            return Ok(());
+        }
+        cli::ParsedCli::PairServe { also } => {
+            if let Err(message) = cli::run_pair_serve_cli(also) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairAccept { ticket, keys } => {
+            if let Err(message) = cli::run_pair_accept_cli(&ticket, &keys) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        cli::ParsedCli::PairHold { ticket, public } => {
+            if let Err(message) = cli::run_pair_hold_cli(ticket, &public) {
+                eprintln!("rozi: {message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         cli::ParsedCli::Version => {
             cli::print_version();
             return Ok(());
@@ -364,6 +398,10 @@ pub fn run() -> Result<()> {
         cli::ParsedCli::AgentAnswer(command, options) => {
             apply_config_path(command.config_path.clone());
             return cli::run_agent_answer(command, options);
+        }
+        cli::ParsedCli::AgentLaunch { control, agent } => {
+            apply_config_path(control.config_path.clone());
+            return cli::run_agent_launch(control, &agent);
         }
         cli::ParsedCli::Publish(command) => return cli::run_publish_cli(command),
         cli::ParsedCli::Subscribe(command) => return cli::run_subscribe_cli(command),
@@ -518,6 +556,7 @@ pub fn run() -> Result<()> {
         }
         cli::ParsedCli::Control(_)
         | cli::ParsedCli::AgentAnswer(..)
+        | cli::ParsedCli::AgentLaunch { .. }
         | cli::ParsedCli::Publish(_)
         | cli::ParsedCli::Subscribe(_)
         | cli::ParsedCli::Pick(_)
@@ -528,6 +567,11 @@ pub fn run() -> Result<()> {
         | cli::ParsedCli::Version
         | cli::ParsedCli::ResumeProgram(_)
         | cli::ParsedCli::Doctor { .. }
+        | cli::ParsedCli::Pair(_)
+        | cli::ParsedCli::PairList { .. }
+        | cli::ParsedCli::PairServe { .. }
+        | cli::ParsedCli::PairAccept { .. }
+        | cli::ParsedCli::PairHold { .. }
         | cli::ParsedCli::ReleaseNotes(_)
         | cli::ParsedCli::ApiDescribe
         | cli::ParsedCli::PrintEnvironment { .. }

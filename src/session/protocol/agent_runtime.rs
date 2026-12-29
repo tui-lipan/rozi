@@ -113,15 +113,14 @@ impl ActivityState {
     /// Unlike [`Self::presentation_rank`], which orders what is happening in one place, this
     /// orders what to look at next. An agent waiting on the user or failing comes first, then a
     /// finished run nobody has looked at, and only then one still working - which needs nothing
-    /// from anyone yet. A finished run already seen and an idle agent trail.
+    /// from anyone yet. Once looked at, a finished agent reads and sorts as idle.
     pub const fn attention_rank(self, finished_unseen: bool) -> u8 {
         match self {
             Self::Blocked => 0,
             Self::Error => 1,
             Self::Idle | Self::Done if finished_unseen => 2,
             Self::Working | Self::Custom => 3,
-            Self::Done => 4,
-            Self::Idle => 5,
+            Self::Done | Self::Idle => 4,
         }
     }
 
@@ -164,6 +163,10 @@ pub struct AgentRecord {
     /// the user to look at it; see [`Self::noticed_runs`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub answered: u64,
+    /// Of [`Self::noticed_runs`], how many finished runs have already been looked at, as tracked
+    /// by the session server. Absent when the server does not track seen runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
     /// The most recently delivered request's task label, while no newer published row task has
     /// superseded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +280,7 @@ impl From<AgentRef> for AgentRecord {
             reference,
             completions: 0,
             answered: 0,
+            seen: None,
             request_task: None,
             task_updated_at_unix_ms: None,
             handle: None,
@@ -316,6 +320,10 @@ pub struct AgentRuntime {
     /// [`AgentRecord::answered`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub answered: u64,
+    /// Of [`Self::noticed_runs`], how many finished runs have already been looked at. Absent when
+    /// the session server does not track seen runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
     #[serde(deserialize_with = "super::tolerant::deserialize")]
     #[cfg_attr(feature = "schema-gen", schemars(with = "AgentAuthority"))]
     pub source: AgentAuthority,
@@ -599,8 +607,9 @@ pub fn effective_agent_runtimes(
                     .clone(),
             };
             let record = records.iter().find(|record| record.reference == reference);
-            let (completions, answered) =
-                record.map_or((0, 0), |record| (record.completions, record.answered));
+            let (completions, answered, seen) = record.map_or((0, 0, None), |record| {
+                (record.completions, record.answered, record.seen)
+            });
             let request_task = record.and_then(|record| record.request_task.as_deref());
             let (task, task_updated_at_unix_ms) = match request_task {
                 Some(task) => (Some(task.label.clone()), Some(task.delivered_at_unix_ms)),
@@ -624,6 +633,7 @@ pub fn effective_agent_runtimes(
                 task_updated_at_unix_ms,
                 completions,
                 answered,
+                seen,
                 source: occupant.source,
                 handle: record.and_then(|record| record.handle.clone()),
             })
@@ -965,6 +975,7 @@ mod tests {
             task_updated_at_unix_ms: None,
             completions: 0,
             answered: 0,
+            seen: None,
             source: AgentAuthority::Published,
             handle: None,
         }

@@ -136,6 +136,7 @@ pub(crate) fn switch_to_parked(
     crate::scratchpad::hide_for_session_switch(ctx);
     crate::ops::session::flush_layout_commit(ctx);
     let disposition = current_disposition(ctx);
+    let from_launcher = ctx.state.is_launcher();
     mark_current_parked(ctx, true);
     let old_epoch = ctx.state.runtime_epoch;
     let Some(restored_epoch) = ctx.state.unpark(parked, old_epoch) else {
@@ -146,9 +147,20 @@ pub(crate) fn switch_to_parked(
         }
         return Update::none();
     };
+    if from_launcher {
+        // No session was on screen, so there is none to keep or to go back to.
+        ctx.state.background.remove(&old_epoch);
+    }
     discard_parked_if_disposable(ctx, old_epoch, disposition);
     ctx.state.runtime_epoch = restored_epoch;
     ctx.state.session_view_revision += 1;
+    // Coming back to a session uses it as much as attaching to it does. A disconnected one is
+    // recorded once its reconnect lands.
+    if ctx.state.current().session_attached
+        && let Some(name) = ctx.state.named_session()
+    {
+        crate::session::record_last_session(ctx.state.current().remote_target.as_ref(), name);
+    }
     // Back in the foreground: reclaim the lease, which the server grants outright when nobody took
     // it meanwhile — parking leaves it free. The cached controller is current: a parked attachment
     // still follows controller changes.
@@ -190,6 +202,18 @@ pub(crate) fn switch_to_parked(
         return update.merge(reconnect_current_session(ctx));
     }
     update.merge(rearmed)
+}
+
+/// Go back to the session this client left most recently. The one on screen takes its place, so
+/// doing it again returns.
+pub(crate) fn switch_to_previous(ctx: &mut Context<AppRoot>) -> Update {
+    match ctx.state.previous_session() {
+        Some(parked) => switch_to_parked(ctx, parked),
+        None => {
+            crate::pane::pty_events::notify_info(ctx, "No previous session to go back to");
+            Update::full()
+        }
+    }
 }
 
 /// How long a fresh attach may keep the previous session's picture before the Connecting scene
@@ -518,6 +542,7 @@ pub(crate) fn dismiss_session_pickers(ctx: &mut Context<AppRoot>) {
     ctx.state.agent_picker = None;
     ctx.state.agent_conversations = None;
     ctx.state.sharing = None;
+    ctx.state.phone_pairing = None;
     ctx.state.show_profile_picker = false;
     ctx.state.profile_picker = None;
 }

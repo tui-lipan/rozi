@@ -261,12 +261,15 @@ attached.
 | `agents list [--format text\|json]` | List effective agent runtimes and exact references. | yes |
 | `agents list --all [--format text\|json]` | List every agent in every session and on every connected host. | no |
 | `agents go --location JSON` | Go to an agent wherever it runs, by a `location` from `agents list --all`. | no |
+| `agents available [--format text\|json]` | List the agents the session's host [can start](agents.md#open-an-agent). | yes |
+| `agents launch ID [SPLIT OPTIONS]` | Open one of them in a pane. Takes the options of `split`, except `--argv`. | yes |
 | `agents get TARGET [--format text\|json]` | Read one semantic agent record. | yes |
 | `agents read TARGET [--scrollback N\|full] [--format text\|json]` | Capture an agent's terminal. | yes |
 | `agents wait TARGET --until STATE --timeout DURATION [--format text\|json]` | Wait atomically for semantic state. | yes |
 | `agents prompt TARGET [--wait STATE --timeout DURATION] [--capture text\|ansi] [--result] [--allow-working] [--format text\|json] [--] TEXT` | Validate, submit, and optionally wait atomically. | yes |
 | `agents question TARGET [--format text\|json]` | Read [what a blocked agent asks](agents.md#answer-an-agents-question) and its options. | yes |
 | `agents answer TARGET --question ID --option N [--format text\|json]` | Pick an option of that question, unless the agent no longer asks it. | yes |
+| `agents seen TARGET [--runs N] [--format text\|json]` | Mark an agent's finished runs as looked at, up to `N` noticed runs when given. | yes |
 | `agents response TARGET [--format text\|json]` | Read the latest retained agent response, including its source and fidelity. | yes |
 | `agents response TARGET --recent N [--format text\|json]` | Read up to the last `N` retained responses, oldest first. | yes |
 | `agents ask TARGET [--now] [--no-reply] [--for ID \| --follows ID] [--attach FILE]... [--format text\|json] (-- TEXT \| --stdin)` | [Ask another agent](agents.md#ask-another-agent) without waiting; prints the request. | yes |
@@ -331,9 +334,9 @@ attached.
 `layout set` and the `pane` commands also accept `--format text|json`. `WAIT` is
 `[--wait-for TEXT] [--settle DURATION] --timeout DURATION`; see [Wait for output](#wait-for-output).
 
-In the `agents` rows, `TARGET` is `--target ID` (a pane id) or `--ref JSON` (an exact agent
-reference from `agents list`); a bare pane id is refused. `agents wait`, `prompt`, `question`
-and `answer` run inside the session server. Against a UI, they are passed to the session on screen, or to the
+In the `agents` rows, `TARGET` is `--target ID` (a pane id or handle) or `--ref JSON` (an exact agent
+reference from `agents list`); a bare pane id is refused. `agents wait`, `prompt`, `question`,
+`answer`, and `seen` run inside the session server. Against a UI, they are passed to the session on screen, or to the
 session a `--ref` names. See
 [Inspect and wait for agents](agents.md#inspect-and-wait-for-agents) for states, references, and
 integration reports.
@@ -346,7 +349,7 @@ own machine. `record export` and `record play` read a file and take no endpoint.
 [Record a pane or the UI](recording.md).
 
 Control commands reject the launch-only options `--read-only` and `--pick`. `--config PATH` selects
-the configuration for `split`; other control commands reject it. Select a session with `--here` or `--session <NAME>`, optionally qualified by
+the configuration for `split` and `agents launch`; other control commands reject it. Select a session with `--here` or `--session <NAME>`, optionally qualified by
 `--remote <HOST>` for a named session.
 
 ### Check the installed API
@@ -359,7 +362,7 @@ to a UI or session:
 {
   "release": "0.0.44",
   "api": 1,
-  "schema": 8,
+  "schema": 9,
   "session_protocol": 52,
   "session_protocol_min": 52,
   "capabilities": [

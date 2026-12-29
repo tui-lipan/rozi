@@ -19,13 +19,9 @@ use crate::state::{ContextMenuState, ContextMenuTarget, ContributedMenu};
 
 pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuState) -> Element {
     let entries = match &menu.target {
-        ContextMenuTarget::Pane { id, sidebar, .. } => pane_menu(
-            ctx,
-            *id,
-            *sidebar,
-            menu.pane_selection.is_some(),
-            &menu.contributed,
-        ),
+        ContextMenuTarget::Pane { id, sidebar, .. } => {
+            pane_menu(ctx, *id, *sidebar, menu.pane_selection.is_some(), menu)
+        }
         ContextMenuTarget::Workspace(id) => {
             crate::ops::context_menu::workspace_slot(&ctx.state, *id)
                 .map(|slot| workspace_menu(ctx, slot))
@@ -37,7 +33,9 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
                 .unwrap_or_default()
         }
         ContextMenuTarget::Agent { location, .. } => agent_menu(ctx, location),
-        ContextMenuTarget::EmptyWorkspace(_) => empty_workspace_menu(ctx, &menu.contributed),
+        ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => {
+            workspace_background_menu(ctx, menu)
+        }
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_menu(&ctx.state, id),
         ContextMenuTarget::SidebarFile(file) => sidebar::file_menu(&ctx.state, file),
         ContextMenuTarget::SidebarWorktree { path, .. } => sidebar::worktree_menu(&ctx.state, path),
@@ -121,7 +119,7 @@ fn pane_menu(
     id: PaneId,
     sidebar: bool,
     has_selection: bool,
-    contributed: &[ContributedMenu],
+    menu: &ContextMenuState,
 ) -> Vec<ContextMenuEntry> {
     use pane_entries::*;
     if sidebar && ctx.state.scratch_visible {
@@ -160,6 +158,7 @@ fn pane_menu(
     } else {
         entries.push(action(NEW_PANE, "New pane", Action::Spawn));
     }
+    entries.extend(agents_menu(&menu.agents));
     entries.push(ContextMenuEntry::separator());
     entries.push(action(RENAME, "Rename", Action::RenamePane));
     if crate::ops::session::can_restore_pane_size(&ctx.state, id) {
@@ -187,7 +186,7 @@ fn pane_menu(
     }
     entries.push(ContextMenuEntry::separator());
     entries.extend(pane_details(ctx, id));
-    entries.extend(contributed_section(contributed));
+    entries.extend(contributed_section(&menu.contributed));
     entries.push(ContextMenuEntry::separator());
     entries.push(action(CLOSE, "Close", Action::Close).destructive(true));
     entries
@@ -323,6 +322,25 @@ fn layout_menu(ctx: &Context<AppRoot>, current: LayoutKind) -> ContextMenuEntry 
     )
 }
 
+/// The agents that can start here, or nothing when there are none.
+fn agents_menu(agents: &[crate::control::LaunchableAgent]) -> Option<ContextMenuEntry> {
+    use crate::ops::context_menu::agents::PREFIX;
+    if agents.is_empty() {
+        return None;
+    }
+    let rows = agents.iter().enumerate().map(|(index, agent)| {
+        // The label may come from another host's config.
+        let label = crate::config::menus::clean_label(&agent.label);
+        ContextMenuEntry::action(
+            format!("{PREFIX}{index}"),
+            label
+                .or_else(|| crate::config::menus::clean_label(&agent.id))
+                .unwrap_or_default(),
+        )
+    });
+    Some(ContextMenuEntry::submenu("agents", "Open agent pane", rows))
+}
+
 /// Contributed rows as a section of their own, or nothing.
 fn contributed_section(menus: &[ContributedMenu]) -> Vec<ContextMenuEntry> {
     use crate::ops::context_menu::contributed::action_id;
@@ -355,19 +373,36 @@ fn contributed_section(menus: &[ContributedMenu]) -> Vec<ContextMenuEntry> {
     entries
 }
 
-fn empty_workspace_menu(
+fn workspace_background_menu(
     ctx: &Context<AppRoot>,
-    contributed: &[ContributedMenu],
+    menu: &ContextMenuState,
 ) -> Vec<ContextMenuEntry> {
     let mut entries = vec![
         ContextMenuEntry::action(workspace_entries::NEW, "New pane"),
         ContextMenuEntry::action(workspace_entries::NEW_FLOAT, "New floating pane"),
-        layout_menu(
-            ctx,
-            ctx.state.current().workspaces[ctx.state.current().active_workspace].layout_kind,
-        ),
     ];
-    entries.extend(contributed_section(contributed));
+    entries.extend(agents_menu(&menu.agents));
+    entries.push(layout_menu(
+        ctx,
+        ctx.state.active_workspace_ref().layout_kind,
+    ));
+    if matches!(menu.target, ContextMenuTarget::SpatialCanvas(..)) {
+        entries.extend([
+            ContextMenuEntry::separator(),
+            with_shortcut(
+                ctx,
+                ContextMenuEntry::action(workspace_entries::OVERVIEW, "Overview")
+                    .checked(ctx.state.active_workspace_ref().spatial.preview()),
+                Action::SpatialOverview,
+            ),
+            with_shortcut(
+                ctx,
+                ContextMenuEntry::action(workspace_entries::TIDY, "Tidy canvas"),
+                Action::SpatialTidy,
+            ),
+        ]);
+    }
+    entries.extend(contributed_section(&menu.contributed));
     entries
 }
 
@@ -440,7 +475,7 @@ fn agent_menu(
 }
 
 /// A footer verb (`go to`) as a menu entry (`Go to`).
-fn capitalized(verb: &str) -> String {
+pub(crate) fn capitalized(verb: &str) -> String {
     let mut chars = verb.chars();
     chars
         .next()

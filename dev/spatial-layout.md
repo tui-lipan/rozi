@@ -23,12 +23,33 @@ covers on screen, because a tile can be clipped or drawn smaller.
 code, so a pane opened by a script lands where the UI would put it.
 
 - Tiles never overlap. Overlap hides output and needs a stacking order, and floating panes already
-  offer both. A resize stops at the first neighbor for the same reason.
+  offer both. A resize stops at the first neighbor for the same reason, and a tile dropped on
+  others takes the nearest free place.
+- There is no drop preview. A tile lands where it is held, so the tile itself is the preview.
+- The menu on the background opens panes at the cell under the pointer when the menu opened, or at
+  the nearest free place to it.
 - The first switch to Spatial pushes the current tiles apart and keeps their sizes, so the arrangement
   stays recognizable. Tiles that lie on top of each other, as in Monocle, go into a grid.
 - Panes remember their places under other layouts. Coming back restores them and finds room only for
   new panes.
 - A closed tile leaves its gap, so the others stay where they were put. Tidying is a separate command.
+
+## Motion finer than a cell
+
+A place and an origin are whole cells, but a desktop window reports the pointer in pixels. Rounding
+each event would drop slow movement entirely, so the view keeps the fraction in `pan_rest` and a
+resize keeps it in `place_rest`. With full desktop effects tiles are drawn that far off the grid,
+and glide back onto it on release. A terminal has nothing to draw between cells.
+
+Under those effects a tile has a floating pane's corners, shadow and opacity, and keeps the border
+of a tiled pane. It stays a tile in the layout document, so its grid still comes from its place.
+
+A tile that takes focus by a click or a key is scrolled into view. A resize scrolls when it begins and
+again when it ends. It glides the canvas as a whole through `spatial_pan`, because the rect of the
+resized tile follows the pointer and can't be animated by itself.
+
+A tile dragged past the edge scrolls the canvas with `edge_scroll`. The tile's edge starts it instead of
+the pointer's, because a pointer that leaves a desktop window tears the pane off into a new one.
 
 ## Older clients and servers
 

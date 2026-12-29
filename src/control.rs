@@ -33,7 +33,7 @@ pub const CONTROL_API_VERSION: u32 = 1;
 /// third-party software validates against, and no two development builds negotiate with it, so
 /// intermediate commits need no revisions of their own. Any change counts; the common one is a
 /// closed vocabulary such as commands, error codes, or event names gaining a value.
-pub const API_SCHEMA_VERSION: u32 = 8;
+pub const API_SCHEMA_VERSION: u32 = 9;
 
 /// The published JSON Schema, as `rozi api schema` prints it. CI fails when the checked-in file
 /// differs from what the wire types generate, so embedding the file gives every build the schema
@@ -129,6 +129,7 @@ impl ControlCommand {
             | Self::SetStatus { .. }
             | Self::AgentPrompt { .. }
             | Self::AgentAnswer { .. }
+            | Self::AgentSeen { .. }
             | Self::AgentReport { .. }
             | Self::AgentRelease { .. }
             | Self::AgentSession { .. }
@@ -152,7 +153,8 @@ impl ControlCommand {
             | Self::PaneMove { .. }
             | Self::PaneSwap { .. }
             | Self::PaneClose { .. }
-            | Self::NewPane { .. } => Permission::Layout,
+            | Self::NewPane { .. }
+            | Self::AgentsAvailable => Permission::Layout,
             // Run the owner's automation, or write the owner's files outside a pane.
             Self::AgentSent { .. }
             | Self::Invoke { .. }
@@ -286,9 +288,11 @@ impl ControlCommand {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
             Self::AgentSent { .. } => Some(crate::session::protocol::Capability::AgentSent),
+            Self::AgentsAvailable => Some(crate::session::protocol::Capability::AgentLaunch),
             Self::AgentQuestion { .. } | Self::AgentAnswer { .. } => {
                 Some(crate::session::protocol::Capability::AgentAnswers)
             }
+            Self::AgentSeen { .. } => Some(crate::session::protocol::Capability::AgentSeen),
             Self::AgentAsk {
                 asker_address: Some(address),
                 ..
@@ -355,6 +359,7 @@ impl ControlCommand {
             | Self::AgentPrompt { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
+            | Self::AgentSeen { target, .. }
             | Self::AgentResponse { target }
             | Self::AgentResponses { target, .. }
             | Self::AgentAsk { target, .. } => Some(target),
@@ -370,6 +375,7 @@ impl ControlCommand {
             | Self::AgentResponses { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
+            | Self::AgentSeen { target, .. }
             | Self::AgentWait { target, .. }
             | Self::AgentPrompt { target, .. } => Some(target),
             _ => None,
@@ -389,6 +395,7 @@ impl ControlCommand {
             | Self::AgentPrompt { target, .. }
             | Self::AgentQuestion { target }
             | Self::AgentAnswer { target, .. }
+            | Self::AgentSeen { target, .. }
             | Self::AgentResponse { target }
             | Self::AgentResponses { target, .. } => matches!(target, AgentTarget::Pane(_)),
             _ => false,
@@ -411,6 +418,7 @@ impl ControlCommand {
                 | Self::SendMouse { .. }
                 | Self::AgentPrompt { .. }
                 | Self::AgentAnswer { .. }
+                | Self::AgentSeen { .. }
                 // Only a UI has a view to scroll or focus to move. A pane in a background session
                 // must not reach the one on screen, whose pane with the same id is another pane.
                 | Self::PaneReveal { .. }
@@ -1087,6 +1095,8 @@ pub enum ControlCommand {
         #[serde(default)]
         allow_working: bool,
     },
+    /// List the coding agents the session's host can start, and what to give `new-pane` for each.
+    AgentsAvailable,
     /// Read the question an agent's dialog waits at, and the options it offers.
     AgentQuestion { target: AgentTarget },
     /// Pick one option of an agent's question. Refused unless the agent still asks exactly that.
@@ -1096,6 +1106,13 @@ pub enum ControlCommand {
         question: String,
         /// The number of the chosen option, counting from 1.
         option: usize,
+    },
+    /// Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,
+    /// otherwise all noticed runs finished so far.
+    AgentSeen {
+        target: AgentTarget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runs: Option<u64>,
     },
     /// Read the latest response for one exact agent incarnation.
     AgentResponse { target: AgentTarget },
@@ -1501,6 +1518,14 @@ pub struct AgentInfo {
     /// for the same `ref`.
     #[serde(default)]
     pub completions: u64,
+    /// Of `completions`, the runs that answered another agent's request. See
+    /// [`crate::session::protocol::AgentRecord::answered`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub answered: u64,
+    /// Of noticed runs (`completions - answered`), how many have already been looked at. Absent
+    /// when the session server does not track seen runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2458,9 +2483,12 @@ pub struct GlobalAgentInfo {
     /// What the agent works on, when it named its work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// `working`, `blocked`, `done`, `idle`, or a publisher's own word. `done` covers a finished
-    /// run the user has not looked at yet.
+    /// `working`, `blocked`, `done`, `idle`, `error`, or a publisher's own word, as the agent
+    /// reported it. Looking at the agent does not change it; see [`Self::unseen`].
     pub state: String,
+    /// The agent is idle or done after a run the user has not looked at yet.
+    #[serde(default)]
+    pub unseen: bool,
     /// Why the agent is in its state, as it said (`Permission required`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -3202,6 +3230,29 @@ pub struct AgentPromptAccepted {
     pub reference: crate::session::protocol::AgentRef,
 }
 
+/// The coding agents `agents-available` found.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct LaunchableAgentList {
+    pub agents: Vec<LaunchableAgent>,
+}
+
+/// One agent a pane can start. Exactly one of `argv` and `command` is set, to pass on to
+/// `new-pane` as it is.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct LaunchableAgent {
+    /// The agent definition's id, or `custom:<label>` for an entry of the user's own.
+    pub id: String,
+    pub label: String,
+    /// The program's absolute path on the session's host and its configured arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argv: Option<Vec<String>>,
+    /// A command line for the shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
 /// A question an agent's dialog waits at, read from its screen.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -3249,6 +3300,22 @@ pub struct AgentAnswered {
     /// Whether the question left the screen. When false, Enter was sent but the agent still shows
     /// it.
     pub closed: bool,
+}
+
+/// What `agents seen` answers with once finished runs were marked as looked at.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct AgentSeenResult {
+    #[serde(rename = "ref")]
+    pub reference: crate::session::protocol::AgentRef,
+    /// Noticed runs now marked as seen.
+    pub seen: u64,
+    /// Total noticed runs (`completions - answered`) finished so far.
+    pub noticed: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// What a resolved `agents wait` - or an `agents prompt --wait` - answers with.
@@ -4225,10 +4292,17 @@ mod tests {
                 | crate::session::protocol::Capability::GitDiffContext
                 | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
+                crate::session::protocol::Capability::AgentLaunch
+                | crate::session::protocol::Capability::AgentSeen => "0.5.3",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");
         }
+        assert!(
+            ApiDescription::current()
+                .capabilities
+                .contains(&"agent-seen")
+        );
     }
 
     #[test]

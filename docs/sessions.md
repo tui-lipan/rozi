@@ -87,8 +87,9 @@ Press `Ctrl+A`, then `s` to open **Sessions**, or click the session badge in the
 Sessions has a **Local** tab, a tab for each remote host you are using, **All**, which lists every
 host's sessions together and labels remote ones `name@host`, and, at the right edge, **Hosts**,
 which lists the [remote hosts](remote.md#manage-hosts) you know. It opens on the host of the
-session you are in. To open on **All** every time, choose **Settings → Sessions → Open Sessions on
-→ All sessions** or set `session.picker_open_on = "all"`.
+session you are in, and another host's tab starts on the session you last used there. To open on
+**All** every time, choose **Settings → Sessions → Open Sessions on → All sessions** or set
+`session.picker_open_on = "all"`.
 
 Type to filter the selected tab, and press `Enter` to attach. A search also finds hosts, after the
 sessions: `Enter` on one connects it and opens its tab. See
@@ -169,6 +170,14 @@ receiving output. A background session gives up [layout control](shared-sessions
 without passing it to another client; returning to it takes control again when no other client has
 taken it meanwhile. `Ctrl+W` in the picker disconnects a background session.
 
+To flip between two sessions, even on different hosts, bind `previous-session`. It goes back to the
+session you were in before, and pressing it again returns. It has no default key:
+
+```toml
+[keys]
+previous-session = ";"
+```
+
 An untouched temporary session is discarded when you switch away. A temporary session you have used
 stays in the background.
 
@@ -181,7 +190,7 @@ Press `Ctrl+A`, then `a` to open **Agents**. It lists agents, not every Activity
 coding agents, agents that report their own state, and rows from a publisher that declared itself
 an agent. It covers the current session, other running named local sessions, and every
 [connected host](remote.md#connected-host-monitoring), in sections: **Needs you** (agents waiting
-for you, failed ones, and finished runs you have not looked at), **Working**, **Done**, and **Idle**.
+for you, failed ones, and finished runs you have not looked at), **Working**, and **Idle**.
 
 ```text
 ╭Agents────────────────────────────────────────────────────────────────────────────── dev╮

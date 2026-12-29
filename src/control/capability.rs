@@ -15,6 +15,9 @@ pub enum ControlCapability {
     /// ignores the field and queues the request.
     AgentAskNow,
     AgentAskNoReply,
+    /// `agents-available` lists the coding agents a session's host can start, and `agents launch`
+    /// opens one in a pane.
+    AgentLaunch,
     AgentPromptResults,
     /// `agent-session` hands over the reply that ended a turn, and `agent-responses` reads the latest
     /// ones kept for an agent.
@@ -25,6 +28,9 @@ pub enum ControlCapability {
     /// `agents prompt` and `agents wait` return the agent's own reply when its integration reports
     /// one, instead of only a terminal capture.
     AgentResponses,
+    /// The server tracks how many noticed runs of each agent have been looked at (`seen`), and
+    /// serves `agent-seen`.
+    AgentSeen,
     /// `agent-session` names a pane's conversation for restore without reporting its state, from
     /// the pane or from an extension.
     AgentSessionReports,
@@ -144,14 +150,16 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 52] = [
+    pub const ALL: [ControlCapability; 54] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
+        ControlCapability::AgentLaunch,
         ControlCapability::AgentPromptResults,
         ControlCapability::AgentReplies,
         ControlCapability::AgentRequests,
         ControlCapability::AgentResponses,
+        ControlCapability::AgentSeen,
         ControlCapability::AgentSessionReports,
         ControlCapability::AgentWaits,
         ControlCapability::AttachedControl,
@@ -205,10 +213,12 @@ impl ControlCapability {
             ControlCapability::AgentAnswers => "agent-answers",
             ControlCapability::AgentAskNow => "agent-ask-now",
             ControlCapability::AgentAskNoReply => "agent-ask-no-reply",
+            ControlCapability::AgentLaunch => "agent-launch",
             ControlCapability::AgentPromptResults => "agent-prompt-results",
             ControlCapability::AgentReplies => "agent-replies",
             ControlCapability::AgentRequests => "agent-requests",
             ControlCapability::AgentResponses => "agent-responses",
+            ControlCapability::AgentSeen => "agent-seen",
             ControlCapability::AgentSessionReports => "agent-session-reports",
             ControlCapability::AgentWaits => "agent-waits",
             ControlCapability::AttachedControl => "attached-control",

@@ -8,6 +8,7 @@ pub(crate) mod keybindings;
 mod overlays;
 pub(crate) use overlays::discard_settings_choice;
 mod panes;
+pub(crate) mod phone_pairing;
 mod ports;
 mod prompts;
 pub(crate) use prompts::{
@@ -99,6 +100,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Peers(msg) => crate::ops::peers::handle(ctx, msg),
         Msg::ContextMenu(msg) => crate::ops::context_menu::handle(ctx, msg),
         Msg::Sharing(msg) => sharing::handle(ctx, msg),
+        Msg::PhonePairing(msg) => phone_pairing::handle(ctx, msg),
         Msg::LocalAgentMetadata(snapshot) => local_agents::apply(ctx, snapshot),
         Msg::PullRequests {
             target,
@@ -305,6 +307,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::ReleaseNotesTab(index) => crate::ops::release_notes::select_tab(ctx, index),
         Msg::CloseSettingsNumberEditor => overlays::close_settings_number_editor(ctx),
         Msg::DesktopSettingsSaved => crate::ops::config::reload_config_quiet(ctx),
+        Msg::FontSizeRested(changed) => crate::ops::font_size::rested(ctx, changed),
+        Msg::FontSizePreviewRested(changed) => crate::ops::font_size::preview_rested(ctx, changed),
         Msg::SettingsNumberChanged(field, event) => {
             overlays::settings_number_changed(ctx, field, event)
         }
@@ -648,6 +652,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::FollowPromptSelect(index) => prompts::follow_prompt_select(ctx, index),
         Msg::FollowPromptChoose(index) => prompts::follow_prompt_choose(ctx, index),
         Msg::PanSpatial(dx, dy) => crate::ops::spatial::pan(ctx, dx, dy),
+        Msg::EndPanSpatial => crate::ops::spatial::end_pan(ctx),
         Msg::FocusPane(id) => panes::focus_pane(ctx, id),
         Msg::HoverPane(id, mods) => panes::hover_pane(ctx, id, mods),
         Msg::BeginMove(id, rect, x, y, width, height, modified) => {
@@ -1502,6 +1507,8 @@ fn post_update_sync(
     }
     // Repairs: what this desktop window tells the others it shows.
     crate::ops::window_registry::sync(ctx);
+    // Repairs: a previewed font size, after its editor closed without applying it.
+    crate::ops::font_size::sync_preview(ctx);
     // Repairs: closed panes whose retention window has ended.
     ctx.state.current_mut().retired_panes.expire();
     for attachment in ctx.state.background.values_mut() {

@@ -1085,6 +1085,11 @@ impl SessionClient {
         });
     }
 
+    /// Tell the session server that finished runs of `reference` were looked at.
+    pub fn mark_agent_seen(&self, reference: protocol::AgentRef, runs: Option<u64>) {
+        self.send_control(ClientMessage::MarkAgentSeen { reference, runs });
+    }
+
     /// Replace one publisher's rows in a pane; an empty list withdraws them.
     #[allow(clippy::too_many_arguments)]
     pub fn report_pane_rows(

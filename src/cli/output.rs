@@ -1250,8 +1250,10 @@ pub(super) fn format_control_text(
         control::ControlCommand::AgentRead { .. } => format_capture_text(data),
         control::ControlCommand::AgentResponse { .. } => format_agent_response_text(data),
         control::ControlCommand::AgentResponses { .. } => format_agent_responses_text(data, styles),
+        control::ControlCommand::AgentsAvailable => format_agents_available_text(data, styles),
         control::ControlCommand::AgentQuestion { .. } => format_agent_question_text(data, styles),
         control::ControlCommand::AgentAnswer { .. } => format_agent_answered_text(data, styles),
+        control::ControlCommand::AgentSeen { .. } => format_agent_seen_text(data, styles),
         control::ControlCommand::AgentWait { .. } => format_agent_wait_text(data, styles),
         control::ControlCommand::AgentAsk { .. }
         | control::ControlCommand::AgentReply { .. }
@@ -1679,10 +1681,18 @@ fn format_global_agents_text(data: Option<&serde_json::Value>, styles: OutputSty
                 Some(host) => format!("{host}/{session}"),
                 None => session,
             };
+            // The table reads like the Agents view. A UI that sends no `unseen` already did this.
+            let state = text(agent.get("state"));
+            let state = match agent.get("unseen").and_then(serde_json::Value::as_bool) {
+                Some(unseen) => {
+                    crate::view::sidebar::agents::agent_display_status(&state, unseen).to_string()
+                }
+                None => state,
+            };
             vec![
                 TableCell::plain(text(agent.get("label"))),
                 TableCell::plain(text(agent.get("task"))),
-                TableCell::plain(text(agent.get("state"))),
+                TableCell::plain(state),
                 TableCell::plain(text(agent.get("reason"))),
                 TableCell::plain(agent_slot_text(location.and_then(|place| place.get("row")))),
                 TableCell::plain(place),
@@ -1961,6 +1971,45 @@ fn format_agent_responses_text(data: Option<&serde_json::Value>, styles: OutputS
     texts.join(&rule)
 }
 
+fn format_agents_available_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
+    let agents = data
+        .and_then(|data| {
+            <control::LaunchableAgentList as serde::Deserialize>::deserialize(data).ok()
+        })
+        .unwrap_or_default()
+        .agents;
+    if agents.is_empty() {
+        return "no agents are installed on this host\n".into();
+    }
+    let width = agents
+        .iter()
+        .map(|agent| unicode_width::UnicodeWidthStr::width(agent.id.as_str()))
+        .max()
+        .unwrap_or_default();
+    agents
+        .iter()
+        .map(|agent| {
+            let runs = agent
+                .command
+                .clone()
+                .or_else(|| {
+                    let argv = agent.argv.clone()?;
+                    let launch = crate::pane::launch::PaneLaunch::direct(argv).ok()?;
+                    Some(launch.display())
+                })
+                .unwrap_or_default();
+            let pad = width - unicode_width::UnicodeWidthStr::width(agent.id.as_str());
+            format!(
+                "{}{:pad$}  {}  {}\n",
+                agent.id,
+                "",
+                agent.label,
+                styles.paint(&runs, OutputTone::Muted)
+            )
+        })
+        .collect()
+}
+
 fn format_agent_question_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
     let question = data.and_then(|data| {
         <Option<control::AgentQuestion> as serde::Deserialize>::deserialize(data).ok()?
@@ -2006,6 +2055,21 @@ fn format_agent_answered_text(data: Option<&serde_json::Value>, styles: OutputSt
                 OutputTone::Warning
             )
         ),
+    }
+}
+
+fn format_agent_seen_text(data: Option<&serde_json::Value>, styles: OutputStyles) -> String {
+    let seen = data
+        .and_then(|data| <control::AgentSeenResult as serde::Deserialize>::deserialize(data).ok());
+    match seen {
+        Some(seen) => format!(
+            "{}\n",
+            styles.paint(
+                &format!("Marked seen ({}/{})", seen.seen, seen.noticed),
+                OutputTone::Success
+            )
+        ),
+        None => format!("{}\n", styles.paint("Marked seen", OutputTone::Success)),
     }
 }
 
@@ -2521,6 +2585,35 @@ mod tests {
             table.contains("Usage limit reached · resets 2pm"),
             "{table}"
         );
+    }
+
+    /// The JSON state is what the agent reported; the table reads like the Agents view, and prints
+    /// the state of a UI too old to send `unseen` as it came.
+    #[test]
+    fn global_agents_text_reads_done_until_the_finish_was_looked_at() {
+        for (state, unseen, shown) in [
+            ("done", Some(false), "idle"),
+            ("idle", Some(true), "done"),
+            ("working", Some(false), "working"),
+            ("done", None, "done"),
+        ] {
+            let mut agent = serde_json::json!({
+                "location": {"session": "dev", "pane": 1},
+                "label": "Codex",
+                "state": state,
+                "here": true
+            });
+            if let Some(unseen) = unseen {
+                agent["unseen"] = unseen.into();
+            }
+            let table = format_control_text(
+                &control::ControlCommand::AgentsOverview,
+                &serde_json::json!({"ok": true, "data": [agent]}),
+                OutputStyles::plain(),
+            );
+            let row = table.lines().last().unwrap();
+            assert!(row.contains(shown), "{state} {unseen:?}: {table}");
+        }
     }
 
     #[test]

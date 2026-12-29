@@ -92,4 +92,7 @@ in detached `--no-resurrect` sessions shows:
    do not consume `MAX_RIDERS`.
 3. `deliver_queued_requests` snapshots one `Instant` per pass and prevents later queued requests for
    the same target from overtaking an earlier waiting request on the ordinary delivery path.
-4. `docs/agents.md` and `src/skill/SKILL.md` document recovering answers after a killed `ask --wait`.
+4. A draft older than the two-second quiet window no longer lets a request in: `holds_draft`
+   (`src/agent_detection/draft.rs`) reads Claude's and Codex's prompts, where typed text is not dim
+   and hints are. Other agents' prompts are not read, so only the quiet window protects those.
+5. `docs/agents.md` and `src/skill/SKILL.md` document recovering answers after a killed `ask --wait`.

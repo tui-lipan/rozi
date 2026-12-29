@@ -671,6 +671,53 @@ fn a_dropped_request_is_never_typed_over_fresh_input() {
     );
 }
 
+/// A draft can sit in the prompt long after its last keystroke. Typed after it, a request would
+/// send both as one prompt.
+#[test]
+fn a_request_waits_for_an_unsent_draft_to_leave_the_prompt() {
+    let mut rig = Rig::new(&[2, 3]);
+    let draw = |rig: &mut Rig, name: &str| {
+        let frame = crate::agent_detection::fixtures::captured_screen("claude", name);
+        let pane = rig.server.panes.get_mut(&3).unwrap();
+        pane.agent.identity = Some("claude".into());
+        pane.screen_mut().resize(24, 100);
+        let frame = format!("\x1b[2J\x1b[H{}", frame.replace('\n', "\r\n"));
+        pane.screen_mut().process_bytes(frame.as_bytes());
+    };
+    draw(&mut rig, "background-shell-under-a-draft");
+    assert_eq!(
+        code(rig.ask_now(3, "review")),
+        Some(ControlErrorCode::Conflict)
+    );
+    let request = rig.ask(None, 3, "What is 2+3?");
+    let message = rig.message(2, 3, "Tests pass.");
+    rig.server.pump_agent_requests();
+    let waiting = rig.request(&request.id);
+    assert_eq!(waiting.state, AgentRequestState::Queued);
+    assert_eq!(waiting.reason.as_deref(), Some(UNSENT_TEXT));
+
+    // Nor does a message that waited long enough go in mid-turn.
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    rig.set_state(3, DetectedAgentState::Working);
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
+
+    rig.set_state(3, DetectedAgentState::Idle);
+    draw(&mut rig, "idle-with-background-shell");
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+    assert!(rig.typed_into(3, &format!("Request {}", request.id)));
+
+    // Until the agent takes it, a request typed in is what its prompt shows.
+    rig.server.agent_requests.quiet = QUIET_WINDOW;
+    info(rig.ask_now(3, "and the parser"));
+    draw(&mut rig, "background-shell-under-a-draft");
+    assert_eq!(
+        info(rig.ask_now(3, "and the lexer")).state,
+        AgentRequestState::Active
+    );
+}
+
 #[test]
 fn only_a_pane_showing_the_request_counts_as_having_taken_it() {
     let mut rig = Rig::new(&[3, 4]);

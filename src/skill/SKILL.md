@@ -250,7 +250,8 @@ an attached client holds layout control, that client opens the pane instead.
 
 Rozi detects coding-agent CLIs in panes and tracks each one's state: `working`, `blocked`, `idle`,
 `done`, `error` (the run failed), or `unknown`. To delegate, start the agent's CLI in a pane with
-`split`, wait for Rozi to detect it, then prompt it. Use the `agents` commands rather than scraping
+`split`, or with `agents launch <ID>` to use the arguments the user configured (`agents available`
+lists the ids; it takes the options of `split`), wait for Rozi to detect it, then prompt it. Use the `agents` commands rather than scraping
 the screen or typing into an agent pane with `send-keys`:
 
 ```bash
@@ -285,8 +286,9 @@ or error), or `gone`.
 - For a turn you submitted, use `prompt --wait turn`. It resolves on `blocked`, `done`, `error`,
   or `idle` after a transition. Check the returned state and reason: `blocked` means the agent
   needs an answer, and `error` means the turn failed.
-- To catch the end of someone else's turn, wait for `quiescent`, not `idle`: a finished agent
-  stays `done` until the user visits its pane. `quiescent` excludes `blocked`.
+- To catch the end of someone else's turn, wait for `quiescent`, not `idle`: an agent that
+  reports `done` itself stays `done` on the wire even after the user visits its pane. `quiescent`
+  excludes `blocked`.
 - Right after `split`, `wait` waits for the new pane's agent to be detected. `get` and `prompt`
   refuse a pane with no agent yet.
 - **Startup prompts.** A CLI opened in a directory it has not seen, such as a new worktree, may ask
@@ -368,15 +370,15 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   `source: "terminal"` answer: its screen, not its reply. Start Codex with
   `-c sandbox_workspace_write.network_access=true`, or outside the sandbox.
 - Rozi types the request into the target only once it is stopped, shows no dialog, and nobody has
-  typed into its pane and its screen has not changed for two seconds; until then it is `queued`,
-  with a `reason`, and `active` once typed in. If the agent
-  neither starts nor shows the request within ten seconds, it is typed once more when the agent's
-  screen has not changed at all, and fails with `the agent did not take the request` otherwise or
-  after that; ask again once the agent is ready.
+  typed into its pane and its screen has not changed for two seconds. Text the user left unsent in
+  Claude Code's or Codex's prompt holds it back too. Until then it is `queued`, with a `reason`, and
+  `active` once typed in. If the agent neither starts nor shows the request within ten seconds, it
+  is typed once more when the agent's screen has not changed at all, and fails with `the agent did
+  not take the request` otherwise or after that; ask again once the agent is ready.
 - **Now.** `--now` types the request in at once, even while the agent works or answers another
   request; Claude Code, Codex, and Antigravity take it as a follow-up. Use it for an addendum to
-  work already under way. It is refused while the agent shows a dialog or someone is typing into
-  its pane; ask again later, or without `--now` to queue it.
+  work already under way. It is refused while the agent shows a dialog, someone is typing into
+  its pane, or its prompt holds unsent text; ask again later, or without `--now` to queue it.
 - Without `--wait`, `ask` returns the request and its `id` at once; `rozi agents await <ID>
   --timeout <DUR>` waits for it later. A timeout leaves the request in place, so await again.
 - `agents prompt` types exact text, such as a slash command, and its `--result` falls back to the

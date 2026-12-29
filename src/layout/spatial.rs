@@ -271,9 +271,47 @@ pub fn explode(places: &mut [Place]) {
     }
 }
 
+/// How fast, in cells per second, the view follows a tile dragged past its edge.
+///
+/// The speed grows with the square of the part of the tile that is out, so a tile only nudged over
+/// the edge can still be put down there. A pointer that reaches the edge has no room left to push
+/// the tile out farther, so it counts as well. Whatever was out at `start`, when the tile was
+/// picked up, does not count: a tile larger than the view would otherwise scroll at once.
+pub fn edge_scroll(
+    start: FloatRect,
+    tile: FloatRect,
+    pointer: (f32, f32),
+    view: FloatRect,
+) -> (f32, f32) {
+    // Each axis as (start, end), and how near its edge the pointer counts.
+    let axis = |start: (f32, f32), tile: (f32, f32), pointer: f32, view: (f32, f32), near: f32| {
+        let span = view.1 - view.0;
+        let speed = |out: f32, start_out: f32, room: f32| {
+            let out = out - start_out.max(0.) - 1.;
+            if out <= 0. {
+                return 0.;
+            }
+            let half = ((tile.1 - tile.0).min(span) / 2.).max(1.);
+            let push = 0.7 * (1. - room / near).clamp(0., 1.);
+            (out / half).max(push).min(1.).powi(2) * span
+        };
+        speed(tile.1 - view.1, start.1 - view.1, view.1 - 1. - pointer)
+            - speed(view.0 - tile.0, view.0 - start.0, pointer - view.0)
+    };
+    let x = |r: FloatRect| (r.x, r.x + r.w);
+    let y = |r: FloatRect| (r.y, r.y + r.h);
+    (
+        axis(x(start), x(tile), pointer.0, x(view), 4.),
+        axis(y(start), y(tile), pointer.1, y(view), 2.),
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpatialView {
     pub origin: Option<(i32, i32)>,
+    /// Screen cells a drag has panned beyond the whole canvas cells in `origin`. A host that
+    /// reports the pointer in pixels moves it by fractions, which would be lost one by one.
+    pub pan_rest: (f32, f32),
     pub scale: f32,
     pub overview: bool,
 }
@@ -282,6 +320,7 @@ impl Default for SpatialView {
     fn default() -> Self {
         Self {
             origin: None,
+            pan_rest: (0., 0.),
             scale: 1.,
             overview: false,
         }
@@ -292,7 +331,24 @@ impl SpatialView {
     pub fn preview(self) -> bool {
         self.overview || self.scale < 1.
     }
+    /// Move the content by screen cells, starting at the origin the view is drawn from.
+    pub fn pan(&mut self, from: (i32, i32), dx: f32, dy: f32) {
+        let axis = |origin: i32, rest: f32, delta: f32| {
+            let total = rest + delta;
+            let cells = (total / self.scale).round();
+            (
+                origin.saturating_sub(cells as i32),
+                total - cells * self.scale,
+            )
+        };
+        let (x, rest_x) = axis(from.0, self.pan_rest.0, dx);
+        let (y, rest_y) = axis(from.1, self.pan_rest.1, dy);
+        self.origin = Some((x, y));
+        self.pan_rest = (rest_x, rest_y);
+    }
+
     pub fn reveal(&mut self, p: Place, bounds: FloatRect) {
+        self.pan_rest = (0., 0.);
         let (x, y) = self.origin.unwrap_or_default();
         let reveal_axis = |pos: i32, start: i32, end: i32, span: f32| {
             let size = (span / self.scale).floor() as i32;

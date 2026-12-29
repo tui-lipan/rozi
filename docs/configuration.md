@@ -126,6 +126,7 @@ session's panes.
 | `rules` | New pane spawns that carry a command. |
 | `services` | On reload. Changed services restart, removed services stop, and unchanged services keep running. |
 | `agents` | On reload, in the controlled session server and the local scratch session. |
+| `agent_launch` | The next menu or `rozi agents` command, from the config of the session's host. |
 | `extensions.disabled` | When the config file changes. |
 | Extension manifests | Automatically on install, update, or removal; after `reload-extensions` for edited checkouts. |
 
@@ -246,7 +247,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `resize_debounce_ms` | integer | `16` | Minimum delay between batches of terminal resize reports. `0` forwards each report. |
 | `focus_on_hover` | bool | `true` | Focuses a pane when the pointer enters it. In a Scrollable layout, a clipped column scrolls into view on the next key or click. |
 | `focus_on_hover_pause_modifier` | string | `"shift"` | Holding this modifier pauses hover focus; click focus still works. `"shift"`, `"ctrl"`, `"alt"`, or `"none"` for no pause. Other modifiers may be held too. |
-| `drop_preview` | bool | `false` | Outlines the slot a dragged tiled pane would drop into. |
+| `drop_preview` | bool | `false` | Outlines the slot a dragged tiled pane would drop into. Not used in Spatial, which has no slots. |
 | `hold_on_exit` | bool | `false` | Keeps shell panes open after they exit on their own. Command panes use their `keep_open` value. |
 | `highlight_focused_background` | bool | `false` | Uses the panel background for the focused pane. |
 | `highlight_focused_border` | bool | `true` | Uses the active border color for the focused pane. |
@@ -334,9 +335,9 @@ Relaunch for the other desktop settings.
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
 | `effects` | `"full"`, `"plain"` | `"full"` | `"full"` gives dialogs and floating panes rounded corners and shadows, fades floating panes without focus, and moves panes smoothly between cells. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
 | `rounded_tiles` | bool | `false` | Rounds tiled panes and gives them a soft shadow under full effects with separate borders. A workspace with more panes than the window can give a surface each keeps square tiles. |
-| `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane under full effects. |
-| `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
-| `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"none"` | Which Option keys act as Alt shortcuts in Rozi's macOS windows. Relaunch the desktop client to apply it. |
+| `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile under full effects. |
+| `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes and Spatial tiles without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
+| `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
 | `background_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the desktop window background; `1.0` is opaque. Values outside `0.0..=1.0` are clamped with a warning. Applies immediately. |
@@ -349,9 +350,9 @@ On Windows 11 the caption tracks the current Rozi background. On Wayland, the la
 taskbar get the icon from the `Icon=` field of `dev.tui_lipan.rozi.desktop`. Wayland client-side
 decorations follow the app's light or dark background.
 
-On layouts such as Polish Pro, use `"none"` to type with either Option key or `"left"` to keep
-the right Option key for composed text and the left key for shortcuts. Option+Enter and
-Option+arrow still work as Alt shortcuts when Option produces no text.
+On macOS, the left Option key runs shortcuts and the right one types characters such as `ą` on
+Polish Pro or `@` on German. Set `macos_option_as_alt = "none"` to type them with either key.
+Option+Enter and Option+arrow work as Alt shortcuts with every value.
 
 ### `[desktop.font]`
 
@@ -382,8 +383,11 @@ Saving the config applies font changes in an open window. The window keeps
 its pixel dimensions and its panes reflow. On macOS, use Cmd+Plus, Cmd+Minus,
 and Cmd+0 to zoom in, out, or reset. On Linux and Windows, use Ctrl with the
 same keys. Equals and Shift+Equals also zoom in. Each step is one point.
-Zoom belongs to the current window and resets when its base font changes. A new window starts at
-the zoom of the window you open it from.
+These keys change `size`, the font size shown in Settings. Rozi saves it when you stop pressing
+them, so it survives a relaunch and applies to every open window. Reset returns to the default of 12.
+
+While you change the font size in Settings, the window already shows it. `Enter` keeps the new size
+and `Esc` puts the old one back.
 
 Rebind `zoom-in`, `zoom-out`, and `zoom-reset` in `[keys]`. Set an entry to
 `"none"` to pass its default keys through to the pane. If you have enabled
@@ -1062,6 +1066,7 @@ The control command `split --workspace` and `--focus` override `workspace` and `
 | `base` | bool | `true` | Enables the shared state patterns. |
 | `match.names` | array of strings | `[]` | Executable names. |
 | `match.paths` | array of strings | `[]` | Lowercase substrings of the path or arguments. |
+| `launch` | array of strings | `match.names` | Programs that start the agent, tried in order. An override of a built-in keeps the built-in's. |
 | `states` | array of state tables | `[]` | State rules. |
 | `follow_ups` | bool | `false` | Text typed in while the agent works reaches it as a follow-up, so waiting [messages](agents.md#ask-another-agent) may be typed in mid-turn. Built-in Claude Code, Codex, and Antigravity set it. |
 | `history` | string | `"mouse-scroll"` | `"mouse-scroll"` lets `agents prompt --result` scroll the agent's transcript with the mouse wheel to read its [alternate-screen history](agents.md#read-the-agents-response); `"none"` never does. Use `"none"` if the wheel does anything else in this agent. |
@@ -1081,6 +1086,17 @@ defaults to `false`. At least one of `all_of` or `any_of` is required. Matching 
 text. An invalid rule is skipped; an invalid definition is dropped.
 
 See [Agent definitions](agents.md).
+
+## `[agent_launch]`
+
+What **Open agent pane** in the right-click menus and `rozi agents launch` [offer](agents.md#open-an-agent).
+Agents that are not installed are left out.
+
+| Key | Type | Default | Constraints and behavior |
+| --- | --- | --- | --- |
+| `agents` | array of strings | `[]` | Agent IDs to offer, in this order. Empty offers every installed agent. |
+| `args` | table of string arrays | `{}` | Arguments an agent starts with, by its ID. |
+| `custom` | array of tables | `[]` | Up to 32 entries of your own, each with a unique `label` and a `command` that `command_shell` runs. Listed after the agents, with the ID `custom:<label>`. |
 
 ## `[[context_menus]]`
 
@@ -1104,7 +1120,7 @@ entries = [
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `label` | string | required | The row's text. |
-| `on` | string array | `["pane"]` | `"pane"` and `"empty-workspace"`. |
+| `on` | string array | `["pane"]` | `"pane"` and `"empty-workspace"`, which includes the background of a Spatial workspace. |
 | `entries` | array of tables | none | Makes a submenu. Each entry has a `label` and one action. |
 | `command` | string | unset | Configured or extension command ID. |
 | `run`, `popup`, `exec` | string | unset | Shell command in a new pane, a floating popup, or without a pane. |

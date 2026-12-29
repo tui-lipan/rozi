@@ -431,6 +431,7 @@ impl SessionServer {
             && !self.controller_relays.holds(id)
             && !self.holds_recording_reply(id)
             && !self.holds_deployment_reply(id)
+            && !self.holds_agents_available_reply(id)
             && !self.holds_invocation_reply(id)
             && !self.holds_attachment_reply(id)
             && !self.is_session_subscriber(id)
@@ -981,6 +982,12 @@ impl SessionServer {
             } => {
                 self.activate_published_row(client_id, pane_id, generation, row);
                 Vec::new()
+            }
+            ClientMessage::MarkAgentSeen { reference, runs } => {
+                match self.mark_agent_seen(&reference, runs) {
+                    Some((_, _, Some(message))) => vec![(Target::Broadcast, message)],
+                    _ => Vec::new(),
+                }
             }
             ClientMessage::ReportPaneRows {
                 epoch,

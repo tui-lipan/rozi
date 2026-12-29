@@ -69,9 +69,10 @@ field, are reminders only.
 | Cycle focus forward or backward | `Tab` or `Shift+Tab` |
 
 In the macOS desktop app, `Cmd+C` copies a selection and `Cmd+V` pastes. The
-prefix followed by `v` also pastes. `Ctrl+V` goes to the pane program. `Option+V`
-types the character made by the current keyboard layout or sends `Alt+V` if
-that Option key acts as Alt. You can bind either chord explicitly in `[keys]`.
+prefix followed by `v` also pastes. `Ctrl+V` goes to the pane program. The left
+Option key acts as `Alt`, and the right one types the characters of your keyboard
+layout. [`macos_option_as_alt`](configuration.md#desktop) changes that. You can
+bind `Ctrl+V` and `Alt+V` explicitly in `[keys]`.
 See [Select, copy, and paste](terminal.md#select-copy-and-paste).
 
 ### Layout and workspaces
@@ -185,6 +186,9 @@ These actions are available in the command palette, and you can bind them under 
 - `apply-profile`
 - `collaborators`
 - `open-sharing`
+- `pair-phone`; see [Pair a phone](remote.md#pair-a-phone)
+- `previous-session`, which goes back to the session you were in before (listed while there is
+  one); see [Switch sessions](sessions.md#switch-sessions)
 - `new-temporary-session`
 - `toggle-input-lock`
 - `toggle-control-takeover`

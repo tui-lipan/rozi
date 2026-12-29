@@ -234,14 +234,7 @@ pub(crate) fn overview(state: &crate::state::State) -> Vec<crate::control::Globa
         .into_iter()
         .map(|row| {
             let here = row.is_here();
-            let state_word = if row.finished_unseen
-                && crate::session::protocol::ActivityState::from_status(&row.status)
-                    .is_successful_terminal()
-            {
-                crate::session::protocol::pane_status::DONE.to_string()
-            } else {
-                row.status.clone()
-            };
+            let state_word = row.raw_status().to_string();
             let (target, pane, slot) = match row.location {
                 AgentLocation::Here { pane, row: slot } => {
                     (state.current().remote_target.clone(), pane, slot)
@@ -263,6 +256,7 @@ pub(crate) fn overview(state: &crate::state::State) -> Vec<crate::control::Globa
                 label: row.agent,
                 task: row.task,
                 state: state_word,
+                unseen: row.finished_unseen,
                 reason: row.reason,
                 blocker: row.blocker,
                 project: row.project,
@@ -643,6 +637,7 @@ mod tests {
                 screen_title: None,
                 completions: 0,
                 answered: 0,
+                seen: None,
                 changed_at: 0,
                 handle: None,
                 numbered: false,
@@ -761,6 +756,49 @@ mod tests {
             .find(|agent| agent.here && agent.task.as_deref() == Some("Background"))
             .expect("background published row in overview");
         assert_eq!(bg.blocker, None);
+
+        // `overview` keeps the reported state and says beside it whether the finish was looked at.
+        let seen_done = crate::session::protocol::AgentSummary {
+            reference: crate::session::protocol::AgentRef::for_test(9, 1, None),
+            session: "backend".into(),
+            agent: "codex".into(),
+            label: "Codex".into(),
+            state: crate::session::protocol::AgentState::Done,
+            reason: None,
+            blocker: None,
+            task: Some("Seen finish".into()),
+            screen_title: None,
+            completions: 1,
+            answered: 0,
+            seen: Some(1),
+            changed_at: 0,
+            handle: None,
+            numbered: false,
+        };
+        let mut unseen_done = seen_done.clone();
+        unseen_done.reference = crate::session::protocol::AgentRef::for_test(10, 1, None);
+        unseen_done.state = crate::session::protocol::AgentState::Idle;
+        unseen_done.task = Some("Unseen finish".into());
+        unseen_done.seen = Some(0);
+        state.remote.agents.insert(
+            RemoteTarget::Alias("workbox".into()),
+            vec![seen_done, unseen_done],
+        );
+        let overview = super::overview(&state);
+        assert_eq!(
+            overview
+                .iter()
+                .find(|agent| agent.task.as_deref() == Some("Seen finish"))
+                .map(|agent| (agent.state.as_str(), agent.unseen)),
+            Some(("done", false))
+        );
+        assert_eq!(
+            overview
+                .iter()
+                .find(|agent| agent.task.as_deref() == Some("Unseen finish"))
+                .map(|agent| (agent.state.as_str(), agent.unseen)),
+            Some(("idle", true))
+        );
     }
 
     #[test]
@@ -996,6 +1034,7 @@ mod tests {
                     screen_title: None,
                     completions: 0,
                     answered: 0,
+                    seen: None,
                     changed_at: 0,
                     handle: None,
                     numbered: false,
@@ -1036,6 +1075,7 @@ mod tests {
                         screen_title: None,
                         completions: 0,
                         answered: 0,
+                        seen: None,
                         changed_at: 0,
                         handle: None,
                         numbered: false,
@@ -1071,6 +1111,7 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            seen: None,
             changed_at: 0,
             handle: None,
             numbered: false,
@@ -1360,6 +1401,7 @@ mod tests {
                 screen_title: None,
                 completions: 0,
                 answered: 0,
+                seen: None,
                 changed_at: 0,
                 handle: None,
                 numbered: false,
@@ -1424,6 +1466,7 @@ mod tests {
                     screen_title: None,
                     completions: 0,
                     answered: 0,
+                    seen: None,
                     changed_at: 0,
                     handle: None,
                     numbered: false,
@@ -1797,6 +1840,7 @@ mod tests {
                         screen_title: None,
                         completions: 0,
                         answered: 0,
+                        seen: None,
                         changed_at: 0,
                         handle: None,
                         numbered: false,

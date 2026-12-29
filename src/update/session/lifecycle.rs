@@ -331,6 +331,7 @@ pub(crate) fn attached(
         .map(|pane| ((pane.pane_id, pane.generation), pane.scrollback))
         .collect();
     ctx.state.current_mut().shared = Some(shared);
+    crate::ops::context_menu::agents::refresh(ctx);
 
     crate::events::emit(
         &ctx.state,

@@ -394,6 +394,169 @@ fn each_tab_keeps_its_own_selection() {
     });
 }
 
+/// Going back and forth between hosts takes no walk down the list: a host's tab opens on the session
+/// last used there, including one this client only came back to from the background.
+#[test]
+fn a_host_tab_opens_on_the_session_last_used_there() {
+    use crate::AppRoot;
+    use crate::Msg;
+    use crate::session::client::SessionClient;
+    use crate::session::remote::RemoteTarget;
+    use crate::state::{Attachment, ConnectionState, SessionPickerTab};
+    use tui_lipan::TestBackend;
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let _persist = crate::test_support::lock_persisted_state();
+        let _state = crate::test_support::empty_persisted_state();
+        let workbox = RemoteTarget::Alias("workbox".into());
+        let rows = || {
+            vec![
+                session_row("alpha", None),
+                session_row("beta", None),
+                session_row("api", Some("workbox")),
+                session_row("dev", Some("workbox")),
+                session_row("ops", Some("workbox")),
+            ]
+        };
+        let show_tab = |backend: &mut TestBackend<AppRoot>, host: Option<&RemoteTarget>| {
+            let index = session_picker_tabs(backend.state())
+                .iter()
+                .position(|tab| *tab == SessionPickerTab::Host(host.cloned()))
+                .expect("the host has a tab");
+            backend.update_level(Msg::SessionPickerTab(index)).unwrap();
+            let picker = backend.state().session_picker.as_ref().unwrap();
+            picker.entries[picker.selected].name.clone()
+        };
+
+        // Nothing held here: what an earlier run saved decides.
+        crate::session::record_last_session(None, "beta");
+        crate::session::record_last_session(Some(&workbox), "ops");
+        let mut backend = TestBackend::new(AppRoot::default());
+        *backend.state_mut().current_mut() = Attachment::new();
+        let mut picker = SessionPickerState::new(rows());
+        // On neither tab yet, so both are new to this picker.
+        picker.tab = SessionPickerTab::All;
+        picker.opened_host = Some(workbox.clone());
+        backend.state_mut().session_picker = Some(picker);
+        backend.state_mut().show_session_picker = true;
+        assert_eq!(show_tab(&mut backend, Some(&workbox)), "ops");
+        assert_eq!(show_tab(&mut backend, None), "beta");
+
+        // `dev` and `api` wait in the background, `api` used after `dev`.
+        let mut receivers = Vec::new();
+        for (epoch, name) in [(11, "dev"), (12, "api")] {
+            let (client, receiver) = SessionClient::test_channel();
+            receivers.push(receiver);
+            let mut parked = Attachment::new();
+            parked.epoch = epoch;
+            parked.parked_seq = epoch;
+            parked.session_name = Some(name.into());
+            parked.remote_target = Some(workbox.clone());
+            parked.session_attached = true;
+            parked.connection = ConnectionState::Connected;
+            parked.session_client = Some(client);
+            backend.state_mut().background.insert(epoch, parked);
+        }
+        backend.state_mut().session_picker = Some(SessionPickerState::new(rows()));
+        assert_eq!(
+            show_tab(&mut backend, Some(&workbox)),
+            "api",
+            "this client's own sessions come before the saved name"
+        );
+
+        let dev = backend
+            .state()
+            .session_picker
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|entry| entry.name == "dev")
+            .unwrap();
+        backend
+            .update_level(Msg::SessionPickerActivate(dev))
+            .unwrap();
+        assert_eq!(
+            backend.state().current().session_name.as_deref(),
+            Some("dev")
+        );
+        assert_eq!(
+            crate::session::read_last_session(Some(&workbox)).as_deref(),
+            Some("dev"),
+            "coming back to a session counts as using it"
+        );
+    });
+}
+
+/// `previous-session` flips between the last two sessions, whichever hosts they are on.
+#[test]
+fn previous_session_flips_between_the_last_two_sessions() {
+    use crate::AppRoot;
+    use crate::Msg;
+    use crate::commands::palette_visible;
+    use crate::input::Action;
+    use crate::session::client::SessionClient;
+    use crate::session::remote::RemoteTarget;
+    use crate::state::{Attachment, ConnectionState};
+    use tui_lipan::TestBackend;
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let _persist = crate::test_support::lock_persisted_state();
+        let _state = crate::test_support::empty_persisted_state();
+        let mut receivers = Vec::new();
+        let mut held = |epoch: u64, name: &str, host: Option<&str>| {
+            let (client, receiver) = SessionClient::test_channel();
+            receivers.push(receiver);
+            let mut attachment = Attachment::new();
+            attachment.epoch = epoch;
+            attachment.session_name = Some(name.into());
+            attachment.remote_target = host.map(|host| RemoteTarget::Alias(host.into()));
+            attachment.session_attached = true;
+            attachment.connection = ConnectionState::Connected;
+            attachment.session_client = Some(client);
+            attachment
+        };
+        let mut backend = TestBackend::new(AppRoot::default());
+        let state = backend.state_mut();
+        state.runtime_epoch = 1;
+        *state.current_mut() = held(1, "api", Some("workbox"));
+        let go_back = |backend: &mut TestBackend<AppRoot>| {
+            backend
+                .update_level(Msg::RunAction(Action::PreviousSession))
+                .unwrap();
+            backend.state().current().session_name.clone().unwrap()
+        };
+
+        assert!(!palette_visible(Action::PreviousSession, backend.state()));
+        assert_eq!(go_back(&mut backend), "api", "nowhere to go back to");
+
+        // Left in this order: `notes`, `dev`, then `gone`, which its host no longer has.
+        let state = backend.state_mut();
+        state.park_current(1, held(2, "notes", None));
+        state.park_current(2, held(3, "dev", None));
+        state.park_current(3, held(4, "gone", Some("workbox")));
+        state.current_mut().remote_session_lost = true;
+        let api = state.unpark(1, 4).unwrap();
+        state.runtime_epoch = api;
+
+        assert!(palette_visible(Action::PreviousSession, backend.state()));
+        assert_eq!(go_back(&mut backend), "dev");
+        assert_eq!(go_back(&mut backend), "api");
+        assert_eq!(go_back(&mut backend), "dev");
+
+        // From the launcher there is a session to return to, and none to come back from.
+        let state = backend.state_mut();
+        *state.current_mut() = Attachment::new();
+        state.background.retain(|id, _| *id == 1);
+        assert!(state.is_launcher());
+        assert_eq!(go_back(&mut backend), "api");
+        assert!(backend.state().background.is_empty());
+        assert_eq!(go_back(&mut backend), "api");
+    });
+}
+
 /// Rebuilding the picker, as a refresh and a return from a prompt both do, keeps each tab's row.
 #[test]
 fn a_rebuilt_picker_keeps_each_tabs_selection() {

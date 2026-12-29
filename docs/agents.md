@@ -24,6 +24,39 @@ not match the version you run.
 **Focus next blocked pane** jumps to the next pane waiting for input, across workspaces. The command
 palette lists it only while a pane other than the focused one is blocked.
 
+## Open an agent
+
+Right-click a pane, an empty workspace, or the background of a
+[Spatial](layouts-and-panes.md#spatial) one and choose **Open agent pane** to start one of the
+installed agents. It opens beside that pane and in its directory, or at that spot in Spatial. The scratchpad's menu does not offer it.
+
+From a script, list what can start and open one by its id:
+
+```bash
+rozi agents available
+rozi agents launch codex --cwd ~/src/app --focus
+```
+
+`agents launch` takes the same placement options as [`split`](control.md#commands), and like `split`
+it leaves focus where it is unless you pass `--focus`.
+
+rozi looks for each agent on the `PATH` of the session server and in the usual install directories,
+such as `~/.local/bin`. Choose which agents to offer, give them arguments, or add entries of your own
+in [`[agent_launch]`](configuration.md#agent_launch):
+
+```toml
+[agent_launch]
+agents = ["claude", "codex"]
+custom = [{ label = "Review", command = 'claude "/review"' }]
+
+[agent_launch.args]
+claude = ["--model", "opus"]
+```
+
+The host the session runs on decides: a [remote session](remote.md) starts that host's agents with
+that host's config. To open agents in a floating pane or another workspace, add a
+[rule](configuration.md#rules) that matches the command.
+
 ## Add an agent
 
 Start with a process match:
@@ -59,7 +92,7 @@ screen = {
 Give your entry the same `id` as a built-in to replace that built-in. You can omit `match` to keep
 the built-in's process match while replacing its label or state rules. The override also keeps the
 built-in's [native resume](#declare-native-resume-support) and
-[launch prompt](#recognize-a-launch-prompt) and `follow_ups` settings unless you set them.
+[launch prompt](#recognize-a-launch-prompt), `launch`, and `follow_ups` settings unless you set them.
 
 ## Test a definition
 
@@ -96,6 +129,7 @@ session. After updating rozi, restart running sessions to pick up its new built-
 | `base` | no | Apply rozi's [common rules](#common-rules). Defaults to `true`. |
 | `match.names` | one match field | Executable basenames. |
 | `match.paths` | one match field | Substrings of executable paths or argument tokens. |
+| `launch` | no | Programs that [start the agent](#open-an-agent), tried in order. Defaults to `match.names`. Set it when one of those names is something else, such as an editor. |
 | `states` | no | Screen or title rules. |
 | `resume.argv` | no | Native resume command; see [Declare native resume support](#declare-native-resume-support). |
 | `resume.attach` | no | Command for a conversation that is still running; see the same section. |
@@ -321,9 +355,14 @@ screen, `--target` is refused, and `read` and `prompt` refuse every row's `--ref
 `get` include an opaque `ref` in JSON output. Passing it back limits the command to that one run of
 the agent, so a replacement started in the same pane does not receive it.
 
-JSON output also gives each agent's `reason` for its state, the `task` its published row names, and
-`completions`, the number of runs it has finished. A script that compares `completions` between two
-reads learns that a run ended even if it never saw the agent working.
+JSON output also gives each agent's `reason` for its state, the `task` its published row names,
+`completions` (the runs it has finished), `answered` (runs that answered another agent's request,
+omitted when zero), and `seen` (noticed runs already looked at, absent when the server does not
+track it). A run is unseen when `state` is `idle` or `done` and `completions - answered > seen`.
+A script that compares `completions` between two reads learns that a run ended even if it never
+saw the agent working. Mark finished runs as looked at from a script or remote client with
+`rozi agents seen --target <PANE_OR_HANDLE>` (or `--ref '<json>'`), optionally capped at `--runs N`
+so a run finishing meanwhile stays unseen.
 
 For agent automation, discover agents with `rozi --here agents list --format json`, save the
 chosen `ref`, and keep using `--ref`. To react when an agent starts, blocks, or finishes instead of
@@ -354,11 +393,14 @@ rozi agents go --location '{"host":"workbox","session":"backend","pane":4}'
 ```
 
 In JSON, each agent has a `location`: its host (absent for this machine), session, pane, and its
-published `row` when it is one of several in its pane. It also carries its `label`, `state`, and,
-when known, its `task`, the `reason` for its state, and the `project` and `branch` it works in.
-`state` reads `done` for a finished run you have not looked at. `agents go --location '<json>'` goes there
-the way activating the row does: it focuses the pane in the session on screen, and switches to or
-attaches the session first anywhere else. A location naming a session rozi does not know is refused.
+published `row` when it is one of several in its pane. It also carries its `label`, `state`,
+`unseen`, and, when known, its `task`, the `reason` for its state, and the `project` and `branch` it
+works in. `state` is what the agent reported, as in `agents list`, and looking at the agent does not
+change it. `unseen` is `true` when the agent is idle or done after a run you have not looked at. The
+text table shows such an agent as `done`, and as `idle` once you have looked, like the Agents view.
+`agents go --location '<json>'` goes there the way activating the row does: it focuses the pane in
+the session on screen, and switches to or attaches the session first anywhere else. A location
+naming a session rozi does not know is refused.
 Both need a running rozi; a session server knows only its own agents.
 
 ### Wait for a state
@@ -370,9 +412,11 @@ names.
 `--timeout` is required for `agents wait`, and for `agents prompt` with `--wait`.
 
 Wait states are `working`, `blocked`, `idle`, `done`, `error`, `quiescent` (idle, done, or error),
-and `gone`. An agent that finishes a turn is `done` until you look at its pane, so wait for
-`quiescent` to catch the end of a turn; `idle` alone may never come, and a failed turn ends in
-`error`. The answer names the state the agent reached, and a timeout names the state it was left in.
+and `gone`. Looking at an agent's pane marks its finished runs seen without changing its raw
+`state`, so an agent that reports `done` itself stays `done` on the wire until it reports another
+state; wait for `quiescent` to catch the end of a turn, since `idle` alone may never come, and a
+failed turn ends in `error`. The answer names the state the agent reached, and a timeout names the
+state it was left in.
 
 An agent at a folder-trust or sign-in prompt cannot start, so a wait for any state except `blocked`
 or `gone` fails with `agent-blocked`. If you just typed into the prompt, the wait gives the agent
@@ -557,7 +601,8 @@ batch.
 
 rozi types the request into the other agent once it is idle, done, or in error, shows no blocker
 such as an approval dialog or Claude Code's usage-limit pause, and nobody has typed into its pane
-and its screen has not changed for two seconds. The typed text names the request and how to answer
+and its screen has not changed for two seconds. Text left unsent in Claude Code's or Codex's prompt
+holds requests back until you send or clear it. The typed text names the request and how to answer
 it: `rozi agents reply <ID> --format text --stdin`, with the answer on stdin. If the agent neither
 starts a turn nor shows the request within ten seconds, rozi types it once more when nothing on its
 screen changed, and otherwise fails it: a program still starting can drop what is typed into it.
@@ -580,11 +625,12 @@ a reply needs, so its requests are answered from its terminal; allow it with
 
 `--now` types the request in at once, even while the agent works or answers another request, for
 agents that take typed input mid-turn as a follow-up, such as Claude Code, Codex, and Antigravity.
-It is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and with `conflict` while someone
-is typing into its pane or once four requests were typed in while it answers another. A request
-typed in while the agent was busy is answered once the agent has stayed stopped for two seconds, so a
-follow-up turn it starts at once still counts. Without replies, the agent's last integration
-responses answer those requests in order, the last response the last request.
+It is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and
+with `conflict` while someone is typing into its pane, while Claude Code's or Codex's prompt holds
+unsent text, or once four requests were typed in while it answers another. A request typed in while
+the agent was busy is answered once the agent has stayed stopped for two seconds, so a follow-up
+turn it starts at once still counts. Without replies, the agent's last integration responses answer
+those requests in order, the last response the last request.
 
 | State | Meaning |
 | --- | --- |

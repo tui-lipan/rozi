@@ -165,6 +165,12 @@
         "agent": {
           "type": "string"
         },
+        "answered": {
+          "description": "Of `completions`, the runs that answered another agent's request. See\n[`crate::session::protocol::AgentRecord::answered`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "blocker": {
           "anyOf": [
             {
@@ -218,6 +224,15 @@
         },
         "ref": {
           "$ref": "#/$defs/AgentRef"
+        },
+        "seen": {
+          "description": "Of noticed runs (`completions - answered`), how many have already been looked at. Absent\nwhen the session server does not track seen runs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "session": {
           "type": "string"
@@ -954,6 +969,15 @@
         "reference": {
           "$ref": "#/$defs/AgentRef"
         },
+        "seen": {
+          "description": "Of [`Self::noticed_runs`], how many finished runs have already been looked at. Absent when\nthe session server does not track seen runs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "source": {
           "$ref": "#/$defs/AgentAuthority"
         },
@@ -982,6 +1006,32 @@
         "label",
         "state",
         "source"
+      ],
+      "type": "object"
+    },
+    "AgentSeenResult": {
+      "description": "What `agents seen` answers with once finished runs were marked as looked at.",
+      "properties": {
+        "noticed": {
+          "description": "Total noticed runs (`completions - answered`) finished so far.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/AgentRef"
+        },
+        "seen": {
+          "description": "Noticed runs now marked as seen.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ref",
+        "seen",
+        "noticed"
       ],
       "type": "object"
     },
@@ -3082,6 +3132,19 @@
           "type": "object"
         },
         {
+          "description": "List the coding agents the session's host can start, and what to give `new-pane` for each.",
+          "properties": {
+            "cmd": {
+              "const": "agents-available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the question an agent's dialog waits at, and the options it offers.",
           "properties": {
             "cmd": {
@@ -3124,6 +3187,31 @@
             "target",
             "question",
             "option"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,\notherwise all noticed runs finished so far.",
+          "properties": {
+            "cmd": {
+              "const": "agent-seen",
+              "type": "string"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
           ],
           "type": "object"
         },
@@ -5515,6 +5603,19 @@
           "type": "object"
         },
         {
+          "description": "List the coding agents the session's host can start, and what to give `new-pane` for each.",
+          "properties": {
+            "cmd": {
+              "const": "agents-available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cmd"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Read the question an agent's dialog waits at, and the options it offers.",
           "properties": {
             "cmd": {
@@ -5557,6 +5658,31 @@
             "target",
             "question",
             "option"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Mark finished runs of an agent as looked at, up to `runs` noticed runs when given,\notherwise all noticed runs finished so far.",
+          "properties": {
+            "cmd": {
+              "const": "agent-seen",
+              "type": "string"
+            },
+            "runs": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/AgentTarget"
+            }
+          },
+          "required": [
+            "cmd",
+            "target"
           ],
           "type": "object"
         },
@@ -7082,7 +7208,7 @@
           ]
         },
         "state": {
-          "description": "`working`, `blocked`, `done`, `idle`, or a publisher's own word. `done` covers a finished\nrun the user has not looked at yet.",
+          "description": "`working`, `blocked`, `done`, `idle`, `error`, or a publisher's own word, as the agent\nreported it. Looking at the agent does not change it; see [`Self::unseen`].",
           "type": "string"
         },
         "task": {
@@ -7091,6 +7217,11 @@
             "string",
             "null"
           ]
+        },
+        "unseen": {
+          "default": false,
+          "description": "The agent is idle or done after a run the user has not looked at yet.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7241,6 +7372,55 @@
       "required": [
         "invocation_id",
         "result"
+      ],
+      "type": "object"
+    },
+    "LaunchableAgent": {
+      "description": "One agent a pane can start. Exactly one of `argv` and `command` is set, to pass on to\n`new-pane` as it is.",
+      "properties": {
+        "argv": {
+          "description": "The program's absolute path on the session's host and its configured arguments.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "command": {
+          "description": "A command line for the shell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The agent definition's id, or `custom:<label>` for an entry of the user's own.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "LaunchableAgentList": {
+      "description": "The coding agents `agents-available` found.",
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/LaunchableAgent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agents"
       ],
       "type": "object"
     },
@@ -11268,5 +11448,5 @@
   "description": "Request, response, payload, activity, and event shapes of the `rozi` control API. Objects do not forbid unknown properties: new fields are added over time and a consumer is expected to ignore the ones it does not know. Enumerations are closed, because those are the vocabularies worth validating against.",
   "title": "Rozi control API",
   "x-rozi-api-version": 1,
-  "x-rozi-schema-version": 8
+  "x-rozi-schema-version": 9
 }

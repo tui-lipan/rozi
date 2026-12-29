@@ -10,13 +10,17 @@ use tui_lipan::prelude::*;
 use crate::AppRoot;
 use crate::layout::model::{LayoutKind, SplitAxis};
 use crate::layout::tiling::DwindleTree;
-use crate::ops::focus::{request_current_pane_focus, request_welcome_focus};
+use crate::ops::focus::{
+    request_current_pane_focus, request_dialog_answer_focus, request_welcome_focus,
+};
 use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use crate::pane::id::PaneId;
+use crate::pane::pty_events::{ANNOUNCEMENT_TOAST_SECS, ToastBody, dismiss_tour_reminder};
 use crate::state::{
     Mode, Pane, TUTORIAL_THEME_PRESETS, ToastChannel, TutorialChoiceRestore, TutorialDiscoveryKind,
-    TutorialInputKind, TutorialSetupChoice, TutorialSetupRow, TutorialSetupSnapshot, TutorialStage,
-    TutorialState, TutorialTask, TutorialTaskStatus, TutorialTrack, Workspace,
+    TutorialInputKind, TutorialReminder, TutorialSetupChoice, TutorialSetupRow,
+    TutorialSetupSnapshot, TutorialStage, TutorialState, TutorialTask, TutorialTaskStatus,
+    TutorialTrack, Workspace,
 };
 
 /// Brief pause after completing a live-practice task so the user sees the step turn green `✓`
@@ -46,7 +50,11 @@ pub enum TutorialMsg {
     StartPractice,
     /// Launch the optional 6-step Level-2 Power tour (from Complete or Command Palette).
     StartPowerTour,
-    /// Return from Quick setup to Welcome.
+    /// Start the tour from the reminder toast a skipped welcome leaves.
+    StartFromReminder,
+    /// Open the page of words and keys behind the welcome card.
+    OpenReference,
+    /// Return from Quick setup, or the words and keys, to Welcome.
     BackToWelcome,
     /// Return from Live practice HUD to Quick setup.
     BackToSetup,
@@ -72,8 +80,8 @@ pub enum TutorialMsg {
     SetupRequestClose,
     /// Dismiss the close confirmation dialog and return to Quick setup.
     SetupCancelClose,
-    /// Move focus to one of the confirmation dialog buttons.
-    SetupFocusConfirmAnswer(usize),
+    /// Move focus to one of the buttons of the card or dialog on screen.
+    FocusAnswer(usize),
     /// Undo all Quick setup changes made during this tutorial session.
     SetupReset,
     /// Skip the current active practice task.
@@ -134,6 +142,9 @@ pub(crate) fn show_if_due(ctx: &mut Context<AppRoot>) -> bool {
         return false;
     }
     open_welcome_stage(ctx);
+    if let Some(tutorial) = ctx.state.tutorial.as_mut() {
+        tutorial.first_launch = true;
+    }
     true
 }
 
@@ -159,6 +170,7 @@ pub(crate) fn open_power_tutorial(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 fn open_welcome_stage(ctx: &mut Context<AppRoot>) {
+    dismiss_tour_reminder(ctx);
     ctx.state.tutorial = Some(TutorialState::welcome());
     ctx.state.tutorial_preview = None;
     ctx.state.keybindings = None;
@@ -168,13 +180,21 @@ fn open_welcome_stage(ctx: &mut Context<AppRoot>) {
     ctx.state.search = None;
     ctx.state.mode = Mode::Normal;
     ctx.state.commands_dirty = true;
-    request_welcome_focus(ctx);
+    request_card_answer_focus(ctx);
+}
+
+/// The Welcome and Complete cards ask a question, and `Enter` answers it by going on.
+fn request_card_answer_focus(ctx: &mut Context<AppRoot>) {
+    request_dialog_answer_focus(ctx, crate::view::DIALOG_AFFIRM);
 }
 
 pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.tutorial_preview = None;
-    if ctx.state.tutorial.take().is_none() {
+    let Some(tutorial) = ctx.state.tutorial.take() else {
         return Update::none();
+    };
+    if let Some(reminder) = tutorial.reminder_on_close() {
+        remind(ctx, reminder);
     }
     if matches!(
         ctx.state.overlay_return,
@@ -202,6 +222,8 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: TutorialMsg) -> Update {
         TutorialMsg::StartSetup => enter_setup(ctx),
         TutorialMsg::StartPractice => enter_practice(ctx),
         TutorialMsg::StartPowerTour => enter_power_practice(ctx),
+        TutorialMsg::StartFromReminder => start_from_reminder(ctx),
+        TutorialMsg::OpenReference => open_reference(ctx),
         TutorialMsg::BackToWelcome => back_to_welcome(ctx),
         TutorialMsg::BackToSetup => enter_setup(ctx),
         TutorialMsg::FinishPractice => enter_complete(ctx),
@@ -215,7 +237,7 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: TutorialMsg) -> Update {
         TutorialMsg::SetupChoiceCancel => setup_choice_cancel(ctx),
         TutorialMsg::SetupRequestClose => setup_request_close(ctx),
         TutorialMsg::SetupCancelClose => setup_cancel_close(ctx),
-        TutorialMsg::SetupFocusConfirmAnswer(index) => {
+        TutorialMsg::FocusAnswer(index) => {
             ctx.request_focus(crate::view::dialog_answer_key(index));
             Update::full()
         }
@@ -246,6 +268,65 @@ fn enter_setup(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
+fn start_from_reminder(ctx: &mut Context<AppRoot>) -> Update {
+    if !ctx.state.current().session_attached {
+        return Update::none();
+    }
+    let _ = open(ctx);
+    enter_setup(ctx)
+}
+
+/// Leave a toast saying what the tour still holds and how to get there. Closing a card is often a
+/// reflex, so this is where many users first read that there is a tour.
+fn remind(ctx: &mut Context<AppRoot>, reminder: TutorialReminder) {
+    let (title, what, on_click) = match reminder {
+        TutorialReminder::Tour => (
+            "The tour is here when you want it",
+            "Five basic steps, tried in your own panes.",
+            crate::Msg::Tutorial(TutorialMsg::StartFromReminder),
+        ),
+        TutorialReminder::PowerTour => (
+            "Part 2 of the tour is still waiting",
+            "Workspaces, layouts, floating panes and more, in six steps.",
+            crate::Msg::RunAction(crate::input::Action::OpenPowerTutorial),
+        ),
+    };
+    let hint = match crate::view::preferred_shortcut(
+        ctx,
+        "command-palette",
+        &ctx.state.config.input.prefix.label(),
+    ) {
+        Some(keys) => format!("Click, or press `{keys}` and type `tour`"),
+        None => "Click to start".to_string(),
+    };
+    crate::pane::pty_events::notify_tour_reminder(
+        ctx,
+        title,
+        ToastBody::new(what).hint(hint),
+        on_click,
+    );
+    // The usage count notice also waits for the tour to close. Give the reminder its own moment.
+    if ctx.state.usage_count_notice_due
+        && let Some(link) = ctx.state.command_link.clone()
+    {
+        ctx.state.usage_count_notice_due = false;
+        link.send_after(
+            Duration::from_secs_f64(ANNOUNCEMENT_TOAST_SECS),
+            crate::Msg::UsageCountNotice,
+        );
+    }
+}
+
+fn open_reference(ctx: &mut Context<AppRoot>) -> Update {
+    let Some(tutorial) = ctx.state.tutorial.as_mut() else {
+        return Update::none();
+    };
+    tutorial.stage = TutorialStage::Reference;
+    ctx.state.commands_dirty = true;
+    request_welcome_focus(ctx);
+    Update::full()
+}
+
 fn back_to_welcome(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.tutorial_preview = None;
     let Some(tutorial) = ctx.state.tutorial.as_mut() else {
@@ -256,7 +337,7 @@ fn back_to_welcome(ctx: &mut Context<AppRoot>) -> Update {
     tutorial.stage = TutorialStage::Welcome;
     tutorial.pending_complete = false;
     ctx.state.commands_dirty = true;
-    request_welcome_focus(ctx);
+    request_card_answer_focus(ctx);
     Update::full()
 }
 
@@ -286,6 +367,7 @@ fn enter_practice(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 fn enter_power_practice(ctx: &mut Context<AppRoot>) -> Update {
+    dismiss_tour_reminder(ctx);
     ctx.state.tutorial_preview = None;
     ctx.state.keybindings = None;
     ctx.state.show_palette = false;
@@ -322,7 +404,7 @@ fn enter_complete(ctx: &mut Context<AppRoot>) -> Update {
     tutorial.stage = TutorialStage::Complete;
     tutorial.pending_complete = false;
     ctx.state.commands_dirty = true;
-    request_welcome_focus(ctx);
+    request_card_answer_focus(ctx);
     Update::full()
 }
 
@@ -1048,10 +1130,8 @@ fn cycle_corner(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 fn open_settings_from_complete(ctx: &mut Context<AppRoot>) -> Update {
-    ctx.state.tutorial = None;
-    ctx.state.tutorial_preview = None;
+    let _ = close(ctx);
     ctx.state.overlay_return = None;
-    ctx.state.commands_dirty = true;
     crate::actions::execute_action(ctx, crate::input::Action::OpenSettings)
 }
 
@@ -1316,7 +1396,7 @@ pub(crate) fn observe_practice(ctx: &mut Context<AppRoot>) -> bool {
             tutorial.celebrating_step = None;
             tutorial.pending_complete = false;
             ctx.state.commands_dirty = true;
-            request_welcome_focus(ctx);
+            request_card_answer_focus(ctx);
             changed = true;
         }
     }
@@ -1543,6 +1623,23 @@ mod app_tests {
         backend.capture_frame().to_fixed_grid_lines().join("\n")
     }
 
+    fn press(backend: &mut TestBackend<AppRoot>, code: KeyCode) {
+        backend.render();
+        backend
+            .send_key(KeyEvent::new(code, KeyMods::NONE))
+            .unwrap();
+    }
+
+    fn tour_reminder(backend: &TestBackend<AppRoot>) -> Option<String> {
+        backend
+            .state()
+            .replaceable_toasts
+            .get(&crate::pane::pty_events::ToastKey::Channel(
+                ToastChannel::TourReminder,
+            ))
+            .map(|toast| toast.content().to_string())
+    }
+
     #[test]
     fn the_welcome_waits_for_a_session_and_a_free_screen_then_shows_once() {
         crate::test_support::on_large_stack(|| {
@@ -1571,6 +1668,27 @@ mod app_tests {
                 .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
                 .unwrap();
             assert!(!backend.state().tutorial_active());
+            let reminder = tour_reminder(&backend).expect("skipping leaves a way back");
+            assert!(reminder.contains("Ctrl+A p"), "{reminder}");
+
+            // The toast's click starts the tour, and the toast has nothing left to say.
+            backend
+                .dispatch(Msg::Tutorial(TutorialMsg::StartFromReminder))
+                .unwrap();
+            assert_eq!(
+                backend.state().tutorial.as_ref().map(|t| t.stage),
+                Some(TutorialStage::Setup)
+            );
+            assert!(tour_reminder(&backend).is_none());
+            backend.dispatch(Msg::CloseWelcome).unwrap();
+
+            // Whoever opened the card themselves knows where to find it.
+            backend
+                .dispatch(Msg::RunAction(Action::OpenTutorial))
+                .unwrap();
+            press(&mut backend, KeyCode::Esc);
+            assert!(!backend.state().tutorial_active());
+            assert!(tour_reminder(&backend).is_none());
 
             // Another client starting alongside finds the welcome already taken.
             let mut other = self::backend();
@@ -1578,6 +1696,36 @@ mod app_tests {
             other.dispatch(Msg::RefreshPaintLayers).unwrap();
             assert!(!other.state().tutorial_active());
             assert!(!other.state().welcome_due);
+        });
+    }
+
+    /// The answers are the point of both cards, so no terminal size may push them off the card.
+    #[test]
+    fn the_cards_keep_their_answers_on_small_screens() {
+        crate::test_support::on_large_stack(|| {
+            let _pending = pending_welcome();
+            let mut backend = backend();
+            backend.state_mut().config.animations.enabled = false;
+            backend.state_mut().current_mut().session_attached = true;
+            for (w, h) in [(140, 42), (80, 24), (78, 23), (77, 22), (60, 16)] {
+                backend.set_viewport(Rect { x: 0, y: 0, w, h });
+                backend
+                    .dispatch(Msg::RunAction(Action::OpenTutorial))
+                    .unwrap();
+                let shown = frame(&mut backend);
+                for text in ["Take the tour.", "Skip for now", "Start the tour"] {
+                    assert!(shown.contains(text), "{text} at {w}x{h}:\n{shown}");
+                }
+                assert_eq!(shown.contains("▀"), w >= 78 && h >= 23, "{w}x{h}:\n{shown}");
+
+                backend
+                    .dispatch(Msg::Tutorial(TutorialMsg::FinishPractice))
+                    .unwrap();
+                let shown = frame(&mut backend);
+                for text in ["Part 1 of 2 done", "Start working", "Continue to part 2"] {
+                    assert!(shown.contains(text), "{text} at {w}x{h}:\n{shown}");
+                }
+            }
         });
     }
 
@@ -1604,8 +1752,9 @@ mod app_tests {
             backend.state_mut().commands_dirty = true;
             backend.state_mut().current_mut().session_attached = true;
             backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+            assert!(frame(&mut backend).contains("Welcome to rozi"));
+            press(&mut backend, KeyCode::Char('w'));
 
-            // The full card with its logo, and the compact one a small terminal gets.
             for (width, height) in [(140, 42), (90, 40)] {
                 backend.set_viewport(Rect {
                     x: 0,
@@ -1619,7 +1768,6 @@ mod app_tests {
                         .lines()
                         .any(|line| line.contains(&format!(" {key} ")) && line.contains(does))
                 };
-                assert!(shown.contains("Welcome to rozi"), "{shown}");
                 for word in ["session", "ephemeral", "pane", "workspace"] {
                     assert!(shown.contains(&format!(" {word} ")), "{word}:\n{shown}");
                 }
@@ -1639,21 +1787,12 @@ mod app_tests {
                 assert!(row("Alt+O", "find any command"), "{shown}");
                 assert!(row("i", "see every key"), "{shown}");
                 assert!(!shown.contains("close current pane"), "{shown}");
-                assert!(shown.contains("start quick tour"), "{shown}");
-                assert!(shown.contains("power tour"), "{shown}");
-                assert!(shown.contains("open guide"), "{shown}");
             }
-            // Only the full card has room for the mark and the version under it.
-            backend.set_viewport(Rect {
-                x: 0,
-                y: 0,
-                w: 140,
-                h: 42,
-            });
-            let wide = frame(&mut backend);
-            assert!(
-                wide.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))),
-                "{wide}"
+            press(&mut backend, KeyCode::Esc);
+            assert_eq!(
+                backend.state().tutorial.as_ref().map(|t| t.stage),
+                Some(TutorialStage::Welcome),
+                "leaving the words returns to the question"
             );
         });
     }
@@ -1670,6 +1809,7 @@ mod app_tests {
             backend.state_mut().commands_dirty = true;
             backend.state_mut().current_mut().session_attached = true;
             backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+            press(&mut backend, KeyCode::Char('w'));
 
             let shown = frame(&mut backend);
             assert!(
@@ -2173,13 +2313,23 @@ mod app_tests {
                 Some(TutorialStage::Complete)
             );
             let done_frame = frame(&mut backend);
-            assert!(done_frame.contains("You're ready"), "{done_frame}");
+            assert!(done_frame.contains("Part 1 of 2 done"), "{done_frame}");
             assert!(done_frame.contains("all 5 tried live"), "{done_frame}");
 
-            // Enter closes the completed tutorial cleanly.
+            // `Enter` goes on to part 2, and the other answer gets to work.
+            press(&mut backend, KeyCode::Enter);
+            assert_eq!(
+                backend.state().tutorial.as_ref().map(|t| t.track),
+                Some(TutorialTrack::Power)
+            );
             backend
-                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .dispatch(Msg::Tutorial(TutorialMsg::StartPractice))
                 .unwrap();
+            backend
+                .dispatch(Msg::Tutorial(TutorialMsg::FinishPractice))
+                .unwrap();
+            press(&mut backend, KeyCode::Left);
+            press(&mut backend, KeyCode::Enter);
             assert!(!backend.state().tutorial_active());
         });
     }
@@ -2789,7 +2939,7 @@ mod app_tests {
                 .find_map(|line| line.find("╭").map(|b| line[..b].chars().count()))
                 .expect("practice HUD top-left corner");
 
-            // Transition to the Complete ("You're ready") panel.
+            // Transition to the Complete ("Part 1 of 2 done") panel.
             backend
                 .dispatch(Msg::Tutorial(TutorialMsg::FinishPractice))
                 .unwrap();
@@ -2827,16 +2977,24 @@ mod app_tests {
                 mid_col < start_col && settled_col < mid_col,
                 "expected smooth leftward glide from corner to center (start={start_col}, mid={mid_col}, settled={settled_col})"
             );
-            assert!(settled.contains("You're ready"), "{settled}");
+            assert!(settled.contains("Part 1 of 2 done"), "{settled}");
             assert!(settled.contains("You've got the basics!"), "{settled}");
-            assert!(settled.contains("Want to go deeper?"), "{settled}");
-            assert!(settled.contains("start working"), "{settled}");
-            assert!(settled.contains("power tour"), "{settled}");
 
-            // Keyboard focus works inside the morphed Complete modal (`n` launches Power tour).
+            // Closing it without going on still says that there is a second part.
+            press(&mut backend, KeyCode::Esc);
+            assert!(!backend.state().tutorial_active());
+            let reminder = tour_reminder(&backend).expect("the second part is pointed at");
+            assert!(reminder.contains("Part 2"), "{reminder}");
+
+            // `Enter` goes on to it.
             backend
-                .send_key(KeyEvent::new(KeyCode::Char('n'), KeyMods::NONE))
+                .dispatch(Msg::Tutorial(TutorialMsg::StartPractice))
                 .unwrap();
+            backend
+                .dispatch(Msg::Tutorial(TutorialMsg::FinishPractice))
+                .unwrap();
+            press(&mut backend, KeyCode::Enter);
+            assert!(tour_reminder(&backend).is_none());
             let tutorial = backend.state().tutorial.as_ref().unwrap();
             assert_eq!(tutorial.stage, TutorialStage::Practice);
             assert_eq!(tutorial.track, TutorialTrack::Power);

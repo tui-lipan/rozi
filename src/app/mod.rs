@@ -21,8 +21,8 @@ mod relaunch;
 mod startup;
 
 pub use desktop::{
-    DESKTOP_APP_ID, DesktopWindowOptions, desktop_bundle_supplies_icon, report_startup_error,
-    run_desktop,
+    DESKTOP_APP_ID, DesktopWindowOptions, desktop_bundle_supplies_icon,
+    desktop_window_geometry_path, report_startup_error, run_desktop,
 };
 pub use entry::run;
 pub(crate) use entry::{

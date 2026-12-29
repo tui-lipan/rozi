@@ -120,7 +120,7 @@
 #window_padding = [0, 0]
 # Use bright ANSI palette slots for bold text in standard colors.
 #bold_is_bright = false
-# Initial window size as [columns, rows]. Unset uses the default (100x32).
+# Fixed launch size in [columns, rows]. Unset remembers the window after a 100x32 first launch.
 #window_size = [100, 32]
 
 [desktop.font]

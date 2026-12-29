@@ -290,6 +290,8 @@ pub struct WorktreesConfig {
     pub directory: Option<String>,
     /// Which copies of a removed checkout's branch to delete too, when merged.
     pub delete_branch: crate::git::worktrees::BranchDeletion,
+    /// Skip the extra ignored-file warning in the sidebar and picker.
+    pub skip_ignored_confirmation: bool,
     /// What a plain click or Enter on a checkout in the sidebar opens.
     pub sidebar_open: WorktreeOpen,
 }
@@ -2811,7 +2813,7 @@ impl Default for SidebarConfig {
             super::sidebar::apply_builtin_settings(&mut tabs, &Default::default(), &mut Vec::new());
         tab_settings.insert(
             "worktrees".to_string(),
-            super::sidebar::worktrees_group(Default::default(), false),
+            super::sidebar::worktrees_group(Default::default(), false, None),
         );
         Self {
             startup: false,

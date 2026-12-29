@@ -124,6 +124,8 @@ pub enum Capability {
     ControllerRelay,
     /// Check a queued removal for local changes while earlier mutations run.
     WorktreeRemovalCheck,
+    /// The client may allow removal of ignored files without forcing dirty checkouts.
+    WorktreeRemoveIgnored,
     /// A client may lend itself a shared pane's grid with [`super::ClientMessage::FitPane`] and
     /// hears who borrows one through [`super::ServerMessage::PaneFitChanged`]. A client that lacks
     /// it still follows a borrowed pane, since the size itself travels as `Resized`.
@@ -144,7 +146,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 36] = [
+    pub const ALL: [Capability; 37] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -181,6 +183,7 @@ impl Capability {
         Capability::SplitDirection,
         Capability::WindowWorkspaces,
         Capability::WorktreeRemovalCheck,
+        Capability::WorktreeRemoveIgnored,
     ];
 
     /// The name this capability travels under.
@@ -221,6 +224,7 @@ impl Capability {
             Capability::NativePaneSnapshot1 => "native-pane-snapshot-1",
             Capability::MinimizedPanes => "minimized-panes",
             Capability::WorktreeRemovalCheck => "worktree-removal-check",
+            Capability::WorktreeRemoveIgnored => "worktree-remove-ignored",
             Capability::ControllerRelay => "controller-relay",
         }
     }
@@ -257,7 +261,7 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentLaunch | Self::AgentSeen => "0.5.3",
+            Self::AgentLaunch | Self::AgentSeen | Self::WorktreeRemoveIgnored => "0.5.3",
         }
     }
 

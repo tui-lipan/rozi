@@ -576,10 +576,16 @@ pub enum WorktreeRequest {
     CheckRemove {
         cwd: String,
         path: String,
+        /// Allow ignored files only. Git still checks for local changes unless forced.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        allow_ignored: bool,
     },
     Remove {
         cwd: String,
         path: String,
+        /// Allow ignored files only. Git still checks for local changes unless forced.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        allow_ignored: bool,
         force: bool,
         /// Lift a lock whose owning process is gone first. The server checks that itself.
         unlock_stale: bool,
@@ -1148,6 +1154,18 @@ impl ClientMessage {
     /// `None`.
     pub fn required_capability(&self) -> Option<super::Capability> {
         match self {
+            ClientMessage::Worktree {
+                request:
+                    WorktreeRequest::CheckRemove {
+                        allow_ignored: true,
+                        ..
+                    }
+                    | WorktreeRequest::Remove {
+                        allow_ignored: true,
+                        ..
+                    },
+                ..
+            } => Some(super::Capability::WorktreeRemoveIgnored),
             ClientMessage::Worktree {
                 request: WorktreeRequest::CheckRemove { .. },
                 ..

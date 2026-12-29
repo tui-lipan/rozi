@@ -433,6 +433,7 @@ struct WorktreesFileConfig {
     profile: Option<String>,
     directory: Option<String>,
     delete_branch: Option<Vec<String>>,
+    skip_ignored_confirmation: Option<bool>,
     sidebar_open: Option<String>,
 }
 
@@ -1225,6 +1226,8 @@ fn load_config_for_client(
             )),
         }
     }
+    let skip_ignored_confirmation = parsed.worktrees.skip_ignored_confirmation;
+    config.worktrees.skip_ignored_confirmation = skip_ignored_confirmation.unwrap_or_default();
     let delete_branch_set = parsed.worktrees.delete_branch.is_some();
     if let Some(delete_branch) = parsed.worktrees.delete_branch {
         // An empty list is the default, spelled out.
@@ -1752,7 +1755,11 @@ fn load_config_for_client(
     );
     config.sidebar.tab_settings.insert(
         "worktrees".to_string(),
-        super::sidebar::worktrees_group(config.worktrees.delete_branch, delete_branch_set),
+        super::sidebar::worktrees_group(
+            config.worktrees.delete_branch,
+            delete_branch_set,
+            skip_ignored_confirmation,
+        ),
     );
     config.rules = build_rules(parsed.rules, &mut warnings);
     config.hints = build_hints(parsed.hints, &mut warnings);

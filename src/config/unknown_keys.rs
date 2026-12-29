@@ -278,7 +278,13 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
         table,
         "",
         "worktrees",
-        &["profile", "directory", "delete_branch", "sidebar_open"],
+        &[
+            "profile",
+            "directory",
+            "delete_branch",
+            "skip_ignored_confirmation",
+            "sidebar_open",
+        ],
         unknown,
     );
     collect_named_table(

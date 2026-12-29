@@ -1115,6 +1115,12 @@ fn start_remove(
         picker.pending_remove = None;
     }
     ctx.state.worktree_warnings.remove(&tree.path);
+    let Some(client) = ctx.state.current().session_client.clone() else {
+        return Update::none();
+    };
+    // Older hosts keep the extra confirmation. Never substitute --force for this option.
+    let allow_ignored = ctx.state.config.worktrees.skip_ignored_confirmation
+        && client.supports(crate::session::protocol::Capability::WorktreeRemoveIgnored);
     // The head is checked by removal itself. Look ahead only when there is
     // other work to wait for, and never delay a mutation for this reply.
     let mut check = None;
@@ -1124,13 +1130,13 @@ fn start_remove(
             .worktree_operations
             .iter()
             .any(|op| ctx.state.worktree_operation_reachable(op))
-        && let Some(client) = ctx.state.current().session_client.clone()
         && client.supports(crate::session::protocol::Capability::WorktreeRemovalCheck)
     {
         let id = request_id(ctx);
         client.worktree(
             id,
             WorktreeRequest::CheckRemove {
+                allow_ignored,
                 cwd: cwd.clone(),
                 path: tree.path.clone(),
             },
@@ -1154,6 +1160,7 @@ fn start_remove(
             path: tree.path,
             force,
             unlock_stale: stale,
+            allow_ignored,
             delete_branch,
         },
     )
@@ -2620,6 +2627,11 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             use crate::session::protocol::WorktreeRequest;
             let (mut backend, outbound) = reads_backend();
+            backend
+                .state_mut()
+                .config
+                .worktrees
+                .skip_ignored_confirmation = true;
             let picker = backend.state_mut().worktree_picker.as_mut().unwrap();
             for branch in ["fix", "docs"] {
                 let mut tree = picker.entries[0].clone();
@@ -2636,9 +2648,9 @@ mod tests {
             assert!(
                 matches!(
                     sent.as_slice(),
-                    [(_, WorktreeRequest::Remove { path, .. }),
-                     (_, WorktreeRequest::CheckRemove { path: second, .. }),
-                     (_, WorktreeRequest::CheckRemove { path: third, .. })]
+                    [(_, WorktreeRequest::Remove { path, force: false, allow_ignored: true, .. }),
+                     (_, WorktreeRequest::CheckRemove { path: second, allow_ignored: true, .. }),
+                     (_, WorktreeRequest::CheckRemove { path: third, allow_ignored: true, .. })]
                         if path == "/src/repo-worktrees/feat" && second.ends_with("/fix") && third.ends_with("/docs")
                 ),
                 "only the first mutation reaches the host, with both later checks: {sent:?}"

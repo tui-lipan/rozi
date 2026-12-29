@@ -566,6 +566,7 @@ See [Profiles](profiles.md).
 | `directory` | path | none | Where a new checkout goes when you give no path. An absolute path, or a single folder name kept inside the repository. |
 | `profile` | string | none | Profile that seeds a new worktree session, from the Worktrees picker or `rozi worktrees open`. |
 | `delete_branch` | array | `[]` | Branch copies to delete when you remove a checkout: `"local"`, `"remote"`, or both. Only merged branches are deleted. |
+| `skip_ignored_confirmation` | boolean | `false` | Delete ignored files without an extra prompt in the Worktrees sidebar and picker. Uncommitted changes still require confirmation. |
 | `sidebar_open` | string | `"session"` | What a click or `Enter` on a checkout in the Worktrees sidebar tab opens: `"session"` or `"pane"`. Ctrl+click and `Ctrl+Enter` open the other. |
 
 Without `directory`, checkouts go beside the repository in `<repo>-worktrees/<branch>`. Otherwise:
@@ -586,8 +587,8 @@ a worktree on a remote host, the profile applies only when every pane directory 
 the repository; otherwise the session starts as one shell in its checkout. rozi reports why a
 profile failed to load or was skipped.
 
-With `delete_branch`, `"local"` deletes the branch with `git branch -d` and `"remote"` deletes the
-branch on the remote it tracks. An unmerged branch, a branch another checkout still has checked out,
+With `delete_branch`, `"local"` deletes the local branch and `"remote"` deletes the branch on
+the remote it tracks. An unmerged branch, a branch another checkout still has checked out,
 and a detached checkout are left alone, and rozi says when a branch was kept. An unknown entry
 ignores the whole setting with a warning. `rozi worktrees remove` reads the value on the host that
 owns the repository, and `--delete-branch` or `--keep-branch` overrides it. See

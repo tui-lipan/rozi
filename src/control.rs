@@ -4293,7 +4293,8 @@ mod tests {
                 | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 crate::session::protocol::Capability::AgentLaunch
-                | crate::session::protocol::Capability::AgentSeen => "0.5.3",
+                | crate::session::protocol::Capability::AgentSeen
+                | crate::session::protocol::Capability::WorktreeRemoveIgnored => "0.5.3",
                 _ => "0.0.44",
             };
             assert_eq!(cap.introduced_in(), expected, "{cap}");

@@ -389,7 +389,7 @@ pub(crate) struct Head<'a> {
 
 /// Whether any remote is hosted somewhere a pull request could live. Without one, `gh` has no
 /// repository to ask, and the checkouts have no pull requests rather than unknown ones.
-fn has_hosted_remote(cwd: &Path) -> Result<bool, String> {
+pub(super) fn has_hosted_remote(cwd: &Path) -> Result<bool, String> {
     let remotes = command::checked(
         cwd,
         &["remote".into(), "-v".into()],

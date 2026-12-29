@@ -159,6 +159,12 @@ Removal follows these rules:
   directories. It also skips an ignored `Cargo.lock` beside a top-level `Cargo.toml`.
   Save a copy first if you need those exact dependency versions.
 
+To skip the extra prompt for ignored files, open **Sidebar tabs…**, highlight **Worktrees**,
+press `Ctrl+E` and enable **Skip ignored file confirmation**. This also deletes ignored files
+such as `.env` when you confirm removal. The sidebar and picker still ask again for uncommitted
+changes and untracked files that Git doesn't ignore. Older session hosts keep the extra prompt.
+The CLI still requires `--force` for ignored files covered by the check.
+
 In the sidebar's Worktrees tab, the ✕ on a checkout follows the same rules.
 During removal, the checkout shows an animated spinner and `Removing…` in the picker and sidebar
 while you queue more removals or open, create and unlock other checkouts.
@@ -172,17 +178,17 @@ Older hosts check each checkout when its turn arrives.
 
 Removing a checkout keeps its branch unless `[worktrees] delete_branch` lists what to delete:
 `["local"]`, `["remote"]`, or `["local", "remote"]`. Press `Ctrl+E` on Worktrees in **Sidebar tabs…**
-to set it without editing the file. Nothing is ever force-deleted, and forcing a
-dirty checkout does not change that.
+to set it without editing the file. Forcing a dirty checkout never bypasses the branch checks.
 
-- **`local`** deletes the local branch with `git branch -d`, so Git's own merge rule applies: the
-  branch must be merged into its upstream or into the primary checkout's `HEAD`.
-- **`remote`** deletes the branch on the remote it tracks, only when the branch tracks a branch of
-  the same name, it is merged, and nobody has pushed to it since you last fetched. The branch is
-  merged when the fetched remote tip is in the primary checkout's `HEAD`, or when a merged GitHub
-  pull request from that branch ended at exactly that tip, as a squash or rebase merge leaves it.
-  The pull request check uses `gh` on the session host, like the
-  [work status](#read-work-status).
+- **`local`** uses `git branch -d`, which checks the branch against its upstream or, if that
+  is unavailable, the primary checkout's `HEAD`.
+- **`remote`** deletes the same-named upstream only if its fetched tip is merged into the
+  primary checkout and nobody has pushed to it since you last fetched.
+
+A squash merge gives the changes a new commit ID. For either copy, rozi also accepts an exact
+match between the branch's full changes and a recent commit in the primary checkout, or a
+merged GitHub pull request from that branch ending at the exact commit being deleted.
+The PR check uses `gh` on the session host, like [work status](#read-work-status).
 
 A branch that another checkout has checked out, and a detached checkout, are left alone. Rozi
 reports each copy it kept and why. Remote deletion needs access to the remote without a prompt, and
@@ -276,6 +282,7 @@ See [Remote sessions](remote.md).
 | `[worktrees] directory` | Default location for new checkouts, as described in [Create a worktree](#create-a-worktree) |
 | `[worktrees] profile` | Profile that seeds new worktree sessions |
 | `[worktrees] sidebar_open` | Whether a click on a checkout in the sidebar opens its session or a pane, as described in [Sidebar](sidebar.md#worktrees) |
+| `[worktrees] skip_ignored_confirmation` | Skip the extra prompt for ignored files in the [sidebar and picker](#remove-a-worktree) |
 | `[worktrees] delete_branch` | Which copies of a removed checkout's branch to delete too, as described in [Delete the branch too](#delete-the-branch-too) |
 
 A relative `directory` must be a single folder name. A nested or escaping value, such as

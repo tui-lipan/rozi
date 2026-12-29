@@ -129,7 +129,11 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
         matches!(frame, Frame::Control(ServerMessage::Attached { .. }))
     });
     let mut follower = TestConnection::connect(&endpoint);
-    follower.write_control(&attach_message(&session, "writable follower"));
+    let mut follow = attach_message(&session, "writable follower");
+    if let ClientMessage::Attach { capabilities, .. } = &mut follow {
+        *capabilities = Some(rozi::session::protocol::Capabilities::current());
+    }
+    follower.write_control(&follow);
     let mut follower_has_lease = None;
     read_until(&mut follower, |frame| {
         if let Frame::Control(ServerMessage::Attached {
@@ -218,6 +222,7 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
     assert!(checkout.exists());
 
     let check = WorktreeRequest::CheckRemove {
+        allow_ignored: false,
         cwd: cwd.clone(),
         path: checkout_path.clone(),
     };
@@ -231,11 +236,36 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
         worktree(&mut writable, 21, check.clone()),
         WorktreeResult::RemovalChecked { warning: Some(message) } if message.contains(".env")
     ));
+    let allow_ignored = WorktreeRequest::CheckRemove {
+        cwd: cwd.clone(),
+        path: checkout_path.clone(),
+        allow_ignored: true,
+    };
+    assert!(matches!(
+        worktree(&mut writable, 23, allow_ignored.clone()),
+        WorktreeResult::RemovalChecked { warning: None }
+    ));
     std::fs::write(checkout.join("work"), "local edits").unwrap();
     assert!(matches!(
         worktree(&mut writable, 22, check),
         WorktreeResult::RemovalChecked { warning: Some(message) }
             if message.contains(".env") && message.contains("Uncommitted")
+    ));
+    assert!(matches!(
+        worktree(&mut writable, 24, allow_ignored),
+        WorktreeResult::RemovalChecked { warning: Some(message) }
+            if !message.contains(".env") && message.contains("Uncommitted")
+    ));
+    assert!(matches!(
+        worktree(&mut writable, 25, WorktreeRequest::Remove {
+            cwd: cwd.clone(),
+            path: checkout_path.clone(),
+            force: false,
+            allow_ignored: true,
+            unlock_stale: false,
+            delete_branch: rozi::git::worktrees::BranchDeletion::NONE,
+        }),
+        WorktreeResult::Failed { message } if message.contains("--force")
     ));
     assert!(checkout.join(".env").exists() && checkout.join("work").exists());
 
@@ -260,6 +290,7 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
             path: removable_path.clone(),
             force: false,
             unlock_stale: false,
+            allow_ignored: false,
             delete_branch: rozi::git::worktrees::BranchDeletion::NONE,
         }),
         WorktreeResult::Failed { message } if message.contains("writable")
@@ -301,6 +332,7 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
                 path: removable_path.clone(),
                 force: true,
                 unlock_stale: false,
+                allow_ignored: false,
                 delete_branch: rozi::git::worktrees::BranchDeletion::NONE,
             }
         ),
@@ -308,6 +340,7 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
     ));
     assert!(removable.exists());
     std::fs::remove_dir_all(snapshot).unwrap();
+    std::fs::write(removable.join(".env"), "ignored").unwrap();
     assert!(matches!(
         worktree(
             &mut follower,
@@ -317,6 +350,7 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
                 path: removable_path,
                 force: false,
                 unlock_stale: false,
+                allow_ignored: true,
                 delete_branch: rozi::git::worktrees::BranchDeletion::NONE,
             }
         ),
@@ -381,6 +415,7 @@ fn worktree_rpc_lists_creates_and_removes_on_the_session_host() {
             path: checkout_path.clone(),
             force: true,
             unlock_stale: true,
+            allow_ignored: false,
             delete_branch: rozi::git::worktrees::BranchDeletion::NONE,
         }),
         WorktreeResult::Failed { message } if message.contains(&session)

@@ -203,6 +203,10 @@ fn reload(ctx: &mut Context<AppRoot>, success_message: Option<&'static str>) -> 
         return report_config_issues(ctx, &loaded.warnings, true, None);
     }
     let mut new_config = loaded.config;
+    // The file does not have a size the zoom keys have yet to save.
+    if ctx.state.font_size_unsaved.is_some() {
+        new_config.desktop_font.points = ctx.state.config.desktop_font.points;
+    }
 
     let resolved = {
         let desktop = matches!(
@@ -365,7 +369,7 @@ pub(crate) fn sync_desktop_font(ctx: &Context<AppRoot>) {
     let host = ctx.host();
     if host.supports_window_font() {
         let _ = host.set_window_font(
-            ctx.state.config.desktop_font.clone(),
+            ctx.state.shown_desktop_font(),
             ctx.link().callback(Msg::DesktopFontApplied),
         );
     }

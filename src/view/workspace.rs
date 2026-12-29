@@ -516,7 +516,7 @@ pub(crate) fn render_workspace_panes(
         .filter(|drag| !drag.floating)
         .map(|drag| drag.pane_id)
         .or(away_tiled);
-    let placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
+    let mut placements = workspace_target_rects_excluding_with_visible_and_float_bounds(
         workspace,
         bounds,
         layer.floating_bounds,
@@ -537,7 +537,9 @@ pub(crate) fn render_workspace_panes(
     // separately because a reveal must keep its title inside the effected pane frame.
     let spatial = workspace.layout_kind == crate::layout::model::LayoutKind::Spatial;
     let merge_layering = pane_config.border_mode.merges_frames();
-    let divider_mode = pane_config.border_mode.draws_dividers();
+    let pane_surfaces = animation::desktop_effects(ctx);
+    // On the desktop, Spatial tiles look and move like floating panes: no seams between them.
+    let divider_mode = pane_config.border_mode.draws_dividers() && !(spatial && pane_surfaces);
     let mut divider_panes = Vec::new();
     let mut divider_title_panes = Vec::new();
     let mut divider_alerts = Vec::new();
@@ -551,9 +553,39 @@ pub(crate) fn render_workspace_panes(
     // Floats moving into the tray or back out travel above the others, whatever their stacking.
     let mut tray_bound: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
-    let pane_surfaces = animation::desktop_effects(ctx);
     let rounded_tiles =
-        animation::rounds_tiles(ctx, pane_config.border_mode, workspace.panes.len());
+        !spatial && animation::rounds_tiles(ctx, pane_config.border_mode, workspace.panes.len());
+    // Tiles off screen need no surface of their own. The margin leaves room for a shadow.
+    let screen = layer.visible_bounds.unwrap_or(bounds);
+    let on_screen = |rect: FloatRect| {
+        const MARGIN: f32 = 4.0;
+        rect.x < screen.x + screen.w + MARGIN
+            && screen.x < rect.x + rect.w + MARGIN
+            && rect.y < screen.y + screen.h + MARGIN
+            && screen.y < rect.y + rect.h + MARGIN
+    };
+    // How far the whole canvas is drawn from where its view rests. Whole cells move the tiles
+    // here; only a floating tile can show the fraction.
+    let mut pan = (0.0, 0.0);
+    if spatial {
+        let offset = animation::spatial_pan(ctx, workspace);
+        let cells = (offset.x.trunc(), offset.y.trunc());
+        pan = (offset.x - cells.0, offset.y - cells.1);
+        for placement in &mut placements {
+            if crate::layout::TileSource::place(workspace, placement.id).is_some() {
+                placement.rect.x += cells.0;
+                placement.rect.y += cells.1;
+            }
+        }
+    }
+    let floating_tiles = spatial
+        && animation::floats_spatial_tiles(
+            ctx,
+            placements
+                .iter()
+                .filter(|placement| on_screen(placement.rect))
+                .count(),
+        );
     for pane in ordered_panes(workspace, focused_pane, |pane| {
         pane_border_alert(
             pane,
@@ -845,6 +877,53 @@ pub(crate) fn render_workspace_panes(
                         chrome: Some(animation::lifted_pane_chrome()),
                     },
                     false,
+                )
+            } else if floating_tiles
+                && kind == PaneKind::Spatial
+                && !revealing_now
+                && on_screen(base_rect)
+            {
+                let settle = ctx.transition(
+                    animation::spatial_settle_key(pane.id),
+                    FloatRect::default(),
+                    crate::layout::anim::instant_transition(),
+                );
+                let rest = ctx
+                    .state
+                    .resizing_pane
+                    .as_ref()
+                    .filter(|session| session.id == pane.id)
+                    .map(|session| session.place_rest)
+                    .unwrap_or_default();
+                let shown = FloatRect {
+                    x: render_rect.x + pan.0 + settle.x + rest.x,
+                    y: render_rect.y + pan.1 + settle.y + rest.y,
+                    w: (render_rect.w + settle.w + rest.w).max(1.0),
+                    h: (render_rect.h + settle.h + rest.h).max(1.0),
+                };
+                let cell = FloatRect {
+                    x: shown.x.round(),
+                    y: shown.y.round(),
+                    w: shown.w.ceil(),
+                    h: shown.h.ceil(),
+                };
+                let still = shown == render_rect;
+                (
+                    if still { render_rect } else { cell },
+                    animation::PaneSurfaceStyle {
+                        promote: true,
+                        offset: (shown.x - cell.x, shown.y - cell.y),
+                        size_delta: (shown.w - cell.w, shown.h - cell.h),
+                        opacity: if focused_pane == Some(pane.id) {
+                            ctx.state.config.desktop_floating_active_opacity
+                        } else {
+                            ctx.state.config.desktop_floating_inactive_opacity
+                        },
+                        fade: true,
+                        motion_from: None,
+                        chrome: Some(animation::floating_pane_chrome()),
+                    },
+                    still,
                 )
             } else if resizing_this || split_dragging {
                 let bx = render_rect.x.floor();
@@ -1711,44 +1790,45 @@ pub(crate) fn workspace_pages(
         let mut page = Canvas::new()
             .width(Length::Px(content_viewport.w))
             .height(Length::Px(content_viewport.h));
-        if workspace
+        let empty = workspace
             .panes
             .iter()
-            .all(|pane| pane.closing || pane.pinned)
-        {
-            if index == ctx.state.current().active_workspace
-                && ctx.state.config.mouse.context_menus
-                && let Some(id) = crate::ops::context_menu::empty_workspace(&ctx.state)
+            .all(|pane| pane.closing || pane.pinned);
+        let spatial = workspace.layout_kind == crate::layout::model::LayoutKind::Spatial;
+        if empty || spatial {
+            // Everything the panes leave uncovered.
+            let mut background = MouseRegion::new();
+            if index == ctx.state.current().active_workspace && ctx.state.config.mouse.context_menus
             {
-                page = page.child_at(
-                    canvas_rect_to_root(local_bounds, top_offset).to_rect(),
-                    MouseRegion::new().on_context_menu(ctx.link().callback(
-                        move |event: MouseRegionEvent| {
-                            crate::Msg::ContextMenu(
-                                crate::ops::context_menu::ContextMenuMsg::EmptyWorkspace(
-                                    id,
-                                    (event.x, event.y),
-                                ),
-                            )
-                        },
-                    )),
-                );
+                let id = workspace.id;
+                background = background.on_context_menu(ctx.link().callback(
+                    move |event: MouseRegionEvent| {
+                        crate::Msg::ContextMenu(
+                            crate::ops::context_menu::ContextMenuMsg::WorkspaceBackground(
+                                id,
+                                (event.x, event.y),
+                            ),
+                        )
+                    },
+                ));
             }
-            page = page.child_at(
-                canvas_rect_to_root(super::empty_workspace_rect(bounds), top_offset).to_rect(),
-                super::workspace_empty_panel(ctx),
-            );
-        }
-        if workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
-            && !workspace.spatial.overview
-        {
-            page = page.child_at(
-                canvas_rect_to_root(local_bounds, top_offset).to_rect(),
-                MouseRegion::new()
+            if spatial && !workspace.spatial.overview {
+                background = background
+                    .drag_threshold(1, 1)
                     .on_drag(ctx.link().callback(|event: MouseDragEvent| {
                         crate::Msg::PanSpatial(event.exact_delta_x(), event.exact_delta_y())
                     }))
-                    .child(Spacer::new()),
+                    .on_drag_end(ctx.link().callback(|_| crate::Msg::EndPanSpatial));
+            }
+            page = page.child_at(
+                canvas_rect_to_root(local_bounds, top_offset).to_rect(),
+                background.child(Spacer::new()),
+            );
+        }
+        if empty {
+            page = page.child_at(
+                canvas_rect_to_root(super::empty_workspace_rect(bounds), top_offset).to_rect(),
+                super::workspace_empty_panel(ctx),
             );
         }
         page = render_workspace_panes(

@@ -94,7 +94,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -384,7 +384,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.0",
+ "zbus 5.19.1",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -399,7 +399,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -810,6 +810,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "digest"
@@ -2749,6 +2755,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2926,6 +2938,8 @@ version = "0.5.2"
 dependencies = [
  "base64",
  "chrono",
+ "data-encoding",
+ "ed25519-dalek",
  "getrandom 0.4.4",
  "libc",
  "notify",
@@ -3735,9 +3749,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan"
-version = "0.62.0"
+version = "0.63.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8503aa6fd31e106edbc4113ce3148b97e1ec0977872c84c05629d08a519b8e4"
+checksum = "ad82e051007455060138cb0e5dcbb0d015d183893ac96785c19645503b59ccce"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -3760,9 +3774,11 @@ dependencies = [
  "notify",
  "png",
  "pulldown-cmark",
+ "qrcode",
  "rustc-hash 2.1.5",
  "rustix 1.1.7",
  "serde",
+ "serde_json",
  "sha2",
  "signal-hook 0.4.6",
  "simd-adler32",
@@ -3784,9 +3800,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e24b24e836612b7344a36f67c0f7a68cb1b5973054337d94746e5d15c1fcea83"
+checksum = "32a163e1066180cbea067c2ed724c3fdfcb2cd1705aa26c2ab7fd7c87eeff709"
 dependencies = [
  "thiserror 2.0.24",
  "tui-lipan",
@@ -3798,9 +3814,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15c1127e9299428bfae47903acc35bf38137ede23a79a3aeec7f86443a91341c"
+checksum = "ddad1308fbffc9afa176a22c2030fabf8d5c4981795b8d820aedc4331a72d0de"
 dependencies = [
  "foldhash 0.2.0",
  "png",
@@ -3812,9 +3828,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d1e169a18e330745abe75972c0d4731bfff47497ea3bf5084a1a554f2b3be1e"
+checksum = "b72657a575020aecd4f15b16e35e1ab7f6a059ec3031f061eb825829139f667d"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -3829,9 +3845,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8111831b584ba612033ff772cc05327cddfbae1aa556226e48824919fb72364"
+checksum = "9f34e0a70612dc8b2161a87df9ea1e82b12fde6ec54232ff53d1604e13dffb0a"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3854,14 +3870,14 @@ dependencies = [
  "windows-core",
  "winit",
  "x11rb",
- "zbus 6.8.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.62.0"
+version = "0.63.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc222cfe9cc9e91b9aec79bcedafefd85987d9eb4522db2a184b734bd807d91a"
+checksum = "49debdadbb5f7f731927211b9087940bffa0fa8476afc0419272ab4e33bfbd01"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4898,9 +4914,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -4926,16 +4942,16 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow",
- "zbus_macros 5.19.0",
+ "zbus_macros 5.19.1",
  "zbus_names",
  "zvariant",
 ]
 
 [[package]]
 name = "zbus"
-version = "6.8.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -4950,7 +4966,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winnow",
- "zbus_macros 6.8.0",
+ "zbus_macros 6.9.0",
  "zbus_utils",
  "zcheapstr",
  "zocket",
@@ -4983,9 +4999,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4998,9 +5014,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.8.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
 dependencies = [
  "proc-macro2",
  "quote",

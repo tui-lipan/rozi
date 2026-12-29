@@ -1024,6 +1024,15 @@ pub(crate) fn rozi_executable() -> io::Result<PathBuf> {
     }
 }
 
+/// Like [`rozi_executable`], but the one that came with this program, for a command that a rozi of
+/// another release may not have.
+pub(crate) fn rozi_of_this_release() -> io::Result<PathBuf> {
+    match DESKTOP_COMPANION.get() {
+        Some(_) => find_bootstrap_desktop_companion(),
+        None => std::env::current_exe(),
+    }
+}
+
 /// Find a protocol-compatible `rozi` binary on `PATH` or in the managed CLI location, falling back
 /// to the sibling `rozi` bundled alongside `rozi-desktop`.
 pub(crate) fn find_desktop_companion() -> io::Result<PathBuf> {

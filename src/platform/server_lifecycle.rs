@@ -520,6 +520,10 @@ mod imp {
         Ok(())
     }
 
+    pub fn interrupt_is_hangup() -> io::Result<()> {
+        install(libc::SIGINT, hangup_handler)
+    }
+
     pub fn install_shutdown_handler() -> io::Result<()> {
         install(libc::SIGTERM, shutdown_handler)?;
         install(libc::SIGHUP, shutdown_handler)?;
@@ -715,6 +719,14 @@ mod imp {
             CloseHandle(handle);
         }
     }
+}
+
+/// Treat Ctrl+C as a hang-up too, for a command that only waits. Call after [`on_hangup`].
+/// Windows does so already.
+pub fn interrupt_is_hangup() -> io::Result<()> {
+    #[cfg(unix)]
+    imp::interrupt_is_hangup()?;
+    Ok(())
 }
 
 /// Run `callback` when this process is asked to go away by its controlling terminal (Unix `SIGHUP`/

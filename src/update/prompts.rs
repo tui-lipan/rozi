@@ -619,6 +619,8 @@ pub(crate) fn focus_beneath_ssh_prompts(ctx: &mut Context<AppRoot>) {
         crate::ops::agent_conversations::request_focus(ctx);
     } else if ctx.state.sharing.is_some() {
         crate::ops::focus::request_sharing_focus(ctx);
+    } else if ctx.state.phone_pairing.is_some() {
+        crate::ops::focus::request_phone_pairing_focus(ctx);
     } else {
         request_current_pane_focus(ctx);
     }

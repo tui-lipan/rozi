@@ -38,6 +38,7 @@ mod help;
 mod layout;
 mod palette;
 mod peers;
+mod phone_pairing;
 mod pick;
 mod ports;
 mod profiles;
@@ -65,6 +66,7 @@ pub(crate) use extensions::{
 pub(crate) use help::{help_overlay, keybinding_editor_dialog_overlay, neighbor_keybinding_id};
 pub(crate) use layout::layout_picker_overlay;
 pub(crate) use peers::agent_peers_overlay;
+pub(crate) use phone_pairing::phone_pairing_overlay;
 pub(crate) use pick::{pick_overlay, pick_prompt_overlay};
 pub(crate) use ports::ports_overlay;
 pub(crate) use profiles::profile_picker_overlay;
@@ -85,11 +87,15 @@ pub(crate) use settings::{
 };
 pub(crate) use sharing::sharing_overlay;
 pub(crate) use task_card::task_card_overlay;
-pub(crate) use welcome::{tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay};
+pub(crate) use welcome::{
+    preferred_shortcut, tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay,
+};
 pub(crate) use worktrees::worktree_overlay;
 
 pub(in crate::view::overlays) use common::{ctrl_letter, hint_button, hint_pill, hint_row};
-pub(in crate::view::overlays) use confirm::{DialogButton, DialogChrome, dialog_overlay};
+pub(in crate::view::overlays) use confirm::{
+    DialogButton, DialogChrome, dialog_button_row, dialog_overlay,
+};
 pub(crate) use palette::PICKER_DESCRIPTION_GAP;
 pub(in crate::view::overlays) use palette::{
     OverlayAction, OverlayItemRenderer, OverlayPalette, OverlayTabs, overlay_hints,

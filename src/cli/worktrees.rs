@@ -267,7 +267,7 @@ fn call(target: Option<&RemoteTarget>, call: HostCall) -> Result<HostReply, Stri
 }
 
 /// `--remote`'s argument as a host, with a bare `--remote` meaning `[remote] default_host`.
-fn resolve_target(raw: Option<&str>) -> Result<Option<RemoteTarget>, String> {
+pub(super) fn resolve_target(raw: Option<&str>) -> Result<Option<RemoteTarget>, String> {
     let raw = match raw {
         None => return Ok(None),
         Some("") => crate::config::load_config()

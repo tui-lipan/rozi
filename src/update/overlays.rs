@@ -111,7 +111,8 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         | Action::OpenPorts
         | Action::OpenAgentPeers
         | Action::OpenCollaborators
-        | Action::OpenSharing => {}
+        | Action::OpenSharing
+        | Action::PairPhone => {}
         // The scratchpad manages its own focus (the scratch terminal on show, the previously
         // focused pane on hide); don't override it.
         Action::ToggleScratchpad => {}
@@ -703,7 +704,7 @@ pub(super) fn settings_number_changed(
         event.apply_to(&mut slot.input);
     }
     editor.clear_field_error(field);
-    Update::full()
+    Update::full().merge(crate::ops::font_size::preview_when_rested(ctx))
 }
 
 pub(super) fn settings_number_step(
@@ -728,7 +729,13 @@ pub(super) fn settings_number_step(
     if focus_slider && !ctx.has_focus_within_key(slider_key) {
         ctx.request_focus(slider_key);
     }
-    Update::full()
+    // Keys select the value they step to. Clicks do not, and need the button to stay put.
+    if select_value {
+        crate::ops::font_size::preview(ctx);
+        Update::full()
+    } else {
+        Update::full().merge(crate::ops::font_size::preview_when_rested(ctx))
+    }
 }
 
 pub(super) fn settings_number_focus(ctx: &mut Context<AppRoot>, index: usize) -> Update {
@@ -838,6 +845,7 @@ fn apply_settings_number(
             }
         }
         (DesktopSize, &[Decimal(points)]) => {
+            crate::ops::font_size::set(ctx, points);
             if let Err(error) = persist_desktop_setting(
                 ctx,
                 crate::state::DesktopSetting::Size,
@@ -1419,7 +1427,12 @@ mod tests {
                 "a notice not yet shown is not recorded"
             );
 
+            // A skipped first launch leaves its own toast, which the notice does not cover.
+            backend.state_mut().tutorial.as_mut().unwrap().first_launch = true;
             backend.dispatch(Msg::CloseWelcome).unwrap();
+            assert!(!crate::ops::usage_count::notice_recorded_for_test());
+            backend.state_mut().replaceable_toasts.clear();
+            backend.dispatch(Msg::UsageCountNotice).unwrap();
             assert!(
                 crate::ops::usage_count::notice_recorded_for_test(),
                 "showing the notice records it as shown"

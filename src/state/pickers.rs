@@ -1167,6 +1167,8 @@ pub(crate) enum ToastChannel {
     /// The newer release this client offers, so a newer one replaces it and starting the update
     /// puts it away.
     UpdateNotice,
+    /// The part of the tour a user left unseen, put away once a tour opens.
+    TourReminder,
 }
 
 impl SessionPickerState {
@@ -1222,9 +1224,10 @@ impl SessionPickerState {
         self.entries.iter().position(|entry| self.in_tab(entry))
     }
 
-    /// Show `tab`, on the row it was left on, or its first row if that is gone or it is new. A search
-    /// in progress does not count: the tab is left on the row the search started from.
-    pub fn switch_tab(&mut self, tab: SessionPickerTab) {
+    /// Show `tab`, on the row it was left on, or its first row if that is gone or it is new. Returns
+    /// whether it was left on a row that is still there. A search in progress does not count: the tab
+    /// is left on the row the search started from.
+    pub fn switch_tab(&mut self, tab: SessionPickerTab) -> bool {
         let leaving = self.browse_selected.take().or_else(|| {
             self.selected_entry()
                 .map(|(_, entry)| (entry.name.clone(), entry.remote_target.clone()))
@@ -1246,6 +1249,7 @@ impl SessionPickerState {
                 })
             });
         self.selected = remembered.or_else(|| self.first_in_tab()).unwrap_or(0);
+        remembered.is_some()
     }
 
     /// Move the highlight onto the active tab when a rebuild or a tab change left it elsewhere.

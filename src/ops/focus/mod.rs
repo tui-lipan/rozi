@@ -887,6 +887,7 @@ fn focus_pane_with_reveal(state: &mut State, id: PaneId, reveal: bool) {
     // that keeps 4→3→1→4 on the entry row.
     if previous != Some(id) {
         state.active_workspace_mut().last_directional_focus = None;
+        crate::ops::spatial::hold_view(state);
     }
     let mut anchored_tiled = false;
     if let Some(pane) = state

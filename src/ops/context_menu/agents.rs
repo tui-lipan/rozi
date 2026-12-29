@@ -66,7 +66,7 @@ pub(crate) fn arrived(ctx: &mut Context<AppRoot>, epoch: u64, response: ControlR
 pub(crate) fn offered(state: &State, target: &ContextMenuTarget) -> Vec<LaunchableAgent> {
     let offers = match target {
         ContextMenuTarget::Pane { id, .. } => super::visible_pane(state, *id).is_some(),
-        ContextMenuTarget::EmptyWorkspace(_) => true,
+        ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => true,
         _ => false,
     };
     if !offers || state.scratch_visible || state.needs_session_for_pty() {

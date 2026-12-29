@@ -115,13 +115,17 @@ pub(super) fn resize_pane(
 
 pub(super) fn end_resize(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
     crate::ops::session::flush_live_layout_gesture(ctx);
-    if ctx
-        .state
-        .resizing_pane
-        .as_ref()
-        .is_some_and(|session| session.id == id)
-    {
-        ctx.state.resizing_pane = None;
+    if let Some(session) = ctx.state.resizing_pane.take_if(|session| session.id == id) {
+        if session.place_rest != FloatRect::default() {
+            ctx.restart_transition_from(
+                crate::view::animation::spatial_settle_key(id),
+                session.place_rest,
+                FloatRect::default(),
+                crate::view::animation::FLOAT_SETTLE,
+            );
+        }
+        // The tile may have grown past the edge of the screen.
+        crate::ops::spatial::glide_to_reveal(ctx, id);
         if let Some(pane) = crate::ops::focus::active_pane_mut(&mut ctx.state, id)
             && pane.floating
         {

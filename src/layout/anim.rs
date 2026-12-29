@@ -2377,6 +2377,7 @@ mod tests {
             id: 1,
             was_floating: false,
             drag_rect: FloatRect::default(),
+            start_rect: FloatRect::default(),
             pointer_x: 0,
             pointer_y: 0,
             drop_rect: None,

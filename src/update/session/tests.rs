@@ -1998,6 +1998,7 @@ fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes_bod
             id: 1,
             was_floating: false,
             drag_rect: tui_lipan::FloatRect::default(),
+            start_rect: tui_lipan::FloatRect::default(),
             pointer_x: 0,
             pointer_y: 0,
             drop_rect: None,
@@ -2023,6 +2024,7 @@ fn disconnect_cancels_pointer_gestures_and_reconnect_flushes_pending_resizes_bod
         start_split_ratios: Vec::new(),
         start_floating_rect: None,
         start_place: None,
+        place_rest: tui_lipan::FloatRect::default(),
         start_scrollable_width: None,
         start_scratch_height: None,
     });

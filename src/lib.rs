@@ -27,6 +27,7 @@ mod jobs;
 pub mod layout;
 pub mod msg;
 mod ops;
+mod pairing;
 pub mod pane;
 pub mod platform;
 mod profiles;

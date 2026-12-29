@@ -26,6 +26,7 @@ mod menu_streams;
 mod mode;
 mod pane;
 mod peers;
+mod phone_pairing;
 mod pickers;
 mod ports;
 pub(crate) mod projects;
@@ -63,6 +64,7 @@ pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
 pub use peers::*;
+pub(crate) use phone_pairing::*;
 pub use pickers::*;
 pub use ports::*;
 pub use pull_requests::*;
@@ -356,6 +358,12 @@ pub struct State {
     /// A sidebar tab's settings picker, opened from Sidebar tabs or the command palette.
     pub tab_settings: Option<TabSettingsState>,
     pub show_settings: bool,
+    /// When the zoom keys last changed the font size, until that size is saved.
+    pub font_size_unsaved: Option<std::time::Instant>,
+    /// The font size this window shows in place of the configured one while its editor is open.
+    pub font_size_preview: Option<f32>,
+    /// When the font size editor last changed, while its preview waits for more changes.
+    pub font_size_preview_due: Option<std::time::Instant>,
     /// Highlighted settings row. Drives the choice card and
     /// `initial_selected_item_index` while the overlay is open.
     pub settings_selected: Option<SettingsAction>,
@@ -401,6 +409,8 @@ pub struct State {
     pub search: Option<ScrollbackSearchState>,
     pub rename: Option<PaneRenameState>,
     pub context_menu: Option<ContextMenuState>,
+    /// The Spatial canvas cell a menu entry opens its pane at. Set only while the entry runs.
+    pub(crate) spatial_spawn_at: Option<(i32, i32)>,
     pub rename_session: Option<SessionRenameState>,
     pub save_profile_prompt: Option<SaveProfileState>,
     pub show_profile_picker: bool,
@@ -444,6 +454,7 @@ pub struct State {
     pub ports: PortForwardRuntimeState,
     pub collaboration: Option<CollaborationState>,
     pub sharing: Option<SharingState>,
+    pub(crate) phone_pairing: Option<PhonePairing>,
     /// Raised when an attach lands on a session another client is actively controlling, so
     /// following is something the user chooses rather than something that happens to them.
     pub follow_prompt: Option<FollowPromptState>,
@@ -868,6 +879,9 @@ impl State {
             sidebar_manager: None,
             tab_settings: None,
             show_settings: false,
+            font_size_unsaved: None,
+            font_size_preview: None,
+            font_size_preview_due: None,
             settings_selected: None,
             settings_navigation: SettingsNavigation::default(),
             settings_choice: None,
@@ -898,6 +912,7 @@ impl State {
             search: None,
             rename: None,
             context_menu: None,
+            spatial_spawn_at: None,
             rename_session: None,
             save_profile_prompt: None,
             show_profile_picker: false,
@@ -927,6 +942,7 @@ impl State {
             agent_peers_overlay: None,
             collaboration: None,
             sharing: None,
+            phone_pairing: None,
             follow_prompt: None,
             askpass: None,
             askpass_history: AskpassHistory::default(),
@@ -1376,6 +1392,15 @@ impl State {
         candidates.into_iter().map(|(id, _)| id).collect()
     }
 
+    /// The session to go back to: the one left most recently that its host still has.
+    pub fn previous_session(&self) -> Option<AttachmentId> {
+        self.parked_by_recency().into_iter().find(|id| {
+            self.background
+                .get(id)
+                .is_some_and(|attachment| !attachment.remote_session_lost)
+        })
+    }
+
     /// Drop queued replay inputs whose spawn can no longer complete (see
     /// [`Attachment::prune_replay_inputs_to_pending_spawns`]).
     pub fn prune_replay_inputs_to_pending_spawns(&mut self) {
@@ -1747,6 +1772,7 @@ impl State {
             (self.follow_prompt.is_some(), "follow-prompt"),
             (self.collaboration.is_some(), "collaboration"),
             (self.sharing.is_some(), "sharing"),
+            (self.phone_pairing.is_some(), "phone-pairing"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),
             (self.ports_overlay.is_some(), "ports"),

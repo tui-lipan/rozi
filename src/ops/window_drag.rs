@@ -533,10 +533,13 @@ const STAND_IN: PaneId = PaneId::MAX - 1;
 fn preview(ctx: &mut Context<AppRoot>, may_take: bool) {
     let viewport = ctx.viewport();
     let state = &mut ctx.state;
+    // A Spatial canvas takes the pane where it is dropped, so there is no slot to outline.
+    let outlines = state.config.pane.drop_preview
+        && state.active_workspace_ref().layout_kind != crate::layout::model::LayoutKind::Spatial;
     let Some(pane_in) = state.drag_and_drop.pane_in.as_mut() else {
         return;
     };
-    if !may_take || !state.config.pane.drop_preview {
+    if !may_take || !outlines {
         pane_in.drop_rect = None;
         return;
     }

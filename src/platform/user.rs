@@ -88,6 +88,40 @@ pub const fn session_sharing_unavailable() -> Option<&'static str> {
     }
 }
 
+/// The name to sign in to this machine's SSH server with, as this account.
+pub fn sign_in_name() -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows_sign_in_name()
+    }
+    #[cfg(not(windows))]
+    {
+        account_of(current_user_id()).map(|account| account.name)
+    }
+}
+
+/// The plain name of a local account, and `domain\\user` of any other.
+#[cfg(windows)]
+fn windows_sign_in_name() -> Option<String> {
+    use windows_sys::Win32::Security::Authentication::Identity::{
+        GetUserNameExW, NameSamCompatible,
+    };
+    let mut buffer = [0_u16; 512];
+    let mut length = buffer.len() as u32;
+    // SAFETY: `length` is the size of `buffer`, and the length of the name after a success.
+    if !unsafe { GetUserNameExW(NameSamCompatible, buffer.as_mut_ptr(), &mut length) } {
+        return non_empty_env("USERNAME");
+    }
+    let whole = String::from_utf16(buffer.get(..length as usize)?).ok()?;
+    let local = hostname().and_then(|machine| {
+        let (domain, name) = whole.split_once('\\')?;
+        domain
+            .eq_ignore_ascii_case(&machine)
+            .then(|| name.to_owned())
+    });
+    Some(local.unwrap_or(whole))
+}
+
 /// The account this process runs as.
 pub fn current_user_id() -> UserId {
     #[cfg(unix)]

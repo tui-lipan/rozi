@@ -56,6 +56,8 @@ pub enum ContextMenuMsg {
     LauncherQuery(Arc<str>),
     LauncherSelect(usize),
     LauncherEdit(usize),
+    LauncherDuplicate(usize),
+    LauncherDelete(usize),
     LauncherNew,
     LauncherBack,
     LauncherNameChanged(InputEvent),
@@ -113,16 +115,22 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
         ContextMenuMsg::LauncherQuery(query) => {
             if let Some(picker) = ctx.state.launcher_picker.as_mut() {
                 picker.query = query.to_string();
+                picker.pending_delete = None;
             }
             Update::full()
         }
         ContextMenuMsg::LauncherSelect(index) => {
-            if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+            if let Some(picker) = ctx.state.launcher_picker.as_mut()
+                && picker.selected != Some(index)
+            {
                 picker.selected = Some(index);
+                picker.pending_delete = None;
             }
             Update::full()
         }
         ContextMenuMsg::LauncherEdit(index) => agents::edit_selected(ctx, index),
+        ContextMenuMsg::LauncherDuplicate(index) => agents::duplicate(ctx, index),
+        ContextMenuMsg::LauncherDelete(index) => agents::delete(ctx, index),
         ContextMenuMsg::LauncherNew => agents::new_launcher(ctx),
         ContextMenuMsg::LauncherBack => agents::back(ctx),
         ContextMenuMsg::LauncherNameChanged(event) => agents::name_changed(ctx, event),

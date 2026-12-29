@@ -48,7 +48,7 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
     },
     BuiltinCommand {
         action: Action::OpenAgentPane,
-        label: "Open agent pane…",
+        label: "Launch pane…",
         category: "Panes",
         default_keys: &[],
         palette: true,

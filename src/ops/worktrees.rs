@@ -574,7 +574,7 @@ fn open_pane_from_sidebar(
         );
         return Update::full();
     }
-    spawn_pane_at(ctx, tree.path)
+    spawn_pane_at(ctx, tree.path, None)
 }
 
 /// The Worktrees tab's "New worktree" row: the new-worktree form on its own, with no list behind
@@ -643,11 +643,55 @@ pub(crate) fn open_pane(ctx: &mut Context<AppRoot>) -> Update {
     }
     let picker = ctx.state.worktree_picker.as_ref().unwrap();
     let path = picker.entries[picker.selected].path.clone();
-    spawn_pane_at(ctx, path)
+    spawn_pane_at(ctx, path, None)
+}
+
+pub(crate) fn can_open_launcher(state: &crate::state::State) -> bool {
+    can_open_pane(state)
+        && crate::commands::command_available(crate::input::Action::OpenAgentPane, state)
+}
+
+pub(crate) fn open_launcher(ctx: &mut Context<AppRoot>) -> Update {
+    if !can_open_launcher(&ctx.state) || selected_removing(&ctx.state) {
+        return Update::none();
+    }
+    let picker = ctx.state.worktree_picker.as_mut().unwrap();
+    picker.pending_remove = None;
+    let tree = picker.entries[picker.selected].clone();
+    crate::ops::context_menu::agents::open_picker_for(ctx, Some(tree))
+}
+
+/// A refresh while choosing a launcher could have moved the selection to another checkout.
+pub(crate) fn launch_at(
+    ctx: &mut Context<AppRoot>,
+    tree: crate::git::worktrees::WorktreeInfo,
+    launch: crate::pane::launch::PaneLaunch,
+) -> Update {
+    if !can_open_launcher(&ctx.state)
+        || selected_removing(&ctx.state)
+        || ctx
+            .state
+            .worktree_picker
+            .as_ref()
+            .and_then(WorktreePickerState::selected_entry)
+            .is_none_or(|current| current.path != tree.path || current.branch != tree.branch)
+    {
+        crate::pane::pty_events::notify_error(
+            ctx,
+            "Open failed",
+            "Check the selected worktree and layout control",
+        );
+        return Update::full();
+    }
+    spawn_pane_at(ctx, tree.path, Some(launch))
 }
 
 /// Spawn an ordinary interactive pane in `path`, a path on the session's host.
-fn spawn_pane_at(ctx: &mut Context<AppRoot>, path: String) -> Update {
+fn spawn_pane_at(
+    ctx: &mut Context<AppRoot>,
+    path: String,
+    launch: Option<crate::pane::launch::PaneLaunch>,
+) -> Update {
     let workspace = ctx.state.current().active_workspace;
     let source = ctx.state.current().workspaces[workspace].focused_pane;
     ctx.state.worktree_picker = None;
@@ -658,6 +702,7 @@ fn spawn_pane_at(ctx: &mut Context<AppRoot>, path: String) -> Update {
         source,
         crate::state::PaneIdentity {
             cwd: Some(path),
+            launch,
             ..Default::default()
         },
     )
@@ -1843,7 +1888,14 @@ mod tests {
             use tui_lipan::{KeyCode, KeyEvent, KeyMods};
 
             crate::test_support::isolate_user_dirs();
-            for (remote, click) in [(false, false), (true, false), (true, true)] {
+            for (remote, action) in [
+                (false, "pane"),
+                (true, "pane"),
+                (true, "click"),
+                (false, "launcher"),
+                (true, "launcher"),
+                (true, "replaced"),
+            ] {
                 let mut backend = TestBackend::new(AppRoot::default());
                 let (client, outbound) = SessionClient::test_channel();
                 let target = remote.then(|| RemoteTarget::Alias("workbox".into()));
@@ -1888,7 +1940,56 @@ mod tests {
                     std::fs::write(path, png).unwrap();
                 }
                 assert!(backend.focus_key(&"rozi-worktree-picker".into()));
-                if click {
+                let argv = vec![String::from("codex"), String::from("two words")];
+                if matches!(action, "launcher" | "replaced") {
+                    assert!(frame.contains("launcher Ctrl+L"), "{frame}");
+                    let launcher_key = KeyEvent::new(KeyCode::Char('l'), KeyMods::CTRL);
+                    backend.send_key(launcher_key).unwrap();
+                    backend.render();
+                    assert!(
+                        backend
+                            .capture_frame()
+                            .plain_text()
+                            .contains("Launch pane · feat/worktree-pane")
+                    );
+                    backend
+                        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+                        .unwrap();
+                    backend.render();
+                    assert!(backend.state().launcher_picker.is_none());
+                    assert!(backend.state().worktree_picker.is_some());
+                    backend.send_key(launcher_key).unwrap();
+                    backend.render();
+                    let picker = backend.state_mut().launcher_picker.as_mut().unwrap();
+                    picker.agents = Some(vec![crate::control::LaunchableAgent {
+                        id: "codex".into(),
+                        label: "Codex".into(),
+                        argv: Some(argv.clone()),
+                        command: None,
+                    }]);
+                    if action == "replaced" {
+                        // A pending Git refresh replaced the selected row while the launcher was open.
+                        backend
+                            .state_mut()
+                            .worktree_picker
+                            .as_mut()
+                            .unwrap()
+                            .entries[0]
+                            .path = "/src/different".into();
+                    }
+                    backend.render();
+                    backend
+                        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                        .unwrap();
+                    if action == "replaced" {
+                        assert!(backend.state().worktree_picker.is_some());
+                        assert!(!outbound.try_iter().any(|message| matches!(
+                            message,
+                            ClientOutbound::Control(ClientMessage::SpawnPane { .. })
+                        )));
+                        continue;
+                    }
+                } else if action == "click" {
                     let lines = backend.capture_frame().to_fixed_grid_lines();
                     let (y, x) = lines
                         .iter()
@@ -1942,7 +2043,9 @@ mod tests {
                 assert_eq!(spawns.len(), 1);
                 assert_eq!(spawns[0].0.as_deref(), Some(path));
                 assert!(!spawns[0].1);
-                assert!(spawns[0].2.is_none());
+                let expected = (action == "launcher")
+                    .then_some(crate::pane::launch::PaneLaunch::Direct { argv });
+                assert_eq!(spawns[0].2, expected);
             }
         });
     }
@@ -1982,6 +2085,8 @@ mod tests {
                 });
                 state.worktree_picker = Some(picker);
                 let before = state.current().workspaces[0].panes.len();
+                backend.dispatch(Msg::WorktreeOpenLauncher).unwrap();
+                assert!(backend.state().launcher_picker.is_none(), "{denied}");
                 backend.dispatch(Msg::WorktreeOpenPane).unwrap();
                 assert_eq!(
                     backend.state().current().workspaces[0].panes.len(),

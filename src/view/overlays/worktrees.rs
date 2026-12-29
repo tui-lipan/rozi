@@ -56,6 +56,12 @@ pub(crate) fn worktree_overlay(ctx: &Context<AppRoot>) -> Element {
             idle && crate::ops::worktrees::can_open_pane(&ctx.state),
         ),
         OverlayAction::new(
+            "ctrl-l",
+            "launcher",
+            Msg::WorktreeOpenLauncher,
+            idle && crate::ops::worktrees::can_open_launcher(&ctx.state),
+        ),
+        OverlayAction::new(
             "ctrl-c",
             "copy path",
             Msg::WorktreeCopyPath,

@@ -700,7 +700,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if let Some(diff) = ctx.state.git_diff.as_ref() {
         root = root.child(overlays::git_diff_overlay(ctx, diff));
     }
-    if ctx.state.worktree_picker.is_some() {
+    if ctx.state.worktree_picker.is_some() && ctx.state.launcher_picker.is_none() {
         root = root.child(worktree_overlay(ctx));
     }
     if ctx.state.show_session_picker && !ctx.state.defer_startup_picker {

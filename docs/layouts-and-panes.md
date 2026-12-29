@@ -164,7 +164,7 @@ Borderless tiles still scroll with the mouse wheel and keep the last column for 
   `Alt` right drag, the `=` and `-` command keys, or resize mode. Either way the canvas scrolls
   to show the whole tile. Tiles cannot overlap: one you drop on another moves to the nearest free
   spot.
-- Right-click the background to open a pane or an [agent](agents.md#open-an-agent) at that spot,
+- Right-click the background to open a shell or [launch a program](agents.md#open-an-agent) at that spot,
   tidy the canvas, see the overview, or choose another layout.
 - A new tile opens beside the focused one at the same size. Closing one leaves a gap. Choose
   **Tidy spatial canvas** in the command palette to pack tiles together while keeping their sizes.

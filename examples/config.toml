@@ -543,10 +543,10 @@
 # Widths share the terminal budget, preserving at least 20 columns for the workspace.
 # Each dock displays only panels that hold at least one visible tab (up to 3 panels per dock).
 # Hidden tabs keep both their definition and their placement.
-#layout = { left = { width = 32, panels = [{ weight = 0.4, tabs = ["agents", "activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] }] }, right = { width = 32, panels = [] }, hidden = [] }
+#layout = { left = { width = 32, panels = [{ weight = 0.4, tabs = ["agents", "activity", "panes", "sessions", "launchers"] }, { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] }] }, right = { width = 32, panels = [] }, hidden = ["launchers"] }
 # Catalog of available tabs. Built-ins: agents, activity, panes, sessions, files, git, worktrees,
-# projects.
-#tabs = ["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]
+# projects, launchers. Enable Launchers under Settings > Bars > Tabs.
+#tabs = ["agents", "activity", "panes", "sessions", "launchers", "files", "git", "worktrees", "projects"]
 # A built-in is listed by name; its settings are in [sidebar.settings.<tab>] below.
 # A custom tab is a table. Fields: name, label, exactly one of entries (a launcher list of
 # { label, group, run|send|popup, keep_open }), command (+ interval seconds, format "lines" or
@@ -740,7 +740,7 @@
 #state = "working"
 #title = { regex = true, any_of = ["^[\\x{2800}-\\x{28ff}]"] }
 
-# What "Open agent pane" in the right-click menus, `rozi agents available`, and `rozi agents launch`
+# What "Launch pane" in the right-click menus, `rozi agents available`, and `rozi agents launch`
 # offer. Agents that are not installed are left out. The host a session runs on decides, so a
 # remote session uses that host's config. See docs/agents.md.
 [agent_launch]

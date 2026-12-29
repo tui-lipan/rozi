@@ -514,6 +514,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::WorktreeActivate(index) => crate::ops::worktrees::activate(ctx, index),
         Msg::WorktreeOpenSelected => crate::ops::worktrees::open_selected(ctx),
         Msg::WorktreeOpenPane => crate::ops::worktrees::open_pane(ctx),
+        Msg::WorktreeOpenLauncher => crate::ops::worktrees::open_launcher(ctx),
         Msg::WorktreeTick => crate::ops::worktrees::tick(ctx),
         Msg::WorktreeRefresh => crate::ops::worktrees::refresh(ctx),
         Msg::WorktreeCopyPath => crate::ops::worktrees::copy_path(ctx),

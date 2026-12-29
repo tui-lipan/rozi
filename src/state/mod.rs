@@ -1930,7 +1930,10 @@ impl State {
                 self.show_session_picker && !self.defer_startup_picker,
                 "session-picker",
             ),
-            (self.worktree_picker.is_some(), "worktree-picker"),
+            (
+                self.worktree_picker.is_some() && self.launcher_picker.is_none(),
+                "worktree-picker",
+            ),
             (self.git_diff.is_some(), "git-diff"),
             (self.show_profile_picker, "profile-picker"),
             (self.launcher_editor.is_some(), "launcher-editor"),

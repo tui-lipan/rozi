@@ -335,6 +335,9 @@ pub(crate) fn client_poll_cwd(state: &crate::state::State) -> Option<std::path::
 }
 
 pub(crate) fn refresh_active_tabs(ctx: &mut Context<AppRoot>) -> Update {
+    if ctx.state.launchers_visible() {
+        crate::ops::context_menu::agents::refresh(ctx);
+    }
     if sessions_active(ctx) {
         crate::update::sidebar::sessions::open_sessions(ctx);
     }

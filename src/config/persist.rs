@@ -761,13 +761,12 @@ pub(crate) fn validate_launcher_label(label: &str) -> Result<(), String> {
 }
 
 pub(crate) fn persist_custom_launcher(
-    label: &str,
     original: Option<&super::CustomAgentLaunch>,
-    command: &str,
+    replacement: Option<&super::CustomAgentLaunch>,
 ) -> Result<(), String> {
     let _edit = config_edit_lock();
     let text = read_config_text()?;
-    let updated = edit_custom_launcher(&text, label, original, command)?;
+    let updated = edit_custom_launcher(&text, original, replacement)?;
     write_config_text(&config_path(), updated)
 }
 
@@ -775,9 +774,8 @@ pub(crate) fn persist_custom_launcher(
 /// of [[agent_launch.custom]] tables. A label identifies the entry even after a manual reorder.
 fn edit_custom_launcher(
     text: &str,
-    label: &str,
     original: Option<&super::CustomAgentLaunch>,
-    command: &str,
+    replacement: Option<&super::CustomAgentLaunch>,
 ) -> Result<String, String> {
     use toml::Spanned;
 
@@ -796,9 +794,11 @@ fn edit_custom_launcher(
         agent_launch: Launch,
     }
 
-    validate_launcher_label(label)?;
-    if command.trim().is_empty() || command.contains(char::is_control) {
-        return Err("Enter a single-line shell command".into());
+    if let Some(new) = replacement {
+        validate_launcher_label(&new.label)?;
+        if new.command.trim().is_empty() || new.command.contains(char::is_control) {
+            return Err("Enter a single-line shell command".into());
+        }
     }
     let doc: Document = toml::from_str(text).map_err(|error| format!("Invalid config: {error}"))?;
     let custom = doc.agent_launch.custom;
@@ -816,7 +816,7 @@ fn edit_custom_launcher(
             if found.replace((index, entry.get_ref())).is_some() {
                 return Err("Launcher duplicated. Check your config.".into());
             }
-        } else if name.as_deref() == Some(label) {
+        } else if replacement.is_some_and(|new| name.as_deref() == Some(&new.label)) {
             return Err("A launcher with that name already exists".into());
         }
     }
@@ -827,6 +827,42 @@ fn edit_custom_launcher(
         if entry.command.get_ref().trim() != original.command {
             return Err("Launcher changed. Reopen the picker.".into());
         }
+        let Some(new) = replacement else {
+            // Inline entries span the whole {...}. A [[...]] entry spans its header only.
+            let span = entries[index].span();
+            let array = expected["agent_launch"]["custom"].as_array_mut().unwrap();
+            array.remove(index);
+            if text[span.clone()].starts_with('{') {
+                // A comma before the last item is a legal trailing comma after deletion.
+                // Remove the following comma when present, preserving comments between rows.
+                let mut tail = &text[span.end..];
+                while let Some(comment) = tail.trim_start().strip_prefix('#') {
+                    tail = comment.split_once('\n').map_or("", |(_, rest)| rest);
+                }
+                let tail = tail.trim_start();
+                if tail.starts_with(',') {
+                    updated.remove(text.len() - tail.len());
+                }
+                updated.replace_range(span, "");
+            } else {
+                let end = entry.label.span().end.max(entry.command.span().end);
+                updated.replace_range(span.start..end, "");
+                if array.is_empty() {
+                    expected["agent_launch"]
+                        .as_table_mut()
+                        .unwrap()
+                        .remove("custom");
+                    // Without an explicit [agent_launch] header, the empty parent disappears.
+                    if expected["agent_launch"].as_table().unwrap().is_empty()
+                        && !has_table_header(text, &["agent_launch"])
+                    {
+                        expected.as_table_mut().unwrap().remove("agent_launch");
+                    }
+                }
+            }
+            return checked_launcher_edit(updated, expected);
+        };
+        let (label, command) = (new.label.as_str(), new.command.as_str());
         // Replace the later value first so the earlier byte range stays valid in either order.
         let mut changes = [
             ("label", entry.label.span(), original.label.as_str(), label),
@@ -845,6 +881,8 @@ fn edit_custom_launcher(
             }
         }
     } else {
+        let new = replacement.ok_or("No launcher to add")?;
+        let (label, command) = (new.label.as_str(), new.command.as_str());
         if entries.len() >= super::agent_launch::MAX_CUSTOM {
             return Err("Too many custom launchers".into());
         }
@@ -882,6 +920,10 @@ fn edit_custom_launcher(
             ));
         }
     }
+    checked_launcher_edit(updated, expected)
+}
+
+fn checked_launcher_edit(updated: String, expected: toml::Value) -> Result<String, String> {
     let after: toml::Value = toml::from_str(&format_config_text(&updated))
         .map_err(|error| format!("Cannot save launcher: {error}"))?;
     if after != expected {
@@ -2329,7 +2371,19 @@ fn upsert_default_profile(text: &str, name: &str) -> String {
 mod tests {
     #[test]
     fn custom_launcher_edits_keep_comments_and_refuse_stale_commands() {
-        use super::edit_custom_launcher as edit;
+        let edit = |text: &str,
+                    label: &str,
+                    original: Option<&crate::config::CustomAgentLaunch>,
+                    command: &str| {
+            super::edit_custom_launcher(
+                text,
+                original,
+                Some(&crate::config::CustomAgentLaunch {
+                    label: label.into(),
+                    command: command.into(),
+                }),
+            )
+        };
         for original in [
             "# keep\n",
             "agent_launch = { agents = ['codex'] } # keep\n",
@@ -2346,8 +2400,16 @@ mod tests {
                 command: command.into(),
             };
             assert!(edit(&added, "Renamed", Some(&review("stale")), "changed").is_err());
+            assert!(super::edit_custom_launcher(&added, Some(&review("stale")), None).is_err());
+            let removed = super::edit_custom_launcher(&added, Some(&review(cmd)), None).unwrap();
+            assert!(removed.contains("# keep"));
+            assert!(!removed.contains("Review"));
             let second = edit(&added, "Other", None, "codex").unwrap();
             assert!(edit(&second, "Other", Some(&review(cmd)), "changed").is_err());
+            let removed = super::edit_custom_launcher(&second, Some(&review(cmd)), None).unwrap();
+            assert!(removed.contains("Other"));
+            assert!(removed.contains("# keep"));
+            assert!(!removed.contains("Review"));
             let edited = edit(&second, "Deep review", Some(&review(cmd)), "echo '$HOME'").unwrap();
             assert!(edited.contains("# keep"));
             let doc: toml::Value = toml::from_str(&edited).unwrap();

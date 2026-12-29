@@ -399,7 +399,7 @@ fn agents_menu(
             editors,
         ));
     }
-    Some(ContextMenuEntry::submenu("agents", "Open agent pane", rows))
+    Some(ContextMenuEntry::submenu("agents", "Launch pane", rows))
 }
 
 /// Contributed rows as a section of their own, or nothing.

@@ -319,6 +319,8 @@ fn dialogs() {
         query: String::new(),
         selected: None,
         reveal: None,
+        pending_delete: None,
+        worktree: None,
     });
     launcher.render();
     launcher

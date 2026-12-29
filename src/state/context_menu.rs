@@ -19,7 +19,7 @@ pub struct ContextMenuState {
     /// The contributed rows it opened with. Rows published while it is open wait for the next one,
     /// so nothing moves under the pointer.
     pub contributed: Vec<ContributedMenu>,
-    /// The agents it opened with, for "Open agent pane".
+    /// The agents it opened with, for "Launch pane".
     pub agents: Vec<crate::control::LaunchableAgent>,
 }
 
@@ -31,6 +31,10 @@ pub struct LauncherPicker {
     pub selected: Option<usize>,
     /// Restore the edited launcher by ID once the host returns the refreshed list.
     pub reveal: Option<String>,
+    /// The picker holds a fixed list until an edit refreshes it.
+    pub pending_delete: Option<usize>,
+    /// The checkout chosen before opening this picker, even if a refresh moves the row.
+    pub worktree: Option<Box<crate::git::worktrees::WorktreeInfo>>,
 }
 
 pub enum LauncherField {

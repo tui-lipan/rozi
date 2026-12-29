@@ -831,9 +831,9 @@ See [Popups and scratch panes](layouts-and-panes.md#popups-and-scratch-panes).
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `tabs` | array | `["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]` | Tab definitions. IDs must be unique; hiding a tab does not remove its definition. |
+| `tabs` | array | `["agents", "activity", "panes", "sessions", "launchers", "files", "git", "worktrees", "projects"]` | Tab definitions. IDs must be unique; hiding a tab does not remove its definition. |
 | `layout.left`, `layout.right` | table | See below | Independent dock preferences. |
-| `layout.hidden` | string array | `[]` | Hidden tab IDs; placement and definitions remain saved. |
+| `layout.hidden` | string array | `["launchers"]` | Hidden tabs keep their placement. Listing [Launchers](sidebar.md#launchers) explicitly in `tabs` enables it unless the layout hides it. |
 | `startup` | bool | `false` | Open the remembered docks at client launch. When false, start hidden; `b` or `B` brings them back. |
 | `layout.<dock>.width` | integer | `32` | Clamped to `16..=80`; both docks share the available width. |
 | `layout.<dock>.panels` | table array | left session/repository groups, right empty | Up to 3 panels per dock. Each table contains `weight` (finite, positive) and ordered `tabs` (IDs). Empty panels collapse; unknown IDs retain their placement. |
@@ -1091,8 +1091,8 @@ See [Agent definitions](agents.md).
 
 ## `[agent_launch]`
 
-What [Open agent pane](agents.md#open-an-agent) in Commands and the pane menu offers, and
-which launchers `rozi agents launch` can start.
+Choose which agents and commands appear in [Launch pane](agents.md#open-an-agent), the
+[Launchers tab](sidebar.md#launchers) and `rozi agents available`.
 Agents that are not installed are left out.
 
 | Key | Type | Default | Constraints and behavior |

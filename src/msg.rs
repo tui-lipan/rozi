@@ -559,6 +559,7 @@ pub enum Msg {
     WorktreeActivate(usize),
     WorktreeOpenSelected,
     WorktreeOpenPane,
+    WorktreeOpenLauncher,
     WorktreeRefresh,
     WorktreeTick,
     WorktreeCopyPath,

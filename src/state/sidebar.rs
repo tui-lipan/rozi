@@ -64,6 +64,8 @@ pub enum RowTarget {
     Worktree(String),
     /// The Worktrees tab's "New worktree" action row.
     NewWorktree,
+    PaneLauncher(usize),
+    LauncherPicker,
     Launcher {
         config_epoch: u64,
         tab_id: SidebarTabId,
@@ -128,6 +130,13 @@ impl State {
             .command_output
             .get(id)
             .filter(|output| output.cwd == self.sidebar.command_cwd)
+    }
+
+    pub(crate) fn launchers_visible(&self) -> bool {
+        (0..self.sidebar.panels.len()).any(|index| {
+            self.sidebar_panel_visible(index)
+                && matches!(self.active_sidebar_tab(index), Some(SidebarTab::Launchers))
+        })
     }
 
     pub fn active_sidebar_tab(&self, panel: usize) -> Option<&SidebarTab> {
@@ -977,7 +986,7 @@ mod docking_tests {
     #[test]
     fn resolving_panels_omits_empty_panels_and_filters_hidden_and_absent_tabs() {
         let mut config = SidebarConfig::default();
-        config.layout.hidden = vec!["panes".into()];
+        config.layout.hidden.push("panes".into());
         config.layout.place("missing.tab", Right, 0);
         let saved = config.layout.clone();
         let mut state = SidebarState::new(&config);

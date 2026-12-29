@@ -1,6 +1,6 @@
 # Sidebar
 
-The sidebar provides optional left and right docks beside your panes with tabs for activity, agents,
+The sidebar provides optional left and right docks beside your panes with tabs for activity, agents, launchers,
 panes, sessions, files, Git changes, worktrees, and projects. This page covers opening and navigating
 it, what each tab shows, and how to configure tabs or add your own.
 
@@ -242,6 +242,16 @@ worktrees = "repository"
 Unlike Activity, Agents lists only agents, never other activities such as `rozi status` reports or
 published activity rows.
 
+## Launchers
+
+Turn on **Launchers** under **Settings… → Bars → Tabs…**. If you set `sidebar.tabs`
+yourself, include `"launchers"` in the list.
+
+Click an installed agent or a saved command, or select it and press `Enter`, to open a pane
+beside the focused one. The list comes from the current session host, so switching to an SSH
+session shows that machine's launchers. Choose **Launch pane…** at the bottom to search
+the list or [edit local launchers](agents.md#open-an-agent).
+
 ## Panes
 
 Panes lists live panes grouped by workspace. Each workspace is a heading that shows the directory
@@ -479,11 +489,11 @@ the default layout.
 ```toml
 [sidebar]
 startup = false
-tabs = ["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]
+tabs = ["agents", "activity", "panes", "sessions", "launchers", "files", "git", "worktrees", "projects"]
 layout = { left = { width = 32, panels = [
-  { weight = 0.4, tabs = ["agents", "activity", "panes", "sessions"] },
+  { weight = 0.4, tabs = ["agents", "activity", "panes", "sessions", "launchers"] },
   { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] },
-] }, right = { width = 32, panels = [] }, hidden = [] }
+] }, right = { width = 32, panels = [] }, hidden = ["launchers"] }
 background_follows_canvas = false
 gap = true
 background = true

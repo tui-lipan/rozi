@@ -2357,6 +2357,8 @@ pub enum SidebarTab {
     Agents {
         config: SidebarAgentsConfig,
     },
+    /// The current session host's installed agents and custom commands.
+    Launchers,
     /// Every checkout any session works in, on every host, by repository.
     Projects,
     Panes,
@@ -2450,6 +2452,7 @@ impl SidebarTab {
         match self {
             Self::Activity { .. } => SidebarTabId::new("activity"),
             Self::Agents { .. } => SidebarTabId::new("agents"),
+            Self::Launchers => SidebarTabId::new("launchers"),
             Self::Projects => SidebarTabId::new("projects"),
             Self::Panes => SidebarTabId::new("panes"),
             Self::Sessions => SidebarTabId::new("sessions"),
@@ -2465,6 +2468,7 @@ impl SidebarTab {
         match self {
             Self::Activity { .. } => "Activity",
             Self::Agents { .. } => "Agents",
+            Self::Launchers => "Launchers",
             Self::Projects => "Projects",
             Self::Panes => "Panes",
             Self::Sessions => "Sessions",
@@ -2582,6 +2586,7 @@ impl Default for SidebarDockLayout {
                             "activity".into(),
                             "panes".into(),
                             "sessions".into(),
+                            "launchers".into(),
                         ],
                     },
                     SidebarDockPanel {
@@ -2597,7 +2602,7 @@ impl Default for SidebarDockLayout {
                 ..SidebarDock::default()
             },
             right: SidebarDock::default(),
-            hidden: Vec::new(),
+            hidden: vec!["launchers".into()],
         }
     }
 }
@@ -2662,7 +2667,10 @@ impl SidebarDockLayout {
             // An explicit assignment overrides a fallback placement on the opposite dock.
             if !explicit_panels {
                 for panel in &mut dock.panels {
-                    panel.tabs.retain(|id| !explicit[1 - index].contains(id));
+                    // Let the catalog place opt-in tabs when the file only sets a width.
+                    panel
+                        .tabs
+                        .retain(|id| id != "launchers" && !explicit[1 - index].contains(id));
                 }
             }
         }
@@ -2804,6 +2812,7 @@ impl Default for SidebarConfig {
             SidebarTab::activity(),
             SidebarTab::Panes,
             SidebarTab::Sessions,
+            SidebarTab::Launchers,
             SidebarTab::tree(SidebarTreeView::Files),
             SidebarTab::tree(SidebarTreeView::Changes),
             SidebarTab::Worktrees,

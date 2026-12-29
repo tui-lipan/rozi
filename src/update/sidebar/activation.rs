@@ -134,6 +134,10 @@ fn activate(ctx: &mut Context<AppRoot>, panel: usize, index: usize, alternate: b
         RowTarget::ConnectHost => crate::ops::session::remotes::browse_hosts(ctx),
         RowTarget::Worktree(path) => crate::ops::worktrees::open_from_sidebar(ctx, path, alternate),
         RowTarget::NewWorktree => crate::ops::worktrees::open_form_from_sidebar(ctx),
+        RowTarget::PaneLauncher(index) => {
+            crate::ops::context_menu::agents::launch_from_sidebar(ctx, index)
+        }
+        RowTarget::LauncherPicker => crate::ops::context_menu::agents::open_picker(ctx),
         RowTarget::Launcher {
             config_epoch,
             tab_id,

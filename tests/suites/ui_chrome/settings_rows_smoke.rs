@@ -354,7 +354,7 @@ fn settings_matches_keybindings_chrome_without_hints() {
 #[test]
 fn settings_reports_sidebar_values() {
     rozi::test_support::on_large_stack(|| {
-        let mut backend = settings_backend(100, 196);
+        let mut backend = settings_backend(100, 202);
         {
             let state = backend.state_mut();
             state.sidebar.shown = [true, false];
@@ -1592,6 +1592,93 @@ fn settings_search_leads_with_the_best_match_across_groups() {
                 Some(action),
                 "`{query}` should select its best match:\n{frame}"
             );
+        }
+    });
+}
+
+/// The text inside the Settings frame, with wrapped lines joined, and the row its list starts on.
+fn settings_panel_text(frame: &str) -> (String, usize) {
+    let lines: Vec<Vec<char>> = frame.lines().map(|line| line.chars().collect()).collect();
+    let title: Vec<char> = "╭Settings".chars().collect();
+    let (top, left) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let column = line.windows(title.len()).position(|run| run == title)?;
+            Some((row, column))
+        })
+        .unwrap_or_else(|| panic!("the Settings frame:\n{frame}"));
+    let right = (left..lines[top].len())
+        .find(|column| lines[top][*column] == '╮')
+        .expect("the frame's right corner");
+    let rows: Vec<String> = lines[top + 1..]
+        .iter()
+        .take_while(|line| line[left] != '╰')
+        .map(|line| line[left + 1..right].iter().collect::<String>())
+        .collect();
+    let text = rows.join(" ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (text, rows.len())
+}
+
+/// Every setting explains itself in full under the list, and moving between settings keeps the
+/// panel where it is. A description too long for its two lines loses its end here.
+#[test]
+fn the_highlighted_setting_is_described_under_the_list() {
+    rozi::test_support::on_large_stack(|| {
+        for (frontend, desktop_rows) in [
+            (rozi::config::InputFrontend::Terminal, false),
+            (rozi::config::InputFrontend::MacosDesktop, true),
+        ] {
+            let mut backend = settings_backend(76, 40);
+            backend.state_mut().config.input.frontend = frontend;
+            backend.render();
+            let mut panel_rows = None;
+            for action in SettingsAction::all() {
+                let spec = action.spec();
+                if (spec.group.tab() == SettingsTab::Desktop) != desktop_rows
+                    || !spec.visible_in(frontend)
+                    || matches!(
+                        action,
+                        SettingsAction::ThemeDark
+                            | SettingsAction::ThemeLight
+                            | SettingsAction::SidebarLayoutPreset
+                    )
+                {
+                    continue;
+                }
+                assert!(
+                    !spec.description.is_empty(),
+                    "{action:?} has no description"
+                );
+                backend
+                    .dispatch(rozi::Msg::SettingsSelect(action))
+                    .expect("select the setting");
+                backend.render();
+                let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+                let (text, rows) = settings_panel_text(&frame);
+                assert!(text.ends_with(spec.description), "{action:?}:\n{frame}");
+                assert_eq!(
+                    *panel_rows.get_or_insert(rows),
+                    rows,
+                    "{action:?}:\n{frame}"
+                );
+            }
+            assert!(panel_rows.is_some());
+        }
+    });
+}
+
+/// In a small window the list keeps its rows, and the description gives way.
+#[test]
+fn a_small_window_leaves_out_the_setting_description() {
+    rozi::test_support::on_large_stack(|| {
+        for (w, h) in [(80, 24), (60, 40)] {
+            let mut backend = settings_backend(w, h);
+            backend.state_mut().settings_selected = Some(SettingsAction::ToggleNerdIcons);
+            let frame = rendered_rows(&mut backend);
+            assert!(frame.contains("Nerd icons"), "{frame}");
+            assert!(!frame.contains("empty boxes"), "{w}x{h}:\n{frame}");
         }
     });
 }

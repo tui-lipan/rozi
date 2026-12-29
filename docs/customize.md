@@ -43,7 +43,8 @@ To change a setting:
 
 1. Type to search every category, or switch categories with `Tab`, `Shift+Tab`, `Left`, and
    `Right`; each category remembers its last row. Search lists the best match first, with its
-   group, and highlights it. Select a setting with `Up` and `Down`.
+   group, and highlights it. Select a setting with `Up` and `Down`. A short description of the
+   highlighted setting shows under the list, unless the window is too small to fit it.
 2. Press `Enter`. Toggles change immediately. Rows marked `…` open a choice list.
 3. Move through the list. Static appearance choices, such as borders and tab shapes, preview live
    behind the picker. Animation, alert, clipboard, input, and session behavior choices apply only

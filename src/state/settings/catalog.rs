@@ -116,6 +116,10 @@ pub struct SettingSpec {
     pub action: SettingsAction,
     pub group: SettingsGroup,
     pub label: &'static str,
+    /// What the setting does, shown under the list while its row is highlighted: plain words for
+    /// someone who has not read the docs, plus any catch, such as when a change applies. At most
+    /// two lines. Search does not look here, so a common word does not match half the list.
+    pub description: &'static str,
     /// Search terms the label and headings do not already carry. The row's group and tab names are
     /// added, and a multi-word query matches term by term across the label and every alias, so
     /// "workbar gap" needs no alias of its own. List synonyms, option values, and jargon only.
@@ -365,6 +369,7 @@ const fn row(
     action: SettingsAction,
     group: SettingsGroup,
     label: &'static str,
+    description: &'static str,
     aliases: &'static [&'static str],
     control: SettingControl,
 ) -> SettingSpec {
@@ -372,6 +377,7 @@ const fn row(
         action,
         group,
         label,
+        description,
         aliases,
         control,
     }
@@ -421,6 +427,7 @@ pub static SETTINGS: &[SettingSpec] = {
             Theme,
             G::Appearance,
             "Theme",
+            "Colors for frames, bars, and the text that programs print.",
             &["color scheme", "colour scheme"],
             Custom,
         ),
@@ -428,6 +435,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ThemeDark,
             G::Appearance,
             "Dark theme",
+            "Used while your system is in dark mode.",
             &["system", "appearance"],
             Custom,
         ),
@@ -435,6 +443,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ThemeLight,
             G::Appearance,
             "Light theme",
+            "Used while your system is in light mode.",
             &["system", "appearance"],
             Custom,
         ),
@@ -442,6 +451,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleNerdIcons,
             G::Appearance,
             "Nerd icons",
+            "Use Nerd Font icons in titles and tabs. Turn this off if icons show up as empty boxes.",
             &["nerd font", "patched font", "glyphs"],
             ActionToggle {
                 value: |config| config.nerd_icons,
@@ -453,6 +463,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleBackgroundFollowsTerminal,
             G::Background,
             "Follows terminal",
+            "Use your terminal's own background behind the panes instead of the theme's.",
             &["match terminal"],
             ActionToggle {
                 value: |config| config.pane.background_follows_terminal,
@@ -463,6 +474,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleHighlightFocusedBackground,
             G::Background,
             "Highlight focused",
+            "Give the focused pane a background of its own, so it stands out.",
             &["active", "highlight"],
             ActionToggle {
                 value: |config| config.pane.highlight_focused_background,
@@ -473,6 +485,7 @@ pub static SETTINGS: &[SettingSpec] = {
             EditPadding,
             G::Background,
             "Terminal padding",
+            "Empty space between a pane's frame and the text inside.",
             &["margins", "insets", "spacing"],
             Custom,
         ),
@@ -480,6 +493,7 @@ pub static SETTINGS: &[SettingSpec] = {
             EditUnfocusedDim,
             G::Background,
             "Unfocused dim",
+            "Fade the panes you are not in. A pane with an alert stays bright.",
             &["inactive", "fade", "focus", "opacity"],
             Custom,
         ),
@@ -488,6 +502,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleBorderMode,
             G::Borders,
             "Mode",
+            "A frame around each pane, shared edges, only lines between panes, or no borders at all.",
             &["merge", "borderless", "dividers"],
             Choice(
                 &EnumChoice::new(
@@ -504,6 +519,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleBorderStyle,
             G::Borders,
             "Style",
+            "Line style for tiled panes: rounded, double, dashed, and more.",
             &["tiled", "rounded", "square", "dashed"],
             Choice(&border_choice(
                 "Border style",
@@ -515,6 +531,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleHighlightFocusedBorder,
             G::Borders,
             "Highlight focused",
+            "Draw the focused pane's border in the theme's active color.",
             &["active", "highlight"],
             ActionToggle {
                 value: |config| config.pane.highlight_focused_border,
@@ -525,6 +542,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleFloatBorderStyle,
             G::Borders,
             "Floating",
+            "Line style for floating panes and popups.",
             &["float", "popup"],
             Choice(&border_choice(
                 "Floating border",
@@ -536,6 +554,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleScratchBorderStyle,
             G::Borders,
             "Scratchpad",
+            "Line style for the scratchpad. Same as Floating until you pick one.",
             &["scratch", "dropdown"],
             Choice(&border_choice(
                 "Scratchpad border",
@@ -547,6 +566,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleFullscreenBorderStyle,
             G::Borders,
             "Fullscreen",
+            "Line style for a fullscreen pane. Same as Style until you pick one.",
             &["full screen", "maximized", "maximised"],
             Choice(&border_choice(
                 "Fullscreen border",
@@ -559,6 +579,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ChooseTitlebar,
             G::Titlebar,
             "Layout",
+            "Show pane titles above the frame, in its top border, or inside it, or hide them.",
             &["title bar", "show titles", "integrated", "inset"],
             Custom,
         ),
@@ -566,6 +587,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleTitleStyle,
             G::Titlebar,
             "Shape",
+            "How the ends of each title are drawn. Round and arrow need a Nerd Font.",
             &["caps", "style", "pill"],
             Choice(&cap_choice(
                 "Titlebar shape",
@@ -578,6 +600,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleHighlightFocusedTitlebar,
             G::Titlebar,
             "Highlight focused",
+            "Color the focused pane's title, so it stands out.",
             &["active", "highlight"],
             ActionToggle {
                 value: |config| config.pane.highlight_focused_titlebar,
@@ -588,6 +611,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleAgentNames,
             G::Titlebar,
             "Agent names",
+            "Name each pane's agent in its title, such as Codex 2, when more than one is running.",
             &["handle", "codex", "claude", "number"],
             ActionToggle {
                 value: |config| config.pane.show_agent_names,
@@ -599,6 +623,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CyclePickerBorderStyle,
             G::Pickers,
             "Border",
+            "Line style for Settings, the command palette, and other pickers.",
             &["palette", "modal", "overlay"],
             Choice(
                 &EnumChoice::new(
@@ -618,6 +643,7 @@ pub static SETTINGS: &[SettingSpec] = {
             TogglePickerTabBackground,
             G::Pickers,
             "Tab bar fill",
+            "Draw the category tabs on a filled strip. Off, they blend into the picker.",
             &["palette", "tab strip", "tab bar", "background"],
             ActionToggle {
                 value: |config| config.pane.picker_tab_background,
@@ -628,6 +654,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CyclePickerTabStyle,
             G::Pickers,
             "Tab shape",
+            "How the ends of the selected category tab are drawn. Same as the workbar's tabs until you pick one.",
             &["palette", "caps", "style"],
             Choice(&cap_choice(
                 "Picker tab shape",
@@ -640,6 +667,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CyclePickerSelectionStyle,
             G::Pickers,
             "Selection shape",
+            "How the ends of the highlighted row are drawn, in pickers and right-click menus.",
             &["palette", "highlight", "caps", "style", "pill"],
             Choice(&cap_choice(
                 "Picker selection shape",
@@ -653,6 +681,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ChooseWorkbar,
             G::Workbar,
             "Position",
+            "Put the workspace bar at the top or bottom, or hide it.",
             &["show", "hide", "top", "bottom"],
             Custom,
         ),
@@ -660,6 +689,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleWorkbarGap,
             G::Workbar,
             "Gap",
+            "Keep an empty row between the workbar and the panes.",
             &["spacing"],
             ActionToggle {
                 value: |config| config.pane.workbar_gap,
@@ -670,6 +700,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleWorkbarBackground,
             G::Workbar,
             "Bar fill",
+            "Draw the workbar as a filled strip. Off, it blends into the background.",
             &["strip", "background"],
             ActionToggle {
                 value: |config| config.pane.workbar_background,
@@ -680,6 +711,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleWorkbarStyle,
             G::Workbar,
             "Bar shape",
+            "How the two ends of the whole bar are drawn.",
             &["caps", "style", "pill"],
             Choice(&cap_choice(
                 "Workbar shape",
@@ -692,6 +724,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleWorkbarBadgeStyle,
             G::Workbar,
             "Badge shape",
+            "How the ends of the colored badges are drawn, such as the rozi name on the left.",
             &["badges", "chips", "caps", "style"],
             Choice(&cap_choice(
                 "Workbar badge shape",
@@ -704,6 +737,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleWorkbarTabStyle,
             G::Workbar,
             "Tab shape",
+            "How the ends of the workspace tabs are drawn. Same as the badges until you pick one.",
             &["workspace tabs", "caps", "style"],
             Choice(&cap_choice(
                 "Workbar tab shape",
@@ -716,6 +750,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleWorkbarPowerline,
             G::Workbar,
             "Powerline",
+            "Join neighboring badges in the middle and on the right into one chain.",
             &["badge chain"],
             ActionToggle {
                 value: |config| config.pane.workbar_powerline,
@@ -727,6 +762,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSidebarStartup,
             G::Sidebar,
             "Open at startup",
+            "Open the sidebar when rozi starts, the way you last had it. Applies the next time you start rozi.",
             &["sidebar", "startup", "launch", "visibility"],
             Custom,
         ),
@@ -734,6 +770,7 @@ pub static SETTINGS: &[SettingSpec] = {
             SidebarTabs,
             G::Sidebar,
             "Tabs",
+            "Choose which tabs the sidebar shows, and change their settings.",
             &["sidebar", "tabs", "visibility"],
             Custom,
         ),
@@ -741,6 +778,7 @@ pub static SETTINGS: &[SettingSpec] = {
             SidebarLayoutPreset,
             G::Sidebar,
             "Layout preset",
+            "Arrange the sidebar the way an extension suggests, or go back to the default.",
             &["sidebar", "layout", "preset"],
             Custom,
         ),
@@ -748,6 +786,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSidebarBackgroundFollowsCanvas,
             G::Sidebar,
             "Follows canvas",
+            "Give the sidebar the same background as the space around the panes.",
             &["match canvas", "app background"],
             ActionToggle {
                 value: |config| config.sidebar.background_follows_canvas,
@@ -758,6 +797,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSidebarGap,
             G::Sidebar,
             "Gap",
+            "Keep an empty row between the sidebar's tabs and the list below them.",
             &["spacing"],
             ActionToggle {
                 value: |config| config.sidebar.gap,
@@ -768,6 +808,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSidebarBackground,
             G::Sidebar,
             "Tab bar fill",
+            "Draw the sidebar's tabs on a filled strip. Off, they blend into the sidebar.",
             &["tab strip", "background", "tab bar"],
             ActionToggle {
                 value: |config| config.sidebar.background,
@@ -778,6 +819,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleSidebarTabStyle,
             G::Sidebar,
             "Tab shape",
+            "How the ends of the selected sidebar tab are drawn.",
             &["caps", "style"],
             Choice(&cap_choice(
                 "Sidebar tab shape",
@@ -792,6 +834,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleAnimations,
             G::Animations,
             "Play animations",
+            "Move panes and pickers smoothly. Off, every change is instant.",
             &["motion", "transitions", "effects"],
             ActionToggle {
                 value: |config| config.animations.enabled,
@@ -802,6 +845,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleWorkspaceAnimation,
             G::Animations,
             "Workspace switching",
+            "Slide the panes sideways when you switch workspaces.",
             &["slide"],
             toggle(
                 config_field!(animations.workspace),
@@ -813,6 +857,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleSessionAnimation,
             G::Animations,
             "Session switching",
+            "How the next session appears when you switch to it.",
             &["fade", "portal"],
             Choice(&EnumChoice::new(
                 "Session switching animation",
@@ -829,6 +874,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CyclePickerAnimation,
             G::Animations,
             "Picker transitions",
+            "How Settings, the command palette, and other pickers appear.",
             &["palette", "modal", "fade", "portal", "scan"],
             Choice(&EnumChoice::new(
                 "Picker animation",
@@ -845,6 +891,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleToastAnimation,
             G::Animations,
             "Toasts",
+            "How short notices, such as errors and updates, appear.",
             &["notification", "fade", "slide"],
             Choice(&EnumChoice::new(
                 "Toast animation",
@@ -861,6 +908,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleAgentHandoffAnimation,
             G::Animations,
             "Agent handoffs",
+            "Run light along the borders of panes whose agents send each other requests or answers.",
             &["ripple", "requests", "conversations"],
             toggle(
                 config_field!(animations.agent_handoff),
@@ -872,6 +920,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMinimizeAnimation,
             G::Animations,
             "Minimize",
+            "Shrink a floating pane into its pill in the corner when you minimize it, and grow it back.",
             &["tray", "pill", "restore", "floating"],
             toggle(config_field!(animations.minimize), "animations", "minimize"),
         ),
@@ -879,6 +928,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CyclePaneOpenAnimation,
             G::Animations,
             "Pane open",
+            "How a new pane appears.",
             &["spawn", "scale", "slide", "portal", "scan", "particles"],
             Choice(&EnumChoice::new(
                 "Pane open animation",
@@ -892,6 +942,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CyclePaneCloseAnimation,
             G::Animations,
             "Pane close",
+            "How a closed pane goes away.",
             &["despawn", "scale", "slide", "portal", "scan", "particles"],
             Choice(&EnumChoice::new(
                 "Pane close animation",
@@ -906,6 +957,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleCursorTrailAnimation,
             G::CursorTrail,
             "Mode",
+            "Draw a trail when focus moves, or on every big cursor jump. Leave it off if your editor draws its own.",
             &["smear", "trail", "animation", "focus", "jump"],
             Choice(&EnumChoice::new(
                 "Cursor trail",
@@ -922,6 +974,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleCursorTrailStyle,
             G::CursorTrail,
             "Style",
+            "A solid smear, a smear with sparks, or a faint tint that never covers text.",
             &["smear", "trail", "tint", "sparks", "particles"],
             Choice(&EnumChoice::new(
                 "Cursor trail style",
@@ -939,6 +992,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleMousePointer,
             G::Input,
             "Mouse pointer",
+            "Change the mouse pointer over buttons, text fields, and dividers. Your terminal must support it.",
             &["cursor", "hover", "hand", "resize", "OSC 22", "pane apps"],
             Choice(&EnumChoice::new(
                 "Mouse pointer",
@@ -952,6 +1006,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleWhichKey,
             G::Input,
             "Which-key",
+            "How soon the list of possible next keys shows up after you press the prefix.",
             &["prefix hints", "key hints", "chord panel"],
             Choice(
                 &EnumChoice::new(
@@ -968,6 +1023,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleFocusOnHover,
             G::Input,
             "Focus on hover",
+            "Focus a pane by pointing at it, without clicking.",
             &["mouse"],
             ActionToggle {
                 value: |config| config.pane.focus_on_hover,
@@ -978,6 +1034,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDropPreview,
             G::Input,
             "Drop preview",
+            "Outline where a dragged pane will land before you let go.",
             &["mouse", "drag", "move", "placeholder", "guide"],
             toggle(config_field!(pane.drop_preview), "pane", "drop_preview"),
         ),
@@ -985,6 +1042,7 @@ pub static SETTINGS: &[SettingSpec] = {
             EditScrollMultiplier,
             G::Input,
             "Scroll multiplier",
+            "How far each wheel step scrolls, on top of your terminal's own speed setting.",
             &["mouse", "wheel", "scrollback", "scroll speed"],
             Custom,
         ),
@@ -992,6 +1050,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleCursorBlink,
             G::Input,
             "Cursor blink",
+            "Make the cursor blink or stay still everywhere, or follow your terminal.",
             &["caret", "steady", "static", "blinking", "inherit"],
             Choice(&EnumChoice::new(
                 "Cursor blink",
@@ -1006,6 +1065,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleCopyOnSelect,
             G::Clipboard,
             "Copy on selection",
+            "Copy text as soon as you finish selecting it with the mouse. Primary is Linux's separate selection clipboard.",
             &["primary selection", "mouse"],
             Choice(
                 &EnumChoice::new(
@@ -1025,6 +1085,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleCopyToast,
             G::Clipboard,
             "Show copy toast",
+            "Show a short notice after you copy with the mouse. A failed copy always shows one.",
             &["mouse", "selection", "confirmation", "notification"],
             toggle(
                 config_field!(clipboard.copy_toast),
@@ -1036,6 +1097,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleMiddleClickPaste,
             G::Clipboard,
             "Middle-click paste",
+            "What a middle click pastes. Primary is Linux's separate selection clipboard.",
             &["primary selection", "mouse"],
             Choice(
                 &EnumChoice::new(
@@ -1055,6 +1117,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleRightClickClipboard,
             G::Clipboard,
             "Right-click action",
+            "What a right click on a pane does. Programs that use the mouse themselves get the click instead.",
             &["copy", "paste", "mouse"],
             Choice(
                 &EnumChoice::new(
@@ -1074,6 +1137,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleCopyFeedback,
             G::Clipboard,
             "Copy feedback",
+            "How text lights up when you copy it.",
             &["highlight", "flash", "fade", "scan", "pulse", "blink"],
             Choice(
                 &EnumChoice::new(
@@ -1093,6 +1157,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleCopyFeedbackOnSelect,
             G::Clipboard,
             "Highlight copy on selection",
+            "Also light up text that Copy on selection copies.",
             &["copy feedback", "mouse", "flash"],
             SettingControl::Toggle {
                 field: config_field!(clipboard.copy_feedback_on_select),
@@ -1104,6 +1169,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleClearSelectionAfterCopy,
             G::Clipboard,
             "Clear selection after copy",
+            "Deselect text once it has been copied.",
             &["highlight", "deselect", "unselect"],
             SettingControl::Toggle {
                 field: config_field!(clipboard.clear_selection_after_copy),
@@ -1115,6 +1181,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleOsc52,
             G::Clipboard,
             "OSC 52",
+            "Let programs in panes copy to your clipboard, even over SSH.",
             &["osc52", "ssh", "remote"],
             SettingControl::Toggle {
                 field: config_field!(clipboard.enable_osc52),
@@ -1126,6 +1193,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDragAndDrop,
             G::Clipboard,
             "Drag and drop",
+            "Drop files from other apps onto a pane. In a terminal, this needs one with drag and drop, such as kitty 0.47.",
             &["drop", "files", "kitty"],
             toggle(
                 config_field!(clipboard.drag_and_drop),
@@ -1138,6 +1206,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleBellUrgency,
             G::Alerts,
             "Bell urgency",
+            "Mark a pane as needing attention when it rings the bell while you are in another one.",
             &["urgent", "terminal"],
             toggle(config_field!(notifications.bell), "notifications", "bell"),
         ),
@@ -1146,6 +1215,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleAlertBorder,
             G::Highlights,
             "Pane effect",
+            "How a pane shows that it needs you: a steady color, a slow pulse, or nothing.",
             &["attention", "pulse", "agent"],
             Choice(
                 &EnumChoice::new(
@@ -1162,6 +1232,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleAlertPaint,
             G::Highlights,
             "Pane paint",
+            "Color the pane's border, its content, or both.",
             &["tint", "content", "attention", "breathe"],
             Choice(&EnumChoice::new(
                 "Pane alert paint",
@@ -1175,6 +1246,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleWorkbarAlert,
             G::Highlights,
             "Workspace tab",
+            "How a workspace's tab shows that a pane inside needs you: a steady color, a slow pulse, or nothing.",
             &["attention", "pulse", "marker"],
             Choice(
                 &EnumChoice::new(
@@ -1191,6 +1263,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleWorkbarAlertPaint,
             G::Highlights,
             "Workspace tab paint",
+            "Color the whole tab, or only its text.",
             &["fill", "color", "colour"],
             Cycle(&EnumChoice::new(
                 "Workspace tab paint",
@@ -1206,6 +1279,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMarkBell,
             G::WorkspaceMarkers,
             "Bell",
+            "Mark a workspace's tab when a pane inside rings the bell.",
             &["marker"],
             toggle(config_field!(workbar.alert.bell), "workbar.alert", "bell"),
         ),
@@ -1213,6 +1287,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMarkBlocked,
             G::WorkspaceMarkers,
             "Blocked",
+            "Mark a workspace's tab when an agent inside is waiting for you.",
             &["marker", "waiting"],
             toggle(
                 config_field!(workbar.alert.blocked),
@@ -1224,6 +1299,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMarkFinished,
             G::WorkspaceMarkers,
             "Finished",
+            "Mark a workspace's tab when an agent inside has finished and you have not looked yet.",
             &["marker", "done", "completed"],
             toggle(
                 config_field!(workbar.alert.finished),
@@ -1235,6 +1311,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMarkError,
             G::WorkspaceMarkers,
             "Failed",
+            "Mark a workspace's tab when something inside failed and you have not looked yet.",
             &["marker", "error", "failure"],
             toggle(config_field!(workbar.alert.error), "workbar.alert", "error"),
         ),
@@ -1242,6 +1319,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMarkWorking,
             G::WorkspaceMarkers,
             "Working",
+            "Mark a workspace's tab while an agent inside is busy.",
             &["marker", "busy", "running"],
             toggle(
                 config_field!(workbar.alert.working),
@@ -1253,6 +1331,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleMarkIdle,
             G::WorkspaceMarkers,
             "Idle",
+            "Mark a workspace's tab while an agent inside has nothing to do.",
             &["marker", "quiet"],
             toggle(config_field!(workbar.alert.idle), "workbar.alert", "idle"),
         ),
@@ -1261,6 +1340,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDesktopEnabled,
             G::DesktopNotifications,
             "Show notifications",
+            "Send notifications through your system for the events you turn on below.",
             &["system", "notify-send", "popups"],
             toggle(
                 config_field!(notifications.enabled),
@@ -1272,6 +1352,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDesktopBlocked,
             G::DesktopNotifications,
             "Blocked",
+            "Notify you when an agent needs an answer in a pane you are not looking at.",
             &["waiting", "agent prompt"],
             toggle(
                 config_field!(notifications.pane_blocked),
@@ -1283,6 +1364,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDesktopDone,
             G::DesktopNotifications,
             "Finished",
+            "Notify you when an agent finishes in a pane you have not looked at.",
             &["done"],
             toggle(
                 config_field!(notifications.pane_done),
@@ -1294,6 +1376,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDesktopError,
             G::DesktopNotifications,
             "Failed",
+            "Notify you when an agent fails in a pane you are not looking at.",
             &["error", "failure"],
             toggle(
                 config_field!(notifications.pane_error),
@@ -1305,6 +1388,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDesktopExit,
             G::DesktopNotifications,
             "Exit",
+            "Notify you when a pane's program ends normally.",
             &["quit"],
             toggle(
                 config_field!(notifications.pane_exit),
@@ -1316,6 +1400,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDesktopExitError,
             G::DesktopNotifications,
             "Exit with error",
+            "Notify you when a pane's program ends with an error.",
             &["failure", "non-zero", "crash"],
             toggle(
                 config_field!(notifications.pane_exit_error),
@@ -1328,6 +1413,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSoundEnabled,
             G::Sounds,
             "Play sounds",
+            "Play short sounds for agents and bells. Do not disturb keeps them quiet.",
             &["audio", "mute"],
             toggle(config_field!(sounds.enabled), "sounds", "enabled"),
         ),
@@ -1335,6 +1421,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSoundBell,
             G::Sounds,
             "Bell",
+            "Play a sound when a program rings the terminal bell.",
             &["beep"],
             toggle(config_field!(sounds.bell), "sounds", "bell"),
         ),
@@ -1342,6 +1429,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSoundBlocked,
             G::Sounds,
             "Blocked",
+            "Play a sound when an agent needs an answer.",
             &["waiting"],
             toggle(config_field!(sounds.blocked), "sounds", "blocked"),
         ),
@@ -1349,6 +1437,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSoundDone,
             G::Sounds,
             "Finished",
+            "Play a sound when an agent finishes.",
             &["done"],
             toggle(config_field!(sounds.done), "sounds", "done"),
         ),
@@ -1356,6 +1445,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSoundError,
             G::Sounds,
             "Failed",
+            "Play a sound when an agent fails or a program ends with an error.",
             &["error", "failure", "exit with error", "non-zero", "crash"],
             toggle(config_field!(sounds.error), "sounds", "error"),
         ),
@@ -1364,6 +1454,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleStartupMode,
             G::Sessions,
             "Startup mode",
+            "What opens when you start rozi without naming a session. Applies the next time you start it.",
             &["launch", "picker", "ephemeral", "last session"],
             Choice(&EnumChoice::new(
                 "Startup mode",
@@ -1377,6 +1468,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleSessionPickerOpenOn,
             G::Sessions,
             "Open Sessions on",
+            "Which tab the Sessions picker starts on.",
             &["picker", "current host", "all sessions"],
             Choice(&EnumChoice::new(
                 "Open Sessions on",
@@ -1393,6 +1485,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleSessionOnAttach,
             G::Sessions,
             "On shared attach",
+            "When someone else controls the session you join: follow along, take control, or ask you each time.",
             &["follow", "take", "control", "attach"],
             Choice(&EnumChoice::new(
                 "On shared attach",
@@ -1409,6 +1502,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleKeepAwakeWhileAgentsWork,
             G::Sessions,
             "Keep awake while agents work",
+            "Keep the computer from sleeping while an agent works. The screen can still turn off.",
             &["sleep", "power", "inhibit"],
             SettingControl::Toggle {
                 field: config_field!(session.keep_awake_while_agents_work),
@@ -1420,6 +1514,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSessionAutosave,
             G::Sessions,
             "Layout autosave",
+            "Save the pane layout when you quit and bring it back at the next start, without the running programs.",
             &["restore"],
             toggle(config_field!(session.autosave), "session", "autosave"),
         ),
@@ -1427,6 +1522,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleSessionResurrect,
             G::Sessions,
             "Resurrect named sessions",
+            "Bring named sessions back after a restart, with their layout and scrollback. Applies to sessions started later.",
             &["restore", "restart"],
             toggle(config_field!(session.resurrect), "session", "resurrect"),
         ),
@@ -1434,6 +1530,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleResurrectForeground,
             G::Sessions,
             "Commands after restart",
+            "A command a pane was running: run it again, type it at the prompt for you, or forget it.",
             &["rerun", "foreground", "restore", "resurrect"],
             Choice(&EnumChoice::new(
                 "Commands after restart",
@@ -1450,6 +1547,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleResurrectAgents,
             G::Sessions,
             "Agents after restart",
+            "An agent's conversation: reopen it, type the resume command at the prompt for you, or forget it.",
             &["resume", "reopen", "conversation", "restore", "resurrect"],
             Choice(&EnumChoice::new(
                 "Agents after restart",
@@ -1466,6 +1564,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleResurrectPrograms,
             G::Sessions,
             "Programs after restart",
+            "A program that knows how to resume: run it again, type its command at the prompt for you, or forget it.",
             &["resume", "osc 7577", "program", "restore", "resurrect"],
             Choice(&EnumChoice::new(
                 "Programs after restart",
@@ -1483,6 +1582,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleDefaultLayout,
             G::Workspaces,
             "Default layout",
+            "How panes are arranged in a new workspace.",
             &[
                 "new workspace",
                 "tiling",
@@ -1504,6 +1604,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleHoldOnExit,
             G::Workspaces,
             "Keep exited shells",
+            "Keep a shell's pane open after the shell ends, so you can still read what it printed.",
             &["hold on exit", "exited", "dead pane", "close"],
             toggle(config_field!(pane.hold_on_exit), "pane", "hold_on_exit"),
         ),
@@ -1512,6 +1613,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleConfirmClosePane,
             G::Confirmations,
             "Close running pane",
+            "Ask before closing a pane whose program is still running.",
             &["ask", "prompt", "kill pane"],
             toggle(config_field!(confirm.close_pane), "confirm", "close_pane"),
         ),
@@ -1519,6 +1621,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleConfirmKillWorkspace,
             G::Confirmations,
             "Kill workspace",
+            "Ask before killing a workspace and everything running in it.",
             &["ask", "prompt"],
             toggle(
                 config_field!(confirm.kill_workspace),
@@ -1530,6 +1633,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleConfirmKillSession,
             G::Confirmations,
             "Kill session",
+            "Ask before killing a session and everything running in it.",
             &["ask", "prompt"],
             toggle(
                 config_field!(confirm.kill_session),
@@ -1541,6 +1645,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleConfirmQuitEphemeral,
             G::Confirmations,
             "Close temporary session",
+            "Ask before you leave a temporary session you have used, because leaving closes it.",
             &["ask", "prompt", "ephemeral", "leave"],
             toggle(
                 config_field!(confirm.quit_ephemeral),
@@ -1552,6 +1657,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleConfirmNewTemporarySession,
             G::Confirmations,
             "Replace temporary session",
+            "Ask before a new temporary session replaces the one you are in.",
             &["ask", "prompt", "ephemeral", "new"],
             toggle(
                 config_field!(confirm.new_temporary_session),
@@ -1563,6 +1669,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleConfirmLoadProfile,
             G::Confirmations,
             "Load profile",
+            "Ask before a profile replaces the panes in a temporary session.",
             &["ask", "prompt", "replace"],
             toggle(
                 config_field!(confirm.load_profile),
@@ -1575,6 +1682,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleUpdateCheck,
             G::Updates,
             "Check for updates",
+            "Look for new releases at startup and every few hours. Off, rozi skips the anonymous usage count too.",
             &["release", "new version", "upgrade", "network"],
             SettingControl::Toggle {
                 field: config_field!(updates.check),
@@ -1586,6 +1694,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleReleaseNotes,
             G::Updates,
             "Release notes",
+            "Show what is new, once, the first time rozi starts after an update.",
             &["what's new", "changelog", "after update"],
             toggle(
                 config_field!(updates.release_notes),
@@ -1597,6 +1706,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopFamily,
             G::DesktopFont,
             "Font family",
+            "The font for everything in the window. Pick a monospace one, so columns line up.",
             &["typeface", "fallback", "monospace"],
             SettingControl::Desktop(DesktopSetting::Family),
         ),
@@ -1604,6 +1714,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopSize,
             G::DesktopFont,
             "Font size",
+            "Text size in points, for everything in the window.",
             &["points", "text size"],
             SettingControl::Desktop(DesktopSetting::Size),
         ),
@@ -1611,6 +1722,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopLigatures,
             G::DesktopFont,
             "Font ligatures",
+            "Let the font join characters, such as drawing => as one arrow.",
             &["shaping", "glyph combinations"],
             SettingControl::Desktop(DesktopSetting::Ligatures),
         ),
@@ -1618,6 +1730,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopBackgroundOpacity,
             G::DesktopWindow,
             "Background opacity",
+            "How solid the window's background is. Text always stays solid.",
             &["transparency", "alpha", "translucent", "window"],
             SettingControl::Desktop(DesktopSetting::BackgroundOpacity),
         ),
@@ -1625,6 +1738,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopEffects,
             G::DesktopWindow,
             "Effects",
+            "Shadows, see-through floating panes, and smooth movement. Plain looks like rozi in a terminal.",
             &[
                 "rounded corners",
                 "shadow",
@@ -1638,6 +1752,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopRoundedTiles,
             G::DesktopWindow,
             "Rounded tiles",
+            "Soft shadows around tiled panes, and rounded corners where the borders are rounded.",
             &["rounded corners", "shadow", "tiled", "windows"],
             SettingControl::Desktop(DesktopSetting::RoundedTiles),
         ),
@@ -1645,6 +1760,7 @@ pub static SETTINGS: &[SettingSpec] = {
             ToggleDetachedTitlebar,
             G::DesktopWindow,
             "Detached bar",
+            "Leave a small gap between a pane's title and its frame.",
             &["titlebar", "floating", "gap", "spacing", "separate"],
             toggle(
                 config_field!(pane.detached_titlebar),
@@ -1656,6 +1772,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopSecondInstance,
             G::DesktopWindow,
             "Second instance",
+            "What happens when you open rozi-desktop while its window is already open. Applies after a relaunch.",
             &["launch", "new window"],
             SettingControl::Desktop(DesktopSetting::SecondInstance),
         ),
@@ -1663,6 +1780,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopFloatingActiveOpacity,
             G::DesktopFloating,
             "Focused floating opacity",
+            "How solid the floating pane you are in is.",
             &["transparency", "translucent", "active", "float"],
             SettingControl::Desktop(DesktopSetting::FloatingActiveOpacity),
         ),
@@ -1670,6 +1788,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopFloatingInactiveOpacity,
             G::DesktopFloating,
             "Unfocused floating opacity",
+            "How solid the other floating panes are, and any pane while you drag it.",
             &["transparency", "translucent", "inactive", "drag", "float"],
             SettingControl::Desktop(DesktopSetting::FloatingInactiveOpacity),
         ),
@@ -1677,6 +1796,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopTitlebar,
             G::DesktopMacos,
             "macOS title bar",
+            "Match the title bar to the theme, or use the standard macOS one. Applies after a relaunch.",
             &["window chrome", "caption"],
             SettingControl::Desktop(DesktopSetting::Titlebar),
         ),
@@ -1684,6 +1804,7 @@ pub static SETTINGS: &[SettingSpec] = {
             DesktopOptionAsAlt,
             G::DesktopMacos,
             "macOS Option as Alt",
+            "Which Option keys work as Alt. The others type special characters. Applies after a relaunch.",
             &["modifier key", "compose"],
             SettingControl::Desktop(DesktopSetting::OptionAsAlt),
         ),

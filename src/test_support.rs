@@ -335,10 +335,8 @@ impl Drop for PersistGuard {
 }
 
 /// Serialize tests that read or write process-wide persisted state under the per-process scratch
-/// root. Unit tests share one `host-sessions.json`, `saved-hosts`, `reconnect-hosts`, `key-login-declined`, `recent-remotes`, and
-/// `last-sessions.json`, and `sidebar-docks.json`, so two tests mutating those files in parallel can observe each other's
-/// leftovers. Hold this for the whole read/write/assert sequence, on the thread that performs the
-/// I/O.
+/// root. Unit tests share session and host history, sidebar docks and the Agents filter. Hold this
+/// for the whole read/write/assert sequence, on the thread that performs the I/O.
 #[cfg(test)]
 pub(crate) fn lock_persisted_state() -> PersistGuard {
     let lock = PERSIST_LOCK
@@ -358,6 +356,7 @@ pub(crate) fn preserve_persisted_state() -> PersistedStateSnapshot {
         crate::platform::paths::state_dir(&crate::platform::paths::PlatformEnv::from_process());
     PersistedStateSnapshot(
         [
+            "agent-picker-filter.json",
             "last-sessions.json",
             "recent-remotes",
             "saved-hosts",

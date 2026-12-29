@@ -1,7 +1,7 @@
 use super::*;
 use tui_lipan::SearchEntry;
 
-use crate::state::{AgentLocation, AgentPickerTab};
+use crate::state::{AgentLocation, AgentPickerFilter, AgentPickerTab};
 use crate::view::agents::GlobalAgentRow;
 
 /// The global Agents view: every agent this client knows about, wherever it is running, ordered by
@@ -19,9 +19,13 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         return Text::new("").into();
     };
     let theme = &ctx.state.theme;
-    let tabs = crate::ops::agents::picker_tabs(&ctx.state);
-    let active = tabs.iter().position(|tab| tab == &picker.tab).unwrap_or(0);
-    let rows = crate::view::agents::global_agent_rows(&ctx.state)
+    let rows = crate::view::agents::global_agent_rows(&ctx.state);
+    let tabs = crate::view::agents::picker_tabs(&ctx.state, &rows);
+    let active = tabs
+        .iter()
+        .position(|(tab, _)| tab == &picker.tab)
+        .unwrap_or(0);
+    let rows = rows
         .into_iter()
         .filter(|row| row.in_tab(&ctx.state, &picker.tab))
         .map(|row| PickerRow {
@@ -31,33 +35,40 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         .collect::<Vec<_>>();
     // A session tab says where its rows run, and so does the header when every row is in the
     // session on screen. Only rows from elsewhere need to name theirs.
-    let show_session =
-        picker.tab == AgentPickerTab::All && rows.iter().any(|entry| !entry.row.is_here());
-    let entries = grouped_entries(&rows, |entry| {
+    let show_session = !matches!(picker.tab, AgentPickerTab::Session { .. })
+        && rows.iter().any(|entry| !entry.row.is_here());
+    let item = |entry: &PickerRow| {
         SearchEntry::Item(
             SearchItem::new(entry.row.label(), entry.row.location.clone())
                 .aliases(entry.row.search_aliases(&ctx.state)),
         )
         .description(picker_description(entry.row.description()))
-    });
+    };
+    let entries = if matches!(picker.tab, AgentPickerTab::Status(_)) {
+        rows.iter().map(item).collect()
+    } else {
+        grouped_entries(&rows, item)
+    };
     let selected_row = picker.selected.as_ref().and_then(|selected| {
         rows.iter()
             .position(|entry| &entry.row.location == selected)
     });
     let query = picker.input.text().trim();
-    let empty_text = if !query.is_empty() {
-        format!("No agents match `{query}`")
-    } else if picker.tab != AgentPickerTab::All {
-        "No agents in this session".to_string()
-    } else {
-        // Says which machines were asked, not merely that the answer was empty: nothing running on
-        // a client connected to nowhere is not news, and nothing running across four connected
-        // hosts is.
-        match ctx.state.remote.agents.len() {
-            0 => "No agents running here".to_string(),
-            1 => "No agents running here or on the connected host".to_string(),
-            count => format!("No agents running here or on {count} connected hosts"),
+    let empty_text = match &picker.tab {
+        _ if !query.is_empty() => format!("No agents match `{query}`"),
+        AgentPickerTab::Session { .. } => "No agents in this session".into(),
+        AgentPickerTab::Project(_) => "No agents in this project".into(),
+        AgentPickerTab::Status(section) => match section {
+            crate::state::AgentSection::NeedsYou => "No agents need you",
+            crate::state::AgentSection::Working => "No agents working",
+            crate::state::AgentSection::Idle => "No idle agents",
         }
+        .into(),
+        AgentPickerTab::All => match ctx.state.remote.agents.len() {
+            0 => "No agents running here".into(),
+            1 => "No agents running here or on the connected host".into(),
+            count => format!("No agents running here or on {count} connected hosts"),
+        },
     };
     // Opening a row in another session attaches on the way, which is a larger step than a focus
     // change and is worth saying before it is taken. The agent on screen offers nothing: Enter
@@ -76,6 +87,17 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
             crate::ops::agents::open_label(&entry.row.location, crate::config::AgentRowOpen::Switch)
         }
         None => "go to",
+    };
+    let filter = ctx.state.agent_picker_filter;
+    let title = match filter {
+        AgentPickerFilter::Session => "Agents",
+        AgentPickerFilter::Project => "Agents · by project",
+        AgentPickerFilter::Status => "Agents · by status",
+    };
+    let next_filter = match filter.next() {
+        AgentPickerFilter::Session => "session tabs",
+        AgentPickerFilter::Project => "project tabs",
+        AgentPickerFilter::Status => "status tabs",
     };
     let actions = vec![
         OverlayAction::new(
@@ -111,6 +133,7 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
                 crate::state::PanePreview::new(&ctx.state, &entry.row.location).is_ok()
             }),
         ),
+        OverlayAction::new("ctrl-f", next_filter, Msg::AgentPickerCycleFilter, true),
     ];
     let fallback = ctx
         .link()
@@ -123,11 +146,12 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
     );
     let gutters = Arc::clone(&rendered);
     let mut overlay = OverlayPalette::new(
-        "Agents",
+        title,
         crate::view::agent_picker_key(),
         Msg::CloseAgentPicker,
         WIDTH,
     )
+    .reset_key(format!("{:?}", picker.tab))
     .entries(entries)
     .on_context_menu(
         ctx,
@@ -187,14 +211,16 @@ pub(crate) fn agent_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         overlay = overlay.header_right(session);
     }
     if tabs.len() > 1 {
-        overlay = overlay.tabs(
-            OverlayTabs::new(
-                tabs.iter().map(|tab| tab.label(&ctx.state)).collect(),
-                active,
-                Msg::AgentPickerTab,
-            )
-            .with_all(),
+        let tabs = OverlayTabs::new(
+            tabs.into_iter().map(|(_, label)| label).collect(),
+            active,
+            Msg::AgentPickerTab,
         );
+        overlay = overlay.tabs(if filter == AgentPickerFilter::Session {
+            tabs.with_all()
+        } else {
+            tabs
+        });
     }
     overlay.render(ctx)
 }
@@ -207,38 +233,6 @@ const LABEL_SHARE: u16 = 40;
 /// for a task and its whole right side on a usual screen; a narrower terminal bounds it further.
 const WIDTH: u16 = 120;
 
-/// Where a row lists, by what it wants from the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Section {
-    NeedsYou,
-    Working,
-    Idle,
-}
-
-impl Section {
-    /// Follows [`GlobalAgentRow::rank`], which already orders the rows, so each section is one run
-    /// of them.
-    fn of(row: &GlobalAgentRow) -> Self {
-        use crate::session::protocol::ActivityState;
-        if row.needs_attention() {
-            return Self::NeedsYou;
-        }
-        match ActivityState::from_status(row.display_status()) {
-            ActivityState::Working | ActivityState::Custom => Self::Working,
-            _ => Self::Idle,
-        }
-    }
-
-    fn title(self) -> &'static str {
-        use crate::view::vocabulary::{AGENTS_IDLE, AGENTS_NEED_YOU, AGENTS_WORKING};
-        match self {
-            Self::NeedsYou => AGENTS_NEED_YOU,
-            Self::Working => AGENTS_WORKING,
-            Self::Idle => AGENTS_IDLE,
-        }
-    }
-}
-
 /// The rows under a header for each section that has any, in row order.
 fn grouped_entries<T>(
     rows: &[PickerRow],
@@ -246,7 +240,7 @@ fn grouped_entries<T>(
 ) -> Vec<SearchEntry<T>> {
     let mut groups: Vec<(&'static str, Vec<SearchEntry<T>>)> = Vec::new();
     for row in rows {
-        let title = Section::of(&row.row).title();
+        let title = row.row.section().title();
         match groups.last_mut() {
             Some((last, items)) if *last == title => items.push(entry(row)),
             _ => groups.push((title, vec![entry(row)])),

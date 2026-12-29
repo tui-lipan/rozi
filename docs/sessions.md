@@ -242,16 +242,25 @@ for you, failed ones, and finished runs you have not looked at), **Working**, an
 The frame names the session you are in, as `session` or `session@host`. **Agents** opens on **All**
 with the agent you are in highlighted and marked **Current**: the agent in the focused pane, or for
 a program running several agents there, the one it shows. When you are not in one, it opens on the
-top row. Each session with agents also gets its own tab; switch tabs with `Tab`, `Shift+Tab`, the
-arrow keys, or a click, and type to filter.
+top row. Use `Tab`, `Shift+Tab`, the left and right arrows, or a click to switch tabs.
+
+Press `Ctrl+F` to cycle from **session** tabs to **project** tabs, then **status** tabs and back.
+Each switch returns to **All** and keeps your search. Closing Agents clears the search and selected
+tab. When you reopen it, you start on **All** with the same kind of tabs. rozi saves that choice
+on this machine when you exit. Project and status counts include agents outside your search.
+
+- **Project** collects worktrees and sessions across hosts by repository name. An agent without
+  a project uses its session name. Projects where an agent needs you come first, marked **●**.
+- **Status** lets you watch just **Needs you**, **Working**, or **Idle** as agents change state.
 
 Each row leads with the agent's task when it names one, or else its terminal title, followed by the
 agent's name. The glyph shows the agent's state. The right side adds, in order, the state with how
 long it has held or what its run took, such as `Working 4m00s`, the reason an agent gave for waiting
 or failing, the pull request of its branch with its [work status](worktrees.md#read-work-status),
-such as `#395 Failed`, **Current** on the agent you are in, the session it runs in, and the project and branch it works in. The session appears only on **All** once agents run outside the session you are in: the
-session name for local agents and `session@host` for remote agents. A run its program keeps in the
-background has an italic task.
+such as `#395 Failed`, **Current** on the agent you are in, the session it runs in, and the project
+and branch it works in. When the list includes other sessions, rows show the session name for local
+agents and `session@host` for remote agents. A session tab already names the session, so its rows
+omit it. A run its program keeps in the background has an italic task.
 
 Search matches all of it — the task, the agent, the session, the host, the project and branch, the
 pull request number, and the reason — so typing a branch or a host name narrows the list to the agents there.

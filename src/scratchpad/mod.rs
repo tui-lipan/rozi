@@ -2,8 +2,8 @@
 
 pub mod runtime;
 
-use tui_lipan::FloatRect;
 use tui_lipan::prelude::*;
+use tui_lipan::{FloatRect, PointerShape};
 
 use crate::AppRoot;
 use crate::config::{SCRATCHPAD_MAX_HEIGHT, SCRATCHPAD_MIN_HEIGHT};
@@ -621,7 +621,7 @@ pub(crate) fn scratch_resize_strip(
         )
         .on_drag_end(ctx.link().callback(|_| crate::Msg::EndScratchResize))
         .child(Text::new("").width(Length::Flex(1)).height(Length::Flex(1)))
-        .into();
+        .pointer_shape(PointerShape::NsResize);
     Some((strip, region.key("rozi-scratch-resize-strip")))
 }
 
@@ -928,7 +928,15 @@ mod tests {
                 state.animation = GeometryAnimation::TileFloat;
             }
             backend.render();
+            backend.advance(std::time::Duration::from_millis(400));
             let start = scratch_height_fraction(backend.state());
+            let strip = backend
+                .rect_of_key(&"rozi-scratch-resize-strip".into())
+                .expect("docked scratchpad has a resize handle");
+            assert_eq!(
+                backend.pointer_shape_at(VIEWPORT.w / 2, strip.y as u16),
+                Some(PointerShape::NsResize)
+            );
 
             backend
                 .dispatch(crate::Msg::BeginScratchResize(24))

@@ -4,6 +4,25 @@ rozi is a Rust 2024 tiling terminal multiplexer built on tui-lipan. Every PTY be
 session server. A client showing panes must attach to that server. The startup picker can run
 without an attachment.
 
+## What belongs in rozi
+
+rozi owns where and how a process runs and reports what it can observe. The user decides what
+to run. Give coding agents first-class support alongside shells, editors and development servers.
+Someone using only Neovim and SSH should never have to configure an agent.
+
+Before adding a feature to core, ask two questions.
+
+- Does it need something rozi controls, such as the PTY, session host, live pane state or placement?
+- Would it still be useful if agents became much more capable or the user switched tools?
+
+Keep discovery, launch, status, communication and session persistence in rozi. Expose the same
+operations to people and scripts. Leave task assignment, reviewer roles and model selection to
+users, skills or extensions. The agent CLI owns provider APIs, model catalogs and flag precedence.
+
+For example, rozi can launch a saved `Review` command and pass its arguments intact. A skill
+decides when to request a review. Show a configured `--model` as a launch preference. Only report
+the active model when the agent reliably supplies it. Never infer a default from recent use.
+
 ## Protect live sessions and local work
 
 - From outside a lab, put `--runtime-dir "$lab"` first on each test command. Use a short private

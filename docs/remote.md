@@ -537,6 +537,52 @@ panes and published agents work there. The sidebar's [Projects tab](sidebar.md#p
 every host's sessions by these. Working directories below a checkout's root still need an attached
 session.
 
+## Pair a phone
+
+`rozi pair` lets the rozi app on a phone sign in to this machine without copying a key by hand:
+
+1. Run `rozi pair` on the machine the phone should reach. Or pick **Pair a phone…** from the command
+   palette, which pairs the machine that the session on screen runs on.
+2. In the app, open **Hosts**, then **Add host**, and scan the code.
+
+The phone's own public key is added to `~/.ssh/authorized_keys`, under the phone's name. Delete its
+line there to end the access. A code works once and for five minutes, and stops working when you
+close the dialog or `rozi pair`. Until then, whoever scans it can sign in as you, so do not share a picture of it.
+
+An SSH server must run on the machine. rozi puts its Tailscale address in the code when it has one,
+which also works away from home, and then its address in the local network. Use `--host` to name
+other addresses, once for each, and `--port` for an SSH server on another port:
+
+```bash
+rozi pair --host box.example.com --port 2222
+```
+
+rozi leaves out an address where this machine's SSH server does not answer.
+
+The code needs 35 by 18 cells, or a few more for long names. `rozi pair --link` prints the link
+behind it instead.
+
+On Windows, add **OpenSSH Server** in Settings, System, Optional features, and start its service
+`sshd`. Its firewall rule may allow private networks only. The keys of an administrator go to
+`%ProgramData%\ssh\administrators_authorized_keys`, as Windows' own `sshd_config` says, so Windows
+asks for your permission before rozi adds one.
+
+### Pair with another machine
+
+`rozi --remote <HOST> pair` shows the code of another machine, so you do not have to sign in there
+first. Both machines need a rozi that can pair. The phone still has to reach the other machine, or
+goes through this one: in the app, open **Add host** and pick it under **Through another computer**.
+The phone then connects to this machine's SSH server and from there to the other's, like `ssh -J`.
+This machine passes on encrypted data and cannot read it. Its SSH server has to allow TCP forwarding,
+as OpenSSH does unless `AllowTcpForwarding` is off.
+
+`rozi pair --list` names the machines the app offers: those in rozi's configuration, those you
+added in the Sessions view or connected to lately, and those in `~/.ssh/config`. rozi signs in to them without asking, so one that
+needs a password or a passphrase does not work.
+
+Scripts can use `rozi --remote <HOST> pair --link --attended`, which ends when its standard input
+closes.
+
 ## Port forwarding
 
 When you open an `http` or `https` link to `localhost`, `127.0.0.1`, `0.0.0.0`, or `::` from a

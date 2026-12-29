@@ -289,6 +289,7 @@ fn pane_resize_pointers_distinguish_all_four_corners() {
                 start_split_ratios: Vec::new(),
                 start_floating_rect: None,
                 start_place: None,
+                place_rest: tui_lipan::FloatRect::default(),
                 start_scrollable_width: None,
                 start_scratch_height: None,
             });

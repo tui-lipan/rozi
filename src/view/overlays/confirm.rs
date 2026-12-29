@@ -1,3 +1,4 @@
+use super::palette::{matching_action, overlay_action_keys};
 use super::*;
 
 /// The chips of a two-answer dialog, in the order the row draws them.
@@ -44,7 +45,15 @@ impl<'a> DialogButton<'a> {
 /// Right-aligned, because the question above it is left-aligned: the eye finishes the sentence and
 /// lands on the answers. The chip with focus wears the highlight a picker's selected row wears, so
 /// "what `Enter` does" looks the same across the app whether it is a row or a button.
-fn dialog_button_row(ctx: &Context<AppRoot>, close: &Msg, buttons: &[DialogButton<'_>]) -> Element {
+///
+/// `actions` are the keys a card answers besides its buttons. Focus stays on the buttons, so they
+/// listen for them.
+pub(super) fn dialog_button_row(
+    ctx: &Context<AppRoot>,
+    close: &Msg,
+    buttons: &[DialogButton<'_>],
+    actions: &[OverlayAction],
+) -> Element {
     let theme = &ctx.state.theme;
     // No leading gap of its own: every row above it already ends with one, and the modal's own top
     // padding covers a dialog whose question fits in the title. It is the last row, so it carries
@@ -61,6 +70,7 @@ fn dialog_button_row(ctx: &Context<AppRoot>, close: &Msg, buttons: &[DialogButto
         let next = buttons[(index + 1) % buttons.len()].focus.clone();
         let close = close.clone();
         let answer = button.answer.clone();
+        let actions = overlay_action_keys(actions);
         let key = crate::view::dialog_answer_key(index);
         // A filled chip already carries a background, so lifting the background is what reads as
         // hover on it; an unfilled one has only its text to lift.
@@ -84,7 +94,7 @@ fn dialog_button_row(ctx: &Context<AppRoot>, close: &Msg, buttons: &[DialogButto
                     KeyCode::Left | KeyCode::Char('h') => Some(previous.clone()),
                     KeyCode::Right | KeyCode::Char('l') => Some(next.clone()),
                     KeyCode::Esc => Some(close.clone()),
-                    _ => None,
+                    _ => matching_action(&actions, key),
                 })),
             key,
         ));
@@ -226,7 +236,7 @@ pub(super) fn dialog_overlay(
     // No hint bar. Every pill a dialog could carry names something the row already shows: the
     // highlight says what `Enter` does, the second chip says the other answer is reachable, and
     // `cancel esc` would put a second name on what the refusal chip is already offering.
-    body = body.child(dialog_button_row(ctx, &close, buttons));
+    body = body.child(dialog_button_row(ctx, &close, buttons, &[]));
     let body: Element = match light {
         Some(light) => light
             .into_iter()

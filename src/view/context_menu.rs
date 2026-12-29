@@ -33,7 +33,9 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
                 .unwrap_or_default()
         }
         ContextMenuTarget::Agent { location, .. } => agent_menu(ctx, location),
-        ContextMenuTarget::EmptyWorkspace(_) => empty_workspace_menu(ctx, menu),
+        ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => {
+            workspace_background_menu(ctx, menu)
+        }
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_menu(&ctx.state, id),
         ContextMenuTarget::SidebarFile(file) => sidebar::file_menu(&ctx.state, file),
         ContextMenuTarget::SidebarWorktree { path, .. } => sidebar::worktree_menu(&ctx.state, path),
@@ -371,7 +373,10 @@ fn contributed_section(menus: &[ContributedMenu]) -> Vec<ContextMenuEntry> {
     entries
 }
 
-fn empty_workspace_menu(ctx: &Context<AppRoot>, menu: &ContextMenuState) -> Vec<ContextMenuEntry> {
+fn workspace_background_menu(
+    ctx: &Context<AppRoot>,
+    menu: &ContextMenuState,
+) -> Vec<ContextMenuEntry> {
     let mut entries = vec![
         ContextMenuEntry::action(workspace_entries::NEW, "New pane"),
         ContextMenuEntry::action(workspace_entries::NEW_FLOAT, "New floating pane"),
@@ -379,8 +384,24 @@ fn empty_workspace_menu(ctx: &Context<AppRoot>, menu: &ContextMenuState) -> Vec<
     entries.extend(agents_menu(&menu.agents));
     entries.push(layout_menu(
         ctx,
-        ctx.state.current().workspaces[ctx.state.current().active_workspace].layout_kind,
+        ctx.state.active_workspace_ref().layout_kind,
     ));
+    if matches!(menu.target, ContextMenuTarget::SpatialCanvas(..)) {
+        entries.extend([
+            ContextMenuEntry::separator(),
+            with_shortcut(
+                ctx,
+                ContextMenuEntry::action(workspace_entries::OVERVIEW, "Overview")
+                    .checked(ctx.state.active_workspace_ref().spatial.preview()),
+                Action::SpatialOverview,
+            ),
+            with_shortcut(
+                ctx,
+                ContextMenuEntry::action(workspace_entries::TIDY, "Tidy canvas"),
+                Action::SpatialTidy,
+            ),
+        ]);
+    }
     entries.extend(contributed_section(&menu.contributed));
     entries
 }
@@ -454,7 +475,7 @@ fn agent_menu(
 }
 
 /// A footer verb (`go to`) as a menu entry (`Go to`).
-fn capitalized(verb: &str) -> String {
+pub(crate) fn capitalized(verb: &str) -> String {
     let mut chars = verb.chars();
     chars
         .next()

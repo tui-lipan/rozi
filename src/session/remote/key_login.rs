@@ -315,8 +315,10 @@ fn authorize_script(public: &PublicKey) -> String {
 
 /// What `ssh -G` says it would do for a host, as far as key login is concerned.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct SshSettings {
+pub(super) struct SshSettings {
     user: String,
+    /// Where it connects to.
+    pub(super) address: String,
     /// The name `ssh` puts in its password prompt.
     hostname: String,
     /// The files it takes keys from, as written: `~` is not expanded.
@@ -329,7 +331,7 @@ struct SshSettings {
 }
 
 impl SshSettings {
-    fn read(resolved: &ResolvedRemote, config: &RemoteConfig) -> Option<Self> {
+    pub(super) fn read(resolved: &ResolvedRemote, config: &RemoteConfig) -> Option<Self> {
         let mut command = ssh_base_command_with(
             resolved,
             &config.unattended(),
@@ -378,6 +380,7 @@ impl SshSettings {
                 _ => {}
             }
         }
+        settings.address.clone_from(&settings.hostname);
         if let Some(alias) = host_key_alias {
             settings.hostname = alias;
         }

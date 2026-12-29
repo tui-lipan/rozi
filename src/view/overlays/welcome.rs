@@ -47,21 +47,24 @@ const LOGO_WIDTH: u16 = 22;
 /// The logo column: the mark with breathing room on both sides.
 const LOGO_COLUMN: u16 = LOGO_WIDTH + 6;
 
-const WIDE_WIDTH: u16 = 92;
-const NARROW_WIDTH: u16 = 72;
-/// The smallest screen the full welcome card fits on: the logo beside the words, the keys below.
-/// On a smaller one the card becomes a single document that scrolls, without the logo.
-const WIDE_MIN_VIEWPORT: (u16, u16) = (WIDE_WIDTH + 4, 40);
-/// Rows the compact welcome card takes at its natural height, and the rows around its document:
-/// modal border, top padding, and the hint row.
-const COMPACT_ROWS: u16 = 31;
-const COMPACT_CHROME: u16 = 6;
+const WELCOME_WIDTH: u16 = 76;
+/// Rows the welcome card takes beside its logo, and the smallest screen that shows it so.
+const WELCOME_ROWS: u16 = 23;
+const LOGO_MIN_VIEWPORT: (u16, u16) = (WELCOME_WIDTH + 2, WELCOME_ROWS);
+/// Without the logo, the rows the whole invitation needs. A shorter screen gets the question alone.
+const INVITATION_ROWS: u16 = 21;
+
+const REFERENCE_WIDTH: u16 = 72;
+/// Rows the words and keys take at their natural height, and the rows around the document: modal
+/// border, top padding, and the hint row.
+const REFERENCE_ROWS: u16 = 26;
+const REFERENCE_CHROME: u16 = 6;
 
 const SETUP_WIDTH: u16 = 56;
 const COMPLETE_WIDTH: u16 = 78;
 const COACH_WIDTH: u16 = 50;
 
-/// Modal stages of the welcome / interactive tutorial (`Welcome`, `Setup`, `Complete`).
+/// Modal stages of the welcome / interactive tutorial (all but `Practice`).
 /// The live `Practice` stage is non-modal and rendered via [`tutorial_coach_layer`].
 pub(crate) fn welcome_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(tutorial) = ctx.state.tutorial.as_ref() else {
@@ -69,6 +72,7 @@ pub(crate) fn welcome_overlay(ctx: &Context<AppRoot>) -> Element {
     };
     match tutorial.stage {
         TutorialStage::Welcome => welcome_stage_modal(ctx),
+        TutorialStage::Reference => reference_stage_modal(ctx),
         TutorialStage::Setup => setup_stage_modal(ctx, tutorial),
         TutorialStage::Complete => complete_stage_modal(ctx, tutorial),
         TutorialStage::Practice => Spacer::new().into(),
@@ -165,12 +169,12 @@ fn setup_confirm_close_overlay(ctx: &Context<AppRoot>, tutorial: &TutorialState)
         DialogButton::new(
             "Keep going",
             Msg::Tutorial(TutorialMsg::SetupCancelClose),
-            Msg::Tutorial(TutorialMsg::SetupFocusConfirmAnswer(DIALOG_REFUSE)),
+            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_REFUSE)),
         ),
         DialogButton::new(
             "Leave tour",
             Msg::CloseWelcome,
-            Msg::Tutorial(TutorialMsg::SetupFocusConfirmAnswer(DIALOG_AFFIRM)),
+            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_AFFIRM)),
         ),
     ];
     dialog_overlay(
@@ -260,7 +264,7 @@ pub(crate) fn tutorial_coach_layer(
 
     let (raw_tip_line, hint_rows) = practice_task_copy(ctx, tutorial, active_task, live_panes);
     let tip_line = if celebrating && tutorial.pending_complete {
-        "All set — press Esc when ready to finish.".to_string()
+        "All set — press Esc to go on.".to_string()
     } else if celebrating {
         active_task.feedback().to_string()
     } else {
@@ -396,11 +400,17 @@ pub(crate) fn tutorial_coach_layer(
             theme.border_active
         };
 
+    let part = if inner_w >= 36 {
+        format!(" · {}", tutorial.track.part_label())
+    } else {
+        String::new()
+    };
     let header = HStack::new()
         .height(Length::Px(1))
         .child(
             Text::from_spans([
                 Span::new(tutorial.track.header_label()).style(rozi_fg(theme).bold()),
+                Span::new(part).style(fg_only(&theme.muted)),
                 Span::new(format!("  {}/{}", tutorial.finished_count(), total_tasks)).style(
                     if celebrating {
                         Style::new().fg(theme.status.success).bold()
@@ -662,10 +672,9 @@ fn modal_origin_rect(ctx: &Context<AppRoot>, stage: TutorialStage) -> FloatRect 
                 h: f32::from(h),
             }
         }
-        TutorialStage::Welcome => {
-            let wide = viewport.w >= WIDE_MIN_VIEWPORT.0 && viewport.h >= WIDE_MIN_VIEWPORT.1;
-            let w = if wide { WIDE_WIDTH } else { NARROW_WIDTH }.min(viewport.w.saturating_sub(2));
-            let h = if wide { 38u16 } else { 34u16 }.min(viewport.h.saturating_sub(2));
+        TutorialStage::Welcome | TutorialStage::Reference => {
+            let w = WELCOME_WIDTH.min(viewport.w.saturating_sub(2));
+            let h = WELCOME_ROWS.min(viewport.h.saturating_sub(2));
             let x = viewport.w.saturating_sub(w) / 2;
             let y = viewport.h.saturating_sub(h) / 2;
             FloatRect {
@@ -1061,103 +1070,155 @@ fn practice_task_copy(
     }
 }
 
-/// Stage 1: Welcome card with the mark, core concepts, active bound keys, and tour entry.
+/// Stage 1: the mark beside one question, answered by a button.
+///
+/// Most people close a first-launch card on reflex, so it says only what they would miss, in a
+/// glance. The words and keys wait on a page of their own.
 fn welcome_stage_modal(ctx: &Context<AppRoot>) -> Element {
     let theme = &ctx.state.theme;
     let viewport = ctx.viewport();
-    let wide = viewport.w >= WIDE_MIN_VIEWPORT.0 && viewport.h >= WIDE_MIN_VIEWPORT.1;
-    let actions = vec![
-        OverlayAction::new(
-            "enter",
-            "start quick tour",
-            Msg::Tutorial(TutorialMsg::StartSetup),
-            true,
+    let with_logo = viewport.w >= LOGO_MIN_VIEWPORT.0 && viewport.h >= LOGO_MIN_VIEWPORT.1;
+    let whole = with_logo || viewport.h >= INVITATION_ROWS;
+    let buttons = [
+        DialogButton::new(
+            "Skip for now",
+            Msg::CloseWelcome,
+            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_REFUSE)),
         ),
+        DialogButton::new(
+            "Start the tour",
+            Msg::Tutorial(TutorialMsg::StartSetup),
+            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_AFFIRM)),
+        ),
+    ];
+    let actions = [
         OverlayAction::new(
-            "space",
-            "try live",
+            "p",
+            "practice only",
             Msg::Tutorial(TutorialMsg::StartPractice),
             true,
         ),
         OverlayAction::new(
             "n",
-            "power tour",
+            "part 2",
             Msg::Tutorial(TutorialMsg::StartPowerTour),
             true,
         ),
-        OverlayAction::new("ctrl-l", "open guide", Msg::OpenWelcomeGuide, true),
-        OverlayAction::new("esc", "skip", Msg::CloseWelcome, true),
+        OverlayAction::new(
+            "w",
+            "words and keys",
+            Msg::Tutorial(TutorialMsg::OpenReference),
+            true,
+        ),
+        OverlayAction::new("ctrl-l", "guide", Msg::OpenWelcomeGuide, true),
     ];
 
-    let card_width = if wide { WIDE_WIDTH } else { NARROW_WIDTH };
-    let divider = HStack::new()
+    let line = |spans: Vec<Span>| {
+        Text::from_spans(spans)
+            .overflow(Overflow::Wrap)
+            .width(Length::Flex(1))
+    };
+    let blank = || Spacer::new().height(Length::Px(1));
+    let mut words = VStack::new()
+        .width(Length::Flex(1))
+        .height(Length::Auto)
+        .padding((1, 1, 1, 1))
+        .child(line(vec![
+            Span::new("Welcome to rozi").style(rozi_fg(theme).bold()),
+        ]));
+    if whole {
+        words = words.child(blank()).child(line(vec![
+            Span::new(
+                "Tiled terminals for keyboard and mouse, humans and agents — with sessions still \
+                 running when you come back.",
+            )
+            .style(fg_only(&theme.primary)),
+        ]));
+    }
+    words = words.child(blank()).child(line(vec![
+        Span::new("New here? Take the tour.").style(fg_only(&theme.primary).bold()),
+    ]));
+    if whole {
+        let part = |name: &'static str, what: &'static str| {
+            line(vec![
+                Span::new(name).style(rozi_fg(theme).bold()),
+                Span::new(what).style(fg_only(&theme.primary)),
+            ])
+        };
+        words = words
+            .child(part("Part 1  ", "your look, then five basic steps"))
+            .child(part("Part 2  ", "six power features, if you like"));
+    }
+    words = words.child(blank()).child(line(vec![
+        Span::new("You try each step in your own panes, and can leave at any time.")
+            .style(fg_only(&theme.muted)),
+    ]));
+
+    let mut top = HStack::new().height(Length::Auto);
+    if with_logo {
+        top = top.child(logo(theme));
+    }
+    let content = VStack::new()
         .height(Length::Auto)
         .padding((1, 1, 0, 1))
-        .child(
-            Text::new("─".repeat(usize::from(card_width.saturating_sub(6))))
-                .style(fg_only(&theme.border))
-                .overflow(Overflow::Clip),
-        );
+        .child(top.child(words))
+        .child(dialog_button_row(
+            ctx,
+            &Msg::CloseWelcome,
+            &buttons,
+            &actions,
+        ))
+        .child(overlay_hints(ctx, &actions));
 
-    let tour_callout = HStack::new()
-        .height(Length::Auto)
-        .padding((0, 1, 0, 1))
-        .child(
-            Text::from_spans([
-                Span::new("Quick tour  ").style(rozi_fg(theme).bold()),
-                Span::new("1 Make it yours").style(fg_only(&theme.primary).bold()),
-                Span::new(" (theme, bars & borders)  ·  ").style(fg_only(&theme.muted)),
-                Span::new("2 Try it live").style(fg_only(&theme.primary).bold()),
-                Span::new(" (5 steps)").style(fg_only(&theme.muted)),
-            ])
-            .overflow(Overflow::Wrap)
-            .width(Length::Flex(1)),
-        );
-
-    let mut content = VStack::new().height(Length::Auto).padding((1, 1, 0, 1));
-    if wide {
-        let keys = welcome_document(ctx, keys_markdown(ctx), true)
-            .padding((1, 1, 0, 1))
-            .on_key(overlay_interceptor(ctx, &actions))
-            .key(welcome_key());
-        content = content
-            .child(
-                HStack::new()
-                    .height(Length::Auto)
-                    .child(logo(theme))
-                    .child(welcome_document(ctx, intro_markdown(), false)),
-            )
-            .child(keys)
-            .child(divider)
-            .child(tour_callout);
-    } else {
-        let room = viewport.h.saturating_sub(COMPACT_CHROME + 3).max(3);
-        let height = if room >= COMPACT_ROWS {
-            Length::Auto
-        } else {
-            Length::Px(room)
-        };
-        let markdown = format!("{}\n\n{}", intro_markdown(), keys_markdown(ctx));
-        content = content
-            .child(
-                welcome_document(ctx, markdown, true)
-                    // A line under each header only: the rows it saves are worth more here than the grid.
-                    .table_row_separators(TableRowSeparators::Header)
-                    .height(height)
-                    .scrollbar(true)
-                    .scrollbar_config(modal_scrollbar_config(theme))
-                    .on_key(overlay_interceptor(ctx, &actions))
-                    .key(welcome_key()),
-            )
-            .child(divider)
-            .child(tour_callout);
-    }
-    let content = content.child(overlay_hints(ctx, &actions));
-
-    styled_modal(ctx, "", card_width)
+    styled_modal(ctx, "", WELCOME_WIDTH)
         .animation(tutorial_modal_animation(ctx))
         .height(Length::Auto)
         .on_close(ctx.link().callback(|_| Msg::CloseWelcome))
+        .child(content)
+        .key("rozi-welcome-modal")
+}
+
+/// The words rozi uses and the keys to start with, as they are bound: a page behind the welcome
+/// card for whoever would rather read than take the tour.
+fn reference_stage_modal(ctx: &Context<AppRoot>) -> Element {
+    let theme = &ctx.state.theme;
+    let back = Msg::Tutorial(TutorialMsg::BackToWelcome);
+    let actions = [
+        OverlayAction::new(
+            "enter",
+            "start the tour",
+            Msg::Tutorial(TutorialMsg::StartSetup),
+            true,
+        ),
+        OverlayAction::new("ctrl-l", "guide", Msg::OpenWelcomeGuide, true),
+        OverlayAction::new("esc", "back", back.clone(), true),
+    ];
+    let room = ctx.viewport().h.saturating_sub(REFERENCE_CHROME).max(3);
+    let height = if room >= REFERENCE_ROWS {
+        Length::Auto
+    } else {
+        Length::Px(room)
+    };
+    let document = reference_document(
+        ctx,
+        format!("{}\n\n{}", words_markdown(), keys_markdown(ctx)),
+    )
+    .height(height)
+    .scrollbar(true)
+    .scrollbar_config(modal_scrollbar_config(theme))
+    .on_key(overlay_interceptor(ctx, &actions))
+    .key(welcome_key());
+    let content = VStack::new()
+        .height(Length::Auto)
+        .padding((1, 1, 0, 1))
+        .child(document)
+        .child(overlay_hints(ctx, &actions));
+
+    styled_modal(ctx, "Words and keys", REFERENCE_WIDTH)
+        .animation(tutorial_modal_animation(ctx))
+        .height(Length::Auto)
+        .dismiss_on_escape(false)
+        .on_close(ctx.link().callback(move |_| back.clone()))
         .child(content)
         .key("rozi-welcome-modal")
 }
@@ -1539,8 +1600,8 @@ fn setup_row_description(row: TutorialSetupRow) -> &'static str {
     }
 }
 
-/// Stage 4: Warm wrap-up card celebrating completion, highlighting discovery habits, and inviting
-/// the user into the optional Level-2 Power tour.
+/// Stage 4: Warm wrap-up card celebrating completion and highlighting discovery habits. After the
+/// first part it reads as halfway, and going on to the second is what `Enter` does.
 fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Element {
     let theme = &ctx.state.theme;
     let viewport = ctx.viewport();
@@ -1574,8 +1635,8 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
 
     let message_text = match tutorial.track {
         TutorialTrack::Basics => {
-            "Have fun in rozi — tile, drag, and customize your terminals freely.\n\
-             Named sessions keep running when you leave, so your work waits for you."
+            "Next is part 2: workspaces, layouts, floating panes, the scratchpad, copy mode and \
+             more. Six steps, tried the same way in your own panes."
         }
         TutorialTrack::Power => {
             "Great progress — you've tried workspaces, layouts, floating panes,\n\
@@ -1601,11 +1662,7 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
         preferred_shortcut(ctx, "quit", &prefix).unwrap_or_else(|| format!("{prefix} q"));
 
     let text_w = width.saturating_sub(6);
-    let mut body_rows: u16 = 0;
-    body_rows += 1; // top padding
-    body_rows += 1; // banner
-    body_rows += 1; // message top padding
-    body_rows += message_text
+    let message_rows = message_text
         .lines()
         .map(|line| wrapped_lines(line, text_w))
         .sum::<u16>();
@@ -1618,9 +1675,9 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
                 .style(rozi_fg(theme).bold())
                 .height(Length::Px(1)),
         );
-    body_rows += 2; // tips top padding + heading
+    let mut tips_rows: u16 = 2; // top padding + heading
     let mut push_tip = |tips: VStack, key: &str, text: &str| -> VStack {
-        body_rows += wrapped_lines(&format!("· {key} — {text}"), text_w);
+        tips_rows += wrapped_lines(&format!("· {key} — {text}"), text_w);
         tips.child(tip_row(theme, key, text))
     };
     if ctx.state.config.input.which_key != crate::config::WhichKey::Off {
@@ -1652,86 +1709,53 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
         );
     }
 
-    let mut actions = vec![OverlayAction::new(
-        "enter",
-        "start working",
-        Msg::CloseWelcome,
-        true,
-    )];
-    if tutorial.track == TutorialTrack::Basics {
-        actions.push(OverlayAction::new(
-            "n",
-            "power tour",
-            Msg::Tutorial(TutorialMsg::StartPowerTour),
-            true,
-        ));
-    }
+    let settings = Msg::Tutorial(TutorialMsg::OpenSettings);
+    let focus = |index| Msg::Tutorial(TutorialMsg::FocusAnswer(index));
+    let mut actions = Vec::new();
+    let buttons = match tutorial.track {
+        TutorialTrack::Basics => {
+            actions.push(OverlayAction::new("s", "settings", settings, true));
+            [
+                DialogButton::new("Start working", Msg::CloseWelcome, focus(DIALOG_REFUSE)),
+                DialogButton::new(
+                    "Continue to part 2",
+                    Msg::Tutorial(TutorialMsg::StartPowerTour),
+                    focus(DIALOG_AFFIRM),
+                ),
+            ]
+        }
+        TutorialTrack::Power => [
+            DialogButton::new("Open settings", settings, focus(DIALOG_REFUSE)),
+            DialogButton::new("Start working", Msg::CloseWelcome, focus(DIALOG_AFFIRM)),
+        ],
+    };
     actions.extend([
-        OverlayAction::new(
-            "s",
-            "settings",
-            Msg::Tutorial(TutorialMsg::OpenSettings),
-            true,
-        ),
         OverlayAction::new("b", "setup", Msg::Tutorial(TutorialMsg::StartSetup), true),
         OverlayAction::new("ctrl-l", "guide", Msg::OpenWelcomeGuide, true),
     ]);
 
-    let key_capture = KeyCapture::new()
-        .tab_stop(false)
-        .on_key(overlay_interceptor(ctx, &actions))
-        .key(welcome_key());
-
+    // Top padding, banner, the message under its gap, the answers between theirs, and the hints.
+    let mut body_rows = 1 + 1 + 1 + message_rows + 3 + 1 + hint_flow_lines(&actions, text_w);
+    // On a short screen the answers matter more than the tips above them.
+    let show_tips = body_rows + tips_rows + 4 <= viewport.h;
     let mut content = VStack::new()
         .height(Length::Auto)
         .padding((1, 1, 0, 1))
-        .child(key_capture)
         .child(banner)
-        .child(message)
-        .child(tips);
-    if tutorial.track == TutorialTrack::Basics {
-        let rule_w = usize::from(width.saturating_sub(6));
-        let deeper_copy = "Press n for the 6-step Power tour — workspaces, resize & layouts, \
-                           floating panes, scratchpad, sidebar, copy mode, and extensions.";
-        body_rows += 2; // divider top padding + rule
-        body_rows += 1 + wrapped_lines(deeper_copy, text_w);
-        content = content
-            .child(
-                HStack::new()
-                    .height(Length::Auto)
-                    .padding((1, 1, 0, 1))
-                    .child(
-                        Text::new("─".repeat(rule_w))
-                            .style(fg_only(&theme.border))
-                            .overflow(Overflow::Clip),
-                    ),
-            )
-            .child(
-                VStack::new()
-                    .height(Length::Auto)
-                    .padding((0, 1, 0, 1))
-                    .child(
-                        Text::new("Want to go deeper?")
-                            .style(rozi_fg(theme).bold())
-                            .height(Length::Px(1)),
-                    )
-                    .child(
-                        Text::from_spans([
-                            Span::new("Press ").style(fg_only(&theme.muted)),
-                            Span::new("n").style(Style::new().fg(theme.status.info).bold()),
-                            Span::new(
-                                " for the 6-step Power tour — workspaces, resize & layouts, \
-                                 floating panes, scratchpad, sidebar, copy mode, and extensions.",
-                            )
-                            .style(fg_only(&theme.muted)),
-                        ])
-                        .overflow(Overflow::Wrap)
-                        .width(Length::Flex(1)),
-                    ),
-            );
+        .child(message);
+    if show_tips {
+        body_rows += tips_rows;
+        content = content.child(tips);
     }
-    body_rows += 1 + hint_flow_lines(&actions, text_w);
-    let content = content.child(overlay_hints(ctx, &actions));
+    let content = content
+        .child(Spacer::new().height(Length::Px(1)))
+        .child(dialog_button_row(
+            ctx,
+            &Msg::CloseWelcome,
+            &buttons,
+            &actions,
+        ))
+        .child(overlay_hints(ctx, &actions));
 
     let target_h = (body_rows + 2).min(viewport.h.saturating_sub(2)).max(10);
     let target_x = viewport.w.saturating_sub(width) / 2;
@@ -1761,7 +1785,7 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
         crate::layout::anim::instant_transition()
     };
     if animate {
-        // Reset dock to 0 so launching Power tour (`n`) from Complete hero-morphs smoothly back
+        // Reset dock to 0 so going on to part 2 from Complete hero-morphs smoothly back
         // down into the corner HUD.
         ctx.transition::<f32>(
             "rozi-tutorial-coach-dock",
@@ -1791,7 +1815,10 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
     };
 
     let card = Frame::new()
-        .title("You're ready")
+        .title(match tutorial.track {
+            TutorialTrack::Basics => "Part 1 of 2 done",
+            TutorialTrack::Power => "You're ready",
+        })
         .title_style(rozi_chrome(theme).bold())
         .border_style(overlay_border_style(ctx))
         .border_merge_mode(BorderMergeMode::Replace)
@@ -1916,7 +1943,7 @@ fn practice_progress_bar(theme: &Theme, fraction: f64, fill: Color) -> Element {
 
 /// Markdown in the card's own table style: rounded frames with lines between every column, so the
 /// words and keys read as a grid rather than a report.
-fn welcome_document(ctx: &Context<AppRoot>, markdown: String, focusable: bool) -> DocumentView {
+fn reference_document(ctx: &Context<AppRoot>, markdown: String) -> DocumentView {
     let theme = &ctx.state.theme;
     let heading = rozi_fg(theme).bold();
     let styles = DocumentStyles {
@@ -1937,20 +1964,18 @@ fn welcome_document(ctx: &Context<AppRoot>, markdown: String, focusable: bool) -
         .table_wrap(true)
         .table_outer_frame(true)
         .table_column_separators(true)
-        .table_row_separators(TableRowSeparators::All)
+        // A line under each header only: the rows it saves are worth more here than the grid.
+        .table_row_separators(TableRowSeparators::Header)
         .table_border_variant(BorderStyle::Rounded)
         .table_border_style(fg_only(&theme.border))
         .table_cell_padding(1)
-        .focusable(focusable)
+        .focusable(true)
         .style(fg_only(&theme.primary))
         .focus_content_style(fg_only(&theme.primary))
 }
 
-fn intro_markdown() -> String {
-    "## Welcome to rozi\n\n\
-     Tiled terminals for keyboard and mouse, humans and agents — with sessions still running \
-     when you come back.\n\n\
-     | in rozi | means |\n\
+fn words_markdown() -> String {
+    "| in rozi | means |\n\
      | --- | --- |\n\
      | **session** | your terminals; named ones keep running |\n\
      | **ephemeral** | throwaway session; closes when you leave |\n\
@@ -2083,7 +2108,7 @@ fn welcome_menu_clause(ctx: &Context<AppRoot>) -> Option<String> {
 
 /// The command's prefix chord, or its first shortcut when it has none. `None` for a command the
 /// user unbound.
-fn preferred_shortcut(ctx: &Context<AppRoot>, id: &str, prefix: &str) -> Option<String> {
+pub(crate) fn preferred_shortcut(ctx: &Context<AppRoot>, id: &str, prefix: &str) -> Option<String> {
     let shortcuts = crate::commands::command_shortcut_labels(ctx, id);
     shortcuts
         .iter()

@@ -71,6 +71,10 @@ pub(crate) fn request_sharing_focus(ctx: &mut Context<AppRoot>) {
     focus_key(ctx, view::sharing_key());
 }
 
+pub(crate) fn request_phone_pairing_focus(ctx: &mut Context<AppRoot>) {
+    focus_key(ctx, view::phone_pairing_keys_key());
+}
+
 pub(crate) fn request_port_form_focus(ctx: &mut Context<AppRoot>) {
     focus_key(ctx, view::port_form_input_key());
 }

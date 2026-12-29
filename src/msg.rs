@@ -276,6 +276,10 @@ pub enum Msg {
     CloseExtensionDetail,
     CloseSettingsNumberEditor,
     DesktopSettingsSaved,
+    /// The zoom keys last changed the font size at this instant, a save delay ago.
+    FontSizeRested(std::time::Instant),
+    /// The font size editor last changed at this instant, a preview delay ago.
+    FontSizePreviewRested(std::time::Instant),
     /// An edit to the Settings number editor's field at this index.
     SettingsNumberChanged(usize, InputEvent),
     SettingsNumberStep {
@@ -711,6 +715,7 @@ pub enum Msg {
     FollowPromptChoose(usize),
     FocusPane(PaneId),
     PanSpatial(f32, f32),
+    EndPanSpatial,
     ClosePopup,
     /// A `[keys]` `exec` command finished badly. It runs with no pane to print into, so the toast
     /// is the only thing standing between a broken binding and silence.
@@ -1303,4 +1308,6 @@ pub enum Msg {
     ContextMenu(crate::ops::context_menu::ContextMenuMsg),
     /// In-app session sharing picker actions.
     Sharing(crate::update::sharing::Msg),
+    /// The dialog that lets a phone in.
+    PhonePairing(crate::update::phone_pairing::Msg),
 }

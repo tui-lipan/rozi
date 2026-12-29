@@ -17,7 +17,9 @@ const MAX_SELECTION_BYTES: usize = 8 * 1024;
 fn menu_target(target: &ContextMenuTarget) -> Option<(MenuTarget, Option<PaneId>)> {
     match target {
         ContextMenuTarget::Pane { id, .. } => Some((MenuTarget::Pane, Some(*id))),
-        ContextMenuTarget::EmptyWorkspace(_) => Some((MenuTarget::EmptyWorkspace, None)),
+        ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => {
+            Some((MenuTarget::EmptyWorkspace, None))
+        }
         _ => None,
     }
 }

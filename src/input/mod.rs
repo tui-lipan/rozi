@@ -85,6 +85,8 @@ pub enum Action {
     OpenWorktrees,
     ApplyProfile,
     OpenSessionPicker,
+    /// Go back to the session left most recently, so pressing it again returns.
+    PreviousSession,
     OpenPorts,
     /// The global Agents view: every agent this client knows about, here and on every connected
     /// host, with `Enter` landing on the one under the cursor.
@@ -95,6 +97,7 @@ pub enum Action {
     OpenAgentPeers,
     OpenCollaborators,
     OpenSharing,
+    PairPhone,
     RenameSession,
     NewTemporarySession,
     RequestControl,
@@ -273,12 +276,14 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::OpenWorktrees,
     Action::ApplyProfile,
     Action::OpenSessionPicker,
+    Action::PreviousSession,
     Action::OpenPorts,
     Action::OpenAgentPicker,
     Action::OpenAgentConversations,
     Action::OpenAgentPeers,
     Action::OpenCollaborators,
     Action::OpenSharing,
+    Action::PairPhone,
     Action::RenameSession,
     Action::NewTemporarySession,
     Action::RequestControl,
@@ -437,12 +442,14 @@ impl Action {
             Action::OpenWorktrees => "worktrees",
             Action::ApplyProfile => "apply-profile",
             Action::OpenSessionPicker => "sessions",
+            Action::PreviousSession => "previous-session",
             Action::OpenPorts => "ports",
             Action::OpenAgentPicker => "agents",
             Action::OpenAgentConversations => "agent-conversations",
             Action::OpenAgentPeers => "agent-peers",
             Action::OpenCollaborators => "collaborators",
             Action::OpenSharing => "open-sharing",
+            Action::PairPhone => "pair-phone",
             Action::RenameSession => "rename-session",
             Action::NewTemporarySession => "new-temporary-session",
             Action::RequestControl => "request-control",
@@ -607,11 +614,13 @@ impl Action {
             | Action::OpenWorktrees
             | Action::ApplyProfile
             | Action::OpenSessionPicker
+            | Action::PreviousSession
             | Action::OpenPorts
             | Action::OpenAgentPicker
             | Action::OpenAgentPeers
             | Action::FocusNextAgentNeedingAttention
             | Action::OpenCollaborators
+            | Action::PairPhone
             | Action::RenameSession
             | Action::NewTemporarySession
             | Action::RequestControl

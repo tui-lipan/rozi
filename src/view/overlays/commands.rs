@@ -237,6 +237,7 @@ pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
         "upgrade-session" => alias_list(&["upgrade", "restart from snapshot", "update session"]),
         "release-notes" => alias_list(&["release notes", "changelog", "changes", "news"]),
         "new-temporary-session" => alias_list(&["ephemeral"]),
+        "previous-session" => alias_list(&["last session", "switch session", "go back"]),
         "tutorial" => alias_list(&[
             "tour",
             "power tour",

@@ -182,6 +182,14 @@ cycle-session-next = "alt-wheeldown"
 The order is always the same: this machine's sessions by name, then each host's. Only sessions
 connected in the background are included, so nothing new is started or connected.
 
+To flip between two sessions, even on different hosts, bind `previous-session`. It goes back to the
+session you were in before, and pressing it again returns. It has no default key:
+
+```toml
+[keys]
+previous-session = ";"
+```
+
 An untouched temporary session is discarded when you switch away. A temporary session you have used
 stays in the background.
 

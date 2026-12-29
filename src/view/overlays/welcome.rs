@@ -1441,12 +1441,10 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
     let description = HStack::new()
         .height(Length::Auto)
         .padding((1, 1, 0, 1))
-        .child(
-            Text::new(setup_row_description(active_row))
-                .overflow(Overflow::Wrap)
-                .width(Length::Flex(1))
-                .style(fg_only(&theme.muted).italic()),
-        );
+        .child(super::settings::setting_description(
+            theme,
+            active_row.setting(),
+        ));
 
     let prefix = ctx.state.config.input.prefix.label();
     let more_settings_text = match preferred_shortcut(ctx, "command-palette", &prefix) {
@@ -1564,41 +1562,6 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
         )
         .child(panel)
         .key("rozi-welcome-modal")
-}
-
-fn setup_row_description(row: TutorialSetupRow) -> &'static str {
-    match row {
-        TutorialSetupRow::Theme => {
-            "Recolors frames, bars, and terminal ANSI colors live. Enter opens every theme."
-        }
-        TutorialSetupRow::Borders => {
-            "Compare separate frames, merged seams, thin dividers, or borderless panes behind."
-        }
-        TutorialSetupRow::Titlebar => {
-            "Where each pane displays its title: Bar, Border, Integrated, Inset, or Hidden."
-        }
-        TutorialSetupRow::NerdIcons => {
-            "Use Nerd Font icons in titles and tabs. Disable if icons show as empty boxes."
-        }
-        TutorialSetupRow::Animations => {
-            "Smooth glides for splits, focus, and overlays — disable for instant snaps."
-        }
-        TutorialSetupRow::Sounds => {
-            "Play alert chimes for finished agents and bells. Respects Do Not Disturb."
-        }
-        TutorialSetupRow::WorkbarPosition => {
-            "Pin the workspace bar to the top or bottom, or hide it completely."
-        }
-        TutorialSetupRow::WorkbarGap => {
-            "Keep a 1-row gap between the workbar and panes (handy to disable at the bottom)."
-        }
-        TutorialSetupRow::DropPreview => {
-            "Outline the exact slot a dragged tiled pane will land in before you let go."
-        }
-        TutorialSetupRow::FocusOnHover => {
-            "Point at any pane to focus it automatically — great when mixing mouse and keyboard."
-        }
-    }
 }
 
 /// Stage 4: Warm wrap-up card celebrating completion and highlighting discovery habits. After the

@@ -11,13 +11,13 @@
                   │ Theme                                                   Rozi ▐
                   │ Nerd icons                                           Enabled ▐
                   │                                                              ▐
-                  │ Background                                                   ▐
-                  │ Follows terminal                                    Disabled ▐
+                  │ Background                                                   │
+                  │ Follows terminal                                    Disabled │
                   │ Highlight focused                                   Disabled │
                   │ Terminal padding                                     V0 · H0 │
                   │ Unfocused dim                                            Off │
                   │                                                              │
-                  │ Borders                                                      │
-                  │ Mode…                                               Separate │
-                  │ Style…                                               Rounded │
+                  │                                                              │
+                  │ Colors for frames, bars, and the text that programs print.   │
+                  │                                                              │
                   ╰──────────────────────────────────────────────────────────────╯

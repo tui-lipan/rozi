@@ -142,11 +142,14 @@ pub enum Capability {
     /// [`super::AgentRecord`] and [`super::AgentSummary`]), accepts
     /// [`super::ClientMessage::MarkAgentSeen`], and serves the `agent-seen` control command.
     AgentSeen,
+    /// The server takes [`super::ClientMessage::ReportPresence`] and answers a query with
+    /// `person_idle_ms`.
+    Presence,
 }
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 37] = [
+    pub const ALL: [Capability; 38] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -172,6 +175,7 @@ impl Capability {
         Capability::NativePaneSnapshot1,
         Capability::PaneFit,
         Capability::PaneProgramTitle,
+        Capability::Presence,
         Capability::ProjectSummaries,
         Capability::RemoteAskerAddress,
         Capability::RuntimeMetrics,
@@ -197,6 +201,7 @@ impl Capability {
             Capability::DragAndDrop => "drag-and-drop",
             Capability::AgentRequests => "agent-requests",
             Capability::AgentSeen => "agent-seen",
+            Capability::Presence => "presence",
             Capability::AgentSent => "agent-sent",
             Capability::AgentReplyLater => "agent-reply-later",
             Capability::AgentRequestUpdates => "agent-request-updates",
@@ -261,7 +266,9 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentLaunch | Self::AgentSeen | Self::WorktreeRemoveIgnored => "0.5.3",
+            Self::AgentLaunch | Self::AgentSeen | Self::Presence | Self::WorktreeRemoveIgnored => {
+                "0.5.3"
+            }
         }
     }
 

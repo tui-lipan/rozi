@@ -18,6 +18,7 @@ pub(crate) fn handle_key_routing(
     key: KeyEvent,
     source_pane: Option<PaneId>,
 ) -> (bool, Update) {
+    crate::ops::presence::acted(&mut ctx.state);
     if ctx
         .state
         .popup

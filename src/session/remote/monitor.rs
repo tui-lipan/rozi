@@ -34,6 +34,7 @@ const CAPABILITIES: &[&str] = &[
     PULL_REQUESTS,
     HOLD,
     THEME,
+    QUIET,
 ];
 /// The host answers `p` with the pull requests of the repositories the client names. See
 /// [`crate::git::pull_requests::Lookup`].
@@ -45,6 +46,10 @@ const HOLD: &str = "held-snapshot";
 /// The host adds its configured theme to the first snapshot, and to the next one after it changed.
 /// For a client that is no rozi and has no theme of its own.
 const THEME: &str = "theme";
+/// Snapshots name the agents to keep quiet about for now, because the person is at a rozi here and
+/// may see to them. See [`crate::session::presence`]. An answer can be held for them too, by
+/// [`HoldQuery::quiet`].
+const QUIET: &str = "quiet-agents";
 /// The longest an answer is held. It bounds how long a channel whose client died is served.
 const HOLD_LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -98,6 +103,14 @@ struct Snapshot {
     projects: Vec<crate::session::protocol::ProjectSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     theme: Option<crate::config::ThemeReport>,
+    /// The agents to keep quiet about, for a client that asked for [`QUIET`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    quiet: Vec<crate::session::protocol::AgentRef>,
+    /// What [`Self::quiet`] follows from. It stays on this host.
+    #[serde(skip)]
+    person_idle: Option<Duration>,
+    #[serde(skip)]
+    looked_at: Vec<crate::session::protocol::AgentRef>,
     /// The sessions that did not answer in time, whose agents are therefore missing above. Their
     /// rows tell the client.
     #[serde(skip)]
@@ -114,6 +127,10 @@ struct PullRequestQuery {
 #[derive(Serialize, Deserialize)]
 struct HoldQuery {
     seconds: u32,
+    /// Also hold back what agents do for as long as the snapshot would name them quiet, so that a
+    /// phone sleeps through it.
+    #[serde(default)]
+    quiet: bool,
 }
 
 /// What the host has found so far for the repositories last asked about, keyed as they were named.
@@ -158,7 +175,7 @@ fn read_message<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> io::R
 enum Request {
     Snapshot,
     PullRequests(PullRequestQuery),
-    Hold(Duration),
+    Hold { hold: Duration, quiet: bool },
 }
 
 /// Reads one request, or `None` once the client has closed the channel. `expect` learns, as soon
@@ -180,7 +197,10 @@ fn read_request(
             let query: HoldQuery = read_message(reader)?;
             let hold = Duration::from_secs(query.seconds.into()).min(HOLD_LIMIT);
             expect(idle_limit + hold);
-            Ok(Some(Request::Hold(hold)))
+            Ok(Some(Request::Hold {
+                hold,
+                quiet: query.quiet,
+            }))
         }
         _ => Err(io::Error::other("unknown host metadata request")),
     }
@@ -196,6 +216,7 @@ type Standing = BTreeMap<
         Option<String>,
         u64,
         Option<u64>,
+        bool,
     )>,
 >;
 
@@ -234,6 +255,9 @@ impl Snapshot {
         Ok(Self {
             busy,
             theme: None,
+            quiet: Vec::new(),
+            person_idle: metadata.person_idle,
+            looked_at: metadata.looked_at,
             sessions: serde_json::from_str(&json).map_err(io::Error::other)?,
             agents: if include_agents {
                 metadata.agents
@@ -249,17 +273,31 @@ impl Snapshot {
     }
 
     /// How the agents stand. A busy session said nothing about its own, so they stand as `told`:
-    /// a loaded host misses an answer now and then, which is no news to wake a phone for.
-    fn standing(&self, told: Option<&Standing>) -> Standing {
+    /// a loaded host misses an answer now and then, which is no news to wake a phone for. So does a
+    /// quiet agent with `hold_quiet`, until it is quiet no more.
+    fn standing(&self, told: Option<&Standing>, hold_quiet: bool) -> Standing {
         let mut standing = Standing::new();
         for agent in &self.agents {
-            standing.entry(agent.session.clone()).or_default().push((
-                agent.reference.clone(),
-                agent.state,
-                agent.reason.clone(),
-                agent.changed_at,
-                agent.seen,
-            ));
+            let quiet = self.quiet.contains(&agent.reference);
+            let before = told.filter(|_| quiet && hold_quiet).and_then(|told| {
+                told.get(&agent.session)?
+                    .iter()
+                    .find(|told| told.0 == agent.reference)
+            });
+            let stands = before.cloned().unwrap_or_else(|| {
+                (
+                    agent.reference.clone(),
+                    agent.state,
+                    agent.reason.clone(),
+                    agent.changed_at,
+                    agent.seen,
+                    quiet,
+                )
+            });
+            standing
+                .entry(agent.session.clone())
+                .or_default()
+                .push(stands);
         }
         for session in &self.busy {
             if let Some(agents) = told.and_then(|told| told.get(session)) {
@@ -339,7 +377,33 @@ fn serve_with(
     let mut told: Option<Standing> = None;
     let mut told_theme = None;
     let mut early = None;
+    let quiets = client.supports(QUIET);
+    // When the person last did something, as the sessions last said.
+    let mut acted: Option<std::time::Instant> = None;
+    let mut look = |client: &Hello| {
+        let mut snapshot = look(client)?;
+        if quiets {
+            let now = std::time::Instant::now();
+            // A session too busy to answer may be the one they are in.
+            if snapshot.person_idle.is_some() || snapshot.busy.is_empty() {
+                acted = snapshot.person_idle.and_then(|idle| now.checked_sub(idle));
+            }
+            let idle = acted.map(|at| now.saturating_duration_since(at));
+            let now_ms = crate::runtime_metrics::unix_time_millis();
+            snapshot.quiet = snapshot
+                .agents
+                .iter()
+                .filter(|agent| {
+                    snapshot.looked_at.contains(&agent.reference)
+                        || crate::session::presence::keeps_quiet(agent, idle, now_ms)
+                })
+                .map(|agent| agent.reference.clone())
+                .collect();
+        }
+        io::Result::Ok(snapshot)
+    };
     loop {
+        let mut hold_quiet = false;
         let request = match early.take() {
             Some(request) => request,
             None => requests
@@ -361,12 +425,15 @@ fn serve_with(
                 continue;
             }
             Some(Request::Snapshot) => look(&client)?,
-            Some(Request::Hold(hold)) => {
+            Some(Request::Hold { hold, quiet }) => {
+                hold_quiet = quiet;
                 let until = std::time::Instant::now() + hold;
                 loop {
                     let snapshot = look(&client)?;
                     let left = until.saturating_duration_since(std::time::Instant::now());
-                    if told.as_ref() != Some(&snapshot.standing(told.as_ref())) || left.is_zero() {
+                    if told.as_ref() != Some(&snapshot.standing(told.as_ref(), hold_quiet))
+                        || left.is_zero()
+                    {
                         break snapshot;
                     }
                     // The client asks again to have its answer now, as when the phone is picked up.
@@ -381,7 +448,7 @@ fn serve_with(
                 }
             }
         };
-        told = Some(snapshot.standing(told.as_ref()));
+        told = Some(snapshot.standing(told.as_ref(), hold_quiet));
         if client.supports(THEME) {
             let theme = crate::config::ThemeReport::read();
             if theme.is_some() && theme != told_theme {
@@ -817,6 +884,9 @@ mod tests {
             projects: Vec::new(),
             sessions: serde_json::json!([]),
             agents: Vec::new(),
+            quiet: Vec::new(),
+            person_idle: Some(Duration::ZERO),
+            looked_at: Vec::new(),
         })
         .unwrap();
         assert_eq!(empty, serde_json::json!({ "sessions": [] }));
@@ -971,7 +1041,14 @@ mod tests {
 
     fn hold(client: &mut Channel, seconds: u32) {
         client.write_all(b"w").unwrap();
-        write_message(client, &HoldQuery { seconds }).unwrap();
+        write_message(
+            client,
+            &HoldQuery {
+                seconds,
+                quiet: false,
+            },
+        )
+        .unwrap();
     }
 
     /// A sleeping phone hears of an agent that needs it because the host answers by itself. It is
@@ -1023,6 +1100,9 @@ mod tests {
                         agents,
                         projects: Vec::new(),
                         theme: None,
+                        quiet: Vec::new(),
+                        person_idle: None,
+                        looked_at: Vec::new(),
                     })
                 },
             )
@@ -1065,6 +1145,113 @@ mod tests {
         assert_eq!(answer(&mut client).len(), 1);
 
         hold(&mut client, 600);
+        drop(client);
+        host.join().unwrap().unwrap();
+    }
+
+    /// Someone sits at the computer when an agent finishes. The phone sleeps until it is time to
+    /// say so, and learns of it at once when it asks, with a word to keep quiet.
+    #[test]
+    fn a_held_snapshot_waits_for_an_agent_that_is_kept_quiet() {
+        use crate::session::protocol::AgentState;
+        let agent = |state, seen, age: u64| {
+            serde_json::from_value::<crate::session::protocol::AgentSummary>(serde_json::json!({
+                "session": "dev",
+                "reference": {
+                    "pane": {
+                        "session_instance": crate::session::protocol::SessionInstanceId::for_test("dev"),
+                        "pane_id": 1,
+                        "generation": 1,
+                    },
+                    "incarnation": 1,
+                },
+                "agent": "claude",
+                "label": "Claude Code",
+                "state": state,
+                "completions": 1,
+                "seen": seen,
+                "changed_at": crate::runtime_metrics::unix_time_millis() - age,
+            }))
+            .unwrap()
+        };
+        let idle = Some(Duration::from_secs(300));
+        let attended = Arc::new(Mutex::new(Vec::new()));
+        let looked_at = attended.clone();
+        // The agent, unless the session is too busy to say, and how long the person is idle.
+        let current = Arc::new(Mutex::new((
+            Some(agent(AgentState::Working, 1, 60_000)),
+            idle,
+        )));
+        let (looked, looks) = mpsc::channel();
+        let (host_in, client_out) = std::io::pipe().unwrap();
+        let (client_in, mut host_out) = std::io::pipe().unwrap();
+        let shown = current.clone();
+        let host = std::thread::spawn(move || {
+            serve_with(
+                host_in,
+                &mut host_out,
+                Duration::from_secs(5),
+                || {},
+                Duration::from_millis(5),
+                |_| {
+                    let (agent, person_idle) = shown.lock().unwrap().clone();
+                    let _ = looked.send(());
+                    Ok(Snapshot {
+                        sessions: serde_json::json!([]),
+                        busy: Vec::from_iter(agent.is_none().then(|| "dev".into())),
+                        agents: Vec::from_iter(agent),
+                        projects: Vec::new(),
+                        theme: None,
+                        quiet: Vec::new(),
+                        person_idle,
+                        looked_at: looked_at.lock().unwrap().clone(),
+                    })
+                },
+            )
+        });
+        let mut client = Channel(client_in, client_out);
+        assert!(handshake(&mut client).unwrap().supports(QUIET));
+        let ask = |client: &mut Channel| {
+            client.write_all(b"w").unwrap();
+            let query = HoldQuery {
+                seconds: 600,
+                quiet: true,
+            };
+            write_message(client, &query).unwrap();
+        };
+        let answer = |client: &mut Channel| {
+            let told = read_message::<Snapshot>(client).unwrap();
+            (told.agents[0].state, told.quiet.len())
+        };
+        ask(&mut client);
+        assert_eq!(answer(&mut client), (AgentState::Working, 0));
+
+        ask(&mut client);
+        let done = agent(AgentState::Done, 0, 1_000);
+        for shown in [(Some(done.clone()), idle), (None, None), (Some(done), idle)] {
+            *current.lock().unwrap() = shown;
+            while looks.try_recv().is_ok() {}
+            for _ in 0..3 {
+                looks.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        }
+        // Whoever asks meanwhile hears of it, so the held answer was still to come.
+        client.write_all(b"?").unwrap();
+        assert_eq!(answer(&mut client), (AgentState::Done, 1));
+        assert_eq!(answer(&mut client), (AgentState::Done, 1));
+
+        // Told quietly before, it is news when nobody reacted.
+        ask(&mut client);
+        *current.lock().unwrap() = (Some(agent(AgentState::Done, 0, 50_000)), idle);
+        assert_eq!(answer(&mut client), (AgentState::Done, 0));
+
+        // One that waits long since is kept quiet for good once they looked at it.
+        let blocked = agent(AgentState::Blocked, 1, 600_000);
+        *attended.lock().unwrap() = vec![blocked.reference.clone()];
+        *current.lock().unwrap() = (Some(blocked), None);
+        client.write_all(b"?").unwrap();
+        assert_eq!(answer(&mut client), (AgentState::Blocked, 1));
+
         drop(client);
         host.join().unwrap().unwrap();
     }
@@ -1112,6 +1299,9 @@ mod tests {
                         agents: vec![shown.lock().unwrap().clone()],
                         projects: Vec::new(),
                         theme: None,
+                        quiet: Vec::new(),
+                        person_idle: None,
+                        looked_at: Vec::new(),
                     })
                 },
             )

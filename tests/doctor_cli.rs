@@ -203,6 +203,8 @@ fn doctor_counts_session_replies_and_snapshots_and_keeps_stale_entries() {
         (
             "secret-session-running",
             ServerMessage::SessionInfo {
+                person_idle_ms: None,
+                looked_at: Vec::new(),
                 capabilities: None,
                 agents: vec![],
                 projects: vec![],

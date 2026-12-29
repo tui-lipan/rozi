@@ -52,6 +52,7 @@ fn background(
 fn sent_messages(sent: &Receiver<ClientOutbound>) -> Vec<ClientMessage> {
     sent.try_iter()
         .filter_map(|outbound| match outbound {
+            ClientOutbound::Control(ClientMessage::ReportPresence { .. }) => None,
             ClientOutbound::Control(message) => Some(message),
             _ => None,
         })

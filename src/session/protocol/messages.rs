@@ -538,6 +538,18 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runs: Option<u64>,
     },
+    /// Whether the person is at this client. Sent when its focus changes, and about once a second
+    /// while they do something in it.
+    ReportPresence {
+        /// `None` for a terminal that has not told whether it has focus.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        focused: Option<bool>,
+        /// How long ago they last did something in it.
+        idle_ms: u64,
+        /// The agents that wait for an answer, or failed, in a pane they just used.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        looked_at: Vec<super::AgentRef>,
+    },
     /// Any `type` this build does not know: a request from a newer peer that skipped the send gate.
     ///
     /// Decoded so the connection survives, answered with
@@ -848,6 +860,14 @@ pub enum ServerMessage {
         /// Present only when [`super::PROJECT_SUMMARIES`] was negotiated.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         projects: Vec<super::ProjectSummary>,
+        /// How long ago the person last did something in a client of this session that has focus.
+        /// Missing when none has, and unless [`super::Capability::Presence`] was negotiated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person_idle_ms: Option<u64>,
+        /// The agents someone looked at since they began to wait or failed. Gated as
+        /// `person_idle_ms` is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        looked_at: Vec<super::AgentRef>,
         session: String,
         panes: usize,
         clients: u32,
@@ -1220,6 +1240,7 @@ impl ClientMessage {
                 Some(super::Capability::SessionPublish)
             }
             ClientMessage::MarkAgentSeen { .. } => Some(super::Capability::AgentSeen),
+            ClientMessage::ReportPresence { .. } => Some(super::Capability::Presence),
             ClientMessage::ReportAgentSession { .. } => {
                 Some(super::Capability::AgentSessionReports)
             }
@@ -1258,6 +1279,7 @@ impl ClientMessage {
             | ClientMessage::Pong { .. }
             | ClientMessage::Detach
             | ClientMessage::SetParked { .. }
+            | ClientMessage::ReportPresence { .. }
             | ClientMessage::PrepareHandoff { .. }
             | ClientMessage::CommitHandoff { .. }
             | ClientMessage::DepartForHandoff { .. }

@@ -3053,6 +3053,40 @@
           "type": "object"
         },
         {
+          "description": "Whether the person is at this client. Sent when its focus changes, and about once a second\nwhile they do something in it.",
+          "properties": {
+            "focused": {
+              "description": "`None` for a terminal that has not told whether it has focus.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "idle_ms": {
+              "description": "How long ago they last did something in it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "looked_at": {
+              "description": "The agents that wait for an answer, or failed, in a pane they just used.",
+              "items": {
+                "$ref": "#/$defs/AgentRef"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "report-presence",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "idle_ms"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any `type` this build does not know: a request from a newer peer that skipped the send gate.\n\nDecoded so the connection survives, answered with\n[`super::UNSUPPORTED_MESSAGE_ERROR_CODE`], and never sent.",
           "properties": {
             "type": {
@@ -8354,6 +8388,13 @@
               ],
               "description": "The answering server's [`super::SessionInstanceId`]. A pane finds its own server by it\nwhen it has no UI to ask: a session name can be reused or renamed, an instance cannot.\nMissing on servers that predate it, which a caller must treat as \"not mine\"."
             },
+            "looked_at": {
+              "description": "The agents someone looked at since they began to wait or failed. Gated as\n`person_idle_ms` is.",
+              "items": {
+                "$ref": "#/$defs/AgentRef"
+              },
+              "type": "array"
+            },
             "origin": {
               "$ref": "#/$defs/SessionOrigin"
             },
@@ -8361,6 +8402,15 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "person_idle_ms": {
+              "description": "How long ago the person last did something in a client of this session that has focus.\nMissing when none has, and unless [`super::Capability::Presence`] was negotiated.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "projects": {
               "description": "Present only when [`super::PROJECT_SUMMARIES`] was negotiated.",
@@ -11181,6 +11231,7 @@
     "native-pane-snapshot-1",
     "pane-fit",
     "pane-program-title",
+    "presence",
     "project-summaries",
     "remote-asker-address",
     "runtime-metrics",

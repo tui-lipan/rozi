@@ -5,6 +5,7 @@ pub mod discovery;
 pub mod headless;
 pub mod naming;
 pub mod origin;
+pub(crate) mod presence;
 pub mod protocol;
 pub(crate) mod queue;
 pub mod remote;

@@ -1362,6 +1362,14 @@ impl SessionServer {
                 self.handle_set_control_takeover(client_id, allowed)
             }
             ClientMessage::SetParked { parked } => self.handle_set_parked(client_id, parked),
+            ClientMessage::ReportPresence {
+                focused,
+                idle_ms,
+                looked_at,
+            } => {
+                self.note_presence(client_id, focused, idle_ms, looked_at);
+                Vec::new()
+            }
             ClientMessage::GrantControl { to } => self.handle_grant_control(client_id, to),
             ClientMessage::DeclineControl { to } => self.handle_decline_control(client_id, to),
             ClientMessage::EvictClient { target } => self.handle_evict_client(client_id, target),
@@ -2105,10 +2113,18 @@ impl SessionServer {
         } else {
             Vec::new()
         };
+        let (person_idle_ms, looked_at) =
+            if !is_guest && capabilities.supports(protocol::Capability::Presence) {
+                (self.person_idle_ms(), self.looked_at())
+            } else {
+                (None, Vec::new())
+            };
         vec![(
             Target::Sender,
             ServerMessage::SessionInfo {
                 capabilities: Some(capabilities),
+                person_idle_ms,
+                looked_at,
                 agents,
                 projects,
                 session,

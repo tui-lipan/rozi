@@ -1090,6 +1090,21 @@ impl SessionClient {
         self.send_control(ClientMessage::MarkAgentSeen { reference, runs });
     }
 
+    /// Tell the session server whether the person is at this client, and which waiting agents they
+    /// just looked at.
+    pub fn report_presence(
+        &self,
+        focused: Option<bool>,
+        idle: Duration,
+        looked_at: Vec<protocol::AgentRef>,
+    ) {
+        self.send_control(ClientMessage::ReportPresence {
+            focused,
+            idle_ms: u64::try_from(idle.as_millis()).unwrap_or(u64::MAX),
+            looked_at,
+        });
+    }
+
     /// Replace one publisher's rows in a pane; an empty list withdraws them.
     #[allow(clippy::too_many_arguments)]
     pub fn report_pane_rows(

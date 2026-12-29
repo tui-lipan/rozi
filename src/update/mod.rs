@@ -75,6 +75,7 @@ fn post_update_kind(msg: &Msg) -> PostUpdateKind {
     } else if matches!(
         msg,
         Msg::TerminalPresented(_)
+            | Msg::PersonActed
             | Msg::SessionIgnored
             | Msg::SessionRuntimeMetrics { .. }
             | Msg::SessionPaneHistorySnapshot { .. }
@@ -665,6 +666,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::EndPanSpatial => crate::ops::spatial::end_pan(ctx),
         Msg::FocusPane(id) => panes::focus_pane(ctx, id),
         Msg::HoverPane(id, mods) => panes::hover_pane(ctx, id, mods),
+        Msg::PersonActed => {
+            crate::ops::presence::acted(&mut ctx.state);
+            Update::none()
+        }
         Msg::BeginMove(id, rect, x, y, width, height, modified) => {
             panes::begin_move(ctx, id, rect, x, y, width, height, modified)
         }

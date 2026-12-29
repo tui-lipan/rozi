@@ -31,6 +31,20 @@
   "effective_protocol": 1,
   "has_layout": false,
   "instance": "example",
+  "looked_at": [
+    {
+      "incarnation": 1,
+      "pane": {
+        "generation": 1,
+        "pane_id": 1,
+        "session_instance": "example"
+      },
+      "slot": {
+        "id": "example",
+        "publisher": "example"
+      }
+    }
+  ],
   "origin": {
     "profile": "example",
     "worktree": {
@@ -38,6 +52,7 @@
     }
   },
   "panes": 1,
+  "person_idle_ms": 1,
   "projects": [
     {
       "branch": "example",

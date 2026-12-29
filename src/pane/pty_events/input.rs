@@ -389,6 +389,7 @@ pub(crate) fn handle_pane_mouse(
     if crate::ops::spatial::is_preview(&ctx.state, id) {
         return Update::none();
     }
+    crate::ops::presence::acted(&mut ctx.state);
     // A pane running mouse tracking consumes forwarded events before this pane's `MouseRegion`.
     // The framework bubbles a left press that only focuses the terminal, but other focus-bearing
     // reports (right press, drag, scroll) arrive here after it has moved its own focus. Reconciling

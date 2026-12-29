@@ -102,6 +102,11 @@ pub(crate) struct HostMetadata {
     pub sessions: Vec<DiscoveredSession>,
     pub agents: Vec<crate::session::protocol::AgentSummary>,
     pub projects: Vec<crate::session::protocol::ProjectSummary>,
+    /// How long ago the person last did something in a rozi that has focus, whichever session it
+    /// shows. `None` when none has.
+    pub person_idle: Option<Duration>,
+    /// The waiting agents someone looked at.
+    pub looked_at: Vec<crate::session::protocol::AgentRef>,
 }
 
 /// A busy endpoint gave no semantic answer this poll. Keep its last agent summaries until it
@@ -506,6 +511,9 @@ pub(crate) struct ProbedSession {
     pub row: DiscoveredSession,
     pub agents: Vec<crate::session::protocol::AgentSummary>,
     pub projects: Vec<crate::session::protocol::ProjectSummary>,
+    pub person_idle: Option<Duration>,
+    /// The waiting agents someone looked at.
+    pub looked_at: Vec<crate::session::protocol::AgentRef>,
 }
 
 /// Every live local session plus the agents inside them, in one probe each.
@@ -523,6 +531,12 @@ pub(crate) fn discover_host_metadata() -> std::io::Result<HostMetadata> {
         metadata.sessions.push(probed.row);
         metadata.agents.append(&mut probed.agents);
         metadata.projects.append(&mut probed.projects);
+        metadata.looked_at.append(&mut probed.looked_at);
+        metadata.person_idle = metadata
+            .person_idle
+            .into_iter()
+            .chain(probed.person_idle)
+            .min();
     }
     push_restorable_sessions(
         &mut metadata.sessions,
@@ -624,6 +638,8 @@ struct QueryAnswer {
     origin: crate::session::origin::SessionOrigin,
     agents: Vec<crate::session::protocol::AgentSummary>,
     projects: Vec<crate::session::protocol::ProjectSummary>,
+    person_idle: Option<Duration>,
+    looked_at: Vec<crate::session::protocol::AgentRef>,
     /// `None` from a server that predates reporting it, as well as from one we cannot speak to.
     instance: Option<crate::session::protocol::SessionInstanceId>,
     /// The error code a server answered with instead, such as `protocol-mismatch`.
@@ -643,6 +659,8 @@ impl QueryAnswer {
             origin: Default::default(),
             agents: Vec::new(),
             projects: Vec::new(),
+            person_idle: None,
+            looked_at: Vec::new(),
             instance: None,
             refusal: None,
             refused_by: None,
@@ -691,6 +709,8 @@ fn query_status_within(
             origin,
             agents,
             projects,
+            person_idle_ms,
+            looked_at,
             instance,
             ..
         } => Ok(QueryAnswer {
@@ -705,6 +725,8 @@ fn query_status_within(
             origin,
             agents,
             projects,
+            person_idle: person_idle_ms.map(Duration::from_millis),
+            looked_at,
             instance,
             refusal: None,
             refused_by: None,
@@ -984,6 +1006,8 @@ fn probe_session_endpoint(
         origin,
         agents,
         projects,
+        person_idle,
+        looked_at,
         ..
     } = match endpoint.connect() {
         Ok(mut stream) => match query_status(name, &mut stream, capabilities) {
@@ -1029,6 +1053,8 @@ fn probe_session_endpoint(
         },
         agents,
         projects,
+        person_idle,
+        looked_at,
     })
 }
 

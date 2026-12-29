@@ -417,7 +417,7 @@ fn panel(ctx: &Context<AppRoot>, panel: usize) -> Element {
     let theme = &ctx.state.theme;
     let hover_bg = strip.elevate_by(0.08);
     let hover_style = Style::new()
-        .fg(crate::ops::theme::chrome_label_fg(theme, hover_bg))
+        .fg(crate::ops::theme::tab_strip_fg(theme, hover_bg))
         .bg(hover_bg);
     let tab_caps = ctx
         .state
@@ -443,7 +443,7 @@ fn panel(ctx: &Context<AppRoot>, panel: usize) -> Element {
         .empty_text_style(super::fg_only(&ctx.state.theme.muted))
         .style(
             Style::new()
-                .fg(crate::ops::theme::chrome_label_fg(theme, strip))
+                .fg(crate::ops::theme::tab_strip_fg(theme, strip))
                 .bg(strip),
         )
         .active_style(crate::view::active_tab_style(theme, false))

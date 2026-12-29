@@ -158,8 +158,9 @@ The style tables are `primary`, `accent`, `selection`, `text_selection`, `focus`
 and `muted`. Each accepts the [style fields](#style-fields) below.
 
 `primary` is ordinary text. `accent` covers focus, active state, and highlights. Headers, directory
-names, and section titles use `rozi.header` when set. Custom themes otherwise inherit the header
-color from the Rozi preset or use the finished accent for other presets.
+names, and section titles inherit the preset's header color. For example, Dracula pairs cyan
+headings with purple highlights. Setting `[accent]` also changes the header outside the two rozi
+presets. Set `rozi.header` to choose a separate color.
 
 The other top-level fields are:
 
@@ -224,12 +225,15 @@ These settings leave the terminal palette and text selection unchanged.
 
 | Color | Controls | Default |
 | --- | --- | --- |
-| `header` | Headings, directories and section titles | Inherited rozi header or accent |
+| `header` | Headings, directories and section titles | Preset header or custom accent |
 | `pane_focus` | Focused pane border and highlighted title bar | `border_active` |
 | `tab_active` | Active sidebar, picker and workspace tabs | `border_active` |
 | `workspace_active` | Active workspace tab only | `tab_active` |
 | `picker_selection` | Selected picker and context menu rows, focused dialog buttons and the sidebar keyboard cursor tint | `border_active` |
-| `label` | Preferred text color for tabs and badges, adjusted for contrast | `surface.menu` |
+| `label` | Preferred text color for tabs and badges, adjusted for contrast | `surface.backdrop` on active tabs and badges, `surface.menu` on inactive tabs |
+
+Active tabs, badges and selected picker rows fall back to black or white if the preferred text
+color has too little contrast. The `label` setting leaves picker rows unchanged.
 
 Actions awaiting confirmation keep their warning or error color. Use `[input.focus]` to style
 the focused search field separately from the selected row.

@@ -164,11 +164,14 @@ fn parse_custom_theme(source: &str) -> tui_lipan::Result<Theme> {
         .map_err(|error| theme_error(format!("[rozi]: {error}")))?
         .unwrap_or_default();
 
+    // Let an explicit accent continue to supply custom headers outside the Rozi pair.
+    let inherit_header = !table.contains_key("accent");
     let mut theme = resolve_theme_table(
         table,
         custom_theme_base(),
         |name| match ThemePreset::parse(name) {
             Some(preset @ (ThemePreset::ROZI | ThemePreset::ROZI_LIGHT)) => Some(preset.theme()),
+            Some(preset) if inherit_header => Some(preset.theme()),
             _ => None,
         },
     )?;
@@ -344,6 +347,23 @@ mod tests {
         assert_eq!(
             chrome.pane_focus_gradient.unwrap().color_at(1.0),
             Color::Rgb(232, 167, 122)
+        );
+    }
+
+    #[test]
+    fn custom_themes_can_inherit_or_override_a_secondary_header() {
+        let header = |source: &str| {
+            let theme = parse_custom_theme(source).unwrap();
+            crate::state::rozi_style(&theme).resolved_fg().unwrap()
+        };
+        assert_eq!(header("extends = 'dracula'"), Color::hex_u24(0x8BE9FD));
+        assert_eq!(
+            header("extends = 'dracula'\n[accent]\nfg = '#AABBCC'"),
+            Color::hex_u24(0xAABBCC)
+        );
+        assert_eq!(
+            header("extends = 'dracula'\n[rozi]\nheader = '#AABBCC'"),
+            Color::hex_u24(0xAABBCC)
         );
     }
 

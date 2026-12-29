@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use crate::pane::id::PaneId;
+use crate::state::SettingsAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TutorialStage {
@@ -45,6 +46,22 @@ impl TutorialSetupRow {
         Self::DropPreview,
         Self::FocusOnHover,
     ];
+
+    /// The Settings row that changes the same thing, whose description this row shares.
+    pub fn setting(self) -> SettingsAction {
+        match self {
+            Self::Theme => SettingsAction::Theme,
+            Self::Borders => SettingsAction::CycleBorderMode,
+            Self::Titlebar => SettingsAction::ChooseTitlebar,
+            Self::NerdIcons => SettingsAction::ToggleNerdIcons,
+            Self::Animations => SettingsAction::ToggleAnimations,
+            Self::Sounds => SettingsAction::ToggleSoundEnabled,
+            Self::WorkbarPosition => SettingsAction::ChooseWorkbar,
+            Self::WorkbarGap => SettingsAction::ToggleWorkbarGap,
+            Self::DropPreview => SettingsAction::ToggleDropPreview,
+            Self::FocusOnHover => SettingsAction::ToggleFocusOnHover,
+        }
+    }
 
     pub fn index(self) -> usize {
         Self::ALL

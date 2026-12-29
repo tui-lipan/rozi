@@ -1665,9 +1665,9 @@ mod app_tests {
                     .dispatch(Msg::Tutorial(TutorialMsg::StartSetup))
                     .unwrap();
                 for (row, ending) in [
-                    (TutorialSetupRow::Theme, "every theme."),
-                    (TutorialSetupRow::WorkbarGap, "at the bottom)."),
-                    (TutorialSetupRow::FocusOnHover, "and keyboard."),
+                    (TutorialSetupRow::Theme, "print."),
+                    (TutorialSetupRow::WorkbarGap, "the panes."),
+                    (TutorialSetupRow::FocusOnHover, "without clicking."),
                 ] {
                     backend
                         .dispatch(Msg::Tutorial(TutorialMsg::SetupSelect(row)))

@@ -2065,7 +2065,7 @@ mod tests {
                 x: 0,
                 y: 0,
                 w: 100,
-                h: 44,
+                h: 50,
             });
             backend.state_mut().config.animations.picker =
                 crate::layout::anim::PickerAnimationStyle::Off;

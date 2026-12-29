@@ -30,6 +30,8 @@ single command, needs keystrokes, or its result is what the screen looks like.
 | Ask the user to choose or type something, or report a result | `pick`, `prompt`, `notify`, `status` |
 | React to panes exiting or changing status | `subscribe` |
 | Do any of this on another machine | `--remote <HOST> --session <NAME>` |
+| Open a remote web app or API on this machine | [`ports forward`](#forward-remote-ports) |
+| Reach an agent on a trusted peer, even behind NAT | [`--peer <PEER> --session <NAME>`](#agents-on-a-trusted-peer) |
 
 Your own detached session needs no running UI and works from any shell where `rozi` is installed,
 inside Rozi or not. Only the user's own panes need the checks below.
@@ -189,6 +191,7 @@ rozi split [COMMAND]
 rozi split --title Tests --argv cargo test -- --nocapture
 rozi split --target <PANE_ID> --split-ratio 0.3 --argv cargo test   # split that pane, new pane 30%
 rozi split --direction down --argv cargo test                       # below, whatever its shape
+rozi split --title API --keep-open --argv npm run dev               # keep its output if it exits
 ```
 
 By default, `split` does **not** move focus. Its JSON reply carries the new pane's id in `data.id`;
@@ -205,6 +208,10 @@ A split divides a pane as splitting it by hand would:
   order.
 - `--split-ratio` sets the new pane's share. It and `--direction` are refused with `unsupported`
   outside Dwindle or when the pane would be a lone tile.
+
+A pane closes when its program exits, taking the output with it. Pass `--keep-open` for a server,
+build, or anything that may crash, so you can still capture what it printed. `--argv` takes
+everything after it, so put every option of `split` before it.
 
 ### Show the user a preview
 
@@ -240,6 +247,9 @@ rozi sessions kill agent-<TASK>
   user's session picker.
 - Pick a name that says what the session is for. If the name is already running the command fails:
   choose another name rather than reusing a session you did not create.
+- Pass `split --size 120x36` when the terminal size matters, such as for tests and screenshots. A
+  pane no UI draws keeps that size, up to 1000 cells per side, so a tall one captures a program's
+  whole screen at once. Open another pane to test another size.
 - Kill the session when you are done, unless the user wants to keep it.
 
 A pane created this way receives `ROZI`, `ROZI_PANE`, and `ROZI_BIN`, but no `ROZI_SOCKET`,
@@ -256,6 +266,7 @@ the screen or typing into an agent pane with `send-keys`:
 
 ```bash
 rozi agents list --format json
+rozi agents list --all --format json    # every session and connected host; needs a UI
 rozi agents get --target <PANE_ID> --format json
 rozi agents read --target <PANE_ID> --scrollback 200
 rozi agents wait --target <PANE_ID> --until quiescent --timeout 2m
@@ -434,6 +445,10 @@ rozi pane swap --target <PANE_ID> --with <PANE_ID>
 rozi pane close --target <PANE_ID>
 ```
 
+- The layouts are `dwindle` (each new pane splits another), `master` (one large pane on the left, the
+  rest stacked on the right), `grid`, `columns`, `rows`, `scrollable` (full-height columns on a
+  strip wider than the screen), `monocle` (one pane at a time), and `spatial` (tiles placed freely
+  on a canvas).
 - Each ratio works only with the layout that uses it; anything else fails with `unsupported`.
 - Writes set a state, so repeating one returns `changed:false`.
 - Pass the `revision` from `layout get` as `--if-revision`. A layout someone changed meanwhile
@@ -510,8 +525,16 @@ rozi sessions list --format json
 rozi sessions attach <NAME> [--read-only | --follow | --take-control]
 rozi sessions new <NAME> [--profile <PROFILE> | --cwd <DIR>]
 rozi sessions new <NAME> --detach [--cwd <DIR>] [--no-resurrect] [--remote <HOST>]
+rozi sessions restart <NAME>                  # start it again, ending its programs
+rozi sessions upgrade <NAME>                  # the same, from its snapshot on this rozi version
+rozi sessions share <NAME> --user <USER> [--role viewer|editor|controller]
+rozi sessions shares <NAME>
+rozi sessions unshare <NAME> --user <USER>
 rozi sessions kill <NAME>
 ```
+
+`restart` and `upgrade` end every program in the session, and `share` gives another OS account on
+the host access to it. Run them only when the user asks.
 
 `sessions attach` and `sessions new` without `--detach` open a UI, so they are for a person at a
 terminal. `sessions kill` destroys the named server and all its PTYs for every client. Never use it
@@ -530,6 +553,38 @@ rozi sessions kill <NAME> --remote <HOST>
 
 `--remote` without `--session` is refused for control commands: they address a session server,
 never the far host's UI. An older Rozi on that host reports version skew.
+
+Paths resolve on that host. Quote `~` and relative ones (`--cwd '~/src/app'`) so your own shell does
+not expand them first.
+
+### Forward remote ports
+
+To open a server running on another host here, forward its port through the user's running UI:
+
+```bash
+rozi ports forward 3000 --remote workbox                    # 127.0.0.1:3000, or a free port if taken
+rozi ports forward 8080 --remote workbox --local-port 9080
+rozi ports list --format json
+rozi ports close 3000 --remote workbox
+```
+
+Read the local port from the reply. A forward survives session switches and closes when the UI quits
+or disconnects from the host.
+
+### Agents on a trusted peer
+
+`--peer <PEER> --session <NAME>` reaches a machine configured under `[remote.peers.<PEER>]`, or one
+whose rozi is connected to this host and lets agents here write back, even behind NAT:
+
+```bash
+rozi --peer laptop --session dev agents list --format json
+rozi --peer laptop --session dev agents ask --target codex-1 --wait --timeout 30m --format text -- 'Tests pass on workbox.'
+```
+
+Such a bridge allows only `agents list`, `ask`, `await`, `request`, and `cancel`, with attachments.
+Setting up peers is up to the user, in **Agent peers…** in the command palette.
+
+### Worktrees
 
 Git worktrees live on the session host, and `--remote <HOST>` goes before `worktrees`:
 
@@ -550,6 +605,13 @@ rozi worktrees exclude [DIR]
 - In `list` JSON, a checkout's `lock` holds Git's `reason` and `stale`, which is true when the
   process the reason names has exited. Unlock only a stale lock unless the user asks: another
   agent may still be working in a checkout with a live lock.
+
+## Diagnose rozi and extend it
+
+- `rozi doctor` prints a report about the installation and configuration, safe to put in a bug
+  report. `rozi metrics` shows what a running rozi uses.
+- `rozi extensions new <ID>` creates an extension that can add commands, sidebar tabs, and actions,
+  and `rozi extensions check <PATH>` validates it. `rozi extensions list` shows the installed ones.
 
 ## Safety
 

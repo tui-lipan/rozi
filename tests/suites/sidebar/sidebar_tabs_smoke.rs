@@ -825,6 +825,17 @@ mod settings {
             b.send_key(key(KeyCode::Char('r'), KeyMods::CTRL)).unwrap();
             assert_eq!(delete_branch(), None);
             assert!(!b.state().config.worktrees.delete_branch.any());
+
+            b.send_key(key(KeyCode::Down, KeyMods::NONE)).unwrap();
+            assert!(!b.state().config.worktrees.skip_ignored_confirmation);
+            b.send_key(key(KeyCode::Enter, KeyMods::NONE)).unwrap();
+            assert!(b.state().config.worktrees.skip_ignored_confirmation);
+            assert_eq!(
+                saved()["worktrees"]["skip_ignored_confirmation"].as_bool(),
+                Some(true)
+            );
+            b.send_key(key(KeyCode::Char('r'), KeyMods::CTRL)).unwrap();
+            assert!(!b.state().config.worktrees.skip_ignored_confirmation);
         });
     }
 }

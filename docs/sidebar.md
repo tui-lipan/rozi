@@ -505,10 +505,13 @@ highlighted setting back to its default. Each change is saved to `config.toml` a
 once.
 
 A built-in tab's settings are saved in `[sidebar.settings.<tab>]`; see
-[Built-in tab settings](configuration.md#built-in-tab-settings) for the keys. Worktrees has one,
-**Delete branch on remove**, which is `[worktrees] delete_branch`, shared with the removal picker and
-the CLI. An extension tab's settings are the extension's own, saved in `[extensions.<id>]`; changing
-one restarts the extension's services.
+[Built-in tab settings](configuration.md#built-in-tab-settings) for the keys. Worktrees saves
+**Delete branch on remove** and **Skip ignored file confirmation** in
+[`[worktrees]`](configuration.md#worktrees). Both apply to the sidebar and picker. The CLI
+shares only the branch setting.
+
+An extension tab's settings are the extension's own, saved in `[extensions.<id>]`. Changing one
+restarts the extension's services.
 
 ## Custom tabs
 

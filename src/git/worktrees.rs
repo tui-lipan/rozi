@@ -278,20 +278,27 @@ impl BranchOutcome {
 /// Why a branch has no remote copy to delete, with the remote's name when it is known.
 type NoUpstream = (Option<String>, String);
 
-/// Remove a linked checkout. `force` allows removal of dirty checkouts and ignored files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RemovalMode {
+    Clean,
+    AllowIgnored,
+    Force,
+}
+
+/// Remove a linked checkout. Only `Force` allows removing uncommitted changes.
 /// `unlock_stale` first lifts a lock whose owner is gone, judged
 /// here rather than trusting the caller, and restores it if Git still refuses. Session-origin
 /// protection belongs at the RPC boundary.
 ///
-/// `delete_branch` then deletes the checkout's branch, never forced: the local branch with
-/// `git branch -d`, the remote one only when it is merged and unchanged since it was fetched. A
-/// failure there never fails the removal, which has already happened; each copy is reported as
+/// `delete_branch` then deletes merged copies of the checkout's branch. The remote copy
+/// must also be unchanged since it was fetched. A failure there never fails the removal,
+/// which has already happened. Each copy is reported as
 /// [`BranchOutcome::Deleted`] or [`BranchOutcome::Kept`]. A detached checkout has no branch, so
 /// nothing is reported.
 pub fn remove(
     cwd: &Path,
     path: &Path,
-    force: bool,
+    mode: RemovalMode,
     unlock_stale: bool,
     delete_branch: BranchDeletion,
 ) -> Result<Vec<BranchOutcome>, String> {
@@ -308,14 +315,16 @@ pub fn remove(
     {
         return Err(locked_error(lock));
     }
-    if !force && let Some(warning) = ignored_files(Path::new(&worktree.path))? {
+    if mode == RemovalMode::Clean
+        && let Some(warning) = ignored_files(Path::new(&worktree.path))?
+    {
         return Err(format!("{warning}. Move them out or use --force"));
     }
     if worktree.lock.is_some() {
         unlock_path(cwd, &worktree.path)?;
     }
     let mut args = argv(&["worktree", "remove"]);
-    if force {
+    if mode == RemovalMode::Force {
         args.push("--force".into());
     }
     args.push("--".into());
@@ -336,13 +345,21 @@ pub fn remove(
 
 /// Only a positive finding can take an item out of the queue. An unavailable
 /// check leaves all decisions to the normal guarded removal.
-pub(crate) fn removal_warning(cwd: &Path, path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn removal_warning(
+    cwd: &Path,
+    path: &Path,
+    allow_ignored: bool,
+) -> Result<Option<String>, String> {
     let tree = linked_worktree(cwd, path)?;
     let path = Path::new(&tree.path);
     if !path.try_exists().map_err(|err| err.to_string())? {
         return Ok(None);
     }
-    let ignored = ignored_files(path)?;
+    let ignored = if allow_ignored {
+        None
+    } else {
+        ignored_files(path)?
+    };
     let changes = command::checked(
         path,
         &argv(&[
@@ -465,11 +482,8 @@ fn remote_copy(upstream: &Result<String, NoUpstream>) -> BranchCopy {
     }
 }
 
-/// Delete a local branch unless Git finds it unmerged.
 fn delete_merged_branch(cwd: &Path, branch: &str) -> BranchOutcome {
-    let mut args = argv(&["branch", "-d", "--"]);
-    args.push(branch.into());
-    match command::checked(cwd, &args, WORKTREE_MUTATION_TIMEOUT) {
+    match delete_local_branch(cwd, branch) {
         Ok(_) => BranchOutcome::Deleted {
             branch: branch.to_string(),
             copy: BranchCopy::Local,
@@ -480,6 +494,66 @@ fn delete_merged_branch(cwd: &Path, branch: &str) -> BranchOutcome {
             reason: first_line(&message),
         },
     }
+}
+
+/// Keep Git's normal upstream and worktree protections. Only a merge refusal can be
+/// reconsidered, e.g. after the host deleted a squash-merged PR's upstream.
+fn delete_local_branch(cwd: &Path, branch: &str) -> Result<(), String> {
+    let result = command::run_with_env(
+        cwd,
+        &argv(&["branch", "-d", "--", branch]),
+        &[("LC_ALL".into(), "C".into())],
+        WORKTREE_MUTATION_TIMEOUT,
+    )?;
+    if result.status == Some(0) {
+        return Ok(());
+    }
+    let message = git_error(&result);
+    if result.status != Some(1) || !message.contains("not fully merged") {
+        return Err(message);
+    }
+    let reference = format!("refs/heads/{branch}");
+    let tip = branch_tip(cwd, &reference)?;
+    if unmerged_reason(cwd, None, branch, &tip).is_some() {
+        return Err(message);
+    }
+
+    // The PR lookup may have taken seconds. Recheck occupancy and atomically compare
+    // the ref with the exact commit we verified, even if a writer races the deletion.
+    if list(cwd)?
+        .iter()
+        .any(|tree| tree.branch.as_deref() == Some(branch))
+    {
+        return Err("it is checked out in another worktree".into());
+    }
+    command::checked(
+        cwd,
+        &argv(&["update-ref", "--no-deref", "-d", &reference, &tip]),
+        WORKTREE_MUTATION_TIMEOUT,
+    )?;
+    // Match branch -d's cleanup of the upstream for a future branch of the same name.
+    let _ = command::checked(
+        cwd,
+        &argv(&[
+            "config",
+            "--local",
+            "--remove-section",
+            &format!("branch.{branch}"),
+        ]),
+        WORKTREE_LIST_TIMEOUT,
+    );
+    Ok(())
+}
+
+fn branch_tip(cwd: &Path, reference: &str) -> Result<String, String> {
+    let args = argv(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{reference}^{{commit}}"),
+    ]);
+    let output = command::checked(cwd, &args, WORKTREE_LIST_TIMEOUT)?;
+    Ok(String::from_utf8_lossy(&output).trim().to_string())
 }
 
 /// The remote a branch tracks, when it tracks a same-named branch there. Deleting a differently
@@ -530,8 +604,7 @@ fn remote_has_branch(cwd: &Path, remote: &str, branch: &str) -> bool {
     command::checked_remote(cwd, &args).map_or(true, |output| !output.trim_ascii().is_empty())
 }
 
-/// Delete `branch` on `remote` when the fetched tip is merged into the primary checkout's `HEAD`,
-/// or a merged pull request ended at it.
+/// Delete `branch` on `remote` when the fetched tip is merged, including by squash.
 /// The push only goes through while the remote still has that tip, so commits pushed since the
 /// last fetch are never lost.
 fn push_remote_branch_delete(cwd: &Path, branch: &str, remote: String) -> BranchOutcome {
@@ -543,12 +616,9 @@ fn push_remote_branch_delete(cwd: &Path, branch: &str, remote: String) -> Branch
         },
         reason,
     };
-    let mut args = argv(&["rev-parse", "--verify", "--quiet"]);
-    args.push(format!("{tracking}^{{commit}}").into());
-    let Ok(output) = command::checked(cwd, &args, WORKTREE_LIST_TIMEOUT) else {
+    let Ok(tip) = branch_tip(cwd, &tracking) else {
         return kept("it has not been fetched".to_string());
     };
-    let tip = String::from_utf8_lossy(&output).trim().to_string();
 
     let mut args = argv(&["merge-base", "--is-ancestor"]);
     args.push(tip.clone().into());
@@ -556,7 +626,7 @@ fn push_remote_branch_delete(cwd: &Path, branch: &str, remote: String) -> Branch
     match command::run(cwd, &args, WORKTREE_LIST_TIMEOUT) {
         Ok(output) if output.status == Some(0) => {}
         Ok(output) if output.status == Some(1) => {
-            if let Some(reason) = unmerged_reason(cwd, &remote, branch, &tip) {
+            if let Some(reason) = unmerged_reason(cwd, Some(&remote), branch, &tip) {
                 return kept(reason);
             }
         }
@@ -580,16 +650,56 @@ fn push_remote_branch_delete(cwd: &Path, branch: &str, remote: String) -> Branch
     }
 }
 
-/// Why a remote tip that is not an ancestor of `HEAD` still counts as unmerged, or `None` when a
-/// merged pull request ended at exactly that tip, as a squash or rebase merge leaves it.
-fn unmerged_reason(cwd: &Path, remote: &str, branch: &str, tip: &str) -> Option<String> {
+/// A squash commit has the same nonempty change as the entire branch. Compare raw
+/// paths, modes and full before/after object IDs, including binary files. Neither
+/// whitespace normalization nor a partial match is safe evidence for deletion.
+fn exact_squash(cwd: &Path, tip: &str) -> bool {
+    let raw = [
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-color",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+    ];
+    let mut diff = argv(&["diff", "--merge-base"]);
+    diff.extend(argv(&raw));
+    diff.extend(argv(&["HEAD", tip, "--"]));
+    let Ok(changes) = command::checked(cwd, &diff, WORKTREE_LIST_TIMEOUT) else {
+        return false;
+    };
+    if changes.is_empty() || changes.len() == command::CAPTURE_LIMIT {
+        return false;
+    }
+
+    // Without -z, Git quotes unusual paths, so NUL separates whole commits.
+    let mut log = argv(&["log", "--format=%x00", "--no-merges", "--max-count=256"]);
+    log.extend(argv(&raw));
+    log.extend(argv(&[&format!("{tip}..HEAD"), "--"]));
+    command::checked(cwd, &log, WORKTREE_LIST_TIMEOUT).is_ok_and(|history| {
+        history.len() < command::CAPTURE_LIMIT
+            && history
+                .split(|byte| *byte == 0)
+                .any(|commit| commit.trim_ascii_start() == changes)
+    })
+}
+
+/// A squash or rebase merge can leave no ancestry. Check the local history first,
+/// then ask about a merged pull request ending at this exact tip.
+fn unmerged_reason(cwd: &Path, remote: Option<&str>, branch: &str, tip: &str) -> Option<String> {
     const UNMERGED: &str = "it is not merged into the primary checkout";
-    // Only a hosted remote has pull requests to ask about.
-    let mut args = argv(&["remote", "get-url", "--"]);
-    args.push(remote.into());
-    let hosted = command::checked(cwd, &args, WORKTREE_LIST_TIMEOUT).is_ok_and(|url| {
-        super::pull_requests::url_owner(String::from_utf8_lossy(&url).trim()).is_some()
-    });
+    if exact_squash(cwd, tip) {
+        return None;
+    }
+    let hosted = match remote {
+        None => super::pull_requests::has_hosted_remote(cwd).unwrap_or(false),
+        Some(remote) => {
+            let args = argv(&["remote", "get-url", "--", remote]);
+            command::checked(cwd, &args, WORKTREE_LIST_TIMEOUT).is_ok_and(|url| {
+                super::pull_requests::url_owner(String::from_utf8_lossy(&url).trim()).is_some()
+            })
+        }
+    };
     if !hosted {
         return Some(UNMERGED.to_string());
     }
@@ -901,6 +1011,7 @@ fn parse_porcelain_z(output: &[u8]) -> Result<Vec<WorktreeInfo>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use RemovalMode::{Clean, Force};
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -1024,10 +1135,10 @@ mod tests {
         let tree = create(&repo, "feat/new", "HEAD", &fresh).unwrap();
         assert_eq!(tree.branch.as_deref(), Some("feat/new"));
         std::fs::write(fresh.join("scratch.txt"), b"unsaved").unwrap();
-        assert!(remove(&repo, &fresh, false, false, BranchDeletion::NONE).is_err());
+        assert!(remove(&repo, &fresh, Clean, false, BranchDeletion::NONE).is_err());
         assert!(fresh.exists());
-        assert!(remove(&repo, &repo, true, false, BranchDeletion::NONE).is_err());
-        remove(&repo, &fresh, true, false, BranchDeletion::NONE).unwrap();
+        assert!(remove(&repo, &repo, Force, false, BranchDeletion::NONE).is_err());
+        remove(&repo, &fresh, Force, false, BranchDeletion::NONE).unwrap();
         assert!(!fresh.exists());
         assert!(
             list(&repo)
@@ -1036,7 +1147,7 @@ mod tests {
                 .all(|tree| tree.path != fresh.to_string_lossy())
         );
         git(&repo, &["show-ref", "--verify", "refs/heads/feat/new"]);
-        remove(&repo, &existing, false, false, BranchDeletion::NONE).unwrap();
+        remove(&repo, &existing, Clean, false, BranchDeletion::NONE).unwrap();
     }
 
     fn has_branch(repo: &Path, name: &str) -> bool {
@@ -1112,7 +1223,7 @@ mod tests {
         std::fs::write(checkout.join("scripts/__pycache__/notes"), "keep").unwrap();
         std::fs::create_dir(checkout.join("nested")).unwrap();
         std::fs::write(checkout.join("nested/Cargo.lock"), "keep").unwrap();
-        let error = remove(&repo, &checkout, false, false, LOCAL).unwrap_err();
+        let error = remove(&repo, &checkout, Clean, false, LOCAL).unwrap_err();
         assert!(error.contains("\"captures/saved file\""), "{error}");
         assert!(
             !error.contains("target/") && !error.contains("node_modules/"),
@@ -1123,7 +1234,7 @@ mod tests {
         assert!(error.contains("--force"), "{error}");
         assert!(checkout.join("captures/saved file").is_file());
         assert!(has_branch(&repo, "artifacts"));
-        remove(&repo, &checkout, true, false, BranchDeletion::NONE).unwrap();
+        remove(&repo, &checkout, Force, false, BranchDeletion::NONE).unwrap();
         assert!(!checkout.exists());
 
         create(&repo, "build", "HEAD", &checkout).unwrap();
@@ -1144,8 +1255,8 @@ mod tests {
             std::fs::create_dir_all(checkout.join(dir)).unwrap();
             std::fs::write(checkout.join(dir).join("built"), b"data").unwrap();
         }
-        assert_eq!(removal_warning(&repo, &checkout).unwrap(), None);
-        remove(&repo, &checkout, false, false, BranchDeletion::NONE).unwrap();
+        assert_eq!(removal_warning(&repo, &checkout, false).unwrap(), None);
+        remove(&repo, &checkout, Clean, false, BranchDeletion::NONE).unwrap();
         assert!(!checkout.exists());
 
         // An ignore rule cannot exempt a tracked lockfile with local edits.
@@ -1154,8 +1265,8 @@ mod tests {
         commit(&repo, "track lock");
         create(&repo, "tracked", "HEAD", &checkout).unwrap();
         std::fs::write(checkout.join("Cargo.lock"), "edited").unwrap();
-        assert!(removal_warning(&repo, &checkout).unwrap().is_some());
-        assert!(remove(&repo, &checkout, false, false, BranchDeletion::NONE).is_err());
+        assert!(removal_warning(&repo, &checkout, false).unwrap().is_some());
+        assert!(remove(&repo, &checkout, Clean, false, BranchDeletion::NONE).is_err());
         assert!(checkout.join("Cargo.lock").exists());
     }
 
@@ -1199,7 +1310,7 @@ mod tests {
         let merged = temp.path().join("merged");
         create(&repo, "feat/merged", "HEAD", &merged).unwrap();
         assert_eq!(
-            remove(&repo, &merged, false, false, LOCAL).unwrap(),
+            remove(&repo, &merged, Clean, false, LOCAL).unwrap(),
             vec![deleted("feat/merged", None)]
         );
         assert!(!has_branch(&repo, "feat/merged"));
@@ -1207,7 +1318,7 @@ mod tests {
         let unmerged = temp.path().join("unmerged");
         create(&repo, "feat/unmerged", "HEAD", &unmerged).unwrap();
         commit(&unmerged, "work");
-        let outcomes = remove(&repo, &unmerged, true, false, LOCAL).unwrap();
+        let outcomes = remove(&repo, &unmerged, Force, false, LOCAL).unwrap();
         assert!(
             kept_reason(&outcomes, false).contains("not fully merged"),
             "{outcomes:?}"
@@ -1219,7 +1330,7 @@ mod tests {
         let current = temp.path().join("current");
         create(&repo, "feat/current", "HEAD", &current).unwrap();
         assert_eq!(
-            remove(&current, &current, false, false, LOCAL).unwrap(),
+            remove(&current, &current, Clean, false, LOCAL).unwrap(),
             vec![deleted("feat/current", None)]
         );
         assert!(!has_branch(&repo, "feat/current"));
@@ -1227,7 +1338,7 @@ mod tests {
         let kept = temp.path().join("kept");
         create(&repo, "feat/kept", "HEAD", &kept).unwrap();
         assert!(
-            remove(&repo, &kept, false, false, BranchDeletion::NONE)
+            remove(&repo, &kept, Clean, false, BranchDeletion::NONE)
                 .unwrap()
                 .is_empty()
         );
@@ -1245,7 +1356,7 @@ mod tests {
             ],
         );
         assert!(
-            remove(&repo, &detached, false, false, BOTH)
+            remove(&repo, &detached, Clean, false, BOTH)
                 .unwrap()
                 .is_empty()
         );
@@ -1287,7 +1398,7 @@ mod tests {
 
         let merged = pushed("feat/merged");
         assert_eq!(
-            remove(&repo, &merged, false, false, REMOTE).unwrap(),
+            remove(&repo, &merged, Clean, false, REMOTE).unwrap(),
             vec![deleted("feat/merged", Some("origin"))]
         );
         assert!(!on_origin("feat/merged"));
@@ -1298,7 +1409,7 @@ mod tests {
 
         let both = pushed("feat/both");
         assert_eq!(
-            remove(&repo, &both, false, false, BOTH).unwrap(),
+            remove(&repo, &both, Clean, false, BOTH).unwrap(),
             vec![
                 deleted("feat/both", None),
                 deleted("feat/both", Some("origin"))
@@ -1307,8 +1418,52 @@ mod tests {
         assert!(!on_origin("feat/both") && !has_branch(&repo, "feat/both"));
 
         let local_only = pushed("feat/local-only");
-        remove(&repo, &local_only, false, false, LOCAL).unwrap();
+        remove(&repo, &local_only, Clean, false, LOCAL).unwrap();
         assert!(on_origin("feat/local-only"), "the remote is not touched");
+
+        // A squash has different ancestry. Hosts often delete the upstream and a fetch
+        // prunes it before removal, leaving Git's local deletion check with only HEAD.
+        for (name, prune, extra) in [
+            ("feat/squash", false, false),
+            ("feat/pruned", true, false),
+            ("feat/continued", true, true),
+        ] {
+            let checkout = pushed(name);
+            for contents in ["draft", "finished"] {
+                std::fs::write(checkout.join("work"), format!("{name} {contents}")).unwrap();
+                git(&checkout, &["add", "work"]);
+                commit(&checkout, contents);
+            }
+            git(&checkout, &["push", "-q", "origin", name]);
+            git(&repo, &["merge", "--squash", name]);
+            commit(&repo, "squash");
+            commit(&repo, "later work");
+            if prune {
+                git(
+                    &origin,
+                    &["update-ref", "-d", &format!("refs/heads/{name}")],
+                );
+                git(&repo, &["fetch", "-q", "--prune", "origin"]);
+            }
+            if extra {
+                std::fs::write(checkout.join("new"), "keep this").unwrap();
+                git(&checkout, &["add", "new"]);
+                commit(&checkout, "after squash");
+            }
+            let outcomes = remove(&repo, &checkout, Clean, false, BOTH).unwrap();
+            assert_eq!(has_branch(&repo, name), extra, "{outcomes:?}");
+            assert!(!on_origin(name), "{outcomes:?}");
+            if extra {
+                assert!(kept_reason(&outcomes, false).contains("not fully merged"));
+            } else if prune {
+                assert_eq!(outcomes, [deleted(name, None)]);
+            } else {
+                assert_eq!(
+                    outcomes,
+                    [deleted(name, None), deleted(name, Some("origin"))]
+                );
+            }
+        }
 
         // Merged into its own upstream, so `-d` allows it; not merged into the primary checkout,
         // so the remote copy stays.
@@ -1316,7 +1471,7 @@ mod tests {
         create(&repo, "feat/unmerged", "HEAD", &unmerged).unwrap();
         commit(&unmerged, "work");
         git(&unmerged, &["push", "-q", "-u", "origin", "feat/unmerged"]);
-        let outcomes = remove(&repo, &unmerged, false, false, BOTH).unwrap();
+        let outcomes = remove(&repo, &unmerged, Clean, false, BOTH).unwrap();
         assert_eq!(outcomes[0], deleted("feat/unmerged", None));
         assert!(
             kept_reason(&outcomes, true).contains("not merged"),
@@ -1339,7 +1494,7 @@ mod tests {
         git(&other, &["checkout", "-q", "feat/stale"]);
         commit(&other, "pushed meanwhile");
         git(&other, &["push", "-q", "origin", "feat/stale"]);
-        let outcomes = remove(&repo, &stale, false, false, REMOTE).unwrap();
+        let outcomes = remove(&repo, &stale, Clean, false, REMOTE).unwrap();
         assert_eq!(
             kept_reason(&outcomes, true),
             "it changed since it was fetched",
@@ -1362,7 +1517,7 @@ mod tests {
                 git(&repo, &["fetch", "-q", "--prune", "origin"]);
             }
             assert!(
-                remove(&repo, &gone, false, false, REMOTE)
+                remove(&repo, &gone, Clean, false, REMOTE)
                     .unwrap()
                     .is_empty()
             );
@@ -1378,7 +1533,7 @@ mod tests {
 
         let untracked = temp.path().join("untracked");
         create(&repo, "feat/untracked", "HEAD", &untracked).unwrap();
-        let outcomes = remove(&repo, &untracked, false, false, REMOTE).unwrap();
+        let outcomes = remove(&repo, &untracked, Clean, false, REMOTE).unwrap();
         assert_eq!(kept_reason(&outcomes, true), "it has no upstream");
         assert_eq!(outcomes[0].subject(), "remote branch feat/untracked");
         assert!(
@@ -1389,7 +1544,7 @@ mod tests {
         // The local copy goes and the remote one is reported as the remote one, not as the local.
         let both = temp.path().join("untracked-both");
         create(&repo, "feat/untracked-both", "HEAD", &both).unwrap();
-        let outcomes = remove(&repo, &both, false, false, BOTH).unwrap();
+        let outcomes = remove(&repo, &both, Clean, false, BOTH).unwrap();
         assert_eq!(outcomes.len(), 2, "{outcomes:?}");
         assert_eq!(outcomes[0], deleted("feat/untracked-both", None));
         assert_eq!(
@@ -1523,7 +1678,7 @@ mod tests {
             })
         );
         // Neither `force` nor `unlock_stale` gets past a running owner's lock.
-        let refused = remove(&repo, &live, true, true, BranchDeletion::NONE).unwrap_err();
+        let refused = remove(&repo, &live, Force, true, BranchDeletion::NONE).unwrap_err();
         assert!(
             refused.starts_with("worktree is locked: agent"),
             "{refused}"
@@ -1533,7 +1688,7 @@ mod tests {
         assert_eq!(lock_of(&live), None);
         assert!(unlock(&repo, &live).is_err(), "already unlocked");
         assert!(unlock(&repo, &repo).is_err(), "the primary checkout");
-        remove(&repo, &live, false, false, BranchDeletion::NONE).unwrap();
+        remove(&repo, &live, Clean, false, BranchDeletion::NONE).unwrap();
 
         // The owner has exited, so the lock is stale.
         let mut child = Command::new("git").arg("--version").spawn().unwrap();
@@ -1553,14 +1708,14 @@ mod tests {
             ],
         );
         assert!(lock_of(&stale).is_some_and(|lock| lock.stale));
-        let refused = remove(&repo, &stale, false, false, BranchDeletion::NONE).unwrap_err();
+        let refused = remove(&repo, &stale, Clean, false, BranchDeletion::NONE).unwrap_err();
         assert!(refused.contains("no longer running"), "{refused}");
 
         // Git refuses the dirty checkout, so the lock goes back as it was.
         std::fs::write(stale.join("scratch.txt"), b"unsaved").unwrap();
-        assert!(remove(&repo, &stale, false, true, BranchDeletion::NONE).is_err());
+        assert!(remove(&repo, &stale, Clean, true, BranchDeletion::NONE).is_err());
         assert_eq!(lock_of(&stale).map(|lock| lock.reason), Some(stale_reason));
-        remove(&repo, &stale, true, true, BranchDeletion::NONE).unwrap();
+        remove(&repo, &stale, Force, true, BranchDeletion::NONE).unwrap();
         assert!(!stale.exists());
     }
 

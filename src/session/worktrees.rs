@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::protocol::{WorktreeRequest, WorktreeResult};
-use crate::git::worktrees::{self, WorktreeInfo};
+use crate::git::worktrees::{self, RemovalMode, WorktreeInfo};
 
 /// Run one session-protocol worktree request. `directory` is `[worktrees] directory`, expanded on
 /// this host. Removal refuses a checkout that a live or restorable session records as its origin;
@@ -48,20 +48,23 @@ pub(crate) fn execute(request: WorktreeRequest, directory: Option<&Path>) -> Wor
                 }
             })
         }
-        WorktreeRequest::CheckRemove { cwd, path } => {
-            worktrees::removal_warning(Path::new(&cwd), Path::new(&path))
-                .map(|warning| WorktreeResult::RemovalChecked { warning })
-        }
+        WorktreeRequest::CheckRemove {
+            cwd,
+            path,
+            allow_ignored,
+        } => worktrees::removal_warning(Path::new(&cwd), Path::new(&path), allow_ignored)
+            .map(|warning| WorktreeResult::RemovalChecked { warning }),
         WorktreeRequest::Remove {
             cwd,
             path,
             force,
+            allow_ignored,
             unlock_stale,
             delete_branch,
         } => remove(
             Path::new(&cwd),
             Path::new(&path),
-            force,
+            removal_mode(force, allow_ignored),
             unlock_stale,
             delete_branch,
         )
@@ -141,10 +144,20 @@ fn create(
     worktrees::create(cwd, branch, base, &path)
 }
 
+fn removal_mode(force: bool, allow_ignored: bool) -> RemovalMode {
+    if force {
+        RemovalMode::Force
+    } else if allow_ignored {
+        RemovalMode::AllowIgnored
+    } else {
+        RemovalMode::Clean
+    }
+}
+
 fn remove(
     cwd: &Path,
     path: &Path,
-    force: bool,
+    mode: RemovalMode,
     unlock_stale: bool,
     delete_branch: worktrees::BranchDeletion,
 ) -> Result<Vec<worktrees::BranchOutcome>, String> {
@@ -159,7 +172,7 @@ fn remove(
             users.join(", ")
         ));
     }
-    worktrees::remove(cwd, &canonical, force, unlock_stale, delete_branch)
+    worktrees::remove(cwd, &canonical, mode, unlock_stale, delete_branch)
 }
 
 fn unlock(cwd: &Path, path: &Path) -> Result<(), String> {
@@ -297,7 +310,13 @@ pub fn run_host_call(call: HostCall) -> HostReply {
             let (tree, trees) = resolve_checkout(cwd.as_deref(), &checkout)?;
             let primary = primary_of(&trees)?;
             let delete_branch = delete_branch.unwrap_or_else(configured_delete_branch);
-            let branches = remove(&primary, Path::new(&tree.path), force, false, delete_branch)?;
+            let branches = remove(
+                &primary,
+                Path::new(&tree.path),
+                removal_mode(force, false),
+                false,
+                delete_branch,
+            )?;
             Ok(HostReply::Removed {
                 path: tree.path,
                 branches,

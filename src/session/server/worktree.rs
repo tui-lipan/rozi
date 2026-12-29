@@ -26,7 +26,7 @@ impl WorktreeJob {
                 base,
                 path,
             } => cwd.len() + branch.len() + base.len() + path.as_ref().map_or(0, String::len),
-            Request::CheckRemove { cwd, path }
+            Request::CheckRemove { cwd, path, .. }
             | Request::Remove { cwd, path, .. }
             | Request::Unlock { cwd, path } => cwd.len() + path.len(),
             Request::Exclude { cwd, directory } => cwd.len() + directory.len(),

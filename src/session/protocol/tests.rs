@@ -175,6 +175,7 @@ fn framed_messages_round_trip() {
                 path: "C:\\code\\repo-worktrees\\feature".into(),
                 force: false,
                 unlock_stale: true,
+                allow_ignored: true,
                 delete_branch: crate::git::worktrees::BranchDeletion {
                     local: true,
                     remote: true,

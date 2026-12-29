@@ -126,6 +126,10 @@ pub fn worktrees_tab_settings() -> Vec<SettingSpec> {
         .with_description(
             "Which copies of a removed checkout's branch to delete too. Only merged branches are deleted.",
         ),
+        SettingSpec::toggle("skip_ignored_confirmation", "Skip ignored file confirmation", false)
+            .with_description(
+                "Delete ignored files without asking again. Uncommitted changes still need confirmation.",
+            ),
     ]
 }
 
@@ -134,7 +138,15 @@ pub fn worktrees_tab_settings() -> Vec<SettingSpec> {
 pub(crate) fn worktrees_group(
     deletion: crate::git::worktrees::BranchDeletion,
     set: bool,
+    skip_ignored_confirmation: Option<bool>,
 ) -> SettingsGroup {
+    let mut overridden = BTreeSet::new();
+    if set {
+        overridden.insert("delete_branch".to_string());
+    }
+    if skip_ignored_confirmation.is_some() {
+        overridden.insert("skip_ignored_confirmation".to_string());
+    }
     let branches = [(deletion.local, "local"), (deletion.remote, "remote")]
         .into_iter()
         .filter(|(on, _)| *on)
@@ -143,12 +155,14 @@ pub(crate) fn worktrees_group(
     SettingsGroup {
         owner: SettingsOwner::Worktrees,
         specs: worktrees_tab_settings(),
-        values: BTreeMap::from([("delete_branch".to_string(), SettingValue::List(branches))]),
-        overridden: if set {
-            std::collections::BTreeSet::from(["delete_branch".to_string()])
-        } else {
-            std::collections::BTreeSet::new()
-        },
+        values: BTreeMap::from([
+            ("delete_branch".to_string(), SettingValue::List(branches)),
+            (
+                "skip_ignored_confirmation".to_string(),
+                SettingValue::Bool(skip_ignored_confirmation.unwrap_or_default()),
+            ),
+        ]),
+        overridden,
     }
 }
 

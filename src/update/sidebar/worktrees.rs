@@ -760,6 +760,11 @@ mod tests {
         crate::test_support::on_large_stack(|| {
             for supported in [true, false] {
                 let (mut backend, outbound) = backend();
+                backend
+                    .state_mut()
+                    .config
+                    .worktrees
+                    .skip_ignored_confirmation = true;
                 if !supported {
                     let client = &mut backend.state_mut().current_mut().session_client;
                     *client = Some(client.take().unwrap().with_capabilities(Default::default()));
@@ -782,16 +787,19 @@ mod tests {
                 let epoch = backend.state().runtime_epoch;
                 let sent = sent_worktree_requests(&outbound);
                 assert_eq!(sent.len(), if supported { 2 } else { 1 });
+                assert!(matches!(&sent[0].1,
+                    WorktreeRequest::Remove { force: false, allow_ignored, .. } if *allow_ignored == supported
+                ));
                 if supported {
                     assert!(
-                        matches!(&sent[1].1, WorktreeRequest::CheckRemove { path, .. } if path == second)
+                        matches!(&sent[1].1, WorktreeRequest::CheckRemove { path, allow_ignored: true, .. } if path == second)
                     );
                     backend
                         .dispatch(Msg::SessionWorktreeResult {
                             epoch,
                             request_id: sent[1].0,
                             result: WorktreeResult::RemovalChecked {
-                                warning: Some("ignored .env".into()),
+                                warning: Some("Uncommitted changes".into()),
                             },
                         })
                         .unwrap();

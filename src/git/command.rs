@@ -9,7 +9,7 @@ use crate::platform::command::CommandOutput;
 pub(crate) const BROWSE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const WORKTREE_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const WORKTREE_MUTATION_TIMEOUT: Duration = Duration::from_secs(120);
-const CAPTURE_LIMIT: usize = 4 * 1024 * 1024;
+pub(super) const CAPTURE_LIMIT: usize = 4 * 1024 * 1024;
 
 pub(crate) const REMOTE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -21,7 +21,7 @@ pub(crate) fn run(
     run_with_env(dir, args, &[], timeout)
 }
 
-fn run_with_env(
+pub(super) fn run_with_env(
     dir: &Path,
     args: &[OsString],
     env: &[(String, String)],

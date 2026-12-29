@@ -2970,11 +2970,8 @@ mod tests {
         response: &mpsc::Receiver<ControlResponse>,
         render: CaptureRender,
     ) -> UiCapture {
-        // Windows may discover and load a system font on the PNG encoder thread while the
-        // parallel test suite is busy. Keep the bound, with room for that first render.
-        let timeout = if cfg!(windows) { 30 } else { 10 };
         let response = response
-            .recv_timeout(std::time::Duration::from_secs(timeout))
+            .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap_or_else(|error| panic!("capture-ui {render:?} should be answered: {error}"));
         assert!(response.ok, "capture-ui failed: {:?}", response.error);
         serde_json::from_value(response.data.expect("capture-ui carries data")).unwrap()

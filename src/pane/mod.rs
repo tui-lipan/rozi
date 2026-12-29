@@ -154,12 +154,16 @@ pub(crate) fn png_bytes(
     palette: TerminalColorPalette,
     scale: u8,
 ) -> tui_lipan::Result<Vec<u8>> {
-    use tui_lipan::{PngOptions, PngTextRenderer};
+    use tui_lipan::PngOptions;
 
     let (default_fg, default_bg) = png_default_colors(&palette);
     let options = PngOptions {
         scale: u16::from(scale),
-        text_renderer: PngTextRenderer::Auto,
+        // Unit tests wait for asynchronous capture replies. Avoid system font
+        // discovery and its shared renderer lock while testing that handoff.
+        // The CLI and integration tests keep the default automatic renderer.
+        #[cfg(test)]
+        text_renderer: tui_lipan::PngTextRenderer::Bitmap,
         default_fg,
         default_bg,
         ansi_palette: palette.ansi,

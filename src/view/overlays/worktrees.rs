@@ -327,123 +327,49 @@ fn branch_picker(ctx: &Context<AppRoot>, form: &WorktreeFormState) -> Element {
     .render(ctx)
 }
 
-fn form_row(ctx: &Context<AppRoot>, form: &WorktreeFormState, field: WorktreeFormField) -> Element {
-    let theme = &ctx.state.theme;
-    let focused = form.focus == field;
-    let input: Element = if focused {
-        Input::bound(form.input(field))
-            .placeholder(match field {
-                WorktreeFormField::Branch => "feat/my-task",
-                WorktreeFormField::Base => "HEAD",
-                WorktreeFormField::Path => "server default",
-            })
-            .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-            .focus_style(
-                Style::new()
-                    .bg(theme.surface.element)
-                    .patch(input_focus_style(theme)),
-            )
-            .selection_style(theme.text_selection)
-            .width(Length::Flex(1))
-            .border(false)
-            .padding((0, 0))
-            .on_change(
-                ctx.link()
-                    .callback(move |event: InputEvent| Msg::WorktreeFormChanged(field, event)),
-            )
-            .on_key(ctx.link().key_handler(|key| {
-                if key.is(KeyCode::Esc) {
-                    Some(Msg::WorktreeFormClose)
-                } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
-                    Some(Msg::WorktreeFormSubmit)
-                } else if key.code == KeyCode::Char('b') && key.mods.ctrl && !key.mods.alt {
-                    Some(Msg::WorktreeBranchesOpen)
-                } else if key.code == KeyCode::Char('e') && key.mods.ctrl && !key.mods.alt {
-                    Some(Msg::WorktreeExclude)
-                } else {
-                    None
-                }
-            }))
-            .key(crate::view::worktree_form_input_key())
-    } else {
-        let value = form.input(field).text();
-        let empty = value.is_empty();
-        Text::new(if empty {
-            match field {
-                WorktreeFormField::Branch => "feat/my-task",
-                WorktreeFormField::Base => "HEAD",
-                WorktreeFormField::Path => "server default",
-            }
-        } else {
-            value
-        })
-        .overflow(Overflow::Clip)
-        .width(Length::Flex(1))
-        .style(if empty {
-            fg_only(&theme.muted).italic()
-        } else {
-            fg_only(&theme.primary)
-        })
-        .into()
-    };
-    HStack::new()
-        .height(Length::Auto)
-        .padding((0, 1, 0, 0))
-        .child(
-            Text::new(if focused { "› " } else { "  " })
-                .width(Length::Px(2))
-                .style(fg_only(&theme.accent)),
-        )
-        .child(
-            Text::new(field.label())
-                .width(Length::Px(8))
-                .style(if focused {
-                    fg_only(&theme.primary).bold()
-                } else {
-                    fg_only(&theme.muted)
-                }),
-        )
-        .child(input)
-        .into()
-}
-
 fn worktree_form(ctx: &Context<AppRoot>, form: &WorktreeFormState) -> Element {
-    let theme = &ctx.state.theme;
-    let mut body = VStack::new().height(Length::Auto).padding((1, 0, 0, 0));
+    let mut dialog = super::form::CompactForm::new(
+        ctx,
+        "New worktree",
+        8,
+        Msg::WorktreeFormClose,
+        "create",
+        Msg::WorktreeFormSubmit,
+    )
+    .shortcut(|key| match key.code {
+        KeyCode::Char('b') if key.mods.ctrl && !key.mods.alt => Some(Msg::WorktreeBranchesOpen),
+        KeyCode::Char('e') if key.mods.ctrl && !key.mods.alt => Some(Msg::WorktreeExclude),
+        _ => None,
+    })
+    .hint("branches", "ctrl+b", Msg::WorktreeBranchesOpen);
     for field in WorktreeFormField::ORDER {
-        body = body.child(form_row(ctx, form, field));
-    }
-    if let Some(error) = form.error.as_deref() {
-        body = body.child(Text::new(error).style(Style::new().fg(theme.status.warning)));
-    }
-    if let Some(directory) = form.unignored.as_deref() {
-        body = body.child(
-            HStack::new()
-                .height(Length::Auto)
-                .padding((0, 1, 0, 2))
-                .child(
-                    Text::new(format!("{directory}/ is not ignored by Git"))
-                        .style(Style::new().fg(theme.status.warning)),
-                ),
+        let placeholder = match field {
+            WorktreeFormField::Branch => "feat/my-task",
+            WorktreeFormField::Base => "HEAD",
+            WorktreeFormField::Path => "server default",
+        };
+        let input = dialog
+            .input(form.input(field), placeholder, move |event| {
+                Msg::WorktreeFormChanged(field, event)
+            })
+            .on_click(
+                ctx.link()
+                    .callback(move |_| Msg::WorktreeFormClicked(field)),
+            );
+        dialog = dialog.row(
+            field.label(),
+            form.focus == field,
+            crate::view::scripted(input, crate::view::worktree_form_input_key(field)),
         );
     }
-    let mut hints = hint_row()
-        .child(hint_button(ctx, "create", "enter", Msg::WorktreeFormSubmit))
-        .child(hint_pill(theme, "next field", "tab"))
-        .child(hint_button(
-            ctx,
-            "branches",
-            "ctrl+b",
-            Msg::WorktreeBranchesOpen,
-        ));
-    if form.unignored.is_some() && form.pending_exclude.is_none() {
-        hints = hints.child(hint_button(ctx, "exclude", "ctrl+e", Msg::WorktreeExclude));
+    dialog = dialog.warning(form.error.as_deref());
+    if let Some(directory) = form.unignored.as_deref() {
+        dialog = dialog.warning(Some(&format!("{directory}/ is not ignored by Git")));
+        if form.pending_exclude.is_none() {
+            dialog = dialog.hint("exclude", "ctrl+e", Msg::WorktreeExclude);
+        }
     }
-    body = body.child(hints);
-    action_palette_modal(ctx, "New worktree")
-        .on_close(ctx.link().callback(|_| Msg::WorktreeFormClose))
-        .child(body)
-        .key("rozi-worktree-form-modal")
+    dialog.render("rozi-worktree-form-modal")
 }
 
 /// Cells before the branch: the current-checkout marker.

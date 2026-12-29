@@ -33,6 +33,7 @@ pub enum HostMsg {
     /// A keystroke in one line of the host form, named rather than inferred so a stale render
     /// cannot route it into the line the cursor has already left.
     FormChanged(crate::state::HostFormField, InputEvent),
+    FormClicked(crate::state::HostFormField),
     SubmitForm,
     CloseForm,
     /// Connection attempt `epoch` got further.
@@ -565,6 +566,7 @@ pub enum Msg {
     WorktreeRemoveSelected,
     WorktreeUnlockSelected,
     WorktreeFormChanged(crate::state::WorktreeFormField, InputEvent),
+    WorktreeFormClicked(crate::state::WorktreeFormField),
     WorktreeFormCycle(bool),
     WorktreeFormClose,
     WorktreeFormSubmit,

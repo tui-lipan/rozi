@@ -161,108 +161,35 @@ fn ports_list_overlay(ctx: &Context<AppRoot>, overlay: &PortsOverlayState) -> El
     .render(ctx)
 }
 
-fn port_form_row(ctx: &Context<AppRoot>, form: &PortFormState, field: PortFormField) -> Element {
-    let theme = &ctx.state.theme;
-    let focused = form.focus == field;
-    let label_style = if focused {
-        fg_only(&theme.primary).bold()
-    } else {
-        fg_only(&theme.muted)
-    };
-    let input: Element =
-        if focused {
-            Input::bound(form.input(field))
-                .placeholder(field.placeholder())
-                .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-                .focus_style(
-                    Style::new()
-                        .bg(theme.surface.element)
-                        .patch(input_focus_style(theme)),
-                )
-                .selection_style(theme.text_selection)
-                .width(Length::Flex(1))
-                .border(false)
-                .padding((0, 0))
-                .on_change(ctx.link().callback(move |event: InputEvent| {
-                    Msg::Ports(PortMsg::FormChanged(field, event))
-                }))
-                .on_key(ctx.link().key_handler(|key| {
-                    if key.is(KeyCode::Esc) {
-                        Some(Msg::Ports(PortMsg::CloseAddForm))
-                    } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
-                        Some(Msg::Ports(PortMsg::SubmitAddForm))
-                    } else {
-                        None
-                    }
-                }))
-                .key(crate::view::port_form_input_key())
-        } else {
-            let text = form.input(field).text();
-            let (text, style) = if text.is_empty() {
-                (field.placeholder(), fg_only(&theme.muted).italic())
-            } else {
-                (text, fg_only(&theme.primary))
-            };
-            Text::new(text)
-                .overflow(Overflow::Clip)
-                .width(Length::Flex(1))
-                .style(style)
-                .into()
-        };
-    HStack::new()
-        .height(Length::Auto)
-        .padding((0, 1, 0, 0))
-        .child(
-            Text::new(if focused { "› " } else { "  " })
-                .overflow(Overflow::Clip)
-                .width(Length::Px(2))
-                .style(fg_only(&theme.accent)),
-        )
-        .child(
-            Text::new(field.label())
-                .overflow(Overflow::Clip)
-                .width(Length::Px(PORT_FORM_LABEL_WIDTH))
-                .style(label_style),
-        )
-        .child(input)
-        .into()
-}
-
 fn port_form_overlay(ctx: &Context<AppRoot>, form: &PortFormState) -> Element {
-    let theme = &ctx.state.theme;
     let host = ctx.state.remote_target_label(&form.target);
-    let mut body = VStack::new().height(Length::Auto).padding((1, 0, 0, 0));
+    let title = format!("Add forward · {host}");
+    let mut dialog = super::form::CompactForm::new(
+        ctx,
+        &title,
+        PORT_FORM_LABEL_WIDTH,
+        Msg::Ports(PortMsg::CloseAddForm),
+        "forward",
+        Msg::Ports(PortMsg::SubmitAddForm),
+    );
     for field in PortFormField::ORDER {
-        body = body.child(port_form_row(ctx, form, field));
-    }
-    if let Some(error) = form.error.as_deref() {
-        body = body.child(
-            HStack::new()
-                .height(Length::Auto)
-                .padding((1, 1, 0, 1))
-                .child(
-                    Text::new(error)
-                        .overflow(Overflow::Wrap)
-                        .width(Length::Flex(1))
-                        .style(Style::new().fg(theme.status.warning).italic()),
-                ),
+        let input = dialog
+            .input(form.input(field), field.placeholder(), move |event| {
+                Msg::Ports(PortMsg::FormChanged(field, event))
+            })
+            .on_click(
+                ctx.link()
+                    .callback(move |_| Msg::Ports(PortMsg::FormClicked(field))),
+            );
+        dialog = dialog.row(
+            field.label(),
+            form.focus == field,
+            crate::view::scripted(input, crate::view::port_form_input_key(field)),
         );
     }
-    body = body.child(
-        hint_row()
-            .child(hint_button(
-                ctx,
-                "forward",
-                "enter",
-                Msg::Ports(PortMsg::SubmitAddForm),
-            ))
-            .child(hint_pill(theme, "next field", "tab")),
-    );
-
-    action_palette_modal(ctx, &format!("Add forward · {host}"))
-        .on_close(ctx.link().callback(|_| Msg::Ports(PortMsg::CloseAddForm)))
-        .child(body)
-        .key("rozi-port-form-modal")
+    dialog
+        .warning(form.error.as_deref())
+        .render("rozi-port-form-modal")
 }
 
 pub(crate) fn ports_overlay(ctx: &Context<AppRoot>) -> Element {
@@ -434,7 +361,11 @@ mod tests {
         let form_text = backend.capture_frame().plain_text();
         assert!(form_text.contains("Add forward · workbox"), "{form_text}");
         assert!(form_text.contains("Remote host"), "{form_text}");
-        assert!(form_text.contains("Remote port"), "{form_text}");
+        assert!(form_text.contains("› Remote port"), "{form_text}");
+        assert_eq!(
+            backend.focused_key().map(|key| key.as_ref()),
+            Some("rozi-port-form-input")
+        );
         assert!(form_text.contains("Local port"), "{form_text}");
 
         #[cfg(feature = "ui-snapshot")]

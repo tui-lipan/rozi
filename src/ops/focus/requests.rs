@@ -60,7 +60,14 @@ pub(crate) fn request_worktree_picker_focus(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn request_worktree_form_focus(ctx: &mut Context<AppRoot>) {
-    focus_key(ctx, view::worktree_form_input_key());
+    if let Some(form) = ctx
+        .state
+        .worktree_picker
+        .as_ref()
+        .and_then(|overlay| overlay.form.as_ref())
+    {
+        focus_key(ctx, view::worktree_form_input_key(form.focus));
+    }
 }
 
 pub(crate) fn request_ports_overlay_focus(ctx: &mut Context<AppRoot>) {
@@ -76,7 +83,14 @@ pub(crate) fn request_phone_pairing_focus(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn request_port_form_focus(ctx: &mut Context<AppRoot>) {
-    focus_key(ctx, view::port_form_input_key());
+    if let Some(form) = ctx
+        .state
+        .ports_overlay
+        .as_ref()
+        .and_then(|overlay| overlay.form.as_ref())
+    {
+        focus_key(ctx, view::port_form_input_key(form.focus));
+    }
 }
 
 pub(crate) fn request_agent_peers_focus(ctx: &mut Context<AppRoot>) {
@@ -84,11 +98,14 @@ pub(crate) fn request_agent_peers_focus(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn request_peer_form_focus(ctx: &mut Context<AppRoot>) {
-    focus_key(ctx, view::peer_form_input_key());
-}
-
-pub(crate) fn request_peer_form_bridge_focus(ctx: &mut Context<AppRoot>) {
-    focus_key(ctx, view::peer_form_bridge_key());
+    if let Some(form) = ctx
+        .state
+        .agent_peers_overlay
+        .as_ref()
+        .and_then(|overlay| overlay.form.as_ref())
+    {
+        focus_key(ctx, view::peer_form_input_key(form.focus));
+    }
 }
 
 pub(crate) fn request_peer_identity_focus(ctx: &mut Context<AppRoot>) {
@@ -156,13 +173,16 @@ pub(crate) fn request_agent_picker_focus(ctx: &mut Context<AppRoot>) {
     focus_key(ctx, view::agent_picker_key());
 }
 
-/// Focus the host editor's active line.
-///
-/// Called when the form opens and when a submission is rejected — not on every keystroke. Between
-/// those, `Tab`/`Shift+Tab` traversal owns focus and the form follows it; requesting focus while
-/// the runtime is moving it is what sends the next keystroke to the line being left.
+/// Focus the selected line when opening the host editor, cycling or restoring it.
 pub(crate) fn request_host_form_focus(ctx: &mut Context<AppRoot>) {
-    focus_key(ctx, view::host_form_input_key());
+    if let Some(form) = ctx
+        .state
+        .session_picker
+        .as_ref()
+        .and_then(|overlay| overlay.host_form.as_ref())
+    {
+        focus_key(ctx, view::host_form_input_key(form.focus));
+    }
 }
 
 /// Focus the ssh prompt modal. It is raised by a background thread rather than by a keypress, so

@@ -71,143 +71,41 @@ pub(super) fn remote_host_label(
     }
 }
 
-/// Width of the host editor's label column, so `Host`, `Username`, and `Port` line their fields up.
-const HOST_FORM_LABEL_WIDTH: u16 = 10;
-
-/// One line of the host editor.
-///
-/// Only the line the cursor is on mounts an editable `Input`; the others show what they hold as
-/// plain text. One input in the dialog means the framework's focus ring has nothing to shuffle
-/// between, so `Tab` — claimed at the root, see `input::routing` — is the only thing that moves the
-/// cursor, and a keystroke can never land on the line being left.
-///
-/// A *Username* the host line has already answered never takes the cursor at all: there is nothing
-/// to type into it, and stopping there would only invite the user to contradict the host line.
-fn host_form_row(
-    ctx: &Context<AppRoot>,
-    form: &crate::state::HostFormState,
-    field: crate::state::HostFormField,
-) -> Element {
-    let theme = &ctx.state.theme;
-    let locked = field == crate::state::HostFormField::User && form.user_is_locked();
-    let focused = form.focus == field && !locked;
-    let label_style = if focused {
-        fg_only(&theme.primary).bold()
-    } else {
-        fg_only(&theme.muted)
-    };
-    let input: Element =
-        if focused {
-            Input::bound(form.input(field))
-                .placeholder(field.placeholder())
-                .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
-                .focus_style(
-                    Style::new()
-                        .bg(theme.surface.element)
-                        .patch(input_focus_style(theme)),
-                )
-                .selection_style(theme.text_selection)
-                .width(Length::Flex(1))
-                .border(false)
-                .padding((0, 0))
-                .on_change(ctx.link().callback(move |event: InputEvent| {
-                    Msg::Host(HostMsg::FormChanged(field, event))
-                }))
-                .on_key(ctx.link().key_handler(|key| {
-                    if key.is(KeyCode::Esc) {
-                        Some(Msg::Host(HostMsg::CloseForm))
-                    } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
-                        Some(Msg::Host(HostMsg::SubmitForm))
-                    } else {
-                        None
-                    }
-                }))
-                .key(crate::view::host_form_input_key())
-        } else {
-            // A locked *Username* shows the host line's login rather than the user's own text, and says
-            // so by reading as derived: clearing the `user@` gives the line and its contents back.
-            let (text, derived) = if locked {
-                (form.shown_user(), true)
-            } else {
-                (form.input(field).text(), false)
-            };
-            let (text, style) = if text.is_empty() {
-                (field.placeholder(), fg_only(&theme.muted).italic())
-            } else if derived {
-                (text, fg_only(&theme.muted))
-            } else {
-                (text, fg_only(&theme.primary))
-            };
-            Text::new(text)
-                .overflow(Overflow::Clip)
-                .width(Length::Flex(1))
-                .style(style)
-                .into()
-        };
-    HStack::new()
-        .height(Length::Auto)
-        .padding((0, 1, 0, 0))
-        .child(
-            // A borderless field in a borderless dialog needs *something* saying which line the
-            // next keystroke lands on. The bold label alone is too quiet on a line whose only other
-            // content is a placeholder.
-            Text::new(if focused { "› " } else { "  " })
-                .overflow(Overflow::Clip)
-                .width(Length::Px(2))
-                .style(fg_only(&theme.accent)),
-        )
-        .child(
-            Text::new(field.label())
-                .overflow(Overflow::Clip)
-                .width(Length::Px(HOST_FORM_LABEL_WIDTH))
-                .style(label_style),
-        )
-        .child(input)
-        .into()
-}
-
-/// The *Add host* / *Edit host* form: host, login, and port, always all three.
-///
-/// Adding and editing show the same shape. A form that reveals its fields as it goes hides what it
-/// is going to ask for, and the answer to "what does rozi store about a host" should be legible
-/// from the dialog itself rather than discovered one `Enter` at a time.
 pub(super) fn host_form_overlay(
     ctx: &Context<AppRoot>,
     form: &crate::state::HostFormState,
 ) -> Element {
-    let theme = &ctx.state.theme;
-    let mut body = VStack::new().height(Length::Auto).padding((1, 0, 0, 0));
-    for field in crate::state::HostFormField::ORDER {
-        body = body.child(host_form_row(ctx, form, field));
-    }
-    if let Some(error) = form.error.as_deref() {
-        body = body.child(
-            HStack::new()
-                .height(Length::Auto)
-                .padding((1, 1, 0, 1))
-                .child(
-                    Text::new(error)
-                        .overflow(Overflow::Wrap)
-                        .width(Length::Flex(1))
-                        .style(Style::new().fg(theme.status.warning).italic()),
-                ),
-        );
-    }
-    // `tab` alone: Shift+Tab goes back, but a hint bar that spells out both halves of one
-    // convention spends a pill saying what every dialog already does.
-    body = body.child(
-        hint_row()
-            .child(hint_button(
-                ctx,
-                "save",
-                "enter",
-                Msg::Host(HostMsg::SubmitForm),
-            ))
-            .child(hint_pill(theme, "next field", "tab")),
+    use crate::state::HostFormField;
+    let mut dialog = super::form::CompactForm::new(
+        ctx,
+        form.title(),
+        10,
+        Msg::Host(HostMsg::CloseForm),
+        "save",
+        Msg::Host(HostMsg::SubmitForm),
     );
-
-    action_palette_modal(ctx, form.title())
-        .on_close(ctx.link().callback(|_| Msg::Host(HostMsg::CloseForm)))
-        .child(body)
-        .key("rozi-host-form-modal")
+    for field in HostFormField::ORDER {
+        // An explicit user@host supplies this value. Preserve the editable login until unlocked.
+        let control = if field == HostFormField::User && form.user_is_locked() {
+            Text::new(form.shown_user())
+                .overflow(Overflow::Clip)
+                .width(Length::Flex(1))
+                .style(fg_only(&ctx.state.theme.muted))
+                .into()
+        } else {
+            let input = dialog
+                .input(form.input(field), field.placeholder(), move |event| {
+                    Msg::Host(HostMsg::FormChanged(field, event))
+                })
+                .on_click(
+                    ctx.link()
+                        .callback(move |_| Msg::Host(HostMsg::FormClicked(field))),
+                );
+            crate::view::scripted(input, crate::view::host_form_input_key(field))
+        };
+        dialog = dialog.row(field.label(), form.focus == field, control);
+    }
+    dialog
+        .warning(form.error.as_deref())
+        .render("rozi-host-form-modal")
 }

@@ -111,7 +111,7 @@ Typing a login in the host field, as in `adam@10.0.0.5` or `ssh://adam@workbox:2
 **Username** and makes it read-only. Delete the `user@` part to edit **Username** again. Leave
 **Username** empty to use the login from `~/.ssh/config`.
 
-`Tab` and `Shift+Tab` move between fields, `Enter` saves, and `Esc` cancels.
+Click a field or use `Tab` and `Shift+Tab` to move between fields. Press `Enter` to save or `Esc` to cancel.
 
 rozi saves a host added here before it tries to connect, and keeps it whether or not the connection
 succeeds. rozi never stores passwords; OpenSSH asks for one when needed.

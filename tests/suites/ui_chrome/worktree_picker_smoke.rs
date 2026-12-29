@@ -479,14 +479,14 @@ fn hidden_remote_paths_remain_searchable_and_copyable_by_key_and_click() {
             assert_eq!(&*copied.borrow(), "C:\\code\\repo-worktrees\\feature");
         }
         copied.borrow_mut().clear();
-        click_hint(&mut backend, "copy path");
+        click_text(&mut backend, "copy path");
         assert_eq!(&*copied.borrow(), "C:\\code\\repo-worktrees\\feature");
     });
 }
 
-/// Where the footer hint `label` starts, on the last row that carries it: hints sit below the
+/// Where `label` starts, on the last row that carries it: hints sit below the
 /// rows, so a row that happens to share the word never wins.
-fn hint_at(backend: &mut TestBackend<AppRoot>, label: &str) -> (u16, u16) {
+fn text_at(backend: &mut TestBackend<AppRoot>, label: &str) -> (u16, u16) {
     backend.render();
     let lines = backend.capture_frame().to_fixed_grid_lines();
     let (y, x) = lines
@@ -515,8 +515,8 @@ fn mouse(backend: &mut TestBackend<AppRoot>, (x, y): (u16, u16), kinds: &[MouseK
     backend.render();
 }
 
-fn click_hint(backend: &mut TestBackend<AppRoot>, label: &str) {
-    let at = hint_at(backend, label);
+fn click_text(backend: &mut TestBackend<AppRoot>, label: &str) {
+    let at = text_at(backend, label);
     mouse(
         backend,
         at,
@@ -531,7 +531,7 @@ fn click_hint(backend: &mut TestBackend<AppRoot>, label: &str) {
 fn footer_hints_lift_under_the_pointer() {
     rozi::test_support::on_deeper_stack(|| {
         let mut backend = picker();
-        let at = hint_at(&mut backend, "refresh");
+        let at = text_at(&mut backend, "refresh");
         let resting = backend.capture_frame().cell(at.0, at.1).bg;
         mouse(&mut backend, at, &[MouseKind::Moved]);
         assert_ne!(
@@ -546,7 +546,7 @@ fn footer_hints_lift_under_the_pointer() {
 fn footer_hints_click_through_to_their_key_action() {
     rozi::test_support::on_deeper_stack(|| {
         let mut backend = picker();
-        click_hint(&mut backend, "new");
+        click_text(&mut backend, "new");
         let form_open = |backend: &TestBackend<AppRoot>| {
             backend
                 .state()
@@ -560,7 +560,32 @@ fn footer_hints_click_through_to_their_key_action() {
         );
         backend.render();
         assert!(!backend.capture_frame().plain_text().contains("Esc"));
-        assert!(backend.focus_key(&"rozi-worktree-form-input".into()));
+        // A click moves both the editing cursor and the starting point of the next Tab.
+        click_text(&mut backend, "server default");
+        backend.send_text("checkout").unwrap();
+        backend.render();
+        let form = backend
+            .state()
+            .worktree_picker
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .unwrap();
+        assert_eq!(form.path.text(), "checkout");
+        assert!(form.branch.text().is_empty());
+        assert!(backend.capture_frame().plain_text().contains("› Path"));
+        backend
+            .send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Tab,
+                KeyMods::NONE,
+            ))
+            .unwrap();
+        backend.render();
+        assert_eq!(
+            backend.focused_key().map(|key| key.as_ref()),
+            Some("rozi-worktree-form-input")
+        );
         backend
             .send_key(tui_lipan::KeyEvent::new(
                 tui_lipan::KeyCode::Esc,

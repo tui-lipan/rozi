@@ -10,6 +10,7 @@ pub(super) struct CompactForm<'a> {
     close: Msg,
     submit: Msg,
     hints: Flow,
+    shortcut: Option<fn(KeyEvent) -> Option<Msg>>,
 }
 
 impl<'a> CompactForm<'a> {
@@ -27,11 +28,22 @@ impl<'a> CompactForm<'a> {
             label_width,
             body: Form::new().name(title).gap(0).padding((1, 0, 0, 0)),
             close,
+            shortcut: None,
             hints: hint_row()
                 .child(hint_button(ctx, action, "enter", submit.clone()))
                 .child(hint_pill(&ctx.state.theme, "next field", "tab")),
             submit,
         }
+    }
+
+    pub(super) fn shortcut(mut self, handler: fn(KeyEvent) -> Option<Msg>) -> Self {
+        self.shortcut = Some(handler);
+        self
+    }
+
+    pub(super) fn hint(mut self, label: &str, key: &str, msg: Msg) -> Self {
+        self.hints = self.hints.child(hint_button(self.ctx, label, key, msg));
+        self
     }
 
     pub(super) fn input(
@@ -41,6 +53,7 @@ impl<'a> CompactForm<'a> {
         change: impl Fn(InputEvent) -> Msg + 'static,
     ) -> Input {
         let theme = &self.ctx.state.theme;
+        let shortcut = self.shortcut;
         let close = self.close.clone();
         let submit = self.submit.clone();
         super::prompts::prompt_input(theme, value)
@@ -55,7 +68,7 @@ impl<'a> CompactForm<'a> {
                 } else if key.code == KeyCode::Enter && !key.mods.ctrl && !key.mods.alt {
                     Some(submit.clone())
                 } else {
-                    None
+                    shortcut.and_then(|handler| handler(key))
                 }
             }))
     }

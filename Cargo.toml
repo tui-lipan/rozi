@@ -273,3 +273,8 @@ opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
+
+# Draft only. Keyboard hover dismissal and lazy transcript rows need the next
+# tui-lipan release. Remove both patches and the deny.toml exception before publishing.
+[patch.crates-io]
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "bd0b709a19fad2c9eefedba23b082ec4aa6c6660" }

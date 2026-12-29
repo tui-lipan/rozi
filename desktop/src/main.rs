@@ -93,10 +93,15 @@ fn main() -> std::process::ExitCode {
             if let Some(icon) = icon {
                 options = options.with_icon(icon);
             }
+            let capture = CaptureOptions::from_env();
             if let Some((columns, rows)) = window.window_size {
                 options = options.with_cells(columns, rows);
+            } else if capture.is_none()
+                && let Some(path) = rozi::app::desktop_window_geometry_path()
+            {
+                options = options.with_window_geometry_file(path);
             }
-            if let Some(capture) = CaptureOptions::from_env() {
+            if let Some(capture) = capture {
                 options = options.with_capture(capture);
             }
             tui_lipan_desktop::run(app, root, options)?;

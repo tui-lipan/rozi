@@ -3800,9 +3800,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32a163e1066180cbea067c2ed724c3fdfcb2cd1705aa26c2ab7fd7c87eeff709"
+checksum = "552654479d4c763d2daea2eef303b99370830b102352a00b23af9fc49ebcc7b0"
 dependencies = [
  "thiserror 2.0.24",
  "tui-lipan",
@@ -3814,9 +3814,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddad1308fbffc9afa176a22c2030fabf8d5c4981795b8d820aedc4331a72d0de"
+checksum = "1cb44af4389907ef3b6e84127647d609665a5da5f2fbeb16a57103d7d97737df"
 dependencies = [
  "foldhash 0.2.0",
  "png",
@@ -3828,9 +3828,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b72657a575020aecd4f15b16e35e1ab7f6a059ec3031f061eb825829139f667d"
+checksum = "e425d8da41794746ca9a2218da63271aa3534c99eae933590ee94d9f82b9b3ae"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -3845,9 +3845,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f34e0a70612dc8b2161a87df9ea1e82b12fde6ec54232ff53d1604e13dffb0a"
+checksum = "00e9a111b733e8b87fb1c09cc02406ab3014ca23ca22c511e1dbe0b010c190b3"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3861,6 +3861,8 @@ dependencies = [
  "open",
  "png",
  "rustix 1.1.7",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
  "tui-lipan",
  "unicode-width",

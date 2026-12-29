@@ -41,6 +41,17 @@ pub struct DesktopWindowOptions {
     pub window_size: Option<(u16, u16)>,
 }
 
+/// Private, client-local state for the launch window, independent of the attached session.
+pub fn desktop_window_geometry_path() -> Option<PathBuf> {
+    let env = platform::paths::PlatformEnv::from_process();
+    platform::paths::state_dir_if_available(&env)?;
+    Some(
+        platform::paths::private_state_dir(&env)
+            .ok()?
+            .join("window-geometry.json"),
+    )
+}
+
 /// Run the regular Rozi client through a native frontend. The frontend owns its window loop.
 ///
 /// # Safety

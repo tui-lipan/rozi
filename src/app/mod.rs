@@ -3853,12 +3853,14 @@ mod tests {
         use tui_lipan::core::event::MouseButton;
         use tui_lipan::host::{BackdropChannels, BackdropTransform, HostPointer, HostPointerKind};
 
+        const ACTIVE_OPACITY: f32 = 0.75;
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
             let config = tui_lipan::App::new()
                 .key_dispatch_policy(tui_lipan::KeyDispatchPolicy::AppCommandsFirst)
                 .terminal_key_policy(tui_lipan::TerminalKeyPolicy::AppCommandsThenTerminal);
             let mut root = AppRoot::default();
+            root.config.desktop_floating_active_opacity = ACTIVE_OPACITY;
             root.config.animations.enabled = true;
             root.config.animations.picker = crate::layout::anim::PickerAnimationStyle::Fade;
             root.config.animations.pane_open_style =
@@ -4321,7 +4323,7 @@ mod tests {
                     settled.corner_radius, 0.0,
                     "a floating pane at rest keeps double border corners"
                 );
-                assert_eq!(settled.opacity, 1.0, "the focused floating pane is opaque");
+                assert_eq!(settled.opacity, ACTIVE_OPACITY);
                 let clip = settled
                     .shadow_clip
                     .expect("a pane shadow is clipped to the workspace");
@@ -4398,22 +4400,13 @@ mod tests {
             ));
             app.advance().expect("resize down");
             present_hosted_frame(&mut app);
-            // Cross 1-cell threshold to start resize.
-            app.dispatch(ptr(
-                HostPointerKind::Drag(MouseButton::Right),
-                ul_col + 1,
-                ul_row + 1,
-                (0, 0),
-                KeyMods::ALT,
-            ));
-            app.advance().expect("resize start");
-            present_hosted_frame(&mut app);
-
             let mut expected_bottom: Option<i32> = None;
             let mut expected_right: Option<i32> = None;
             let mut prev_top: Option<i32> = None;
             for (dcol, sub_x, drow, sub_y) in [
-                (1u16, 2u16, 1u16, 2u16),
+                // Start on a cell boundary, then resize in subcell steps.
+                (1u16, 0u16, 1u16, 0u16),
+                (1, 2, 1, 2),
                 (1, 4, 1, 6),
                 (1, 6, 1, 10),
                 (1, 8, 1, 14),
@@ -4431,12 +4424,11 @@ mod tests {
                     (sub_x, sub_y),
                     KeyMods::ALT,
                 ));
-                app.advance().expect("resize subcell");
+                app.advance().expect("resize float");
                 let frame = app.frame().expect("resize frame").expect("frame");
-                assert!(
-                    frame.surfaces.len() >= 2,
-                    "resizing floating pane must promote to GPU surfaces at ({row}, {sub_y}), got {}",
-                    frame.surfaces.len()
+                assert_eq!(
+                    float_surface(&frame, "during resize").opacity,
+                    ACTIVE_OPACITY
                 );
                 let top_px = frame.surfaces[1..]
                     .iter()
@@ -4480,6 +4472,15 @@ mod tests {
                 drop(frame);
                 app.presented(gen_id, PresentOutcome::Presented);
             }
+            app.dispatch(ptr(
+                HostPointerKind::Up(MouseButton::Right),
+                ul_col + 2,
+                ul_row + 2,
+                (7, 16),
+                KeyMods::ALT,
+            ));
+            app.advance().expect("resize up");
+            present_hosted_frame(&mut app);
             app.advance_clock(Duration::from_millis(600));
             app.advance().expect("settle resize");
             present_hosted_frame(&mut app);
@@ -4520,9 +4521,9 @@ mod tests {
                     continue;
                 };
                 for surface in frame.surfaces.iter().skip(1) {
-                    // The newly pinned pane has focus, so it is the opaque one.
+                    // The newly pinned pane has focus.
                     if surface.shadow.is_some()
-                        && surface.opacity > 0.95
+                        && surface.opacity == ACTIVE_OPACITY
                         && !settled_floats.contains(&surface.origin)
                         && !pinned_origins.contains(&surface.origin)
                     {

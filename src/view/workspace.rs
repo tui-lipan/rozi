@@ -850,6 +850,18 @@ pub(crate) fn render_workspace_panes(
                 .as_ref()
                 .is_some_and(|session| session.id == pane.id);
             let split_dragging = !pane.floating && ctx.state.split_drag.is_some();
+            let floating = pane.floating && !pane.fullscreen && !pane.opening && !pane.closing;
+            let floating_style = || animation::PaneSurfaceStyle {
+                promote: true,
+                opacity: if focused_pane == Some(pane.id) {
+                    ctx.state.config.desktop_floating_active_opacity
+                } else {
+                    ctx.state.config.desktop_floating_inactive_opacity
+                },
+                fade: true,
+                chrome: Some(animation::floating_pane_chrome()),
+                ..Default::default()
+            };
             if let Some(session) = local_moving {
                 let cell = render_rect.to_rect();
                 let sub_dx = render_rect.x - f32::from(cell.x);
@@ -911,17 +923,9 @@ pub(crate) fn render_workspace_panes(
                 (
                     if still { render_rect } else { cell },
                     animation::PaneSurfaceStyle {
-                        promote: true,
                         offset: (shown.x - cell.x, shown.y - cell.y),
                         size_delta: (shown.w - cell.w, shown.h - cell.h),
-                        opacity: if focused_pane == Some(pane.id) {
-                            ctx.state.config.desktop_floating_active_opacity
-                        } else {
-                            ctx.state.config.desktop_floating_inactive_opacity
-                        },
-                        fade: true,
-                        motion_from: None,
-                        chrome: Some(animation::floating_pane_chrome()),
+                        ..floating_style()
                     },
                     still,
                 )
@@ -938,7 +942,13 @@ pub(crate) fn render_workspace_panes(
                     || sub_dy.abs() > 1e-4
                     || sub_dw.abs() > 1e-4
                     || sub_dh.abs() > 1e-4;
-                if has_subcell {
+                // Floats need their own surface for opacity and shadows even on cell boundaries.
+                if has_subcell || floating {
+                    let style = if floating {
+                        floating_style()
+                    } else {
+                        animation::PaneSurfaceStyle::default()
+                    };
                     (
                         FloatRect {
                             x: bx,
@@ -950,10 +960,7 @@ pub(crate) fn render_workspace_panes(
                             promote: true,
                             offset: (sub_dx, sub_dy),
                             size_delta: (sub_dw, sub_dh),
-                            opacity: 1.0,
-                            fade: false,
-                            motion_from: None,
-                            chrome: None,
+                            ..style
                         },
                         false,
                     )
@@ -988,7 +995,7 @@ pub(crate) fn render_workspace_panes(
                 } else {
                     (render_rect, animation::PaneSurfaceStyle::default(), !scales)
                 }
-            } else if pane.floating && !pane.fullscreen && !pane.opening && !pane.closing {
+            } else if floating {
                 // A dropped pane glides the last fraction of a cell into place; the session
                 // already holds the snapped rect, so other clients see it there at once.
                 let settled = ctx.transition(
@@ -1016,17 +1023,8 @@ pub(crate) fn render_workspace_panes(
                         render_rect
                     },
                     animation::PaneSurfaceStyle {
-                        promote: true,
                         offset,
-                        size_delta: (0.0, 0.0),
-                        opacity: if focused_pane == Some(pane.id) {
-                            ctx.state.config.desktop_floating_active_opacity
-                        } else {
-                            ctx.state.config.desktop_floating_inactive_opacity
-                        },
-                        fade: true,
-                        motion_from: None,
-                        chrome: Some(animation::floating_pane_chrome()),
+                        ..floating_style()
                     },
                     !settling,
                 )

@@ -659,6 +659,7 @@ pub enum Msg {
     AgentConversationsBack,
     /// Focus an agent's pane and close the view.
     AgentConversationsGoTo(crate::pane::id::PaneId),
+    AgentPickerCycleFilter,
     AgentPickerTab(usize),
     AgentPickerQueryChanged(String),
     /// Move the Agents view's cursor. Carries the row's location rather than its index: the list is

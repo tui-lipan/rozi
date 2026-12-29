@@ -9,7 +9,7 @@ use tui_lipan::prelude::*;
 use tui_lipan::{ItemDescription, SearchMatchMode};
 
 use crate::AppRoot;
-use crate::state::{AgentLocation, AgentPickerState, PendingAgentJump};
+use crate::state::{AgentLocation, AgentPickerState, AgentPickerTab, PendingAgentJump};
 
 pub(crate) fn open_agent_picker(ctx: &mut Context<AppRoot>) -> Update {
     // Land on the agent on screen, as Sessions lands on the session on screen. The order is still
@@ -22,52 +22,32 @@ pub(crate) fn open_agent_picker(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-/// Sessions with agents, plus the active page even if its last agent disappears.
-pub(crate) fn picker_tabs(state: &crate::state::State) -> Vec<crate::state::AgentPickerTab> {
-    use crate::state::AgentPickerTab;
-    let mut tabs = Vec::new();
-    for row in crate::view::agents::global_agent_rows(state) {
-        let tab = row.session_tab(state);
-        if !tabs.contains(&tab) {
-            tabs.push(tab);
-        }
-    }
-    if let Some(picker) = &state.agent_picker
-        && picker.tab != AgentPickerTab::All
-        && !tabs.contains(&picker.tab)
-    {
-        tabs.push(picker.tab.clone());
-    }
-    tabs.sort_by_key(|tab| {
-        (
-            matches!(
-                tab,
-                AgentPickerTab::Session {
-                    target: Some(_),
-                    ..
-                }
-            ),
-            tab.label(state),
-        )
-    });
-    tabs.push(AgentPickerTab::All);
-    tabs
+pub(crate) fn cycle_filter(ctx: &mut Context<AppRoot>) -> Update {
+    let Some(picker) = ctx.state.agent_picker.as_mut() else {
+        return Update::none();
+    };
+    picker.switch_tab(AgentPickerTab::All);
+    ctx.state.agent_picker_filter = ctx.state.agent_picker_filter.next();
+    ctx.state.agent_picker_filter_changed = true;
+    crate::ops::focus::request_agent_picker_focus(ctx);
+    Update::full()
 }
 
 pub(crate) fn select_tab(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    let Some(tab) = picker_tabs(&ctx.state).get(index).cloned() else {
+    let rows = crate::view::agents::global_agent_rows(&ctx.state);
+    let tabs = crate::view::agents::picker_tabs(&ctx.state, &rows);
+    let Some((tab, _)) = tabs.into_iter().nth(index) else {
         return Update::none();
     };
     let Some(picker) = ctx.state.agent_picker.as_mut() else {
         return Update::none();
     };
     picker.switch_tab(tab);
-    sync_picker_selection(&mut ctx.state);
     crate::ops::focus::request_agent_picker_focus(ctx);
     Update::full()
 }
 
-/// Keep a cursor attached to a matching row in the active session as snapshots arrive.
+/// Keep a cursor attached to a matching row in the active tab as snapshots arrive.
 pub(crate) fn sync_picker_selection(state: &mut crate::state::State) -> bool {
     let Some(picker) = &state.agent_picker else {
         return false;
@@ -1095,6 +1075,14 @@ mod tests {
         });
     }
 
+    fn picker_tabs(state: &crate::state::State) -> Vec<AgentPickerTab> {
+        let rows = crate::view::agents::global_agent_rows(state);
+        crate::view::agents::picker_tabs(state, &rows)
+            .into_iter()
+            .map(|(tab, _)| tab)
+            .collect()
+    }
+
     fn tabbed_backend() -> TestBackend<AppRoot> {
         let mut backend = backend_with_panes(&[]);
         backend.state_mut().config.animations.picker =
@@ -1139,7 +1127,6 @@ mod tests {
     #[test]
     fn keyboard_tabs_scope_by_session_keep_focus_and_omit_repeated_location() {
         crate::test_support::on_large_stack(|| {
-            use crate::state::AgentPickerTab;
             let mut backend = tabbed_backend();
             assert_eq!(
                 picker_tabs(backend.state())
@@ -1208,6 +1195,100 @@ mod tests {
                     .label(backend.state()),
                 "dev@workbox"
             );
+        });
+    }
+
+    #[test]
+    fn filter_key_follows_projects_across_hosts_and_live_status_changes() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = tabbed_backend();
+            let host = RemoteTarget::Alias("workbox".into());
+            let project = |pane, root: &str| crate::session::protocol::ProjectSummary {
+                session: "dev".into(),
+                root: root.into(),
+                repository: Some("/src/web".into()),
+                branch: None,
+                panes: vec![pane],
+                rows: Vec::new(),
+            };
+            backend
+                .state_mut()
+                .local_agent_snapshot
+                .as_mut()
+                .unwrap()
+                .projects = vec![project(1, "/src/web")];
+            backend
+                .state_mut()
+                .remote
+                .projects
+                .insert(host.clone(), vec![project(2, "/src/web/.worktrees/fix")]);
+            let cycle = KeyEvent::new(KeyCode::Char('f'), KeyMods::CTRL);
+            let tab = KeyEvent::new(KeyCode::Tab, KeyMods::NONE);
+            let press = |backend: &mut TestBackend<AppRoot>, key| {
+                backend.send_key(key).unwrap();
+                backend.render();
+            };
+            press(&mut backend, cycle);
+            // The blocked project comes before dev, the fallback for the unplaced agent.
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("● web 2") && frame.contains("dev 1"),
+                "{frame}"
+            );
+            press(&mut backend, tab);
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("Local Codex")
+                    && frame.contains("Remote Codex")
+                    && frame.contains("dev@workbox")
+                    && !frame.contains("Remote Claude"),
+                "{frame}"
+            );
+
+            for ch in "Codex".chars() {
+                press(
+                    &mut backend,
+                    KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE),
+                );
+            }
+            press(&mut backend, cycle);
+            press(&mut backend, tab);
+            let picker = backend.state().agent_picker.as_ref().unwrap();
+            assert_eq!(picker.input.text(), "Codex");
+            assert_eq!(
+                picker.tab,
+                AgentPickerTab::Status(crate::state::AgentSection::NeedsYou)
+            );
+            assert!(matches!(
+                picker.selected,
+                Some(AgentLocation::OtherSession { pane: 2, .. })
+            ));
+
+            // A live report must retire the old selection even though the row still matches the query.
+            backend.state_mut().remote.agents.get_mut(&host).unwrap()[0].state =
+                crate::session::protocol::AgentState::Working;
+            backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+            backend.render();
+            assert_eq!(
+                backend.state().agent_picker.as_ref().unwrap().selected,
+                None
+            );
+            press(&mut backend, tab);
+            assert!(matches!(
+                backend.state().agent_picker.as_ref().unwrap().selected,
+                Some(AgentLocation::OtherSession { pane: 2, .. })
+            ));
+            press(&mut backend, cycle);
+            press(&mut backend, tab);
+            let picker = backend.state().agent_picker.as_ref().unwrap();
+            assert!(matches!(
+                picker.tab,
+                AgentPickerTab::Session { target: None, .. }
+            ));
+            assert!(matches!(
+                picker.selected,
+                Some(AgentLocation::OtherSession { pane: 1, .. })
+            ));
         });
     }
 

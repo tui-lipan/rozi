@@ -445,6 +445,9 @@ pub struct State {
     /// is connected to. Holds no rows of its own: they are a pure projection of live pane state and
     /// the host monitors' latest snapshots, rebuilt each frame so a poll cannot leave it stale.
     pub agent_picker: Option<AgentPickerState>,
+    /// The tab grouping survives closing the picker and switching sessions.
+    pub(crate) agent_picker_filter: AgentPickerFilter,
+    pub(crate) agent_picker_filter_changed: bool,
     pub(crate) pane_preview: Option<PanePreview>,
     /// The requests between the session's agents, as a list or one chain's diagram.
     pub agent_conversations: Option<AgentConversationsState>,
@@ -948,6 +951,8 @@ impl State {
             show_session_picker: false,
             session_picker: None,
             agent_picker: None,
+            agent_picker_filter: AgentPickerFilter::default(),
+            agent_picker_filter_changed: false,
             pane_preview: None,
             agent_conversations: None,
             local_agent_snapshot: None,

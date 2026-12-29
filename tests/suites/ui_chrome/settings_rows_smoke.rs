@@ -228,6 +228,7 @@ fn settings_all_keeps_every_control_available() {
         assert!(frame.contains(&format!("{rows}/{rows}")), "{frame}");
         assert!(!frame.contains("Font family"), "{frame}");
         assert!(!frame.contains("Show copy toast"), "{frame}");
+        assert!(!frame.contains("Detached bar"), "{frame}");
         assert!(!frame.contains("Extensions"), "{frame}");
         let body = list_body(&frame);
         for group in [
@@ -1093,6 +1094,70 @@ fn settings_empty_search_does_not_edit_a_stale_selection() {
         key(&mut backend, KeyCode::Esc);
         assert!(backend.state().show_settings);
         assert!(backend.state().settings_navigation.query.text().is_empty());
+    });
+}
+
+#[test]
+fn desktop_remembers_the_detached_bar_across_layout_changes() {
+    rozi::test_support::on_large_stack(|| {
+        use rozi::pane::chrome::PaneTitlebarMode;
+
+        let _guard = rozi::test_support::lock_config_file();
+        let mut backend = settings_backend(100, 60);
+        backend.state_mut().config.input.frontend = rozi::config::InputFrontend::Desktop;
+        backend
+            .dispatch(rozi::Msg::SettingsTabSelected(SettingsTab::Appearance))
+            .unwrap();
+        assert!(!rendered_rows(&mut backend).contains("Detached bar"));
+        backend
+            .dispatch(rozi::Msg::SettingsTabSelected(SettingsTab::Desktop))
+            .unwrap();
+        let desktop = rendered_rows(&mut backend);
+        assert!(
+            desktop
+                .lines()
+                .zip(desktop.lines().skip(1))
+                .any(|(above, below)| {
+                    setting_label_matches(above, "Rounded tiles")
+                        && setting_label_matches(below, "Detached bar")
+                }),
+            "{desktop}"
+        );
+        type_query(&mut backend, "detached bar");
+        assert!(rendered_rows(&mut backend).contains("Desktop › Window"));
+        let row = |backend: &mut TestBackend<AppRoot>| {
+            setting_row(&rendered_rows(backend), "Detached bar").to_owned()
+        };
+        assert!(row(&mut backend).contains("Disabled"));
+        key(&mut backend, KeyCode::Enter);
+        assert!(row(&mut backend).contains("Enabled"));
+        assert!(rozi::config::load_config().config.pane.detached_titlebar);
+
+        backend.state_mut().config.desktop_effects = rozi::config::DesktopEffects::Plain;
+        assert!(row(&mut backend).contains("Needs full effects"));
+        backend.state_mut().config.desktop_effects = rozi::config::DesktopEffects::Full;
+        for mode in [
+            PaneBorderMode::Merged,
+            PaneBorderMode::Dividers,
+            PaneBorderMode::None,
+        ] {
+            backend.state_mut().config.pane.border_mode = mode;
+            assert!(row(&mut backend).contains("Needs separate borders"));
+        }
+        backend.state_mut().config.pane.border_mode = PaneBorderMode::Separate;
+        for layout in [
+            PaneTitlebarMode::Integrated,
+            PaneTitlebarMode::Border,
+            PaneTitlebarMode::Inset,
+        ] {
+            backend.state_mut().config.pane.titlebar = layout;
+            assert!(row(&mut backend).contains("Needs Bar layout"));
+        }
+        backend.state_mut().config.pane.titlebar = PaneTitlebarMode::Bar;
+        backend.state_mut().config.pane.show_titles = false;
+        assert!(row(&mut backend).contains("Needs titlebar"));
+        backend.state_mut().config.pane.show_titles = true;
+        assert!(row(&mut backend).contains("Enabled"));
     });
 }
 

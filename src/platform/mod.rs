@@ -80,6 +80,8 @@ pub(crate) mod errno;
 pub(crate) mod extensions;
 pub mod ipc;
 pub mod login_environment;
+#[cfg(unix)]
+pub(crate) mod native_pane;
 pub mod notifications;
 pub mod process;
 pub mod progress;

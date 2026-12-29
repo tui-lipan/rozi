@@ -91,6 +91,10 @@ pub enum Msg {
     /// A workspace tab drag ended in the window.
     WorkspaceTabDragEnded,
     GitDiff(crate::ops::git_diff::Message),
+    #[cfg(all(unix, feature = "native-pane"))]
+    NativePaneUpdated,
+    #[cfg(all(unix, feature = "native-pane"))]
+    NativePaneActivity(crate::session::protocol::PaneRef, Option<KeyMods>),
     CommandLinkReady(CommandLink<Msg>),
     /// Capture the UI after the invoking picker has finished closing.
     UiScreenshotFrameReady,

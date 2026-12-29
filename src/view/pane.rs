@@ -1332,7 +1332,8 @@ pub(crate) fn pane_element(
     // neighbor's border glyph before this pane's border draws and fuses with it. The bar title
     // row and the body frame each paint their own background, covering the full rect anyway.
     let mut window_stack = VStack::new().align(Align::Stretch);
-    if show_titles && titlebar == PaneTitlebarMode::Bar {
+    let show_bar = show_titles && titlebar == PaneTitlebarMode::Bar;
+    if show_bar {
         let title_text: Element = pane
             .live_title
             .bind(
@@ -1411,7 +1412,8 @@ pub(crate) fn pane_element(
             }
         };
 
-        let mut title_bar: Element = title_region(ctx, pane).child(title_row).into();
+        let mut title_bar = Element::from(title_region(ctx, pane).child(title_row))
+            .semantic_role(tui_lipan::automation::SemanticRole::Heading);
         if merge.left_seam && title_cap_style(ctx).chars().is_none() {
             // A `Padded` title has no cap to sit on the seam, so keep its row off the shared
             // border column: the spacer is an empty Text that leaves the seam cell untouched for
@@ -1494,6 +1496,26 @@ pub(crate) fn pane_element(
         .on_resize(ctx.link().callback(move |viewport: TerminalViewport| {
             Msg::PaneResize(id, viewport.cols, viewport.rows)
         }));
+    // Keep Rozi's input handlers and the live screen for selection, search and fallback.
+    #[cfg(all(unix, feature = "native-pane"))]
+    if terminal_ready
+        && !matches!(kind, PaneKind::Popup | PaneKind::Scratch)
+        && pinned_target.is_none()
+        && ctx.state.mode == crate::state::Mode::Normal
+        && !ctx.state.consumed_pointer_click
+        && ctx.state.pane_input_block_reason().is_none()
+        && !crate::ops::spatial::is_preview(&ctx.state, id)
+        && !ctx.state.drag_and_drop.is_away(id)
+        && ctx
+            .state
+            .search
+            .as_ref()
+            .is_none_or(|search| search.target != id)
+        && pane.terminal.is_alternate_screen()
+        && let Some(frame) = crate::ops::native_panes::NativePanes::frame(ctx, pane)
+    {
+        terminal_widget = terminal_widget.pane_frame(frame);
+    }
     // A scroll callback alone makes the terminal a hit target, even without focus or input.
     // Retained closing panes must be paint-only all the way down to their terminal.
     if !pane.closing {
@@ -1641,6 +1663,14 @@ pub(crate) fn pane_element(
     // back to plain junctions for arcs.
     let mut body = Frame::new()
         .border(show_border)
+        .detached_heading(
+            pane_config.detached_titlebar
+                && ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full
+                && show_bar
+                && show_border
+                && !hide_frame_border
+                && border_mode == PaneBorderMode::Separate,
+        )
         .border_style(border_style)
         .border_gradient(border_gradient.filter(|_| !hide_frame_border))
         .border_merge_mode(if border_mode.merges_frames() && merge.enabled {
@@ -1875,7 +1905,7 @@ pub(crate) fn pane_element(
     // whole-pane fade follows the lifecycle; animation gates choose timed or instant transitions.
     let animations = ctx.state.config.animations;
     let opacity = crate::layout::anim::pane_opacity_target(animations, pane);
-    let bar_rows = u16::from(show_titles && titlebar == PaneTitlebarMode::Bar);
+    let bar_rows = u16::from(show_bar);
     let window_stack =
         border_menu_region(ctx, pane, animated_rect, show_border, bar_rows).child(window_stack);
     let window_region = window_region.child(window_stack);

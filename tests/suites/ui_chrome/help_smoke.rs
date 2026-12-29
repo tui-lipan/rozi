@@ -55,6 +55,35 @@ fn modal_rows(frame: &str) -> usize {
 }
 
 #[test]
+fn light_keybindings_title_has_readable_ink_without_changing_the_border() {
+    rozi::test_support::on_large_stack(|| {
+        let mut backend = help_backend(110, 50);
+        let preset = rozi::state::ThemePreset::ROZI_LIGHT;
+        let theme = preset.theme();
+        let border = theme.border_active;
+        let paper = theme.surface.element;
+        backend.state_mut().config.theme.name = preset.id().into();
+        backend
+            .set_host_terminal_colors(tui_lipan::HostTerminalColors::from_theme(&theme).unwrap())
+            .unwrap();
+        let grid = frame(&mut backend);
+        let (row, line) = grid
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("╭Keybindings"))
+            .expect("Keybindings modal");
+        let col = line.chars().position(|ch| ch == '╭').unwrap() as u16;
+        let cells = backend.capture_frame();
+        let ink = cells.cell(col + 1, row as u16).fg;
+        assert_eq!(cells.cell(col, row as u16).fg, border);
+        assert!(
+            tui_lipan::utils::color_contrast::contrast_ratio(ink, paper) >= 4.5,
+            "title ink {ink:?} on {paper:?}"
+        );
+    });
+}
+
+#[test]
 fn the_keybindings_modal_is_sized_by_its_list_and_scrolls_once_capped() {
     // The full keybinding list is a deep element tree; the default test stack overflows building
     // it, the same way the extensions manager's does.

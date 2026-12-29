@@ -58,6 +58,8 @@ fn apply_current_pane_output(
     }
     pane.terminal.set_media_policy(policy);
     let was_ready = pane.terminal.is_ready();
+    #[cfg(all(unix, feature = "native-pane"))]
+    let was_alternate = pane.terminal.is_alternate_screen();
     let output = match pane.terminal.process_server_output_media(bytes, media) {
         Ok(output) => output,
         Err(_) => {
@@ -77,6 +79,12 @@ fn apply_current_pane_output(
         live_title_changed = show_titles && pane.live_title.bound.get();
         pane.live_title.refresh(pane.status_title(remote_attached));
         chrome_changed = false;
+    }
+    // The first native frame and the PTY alternate-screen switch arrive independently.
+    // Rebuild on either transition even if a title-only update would otherwise suffice.
+    #[cfg(all(unix, feature = "native-pane"))]
+    if was_alternate != pane.terminal.is_alternate_screen() {
+        chrome_changed = true;
     }
     let bell_fired = pane.terminal.take_bell();
     pane.activity.last_activity = Some(std::time::Instant::now());

@@ -161,6 +161,7 @@ const PANE_KEYS: &[&str] = &[
     "picker_selection_style",
     "padding",
     "titlebar",
+    "detached_titlebar",
     "title_style",
     "workbar_badge_style",
     "workbar_powerline",

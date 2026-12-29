@@ -99,8 +99,6 @@ fn main() -> std::process::ExitCode {
             if let Some(capture) = CaptureOptions::from_env() {
                 options = options.with_capture(capture);
             }
-            #[cfg(feature = "native-pane")]
-            let root = root.with_native_pane();
             tui_lipan_desktop::run(app, root, options)?;
             Ok(())
         })

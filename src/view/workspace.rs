@@ -1036,9 +1036,9 @@ pub(crate) fn render_workspace_panes(
         } else {
             (render_rect, animation::PaneSurfaceStyle::default(), !scales)
         };
-        // A tile keeps its rounded surface at rest and through every move, so it never flips
-        // square. Paint effects and Scale draw the pane themselves until it settles.
-        let surface_style = if rounded_tiles
+        // Keep the tile's shadow at rest and through motion. Paint effects and Scale draw the
+        // pane themselves until it settles.
+        let mut surface_style = if rounded_tiles
             && !pane.floating
             && !pane.fullscreen
             && !scales
@@ -1053,7 +1053,8 @@ pub(crate) fn render_workspace_panes(
         } else {
             surface_style
         };
-        let element = if kind == PaneKind::Spatial && workspace.spatial.preview() {
+        let preview = kind == PaneKind::Spatial && workspace.spatial.preview();
+        let element = if preview {
             spatial_preview(ctx, pane, layout_rect, focused_pane == Some(pane.id))
         } else {
             pane_element(
@@ -1077,6 +1078,16 @@ pub(crate) fn render_workspace_panes(
             (0.0, 0.0)
         };
         let mut chrome = pane_frame_chrome(ctx, pane, focused_pane, kind);
+        // The surface clips the whole pane, including the frame. Let square strokes reach
+        // the corners without losing the tile, floating or drag shadow. Spatial previews
+        // draw their own thumbnail instead of the configured pane frame.
+        if !preview
+            && chrome.show_border
+            && chrome.border_style != BorderStyle::Rounded
+            && let Some(surface) = &mut surface_style.chrome
+        {
+            surface.corner_radius = 0.0;
+        }
         chrome.show_border &= scales;
         let element = clipped_pane_element(
             element,

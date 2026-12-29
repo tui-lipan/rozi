@@ -45,8 +45,6 @@ pub(crate) enum SecondaryWindowStart {
 
 pub struct AppRoot {
     config: Config,
-    #[cfg(feature = "native-pane")]
-    native_pane: bool,
     desktop_font_families: Option<Rc<dyn Fn() -> Vec<String>>>,
     initial_window_target: Option<(usize, Option<crate::pane::id::PaneId>)>,
     /// The desktop window this root draws, when it owns workspaces apart from the main view.
@@ -113,8 +111,6 @@ impl Default for AppRoot {
         let config = Config::default();
         Self {
             config,
-            #[cfg(feature = "native-pane")]
-            native_pane: false,
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
@@ -173,8 +169,6 @@ impl AppRoot {
         });
         Self {
             config,
-            #[cfg(feature = "native-pane")]
-            native_pane: false,
             desktop_font_families: None,
             initial_window_target: None,
             desktop_window: None,
@@ -210,13 +204,6 @@ impl AppRoot {
     /// Queue a frontend warning for the first frame.
     pub fn with_startup_warning(mut self, message: impl Into<String>) -> Self {
         self.startup_messages.push(message.into());
-        self
-    }
-
-    /// Mount the experimental command guide in this window's HostedApp.
-    #[cfg(feature = "native-pane")]
-    pub fn with_native_pane(mut self) -> Self {
-        self.native_pane = true;
         self
     }
 
@@ -439,10 +426,6 @@ impl Component for AppRoot {
             .desktop_font_families
             .clone_from(&self.desktop_font_families);
         state.pending_initial_window_target = self.initial_window_target;
-        #[cfg(feature = "native-pane")]
-        {
-            state.native_pane = self.native_pane;
-        }
         state.desktop_window = self.desktop_window;
         state.placing_window = self.drop_placement.is_some();
         state.relaunch.handover = self.handover.clone();
@@ -579,6 +562,10 @@ impl Component for AppRoot {
         // Key routing can mutate the layout without going through `handle_msg` (prefix-mode window
         // management), so schedule the same commit chokepoint here to publish those changes.
         crate::ops::session::schedule_layout_commit(ctx);
+        #[cfg(all(unix, feature = "native-pane"))]
+        {
+            update = update.merge(crate::ops::native_panes::sync(ctx));
+        }
         if handled {
             KeyUpdate::handled(update)
         } else {
@@ -616,14 +603,12 @@ impl Component for AppRoot {
     }
 
     fn on_viewport_changed(&mut self, _viewport: Rect, ctx: &mut Context<Self>) -> Update {
-        #[cfg(feature = "native-pane")]
-        if ctx.has_focus_within_key(view::native_pane::BODY)
-            && ctx.state.native_pane_width(_viewport) == 0
-        {
-            ops::focus::request_current_pane_focus(ctx);
-        }
+        #[cfg(all(unix, feature = "native-pane"))]
+        let update = crate::ops::native_panes::sync(ctx);
+        #[cfg(not(all(unix, feature = "native-pane")))]
+        let update = Update::none();
         crate::view::animation::sync_workspace_slide(ctx);
-        Update::none()
+        update
     }
 
     fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {
@@ -697,17 +682,6 @@ impl Component for AppRoot {
     }
 
     fn on_focus_changed(&mut self, change: &FocusChanged, ctx: &mut Context<Self>) -> Update {
-        #[cfg(feature = "native-pane")]
-        if ctx.state.native_pane {
-            let focused = change
-                .new
-                .as_ref()
-                .is_some_and(|entry| entry.is_within_key(view::native_pane::BODY));
-            if ctx.state.native_pane_focused != focused {
-                ctx.state.native_pane_focused = focused;
-                commands::sync_if_needed(ctx);
-            }
-        }
         if let Some(msg) = framework_focus_message(change) {
             ctx.link().send(msg);
         }
@@ -1213,41 +1187,51 @@ mod tests {
     fn hosted_rounded_tiles_need_separate_borders_and_room_for_every_tile() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            // The rounded surfaces of a settled frame, as (corner radius, shadow opacity).
-            let rounded = |max_surfaces: usize, border_mode| {
+            use crate::pane::chrome::PaneBorderMode;
+            use crate::state::PaneBorderStyle;
+            let shadowed_tiles = |max_surfaces, border_mode, border_style| {
                 let mut app = hosted_test_app_with(false, max_surfaces, |config| {
                     config.desktop_rounded_tiles = true;
                     config.pane.border_mode = border_mode;
+                    config.pane.border_style = border_style;
                 });
                 let frame = app.frame().expect("draw").expect("first frame");
-                frame
-                    .surfaces
-                    .iter()
-                    .skip(1)
-                    .filter(|surface| surface.corner_radius > 0.0)
-                    .map(|surface| {
-                        assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
-                        let shadow = surface.shadow.expect("a rounded tile casts a shadow");
-                        let floating = crate::view::animation::floating_pane_chrome()
-                            .shadow
-                            .expect("floating shadow");
-                        assert!(
-                            shadow.opacity < floating.opacity,
-                            "floating panes must stand out above tiles"
-                        );
-                        surface.corner_radius
-                    })
-                    .count()
+                let floating = crate::view::animation::floating_pane_chrome()
+                    .shadow
+                    .expect("floating shadow");
+                let mut count = 0;
+                for surface in frame.surfaces.iter().skip(1) {
+                    let Some(shadow) = surface.shadow else {
+                        continue;
+                    };
+                    assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
+                    assert!(
+                        shadow.opacity < floating.opacity,
+                        "floating panes must stand out above tiles"
+                    );
+                    assert_eq!(
+                        surface.corner_radius > 0.0,
+                        border_style == PaneBorderStyle::Rounded,
+                        "the clip must follow the visible {border_style:?} frame"
+                    );
+                    count += 1;
+                }
+                count
             };
-            use crate::pane::chrome::PaneBorderMode;
-            assert_eq!(rounded(32, PaneBorderMode::Separate), 2, "both tiles round");
+            for &style in PaneBorderStyle::all() {
+                assert_eq!(
+                    shadowed_tiles(32, PaneBorderMode::Separate, style),
+                    2,
+                    "both {style:?} tiles keep their shadow"
+                );
+            }
             assert_eq!(
-                rounded(32, PaneBorderMode::Merged),
+                shadowed_tiles(32, PaneBorderMode::Merged, PaneBorderStyle::Rounded),
                 0,
                 "merged tiles share edges"
             );
             assert_eq!(
-                rounded(9, PaneBorderMode::Separate),
+                shadowed_tiles(9, PaneBorderMode::Separate, PaneBorderStyle::Rounded),
                 0,
                 "a host without room for every tile keeps them all square"
             );
@@ -3608,104 +3592,6 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "native-pane")]
-    #[test]
-    fn native_pane_owns_input_until_escape_or_a_narrow_resize() {
-        use crate::session::client::{ClientOutbound, SessionClient};
-        use crate::view::native_pane::BODY;
-        use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
-
-        crate::test_support::on_large_stack(|| {
-            crate::test_support::isolate_user_dirs();
-            let (client, rx) = SessionClient::test_channel();
-            let mut root = with_test_workspaces(AppRoot::default().with_native_pane());
-            root.config.pane.focus_on_hover = true;
-            root.config.input.frontend = config::InputFrontend::Desktop;
-            root.config.animations.enabled = false;
-            root.test_session_client = Some(client);
-            let wide = Rect {
-                x: 0,
-                y: 0,
-                w: 120,
-                h: 26,
-            };
-            let mut backend = TestBackend::new_with_app_and_viewport(
-                super::desktop_client_app(&root.config),
-                root,
-                (),
-                wide,
-            );
-            backend.render();
-            let terminal = crate::view::pane_terminal_key(1);
-            let guide = backend.rect_of_key(&BODY.into()).unwrap();
-            let tty = backend.rect_of_key(&terminal.clone().into()).unwrap();
-            assert!(tty.x.saturating_add_unsigned(tty.w) <= guide.x);
-            assert!(backend.focus_key(&terminal.clone().into()));
-            let key = |code| KeyEvent::new(code, KeyMods::NONE);
-            let inputs = || {
-                rx.try_iter()
-                    .filter_map(|message| match message {
-                        ClientOutbound::PaneInput { bytes, .. } => Some(bytes),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            };
-            backend.send_key(key(KeyCode::F(6))).unwrap();
-            backend.render();
-            assert!(backend.has_focus_within_key(BODY));
-            // Moving across a second tile must not move keyboard focus out of the guide.
-            backend.dispatch(Msg::HoverPane(2, KeyMods::NONE)).unwrap();
-            assert!(backend.has_focus_within_key(BODY));
-            assert_eq!(backend.state().focused_pane(), Some(1));
-            // App commands normally get first refusal, including prefix forwarding and paste.
-            for ch in ['a', 'a', 'v'] {
-                backend
-                    .send_key(KeyEvent::new(KeyCode::Char(ch), KeyMods::CTRL))
-                    .unwrap();
-            }
-            assert!(inputs().is_empty());
-            assert!(!crate::commands::commands_active(backend.state()));
-            let screen = backend.capture_frame().plain_text();
-            assert!(
-                screen.contains("Ctrl+A [") && screen.contains("Copy mode"),
-                "{screen}"
-            );
-            backend.send_key(key(KeyCode::End)).unwrap();
-            backend.render();
-            assert!(!backend.capture_frame().plain_text().contains("Ctrl+A ["));
-            backend.send_key(key(KeyCode::Char('x'))).unwrap();
-            backend.send_key(key(KeyCode::Esc)).unwrap();
-            backend.render();
-            assert!(backend.has_focus_within_key(terminal.clone()));
-            assert!(inputs().is_empty());
-            for kind in [
-                MouseKind::Down(MouseButton::Left),
-                MouseKind::Up(MouseButton::Left),
-            ] {
-                backend
-                    .send_mouse(MouseEvent {
-                        kind,
-                        x: u16::try_from(guide.x).unwrap() + 4,
-                        y: u16::try_from(guide.y).unwrap() + 4,
-                        mods: KeyMods::NONE,
-                    })
-                    .unwrap();
-            }
-            backend.render();
-            assert!(backend.has_focus_within_key(BODY));
-            backend.set_viewport(Rect { w: 80, ..wide });
-            backend.render();
-            assert!(backend.rect_of_key(&BODY.into()).is_none());
-            assert!(backend.has_focus_within_key(terminal.clone()));
-            backend.send_key(key(KeyCode::Char('z'))).unwrap();
-            assert_eq!(inputs(), vec![b"z".to_vec()]);
-            backend.set_viewport(wide);
-            backend.render();
-            assert_eq!(backend.rect_of_key(&BODY.into()), Some(guide));
-            assert!(backend.has_focus_within_key(terminal));
-        });
-    }
-
     #[test]
     fn desktop_shift_changes_the_pointer_over_a_mouse_tracking_pane_without_motion() {
         use tui_lipan::PointerShape;
@@ -3780,8 +3666,6 @@ mod tests {
             let mut root = AppRoot::default();
             root.config.animations.enabled = false;
             root.test_session_client = Some(client);
-            #[cfg(feature = "native-pane")]
-            let root = root.with_native_pane();
             let profile = HostProfile::new(
                 100,
                 30,
@@ -3803,19 +3687,6 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             };
-
-            #[cfg(feature = "native-pane")]
-            {
-                send_hosted_key(&mut hosted, KeyCode::F(6), KeyMods::NONE);
-                send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
-                send_hosted_key(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
-                assert!(
-                    host.pending.borrow().is_empty(),
-                    "guide must not request paste"
-                );
-                assert!(drain_inputs().is_empty());
-                send_hosted_key(&mut hosted, KeyCode::Esc, KeyMods::NONE);
-            }
 
             // Invoke prefix paste (`Ctrl+A` then `v`), leaving the host reply pending.
             send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
@@ -4280,7 +4151,7 @@ mod tests {
                             .iter()
                             .filter(|s| s.chrome_box == Some(chrome_box))
                             .all(|s| s.corner_radius == body.corner_radius),
-                        "every piece of the pane rounds on the same box"
+                        "every piece of the pane clips to the same corners"
                     );
                     resized_float_frames +=
                         u32::from(u32::from(body.cells.width()) * 10 > chrome_box.width);
@@ -4295,7 +4166,7 @@ mod tests {
             );
 
             // Drag the floating pane across 30 consecutive 1px steps and verify exact 1px motion,
-            // shadow, rounded corners, and translucency on every single frame.
+            // shadow, square double-border corners, and translucency on every single frame.
             app.dispatch(ptr(
                 HostPointerKind::Down(MouseButton::Left),
                 25,
@@ -4321,7 +4192,7 @@ mod tests {
                     .skip(1)
                     .find(|s| s.shadow.is_some())
                     .expect("dragged floating pane must promote to a shadowed GPU surface");
-                assert!(dragged.corner_radius > 0.0);
+                assert_eq!(dragged.corner_radius, 0.0);
                 assert_eq!(
                     dragged.opacity,
                     crate::config::DEFAULT_FLOATING_INACTIVE_OPACITY,
@@ -4369,9 +4240,9 @@ mod tests {
                     float_prev.y + 1,
                     "floating pane y must move +1px on step {step}"
                 );
-                assert!(
-                    dragged.corner_radius > 0.0,
-                    "floating drag lost rounded corners on step {step}"
+                assert_eq!(
+                    dragged.corner_radius, 0.0,
+                    "floating drag clipped double border corners on step {step}"
                 );
                 assert_eq!(
                     dragged.opacity,
@@ -4446,9 +4317,9 @@ mod tests {
                     "a settled pane sits on the cell grid, got {:?}",
                     settled.origin
                 );
-                assert!(
-                    settled.corner_radius > 0.0,
-                    "a floating pane at rest keeps rounded corners"
+                assert_eq!(
+                    settled.corner_radius, 0.0,
+                    "a floating pane at rest keeps double border corners"
                 );
                 assert_eq!(settled.opacity, 1.0, "the focused floating pane is opaque");
                 let clip = settled

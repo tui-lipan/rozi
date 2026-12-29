@@ -781,7 +781,7 @@ pub(super) fn wrap_palette_spotlit(
             let panel: Element = Frame::new()
                 .title(title.into_owned())
                 .title_right(header_right.into_owned())
-                .title_style(rozi_chrome(&ctx.state.theme).bold())
+                .title_style(modal_title_style(rozi_chrome(&ctx.state.theme)))
                 .border_style(overlay_border_style(ctx))
                 .padding(0)
                 .style(Style::new().bg(ctx.state.theme.surface.element))
@@ -896,7 +896,7 @@ pub(super) fn tabbed_picker_panel(
 ) -> Element {
     Frame::new()
         .title(title)
-        .title_style(rozi_chrome(&ctx.state.theme).bold())
+        .title_style(modal_title_style(rozi_chrome(&ctx.state.theme)))
         .border(true)
         .border_style(overlay_border_style(ctx))
         .style(Style::new().bg(ctx.state.theme.surface.element))

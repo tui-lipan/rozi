@@ -19,6 +19,7 @@ variables:
 | `ROZI_PANE` | The id of the pane the script runs in, when there is one. |
 | `ROZI_TERMINAL` | `1` when the script's terminal is a rozi pane. |
 | `ROZI_SESSION_INSTANCE` | Which running session the pane belongs to, as an opaque id. The CLI reads it for you. Empty in a scratch or popup pane. |
+| `TUI_LIPAN_PANE` | Private socket path for [local app rendering](layouts-and-panes.md#native-applications-in-rozi-desktop) in ordinary Unix panes. Leave it scoped to the pane. |
 
 Prefer `ROZI_BIN` so the script uses the same version of rozi that is running:
 

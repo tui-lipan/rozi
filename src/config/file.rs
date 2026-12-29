@@ -558,6 +558,7 @@ pub(super) struct PaneFileConfig {
     pub(super) picker_selection_style: Option<String>,
     padding: Option<PaddingSpec>,
     titlebar: Option<String>,
+    detached_titlebar: Option<bool>,
     title_style: Option<String>,
     pub(super) workbar_badge_style: Option<String>,
     pub(super) workbar_powerline: Option<bool>,
@@ -1549,6 +1550,9 @@ fn load_config_for_client(
                 "Ignored unknown pane.titlebar \"{titlebar}\" (expected one of: bar, border, integrated, inset)"
             )),
         }
+    }
+    if let Some(detached) = parsed.pane.detached_titlebar {
+        config.pane.detached_titlebar = detached;
     }
     if let Some(title_style) = parsed.pane.title_style.as_deref() {
         match parse_cap_style(title_style) {

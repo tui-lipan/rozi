@@ -156,6 +156,7 @@ settings_actions! {
     ToggleBackgroundFollowsTerminal,
     EditUnfocusedDim,
     ChooseTitlebar,
+    ToggleDetachedTitlebar,
     CycleTitleStyle,
     ChooseWorkbar,
     ToggleWorkbarGap,
@@ -375,14 +376,22 @@ impl SettingsAction {
             Self::DesktopFloatingActiveOpacity
             | Self::DesktopFloatingInactiveOpacity
             | Self::DesktopRoundedTiles
+            | Self::ToggleDetachedTitlebar
                 if config.desktop_effects == crate::config::DesktopEffects::Plain =>
             {
                 Some("Needs full effects")
             }
-            Self::DesktopRoundedTiles if pane.border_mode != PaneBorderMode::Separate => {
+            Self::DesktopRoundedTiles | Self::ToggleDetachedTitlebar
+                if pane.border_mode != PaneBorderMode::Separate =>
+            {
                 Some("Needs separate borders")
             }
-            Self::CycleTitleStyle if !pane.show_titles => Some("Needs titlebar"),
+            Self::CycleTitleStyle | Self::ToggleDetachedTitlebar if !pane.show_titles => {
+                Some("Needs titlebar")
+            }
+            Self::ToggleDetachedTitlebar if pane.titlebar != PaneTitlebarMode::Bar => {
+                Some("Needs Bar layout")
+            }
             Self::CycleTitleStyle if !pane.titlebar.fills_strip() => {
                 Some("Unsupported in this layout")
             }

@@ -397,6 +397,12 @@ pub(crate) fn handle_pane_mouse(
     // The press half of this click was consumed to dismiss hint mode; the release completes the
     // same click and is consumed with it, rather than reaching the child or pulling focus along.
     if std::mem::take(&mut ctx.state.consumed_pointer_click) {
+        // The release had to reach this guard through terminal forwarding.
+        // Restore the native surfaces omitted for that one gesture.
+        #[cfg(all(unix, feature = "native-pane"))]
+        if ctx.state.native_panes.has_frames() {
+            return Update::full();
+        }
         return Update::none();
     }
     // Clicking or scrolling a pane answers its mark. A mouse-tracking child consumes these

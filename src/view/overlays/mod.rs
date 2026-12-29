@@ -21,9 +21,9 @@ pub(in crate::view::overlays) use super::widget_keys::{
 };
 pub(in crate::view::overlays) use super::{
     ACTION_PALETTE_MAX_HEIGHT_PERCENT, action_palette_modal, action_palette_modal_with_width,
-    fg_only, input_focus_style, modal_scrollbar_config, nested_action_palette_modal,
-    overlay_border_style, picker_selection, rozi_chrome, rozi_fg, search_entries_with_groups,
-    shared_search_palette, styled_modal, with_desktop_modal_backdrop,
+    fg_only, input_focus_style, modal_scrollbar_config, modal_title_style,
+    nested_action_palette_modal, overlay_border_style, picker_selection, rozi_chrome, rozi_fg,
+    search_entries_with_groups, shared_search_palette, styled_modal, with_desktop_modal_backdrop,
 };
 
 mod agent_conversations;

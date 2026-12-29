@@ -801,6 +801,8 @@ pub struct PaneConfig {
     pub show_titles: bool,
     /// Structural presentation for tiled/floating pane titles.
     pub titlebar: PaneTitlebarMode,
+    /// Draw a gap above a separate frame on desktop without consuming a terminal row.
+    pub detached_titlebar: bool,
     /// Whether panes use separate frames, merged frames, no borders, or internal dividers.
     pub border_mode: PaneBorderMode,
     /// Whether configured pane alert colors are drawn, and whether they hold still or breathe.
@@ -893,6 +895,7 @@ impl Default for PaneConfig {
             workbar_at_bottom: false,
             show_titles: true,
             titlebar: PaneTitlebarMode::Bar,
+            detached_titlebar: false,
             border_mode: PaneBorderMode::Separate,
             alert_border: AlertMode::Pulse,
             alert_paint: PaneAlertPaint::Both,
@@ -3447,6 +3450,7 @@ mod tests {
         assert!(PaneConfig::default().workbar_powerline);
         assert_eq!(PaneConfig::default().resize_debounce_ms, 16);
         assert!(PaneConfig::default().show_titles);
+        assert!(!PaneConfig::default().detached_titlebar);
         assert_eq!(PaneConfig::default().border_mode, PaneBorderMode::Separate);
         assert_eq!(PaneConfig::default().border_style, PaneBorderStyle::Rounded);
         assert_eq!(

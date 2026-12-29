@@ -212,6 +212,9 @@ pub(crate) const TERMINAL_FEATURES: &str = "P";
 /// environment may override it.
 pub(crate) const TERMINAL_MARKER_ENV: &str = "ROZI_TERMINAL";
 
+/// Private presentation socket for this PTY incarnation. Never inherited outside a pane.
+pub(crate) const NATIVE_PANE_ENV: &str = "TUI_LIPAN_PANE";
+
 /// The XTVERSION identity of this build, `rozi <version>`. The session server answers with its own
 /// build's identity, since it owns the pane's terminal.
 pub(crate) fn terminal_identity() -> String {
@@ -772,6 +775,7 @@ impl TerminalPane {
             self.pointer_flow.reset();
             self.clear_held_keys();
             self.pending_paste_queue.reset();
+            self.child_pid = None;
             self.original_user = None;
             self.display_path = None;
             self.project_root = None;
@@ -1976,6 +1980,7 @@ mod tests {
     fn binding_a_different_backend_generation_clears_reported_status() {
         let mut pane = TerminalPane::new(100);
         pane.bind_session(1, 2);
+        pane.child_pid = Some(42);
         pane.reported_status = Some(crate::session::protocol::PaneStatus {
             value: "working".into(),
             reason: None,
@@ -1984,8 +1989,10 @@ mod tests {
 
         pane.bind_session(1, 2);
         assert!(pane.reported_status.is_some());
+        assert_eq!(pane.child_pid, Some(42));
         pane.bind_session(1, 3);
         assert!(pane.reported_status.is_none());
+        assert_eq!(pane.child_pid, None);
     }
 
     #[test]

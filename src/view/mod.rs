@@ -6,8 +6,6 @@ mod context_menu;
 pub(crate) mod exit;
 pub(crate) mod keys_display;
 mod minimized_tray;
-#[cfg(feature = "native-pane")]
-pub(crate) mod native_pane;
 mod overlays;
 pub(crate) use context_menu::capitalized;
 pub(crate) use overlays::GIT_DIFF_CONTENT;
@@ -752,8 +750,6 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
 
     let content: Element = root.into();
-    #[cfg(feature = "native-pane")]
-    let content = native_pane::compose(ctx, content);
     // Grows and shrinks with the slide, so the pane column resizes to make room rather than being
     // pushed off the far edge of the screen.
     sidebar::docking_shell(ctx, viewport, content, dialog_dim, ui_flash)
@@ -1348,11 +1344,19 @@ pub(crate) fn desktop_modal_backdrop() -> Style {
     Style::new().dim_by(0.35)
 }
 
+/// Keep the theme's border color. Ask the renderer to adjust only the label against the
+/// dialog surface, unless its style already specifies a contrast policy.
+fn modal_title_style(style: Style) -> Style {
+    style
+        .bold()
+        .contrast_policy(style.contrast_policy.unwrap_or(ContrastPolicy::Wcag))
+}
+
 pub(crate) fn styled_modal(ctx: &Context<AppRoot>, title: &str, width: u16) -> Modal {
     let theme = &ctx.state.theme;
     let modal = Modal::new()
         .title(title.to_string())
-        .title_style(rozi_chrome(theme).bold())
+        .title_style(modal_title_style(rozi_chrome(theme)))
         .width(Length::Px(width))
         .border_style(overlay_border_style(ctx))
         .frame_style(Style::new().bg(theme.surface.element))
@@ -1374,7 +1378,7 @@ pub(crate) fn status_modal_chrome(theme: &Theme, modal: Modal, color: Color) -> 
     modal
         .frame_style(frame)
         .focus_style(frame)
-        .title_style(Style::new().fg(color).bold())
+        .title_style(modal_title_style(Style::new().fg(color)))
 }
 
 /// Shared cap for command-palette-shaped overlays (`OverlayPalette`, theme picker, install

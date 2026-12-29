@@ -65,6 +65,10 @@ fn host_event(ctx: &mut Context<AppRoot>, event: HostEvent) -> Update {
     let dropped_on = matches!(event.event, tui_lipan::dnd::TerminalEvent::Drop { .. })
         .then(|| hit.as_ref().map(|hit| hit.key))
         .flatten();
+    #[cfg(all(unix, feature = "native-pane"))]
+    if matches!(event.event, tui_lipan::dnd::TerminalEvent::Drop { .. }) {
+        crate::ops::native_panes::target_files(&mut ctx.state, dropped_on);
+    }
     let tagged = tui_lipan::dnd::TaggedEvent {
         client_id: event.client_id,
         event: event.event,

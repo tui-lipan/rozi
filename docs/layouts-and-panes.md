@@ -58,6 +58,16 @@ a fresh pane. Older shells lack the [connection details](scripting.md#before-you
 This works in a local session that you control. Followers, remote connections,
 popup panes and the scratchpad use terminal rendering.
 
+For trusted apps, set `native_pane_accessibility = true` under `[desktop]` to let
+a screen reader read the visible controls. The read-only outline omits editor
+contents and masked values. Older apps can reconnect with terminal accessibility.
+
+If your apps handle file drops, set `native_file_drops = true` in the same section.
+On desktops that identify the pane under the pointer, a file drop goes to that
+app alone. Apps registered for [terminal drag and drop](terminal.md#drag-and-drop)
+keep using it. Other native apps receive a file event. Leave this off for apps
+that expect paths at the prompt, since ignored events won't paste the paths.
+
 The terminal stays live for copy mode, search and selection. If you close
 Desktop and attach to the same named session later, a running app can reconnect
 without losing its place.

@@ -328,7 +328,8 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, window padding, effects, rounded tiles, and floating opacity changes apply immediately.
+height adjustment. Changes to fonts, background opacity, window padding, effects, rounded tiles,
+floating opacity, native pane accessibility and native file drops apply immediately.
 Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
@@ -339,6 +340,8 @@ Relaunch for the other desktop settings.
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile under full effects. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes and Spatial tiles without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |
+| `native_pane_accessibility` | bool | `false` | Request visible controls from trusted [native apps](layouts-and-panes.md#native-applications-in-rozi-desktop) for screen readers on Unix. |
+| `native_file_drops` | bool | `false` | Send files dropped on a native pane directly to its app on Unix. Requires `clipboard.drag_and_drop` and an app that accepts file drops. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |
 | `background_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the desktop window background; `1.0` is opaque. Values outside `0.0..=1.0` are clamped with a warning. Applies immediately. |

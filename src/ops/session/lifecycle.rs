@@ -455,9 +455,12 @@ fn activate_discovered_session_in(
         }
         return super::reconnect_current_session(ctx);
     }
-    // The footer omits Enter on the session already in the foreground. Repeating that destination
-    // is not an error, and it is not worth a toast.
+    // Already here: the picker only has to get out of the way. A click on its sidebar row has no
+    // picker to close.
     if session_row_is_current(&ctx.state, &entry) {
+        if ctx.state.show_session_picker && matches!(destination, super::SessionDestination::Here) {
+            return close_session_picker(ctx);
+        }
         return Update::none();
     }
     // The host is being asked which of these still run, and answers in a moment. A second ssh

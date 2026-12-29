@@ -2211,7 +2211,7 @@ fn restart_is_inert_for_a_restorable_session() {
 }
 
 #[test]
-fn activating_the_current_session_is_inert() {
+fn activating_the_current_session_only_closes_the_picker() {
     crate::test_support::on_large_stack(|| {
         use crate::AppRoot;
         use crate::Msg;
@@ -2232,9 +2232,14 @@ fn activating_the_current_session_is_inert() {
             .expect("activate the current session");
 
         assert!(
-            backend.state().show_session_picker,
-            "Enter on the current session must leave the picker open"
+            !backend.state().show_session_picker && backend.state().session_picker.is_none(),
+            "Enter on the current session goes back to it"
         );
+        assert_eq!(
+            backend.state().current().session_name.as_deref(),
+            Some("dev")
+        );
+        assert!(backend.state().background.is_empty());
         assert!(
             backend.state().replaceable_toasts.is_empty(),
             "already being there must not toast"

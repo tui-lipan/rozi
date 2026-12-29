@@ -91,10 +91,11 @@ session you are in, and another host's tab starts on the session you last used t
 **All** every time, choose **Settings → Sessions → Open Sessions on → All sessions** or set
 `session.picker_open_on = "all"`.
 
-Type to filter the selected tab, and press `Enter` to attach. A search also finds hosts, after the
-sessions: `Enter` on one connects it and opens its tab. See
-[Connect from inside rozi](remote.md#connect-from-inside-rozi). To create a session, type a name and
-press `Ctrl+N`; the footer shows which host it will be created on, such as **new on workbox**.
+Type to filter the selected tab, and press `Enter` to attach. On the session you are already in,
+`Enter` closes the picker. A search also finds hosts, after the sessions: `Enter` on one connects it
+and opens its tab. See [Connect from inside rozi](remote.md#connect-from-inside-rozi). To create a
+session, type a name and press `Ctrl+N`; the footer shows which host it will be created on, such as
+**new on workbox**.
 `Ctrl+T` starts a temporary shell, and with an empty list `Enter` does the same. In a temporary
 session, `Ctrl+S` names it. `Ctrl+R` shows the **Hosts** tab, and `Ctrl+X` disconnects the
 tab's host.

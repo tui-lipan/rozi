@@ -17,10 +17,9 @@ use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use crate::pane::id::PaneId;
 use crate::pane::pty_events::{ANNOUNCEMENT_TOAST_SECS, ToastBody, dismiss_tour_reminder};
 use crate::state::{
-    Mode, Pane, TUTORIAL_THEME_PRESETS, ToastChannel, TutorialChoiceRestore, TutorialDiscoveryKind,
-    TutorialInputKind, TutorialReminder, TutorialSetupChoice, TutorialSetupRow,
-    TutorialSetupSnapshot, TutorialStage, TutorialState, TutorialTask, TutorialTaskStatus,
-    TutorialTrack, Workspace,
+    Mode, Pane, ToastChannel, TutorialChoiceRestore, TutorialDiscoveryKind, TutorialInputKind,
+    TutorialReminder, TutorialSetupChoice, TutorialSetupRow, TutorialSetupSnapshot, TutorialStage,
+    TutorialState, TutorialTask, TutorialTaskStatus, TutorialTrack, Workspace,
 };
 
 /// Brief pause after completing a live-practice task so the user sees the step turn green `✓`
@@ -64,8 +63,6 @@ pub enum TutorialMsg {
     SetupMove(isize),
     /// Highlight a specific Quick setup row (for pointer clicks / list selection).
     SetupSelect(TutorialSetupRow),
-    /// Cycle the value of a Quick setup row left (`-1`) or right (`1`).
-    SetupStep(TutorialSetupRow, isize),
     /// Activate a Quick setup row (`Enter` / `Space` / list click).
     SetupActivate(TutorialSetupRow),
     /// Open the full searchable Theme picker and return to Quick setup afterwards.
@@ -229,7 +226,6 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: TutorialMsg) -> Update {
         TutorialMsg::FinishPractice => enter_complete(ctx),
         TutorialMsg::SetupMove(delta) => setup_move(ctx, delta),
         TutorialMsg::SetupSelect(row) => setup_select(ctx, row),
-        TutorialMsg::SetupStep(row, delta) => setup_step(ctx, row, delta),
         TutorialMsg::SetupActivate(row) => setup_activate(ctx, row),
         TutorialMsg::SetupOpenThemePicker => open_theme_picker(ctx),
         TutorialMsg::SetupChoicePreview(index) => setup_choice_preview(ctx, index),
@@ -531,7 +527,39 @@ fn setup_activate(ctx: &mut Context<AppRoot>, row: TutorialSetupRow) -> Update {
         TutorialSetupRow::Borders
         | TutorialSetupRow::Titlebar
         | TutorialSetupRow::WorkbarPosition => open_setup_choice(ctx, row),
-        other => setup_step(ctx, other, 1),
+        TutorialSetupRow::NerdIcons => {
+            let next = !ctx.state.config.nerd_icons;
+            apply_nerd_icons(ctx, next);
+            Update::full()
+        }
+        TutorialSetupRow::Animations => {
+            let next = !ctx.state.config.animations.enabled;
+            apply_animations_enabled(ctx, next);
+            Update::full()
+        }
+        TutorialSetupRow::Sounds => {
+            let next = !ctx.state.config.sounds.enabled;
+            apply_sounds_enabled(ctx, next);
+            Update::full()
+        }
+        TutorialSetupRow::WorkbarGap => {
+            if !ctx.state.config.pane.show_workbar {
+                return Update::none();
+            }
+            let next = !ctx.state.config.pane.workbar_gap;
+            apply_workbar_gap(ctx, next);
+            Update::full()
+        }
+        TutorialSetupRow::DropPreview => {
+            let next = !ctx.state.config.pane.drop_preview;
+            apply_drop_preview(ctx, next);
+            Update::full()
+        }
+        TutorialSetupRow::FocusOnHover => {
+            let next = !ctx.state.config.pane.focus_on_hover;
+            apply_focus_on_hover(ctx, next);
+            Update::full()
+        }
     }
 }
 
@@ -771,76 +799,6 @@ fn setup_cancel_close(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-fn setup_step(ctx: &mut Context<AppRoot>, row: TutorialSetupRow, delta: isize) -> Update {
-    if !ctx
-        .state
-        .tutorial
-        .as_ref()
-        .is_some_and(|t| t.stage == TutorialStage::Setup)
-    {
-        return Update::none();
-    }
-    select_row(ctx, row);
-    match row {
-        TutorialSetupRow::Theme => step_theme(ctx, delta),
-        TutorialSetupRow::Borders => {
-            let all = PaneBorderMode::all();
-            let current = all
-                .iter()
-                .position(|mode| *mode == ctx.state.config.pane.border_mode)
-                .unwrap_or(0);
-            let next = (current as isize + delta).rem_euclid(all.len() as isize) as usize;
-            apply_border_mode(ctx, all[next]);
-            Update::full()
-        }
-        TutorialSetupRow::Titlebar => {
-            let current = titlebar_choice_index(&ctx.state.config.pane);
-            let next = (current as isize + delta).rem_euclid(5) as usize;
-            apply_titlebar_choice(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::NerdIcons => {
-            let next = !ctx.state.config.nerd_icons;
-            apply_nerd_icons(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::Animations => {
-            let next = !ctx.state.config.animations.enabled;
-            apply_animations_enabled(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::Sounds => {
-            let next = !ctx.state.config.sounds.enabled;
-            apply_sounds_enabled(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::WorkbarPosition => {
-            let current = workbar_choice_index(&ctx.state.config.pane);
-            let next = (current as isize + delta).rem_euclid(3) as usize;
-            apply_workbar_choice(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::WorkbarGap => {
-            if !ctx.state.config.pane.show_workbar {
-                return Update::none();
-            }
-            let next = !ctx.state.config.pane.workbar_gap;
-            apply_workbar_gap(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::DropPreview => {
-            let next = !ctx.state.config.pane.drop_preview;
-            apply_drop_preview(ctx, next);
-            Update::full()
-        }
-        TutorialSetupRow::FocusOnHover => {
-            let next = !ctx.state.config.pane.focus_on_hover;
-            apply_focus_on_hover(ctx, next);
-            Update::full()
-        }
-    }
-}
-
 /// Workbar position index for Quick setup: `0 = Top`, `1 = Bottom`, `2 = Hidden`.
 pub(crate) fn workbar_choice_index(pane: &crate::config::PaneConfig) -> usize {
     if !pane.show_workbar {
@@ -862,21 +820,6 @@ pub(crate) fn titlebar_choice_index(pane: &crate::config::PaneConfig) -> usize {
             .position(|mode| *mode == pane.titlebar)
             .unwrap_or(0)
     }
-}
-
-fn step_theme(ctx: &mut Context<AppRoot>, delta: isize) -> Update {
-    let current = ctx.state.config.theme.name.as_str();
-    let len = TUTORIAL_THEME_PRESETS.len() as isize;
-    let index = TUTORIAL_THEME_PRESETS
-        .iter()
-        .position(|candidate| candidate.eq_ignore_ascii_case(current));
-    let next = match index {
-        Some(pos) => (pos as isize + delta).rem_euclid(len) as usize,
-        None if delta >= 0 => 0,
-        None => TUTORIAL_THEME_PRESETS.len() - 1,
-    };
-    let name = TUTORIAL_THEME_PRESETS[next].to_string();
-    apply_theme_name(ctx, name)
 }
 
 fn apply_theme_name(ctx: &mut Context<AppRoot>, name: String) -> Update {
@@ -1719,6 +1662,23 @@ mod app_tests {
                 assert_eq!(shown.contains("▀"), w >= 78 && h >= 23, "{w}x{h}:\n{shown}");
 
                 backend
+                    .dispatch(Msg::Tutorial(TutorialMsg::StartSetup))
+                    .unwrap();
+                for (row, ending) in [
+                    (TutorialSetupRow::Theme, "every theme."),
+                    (TutorialSetupRow::WorkbarGap, "at the bottom)."),
+                    (TutorialSetupRow::FocusOnHover, "and keyboard."),
+                ] {
+                    backend
+                        .dispatch(Msg::Tutorial(TutorialMsg::SetupSelect(row)))
+                        .unwrap();
+                    let shown = frame(&mut backend);
+                    for text in [ending, "many more options", "change Enter", "continue Tab"] {
+                        assert!(shown.contains(text), "{text} at {w}x{h}:\n{shown}");
+                    }
+                }
+
+                backend
                     .dispatch(Msg::Tutorial(TutorialMsg::FinishPractice))
                     .unwrap();
                 let shown = frame(&mut backend);
@@ -1859,22 +1819,29 @@ mod app_tests {
             // Real 3-pane preview content is visible behind Quick setup.
             assert!(setup_frame.contains("server"), "{setup_frame}");
 
-            // Row 0: Theme -> cycle right.
+            // Row 0: Theme -> the full picker, where Enter keeps the next theme.
             let initial_theme = backend.state().config.theme.name.clone();
             let initial_nerd = backend.state().config.nerd_icons;
             let initial_anim = backend.state().config.animations.enabled;
-            backend
-                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
-                .unwrap();
+            for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+                backend
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
+                    .unwrap();
+                backend.render();
+            }
+            assert!(!backend.state().show_theme_picker);
             assert_ne!(backend.state().config.theme.name, initial_theme);
 
             // Row 1: Borders -> Merged.
             backend
                 .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .unwrap();
-            backend
-                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
-                .unwrap();
+            for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+                backend
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
+                    .unwrap();
+                backend.render();
+            }
             assert_eq!(
                 backend.state().config.pane.border_mode,
                 PaneBorderMode::Merged
@@ -1884,9 +1851,12 @@ mod app_tests {
             backend
                 .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .unwrap();
-            backend
-                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
-                .unwrap();
+            for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+                backend
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
+                    .unwrap();
+                backend.render();
+            }
             assert_eq!(
                 backend.state().config.pane.titlebar,
                 PaneTitlebarMode::Border
@@ -1924,9 +1894,12 @@ mod app_tests {
             backend
                 .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .unwrap();
-            backend
-                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
-                .unwrap();
+            for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+                backend
+                    .send_key(KeyEvent::new(code, KeyMods::NONE))
+                    .unwrap();
+                backend.render();
+            }
             assert!(backend.state().config.pane.show_workbar);
             assert!(backend.state().config.pane.workbar_at_bottom);
 
@@ -1998,10 +1971,12 @@ mod app_tests {
             assert!(!backend.state().config.pane.drop_preview);
             assert!(backend.state().config.pane.focus_on_hover);
 
+            // Right opens the next tab, as in Settings, and leaves the highlighted row's value alone.
             // Continuing to Practice drops the virtual preview workspace cleanly.
             backend
-                .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
+                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
                 .unwrap();
+            assert_eq!(backend.state().config.theme.name, initial_theme);
             assert_eq!(
                 backend.state().tutorial.as_ref().map(|t| t.stage),
                 Some(TutorialStage::Practice)

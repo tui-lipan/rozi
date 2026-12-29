@@ -61,6 +61,9 @@ const REFERENCE_ROWS: u16 = 26;
 const REFERENCE_CHROME: u16 = 6;
 
 const SETUP_WIDTH: u16 = 56;
+/// Rows Quick setup needs around its list: border, tabs, a two-line description, the line about
+/// Settings and the footer, with the gaps between them.
+const SETUP_CHROME: u16 = 11;
 const COMPLETE_WIDTH: u16 = 78;
 const COACH_WIDTH: u16 = 50;
 
@@ -1382,8 +1385,11 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
         .position(|target| *target == Some(active_row))
         .or_else(|| targets.iter().position(Option::is_some));
     let total_rows = items.len();
-    let max_rows = viewport.h.saturating_sub(11).max(4);
+    // The list gives way on a short screen and scrolls, so the text under it always shows.
+    let max_rows = viewport.h.saturating_sub(SETUP_CHROME + 2).max(4);
     let list_rows = u16::try_from(total_rows).unwrap_or(u16::MAX).min(max_rows);
+    let shared_band = u32::from(viewport.h) * u32::from(ACTION_PALETTE_MAX_HEIGHT_PERCENT) / 100;
+    let reserved_rows = (list_rows + SETUP_CHROME).max(shared_band as u16);
 
     let targets_arc: Arc<[Option<TutorialSetupRow>]> = targets.into();
     let select_targets = targets_arc.clone();
@@ -1457,14 +1463,12 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
                 .style(fg_only(&theme.muted)),
         );
 
-    let nav_hint = HStack::new()
-        .gap(1)
-        .width(Length::Auto)
-        .height(Length::Auto)
-        .child(Text::new("change").style(fg_only(&theme.primary).bold()))
-        .child(Text::new("←/→").style(fg_only(&theme.muted)));
-
-    let mut footer = hint_row().child(nav_hint);
+    let mut footer = hint_row().child(hint_button(
+        ctx,
+        "change",
+        "enter",
+        Msg::Tutorial(TutorialMsg::SetupActivate(active_row)),
+    ));
     if modified {
         footer = footer.child(hint_button(
             ctx,
@@ -1496,19 +1500,16 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
             KeyCode::Down | KeyCode::Char('j') if !key.mods.ctrl && !key.mods.alt => {
                 Some(Msg::Tutorial(TutorialMsg::SetupMove(1)))
             }
-            KeyCode::Left | KeyCode::Char('h') if !key.mods.ctrl && !key.mods.alt => {
-                Some(Msg::Tutorial(TutorialMsg::SetupStep(active_row, -1)))
-            }
-            KeyCode::Right | KeyCode::Char('l') if !key.mods.ctrl && !key.mods.alt => {
-                Some(Msg::Tutorial(TutorialMsg::SetupStep(active_row, 1)))
-            }
             KeyCode::Enter | KeyCode::Char(' ') if !key.mods.ctrl && !key.mods.alt => {
                 Some(Msg::Tutorial(TutorialMsg::SetupActivate(active_row)))
             }
-            KeyCode::Tab if !key.mods.shift => Some(Msg::Tutorial(TutorialMsg::StartPractice)),
-            KeyCode::BackTab | KeyCode::Backspace => {
-                Some(Msg::Tutorial(TutorialMsg::BackToWelcome))
+            // Two tabs that wrap, as on every tabbed picker: each of these keys opens the other one.
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right
+                if !key.mods.ctrl && !key.mods.alt && !key.mods.super_key =>
+            {
+                Some(Msg::Tutorial(TutorialMsg::StartPractice))
             }
+            KeyCode::Backspace => Some(Msg::Tutorial(TutorialMsg::BackToWelcome)),
             KeyCode::Char('b') if !key.mods.ctrl && !key.mods.alt => {
                 Some(Msg::Tutorial(TutorialMsg::BackToWelcome))
             }
@@ -1551,8 +1552,8 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
         .animation(tutorial_modal_animation(ctx))
         .width(Length::Px(width))
         .height(Length::Auto)
-        .max_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
-        .reserve_height(Length::Percent(ACTION_PALETTE_MAX_HEIGHT_PERCENT))
+        .max_height(Length::Px(viewport.h))
+        .reserve_height(Length::Px(reserved_rows))
         .border(false)
         .padding(0)
         .frame_style(Style::new().bg(ctx.state.theme.surface.element))

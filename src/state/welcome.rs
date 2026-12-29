@@ -4,21 +4,6 @@ use crate::config::Config;
 use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use crate::pane::id::PaneId;
 
-/// Curated built-in themes cycled inline during Quick setup. The full theme picker remains one
-/// keypress (`Enter` / `t`) away for every built-in and custom theme.
-pub const TUTORIAL_THEME_PRESETS: &[&str] = &[
-    "rozi",
-    "rozi-light",
-    "tokyo-night",
-    "catppuccin-mocha",
-    "gruvbox-dark",
-    "nord",
-    "rose-pine",
-    "kanagawa",
-    "everforest-dark",
-    "system",
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TutorialStage {
     /// Centered welcome card with the mark and one question: take the tour, or skip it.

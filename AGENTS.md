@@ -56,8 +56,8 @@ Use Cargo with Rust 1.96+. Run Cargo commands serially to avoid build-lock conte
 - Focused example — `cargo test --test pane_suite pane_slide_smoke`.
 - Rust application handoff — `sh tools/check` runs the [local baseline](CONTRIBUTING.md#development-workflow).
   Also run `cargo build` for broader features. CI features and platforms vary by job.
-- UI flow at two sizes, half a second once built — `tools/ui-scenarios/lipan verify --scenario
-  tools/ui-scenarios/pickers.yaml`. [Set up `lipan`](.agents/instructions/development.md#lipan-commands) first.
+- UI flow at two sizes, half a second once built — `tools/ui-scenarios/lipan verify --accessibility
+  --scenario tools/ui-scenarios/pickers.yaml`. [Set up `lipan`](.agents/instructions/development.md#lipan-commands) first.
 - Agent guidance — `python3 tools/conformance/agent_guides.py`.
 
 ## Read before editing

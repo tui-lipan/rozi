@@ -981,6 +981,11 @@ mod tests {
             use tui_lipan::host::{HostSemanticAction, HostSemanticActionKind};
 
             let mut hosted = hosted_test_app(false, 1);
+            let audit = |app: &mut HostedApp<AppRoot>| {
+                let report = app.semantics().audit_accessibility();
+                assert!(!report.has_errors(), "{report}");
+            };
+            audit(&mut hosted);
             let send = send_hosted_key;
             let prefix =
                 |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('a'), KeyMods::CTRL);
@@ -1017,6 +1022,7 @@ mod tests {
                         .is_some_and(|name| name.starts_with("Copy mode, line "))
             }));
             send(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
+            audit(&mut hosted);
             assert!(hosted.semantics().nodes().any(|node| {
                 node.role == SemanticRole::Terminal
                     && node
@@ -1063,6 +1069,7 @@ mod tests {
             send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
 
             command(&mut hosted, '/');
+            audit(&mut hosted);
             assert!(hosted.semantics().nodes().any(|node| {
                 node.role == SemanticRole::Dialog
                     && node
@@ -1073,6 +1080,7 @@ mod tests {
             send(&mut hosted, KeyCode::Esc, KeyMods::NONE);
 
             command(&mut hosted, 'p');
+            audit(&mut hosted);
             assert!(
                 hosted
                     .semantics()

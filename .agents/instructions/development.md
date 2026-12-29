@@ -23,8 +23,11 @@ inside panes a disposable home and working directory if they can change personal
 
 ## `lipan` commands
 
-`lipan` is tui-lipan's CLI. Install the version `Cargo.lock` pins, for example
-`cargo install lipan-cli --locked --version 0.63.0`. Look up a widget offline with
+`lipan` is tui-lipan's CLI. Use the same revision as the framework. For a temporary
+Git patch, run `cargo install --git https://github.com/tui-lipan/tui-lipan --rev REV lipan-cli`
+with the revision in `Cargo.toml`. A release CLI can report the same version and lack newer flags.
+For a registry dependency, use `cargo install lipan-cli --locked --version VERSION` with
+the version from `Cargo.lock`. Look up a widget offline with
 `lipan describe SearchPalette`, or find widgets by feature with `lipan widgets --feature terminal --json`.
 
 Run every command that starts rozi through [the wrapper](../../tools/ui-scenarios/lipan). It
@@ -35,7 +38,7 @@ leave a session server running. It builds in `target/lipan`, about a minute the 
 | --- | --- |
 | Rebuild and reload the client on save, beside a person | `dev` |
 | Recheck scenarios on save without a terminal | `dev --verify tools/ui-scenarios --json` |
-| One pass with an exit status | `verify --scenario FILE --json` |
+| One pass with an exit status | `verify --scenario FILE --accessibility --json` |
 | Find the width where a screen breaks | `diagnose --sweep 40..120:10x24 --json` |
 | Step through input and inspect controls | `debug --json`, one command per line on stdin |
 

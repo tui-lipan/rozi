@@ -243,6 +243,8 @@ impl LoopWake {
 }
 
 pub struct SessionServer {
+    /// The agents someone looked at while they waited, and when the pane had last changed then.
+    looked_at: HashMap<protocol::AgentRef, u64>,
     retired_media: VecDeque<acquisition::RetiredMedia>,
     acquisition_reaper_cursor: usize,
     /// Fencing token for this running server. Never persisted or restored.
@@ -1354,6 +1356,13 @@ struct ResyncTotals {
 /// One attached (or connecting) client. The stream is non-blocking; outbound frames are
 /// pre-encoded and queued in `outbox`, flushed opportunistically so a slow reader never blocks the
 /// server or the other clients.
+struct ClientPresence {
+    focused: Option<bool>,
+    /// How long ago the person did something, as of `at`.
+    idle: Duration,
+    at: Instant,
+}
+
 struct ClientConn {
     id: ClientId,
     stream: IpcConnection,
@@ -1415,6 +1424,8 @@ struct ClientConn {
     /// and is skipped when the lease has to move, so it does not occupy the session (protocol 14+;
     /// always false against an older client, which cannot say it is parked).
     parked: bool,
+    /// What the client last said about the person at it. `None` until it does.
+    presence: Option<ClientPresence>,
     /// When the controller was last notified of this client's request, for per-requester debounce.
     last_request_notify: Option<Instant>,
     /// Shared panes whose output was shed while no replay barrier was up. They are replayed once
@@ -1483,6 +1494,7 @@ impl ClientConn {
             shed_bytes: 0,
             requeued_panes: 0,
             acquisitions: acquisition::Acquisitions::default(),
+            presence: None,
             presentation_interest: HashMap::new(),
             presented_sequences: HashMap::new(),
             presented_at: HashMap::new(),
@@ -2411,6 +2423,7 @@ impl SessionServer {
         let session_events = events::SessionEventBuffer::new(instance_id.clone());
         let deployments = deployments::SessionDeployments::new(session_name.clone(), None);
         Self {
+            looked_at: HashMap::new(),
             retired_media: VecDeque::new(),
             acquisition_reaper_cursor: 0,
             instance_id,

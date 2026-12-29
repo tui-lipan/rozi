@@ -11,6 +11,7 @@ use crate::layout::{
     workspace_target_rects_with_float_bounds,
 };
 use crate::pane::id::PaneId;
+use crate::session::protocol::AgentState;
 use crate::state::{DirectionalFocusHint, Pane, State, Workspace};
 
 mod requests;
@@ -42,6 +43,11 @@ pub(crate) fn active_pane_is_fullscreen(state: &State, id: PaneId) -> bool {
 /// window regains focus around it.
 pub(crate) fn window_focus_changed(ctx: &mut Context<AppRoot>, focused: bool) -> Update {
     ctx.state.window_focused = focused;
+    ctx.state.focus_reported = true;
+    if focused {
+        crate::ops::presence::acted(&mut ctx.state);
+    }
+    crate::ops::presence::sync(&mut ctx.state);
     if !focused && ctx.state.shift_move_repeat {
         ctx.state.shift_move_repeat = false;
         return Update::full();
@@ -88,6 +94,11 @@ pub(crate) fn acknowledge_pane_input_in_namespace(
     };
     // The agents the pane shows have been seen; one behind another tab of the same program has not.
     let on_screen = pane.agents_on_screen();
+    let waiting = on_screen
+        .iter()
+        .filter(|agent| !local && matches!(agent.state, AgentState::Blocked | AgentState::Error))
+        .map(|agent| agent.reference.clone())
+        .collect();
 
     // Only the rows publishers have on screen were actually looked at - one per publisher. The
     // others keep their own unread results in the sidebar.
@@ -138,6 +149,7 @@ pub(crate) fn acknowledge_pane_input_in_namespace(
     if !to_mark.is_empty() {
         send_agents_seen(state, &to_mark);
     }
+    crate::ops::presence::looked_at(state, waiting);
     changed || blocked_seen || agent_cleared
 }
 
@@ -149,12 +161,7 @@ pub(crate) fn send_agents_seen(
     agents: &[(crate::session::protocol::AgentRef, u64)],
 ) {
     let attachment = state.current();
-    if attachment.reconnect_read_only
-        || attachment
-            .shared
-            .as_ref()
-            .is_some_and(|shared| shared.read_only)
-    {
+    if attachment.is_read_only() {
         return;
     }
     let Some(client) = attachment
@@ -1584,6 +1591,97 @@ mod tests {
         assert!(!pane.activity.has_unseen_output);
         assert!(!pane.activity.bell);
         assert!(!pane.terminal.finished_unseen);
+    }
+
+    /// The session hears of focus as it changes, and a new connection hears of it unasked.
+    #[test]
+    fn the_session_is_told_whether_the_person_is_here() {
+        crate::test_support::on_large_stack(|| {
+            use crate::AppRoot;
+            use crate::session::client::{ClientOutbound, SessionClient};
+            use crate::session::protocol::ClientMessage;
+            use tui_lipan::TestBackend;
+
+            let told = |sent: &std::sync::mpsc::Receiver<ClientOutbound>| -> Vec<Option<bool>> {
+                sent.try_iter()
+                    .filter_map(|sent| match sent {
+                        ClientOutbound::Control(ClientMessage::ReportPresence {
+                            focused, ..
+                        }) => Some(focused),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let mut backend = TestBackend::new(AppRoot::default());
+            let (client, sent) = SessionClient::test_channel();
+            backend.state_mut().current_mut().session_client = Some(client);
+            backend.dispatch(crate::Msg::ThemeTick).unwrap();
+            assert_eq!(told(&sent), [None], "the terminal said nothing yet");
+            backend.set_window_focused(false).unwrap();
+            assert_eq!(told(&sent), [Some(false)]);
+            backend.dispatch(crate::Msg::ThemeTick).unwrap();
+            assert_eq!(told(&sent), []);
+
+            let (client, sent) = SessionClient::test_channel();
+            backend.state_mut().current_mut().session_client = Some(client);
+            backend.dispatch(crate::Msg::ThemeTick).unwrap();
+            assert_eq!(told(&sent), [Some(false)], "it reconnected");
+        });
+    }
+
+    /// Typing into the pane of an agent that waits tells the session so, though it stays blocked.
+    #[test]
+    fn the_session_is_told_of_a_waiting_agent_the_person_looked_at() {
+        use crate::session::client::{ClientOutbound, SessionClient};
+        use crate::session::protocol::DetectedAgentState::{Blocked, Working};
+        use crate::session::protocol::{
+            AgentIdentity, AgentRecord, AgentRef, ClientMessage, DetectedAgent,
+        };
+
+        for (state_now, read_only, looks) in
+            [(Blocked, false, 1), (Working, false, 0), (Blocked, true, 0)]
+        {
+            let mut state = crate::state::State::new(
+                crate::config::Config::default(),
+                tui_lipan::Theme::default(),
+            );
+            let (client, sent) = SessionClient::test_channel();
+            state.current_mut().session_client = Some(client);
+            state.current_mut().reconnect_read_only = read_only;
+            let pane = &mut state.current_mut().workspaces[0].panes[0];
+            let id = pane.id;
+            pane.terminal.detected_agent = Some(DetectedAgent {
+                blocker: None,
+                agent: AgentIdentity::new("claude", "Claude Code").into(),
+                state: state_now,
+            });
+            pane.agents = vec![AgentRecord {
+                reference: AgentRef::for_test(id, 1, None),
+                completions: 0,
+                answered: 0,
+                seen: Some(0),
+                request_task: None,
+                task_updated_at_unix_ms: None,
+                handle: None,
+            }];
+            for _ in 0..3 {
+                acknowledge_pane_input(&mut state, id);
+            }
+            let told: Vec<_> = sent
+                .try_iter()
+                .filter_map(|sent| match sent {
+                    ClientOutbound::Control(ClientMessage::ReportPresence {
+                        looked_at, ..
+                    }) => Some(looked_at.len()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                told,
+                vec![1; looks],
+                "{state_now:?}, read only: {read_only}"
+            );
+        }
     }
 
     /// Returning to the window is looking, not answering: the mark has to survive it and wait for a

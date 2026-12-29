@@ -573,6 +573,21 @@ On Windows, add **OpenSSH Server** in Settings, System, Optional features, and s
 `%ProgramData%\ssh\administrators_authorized_keys`, as Windows' own `sshd_config` says, so Windows
 asks for your permission before rozi adds one.
 
+### When the phone rings
+
+With notifications on, the app rings at once while no rozi window on that machine has focus. While
+one has, you may see to the agent yourself, so the phone waits:
+
+| You, after the agent stopped | It finished | It needs you, or failed |
+| --- | --- | --- |
+| Do nothing in rozi | Rings after 45 seconds | Rings after 30 seconds |
+| Type, click, scroll or move the mouse in another pane | Rings once you have done nothing for 2 minutes | Rings after a minute |
+| Focus, type into, click or scroll the agent's pane | Never rings | Never rings |
+
+The phone is told which agents to keep quiet about, never whether or when you type. In a terminal
+that does not report focus, you count as there for 2 minutes after you last did something. This
+needs a rozi and an app that both support it, and a session started with that rozi.
+
 ### Pair with another machine
 
 `rozi --remote <HOST> pair` shows the code of another machine, so you do not have to sign in there

@@ -4294,6 +4294,7 @@ mod tests {
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 crate::session::protocol::Capability::AgentLaunch
                 | crate::session::protocol::Capability::AgentSeen
+                | crate::session::protocol::Capability::Presence
                 | crate::session::protocol::Capability::WorktreeRemoveIgnored => "0.5.3",
                 _ => "0.0.44",
             };

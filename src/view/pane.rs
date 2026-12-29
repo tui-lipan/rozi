@@ -1890,12 +1890,19 @@ pub(crate) fn pane_element(
         }))
         .on_right_drag_end(ctx.link().callback(move |_| Msg::EndResize(id)));
 
-    if ctx.state.config.pane.focus_on_hover {
-        window_region = window_region.on_mouse_move(
-            ctx.link()
-                .callback(move |event: MouseMoveEvent| Msg::HoverPane(id, event.mods)),
-        );
-    }
+    let moved = crate::ops::presence::on_mouse_move(ctx);
+    let hover = ctx
+        .state
+        .config
+        .pane
+        .focus_on_hover
+        .then(|| ctx.link().clone());
+    window_region = window_region.on_mouse_move(Callback::new(move |event: MouseMoveEvent| {
+        moved();
+        if let Some(link) = &hover {
+            link.send(Msg::HoverPane(id, event.mods));
+        }
+    }));
 
     window_region = window_region
         .bubble_mouse_down(true)

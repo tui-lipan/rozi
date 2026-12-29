@@ -81,6 +81,8 @@ pub struct Attachment {
     pub next_pty_generation: u64,
     pub(crate) presentation_bindings: HashMap<u64, PresentationProgress>,
     pub(crate) presentation_connection: Option<crate::session::client::ConnectionToken>,
+    /// The focus this connection last heard of, `None` before the first report.
+    pub(crate) reported_focus: Option<Option<bool>>,
     pub(crate) presentation_interest:
         HashMap<(PaneId, bool), crate::session::protocol::PanePresentationInterest>,
     pub session_client: Option<crate::session::client::SessionClient>,
@@ -187,6 +189,11 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// Whether this client may only watch the session.
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.reconnect_read_only || self.shared.as_ref().is_some_and(|shared| shared.read_only)
+    }
+
     /// `fit` as a pane shows it, with the name of the client that borrows the pane.
     pub(crate) fn borrowed_grid(
         &self,
@@ -271,6 +278,7 @@ impl Attachment {
             next_pty_generation: 1,
             presentation_bindings: HashMap::new(),
             presentation_connection: None,
+            reported_focus: None,
             presentation_interest: HashMap::new(),
             session_client: None,
             session_name: None,

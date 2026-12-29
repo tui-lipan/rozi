@@ -223,6 +223,12 @@ pub struct State {
     /// Whether the host terminal/window currently has focus. This is distinct from which pane the
     /// app has selected: a selected pane is only attended while the host window is focused too.
     pub window_focused: bool,
+    /// The host has told of a change of focus, so [`Self::window_focused`] is more than a guess.
+    pub(crate) focus_reported: bool,
+    /// When the person last did something here, to the second. Shared with pointer callbacks.
+    pub(crate) last_act: std::rc::Rc<std::cell::Cell<std::time::Instant>>,
+    /// The waiting agents the session was last told someone looked at, and when.
+    pub(crate) last_look: Option<(std::time::Instant, Vec<crate::session::protocol::AgentRef>)>,
     pub runtime_epoch: u64,
     /// Bumped whenever the session shown in the foreground actually changes: switching to a
     /// parked session, a fresh attach landing, or dropping to the launcher. Deliberately not
@@ -822,6 +828,9 @@ impl State {
             extension_workers: WorkerRegistry::default(),
             extension_runtime: ExtensionRuntimeState::default(),
             window_focused: true,
+            focus_reported: false,
+            last_look: None,
+            last_act: std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now())),
             runtime_epoch: 0,
             session_view_revision: 0,
             next_attachment_id: 1,
@@ -1047,6 +1056,11 @@ impl State {
                 .values()
                 .filter(|attachment| attachment.connection == ConnectionState::Connected),
         )
+    }
+
+    /// Whether the window has focus, or `None` while the host has not told.
+    pub(crate) fn known_focus(&self) -> Option<bool> {
+        self.focus_reported.then_some(self.window_focused)
     }
 
     /// Whether this client is currently attending `pane_id` in its active attachment.

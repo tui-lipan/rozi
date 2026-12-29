@@ -1257,6 +1257,46 @@ fn layout_writes_reach_only_an_owners_controller_and_only_from_the_owners_side()
     assert!(relayed(&outbox_controls(&server, owner)));
 }
 
+/// A host sweep hears that someone looked at a waiting agent, until the agent does something
+/// again. A guest is not the person the phone belongs to.
+#[test]
+fn a_query_tells_of_waiting_agents_someone_looked_at() {
+    let (mut server, _dir) = shared_test_server("dev");
+    server.panes.insert(1, test_pane(2));
+    grant_user(&mut server, charlie_uid(), "charlie", SessionRole::Editor);
+    let pane = server.panes.get_mut(&1).unwrap();
+    pane.runtime.detected_agent = Some(protocol::DetectedAgent {
+        blocker: None,
+        agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),
+        state: protocol::DetectedAgentState::Blocked,
+    });
+    pane.agent.observe(Default::default(), &pane.runtime);
+    pane.agent.summary_changed_at = 1;
+    let waiting = server.agent_summaries()[0].reference.clone();
+    let (owner, _stream) = attach_client(&mut server);
+    let (guest, _guest_stream) = attach_guest(&mut server, charlie_uid(), "alice/dev", false);
+    let look = |server: &mut SessionServer, client| {
+        let message = ClientMessage::ReportPresence {
+            focused: Some(true),
+            idle_ms: 0,
+            looked_at: vec![waiting.clone()],
+        };
+        send_frame(server, client, message);
+    };
+
+    look(&mut server, guest);
+    assert_eq!(
+        (server.person_idle_ms(), server.looked_at()),
+        (None, vec![])
+    );
+    look(&mut server, owner);
+    assert_eq!(server.looked_at(), [waiting]);
+    // It was answered, and asks something else.
+    let pane = server.panes.get_mut(&1).unwrap();
+    pane.agent.summary_changed_at = 2;
+    assert_eq!(server.looked_at(), []);
+}
+
 /// A finish seen in one writable client clears in all other clients and host monitors; a finish
 /// with nobody attached arrives unseen on attach; read-only clients and Viewer guests cannot clear
 /// it for the owner, while Editor guests (who hold `Permission::Input`) can; and an older client

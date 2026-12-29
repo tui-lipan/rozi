@@ -1,6 +1,63 @@
 use super::*;
 
 impl SessionServer {
+    /// What a client says about the person at it. A guest is someone else.
+    pub(super) fn note_presence(
+        &mut self,
+        client_id: ClientId,
+        focused: Option<bool>,
+        idle_ms: u64,
+        looked_at: Vec<protocol::AgentRef>,
+    ) {
+        let Some(client) = self
+            .client_mut(client_id)
+            .filter(|client| client.guest.is_none())
+        else {
+            return;
+        };
+        client.presence = Some(ClientPresence {
+            focused,
+            idle: Duration::from_millis(idle_ms),
+            at: Instant::now(),
+        });
+        for reference in looked_at {
+            if let Some(pane) = self.panes.get(&reference.pane.pane_id)
+                && pane.generation == reference.pane.generation
+            {
+                self.looked_at
+                    .insert(reference, pane.agent.summary_changed_at);
+            }
+        }
+        self.looked_at
+            .retain(|reference, _| self.panes.contains_key(&reference.pane.pane_id));
+    }
+
+    /// The agents that did nothing since someone looked at them.
+    pub(super) fn looked_at(&self) -> Vec<protocol::AgentRef> {
+        let same = |(reference, changed_at): &(&protocol::AgentRef, &u64)| {
+            self.panes
+                .get(&reference.pane.pane_id)
+                .is_some_and(|pane| pane.agent.summary_changed_at == **changed_at)
+        };
+        let looked_at = self.looked_at.iter().filter(same);
+        looked_at.map(|(reference, _)| reference.clone()).collect()
+    }
+
+    /// How long ago the person last did something in a client that has focus, `None` when they are
+    /// at none. A parked client shows another session.
+    pub(super) fn person_idle_ms(&self) -> Option<u64> {
+        self.clients
+            .iter()
+            .filter(|client| client.attached && !client.parked)
+            .filter_map(|client| {
+                let presence = client.presence.as_ref()?;
+                let idle = presence.idle.saturating_add(presence.at.elapsed());
+                crate::session::presence::is_at_client(presence.focused, idle).then_some(idle)
+            })
+            .min()
+            .map(|idle| u64::try_from(idle.as_millis()).unwrap_or(u64::MAX))
+    }
+
     /// What this session's agents are doing, for a client that will never attach.
     ///
     /// This is the host monitor's whole view of a session, so it is deliberately the *semantic*

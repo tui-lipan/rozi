@@ -54,10 +54,12 @@ pub(crate) fn sync_interest(ctx: &mut Context<AppRoot>) {
     {
         attachment.presentation_connection = Some(client.connection_token());
         attachment.presentation_interest.clear();
+        attachment.reported_focus = None;
         for progress in attachment.presentation_bindings.values_mut() {
             progress.acknowledged = 0;
         }
     }
+    crate::ops::presence::sync(&mut ctx.state);
     let focused = ctx.state.focused_pane();
     let rate = ctx.state.runtime_frame_rate();
     let mut current = HashMap::new();

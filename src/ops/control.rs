@@ -5466,6 +5466,7 @@ mod tests {
                         message,
                         ClientOutbound::PresentationInterest(_)
                             | ClientOutbound::PresentationAcks(_)
+                            | ClientOutbound::Control(ClientMessage::ReportPresence { .. })
                     )
                 })
                 .collect();
@@ -5530,6 +5531,7 @@ mod tests {
                         message,
                         ClientOutbound::PresentationInterest(_)
                             | ClientOutbound::PresentationAcks(_)
+                            | ClientOutbound::Control(ClientMessage::ReportPresence { .. })
                     )
                 })
                 .collect();
@@ -5640,6 +5642,7 @@ mod tests {
                         message,
                         ClientOutbound::PresentationInterest(_)
                             | ClientOutbound::PresentationAcks(_)
+                            | ClientOutbound::Control(ClientMessage::ReportPresence { .. })
                     )
                 })
                 .collect();
@@ -5746,6 +5749,7 @@ mod tests {
                         message,
                         ClientOutbound::PresentationInterest(_)
                             | ClientOutbound::PresentationAcks(_)
+                            | ClientOutbound::Control(ClientMessage::ReportPresence { .. })
                     )
                 })
                 .collect();

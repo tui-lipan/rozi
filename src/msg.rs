@@ -766,6 +766,8 @@ pub enum Msg {
         notify: bool,
     },
     HoverPane(PaneId, KeyMods),
+    /// The pointer moved over a pane, told about once a second for [`crate::ops::presence`].
+    PersonActed,
     BeginMove(PaneId, FloatRect, u16, u16, u16, u16, bool),
     /// Move a dragged pane by fractional cell deltas `(dx, dy)` and report whether the pointer is
     /// currently outside the host window bounds.

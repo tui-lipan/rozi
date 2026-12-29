@@ -3255,6 +3255,51 @@ fn a_parked_client_releases_control_so_the_next_attacher_leads() {
     );
 }
 
+/// What a sweep of the host hears of the person: only a client that shows this session and may
+/// have focus says anything, and the latest thing they did counts.
+#[test]
+fn a_query_tells_how_long_the_person_has_been_idle() {
+    let mut server = SessionServer::new_named("dev");
+    let (first, _first_stream) = attach_client(&mut server);
+    let (second, _second_stream) = attach_client(&mut server);
+    let report = |server: &mut SessionServer, client, focused, minutes: u64| {
+        let idle_ms = minutes * 60_000;
+        server.handle_message(
+            client,
+            ClientMessage::ReportPresence {
+                focused,
+                idle_ms,
+                looked_at: Vec::new(),
+            },
+        );
+    };
+    let idle = |server: &mut SessionServer| {
+        let all = protocol::Capabilities::current();
+        let query =
+            server.handle_query("dev".into(), PROTOCOL_VERSION, PROTOCOL_VERSION, Some(all));
+        let [(Target::Sender, ServerMessage::SessionInfo { person_idle_ms, .. })] =
+            query.as_slice()
+        else {
+            panic!("no session info: {query:?}");
+        };
+        person_idle_ms.map(|idle| idle / 60_000)
+    };
+    assert_eq!(idle(&mut server), None);
+    report(&mut server, first, Some(true), 9);
+    assert_eq!(idle(&mut server), Some(9));
+    report(&mut server, second, Some(true), 4);
+    assert_eq!(idle(&mut server), Some(4));
+    report(&mut server, second, Some(false), 0);
+    assert_eq!(idle(&mut server), Some(9));
+    // A terminal that never tells of focus counts only while someone is active in it.
+    report(&mut server, second, None, 1);
+    assert_eq!(idle(&mut server), Some(1));
+    report(&mut server, second, None, 5);
+    assert_eq!(idle(&mut server), Some(9));
+    server.handle_message(first, ClientMessage::SetParked { parked: true });
+    assert_eq!(idle(&mut server), None);
+}
+
 /// Unparking is how a client comes back to a session it left in the background. It reclaims the
 /// lease when nobody took it, and never steals it from a client that did.
 #[test]

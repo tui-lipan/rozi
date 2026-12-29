@@ -490,13 +490,16 @@ fn a_press_forwarded_to_a_mouse_tracking_child_answers_the_mark() {
 #[cfg(all(unix, feature = "native-pane"))]
 #[test]
 fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
+    use crate::ops::native_panes::Activity;
     use crate::session::protocol::{PaneRef, SessionInstanceId};
     use tui_lipan::TestBackend;
 
     crate::test_support::on_large_stack(|| {
         let mut backend = TestBackend::new(AppRoot::default());
         let session_instance = SessionInstanceId::for_test("native");
+        backend.state_mut().config.input.frontend = crate::config::InputFrontend::Desktop;
         let attachment = backend.state_mut().current_mut();
+        attachment.session_attached = true;
         attachment.session_instance = Some(session_instance.clone());
         attachment.engaged = false;
         let pane = &mut attachment.workspaces[0].panes[0];
@@ -511,7 +514,7 @@ fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
             ..key.clone()
         };
         backend
-            .dispatch(crate::Msg::NativePaneActivity(stale, Some(KeyMods::NONE)))
+            .dispatch(crate::Msg::NativePaneActivity(stale, Activity::Drop))
             .unwrap();
         assert!(
             backend.state().current().workspaces[0].panes[0]
@@ -521,7 +524,7 @@ fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
         backend
             .dispatch(crate::Msg::NativePaneActivity(
                 key.clone(),
-                Some(KeyMods::NONE),
+                Activity::Pointer(KeyMods::NONE),
             ))
             .unwrap();
         assert!(
@@ -531,7 +534,7 @@ fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
         );
         assert!(!backend.state().current().engaged);
         backend
-            .dispatch(crate::Msg::NativePaneActivity(key, None))
+            .dispatch(crate::Msg::NativePaneActivity(key, Activity::Commit))
             .unwrap();
         assert!(backend.state().current().engaged);
     });

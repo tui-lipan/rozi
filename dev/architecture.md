@@ -65,6 +65,12 @@ application connects and learns the cell dimensions in device pixels. Desktop ke
 the latest complete frame per application. Workspace, attachment and cell metric
 changes let the application reconnect.
 
+Desktop also retires the connection when [native pane permissions](../docs/configuration.md#desktop)
+change. The accessibility flag in the hello and the frame handle come from the same
+permission. Positioned drops use the handle's separate opt-in and the existing host drop
+registration. A completed drop goes to the presenting connection even during synchronized
+typing. The UI acknowledges it and focuses that pane only after the writer accepts it.
+
 The PTY stays live throughout. Followers, remote connections, scratch and popups
 use the terminal view. Copy mode, search and hints use the underlying terminal
 grid. A missing or malformed stream, mismatched size or app exit returns the pane

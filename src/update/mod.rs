@@ -155,7 +155,9 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         #[cfg(all(unix, feature = "native-pane"))]
         Msg::NativePaneUpdated => ctx.state.native_panes.drain(),
         #[cfg(all(unix, feature = "native-pane"))]
-        Msg::NativePaneActivity(key, mods) => crate::ops::native_panes::activity(ctx, key, mods),
+        Msg::NativePaneActivity(key, activity) => {
+            crate::ops::native_panes::activity(ctx, key, activity)
+        }
         Msg::CommandLinkReady(link) => overlays::command_link_ready(ctx, link),
         Msg::UpdateAvailable { update, announce } => {
             overlays::update_available(ctx, update, announce)

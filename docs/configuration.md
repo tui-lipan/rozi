@@ -328,7 +328,8 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, window padding, effects, rounded tiles, and floating opacity changes apply immediately.
+height adjustment. Font, background opacity, window padding, effects, rounded tiles,
+floating opacity and native pane permissions apply immediately.
 Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
@@ -345,6 +346,8 @@ Relaunch for the other desktop settings.
 | `translucent_cells` | string | `"surfaces"` | Which cell backgrounds `background_opacity` reaches. `"window-background"` uses only the window background color. `"surfaces"` adds colors close to it, such as panels, selections and diff tints. Accent colors stay opaque so text on highlights, pills and title bars stays readable. `"all"` covers every cell background. Text stays opaque. Blocks, half blocks and powerline caps follow the surface they belong to. Relaunch to apply it. |
 | `window_padding` | `[horizontal, vertical]` | `[0, 0]` | Logical-pixel padding around the terminal grid. Applies immediately. |
 | `bold_is_bright` | bool | `false` | Use bright ANSI palette slots for bold text in standard colors. Relaunch to apply it. |
+| `native_pane_accessibility` | bool | `false` | Let [trusted local native apps](layouts-and-panes.md#native-applications-in-rozi-desktop) share a read-only outline of visible controls with assistive technology. |
+| `native_pane_drag_and_drop` | bool | `false` | Send dropped text or local file paths and the drop position directly to the visible native app. Requires `[clipboard].drag_and_drop`. |
 | `window_size` | `[columns, rows]` | unset | By default, rozi starts at `100×32` cells and remembers the last window size and position where supported. Set two positive values to start at a fixed size in cells on every launch. |
 
 On Windows 11 the caption tracks the current Rozi background. On Wayland, the launcher and

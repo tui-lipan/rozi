@@ -154,6 +154,8 @@ struct DesktopFileConfig {
     translucent_cells: Option<String>,
     window_padding: Option<Vec<u16>>,
     bold_is_bright: Option<bool>,
+    native_pane_accessibility: bool,
+    native_pane_drag_and_drop: bool,
     window_size: Option<Vec<u16>>,
     font: DesktopFontFileConfig,
 }
@@ -1106,6 +1108,8 @@ fn load_config_for_client(
     if let Some(bold_is_bright) = parsed.desktop.bold_is_bright {
         config.desktop_bold_is_bright = bold_is_bright;
     }
+    config.desktop_native_pane_accessibility = parsed.desktop.native_pane_accessibility;
+    config.desktop_native_pane_drag_and_drop = parsed.desktop.native_pane_drag_and_drop;
     if let Some(size) = parsed.desktop.window_size {
         if let [columns, rows] = size.as_slice()
             && *columns > 0
@@ -2282,6 +2286,24 @@ mod file_tests {
                 .iter()
                 .any(|warning| warning.contains("desktop.font.size"))
         );
+    }
+
+    #[test]
+    fn desktop_native_pane_permissions_are_separate_opt_ins() {
+        for (settings, accessibility, drops) in [
+            ("", false, false),
+            ("native_pane_accessibility = true", true, false),
+            ("native_pane_drag_and_drop = true", false, true),
+        ] {
+            let text = format!("[desktop]\n{settings}");
+            let loaded = load_config_from_text(&text, Path::new("config.toml"));
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(
+                loaded.config.desktop_native_pane_accessibility,
+                accessibility
+            );
+            assert_eq!(loaded.config.desktop_native_pane_drag_and_drop, drops);
+        }
     }
 
     #[test]

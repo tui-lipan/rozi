@@ -62,6 +62,21 @@ The terminal stays live for copy mode, search and selection. If you close
 Desktop and attach to the same named session later, a running app can reconnect
 without losing its place.
 
+If you trust the local apps you run, you can grant either permission in
+[`[desktop]`](configuration.md#desktop) in `config.toml`. Both permissions are off by default and apply
+to all eligible native panes.
+
+- Set `native_pane_accessibility = true` to let a screen reader explore controls
+  the app shares while its native view is visible.
+- Set `native_pane_drag_and_drop = true` to give the app under the pointer the
+  dropped text or local file paths and the position within its pane. Keep
+  [drag and drop](terminal.md#drag-and-drop) enabled. A program that registers
+  for terminal drops keeps handling them through the terminal.
+
+When the native view is unavailable, the usual terminal behavior applies. If a
+native transfer starts and the app disconnects or refuses it, rozi cancels the
+drop without pasting its contents into the shell.
+
 ## Compare layouts
 
 | Layout | Arrangement | Resizable |

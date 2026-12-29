@@ -31,6 +31,8 @@ See [Layouts and panes](layouts-and-panes.md) and [Keybindings](keybindings.md).
 ## Use a full terminal
 
 - Run any interactive program, just as in a regular terminal.
+- Let [trusted native apps](layouts-and-panes.md#native-applications-in-rozi-desktop) in Desktop
+  share controls with a screen reader or receive text and files where you drop them.
 - Search scrollback and copy with keyboard motions.
 - Select text, use the clipboard, open links, and show terminal images.
 - Forward mouse input to programs that request it.

@@ -514,6 +514,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::WorktreeActivate(index) => crate::ops::worktrees::activate(ctx, index),
         Msg::WorktreeOpenSelected => crate::ops::worktrees::open_selected(ctx),
         Msg::WorktreeOpenPane => crate::ops::worktrees::open_pane(ctx),
+        Msg::WorktreeOpenLauncher => crate::ops::worktrees::open_launcher(ctx),
         Msg::WorktreeTick => crate::ops::worktrees::tick(ctx),
         Msg::WorktreeRefresh => crate::ops::worktrees::refresh(ctx),
         Msg::WorktreeCopyPath => crate::ops::worktrees::copy_path(ctx),
@@ -546,6 +547,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::WorktreePreviewTick { epoch, revision } => {
             crate::ops::worktrees::preview_tick(ctx, epoch, revision)
         }
+        Msg::SpatialMapClick(id, target, center) => {
+            crate::ops::spatial::map_click(ctx, id, target, center)
+        }
+        Msg::Saved(msg) => crate::ops::saved::handle(ctx, msg),
         Msg::CloseLayoutPicker => crate::ops::layout_picker::cancel_layout_picker(ctx),
         Msg::LayoutPickerQueryChanged(query) => {
             crate::ops::layout_picker::layout_picker_query_changed(ctx, query)
@@ -588,6 +593,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Host(msg) => crate::ops::session::remotes::handle(ctx, msg),
         Msg::SessionPickerNameCurrent => prompts::session_picker_name_current(ctx),
         Msg::AgentPickerTab(index) => crate::ops::agents::select_tab(ctx, index),
+        Msg::PreviewPane(location) => crate::ops::pane_preview::open(ctx, location),
+        Msg::ClosePanePreview => crate::ops::pane_preview::close(ctx),
         Msg::CloseAgentPicker => crate::ops::agents::close_agent_picker(ctx),
         Msg::CloseAgentConversations => crate::ops::agent_conversations::close(ctx),
         Msg::AgentConversationsQueryChanged(query) => {
@@ -1665,6 +1672,8 @@ fn post_update_sync(
     crate::ops::window::close_if_emptied(ctx);
     crate::ops::window::reopen_windows(ctx);
     crate::ops::workspace_drag::follow_workspaces(ctx);
+    // Record the final focus, including any fallback after a close or a switch.
+    ctx.state.sync_jump_history();
 
     // Layout commit chokepoint: after every message, schedule a bounded trailing-edge diff. The
     // flush message itself is excluded so an idle client does not perpetually re-arm the timer.

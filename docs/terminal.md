@@ -104,8 +104,9 @@ acts on that pane and leaves focus where it is. A program that tracks the mouse 
 clicks itself; hold `Ctrl` to open the menu over it, or press `c` after the prefix for the focused
 pane's menu. Right-click a workspace tab to change its layout or synchronize its panes. Right-click
 an empty workspace, or the background of a [Spatial](layouts-and-panes.md#spatial) one, to open a
-pane or choose a layout. Panes and backgrounds can [open an agent](agents.md#open-an-agent). [Sidebar tabs and rows](sidebar.md) and the
-Sessions and Agents pickers have menus too.
+pane or choose a layout. Panes and backgrounds also offer [Launch pane](agents.md#open-an-agent)
+for agents and saved commands. [Sidebar tabs and rows](sidebar.md) and the Sessions and Agents
+pickers have menus too.
 
 Add your own rows to the pane and empty-workspace menus with
 [`[[context_menus]]`](configuration.md#context_menus); extensions can add rows as well. Turn menus off or change the modifier under

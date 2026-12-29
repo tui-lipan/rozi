@@ -8,7 +8,8 @@ pub(crate) mod keys_display;
 mod minimized_tray;
 mod overlays;
 pub(crate) use context_menu::capitalized;
-pub(crate) use overlays::GIT_DIFF_CONTENT;
+mod minimap;
+pub(crate) use overlays::{GIT_DIFF_CONTENT, PANE_PREVIEW_KEYS};
 pub(crate) mod pairing_code;
 mod pane;
 pub(crate) mod pane_particles;
@@ -700,7 +701,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if let Some(diff) = ctx.state.git_diff.as_ref() {
         root = root.child(overlays::git_diff_overlay(ctx, diff));
     }
-    if ctx.state.worktree_picker.is_some() {
+    if ctx.state.worktree_picker.is_some() && ctx.state.launcher_picker.is_none() {
         root = root.child(worktree_overlay(ctx));
     }
     if ctx.state.show_session_picker && !ctx.state.defer_startup_picker {
@@ -711,6 +712,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.agent_picker.is_some() {
         root = root.child(agent_picker_overlay(ctx));
+    }
+    if let Some(preview) = &ctx.state.pane_preview {
+        root = root.child(overlays::pane_preview_overlay(ctx, preview));
     }
     if ctx.state.agent_conversations.is_some() {
         root = root.child(overlays::agent_conversations_overlay(ctx));
@@ -723,6 +727,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.sharing.is_some() {
         root = root.child(sharing_overlay(ctx));
+    }
+    if let Some(picker) = &ctx.state.saved_picker {
+        root = root.child(overlays::saved::overlay(ctx, picker));
     }
     if ctx.state.phone_pairing.is_some() {
         root = root.child(overlays::phone_pairing_overlay(ctx));

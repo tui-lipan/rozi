@@ -197,6 +197,25 @@ stays in the background.
 Change the switch animation in **Settings** › Motion › Animations › Session switching, or with
 `session` in [`[animations]`](configuration.md#animations).
 
+### Revisit panes
+
+Choose **Jump back** in the command palette to return to the last pane or empty workspace you
+visited, even in another session or on another host. Choose **Jump forward** to retrace your
+steps. Going somewhere new after jumping back replaces the path forward.
+
+Each window keeps its own last 100 visits until it closes. In a [Spatial](layouts-and-panes.md#spatial)
+workspace a visit includes the pan and zoom. Panning alone adds no steps. Both commands skip
+closed or hidden panes and disconnected sessions, and never start a connection.
+
+Neither action has a default key. To use the [side buttons](keybindings.md#bind-the-wheel-or-a-mouse-button)
+on your mouse, add these bindings to `config.toml`.
+
+```toml
+[keys]
+jump-back = "mouseback"
+jump-forward = "mouseforward"
+```
+
 ## Go to an agent
 
 Press `Ctrl+A`, then `a` to open **Agents**. It lists agents, not every Activity row: detected
@@ -236,6 +255,9 @@ background has an italic task.
 
 Search matches all of it — the task, the agent, the session, the host, the project and branch, the
 pull request number, and the reason — so typing a branch or a host name narrows the list to the agents there.
+
+Press `Ctrl+Space` to [preview the highlighted agent’s pane](sidebar.md#preview-a-pane) without
+clearing its attention marks.
 
 `Enter` goes to the highlighted agent. In the session on screen, it moves focus to the agent's pane;
 on the agent you are in, it only closes Agents. Anywhere else, rozi attaches to that session first

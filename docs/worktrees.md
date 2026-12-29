@@ -41,13 +41,16 @@ was created for. A pane that later changes directory into a checkout does not as
 with it.
 
 Press `Ctrl+Enter` or click **pane** to open a shell in the selected worktree as a new pane in the
-current session's workspace. Normal pane placement rules apply. This action requires a writable
-client with layout control and is unavailable while the scratchpad is open.
+current session's workspace. To start a program there instead, press `Ctrl+L` or click **launcher**,
+then choose a [launcher](agents.md#open-an-agent) from the session host. `Esc` returns to Worktrees.
+Normal pane placement rules apply. Both actions require a writable client with layout control
+and are unavailable while the scratchpad is open.
 
 | Key | Action |
 | --- | --- |
 | `Enter` | Open the checkout's session, or create one |
 | `Ctrl+Enter` | Open a pane in the current session at the selected checkout |
+| `Ctrl+L` | Choose a launcher to run in a pane at the selected checkout |
 | `Ctrl+C` | Copy the selected checkout's full path |
 | `Ctrl+N` | Create a checkout from a branch and base revision, then open it in a new session |
 | `Ctrl+R` | Refresh checkouts and PR/CI status |

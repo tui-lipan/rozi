@@ -26,7 +26,7 @@ pub(crate) fn request_current_pane_focus(ctx: &mut Context<AppRoot>) {
 ///
 /// `sidebar.focused` records command-entered sidebar modality rather than framework focus alone,
 /// so this is the one place that retracts it when an explicit request targets another region.
-fn focus_key(ctx: &mut Context<AppRoot>, key: impl Into<tui_lipan::Key>) {
+pub(crate) fn focus_key(ctx: &mut Context<AppRoot>, key: impl Into<tui_lipan::Key>) {
     ctx.state.sidebar.focused = false;
     ctx.request_focus(key);
 }

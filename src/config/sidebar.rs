@@ -15,6 +15,7 @@ const BUILTIN_TABS: &[&str] = &[
     "agents",
     "panes",
     "sessions",
+    "launchers",
     "files",
     "git",
     "worktrees",
@@ -39,6 +40,7 @@ fn builtin_tab(name: &str) -> Option<SidebarTab> {
         "agents" => SidebarTab::agents(),
         "panes" => SidebarTab::Panes,
         "sessions" => SidebarTab::Sessions,
+        "launchers" => SidebarTab::Launchers,
         "worktrees" => SidebarTab::Worktrees,
         "projects" => SidebarTab::Projects,
         other => SidebarTab::tree(tree_view(other)?),
@@ -402,7 +404,10 @@ pub(super) fn apply_sidebar_config(
             )),
         }
     }
+    let default_tabs = raw.tabs.is_none();
     if let Some(tabs) = raw.tabs {
+        // An explicit catalog opts in to each of its tabs unless the layout hides it.
+        sidebar.layout.hidden.retain(|id| id != "launchers");
         sidebar.tabs = build_tabs(tabs, warnings);
     }
     sidebar.tab_settings = apply_builtin_settings(
@@ -452,6 +457,13 @@ pub(super) fn apply_sidebar_config(
     for tab in &sidebar.tabs {
         let id = tab.id();
         if sidebar.layout.location(id.as_str()).is_none() {
+            // Keep the new tab opt-in for previously saved layouts too.
+            if default_tabs
+                && matches!(tab, SidebarTab::Launchers)
+                && !sidebar.layout.hidden.iter().any(|id| id == "launchers")
+            {
+                sidebar.layout.hidden.push("launchers".into());
+            }
             let panel = if ["files", "git", "worktrees", "projects"].contains(&id.as_str()) {
                 1
             } else {
@@ -679,7 +691,10 @@ fn build_tabs(raw: Vec<SidebarTabSpec>, warnings: &mut Vec<String>) -> Vec<Sideb
                 }
                 // A built-in tab is only ever named. Its settings have a table of their own, which
                 // the settings picker can rewrite without touching the custom tabs listed here.
-                if let Some(tab) = builtin_tab(&name) {
+                // Keep custom tabs named "launchers" from before the built-in existed.
+                if name != "launchers"
+                    && let Some(tab) = builtin_tab(&name)
+                {
                     warnings.push(if builtin_tab_settings(&name).is_empty() {
                         format!("Sidebar tab `{name}` is built in; list it by name, not as a table")
                     } else {
@@ -985,6 +1000,33 @@ mod tests {
         assert_eq!(git.values["diff_stats"], SettingValue::Bool(true));
         assert!(git.spec("compact_dirs").is_some());
         assert!(config.tab_settings["files"].spec("compact_dirs").is_none());
+    }
+
+    #[test]
+    fn launchers_are_opt_in_and_preserve_an_existing_custom_tab() {
+        for text in [
+            "",
+            "layout.left.width = 28",
+            r#"layout.left.panels = [{tabs = ["panes"]}]"#,
+        ] {
+            let (config, warnings) = parse(text);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert!(config.layout.hidden.iter().any(|id| id == "launchers"));
+            assert!(config.layout.location("launchers").is_some());
+        }
+        let (config, warnings) = parse(r#"tabs = ["launchers"]"#);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(config.tabs, [SidebarTab::Launchers]);
+        assert!(config.layout.hidden.is_empty());
+        let (config, warnings) = parse(
+            r#"tabs = [{ name = "launchers", label = "Tools", entries = [{ label = "Edit", run = "vi" }] }]"#,
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(matches!(
+            config.tabs.as_slice(),
+            [SidebarTab::Launcher { .. }]
+        ));
+        assert!(config.layout.hidden.is_empty());
     }
 
     /// A layout that keeps every tab on the right gets new tabs on the right too, rather than a left

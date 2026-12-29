@@ -14,6 +14,8 @@
 //! line in the file for as long as the pairing is open.
 
 mod authorized_keys;
+mod devices;
+pub(crate) use devices::{Device, devices};
 mod link;
 mod offer;
 mod open;
@@ -244,7 +246,7 @@ pub(crate) fn accept(ticket: &Path, keys: &Path, from: impl Read) -> Result<(), 
         ours = authorized_keys::has(lines, id);
         if ours {
             authorized_keys::remove(lines, id);
-            key.add(lines);
+            key.add(lines, id);
         }
     })
     .map_err(|error| format!("could not write {}: {error}", keys.display()))?;
@@ -371,18 +373,20 @@ mod tests {
         assert_eq!(pairing.paired(), None);
 
         accept(&pairing.ticket, &keys, PHONE.as_bytes()).unwrap();
-        assert_eq!(
-            fs::read_to_string(&keys).unwrap(),
-            format!("{OWN}{PHONE}\n")
-        );
+        let paired = fs::read_to_string(&keys).unwrap();
+        assert!(paired.starts_with(OWN));
+        let devices = devices::read(&keys).unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].name, "Pixel 9");
         assert_eq!(pairing.paired().as_deref(), Some("Pixel 9"));
         // Somebody who photographed the code is too late.
         assert!(accept(&pairing.ticket, &keys, PHONE.as_bytes()).is_err());
+        let directory = pairing.directory.clone();
         drop(pairing);
-        assert_eq!(
-            fs::read_to_string(&keys).unwrap(),
-            format!("{OWN}{PHONE}\n")
-        );
+        assert_eq!(fs::read_to_string(&keys).unwrap(), paired);
+        devices::revoke(&directory, &keys, &devices[0].id).unwrap();
+        assert_eq!(fs::read_to_string(&keys).unwrap(), OWN);
+        assert!(devices::revoke(&directory, &keys, &devices[0].id).is_err());
     }
 
     #[test]
@@ -430,8 +434,9 @@ mod tests {
         fs::remove_file(&ticket).unwrap();
         fs::remove_file(lock_of(&ticket)).unwrap();
         holder.join().unwrap().unwrap();
-        let expected = format!("{OWN}{PHONE}\n");
-        assert_eq!(fs::read_to_string(&keys).unwrap(), expected);
+        let expected = fs::read_to_string(&keys).unwrap();
+        assert!(expected.starts_with(OWN));
+        assert_eq!(devices::read(&keys).unwrap()[0].name, "Pixel 9");
         let public = "07".repeat(32);
         assert_eq!(hold_in(&keys, &ticket, &public).unwrap_err(), CLOSED);
         assert_eq!(fs::read_to_string(&keys).unwrap(), expected);
@@ -477,7 +482,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&keys).unwrap().lines().count(), 2);
         accept(&theirs.ticket, &keys, PHONE.as_bytes()).unwrap();
         drop(ours);
-        assert_eq!(fs::read_to_string(&keys).unwrap(), format!("{PHONE}\n"));
+        assert_eq!(
+            fs::read_to_string(&keys).unwrap(),
+            PHONE.replace(" Pixel 9", &format!(" rozi-device-{} Pixel 9\n", theirs.id))
+        );
     }
 
     #[cfg(unix)]
@@ -516,6 +524,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&real).unwrap(),
             format!("{OWN}{PHONE}\n")
+                .replace(" Pixel 9", &format!(" rozi-device-{} Pixel 9", pairing.id))
         );
     }
 }

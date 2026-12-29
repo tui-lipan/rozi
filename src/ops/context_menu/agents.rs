@@ -1,4 +1,4 @@
-//! "Open agent pane": the agents the session's host can start, and starting the one chosen.
+//! Installed agents and custom commands the session host can launch in a pane.
 //!
 //! The host answers over the session's connection, which takes longer than opening a menu may. So
 //! a menu shows the last answer and asks for the next one: an agent installed since shows up the
@@ -10,6 +10,7 @@ use crate::AppRoot;
 use crate::control::{
     ControlCommand, ControlRequest, ControlResponse, LaunchableAgent, LaunchableAgentList,
 };
+use crate::git::worktrees::WorktreeInfo;
 use crate::input::Action;
 use crate::pane::id::PaneId;
 use crate::pane::launch::PaneLaunch;
@@ -72,12 +73,17 @@ pub(crate) fn arrived(ctx: &mut Context<AppRoot>, epoch: u64, response: ControlR
         }
         picker.agents = Some(listed.agents.clone());
         if let Some(message) = response.error {
-            crate::pane::pty_events::notify_error(ctx, "Cannot list agents", message);
+            crate::pane::pty_events::notify_error(ctx, "Cannot list launchers", message);
         }
         update = Update::full();
     }
-    if let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) {
+    if let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch)
+        && attachment.launchable_agents != listed.agents
+    {
         attachment.launchable_agents = listed.agents;
+        if epoch == ctx.state.runtime_epoch && ctx.state.launchers_visible() {
+            update = Update::full();
+        }
     }
     update
 }
@@ -120,10 +126,23 @@ pub(crate) fn activate(
     else {
         return Update::full();
     };
-    launch(ctx, source, agent)
+    launch(ctx, source, agent, None)
 }
 
-fn launch(ctx: &mut Context<AppRoot>, source: Option<PaneId>, agent: &LaunchableAgent) -> Update {
+pub(crate) fn launch_from_sidebar(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    let Some(entry) = ctx.state.current().launchable_agents.get(index).cloned() else {
+        return Update::none();
+    };
+    let source = ctx.state.focused_pane();
+    launch(ctx, source, &entry, None)
+}
+
+fn launch(
+    ctx: &mut Context<AppRoot>,
+    source: Option<PaneId>,
+    agent: &LaunchableAgent,
+    worktree: Option<WorktreeInfo>,
+) -> Update {
     let launch = match (&agent.argv, &agent.command) {
         (Some(argv), _) => PaneLaunch::direct(argv.clone()),
         (None, Some(command)) => Ok(PaneLaunch::shell(command.clone())),
@@ -137,14 +156,22 @@ fn launch(ctx: &mut Context<AppRoot>, source: Option<PaneId>, agent: &Launchable
             return Update::full();
         }
     };
-    super::admitted(ctx, Action::Spawn, |ctx| {
-        crate::ops::user_command::open_in_session(ctx, launch, source)
+    super::admitted(ctx, Action::Spawn, |ctx| match worktree {
+        Some(tree) => crate::ops::worktrees::launch_at(ctx, tree, launch),
+        None => crate::ops::user_command::open_in_session(ctx, launch, source),
     })
 }
 
 pub(crate) const PICKER_KEY: &str = "rozi-agent-launcher";
 
 pub(crate) fn open_picker(ctx: &mut Context<AppRoot>) -> Update {
+    open_picker_for(ctx, None)
+}
+
+pub(crate) fn open_picker_for(
+    ctx: &mut Context<AppRoot>,
+    worktree: Option<WorktreeInfo>,
+) -> Update {
     let epoch = ctx.state.runtime_epoch;
     // A previous menu request may still be in flight. Only the new list should populate the picker.
     ctx.state.pending_attached_controls.retain(|_, pending| {
@@ -156,6 +183,8 @@ pub(crate) fn open_picker(ctx: &mut Context<AppRoot>) -> Update {
         query: String::new(),
         selected: None,
         reveal: None,
+        pending_delete: None,
+        worktree: worktree.map(Box::new),
     });
     ctx.state.sidebar.focused = false;
     ctx.state.show_palette = false;
@@ -166,19 +195,24 @@ pub(crate) fn open_picker(ctx: &mut Context<AppRoot>) -> Update {
 
 pub(super) fn back(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.launcher_picker = None;
-    crate::ops::focus::request_current_pane_focus(ctx);
+    if ctx.state.worktree_picker.is_some() {
+        crate::ops::focus::request_worktree_picker_focus(ctx);
+    } else {
+        crate::ops::focus::request_current_pane_focus(ctx);
+    }
     Update::full()
 }
 
-pub(super) fn edit_selected(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    let Some(agent) = ctx
-        .state
+fn picker_entry(state: &State, index: usize) -> Option<&LaunchableAgent> {
+    let picker = state
         .launcher_picker
         .as_ref()
-        .filter(|picker| picker.epoch == ctx.state.runtime_epoch)
-        .and_then(|picker| picker.agents.as_ref()?.get(index))
-        .cloned()
-    else {
+        .filter(|picker| picker.epoch == state.runtime_epoch)?;
+    picker.agents.as_ref()?.get(index)
+}
+
+pub(super) fn edit_selected(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    let Some(agent) = picker_entry(&ctx.state, index).cloned() else {
         return Update::none();
     };
     edit(ctx, &agent)
@@ -211,7 +245,75 @@ pub(super) fn new_launcher(ctx: &mut Context<AppRoot>) -> Update {
     if !can_add(&ctx.state) {
         return Update::none();
     }
-    open_custom_editor(ctx, None)
+    open_custom_editor(ctx, None, String::new(), String::new())
+}
+
+/// A duplicate always opens as a draft. Installed launchers carry argv, whereas custom
+/// commands are interpreted by command_shell, so quote words for that shell before editing.
+pub(super) fn duplicate(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    use crate::pane::launch::{PromptQuoting, prompt_line};
+
+    let Some(agent) = picker_entry(&ctx.state, index)
+        .filter(|agent| can_add(&ctx.state) && editable(&ctx.state, agent))
+    else {
+        return Update::none();
+    };
+    let command = if let Some(command) = &agent.command {
+        command.clone()
+    } else if let Some(argv) = &agent.argv {
+        let shell = ctx
+            .state
+            .config
+            .command_shell
+            .as_ref()
+            .and_then(|argv| argv.first());
+        let quoting = PromptQuoting::of(shell.map(String::as_str));
+        if argv.iter().any(|arg| arg.contains(char::is_control))
+            || (quoting == PromptQuoting::Cmd
+                && argv.iter().any(|arg| arg.contains(['%', '!', '"'])))
+        {
+            crate::pane::pty_events::notify_error(
+                ctx,
+                "Cannot duplicate launcher",
+                "The shell cannot quote these arguments safely",
+            );
+            return Update::full();
+        }
+        prompt_line(argv, quoting)
+    } else {
+        return Update::none();
+    };
+    let name = format!("{} copy", agent.label.chars().take(55).collect::<String>());
+    open_custom_editor(ctx, None, name, command)
+}
+
+pub(super) fn delete(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+    let Some(agent) = picker_entry(&ctx.state, index).filter(|agent| editable(&ctx.state, agent))
+    else {
+        return Update::none();
+    };
+    let Some(command) = &agent.command else {
+        return Update::none();
+    };
+    let original = crate::config::CustomAgentLaunch {
+        label: agent.label.clone(),
+        command: command.clone(),
+    };
+    let picker = ctx.state.launcher_picker.as_mut().unwrap();
+    if picker.pending_delete.take() != Some(index) {
+        picker.pending_delete = Some(index);
+        return crate::ops::confirm::arm(ctx);
+    }
+    if let Err(message) = crate::config::persist_custom_launcher(Some(&original), None) {
+        crate::pane::pty_events::notify_error(ctx, "Cannot delete launcher", message);
+        return Update::full();
+    }
+    picker.agents = None;
+    picker.selected = None;
+    picker.reveal = None;
+    let epoch = picker.epoch;
+    refresh_after_save(ctx, epoch);
+    Update::full().merge(crate::ops::config::reload_config_quiet(ctx))
 }
 
 pub(super) fn choose(ctx: &mut Context<AppRoot>, index: usize) -> Update {
@@ -231,9 +333,10 @@ pub(super) fn choose(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     else {
         return Update::none();
     };
+    let worktree = picker.worktree.as_deref().cloned();
     let source = ctx.state.focused_pane();
     let closed = back(ctx);
-    closed.merge(launch(ctx, source, &agent))
+    closed.merge(launch(ctx, source, &agent, worktree))
 }
 
 pub(crate) const EDIT_PREFIX: &str = "agent:edit:";
@@ -312,6 +415,8 @@ fn edit(ctx: &mut Context<AppRoot>, agent: &LaunchableAgent) -> Update {
                 label: agent.label.clone(),
                 command: command.clone(),
             }),
+            agent.label.clone(),
+            command.clone(),
         );
     }
     let original = ctx
@@ -336,15 +441,9 @@ fn edit(ctx: &mut Context<AppRoot>, agent: &LaunchableAgent) -> Update {
 fn open_custom_editor(
     ctx: &mut Context<AppRoot>,
     original: Option<crate::config::CustomAgentLaunch>,
+    name: String,
+    command: String,
 ) -> Update {
-    let name = original
-        .as_ref()
-        .map(|old| old.label.clone())
-        .unwrap_or_default();
-    let command = original
-        .as_ref()
-        .map(|old| old.command.clone())
-        .unwrap_or_default();
     open_editor(
         ctx,
         LauncherField::Custom {
@@ -362,6 +461,9 @@ fn open_editor(ctx: &mut Context<AppRoot>, field: LauncherField, text: String) -
     } else {
         EDITOR_KEY
     };
+    if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+        picker.pending_delete = None;
+    }
     ctx.state.launcher_editor = Some(LauncherEditor {
         epoch: ctx.state.runtime_epoch,
         field,
@@ -456,7 +558,11 @@ pub(super) fn save(ctx: &mut Context<AppRoot>) -> Update {
             {
                 return cancel(ctx);
             }
-            crate::config::persist_custom_launcher(label, original.as_ref(), command)
+            let replacement = crate::config::CustomAgentLaunch {
+                label: label.to_string(),
+                command: command.to_string(),
+            };
+            crate::config::persist_custom_launcher(original.as_ref(), Some(&replacement))
                 .map(|()| format!("custom:{label}"))
         }
         LauncherField::Arguments { id, original } => {
@@ -635,13 +741,23 @@ mod tests {
             backend
                 .dispatch(Msg::RunAction(Action::OpenAgentPane))
                 .unwrap();
+            let config = &mut backend.state_mut().config;
+            config.command_shell = Some(vec!["sh".into(), "-c".into()]);
+            config
+                .agent_launch
+                .args
+                .insert("codex".into(), vec!["two words; $HOME".into()]);
             let picker = backend.state_mut().launcher_picker.as_mut().unwrap();
             picker.agents = Some(
                 ["claude", "codex"]
                     .map(|id| LaunchableAgent {
                         id: id.into(),
                         label: id.into(),
-                        argv: Some(vec![id.into()]),
+                        argv: Some(if id == "codex" {
+                            vec![id.into(), "two words; $HOME".into()]
+                        } else {
+                            vec![id.into()]
+                        }),
                         command: None,
                     })
                     .to_vec(),
@@ -664,6 +780,13 @@ mod tests {
                 backend.state().launcher_picker.as_ref().unwrap().query,
                 "codex"
             );
+            press(&mut backend, KeyCode::Char('d'), KeyMods::CTRL);
+            let draft = backend.state().launcher_editor.as_ref().unwrap();
+            assert!(
+                matches!(&draft.field, LauncherField::Custom { original: None, name, .. } if name.text() == "codex copy")
+            );
+            assert_eq!(draft.input.text(), "codex 'two words; $HOME'");
+            press(&mut backend, KeyCode::Esc, KeyMods::NONE);
             press(&mut backend, KeyCode::Char('z'), KeyMods::NONE);
             press(&mut backend, KeyCode::Char('e'), KeyMods::CTRL);
             assert!(backend.state().launcher_editor.is_none());
@@ -681,7 +804,8 @@ mod tests {
             let _guard = crate::test_support::lock_config_file();
             let path = crate::config::config_path();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, "").unwrap();
+            let initial = "[animations]\nenabled = false\n";
+            std::fs::write(&path, initial).unwrap();
             let mut backend = TestBackend::new(AppRoot::default());
             backend.set_viewport(Rect {
                 x: 0,
@@ -751,7 +875,7 @@ mod tests {
                 backend.focused_key().map(|key| key.as_ref()),
                 Some(NAME_KEY)
             );
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), initial);
             backend
                 .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
                 .unwrap();
@@ -763,6 +887,59 @@ mod tests {
                 Some("custom:Review")
             );
             assert_eq!(state.active_workspace_ref().panes.len(), 1);
+
+            let request_id = state
+                .pending_attached_controls
+                .iter()
+                .find(|(_, request)| matches!(request.reply, AttachedReply::LaunchableAgents))
+                .map(|(&id, _)| id)
+                .unwrap();
+            let epoch = state.runtime_epoch;
+            backend
+                .dispatch(Msg::SessionAttachedControlResult {
+                    epoch,
+                    request_id,
+                    response: ControlResponse::ok(LaunchableAgentList {
+                        agents: vec![LaunchableAgent {
+                            id: "custom:Review".into(),
+                            label: "Review".into(),
+                            argv: None,
+                            command: Some(command.into()),
+                        }],
+                    }),
+                })
+                .unwrap();
+            backend.render();
+            let press = |backend: &mut TestBackend<AppRoot>, code, mods| {
+                backend.send_key(KeyEvent::new(code, mods)).unwrap();
+                backend.render();
+            };
+            press(&mut backend, KeyCode::Char('d'), KeyMods::CTRL);
+            let draft = backend.state().launcher_editor.as_ref().unwrap();
+            assert!(
+                matches!(&draft.field, LauncherField::Custom { original: None, name, .. } if name.text() == "Review copy")
+            );
+            assert_eq!(draft.input.text(), command);
+            press(&mut backend, KeyCode::Esc, KeyMods::NONE);
+            press(&mut backend, KeyCode::Char('k'), KeyMods::CTRL);
+            let screen = backend.capture_frame().plain_text();
+            assert!(
+                screen.contains("again to delete"),
+                "{screen}\narmed: {:?}",
+                backend
+                    .state()
+                    .launcher_picker
+                    .as_ref()
+                    .and_then(|p| p.pending_delete)
+            );
+            let epoch = backend.state().confirm_epoch;
+            backend.dispatch(Msg::ConfirmationExpired(epoch)).unwrap();
+            backend.render();
+            press(&mut backend, KeyCode::Char('k'), KeyMods::CTRL);
+            assert_eq!(backend.state().config.agent_launch.custom.len(), 1);
+            press(&mut backend, KeyCode::Char('k'), KeyMods::CTRL);
+            assert!(backend.state().config.agent_launch.custom.is_empty());
+            assert!(!std::fs::read_to_string(&path).unwrap().contains("Review"));
             std::fs::remove_file(path).unwrap();
         });
     }

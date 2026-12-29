@@ -1614,6 +1614,89 @@ mod tests {
         backend.state().agent_picker.as_ref()?.selected.clone()
     }
 
+    /// Shells and agents on different machines often have the same pane number. A
+    /// preview must draw and repaint the selected terminal without switching sessions.
+    #[test]
+    fn preview_uses_the_held_agent_session_and_keeps_the_picker_filter() {
+        use crate::session::protocol::DetectedAgentState::{Blocked, Idle};
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = session_with_agents(&[(2, "", Idle)], 2);
+            let mut other = crate::state::Attachment::new();
+            other.session_name = Some("dev".into());
+            other.remote_target = Some(RemoteTarget::Alias("workbox".into()));
+            other.connection = crate::state::ConnectionState::Connected;
+            other.session_attached = true;
+            other.epoch = 42;
+            let mut pane = Pane::new(2, 100, FloatRect::default());
+            pane.opening = false;
+            pane.terminal.detected_agent = Some(crate::session::protocol::DetectedAgent {
+                blocker: None,
+                agent: crate::session::protocol::AgentIdentity::new("codex", "Codex").into(),
+                state: Blocked,
+            });
+            pane.terminal.process_server_output(b"remote prompt");
+            let generation = pane.pty_generation;
+            other.workspaces[0].panes.push(pane);
+            backend.state_mut().background.insert(42, other);
+            let epoch = backend.state().runtime_epoch;
+            open_picker(&mut backend);
+            let press = |backend: &mut TestBackend<AppRoot>, code, mods| {
+                backend.send_key(KeyEvent::new(code, mods)).unwrap();
+                backend.render();
+            };
+            press(&mut backend, KeyCode::Char('c'), KeyMods::NONE);
+            press(&mut backend, KeyCode::Char(' '), KeyMods::CTRL);
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(frame.contains("remote prompt"), "{frame}");
+            assert_eq!(backend.state().runtime_epoch, epoch);
+            assert!(backend.state().pending_agent_jump.is_none());
+            let update = backend
+                .update_level(Msg::SessionOutput {
+                    media: None,
+                    metadata: crate::session::protocol::OutputMetadata::default(),
+                    epoch: 42,
+                    pane_id: 2,
+                    local: false,
+                    generation,
+                    bytes: b" updated".to_vec(),
+                })
+                .unwrap();
+            assert_eq!(update, tui_lipan::UpdateLevel::TerminalPaint);
+            backend.render();
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(frame.contains("remote prompt updated"), "{frame}");
+            backend.state_mut().config.pane.hold_on_exit = false;
+            let update = backend
+                .update_level(Msg::SessionExited {
+                    epoch: 42,
+                    pane_id: 2,
+                    local: false,
+                    generation,
+                    code: 0,
+                })
+                .unwrap();
+            assert_eq!(update, tui_lipan::UpdateLevel::Full);
+            backend.render();
+            let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("The pane closed") && !frame.contains("remote prompt"),
+                "{frame}"
+            );
+            press(&mut backend, KeyCode::Char(' '), KeyMods::CTRL);
+            assert!(backend.state().pane_preview.is_none());
+            assert!(
+                backend.state().background[&42].workspaces[0].panes[0]
+                    .activity
+                    .has_unseen_output
+            );
+            press(&mut backend, KeyCode::Char('o'), KeyMods::NONE);
+            assert_eq!(
+                backend.state().agent_picker.as_ref().unwrap().input.text(),
+                "co"
+            );
+        });
+    }
+
     /// Like every picker with a current item, Agents opens on it: the agent on screen, marked
     /// `Current`, with nothing for Enter to offer there. The order is still by what wants the
     /// user, so the blocked agent stays first. Every row is in the session on screen, which the

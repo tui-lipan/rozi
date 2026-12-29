@@ -674,6 +674,7 @@ pub(crate) fn rows(state: &State, tab: &SidebarTab) -> Vec<row::SidebarRow> {
         SidebarTab::Agents { config } => global_agents::global_agents_rows(state, config),
         SidebarTab::Sessions => sessions::sessions_rows(state),
         SidebarTab::Worktrees => worktrees::worktrees_rows(state),
+        SidebarTab::Launchers => user_tabs::pane_launchers(state),
         SidebarTab::Launcher { name, entries, .. } => {
             user_tabs::launcher_rows(state, name, entries)
         }
@@ -714,6 +715,7 @@ fn empty_text<'a>(ctx: &'a Context<AppRoot>, tab: &SidebarTab) -> &'a str {
             .unavailable
             .as_deref()
             .unwrap_or("Not in a Git repository"),
+        SidebarTab::Launchers => "Launching panes is unavailable here",
         SidebarTab::Launcher { .. } => "No launcher entries",
         SidebarTab::Command { name, .. } => {
             if ctx.state.fresh_command_output(name).is_some() {

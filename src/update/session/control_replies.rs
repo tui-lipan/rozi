@@ -153,7 +153,7 @@ pub(crate) fn layout_committed(
     }
     if epoch != ctx.state.runtime_epoch {
         background_layout_committed(&mut ctx.state, epoch, rev, author, layout);
-        return Update::none();
+        return preview_update(&ctx.state, epoch);
     }
     let my_id = ctx
         .state
@@ -226,6 +226,18 @@ fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> Shar
     // A pane another window took, by a drag into one of its workspaces, is no longer ours.
     layout.release_moved_panes(&theirs);
     layout
+}
+
+fn preview_update(state: &crate::state::State, epoch: u64) -> Update {
+    if state
+        .pane_preview
+        .as_ref()
+        .is_some_and(|p| p.epoch == epoch)
+    {
+        Update::full()
+    } else {
+        Update::none()
+    }
 }
 
 fn background_layout_committed(
@@ -402,7 +414,7 @@ pub(crate) fn layout_rejected(
                 attachment.pending_background_layout = Some((current_rev, layout));
             }
         }
-        return Update::none();
+        return preview_update(&ctx.state, epoch);
     }
     let update = if let Some(layout) = layout {
         reconcile_with_pending_spawns(ctx, &layout, current_rev)

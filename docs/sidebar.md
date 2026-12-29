@@ -1,6 +1,6 @@
 # Sidebar
 
-The sidebar provides optional left and right docks beside your panes with tabs for activity, agents,
+The sidebar provides optional left and right docks beside your panes with tabs for activity, agents, launchers,
 panes, sessions, files, Git changes, worktrees, and projects. This page covers opening and navigating
 it, what each tab shows, and how to configure tabs or add your own.
 
@@ -41,8 +41,8 @@ were open when you left; `b` brings them back either way.
 <img src="./assets/captures/sidebar-startup.webp" alt="Open at startup disabled in Settings while both docks stay visible" data-label="Startup" data-caption="Disable automatic opening while keeping your remembered sidebars for the next launch.">
 </CaptureGallery>
 
-Clicking a row runs its action and leaves keyboard focus in the pane. Right-click a Panes, Sessions,
-Agents, Files, Git, or Worktrees row for actions on that row.
+Clicking a row runs its action and leaves keyboard focus in the pane. Right-click an Activity, Panes,
+Sessions, Agents, Files, Git, or Worktrees row for actions on that row.
 
 ## Navigate a focused sidebar
 
@@ -54,6 +54,7 @@ After the `B` command key focuses the sidebar:
 | `PageUp`, `PageDown` | Move by a page |
 | `g`, `G`, `Home`, `End` | First or last row |
 | `Enter` | Activate the selected row |
+| `Ctrl+Space` | [Preview the selected pane](#preview-a-pane) in Activity, Agents or Panes |
 | `Ctrl+Enter` | Files/Git: insert the selected file or directory path into the focused pane. Worktrees: open the checkout the other way, see [Worktrees](#worktrees) |
 | `x` | Close the selected row; press again to confirm |
 | `Tab`, `Shift+Tab` | Next or previous tab |
@@ -72,6 +73,19 @@ With the mouse, drag the sidebar's outer edge to resize it, within the same 16 t
 
 Tab order, tab visibility, dock widths, and panel sizes are saved to `config.toml` and apply to
 every client.
+
+## Preview a pane
+
+In **Activity**, **Agents**, **Panes** or the [Agents picker](sessions.md#go-to-an-agent),
+select a row and press `Ctrl+Space` to see its live terminal. You can also right-click the
+row and choose **Preview pane**. Press `Esc` or `Ctrl+Space` to
+go back. The preview keeps your pane focused, leaves attention marks alone and sends no
+input to the program. It shows the rows around the cursor when space is tight in a terminal.
+Desktop scales the screen to fit.
+
+You can preview a session you have open in the background, including one on another host.
+A session you only monitor has no screen here. When a pane holds several conversations,
+only the one the program displays has a preview.
 
 ## Activity
 
@@ -241,6 +255,16 @@ worktrees = "repository"
 
 Unlike Activity, Agents lists only agents, never other activities such as `rozi status` reports or
 published activity rows.
+
+## Launchers
+
+Turn on **Launchers** under **Settings… → Bars → Tabs…**. If you set `sidebar.tabs`
+yourself, include `"launchers"` in the list.
+
+Click an installed agent or a saved command, or select it and press `Enter`, to open a pane
+beside the focused one. The list comes from the current session host, so switching to an SSH
+session shows that machine's launchers. Choose **Launch pane…** at the bottom to search
+the list or [edit local launchers](agents.md#open-an-agent).
 
 ## Panes
 
@@ -479,11 +503,11 @@ the default layout.
 ```toml
 [sidebar]
 startup = false
-tabs = ["agents", "activity", "panes", "sessions", "files", "git", "worktrees", "projects"]
+tabs = ["agents", "activity", "panes", "sessions", "launchers", "files", "git", "worktrees", "projects"]
 layout = { left = { width = 32, panels = [
-  { weight = 0.4, tabs = ["agents", "activity", "panes", "sessions"] },
+  { weight = 0.4, tabs = ["agents", "activity", "panes", "sessions", "launchers"] },
   { weight = 0.6, tabs = ["files", "git", "worktrees", "projects"] },
-] }, right = { width = 32, panels = [] }, hidden = [] }
+] }, right = { width = 32, panels = [] }, hidden = ["launchers"] }
 background_follows_canvas = false
 gap = true
 background = true

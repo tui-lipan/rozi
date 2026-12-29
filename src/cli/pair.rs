@@ -33,6 +33,30 @@ const CANCELLED: &str = "cancelled. The code is no longer valid.";
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn run_pair_cli(cli: PairCli) -> std::result::Result<(), String> {
+    if cli.manage {
+        let target = super::worktrees::resolve_target(cli.remote.as_deref())?;
+        let list = pairing::devices(
+            target.as_ref(),
+            &crate::config::load_config().config.remote,
+            cli.authorized_keys.as_deref(),
+            cli.revoke.as_deref(),
+        )?;
+        if cli.json {
+            return print_now(&serde_json::to_string(&list).map_err(|error| error.to_string())?);
+        }
+        if let Some(id) = cli.revoke {
+            return print_now(&format!(
+                "Removed paired key {id}. Existing connections stay open."
+            ));
+        }
+        if list.devices.is_empty() {
+            return print_now("No devices with a rozi pairing marker.");
+        }
+        for device in list.devices {
+            print_now(&format!("{}  {}", device.id, device.name))?;
+        }
+        return Ok(());
+    }
     stop_on_hangup()?;
     if cli.attended {
         end_with_input();

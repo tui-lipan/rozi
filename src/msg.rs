@@ -559,6 +559,7 @@ pub enum Msg {
     WorktreeActivate(usize),
     WorktreeOpenSelected,
     WorktreeOpenPane,
+    WorktreeOpenLauncher,
     WorktreeRefresh,
     WorktreeTick,
     WorktreeCopyPath,
@@ -581,6 +582,8 @@ pub enum Msg {
         epoch: u64,
         revision: u64,
     },
+    SpatialMapClick(crate::state::WorkspaceId, Option<PaneId>, (i32, i32)),
+    Saved(crate::ops::saved::Msg),
     CloseLayoutPicker,
     LayoutPickerQueryChanged(String),
     /// Highlight moved to a different layout row (keeps `set default` acting on the visible row).
@@ -640,6 +643,8 @@ pub enum Msg {
     SessionPickerNameCurrent,
     Host(HostMsg),
     CloseAgentPicker,
+    PreviewPane(crate::state::AgentLocation),
+    ClosePanePreview,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),
     /// Highlight a conversation, by id.

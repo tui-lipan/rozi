@@ -162,6 +162,8 @@ pub(crate) fn launcher_picker(
         .filter(|i| visible.contains(i))
         .or_else(|| visible.first().copied());
     let mut actions = Vec::new();
+    let can_add = agents::can_add(&ctx.state);
+    let armed = picker.pending_delete.filter(|i| selected == Some(*i));
     if let Some(index) = selected
         && agents::editable(&ctx.state, &agents[index])
     {
@@ -171,22 +173,44 @@ pub(crate) fn launcher_picker(
             Msg::ContextMenu(ContextMenuMsg::LauncherEdit(index)),
             true,
         ));
+        actions.push(OverlayAction::new(
+            "ctrl-d",
+            "duplicate",
+            Msg::ContextMenu(ContextMenuMsg::LauncherDuplicate(index)),
+            can_add,
+        ));
+        if agents[index].command.is_some() {
+            actions.push(OverlayAction::destructive(
+                ctx,
+                "delete",
+                Msg::ContextMenu(ContextMenuMsg::LauncherDelete(index)),
+                true,
+                armed.is_some(),
+            ));
+        }
     }
     actions.push(OverlayAction::new(
         "ctrl-n",
         "new",
         Msg::ContextMenu(ContextMenuMsg::LauncherNew),
-        agents::can_add(&ctx.state),
+        can_add,
     ));
     let empty = if picker.agents.is_none() {
-        "Looking for agents…"
+        "Looking for launchers…"
     } else if rows.is_empty() {
-        "No agents available on this host"
+        "No launchers available on this host"
     } else {
         "No matches"
     };
+    let title = match picker.worktree.as_deref() {
+        Some(tree) => format!(
+            "Launch pane · {}",
+            crate::view::vocabulary::checkout_branch(tree)
+        ),
+        None => "Launch pane".to_string(),
+    };
     OverlayPalette::new(
-        "Open agent pane",
+        title,
         agents::PICKER_KEY,
         Msg::ContextMenu(ContextMenuMsg::LauncherBack),
         60,
@@ -197,6 +221,7 @@ pub(crate) fn launcher_picker(
     .placeholder("Search launchers…")
     .initial_query(picker.query.clone())
     .selected(selected)
+    .armed_row(armed)
     .empty_text(empty)
     .preserve_groups(false)
     .actions(actions)
@@ -232,6 +257,7 @@ pub(super) fn command_entries_with_groups<T>(
 pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
     match id {
         "open-agent-pane" => alias_list(&[
+            "open agent pane",
             "launch agent",
             "new agent",
             "configure launchers",
@@ -326,6 +352,8 @@ pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
         "release-notes" => alias_list(&["release notes", "changelog", "changes", "news"]),
         "new-temporary-session" => alias_list(&["ephemeral"]),
         "previous-session" => alias_list(&["last session", "switch session", "go back"]),
+        "jump-back" => alias_list(&["previous pane", "go back", "history"]),
+        "jump-forward" => alias_list(&["next pane", "go forward", "history"]),
         "tutorial" => alias_list(&[
             "tour",
             "power tour",

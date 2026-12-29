@@ -551,8 +551,8 @@ session.
    palette, which pairs the machine that the session on screen runs on.
 2. In the app, open **Hosts**, then **Add host**, and scan the code.
 
-The phone's own public key is added to `~/.ssh/authorized_keys`, under the phone's name. Delete its
-line there to end the access. A code works once and for five minutes, and stops working when you
+The phone's own public key is added to `~/.ssh/authorized_keys`, with a pairing marker and
+the phone's name. You can [remove its key](#manage-paired-devices) later. A code works once and for five minutes, and stops working when you
 close the dialog or `rozi pair`. Until then, whoever scans it can sign in as you, so do not share a picture of it.
 
 An SSH server must run on the machine. rozi puts its Tailscale address in the code when it has one,
@@ -587,6 +587,26 @@ one has, you may see to the agent yourself, so the phone waits:
 The phone is told which agents to keep quiet about, never whether or when you type. In a terminal
 that does not report focus, you count as there for 2 minutes after you last did something. This
 needs a rozi and an app that both support it, and a session started with that rozi.
+
+### Manage paired devices
+
+Choose **Paired devices…** in Commands on the host the phone signs in to. Search by name
+or ID and press `Ctrl+K` twice to remove that device's key. Existing SSH connections stay open.
+
+```sh
+rozi pair list
+rozi pair revoke <ID>
+rozi --remote workbox pair list --format json
+```
+
+Both commands accept `--remote <HOST>` before `pair`. With `--format json` they print
+the current `devices`, each with an `id` and `name`. On Windows, run the commands as
+administrator for the shared administrators file. The separate `pair --list` command
+lists hosts you can pair with.
+
+Only keys added with a `rozi-device-` marker appear here. For an older pairing or a key
+already present before pairing, check the host's authorized keys file and remove the phone's
+line there. Any other keys that allow the same phone to sign in still work.
 
 ### Pair with another machine
 

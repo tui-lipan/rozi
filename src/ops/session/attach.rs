@@ -623,6 +623,7 @@ fn begin_current_session_reconnect(
     if ctx.state.launcher_picker.is_some() || ctx.state.launcher_editor.is_some() {
         ctx.state.launcher_picker = None;
         ctx.state.launcher_editor = None;
+        ctx.state.worktree_picker = None;
         crate::ops::focus::request_current_pane_focus(ctx);
     }
     // The popup ran on the server as a pane of the client that just went, and went with it. Nothing
@@ -679,11 +680,14 @@ pub(crate) fn release_background_for_exit(ctx: &mut Context<AppRoot>, close_temp
 pub(crate) fn dismiss_session_pickers(ctx: &mut Context<AppRoot>) {
     ctx.state.show_session_picker = false;
     ctx.state.session_picker = None;
+    ctx.state.worktree_picker = None;
     ctx.state.launcher_picker = None;
     ctx.state.launcher_editor = None;
     ctx.state.agent_picker = None;
+    ctx.state.pane_preview = None;
     ctx.state.agent_conversations = None;
     ctx.state.sharing = None;
+    ctx.state.saved_picker = None;
     ctx.state.phone_pairing = None;
     ctx.state.show_profile_picker = false;
     ctx.state.profile_picker = None;

@@ -16,6 +16,9 @@ pub(crate) struct PairCli {
     pub(crate) link: bool,
     /// End when standard input closes.
     pub(crate) attended: bool,
+    pub(crate) manage: bool,
+    pub(crate) revoke: Option<String>,
+    pub(crate) json: bool,
     pub(crate) authorized_keys: Option<PathBuf>,
 }
 
@@ -44,6 +47,12 @@ pub(super) fn parse(
             "--link" => pair.link = true,
             "--attended" => pair.attended = true,
             "--list" => list = true,
+            "list" | "revoke" if !pair.manage => {
+                pair.manage = true;
+                if option == "revoke" {
+                    pair.revoke = Some(require_value(iter, "pair revoke requires a device ID")?);
+                }
+            }
             "--format" => {
                 json = match require_value(iter, "--format requires text or json")?.as_str() {
                     "text" => Some(false),
@@ -75,8 +84,13 @@ pub(super) fn parse(
             Err("pair --list takes only --format and --config".into())
         };
     }
-    if json.is_some() {
-        return Err("--format goes with pair --list".into());
+    if pair.manage {
+        if !pair.hosts.is_empty() || pair.port.is_some() || pair.link || pair.attended {
+            return Err("device management does not accept pairing options".into());
+        }
+        pair.json = json.unwrap_or_default();
+    } else if json.is_some() {
+        return Err("--format goes with pair list, pair revoke or pair --list".into());
     }
     let here = !pair.hosts.is_empty() || pair.port.is_some() || pair.authorized_keys.is_some();
     if pair.remote.is_some() && here {
@@ -105,6 +119,17 @@ mod tests {
         assert_eq!((pair.port, pair.link), (Some(2222), true));
         for wrong in [
             &["pair", "box"][..],
+            &["pair", "revoke"],
+            &["pair", "list", "--link"],
+            &["pair", "list", "revoke", "abc"],
+            &[
+                "--remote",
+                "box",
+                "pair",
+                "list",
+                "--authorized-keys",
+                "keys",
+            ],
             &["pair", "--port", "0"],
             &["pair", "--host"],
             &["--remote", "box", "pair", "--port", "2222"],
@@ -124,6 +149,10 @@ mod tests {
             parsed(&["--remote", "box", "pair", "--link", "--attended"]),
             Ok(ParsedCli::Pair(PairCli { remote: Some(name), attended: true, .. }))
                 if name == "box"
+        ));
+        assert!(matches!(
+            parsed(&["--remote", "box", "pair", "revoke", "0123456789abcdef", "--format", "json"]),
+            Ok(ParsedCli::Pair(PairCli { manage: true, revoke: Some(id), json: true, .. })) if id == "0123456789abcdef"
         ));
         // The default host.
         assert!(matches!(

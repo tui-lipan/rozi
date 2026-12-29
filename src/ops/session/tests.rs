@@ -3506,3 +3506,134 @@ fn killing_the_dead_session_on_screen_from_the_picker_runs_the_kill() {
         );
     });
 }
+
+#[test]
+fn jump_history_restores_the_view_and_drops_the_forward_branch_on_new_focus() {
+    use crate::{
+        AppRoot, Msg, commands::palette_visible, input::Action, layout::model::LayoutKind,
+        state::Pane,
+    };
+    use tui_lipan::{FloatRect, TestBackend};
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        let session = backend.state_mut().current_mut();
+        session.pending_session_attach = None;
+        session.session_attached = true;
+        let ws = session.active_workspace_mut();
+        ws.layout_kind = LayoutKind::Spatial;
+        ws.panes.push(Pane::new(2, 100, FloatRect::default()));
+        ws.ensure_places(Some(1), (80, 24));
+        ws.spatial.origin = Some((-7, -3));
+        ws.spatial.scale = 0.8;
+        let first_view = ws.spatial;
+        let back = Action::from_id("jump-back").unwrap();
+        let forward = Action::from_id("jump-forward").unwrap();
+        backend.update_level(Msg::RefreshPaintLayers).unwrap();
+        backend.update_level(Msg::FocusPane(2)).unwrap();
+        backend.state_mut().active_workspace_mut().spatial.origin = Some((60, 0));
+        backend.update_level(Msg::FocusPane(2)).unwrap();
+        let second_view = backend.state().active_workspace_ref().spatial;
+        // A pane behind a fullscreen one cannot take keyboard input.
+        backend.state_mut().active_workspace_mut().panes[1].fullscreen = true;
+        assert!(!palette_visible(back, backend.state()));
+        backend.state_mut().active_workspace_mut().panes[1].fullscreen = false;
+        assert!(palette_visible(back, backend.state()));
+        backend.update_level(Msg::RunAction(back)).unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(1));
+        assert_eq!(backend.state().active_workspace_ref().spatial, first_view);
+        assert!(!palette_visible(back, backend.state()));
+        assert!(palette_visible(forward, backend.state()));
+        backend.update_level(Msg::RunAction(forward)).unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(2));
+        assert_eq!(backend.state().active_workspace_ref().spatial, second_view);
+        backend.update_level(Msg::RunAction(back)).unwrap();
+
+        // A fresh workspace visit replaces the route forward to pane 2.
+        backend
+            .update_level(Msg::RunAction(Action::SwitchWorkspace(2)))
+            .unwrap();
+        assert!(!palette_visible(forward, backend.state()));
+        backend.update_level(Msg::RunAction(back)).unwrap();
+        assert_eq!(backend.state().focused_pane(), Some(1));
+        backend.update_level(Msg::RunAction(forward)).unwrap();
+        assert_eq!(backend.state().current().active_workspace, 2);
+    });
+}
+
+#[test]
+fn jump_history_follows_a_held_session_across_reconnect_and_skips_stale_panes() {
+    use crate::{
+        AppRoot, Msg,
+        commands::palette_visible,
+        input::Action,
+        session::{client::SessionClient, remote::RemoteTarget},
+        state::{ConnectionState, Pane, fresh_default_attachment},
+    };
+    use tui_lipan::{FloatRect, TestBackend};
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let _persist = crate::test_support::lock_persisted_state();
+        let _state = crate::test_support::empty_persisted_state();
+        let mut backend = TestBackend::new(AppRoot::default());
+        let state = backend.state_mut();
+        let mut receivers = Vec::new();
+        let mut held = |epoch| {
+            let (client, receiver) = SessionClient::test_channel();
+            receivers.push(receiver);
+            let mut session = fresh_default_attachment(&state.config);
+            session.epoch = epoch;
+            session.session_name = Some("dev".into());
+            session.session_attached = true;
+            session.connection = ConnectionState::Connected;
+            session.session_client = Some(client);
+            session
+        };
+        let local = held(1);
+        let mut remote = held(2);
+        remote.remote_target = Some(RemoteTarget::Alias("workbox".into()));
+        remote.workspaces[0]
+            .panes
+            .push(Pane::new(2, 100, FloatRect::default()));
+        state.runtime_epoch = 1;
+        *state.current_mut() = local;
+        state.background.insert(2, remote);
+        backend.update_level(Msg::FocusPane(1)).unwrap();
+        backend
+            .update_level(Msg::RunAction(Action::PreviousSession))
+            .unwrap();
+        backend.update_level(Msg::FocusPane(2)).unwrap();
+        let mut layout =
+            crate::layout::shared::shared_layout_from_state(backend.state(), (100, 28));
+        backend
+            .update_level(Msg::RunAction(Action::PreviousSession))
+            .unwrap();
+        let state = backend.state_mut();
+        let fresh = state.renumber_parked(2).unwrap();
+        // Another client closed 2. Its disappearance is deferred until this session is shown.
+        layout.remove_pane(2).unwrap();
+        state
+            .background
+            .get_mut(&fresh)
+            .unwrap()
+            .pending_background_layout = Some((5, layout));
+        backend
+            .update_level(Msg::RunAction(Action::Jump(false)))
+            .unwrap();
+        assert_eq!(backend.state().runtime_epoch, fresh);
+        assert_eq!(backend.state().focused_pane(), Some(1));
+        backend
+            .update_level(Msg::RunAction(Action::Jump(true)))
+            .unwrap();
+        assert_eq!(backend.state().runtime_epoch, 1);
+        backend
+            .state_mut()
+            .background
+            .get_mut(&fresh)
+            .unwrap()
+            .mark_disconnected();
+        assert!(!palette_visible(Action::Jump(false), backend.state()));
+    });
+}

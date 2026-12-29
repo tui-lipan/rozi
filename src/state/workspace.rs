@@ -23,6 +23,12 @@ impl WorkspaceId {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SpatialBookmark {
+    pub view: crate::layout::spatial::SpatialView,
+    pub focus: Option<(PaneId, u64)>,
+}
+
 pub struct Workspace {
     pub id: WorkspaceId,
     pub panes: Vec<Pane>,
@@ -32,6 +38,8 @@ pub struct Workspace {
     pub layout_kind: LayoutKind,
     /// Client-local camera. Never included in the layout document.
     pub spatial: crate::layout::spatial::SpatialView,
+    pub(crate) bookmarks: std::collections::BTreeMap<String, SpatialBookmark>,
+    pub(crate) minimap: bool,
     pub start_axis: SplitAxis,
     pub split_ratios: Vec<f32>,
     pub last_move_swap: Option<MoveSwapHint>,
@@ -73,6 +81,8 @@ impl Workspace {
             synchronized: false,
             layout_kind: LayoutKind::DEFAULT,
             spatial: Default::default(),
+            bookmarks: Default::default(),
+            minimap: false,
             start_axis: SplitAxis::start_for_workspace(index),
             split_ratios: LayoutKind::default_split_ratios(),
             last_move_swap: None,
@@ -97,6 +107,14 @@ impl Workspace {
             ScrollableRevealEdge::Left
         };
         self.scrollable_pan_offset = None;
+    }
+
+    pub(crate) fn spatial_canvas_visible(&self) -> bool {
+        self.layout_kind == LayoutKind::Spatial
+            && !self
+                .panes
+                .iter()
+                .any(|pane| pane.fullscreen && !pane.closing)
     }
 
     pub fn visible_count(&self) -> usize {

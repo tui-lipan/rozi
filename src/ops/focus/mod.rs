@@ -20,6 +20,39 @@ mod workspace;
 pub(crate) use requests::*;
 pub(crate) use workspace::*;
 
+/// Reuse ordinary session and workspace switching so parking, control and focus all follow
+/// exactly the same rules as an explicit visit.
+pub(crate) fn jump(ctx: &mut Context<AppRoot>, forward: bool) -> Update {
+    let Some(target) = ctx.state.take_jump(forward) else {
+        let message = if forward {
+            "Nothing to jump forward to"
+        } else {
+            "Nothing to jump back to"
+        };
+        crate::pane::pty_events::notify_info(ctx, message);
+        return Update::full();
+    };
+    let mut update = Update::full();
+    if target.epoch != ctx.state.runtime_epoch {
+        update = update.merge(crate::ops::session::switch_to_parked(ctx, target.epoch));
+    }
+    if target.workspace != ctx.state.current().active_workspace {
+        switch_workspace(&mut ctx.state, target.workspace);
+    }
+    if let Some(pane) = target.pane {
+        focus_pane(&mut ctx.state, pane);
+    }
+    let workspace = ctx.state.active_workspace_mut();
+    if let Some(view) = target.spatial
+        && workspace.layout_kind == LayoutKind::Spatial
+    {
+        workspace.spatial = view;
+        ctx.state.animation = GeometryAnimation::None;
+    }
+    request_current_pane_focus(ctx);
+    update
+}
+
 pub(crate) fn split_axis_for_direction(direction: Direction) -> crate::layout::model::SplitAxis {
     match direction {
         Direction::Left | Direction::Right => crate::layout::model::SplitAxis::Horizontal,

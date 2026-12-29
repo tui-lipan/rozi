@@ -228,10 +228,19 @@ pub(crate) fn output(
 ) -> Update {
     let media = media.map_or_else(Vec::new, |m| m.acquired);
     if epoch != ctx.state.runtime_epoch {
-        // A retained background attachment: keep its screens live so switching back is instant, but
-        // never draw them (nothing background is on screen).
+        // The preview is the only background screen this client can be drawing.
         apply_stale_output(ctx, epoch, pane_id, local, generation, &bytes, media);
-        return Update::none();
+        return if !local
+            && ctx
+                .state
+                .pane_preview
+                .as_ref()
+                .is_some_and(|p| p.matches(epoch, pane_id, generation))
+        {
+            Update::terminal_paint()
+        } else {
+            Update::none()
+        };
     }
     let focused = ctx.state.focused_pane();
     // Activity/bell indicators are workspace-agnostic (the workbar counts them across every
@@ -344,8 +353,15 @@ pub(crate) fn resized(
         }
         // Keep a retained background attachment's screen at the server's size for an instant, correct
         // switch-back.
-        if let Some(attachment) = ctx.state.background.get_mut(&epoch) {
-            apply_or_hold_geometry(attachment, pane_id, generation, geometry);
+        if let Some(attachment) = ctx.state.background.get_mut(&epoch)
+            && apply_or_hold_geometry(attachment, pane_id, generation, geometry)
+            && ctx
+                .state
+                .pane_preview
+                .as_ref()
+                .is_some_and(|p| p.matches(epoch, pane_id, generation))
+        {
+            return Update::full();
         }
         return Update::none();
     }
@@ -546,6 +562,14 @@ pub(crate) fn exited(
                     placed: true,
                 });
             }
+        }
+        if ctx
+            .state
+            .pane_preview
+            .as_ref()
+            .is_some_and(|p| p.matches(epoch, pane_id, generation))
+        {
+            return Update::full();
         }
         return Update::none();
     }

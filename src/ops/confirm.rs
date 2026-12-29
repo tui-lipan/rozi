@@ -58,11 +58,17 @@ fn clear_all(ctx: &mut Context<AppRoot>) -> Update {
     if let Some(collaboration) = ctx.state.collaboration.as_mut() {
         cleared |= collaboration.pending_kick.take().is_some();
     }
+    if let Some(picker) = ctx.state.saved_picker.as_mut() {
+        cleared |= picker.armed.take().is_some();
+    }
     if let Some(sharing) = ctx.state.sharing.as_mut() {
         cleared |= sharing.pending_revoke.take().is_some();
     }
     if let Some(extensions) = ctx.state.extensions.as_mut() {
         cleared |= extensions.pending_remove.take().is_some();
+    }
+    if let Some(picker) = ctx.state.launcher_picker.as_mut() {
+        cleared |= picker.pending_delete.take().is_some();
     }
     if let Some(picker) = ctx.state.worktree_picker.as_mut() {
         cleared |= picker.pending_remove.take().is_some();

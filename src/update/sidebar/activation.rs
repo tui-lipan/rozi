@@ -21,7 +21,10 @@ pub(crate) fn row_close(ctx: &mut Context<AppRoot>, panel: usize, index: usize) 
     if index >= items.len() {
         return Update::none();
     }
-    let row = items.swap_remove(index);
+    close_row(ctx, items.swap_remove(index))
+}
+
+fn close_row(ctx: &mut Context<AppRoot>, row: crate::view::sidebar::SidebarRow) -> Update {
     let Some(close) = row.close else {
         return Update::none();
     };
@@ -63,22 +66,25 @@ pub(crate) fn row_close(ctx: &mut Context<AppRoot>, panel: usize, index: usize) 
 
 /// `x`: destroy whatever the row under the cursor's ✕ would — the same path a click on that ✕ takes.
 pub(crate) fn close_cursor(ctx: &mut Context<AppRoot>) -> Update {
-    with_cursor_row(ctx, row_close)
-}
-
-fn with_cursor_row(
-    ctx: &mut Context<AppRoot>,
-    then: fn(&mut Context<AppRoot>, usize, usize) -> Update,
-) -> Update {
-    let panel = ctx.state.sidebar.active_panel_index();
-    let Some(tab) = ctx.state.active_sidebar_tab(panel).cloned() else {
-        return Update::none();
-    };
-    let items = ctx.state.sidebar_rows(&tab);
-    match crate::view::sidebar::resolve_cursor(ctx.state.sidebar.panels[panel].cursor, &items) {
-        Some(index) => then(ctx, panel, index),
+    match cursor_row(&ctx.state) {
+        Some(row) => close_row(ctx, row),
         None => Update::none(),
     }
+}
+
+pub(crate) fn preview_cursor(ctx: &mut Context<AppRoot>) -> Update {
+    match cursor_row(&ctx.state).and_then(|row| row.target.pane_location()) {
+        Some(location) => crate::ops::pane_preview::open(ctx, location),
+        None => Update::none(),
+    }
+}
+
+fn cursor_row(state: &crate::state::State) -> Option<crate::view::sidebar::SidebarRow> {
+    let panel = state.sidebar.active_panel_index();
+    let tab = state.active_sidebar_tab(panel)?;
+    let mut items = state.sidebar_rows(tab);
+    let index = crate::view::sidebar::resolve_cursor(state.sidebar.panels[panel].cursor, &items)?;
+    Some(items.swap_remove(index))
 }
 
 /// A row was activated by Enter or by a click. The index is resolved against a freshly rebuilt row
@@ -134,6 +140,10 @@ fn activate(ctx: &mut Context<AppRoot>, panel: usize, index: usize, alternate: b
         RowTarget::ConnectHost => crate::ops::session::remotes::browse_hosts(ctx),
         RowTarget::Worktree(path) => crate::ops::worktrees::open_from_sidebar(ctx, path, alternate),
         RowTarget::NewWorktree => crate::ops::worktrees::open_form_from_sidebar(ctx),
+        RowTarget::PaneLauncher(index) => {
+            crate::ops::context_menu::agents::launch_from_sidebar(ctx, index)
+        }
+        RowTarget::LauncherPicker => crate::ops::context_menu::agents::open_picker(ctx),
         RowTarget::Launcher {
             config_epoch,
             tab_id,

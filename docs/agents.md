@@ -26,27 +26,34 @@ palette lists it only while a pane other than the focused one is blocked.
 
 ## Open an agent
 
-Press `Ctrl+A`, then `p` and choose **Open agent pane…**. Type to filter the launchers on the
-session host and press `Enter` to open one beside the focused pane. To jump to an agent already
-running, use [Agents](sessions.md#go-to-an-agent) instead.
+Press `Ctrl+A`, then `p` and choose **Launch pane…**. Type to filter installed agents and
+saved commands on the session host. Press `Enter` to open one beside the focused pane.
+You can also keep the [Launchers tab](sidebar.md#launchers) open in the sidebar.
+To jump to an agent already running, use [Agents](sessions.md#go-to-an-agent).
 
 You can also right-click a pane, an empty workspace, or the background of a
-[Spatial](layouts-and-panes.md#spatial) one and choose **Open agent pane** to start one of the
-installed agents. It opens beside that pane and in its directory, or at that spot in Spatial. The scratchpad's menu does not offer it.
+[Spatial](layouts-and-panes.md#spatial) one and choose **Launch pane** to start an agent or
+a saved command. It opens beside that pane in its directory, or at that spot in Spatial.
+The scratchpad's menu does not offer it.
 
-Highlight a launcher and press `Ctrl+E` to edit it. You can also choose **Open agent pane →
+Highlight a launcher and press `Ctrl+E` to edit it. You can also choose **Launch pane →
 Configure launchers** from the pane menu (`Ctrl+A`, then `c`).
 
 - For an installed agent, enter just the arguments, such as `--model opus`. Single or double
   quotes group words into one argument. Backslashes are literal. Clear the field to reset.
 - For a custom launcher, edit **Name** and **Command** in the same dialog. Use `Tab` or
   `Shift+Tab` to move between them. To add a launcher, press `Ctrl+N` in the picker and
-  enter a name such as `Review` and a shell command such as `claude --model sonnet "/review"`.
+  enter a name and a shell command, for example `Dev server` and `npm run dev`.
   Renaming a launcher changes its CLI ID. Update scripts that use the old ID, such as
   `custom:Review`.
 
+Press `Ctrl+D` to duplicate the highlighted launcher. The copy opens as a new custom launcher.
+For an installed agent, check the shell command before saving it. The original runs with
+direct arguments and the copy runs through `command_shell`.
+
 Press `Esc` to cancel or `Enter` to save. The picker highlights the saved launcher.
-Press `Enter` again to run it.
+Press `Enter` again to run it. To delete a custom launcher, press `Ctrl+K` twice within three
+seconds. Panes it started keep running.
 For installed agents the picker shows an explicit `--model` value when available. It cannot
 tell which model the agent actually uses after startup.
 

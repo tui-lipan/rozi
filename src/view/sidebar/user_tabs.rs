@@ -4,6 +4,37 @@ use super::row::{self, Row, RowTarget, Shape, SidebarRow};
 use crate::config::{SidebarLauncherEntry, SidebarTabId, UserCommandAction};
 use crate::state::State;
 
+/// The session host supplies these entries, unlike a custom sidebar tab's client-side commands.
+pub(super) fn pane_launchers(state: &State) -> Vec<SidebarRow> {
+    use crate::view::context_menu::{launcher_detail, launcher_label};
+
+    if !crate::commands::command_available(crate::input::Action::OpenAgentPane, state) {
+        return Vec::new();
+    }
+    let accent = super::super::fg_only(&state.theme.accent);
+    let muted = super::super::fg_only(&state.theme.muted);
+    let mut rows = Vec::new();
+    for (index, entry) in state.current().launchable_agents.iter().enumerate() {
+        let mut row = Row::new(launcher_label(entry))
+            .title_style(super::super::fg_only(&state.theme.primary))
+            .glyph(Text::new("▸").style(accent).height(Length::Px(1)));
+        if let Some(detail) = launcher_detail(entry) {
+            row = row.badge_text(detail, muted);
+        }
+        rows.push(
+            SidebarRow::item(row, RowTarget::PaneLauncher(index))
+                .shape(Shape::Flush)
+                .keyed(format!("pane-launcher:{}", entry.id)),
+        );
+    }
+    rows.push(
+        SidebarRow::action(state, "Launch pane…", RowTarget::LauncherPicker)
+            .keyed("launcher-picker")
+            .apart(),
+    );
+    rows
+}
+
 /// The glyph and human name for what activating an entry does. The glyph sits in the same column as
 /// the agent tab's status glyph so launcher rows line up with the built-in lists.
 fn action_glyph(action: &UserCommandAction) -> (&'static str, &'static str) {

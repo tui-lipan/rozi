@@ -349,6 +349,8 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::MoveToWorkspace(_)
                 | Action::RelocateWorkspace(_)
                 | Action::MoveWorkspace(..)
+                | Action::SpatialBookmarks
+                | Action::SpatialMinimap
                 | Action::TogglePin
                 | Action::MinimizePane
                 | Action::RestoreMinimized
@@ -362,6 +364,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::OpenSessionPicker
                 | Action::CycleSession(_)
                 | Action::PreviousSession
+                | Action::Jump(_)
                 | Action::OpenAgentPane
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
@@ -700,6 +703,7 @@ fn dispatch_action(
         Action::OpenSessionPicker => crate::ops::session::open_session_picker(ctx),
         Action::CycleSession(forward) => crate::ops::session::switch_to_neighbour(ctx, forward),
         Action::PreviousSession => crate::ops::session::switch_to_previous(ctx),
+        Action::Jump(forward) => crate::ops::focus::jump(ctx, forward),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPane => crate::ops::context_menu::agents::open_picker(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
@@ -707,6 +711,13 @@ fn dispatch_action(
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
         Action::OpenCollaborators => crate::ops::session::open_collaborators(ctx),
         Action::OpenSharing => crate::ops::sharing::open(ctx),
+        Action::SpatialMinimap => {
+            let ws = ctx.state.active_workspace_mut();
+            ws.minimap = !ws.minimap;
+            Update::full()
+        }
+        Action::SpatialBookmarks => crate::ops::saved::open(ctx, false),
+        Action::PairedDevices => crate::ops::saved::open(ctx, true),
         Action::PairPhone => crate::ops::phone_pairing::open(ctx),
         Action::RenameSession => crate::ops::session::open_rename_session(ctx),
         Action::NewTemporarySession => {
@@ -899,6 +910,8 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenAgentPeers
             | Action::OpenCollaborators
             | Action::OpenSharing
+            | Action::SpatialBookmarks
+            | Action::PairedDevices
             | Action::PairPhone
             | Action::OpenExtensions
     )
@@ -948,10 +961,12 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.session_picker = None;
     ctx.state.session_picker_epoch = ctx.state.session_picker_epoch.wrapping_add(1);
     ctx.state.agent_picker = None;
+    ctx.state.pane_preview = None;
     ctx.state.agent_conversations = None;
     ctx.state.extensions = None;
     ctx.state.collaboration = None;
     ctx.state.sharing = None;
+    ctx.state.saved_picker = None;
     ctx.state.phone_pairing = None;
     ctx.state.follow_prompt = None;
     ctx.state.overlay_return = None;

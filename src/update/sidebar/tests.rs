@@ -2298,6 +2298,109 @@ fn send_sidebar_key(backend: &mut TestBackend<AppRoot>, code: KeyCode, mods: Key
     backend.render();
 }
 
+#[test]
+fn launchers_tab_starts_the_selected_host_command_and_respects_availability() {
+    use crate::control::{ControlResponse, LaunchableAgent, LaunchableAgentList};
+    use crate::state::AttachedReply;
+    crate::test_support::on_large_stack(|| {
+        let mut backend = focused_sidebar_backend(vec![SidebarTab::Panes, SidebarTab::Launchers]);
+        let (client, _outbound) = crate::session::client::SessionClient::test_channel();
+        backend.state_mut().current_mut().session_client = Some(client);
+        send_sidebar_key(&mut backend, KeyCode::Tab, KeyMods::NONE);
+        let epoch = backend.state().runtime_epoch;
+        let request_id = backend
+            .state()
+            .pending_attached_controls
+            .iter()
+            .find(|(_, request)| matches!(request.reply, AttachedReply::LaunchableAgents))
+            .map(|(&id, _)| id)
+            .unwrap();
+        let command = "printf '%s' 'hello world'";
+        backend
+            .dispatch(crate::Msg::SessionAttachedControlResult {
+                epoch,
+                request_id,
+                response: ControlResponse::ok(LaunchableAgentList {
+                    agents: vec![
+                        LaunchableAgent {
+                            id: "codex".into(),
+                            label: "Codex".into(),
+                            argv: Some(vec!["codex".into()]),
+                            command: None,
+                        },
+                        LaunchableAgent {
+                            id: "custom:Demo".into(),
+                            label: "Demo".into(),
+                            argv: None,
+                            command: Some(command.into()),
+                        },
+                    ],
+                }),
+            })
+            .unwrap();
+        backend.render();
+        send_sidebar_key(&mut backend, KeyCode::Down, KeyMods::NONE);
+        send_sidebar_key(&mut backend, KeyCode::Enter, KeyMods::NONE);
+        let panes = &backend.state().active_workspace_ref().panes;
+        let launch = panes
+            .iter()
+            .find_map(|p| p.identity.launch.as_ref())
+            .unwrap();
+        assert_eq!(launch.shell_command(), Some(command));
+        backend.state_mut().scratch_visible = true;
+        assert!(
+            backend
+                .state()
+                .sidebar_rows(&SidebarTab::Launchers)
+                .is_empty()
+        );
+    });
+}
+
+/// Looking at a finished command in another workspace must not acknowledge it, resize
+/// its terminal, or leave keyboard navigation in a different workspace or sidebar row.
+#[test]
+fn previewing_a_pane_keeps_the_sidebar_and_unread_output() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = focused_sidebar_backend(vec![SidebarTab::Panes]);
+        let mut pane = Pane::new(77, 100, FloatRect::default());
+        pane.opening = false;
+        pane.terminal.process_server_output(b"test run complete");
+        pane.terminal.command_unseen = true;
+        let size = (pane.terminal.cols, pane.terminal.rows);
+        backend.state_mut().current_mut().workspaces[1]
+            .panes
+            .push(pane);
+        backend.render();
+        let index = backend
+            .state()
+            .sidebar_rows(&SidebarTab::Panes)
+            .iter()
+            .position(|row| row.target == crate::state::RowTarget::Pane(77))
+            .unwrap();
+        backend
+            .dispatch(crate::Msg::SidebarRowSelected { panel: 0, index })
+            .unwrap();
+        backend.render();
+        let focus = backend.focused_key().cloned();
+        let focused_pane = backend.state().focused_pane();
+        send_sidebar_key(&mut backend, KeyCode::Char(' '), KeyMods::CTRL);
+        let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(frame.contains("test run complete"), "{frame}");
+        assert!(backend.state().pane_is_rendered(77));
+        send_sidebar_key(&mut backend, KeyCode::Esc, KeyMods::NONE);
+        assert!(backend.state().pane_preview.is_none());
+        assert_eq!(backend.focused_key(), focus.as_ref());
+        let state = backend.state();
+        assert_eq!(state.sidebar.panels[0].cursor, index);
+        assert_eq!(state.focused_pane(), focused_pane);
+        assert_eq!(state.current().active_workspace, 0);
+        let pane = &state.current().workspaces[1].panes[0];
+        assert!(pane.terminal.command_unseen);
+        assert_eq!(size, (pane.terminal.cols, pane.terminal.rows));
+    });
+}
+
 /// Sidebar tabs with nothing to show still have to hold the keyboard. In an empty workspace the
 /// file tree has no root and Worktrees has no repository, and cycling between them used to drop
 /// SIDEBAR mode because the tree's placeholder was not a focus target.

@@ -429,7 +429,11 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
     }
     let shared = state.current().shared.as_ref();
     match action {
-        Action::SpatialZoom(_) | Action::SpatialTidy | Action::SpatialOverview => {
+        Action::SpatialBookmarks
+        | Action::SpatialMinimap
+        | Action::SpatialZoom(_)
+        | Action::SpatialTidy
+        | Action::SpatialOverview => {
             (!matches!(action, Action::SpatialZoom(_))
                 || state.config.input.frontend != crate::config::InputFrontend::Terminal)
                 && !state.current().workspaces.is_empty()
@@ -589,6 +593,10 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
         && match action {
             Action::OpenWorktrees => crate::ops::worktrees::repository_scope_ref(state).is_ok(),
             Action::PreviousSession => state.previous_session().is_some(),
+            Action::SpatialBookmarks | Action::SpatialMinimap => {
+                state.active_workspace_ref().spatial_canvas_visible()
+            }
+            Action::Jump(forward) => state.jump_target(forward).is_some(),
             Action::OpenPorts => state.current().remote_target.is_some() || !state.ports.is_empty(),
             Action::PromoteToMaster => crate::ops::focus::can_promote_focused_to_master(state),
             Action::MinimizePane => focused_pane(state).is_some_and(|pane| pane.floating),

@@ -22,6 +22,7 @@ Tiling behavior, animations, and keyboard flow take their cues from the
 - Choose between dwindle, master, grid, columns, rows, scrollable, monocle, and spatial layouts.
 - Move, swap, resize, float, minimize, or fullscreen panes.
 - Organize panes across nine workspaces.
+- Save views and navigate by minimap on a [Spatial canvas](layouts-and-panes.md#spatial).
 - Use the mouse for focus, split resizing, floating pane movement, right-click menus, and overlay
   footer hints.
 
@@ -44,7 +45,8 @@ See [Terminal features](terminal.md).
 - Optionally keep the system awake while agents work, including after detaching.
 - Attach several clients to one named session and hand layout control between them.
 - Attach to sessions on another machine over SSH.
-- Let a phone in [by scanning a code](remote.md#pair-a-phone).
+- [Jump back and forward](sessions.md#revisit-panes) through panes across workspaces and hosts.
+- Let a phone in [by scanning a code](remote.md#pair-a-phone) and [manage its key](remote.md#manage-paired-devices).
 - Use temporary sessions for work that does not need a durable name.
 - Save reusable launch setups as profiles.
 - Create Git worktrees and open each in its own session, from the sidebar's Worktrees tab, a picker,
@@ -59,8 +61,9 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
 - Use independent left and right sidebars with up to three panels each to browse panes, sessions,
   files, Git changes, and coding-agent activity. Resize panels, move tabs between docks, and manage
   hidden or unavailable tabs through a searchable picker.
-- Open any installed coding agent from the right-click menu, with the arguments you configured.
+- Start an installed agent or saved command from the right-click menu or [Launchers tab](sidebar.md#launchers).
 - See at a glance whether each coding agent is working, blocked on your input, or finished.
+- [Preview a live pane](sidebar.md#preview-a-pane) without leaving your current workspace.
 - Jump to panes that need input and show alerts in pane borders or workspace tabs.
 - See which agents want attention on a connected remote host, without attaching to a session there.
 - List every agent on every connected machine in one view, and go to any of them with one key.

@@ -260,8 +260,7 @@ mod tests {
                 .exit_transition()
                 .duration,
         );
-        // The PNG encoder may load a system font on its first use.
-        let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             backend.pump().unwrap();
             if let Some(toast) = backend

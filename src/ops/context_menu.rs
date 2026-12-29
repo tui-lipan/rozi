@@ -52,6 +52,12 @@ pub enum ContextMenuMsg {
     WorkspaceBackground(crate::state::WorkspaceId, (u16, u16)),
     /// A pane's terminal reported its mouse selection.
     PaneSelection(PaneId, u64, Option<TerminalSelection>),
+    LauncherChoose(usize),
+    LauncherConfigure,
+    LauncherBack,
+    LauncherChanged(InputEvent),
+    LauncherSave,
+    LauncherCancel,
     Activate(Arc<str>),
     Close,
 }
@@ -99,6 +105,12 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
             // Nothing on screen reads it until a menu opens.
             Update::none()
         }
+        ContextMenuMsg::LauncherChoose(index) => agents::choose(ctx, index),
+        ContextMenuMsg::LauncherConfigure => agents::configure(ctx),
+        ContextMenuMsg::LauncherBack => agents::back(ctx),
+        ContextMenuMsg::LauncherChanged(event) => agents::changed(ctx, event),
+        ContextMenuMsg::LauncherSave => agents::save(ctx),
+        ContextMenuMsg::LauncherCancel => agents::cancel(ctx),
         ContextMenuMsg::Activate(entry) => activate(ctx, &entry),
         ContextMenuMsg::Close => close(ctx),
     }

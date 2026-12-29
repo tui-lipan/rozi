@@ -131,6 +131,64 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
     )
 }
 
+pub(crate) fn launcher_picker(
+    ctx: &Context<AppRoot>,
+    picker: &crate::state::LauncherPicker,
+) -> Element {
+    use crate::ops::context_menu::{
+        ContextMenuMsg,
+        agents::{CONFIGURE_KEY, PICKER_KEY, editable},
+    };
+    use crate::view::context_menu::{launcher_detail, launcher_label};
+
+    let mut entries = Vec::new();
+    let mut can_configure = false;
+    for (index, agent) in picker.agents.iter().flatten().enumerate() {
+        let local = editable(&ctx.state, agent);
+        if picker.configuring && !local {
+            continue;
+        }
+        can_configure |= local;
+        let callback = ctx
+            .link()
+            .callback(move |_| Msg::ContextMenu(ContextMenuMsg::LauncherChoose(index)));
+        let mut item = SearchEntry::item(launcher_label(agent), callback);
+        if let Some(detail) = launcher_detail(agent) {
+            item = item.description(picker_description(detail));
+        }
+        entries.push(item);
+    }
+    if can_configure && !picker.configuring {
+        entries.push(SearchEntry::spacer());
+        entries.push(SearchEntry::item(
+            "Configure launchers…",
+            ctx.link()
+                .callback(|_| Msg::ContextMenu(ContextMenuMsg::LauncherConfigure)),
+        ));
+    }
+    let empty = if picker.agents.is_none() {
+        "Looking for agents…"
+    } else if entries.is_empty() {
+        "No agents available on this host"
+    } else {
+        "No matches"
+    };
+    let (title, key) = if picker.configuring {
+        ("Configure launchers", CONFIGURE_KEY)
+    } else {
+        ("Open agent pane", PICKER_KEY)
+    };
+    let palette = action_search_palette(ctx, entries, "Search launchers…").empty_text(empty);
+    action_palette(
+        ctx,
+        title,
+        key,
+        Msg::ContextMenu(ContextMenuMsg::LauncherBack),
+        palette,
+        60,
+    )
+}
+
 /// Flatten command groups with one non-selectable blank row between adjacent sections. SearchPalette
 /// hides these structural entries while fuzzy results are score-ordered.
 pub(super) fn command_entries_with_groups<T>(
@@ -149,6 +207,7 @@ pub(super) fn command_entries_with_groups<T>(
 
 pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
     match id {
+        "open-agent-pane" => alias_list(&["launch agent", "new agent", "configure launchers"]),
         "pair-phone" => alias_list(&["mobile", "android", "qr code", "connect phone", "rozi pair"]),
         "extensions" => alias_list(&["plugins", "addons", "extension manager"]),
         "settings" => alias_list(&[

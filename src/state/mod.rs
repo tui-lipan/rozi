@@ -409,6 +409,8 @@ pub struct State {
     pub search: Option<ScrollbackSearchState>,
     pub rename: Option<PaneRenameState>,
     pub context_menu: Option<ContextMenuState>,
+    pub launcher_picker: Option<LauncherPicker>,
+    pub launcher_editor: Option<LauncherEditor>,
     /// The Spatial canvas cell a menu entry opens its pane at. Set only while the entry runs.
     pub(crate) spatial_spawn_at: Option<(i32, i32)>,
     pub rename_session: Option<SessionRenameState>,
@@ -720,7 +722,7 @@ pub enum AttachedReply {
     AgentRequestText { id: String, updated_at: u64 },
     /// The session server's retained agent request summaries, for the Agent conversations view.
     AgentRequestsHistory,
-    /// The agents the session's host can start, for the right-click menus.
+    /// The agents the session's host can start, for the menu and picker.
     LaunchableAgents,
 }
 
@@ -912,6 +914,8 @@ impl State {
             search: None,
             rename: None,
             context_menu: None,
+            launcher_picker: None,
+            launcher_editor: None,
             spatial_spawn_at: None,
             rename_session: None,
             save_profile_prompt: None,
@@ -1915,6 +1919,8 @@ impl State {
             (self.worktree_picker.is_some(), "worktree-picker"),
             (self.git_diff.is_some(), "git-diff"),
             (self.show_profile_picker, "profile-picker"),
+            (self.launcher_editor.is_some(), "launcher-editor"),
+            (self.launcher_picker.is_some(), "launcher-picker"),
             (self.recording_mark.is_some(), "recording-mark"),
             (self.save_profile_prompt.is_some(), "save-profile"),
             (self.rename_session.is_some(), "rename-session"),

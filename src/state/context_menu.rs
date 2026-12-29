@@ -23,6 +23,22 @@ pub struct ContextMenuState {
     pub agents: Vec<crate::control::LaunchableAgent>,
 }
 
+/// The keyboard picker waits for a fresh host list and keeps that snapshot while filtering.
+pub struct LauncherPicker {
+    pub epoch: super::AttachmentId,
+    pub agents: Option<Vec<crate::control::LaunchableAgent>>,
+    pub configuring: bool,
+}
+
+/// Edits just the arguments of a direct launcher, never its executable or a shell command.
+pub struct LauncherEditor {
+    pub epoch: super::AttachmentId,
+    pub id: String,
+    pub original: Vec<String>,
+    pub input: tui_lipan::TextInput,
+    pub error: Option<String>,
+}
+
 /// A row or submenu contributed to the open menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContributedMenu {

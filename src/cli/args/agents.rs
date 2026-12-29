@@ -20,18 +20,21 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
         advanced_only: false,
         note: crate::cli::help::AGENT_ENDPOINT_HELP,
         rows: &[
-            row("list [--format text|json]", "List semantic agent occupants"),
+            row(
+                "list [--format text|json]",
+                "List agents already running in this session",
+            ),
             row(
                 "list --all [--format text|json]",
                 "List agents in every session and on every host",
             ),
             row(
                 "available [--format text|json]",
-                "List agents this session's host can start",
+                "List launch IDs and commands on the session host",
             ),
             row(
                 "launch <ID> [--focus] [--cwd <DIR>] [--target <PANE>]",
-                "Open one in a pane, placed as `rozi split` does",
+                "Start a listed ID with its saved arguments",
             ),
             row(
                 "response --target <PANE> [--recent <N>]",

@@ -158,7 +158,7 @@ fn pane_menu(
     } else {
         entries.push(action(NEW_PANE, "New pane", Action::Spawn));
     }
-    entries.extend(agents_menu(&menu.agents));
+    entries.extend(agents_menu(&ctx.state, &menu.agents));
     entries.push(ContextMenuEntry::separator());
     entries.push(action(RENAME, "Rename", Action::RenamePane));
     if crate::ops::session::can_restore_pane_size(&ctx.state, id) {
@@ -322,22 +322,83 @@ fn layout_menu(ctx: &Context<AppRoot>, current: LayoutKind) -> ContextMenuEntry 
     )
 }
 
+/// A literal launch option, never a guess about a running model or a custom shell command.
+fn model_hint(argv: &[String]) -> Option<&str> {
+    let mut args = argv.iter().skip(1).map(String::as_str);
+    let mut model = None;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let value = if arg == "--model" {
+            args.next()?
+        } else if let Some(value) = arg.strip_prefix("--model=") {
+            value
+        } else {
+            continue;
+        };
+        if model.is_some()
+            || value.is_empty()
+            || value.starts_with('-')
+            || !value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.:/".contains(&c))
+        {
+            return None;
+        }
+        model = Some(value);
+    }
+    model
+}
+
+// The label may come from another host's config.
+pub(super) fn launcher_label(agent: &crate::control::LaunchableAgent) -> String {
+    crate::config::menus::clean_label(&agent.label)
+        .or_else(|| crate::config::menus::clean_label(&agent.id))
+        .unwrap_or_default()
+}
+
+pub(super) fn launcher_detail(agent: &crate::control::LaunchableAgent) -> Option<&str> {
+    if agent.command.is_some() {
+        Some("custom")
+    } else {
+        agent.argv.as_deref().and_then(model_hint)
+    }
+}
+
 /// The agents that can start here, or nothing when there are none.
-fn agents_menu(agents: &[crate::control::LaunchableAgent]) -> Option<ContextMenuEntry> {
-    use crate::ops::context_menu::agents::PREFIX;
+fn agents_menu(
+    state: &crate::state::State,
+    agents: &[crate::control::LaunchableAgent],
+) -> Option<ContextMenuEntry> {
+    use crate::ops::context_menu::agents::{EDIT_PREFIX, PREFIX, editable};
     if agents.is_empty() {
         return None;
     }
-    let rows = agents.iter().enumerate().map(|(index, agent)| {
-        // The label may come from another host's config.
-        let label = crate::config::menus::clean_label(&agent.label);
-        ContextMenuEntry::action(
-            format!("{PREFIX}{index}"),
-            label
-                .or_else(|| crate::config::menus::clean_label(&agent.id))
-                .unwrap_or_default(),
-        )
-    });
+    let mut rows = Vec::new();
+    let mut editors = Vec::new();
+    for (index, agent) in agents.iter().enumerate() {
+        let label = launcher_label(agent);
+        if editable(state, agent) {
+            editors.push(ContextMenuEntry::action(
+                format!("{EDIT_PREFIX}{index}"),
+                label.clone(),
+            ));
+        }
+        let mut row = ContextMenuEntry::action(format!("{PREFIX}{index}"), label);
+        if let Some(detail) = launcher_detail(agent) {
+            row = row.detail(detail);
+        }
+        rows.push(row);
+    }
+    if !editors.is_empty() {
+        rows.push(ContextMenuEntry::separator());
+        rows.push(ContextMenuEntry::submenu(
+            "configure-agents",
+            "Configure launchers",
+            editors,
+        ));
+    }
     Some(ContextMenuEntry::submenu("agents", "Open agent pane", rows))
 }
 
@@ -381,7 +442,7 @@ fn workspace_background_menu(
         ContextMenuEntry::action(workspace_entries::NEW, "New pane"),
         ContextMenuEntry::action(workspace_entries::NEW_FLOAT, "New floating pane"),
     ];
-    entries.extend(agents_menu(&menu.agents));
+    entries.extend(agents_menu(&ctx.state, &menu.agents));
     entries.push(layout_menu(
         ctx,
         ctx.state.active_workspace_ref().layout_kind,
@@ -488,4 +549,28 @@ pub(crate) fn capitalized(verb: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_hint;
+
+    #[test]
+    fn only_a_single_explicit_model_option_is_shown() {
+        let hint = |words: &[&str]| {
+            let argv = words
+                .iter()
+                .map(|word| word.to_string())
+                .collect::<Vec<_>>();
+            model_hint(&argv).map(str::to_string)
+        };
+        assert_eq!(hint(&["agent", "--model", "a"]).as_deref(), Some("a"));
+        assert_eq!(
+            hint(&["agent", "--model=provider/b"]).as_deref(),
+            Some("provider/b")
+        );
+        assert!(hint(&["agent", "--model", "a", "--model=b"]).is_none());
+        assert!(hint(&["agent", "--", "--model", "prompt"]).is_none());
+        assert!(hint(&["agent", "--model", "bad\nlabel"]).is_none());
+    }
 }

@@ -46,6 +46,13 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         default_keys: &["shift-enter"],
         palette: true,
     },
+    BuiltinCommand {
+        action: Action::OpenAgentPane,
+        label: "Open agent pane…",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
     // Unbound: `spawn` already splits along the longer side. These are for a fixed direction, as
     // in tmux, and need a `[keys]` binding.
     BuiltinCommand {

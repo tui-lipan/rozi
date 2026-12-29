@@ -495,6 +495,12 @@ pub(crate) fn editor_launch(
 /// Splits an `$EDITOR` value into argv words, honoring the quotes people put around a program path
 /// that contains spaces (`"/opt/my editor/bin/edit" --wait`).
 fn editor_words(value: &str) -> Vec<String> {
+    quoted_words(value).0
+}
+
+/// Quotes group literal arguments. Backslashes (including Windows paths) stay literal.
+/// The launcher editor rejects an open quote. Keep accepting it in legacy $EDITOR values.
+pub(crate) fn quoted_words(value: &str) -> (Vec<String>, Option<char>) {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut started = false;
@@ -523,7 +529,7 @@ fn editor_words(value: &str) -> Vec<String> {
     if started {
         words.push(current);
     }
-    words
+    (words, quote)
 }
 
 pub(crate) fn config_editor() -> String {

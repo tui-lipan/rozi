@@ -409,6 +409,25 @@ pub(crate) fn rename_overlay(ctx: &Context<AppRoot>) -> Element {
     )
 }
 
+pub(crate) fn launcher_overlay(
+    ctx: &Context<AppRoot>,
+    editor: &crate::state::LauncherEditor,
+) -> Element {
+    use crate::ops::context_menu::{ContextMenuMsg, agents::EDITOR_KEY};
+    let title = format!("Launch arguments · {}", editor.id);
+    prompt_overlay(
+        ctx,
+        PromptChrome::new(&title, "No extra arguments", &[("save", "enter")])
+            .detail("Quote values with spaces. Clear to reset in your local config.")
+            .caption(editor.error.as_deref().map(PromptCaption::Note)),
+        &editor.input,
+        EDITOR_KEY,
+        |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),
+        Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
+        Msg::ContextMenu(ContextMenuMsg::LauncherSave),
+    )
+}
+
 pub(crate) fn recording_mark_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(prompt) = ctx.state.recording_mark.as_ref() else {
         return Text::new("").into();

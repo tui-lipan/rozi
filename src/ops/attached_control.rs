@@ -313,7 +313,7 @@ pub(crate) fn send(ctx: &mut Context<AppRoot>, request: ControlRequest, reply: A
 }
 
 /// Send a request down attachment `epoch`, holding its reply until the server answers.
-fn send_to_epoch(
+pub(super) fn send_to_epoch(
     ctx: &mut Context<AppRoot>,
     epoch: u64,
     request: ControlRequest,

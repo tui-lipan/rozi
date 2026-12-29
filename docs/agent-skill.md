@@ -14,8 +14,8 @@ a real terminal:
 - show you a live preview of an app in a pane beside your work;
 - test a terminal app with keyboard and mouse input and check what the screen shows;
 - record a pane or the whole UI and export the recording;
-- start coding agents in other panes, prompt them, wait for them, and read their answers through
-  `rozi agents`, or ask them a question and answer theirs without waiting;
+- [launch coding agents](agents.md#open-an-agent) with your configured arguments, send them work,
+  wait for answers and reply to their requests;
 - control a detached named session with `--session`, on this machine or over SSH with `--remote`;
 - open a remote server on your machine with `rozi ports forward`, and ask agents on a
   [trusted peer](remote.md#cross-machine-agent-peers) with `--peer`;
@@ -23,10 +23,11 @@ a real terminal:
   runs and captures you did not ask to see, so its panes stay out of your workspaces and it is
   never offered for restoring.
 
-The skill tells the agent to read live pane IDs instead of guessing them, and to change only the
-panes and sessions you name or it created. Work you did not ask to see goes in the agent's own
-session. The agent controls the current UI only from inside one of that UI's panes. For the
-commands themselves, see [Control CLI](control.md) and [Scripting](scripting.md).
+The skill tells the agent to read live pane IDs and to change only the panes and sessions you
+name or it created. It checks `rozi agents available` on the target session before starting a
+worker with `rozi agents launch`. Work you did not ask to see goes in the agent's own session. The agent controls the
+current UI only from inside one of that UI's panes. For the commands themselves, see
+[Control CLI](control.md) and [Scripting](scripting.md).
 
 ## Install the skill
 

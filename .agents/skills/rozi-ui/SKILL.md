@@ -47,6 +47,7 @@ Change a helper when every dialog of that kind should change.
 | List with tabs under the search | `OverlayPalette::tabs`, `tabbed_picker_panel` | `tabbed-picker` (Sessions) |
 | Destructive row action, second press confirms | `OverlayAction::destructive` | `armed-row` (`Ctrl+K` on a session) |
 | Settings rows with values | the Settings view and its choice editors | `settings-list` |
+| Multiple fields with aligned labels and a focus marker | `CompactForm` in `view/overlays/form.rs` | `compact-form` (New launcher) |
 | One text field | `prompt_overlay` with `PromptChrome` | `text-prompt` (Rename pane) |
 | A question answered by choosing | `dialog_overlay` with `DialogChrome` and `DialogButton` | `choice-dialog` (Reset all keybindings) |
 | An answer that takes a while to carry out | `TaskCard` in `ops::task_card` | `progress-dialog` (installing rozi on a host) |

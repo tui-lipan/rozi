@@ -740,6 +740,8 @@ mod tests {
                 backend.focused_key().map(|key| key.as_ref()),
                 Some(COMMAND_KEY)
             );
+            let screen = backend.capture_frame().plain_text();
+            assert!(screen.contains("› Command"), "{screen}");
             type_text(&mut backend, command);
             backend
                 .send_key(KeyEvent::new(KeyCode::BackTab, KeyMods::SHIFT))

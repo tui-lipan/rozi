@@ -192,7 +192,7 @@ impl<'a> PromptChrome<'a> {
     }
 }
 
-fn prompt_input(theme: &Theme, input_state: &TextInput) -> Input {
+pub(super) fn prompt_input(theme: &Theme, input_state: &TextInput) -> Input {
     Input::bound(input_state)
         .style(theme.primary.patch(Style::new().bg(theme.surface.element)))
         .focus_style(
@@ -441,88 +441,45 @@ pub(crate) fn launcher_overlay(
             original,
         } => {
             use crate::ops::context_menu::agents::{COMMAND_KEY, NAME_KEY};
-            use tui_lipan::{Field, Form};
             let title = if original.is_some() {
                 "Edit launcher"
             } else {
                 "New launcher"
             };
-            let theme = &ctx.state.theme;
-            // Keep both fields and their errors visible inside the palette height cap.
-            let rows = ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100;
-            let field = |key: &'static str,
-                         label: &'static str,
-                         placeholder: &'static str,
-                         value: &TextInput,
-                         error: Option<&str>,
-                         change: fn(InputEvent) -> ContextMenuMsg| {
-                let input = prompt_input(theme, value)
-                    .placeholder(placeholder)
-                    .padding(0)
-                    .on_change(
-                        ctx.link()
-                            .callback(move |event| Msg::ContextMenu(change(event))),
-                    )
-                    .on_key(ctx.link().key_handler(|key| {
-                        if key.is(KeyCode::Esc) {
-                            Some(Msg::ContextMenu(ContextMenuMsg::LauncherCancel))
-                        } else if key.is(KeyCode::Enter) {
-                            Some(Msg::ContextMenu(ContextMenuMsg::LauncherSave))
-                        } else {
-                            None
-                        }
-                    }));
-                let field = Field::new(label)
-                    .padding((0, HINT_PAD_X))
-                    .label_style(fg_only(&theme.primary).bold())
-                    .child(crate::view::scripted(input, key))
-                    .error(error)
-                    .error_style(Style::new().fg(theme.status.warning).italic());
-                if error.is_some() || rows < 11 {
-                    field
-                } else {
-                    field.help(
-                        Divider::horizontal()
-                            .ch('⎺')
-                            .join_frame(false)
-                            .style(fg_only(&theme.border)),
-                    )
-                }
-            };
-            let save = Msg::ContextMenu(ContextMenuMsg::LauncherSave);
-            let form = Form::new()
-                .name(title)
-                .gap(u16::from(rows >= 11))
-                .padding((u16::from(rows >= 12), 0, 0, 0))
-                .child(field(
-                    NAME_KEY,
-                    "Name",
-                    "Review",
-                    name,
-                    name_error.as_deref(),
-                    ContextMenuMsg::LauncherNameChanged,
-                ))
-                .child(field(
-                    COMMAND_KEY,
-                    "Command",
-                    "Shell command",
-                    &editor.input,
-                    editor.error.as_deref(),
-                    ContextMenuMsg::LauncherChanged,
-                ))
-                .child(prompt_hints(
-                    ctx,
-                    &[("save", "enter"), ("next field", "tab")],
-                    &save,
-                ));
-            action_palette(
+            let form = super::form::CompactForm::new(
                 ctx,
                 title,
-                "rozi-launcher-form",
+                9,
                 Msg::ContextMenu(ContextMenuMsg::LauncherCancel),
-                form,
-                60,
+                "save",
+                Msg::ContextMenu(ContextMenuMsg::LauncherSave),
+            );
+            let name_input = form
+                .input(name, "Code review", |event| {
+                    Msg::ContextMenu(ContextMenuMsg::LauncherNameChanged(event))
+                })
+                .on_focus(ctx.link().callback(|_| Msg::RefreshPaintLayers));
+            let command_input = form
+                .input(
+                    &editor.input,
+                    r#"claude --model sonnet "/review""#,
+                    |event| Msg::ContextMenu(ContextMenuMsg::LauncherChanged(event)),
+                )
+                .on_focus(ctx.link().callback(|_| Msg::RefreshPaintLayers));
+            let command_active = ctx.has_focus_within_key(COMMAND_KEY);
+            form.row(
+                "Name",
+                !command_active,
+                crate::view::scripted(name_input, NAME_KEY),
             )
+            .row(
+                "Command",
+                command_active,
+                crate::view::scripted(command_input, COMMAND_KEY),
+            )
+            .warning(name_error.as_deref())
+            .warning(editor.error.as_deref())
+            .render("rozi-launcher-form")
         }
     }
 }

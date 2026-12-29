@@ -32,6 +32,7 @@ mod commands;
 mod common;
 mod confirm;
 mod extensions;
+mod form;
 mod git_diff;
 pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;

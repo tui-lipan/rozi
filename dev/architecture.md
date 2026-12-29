@@ -68,7 +68,9 @@ changes let the application reconnect.
 Desktop also retires the connection when [native pane permissions](../docs/configuration.md#desktop)
 change. The accessibility flag in the hello and the frame handle come from the same
 permission. Positioned drops use the handle's separate opt-in and the existing host drop
-registration. A completed drop goes to the presenting connection even during synchronized
+registration. tui-lipan also checks that the presented frame advertises direct drops.
+Without that flag, the event goes to rozi's usual terminal router.
+A completed drop goes to the presenting connection even during synchronized
 typing. The UI acknowledges it and focuses that pane only after the writer accepts it.
 
 The PTY stays live throughout. Followers, remote connections, scratch and popups

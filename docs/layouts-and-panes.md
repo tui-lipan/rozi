@@ -68,14 +68,14 @@ to all eligible native panes.
 
 - Set `native_pane_accessibility = true` to let a screen reader explore controls
   the app shares while its native view is visible.
-- Set `native_pane_drag_and_drop = true` to give the app under the pointer the
-  dropped text or local file paths and the position within its pane. Keep
-  [drag and drop](terminal.md#drag-and-drop) enabled. A program that registers
-  for terminal drops keeps handling them through the terminal.
+- Set `native_pane_drag_and_drop = true` and keep [drag and drop](terminal.md#drag-and-drop)
+  enabled. If the app under the pointer accepts direct drops, it receives the
+  text or local file paths and the position within its pane.
 
-When the native view is unavailable, the usual terminal behavior applies. If a
-native transfer starts and the app disconnects or refuses it, rozi cancels the
-drop without pasting its contents into the shell.
+The usual terminal behavior applies when the native view is unavailable, the
+app doesn't advertise direct drops, or it registers for terminal drops. If a
+native transfer has already started and the app disconnects or refuses it,
+rozi cancels the drop without pasting its contents into the shell.
 
 ## Compare layouts
 

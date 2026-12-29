@@ -640,7 +640,10 @@ mod tests {
             let (mut backend, key, terminal) = desktop();
             let rect = backend.rect_of_key(&terminal).unwrap();
             let viewport = backend.viewport();
-            let sample = Arc::new(frame(rect.w, rect.h));
+            let payloads = [
+                ("text/plain", b"hello".as_slice()),
+                ("text/uri-list", b"file:///tmp/report.txt\r\n"),
+            ];
             let (tx, inputs) = mpsc::sync_channel(2);
             let tx = Arc::new(tx);
             let position = DragPosition {
@@ -663,24 +666,39 @@ mod tests {
             };
             // Present the actual Rozi view and its callbacks in a multi-surface host.
             // TestBackend alone flattens everything onto one terminal surface.
-            for (accessibility, drops, clipboard, registered) in [
-                (true, false, true, false),
-                (false, true, false, false),
-                (true, true, true, true),
-                (false, true, true, false),
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            enum Case {
+                NoConsent,
+                ClipboardDisabled,
+                TerminalRegistered,
+                NoReceiver,
+                Direct,
+            }
+            use Case::*;
+            for (accessibility, case) in [
+                (true, NoConsent),
+                (false, ClipboardDisabled),
+                (true, TerminalRegistered),
+                (true, NoReceiver),
+                (true, Direct),
+                (false, Direct),
             ] {
                 let state = backend.state_mut();
                 state.config.desktop_native_pane_accessibility = accessibility;
-                state.config.desktop_native_pane_drag_and_drop = drops;
-                state.config.clipboard.drag_and_drop = clipboard;
+                state.config.desktop_native_pane_drag_and_drop = case != NoConsent;
+                state.config.clipboard.drag_and_drop = case != ClipboardDisabled;
                 state.current_mut().workspaces[0].panes[0]
                     .terminal
                     .drag_and_drop
-                    .drops = registered.then(Default::default);
+                    .drops = (case == TerminalRegistered).then(Default::default);
                 backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+                let mut snapshot = frame(rect.w, rect.h);
+                if case != NoReceiver {
+                    snapshot.accept_direct_drops(true);
+                }
                 backend.state().native_panes.slots[&key].mailbox.publish(
                     Delivery {
-                        frame: sample.clone(),
+                        frame: Arc::new(snapshot),
                         writer: Arc::downgrade(&tx),
                     },
                     &|| {},
@@ -702,9 +720,16 @@ mod tests {
                     }));
                     app.advance().unwrap();
                 };
-                if !drops || !clipboard || registered {
-                    send(drop("text/plain"));
-                    assert_eq!(outer.try_recv().unwrap(), drop("text/plain"));
+                if case != Direct {
+                    for (mime, bytes) in payloads {
+                        send(drop(mime));
+                        send(data(bytes));
+                        assert_eq!(
+                            outer.try_iter().collect::<Vec<_>>(),
+                            [drop(mime), data(bytes)],
+                            "{case:?} must leave {mime} on the regular route"
+                        );
+                    }
                     assert!(inputs.try_recv().is_err());
                     continue;
                 }
@@ -717,10 +742,7 @@ mod tests {
                 assert_eq!(outer.try_recv().unwrap(), movement);
                 backend.state_mut().current_mut().engaged = false;
                 backend.state_mut().set_focused_pane(None);
-                for (mime, bytes) in [
-                    ("text/plain", b"hello".as_slice()),
-                    ("text/uri-list", b"file:///tmp/report.txt\r\n"),
-                ] {
+                for (mime, bytes) in payloads {
                     send(drop(mime));
                     send(data(bytes));
                     let input = inputs.try_recv().unwrap();

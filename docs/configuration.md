@@ -347,7 +347,7 @@ Relaunch for the other desktop settings.
 | `window_padding` | `[horizontal, vertical]` | `[0, 0]` | Logical-pixel padding around the terminal grid. Applies immediately. |
 | `bold_is_bright` | bool | `false` | Use bright ANSI palette slots for bold text in standard colors. Relaunch to apply it. |
 | `native_pane_accessibility` | bool | `false` | Let [trusted local native apps](layouts-and-panes.md#native-applications-in-rozi-desktop) share a read-only outline of visible controls with assistive technology. |
-| `native_pane_drag_and_drop` | bool | `false` | Send dropped text or local file paths and the drop position directly to the visible native app. Requires `[clipboard].drag_and_drop`. |
+| `native_pane_drag_and_drop` | bool | `false` | Send text or local file paths and the drop position to a visible native app that accepts direct drops. Requires `[clipboard].drag_and_drop`. |
 | `window_size` | `[columns, rows]` | unset | By default, rozi starts at `100×32` cells and remembers the last window size and position where supported. Set two positive values to start at a fixed size in cells on every launch. |
 
 On Windows 11 the caption tracks the current Rozi background. On Wayland, the launcher and

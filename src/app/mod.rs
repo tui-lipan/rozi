@@ -2491,6 +2491,79 @@ mod tests {
     }
 
     #[test]
+    fn command_palette_lists_its_sections_in_order_with_extensions_and_custom_last() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 96,
+                h: 140,
+            });
+            let command = |id: &str, category: &str| crate::config::NamedCommand {
+                id: id.to_string(),
+                label: Some(format!("Probe {id}")),
+                action: crate::config::UserCommandAction::Send("x".to_string()),
+                category: category.to_string(),
+                env: Vec::new(),
+                default_key: None,
+                hidden: false,
+            };
+            backend.state_mut().config.commands = vec![
+                command("mine", "Custom"),
+                // Titled like a built-in section, which it must not slip into.
+                command("theirs", "Agents"),
+            ];
+            backend.state_mut().commands_dirty = true;
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::TogglePalette))
+                .expect("open command palette");
+            backend.render();
+
+            let frame = backend.capture_frame().to_fixed_grid_lines();
+            let rows: Vec<_> = frame
+                .iter()
+                .filter_map(|line| {
+                    Some(line.trim().strip_prefix('│')?.trim_end_matches('│').trim())
+                })
+                .collect();
+            let headings: Vec<_> = rows
+                .iter()
+                .enumerate()
+                // A heading follows a blank line, or the rule under the search field.
+                .filter(|(index, row)| {
+                    *index > 0
+                        && !row.is_empty()
+                        && (rows[index - 1].is_empty() || rows[index - 1].starts_with('─'))
+                })
+                .map(|(_, row)| *row)
+                .collect();
+            assert_eq!(
+                headings,
+                [
+                    "Panes",
+                    "Workspaces",
+                    "Text and scrollback",
+                    "Sessions",
+                    "Agents",
+                    "Capture",
+                    "Sidebar",
+                    "App",
+                    "Agents",
+                    "Custom",
+                ],
+                "{}",
+                frame.join("\n")
+            );
+            let last = |heading: &str| rows.iter().rposition(|row| *row == heading).unwrap();
+            assert_eq!(rows[last("Agents") + 1], "Probe theirs");
+            assert_eq!(rows[last("Custom") + 1], "Probe mine");
+        });
+    }
+
+    #[test]
     fn command_palette_finds_commands_it_does_not_list() {
         crate::test_support::on_large_stack(|| {
             let mut backend = TestBackend::new(AppRoot::default());

@@ -4,21 +4,21 @@
 
 
                     ╭Commands──────────────────────────────────────────────────╮
-                    │ Search commands…                                   45/45 │
+                    │ Search commands…                                   51/51 │
                     │──────────────────────────────────────────────────────────│
                     │ Panes                                                    ▐
                     │ New pane                                           Enter ▐
                     │ New floating pane                            Shift+Enter ▐
-                    │ Split right                                              ▐
+                    │ Split right                                              │
                     │ Split down                                               │
                     │ Close pane                                             w │
+                    │ Enable floating                                        t │
+                    │ Pin pane                                               T │
+                    │ Enable fullscreen                                      f │
                     │ Rename pane                                            N │
+                    │ Enable scratchpad                                      ` │
                     │ Enable pane synchronization                              │
-                    │ Pane logging                                             │
-                    │ Paste from clipboard                                   v │
+                    │ Link pane from session…                                  │
+                    │ Show linked panes here                                   │
                     │                                                          │
-                    │ Workspace                                                │
-                    │ Rename workspace                                       n │
-                    │ Resize mode                                            r │
-                    │ Layouts…                                               M │
                     ╰──────────────────────────────────────────────────────────╯

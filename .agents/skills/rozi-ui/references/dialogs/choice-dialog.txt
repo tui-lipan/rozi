@@ -12,13 +12,13 @@
                   │ │                                 Cancel      Reset all    │ ▐
                   │ │                                                          │ │
                   │─╰──────────────────────────────────────────────────────────╯─│
-                  │ ?                                               Keybindings… │
-                  │ [                                                  Copy mode │
-                  │ u                                                  Hint mode │
-                  │ `                                          Enable scratchpad │
-                  │ /                                          Search scrollback │
-                  │ p                                     Enable command palette │
-                  │ F12                                          Toggle DevTools │
+                  │ Enter                                               New pane │
+                  │ Shift+Enter                                New floating pane │
+                  │ t                                            Enable floating │
+                  │ T                                                   Pin pane │
+                  │ f                                          Enable fullscreen │
+                  │ N                                                Rename pane │
+                  │ z                                                   Minimize │
                   │                                                              │
                   │ change Enter   reset all Ctrl+R                              │
                   ╰──────────────────────────────────────────────────────────────╯

@@ -2505,7 +2505,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 [[package]]
 name = "tui-lipan"
 version = "0.63.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=bd0b709a19fad2c9eefedba23b082ec4aa6c6660#bd0b709a19fad2c9eefedba23b082ec4aa6c6660"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=f2238424a517f6295edec1647472a4df6826638c#f2238424a517f6295edec1647472a4df6826638c"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -2555,7 +2555,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.63.0"
-source = "git+https://github.com/tui-lipan/tui-lipan?rev=bd0b709a19fad2c9eefedba23b082ec4aa6c6660#bd0b709a19fad2c9eefedba23b082ec4aa6c6660"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=f2238424a517f6295edec1647472a4df6826638c#f2238424a517f6295edec1647472a4df6826638c"
 dependencies = [
  "proc-macro2",
  "quote",

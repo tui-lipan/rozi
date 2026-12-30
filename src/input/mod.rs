@@ -97,6 +97,8 @@ pub enum Action {
     /// Walk this client's focus history forward (true) or back.
     Jump(bool),
     OpenPorts,
+    LinkPane,
+    GoToLinkedSource,
     OpenLinkedWorkspace,
     /// The global Agents view: every agent this client knows about, here and on every connected
     /// host, with `Enter` landing on the one under the cursor.
@@ -297,6 +299,8 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::Jump(false),
     Action::Jump(true),
     Action::OpenPorts,
+    Action::LinkPane,
+    Action::GoToLinkedSource,
     Action::OpenLinkedWorkspace,
     Action::OpenAgentPicker,
     Action::OpenAgentConversations,
@@ -473,6 +477,8 @@ impl Action {
             Action::Jump(false) => "jump-back",
             Action::Jump(true) => "jump-forward",
             Action::OpenPorts => "ports",
+            Action::LinkPane => "link-pane",
+            Action::GoToLinkedSource => "go-to-linked-source",
             Action::OpenLinkedWorkspace => "linked-workspace",
             Action::OpenAgentPicker => "agents",
             Action::OpenAgentConversations => "agent-conversations",
@@ -653,6 +659,8 @@ impl Action {
             | Action::PreviousSession
             | Action::Jump(_)
             | Action::OpenPorts
+            | Action::LinkPane
+            | Action::GoToLinkedSource
             | Action::OpenLinkedWorkspace
             | Action::OpenAgentPicker
             | Action::OpenAgentPeers

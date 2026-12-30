@@ -481,10 +481,14 @@ rozi move-to-workspace <1-9>
 rozi run-action <ACTION_ID>                  # never guess an id
 ```
 
-When asked to show several panes together, use `rozi linked add --target <PANE_ID>` for a
-pane on screen or `rozi linked add --ref '<JSON>'` for the exact `link` from
-`list-panes --scope attached --format json`. `rozi linked show` opens the grid. `rozi linked hide`
-leaves the links in place. `rozi linked remove --ref '<JSON>'` removes one without closing it.
+When asked to show panes together, use `rozi linked add --target <PANE_ID>` for a pane in
+the current session. For another open session, pass its exact `link` from
+`rozi list-panes --scope attached --format json` to `rozi linked add --ref '<JSON>'`.
+This places a live tile in the active workspace and may resize the program for all viewers.
+Target the original pane in its own session for input or capture.
+
+`rozi linked hide` removes the tiles here. `rozi linked show` places the remembered links here.
+`rozi linked remove --ref '<JSON>'` removes a tile and forgets the link. The original keeps running.
 
 A move between sessions keeps the program running on the same host. Use the returned `data.pane`
 reference for later commands. Inside a moved pane use `--target self` without `--session` for

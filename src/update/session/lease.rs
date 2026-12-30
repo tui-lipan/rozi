@@ -123,7 +123,7 @@ pub(crate) fn clients_changed(
             .and_then(|attachment| attachment.shared.as_mut())
         {
             shared.sync_roster(clients, input_locked, allow_takeover);
-            if ctx.state.linked.visible {
+            if ctx.state.has_linked_panes() {
                 return Update::full();
             }
         }

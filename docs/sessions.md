@@ -218,28 +218,29 @@ jump-forward = "mouseforward"
 
 ## Linked workspace
 
-To watch tests in one session alongside logs in another, open both sessions in the same client.
-You can mix local and SSH sessions. Open **Linked workspace…** in Commands and choose the first
-pane. Press `a` to add another. Use the arrow keys to select a tile.
+To watch tests beside your editor, link the test pane into your current workspace.
+The program keeps running in its original pane. You can link across workspaces in the same
+session or between local and SSH sessions.
 
-| Key | What happens |
-| --- | --- |
-| `Enter` | Go to the original pane. Open **Linked workspace…** again to return. |
-| `i` | Send input to the selected pane. Press `Ctrl+G` to return to the grid. |
-| `f` | Fit the program to the tile. Press again to give the size back. This changes the program's size for everyone viewing that pane. |
-| `u` | Remove the link. The program keeps running. |
-| `Esc` | Close the grid. |
+1. If the pane is in another session, open that session in the same window first.
+   Switch to the workspace where you want the link.
+2. Press `Ctrl+A`, then `p` and choose **Link pane from session…**.
+3. Search by session or pane title and press `Enter`. The new tile sits alongside your other panes.
+   Focus it to type, paste or use the mouse. The source session controls who can send input.
 
-Each session still decides who may type and resize. Adding a link leaves the original layout
-and terminal size alone. If a tile shows only part of the terminal, you can still type. Fit
-the pane to use the mouse or paste into it.
+Resize the tile or make it fullscreen as usual. When permitted, rozi automatically
+[borrows the pane's size](shared-sessions.md#borrowed-pane-sizes) to fit the tile.
+This changes the program's size for everyone viewing it. Hiding the tile gives the size back.
 
-The client remembers the grid between launches. Open the source sessions
-again to see their panes. A replacement program or a session started under an old name won't
-receive your input through an old link.
+Choose **Go to linked pane source** to visit the original. Closing a linked tile removes it
+from this workspace and forgets the link. The original stays open.
 
-Bind `linked-workspace` in [Keybindings](keybindings.md) or
-[save a named grid](control.md#linked-workspaces) to share it with another client.
+The client remembers your links between launches. Open the source sessions again and choose
+**Show linked panes here** to place the remembered set in the active workspace. A link only
+works with the original launch, even if a new pane gets the same number.
+
+You can [bind](keybindings.md) `link-pane`, `go-to-linked-source` and `linked-workspace`
+or [save a named set of links](control.md#linked-workspaces) to share with another client.
 
 ## Go to an agent
 

@@ -100,9 +100,16 @@ impl SharedPaneGeometry {
 }
 
 /// Build the shared document from the client's live `State` for the given canonical canvas size
-/// (in cells, excluding the workbar). The scratchpad is excluded because it is
-/// local-only lifecycle, never shared.
+/// (in cells, excluding the workbar). Only the session's own panes belong on the wire.
 pub fn shared_layout_from_state(state: &State, canvas: (u16, u16)) -> SharedLayout {
+    let mut layout = live_layout_from_state(state, canvas);
+    layout.strip_linked_tiles(state);
+    layout
+}
+
+/// Local layout edits address linked tiles just like native panes. Project back to the
+/// server's namespace before committing an edited document.
+pub(crate) fn live_layout_from_state(state: &State, canvas: (u16, u16)) -> SharedLayout {
     let canvas_cols = canvas.0.max(1);
     let canvas_rows = canvas.1.max(1);
     let own_window = state.current().own_window();

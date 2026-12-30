@@ -1,4 +1,4 @@
-//! A linked grid is private to the client until its owner publishes a named copy.
+//! A set of links is private to the client until its owner publishes a named copy.
 //! Keep exact references even when a session is unavailable. Neither a file nor
 //! a server response may initiate an attachment or select a replacement process.
 
@@ -84,7 +84,7 @@ pub(crate) fn remember(ctx: &mut Context<AppRoot>) {
 fn report(state: &State) -> ControlResponse {
     ControlResponse::ok(LinkedReport {
         links: state.linked.links.clone(),
-        visible: Some(state.linked.visible),
+        visible: Some(state.has_linked_panes()),
         names: None,
     })
 }
@@ -132,25 +132,13 @@ fn replace(ctx: &mut Context<AppRoot>, links: Vec<LinkedPaneRef>) -> ControlResp
     if let Err(why) = validate_links(&links) {
         return ControlResponse::error_with(ControlErrorCode::InvalidArgument, why);
     }
-    if ctx.state.linked.links != links {
-        let visible = ctx.state.linked.visible;
-        if visible {
-            if !matches!(
-                ctx.state.modal_overlay(),
-                Some("linked-workspace" | "link-pane")
-            ) {
-                return conflict();
-            }
-            // Drop input and return any borrowed grid before changing the selection.
-            let _ = linked::close(ctx);
-        }
-        ctx.state.linked.links = links;
-        ctx.state.linked.selected = 0;
-        remember(ctx);
-        if visible {
-            let _ = linked::open(ctx);
-        }
+    if !linked::can_open(&ctx.state) {
+        return conflict();
     }
+    linked::hide(ctx, None);
+    ctx.state.linked.links = links;
+    remember(ctx);
+    let _ = linked::show(ctx);
     report(&ctx.state)
 }
 
@@ -161,45 +149,33 @@ pub(super) fn control(ctx: &mut Context<AppRoot>, mut envelope: ControlEnvelope)
     restore_links(ctx);
     let response = match operation {
         LinkedAction::List => report(&ctx.state),
+        LinkedAction::Show
+        | LinkedAction::Hide
+        | LinkedAction::Add { .. }
+        | LinkedAction::Remove { .. }
+            if !linked::can_open(&ctx.state) =>
+        {
+            conflict()
+        }
         LinkedAction::Show => {
-            if !ctx.state.linked.visible && !linked::can_open(&ctx.state) {
-                conflict()
-            } else {
-                if !ctx.state.linked.visible {
-                    let _ = linked::open(ctx);
-                }
-                report(&ctx.state)
-            }
+            let _ = linked::show(ctx);
+            report(&ctx.state)
         }
         LinkedAction::Hide => {
-            if ctx.state.linked.visible
-                && !matches!(
-                    ctx.state.modal_overlay(),
-                    Some("linked-workspace" | "link-pane")
-                )
-            {
-                conflict()
-            } else {
-                if ctx.state.linked.visible {
-                    let _ = linked::close(ctx);
-                }
-                report(&ctx.state)
-            }
+            linked::hide(ctx, None);
+            report(&ctx.state)
         }
         LinkedAction::Add { target } => match resolve(&ctx.state, target.clone()) {
-            Ok(link) => {
-                let mut links = ctx.state.linked.links.clone();
-                if !links.contains(&link) {
-                    links.push(link);
-                }
-                replace(ctx, links)
-            }
+            Ok(link) => match linked::add(ctx, link) {
+                Ok(()) => report(&ctx.state),
+                Err(why) => ControlResponse::error_with(ControlErrorCode::InvalidArgument, why),
+            },
             Err(response) => response,
         },
         LinkedAction::Remove { reference } => {
-            let mut links = ctx.state.linked.links.clone();
-            links.retain(|link| link != reference);
-            replace(ctx, links)
+            linked::hide(ctx, Some(reference));
+            linked::forget(ctx, reference);
+            report(&ctx.state)
         }
         LinkedAction::Unknown => ControlResponse::unsupported_command(false),
         LinkedAction::Save { .. }
@@ -212,6 +188,7 @@ pub(super) fn control(ctx: &mut Context<AppRoot>, mut envelope: ControlEnvelope)
             let reply = if matches!(operation, LinkedAction::Load { .. }) {
                 AttachedReply::LoadLinks {
                     reply: envelope.reply,
+                    workspace: ctx.state.current().active_workspace,
                     before: ctx.state.linked.links.clone(),
                 }
             } else {
@@ -232,12 +209,16 @@ pub(super) fn loaded(
     ctx: &mut Context<AppRoot>,
     epoch: u64,
     reply: Sender<ControlResponse>,
+    workspace: usize,
     before: Vec<LinkedPaneRef>,
     response: ControlResponse,
 ) -> Update {
     let result = if !response.ok {
         response
-    } else if epoch != ctx.state.runtime_epoch || before != ctx.state.linked.links {
+    } else if epoch != ctx.state.runtime_epoch
+        || workspace != ctx.state.current().active_workspace
+        || before != ctx.state.linked.links
+    {
         conflict()
     } else if let Some(report) = response
         .data

@@ -555,6 +555,9 @@ pub(crate) fn can_upgrade_attached_session(state: &State) -> bool {
 /// it (or no session is attached).
 pub(crate) fn action_disabled_reason(action: Action, state: &State) -> Option<String> {
     if action == Action::MovePaneToSession {
+        if state.focused_link().is_some() {
+            return Some("go to the linked pane source to move it".into());
+        }
         if state.current().is_guest_session() || state.current().is_read_only() {
             return Some("only the session owner can move a pane".into());
         }
@@ -609,6 +612,7 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
                 state.active_workspace_ref().spatial_canvas_visible()
             }
             Action::Jump(forward) => state.jump_target(forward).is_some(),
+            Action::GoToLinkedSource => state.focused_link().is_some(),
             Action::OpenPorts => state.current().remote_target.is_some() || !state.ports.is_empty(),
             Action::PromoteToMaster => crate::ops::focus::can_promote_focused_to_master(state),
             Action::MinimizePane => focused_pane(state).is_some_and(|pane| pane.floating),

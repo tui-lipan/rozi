@@ -310,6 +310,7 @@ pub(crate) fn close_focused_pane_with_confirmation(
     };
     let needs_confirm = confirmations_enabled
         && ctx.state.config.confirm.close_pane
+        && ctx.state.focused_link().is_none()
         && crate::pane::lifecycle::find_pane(&ctx.state, id)
             .is_some_and(|pane| !pane.closing && pane.terminal.is_running());
 

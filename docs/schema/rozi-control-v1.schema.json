@@ -7746,7 +7746,7 @@
           "type": "object"
         },
         {
-          "description": "Publish this client's current grid, or an explicit ordered set of pane references.",
+          "description": "Publish remembered links or an explicit ordered set of pane references.",
           "properties": {
             "links": {
               "items": {
@@ -7856,7 +7856,7 @@
           "type": "array"
         },
         "names": {
-          "description": "The named grids on this session, returned by `saved` and `delete`.",
+          "description": "The named sets of links on this session, returned by `saved` and `delete`.",
           "items": {
             "type": "string"
           },
@@ -7866,7 +7866,7 @@
           ]
         },
         "visible": {
-          "description": "Present when reading or editing this UI's own grid.",
+          "description": "Whether the active workspace contains linked tiles. Returned by the UI.",
           "type": [
             "boolean",
             "null"

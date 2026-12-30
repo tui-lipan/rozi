@@ -75,7 +75,7 @@ pub enum ControlCapability {
     PaneControl,
     /// A UI answers `pane-reveal`, scrolling a Scrollable strip to a pane without moving focus.
     PaneReveal,
-    /// A client composes a linked grid and shares named sets through a session.
+    /// A client places linked tiles in workspaces and shares named sets of links through a session.
     LinkedWorkspaces,
     /// A pick action's prompt object honors `from_query`, starting from the picker's filter text. An
     /// older binary ignores the field and starts from `value`.

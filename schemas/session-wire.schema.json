@@ -1702,7 +1702,7 @@
           "type": "object"
         },
         {
-          "description": "Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases\nit, leaves, or someone else types in the pane. Placement in the layout does not change.\nRepeating it changes the borrowed size; naming another pane gives the first one back.\nAnswered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.",
+          "description": "Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases\nit, leaves, or someone else types in the pane. Placement in the layout does not change.\nClients negotiating linked-workspaces may fit multiple panes. For other clients,\nfitting another pane releases the previous one.\nAnswered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.",
           "properties": {
             "cell_height": {
               "default": 0,
@@ -6328,7 +6328,7 @@
           "type": "object"
         },
         {
-          "description": "Publish this client's current grid, or an explicit ordered set of pane references.",
+          "description": "Publish remembered links or an explicit ordered set of pane references.",
           "properties": {
             "links": {
               "items": {

@@ -4,7 +4,7 @@ use tui_lipan::prelude::*;
 use crate::AppRoot;
 use crate::pane::id::PaneId;
 use crate::session::protocol::{PanePresentationInterest, PresentationAck};
-use crate::state::Attachment;
+use crate::state::{Attachment, AttachmentId};
 use std::collections::{HashMap, HashSet};
 
 fn acknowledgements(
@@ -30,13 +30,11 @@ fn acknowledgements(
 }
 
 pub(crate) fn presented(ctx: &mut Context<AppRoot>, reports: Vec<PresentedTerminal>) -> Update {
-    if ctx.state.linked.visible || ctx.state.pane_preview.is_some() {
-        for attachment in ctx.state.background.values_mut() {
-            if !attachment.presentation_interest.is_empty() {
-                let acks = acknowledgements(attachment, &reports);
-                if let Some(client) = &attachment.session_client {
-                    client.acknowledge_presentations(acks);
-                }
+    for attachment in ctx.state.background.values_mut() {
+        if !attachment.presentation_interest.is_empty() {
+            let acks = acknowledgements(attachment, &reports);
+            if let Some(client) = &attachment.session_client {
+                client.acknowledge_presentations(acks);
             }
         }
     }
@@ -104,17 +102,13 @@ fn changed_interest(
     changed
 }
 
-pub(crate) fn sync_background(ctx: &mut Context<AppRoot>) {
-    let viewport = ctx.viewport();
+// A linked tile presents its source terminal, never the placeholder id.
+// Resolve against the live launch before borrowing attachments mutably.
+type LinkedInterest = HashMap<(AttachmentId, PaneId), bool>;
+
+fn sync_background(ctx: &mut Context<AppRoot>, visible: &LinkedInterest) {
     let rate = ctx.state.runtime_frame_rate();
     let state = &mut ctx.state;
-    let linked = &state.linked;
-    let visible = if linked.visible {
-        let grid = crate::state::LinkedGrid::new(linked, viewport.w, viewport.h);
-        &linked.links[grid.first..grid.end]
-    } else {
-        &[]
-    };
     for (&epoch, source) in &mut state.background {
         let preview = state
             .pane_preview
@@ -128,13 +122,8 @@ pub(crate) fn sync_background(ctx: &mut Context<AppRoot>) {
         for pane in source.workspaces.iter().flat_map(|w| &w.panes) {
             let id = pane.id;
             let generation = pane.pty_generation;
-            let shown = preview.is_some_and(|p| p.matches(epoch, id, generation))
-                || visible.iter().any(|link| {
-                    link.pane_id == id
-                        && link.generation == generation
-                        && source.session_instance.as_ref() == Some(&link.session_instance)
-                });
-            if shown {
+            let linked = visible.get(&(epoch, id));
+            if linked.is_some() || preview.is_some_and(|p| p.matches(epoch, id, generation)) {
                 terminals.insert(pane.terminal.stable_terminal_id());
                 current.insert(
                     (id, false),
@@ -143,8 +132,7 @@ pub(crate) fn sync_background(ctx: &mut Context<AppRoot>) {
                         pane_id: id,
                         generation,
                         visible: true,
-                        focused: linked.typing == Some(epoch)
-                            && linked.selected().is_some_and(|l| l.pane_id == id),
+                        focused: linked == Some(&true),
                         frames_per_second: rate,
                     },
                 );
@@ -160,11 +148,17 @@ pub(crate) fn sync_background(ctx: &mut Context<AppRoot>) {
 }
 
 pub(crate) fn sync_interest(ctx: &mut Context<AppRoot>) {
-    sync_background(ctx);
+    let focused = ctx.state.focused_pane();
+    let mut visible = LinkedInterest::new();
+    for (id, link) in ctx.state.visible_links() {
+        if let Ok((epoch, _, pane)) = ctx.state.linked_screen(&link) {
+            *visible.entry((epoch, pane.id)).or_default() |= focused == Some(id);
+        }
+    }
+    sync_background(ctx, &visible);
     if ctx.state.current().session_client.is_none() {
         return;
     }
-    let focused = ctx.state.focused_pane();
     let rate = ctx.state.runtime_frame_rate();
     let mut current = HashMap::new();
     let mut terminals = HashSet::new();
@@ -174,10 +168,16 @@ pub(crate) fn sync_interest(ctx: &mut Context<AppRoot>) {
         .workspaces
         .iter()
         .flat_map(|workspace| &workspace.panes)
+        .filter(|pane| pane.linked.is_none())
         .map(|pane| (pane, false))
         .chain(ctx.state.popup.iter().map(|pane| (pane, true)))
         .chain(ctx.state.scratch.panes.iter().map(|pane| (pane, true)))
     {
+        let linked = if local {
+            None
+        } else {
+            visible.get(&(ctx.state.runtime_epoch, pane.id))
+        };
         terminals.insert(pane.terminal.stable_terminal_id());
         current.insert(
             (pane.id, local),
@@ -188,9 +188,9 @@ pub(crate) fn sync_interest(ctx: &mut Context<AppRoot>) {
                 visible: if local && crate::scratchpad::contains(&ctx.state, pane.id) {
                     ctx.state.scratch_visible
                 } else {
-                    ctx.state.pane_is_rendered(pane.id)
+                    linked.is_some() || ctx.state.pane_is_rendered(pane.id)
                 },
-                focused: focused == Some(pane.id),
+                focused: focused == Some(pane.id) || linked == Some(&true),
                 frames_per_second: rate,
             },
         );

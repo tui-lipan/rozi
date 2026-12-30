@@ -35,6 +35,9 @@ pub struct Pane {
     pub id: PaneId,
     pub pty_generation: u64,
     pub(crate) link_launch: Option<u64>,
+    /// A client-owned placement of a terminal in another workspace or session.
+    /// Its own id is local to this UI, and it never spawns a process.
+    pub(crate) linked: Option<crate::control::LinkedPaneRef>,
     pub title: String,
     pub identity: PaneIdentity,
     /// Latest actual terminal allocation, including reports while a popup's command is running.
@@ -249,6 +252,7 @@ impl Pane {
             id,
             pty_generation: 0,
             link_launch: None,
+            linked: None,
             title: "shell".to_string(),
             identity: PaneIdentity::default(),
             popup_viewport: None,

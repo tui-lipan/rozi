@@ -17,8 +17,8 @@ use super::animation;
 use super::canvas_rect_to_root;
 use super::pane::pane_title_bg;
 use super::pane::{
-    PaneFrameChrome, PaneKind, PaneMerge, divider_title_element, pane_border_alert, pane_element,
-    pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
+    PaneContent, PaneFrameChrome, PaneKind, PaneMerge, divider_title_element, pane_border_alert,
+    pane_element, pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
 };
 
 /// A preview never accepts input or sends resizing events, even when the screen fits at 1:1.
@@ -49,6 +49,8 @@ fn spatial_preview(
 ) -> Element {
     let theme = &ctx.state.theme;
     let id = pane.id;
+    let source = PaneContent::resolve(&ctx.state, pane);
+    let pane = source.pane;
     let bg = crate::ops::theme::pane_frame_background(theme, focused, true);
     let fg = if pane.awaits_input_on_screen() {
         theme.status.warning
@@ -65,13 +67,15 @@ fn spatial_preview(
             .first()
             .map_or("Running", |agent| agent.state.as_str())
     };
-    let title = format!(
-        "{} · {}",
-        state,
-        pane.titlebar_title(ctx.state.current().remote_target.is_some())
-    );
+    let title = if let Some(reason) = source.unavailable {
+        format!("{reason} · {}", pane.titlebar_title(false))
+    } else {
+        let label = source.linked_badge(&ctx.state);
+        let title = pane.titlebar_title(source.session.remote_target.is_some());
+        format!("{} · {title}", label.as_deref().unwrap_or(state))
+    };
     let style = Style::new().fg(fg).bg(bg);
-    let content: Element = if rect.h < 3. || rect.w < 5. {
+    let content: Element = if source.unavailable.is_some() || rect.h < 3. || rect.w < 5. {
         Text::new(title).style(style).into()
     } else {
         Frame::new()
@@ -1088,7 +1092,12 @@ pub(crate) fn render_workspace_panes(
         } else {
             (0.0, 0.0)
         };
-        let mut chrome = pane_frame_chrome(ctx, pane, focused_pane, kind);
+        let mut chrome = pane_frame_chrome(
+            ctx,
+            PaneContent::resolve(&ctx.state, pane),
+            focused_pane,
+            kind,
+        );
         // The surface clips the whole pane, including the frame. Let square strokes reach
         // the corners without losing the tile, floating or drag shadow. Spatial previews
         // draw their own thumbnail instead of the configured pane frame.

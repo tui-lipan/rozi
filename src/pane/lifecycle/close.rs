@@ -277,7 +277,10 @@ fn mark_workspace_pane_closing(
         return None;
     }
     let generation = pane.pty_generation;
-    if kill_server_pane && let Some(client) = client {
+    if kill_server_pane
+        && pane.linked.is_none()
+        && let Some(client) = client
+    {
         client.kill(id, generation, wire_local);
     }
     if let Some(rect) = crate::layout::placement_for(&placements, id) {
@@ -327,12 +330,15 @@ pub(crate) fn close_pane_inner_with_focus(
     if namespace == Some(true) {
         return None;
     }
+    if let Some(link) = find_pane(&ctx.state, id).and_then(|p| p.linked.clone()) {
+        crate::ops::linked::forget(ctx, &link);
+    }
     // Plan before marking the pane closing, which removes it from Scrollable's visual order.
     let focus = plan_workspace_close_focus(&ctx.state, id, resolve_focus);
     let bounds = ctx
         .state
         .canvas_bounds_from_terminal_viewport(ctx.viewport());
-    let mut layout = crate::layout::shared::shared_layout_from_state(
+    let mut layout = crate::layout::shared::live_layout_from_state(
         &ctx.state,
         (bounds.w.max(1.0) as u16, bounds.h.max(1.0) as u16),
     );

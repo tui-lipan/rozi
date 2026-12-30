@@ -23,7 +23,7 @@ Tiling behavior, animations, and keyboard flow take their cues from the
 - Move, swap, resize, float, minimize, or fullscreen panes.
 - [Move a running program to another session](sessions.md#move-a-running-pane-to-another-session) on the same machine.
 - Organize panes across nine workspaces.
-- [See panes from several sessions together](sessions.md#linked-workspace), including over SSH.
+- [Link a live pane](sessions.md#linked-workspace) from another workspace or session, including over SSH.
 - Save views and navigate by minimap on a [Spatial canvas](layouts-and-panes.md#spatial).
 - Use the mouse for focus, split resizing, floating pane movement, right-click menus, and overlay
   footer hints.

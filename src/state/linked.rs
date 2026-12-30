@@ -8,17 +8,25 @@ use super::{Attachment, AttachmentId, Pane, State};
 pub(crate) struct LinkedWorkspace {
     pub links: Vec<LinkedPaneRef>,
     pub restored: bool,
-    pub visible: bool,
     pub picking: bool,
-    pub selected: usize,
-    /// Input must be explicitly enabled again after a reconnect, even to the same process.
-    pub typing: Option<AttachmentId>,
-    pub fit: Option<(AttachmentId, LinkedPaneRef)>,
+    pub fits: std::collections::HashMap<LinkedPaneRef, crate::ops::linked_fit::Fit>,
+    next_id: u32,
 }
 
 impl LinkedWorkspace {
-    pub fn selected(&self) -> Option<&LinkedPaneRef> {
-        self.links.get(self.selected)
+    /// Count down from the popup slot, independently of server pane allocation.
+    /// Never reuse a tile id for a delayed input or clipboard callback.
+    pub fn allocate_id(&mut self, next_pane_id: PaneId) -> Option<PaneId> {
+        self.next_id = self.next_id.checked_add(1)?;
+        let id = crate::pane::id::POPUP_PANE_ID.checked_sub(self.next_id)?;
+        if id < next_pane_id {
+            return None;
+        }
+        Some(id)
+    }
+
+    pub(super) fn may_be_tile(&self, id: PaneId) -> bool {
+        id >= crate::pane::id::POPUP_PANE_ID.saturating_sub(self.next_id)
     }
 
     pub fn matches_pane(link: &LinkedPaneRef, pane: &Pane) -> bool {
@@ -26,20 +34,6 @@ impl LinkedWorkspace {
             && pane.pty_generation == link.generation
             && link.launch != 0
             && pane.link_launch == Some(link.launch)
-    }
-
-    pub fn includes(&self, attachment: &Attachment, id: PaneId, generation: Option<u64>) -> bool {
-        self.visible
-            && self.links.iter().any(|link| {
-                link.pane_id == id
-                    && generation.is_none_or(|g| g == link.generation)
-                    && attachment.session_instance.as_ref() == Some(&link.session_instance)
-                    && attachment
-                        .workspaces
-                        .iter()
-                        .flat_map(|ws| &ws.panes)
-                        .any(|pane| Self::matches_pane(link, pane))
-            })
     }
 
     pub fn can_type(attachment: &Attachment, pane: &Pane) -> bool {
@@ -82,6 +76,71 @@ impl State {
         Ok((epoch, attachment, pane))
     }
 
+    pub(crate) fn focused_link(&self) -> Option<&LinkedPaneRef> {
+        let (id, false) = self.focused_pane_target()? else {
+            return None;
+        };
+        self.current()
+            .active_workspace_ref()
+            .panes
+            .iter()
+            .find(|p| p.id == id && !p.closing)?
+            .linked
+            .as_ref()
+    }
+
+    pub(crate) fn has_linked_panes(&self) -> bool {
+        self.current()
+            .active_workspace_ref()
+            .panes
+            .iter()
+            .any(|p| !p.closing && p.linked.is_some())
+    }
+
+    fn visible_link_tiles(&self) -> impl Iterator<Item = (PaneId, &LinkedPaneRef)> {
+        let workspace = self.current().active_workspace_ref();
+        let full = workspace
+            .panes
+            .iter()
+            .find(|p| p.fullscreen && !p.closing && !p.minimized)
+            .map(|p| p.id);
+        let monocle = workspace.layout_kind == crate::layout::model::LayoutKind::Monocle;
+        workspace
+            .panes
+            .iter()
+            .filter(move |p| {
+                !p.closing
+                    && !p.minimized
+                    && full.is_none_or(|id| id == p.id)
+                    && (!monocle || p.floating || workspace.focused_pane == Some(p.id))
+            })
+            .filter_map(|p| Some((p.id, p.linked.as_ref()?)))
+    }
+
+    pub(crate) fn visible_links(&self) -> Vec<(PaneId, LinkedPaneRef)> {
+        self.visible_link_tiles()
+            .map(|(id, l)| (id, l.clone()))
+            .collect()
+    }
+
+    pub(crate) fn linked_source_visible(
+        &self,
+        attachment: &Attachment,
+        id: PaneId,
+        generation: Option<u64>,
+    ) -> bool {
+        self.visible_link_tiles().any(|(_, link)| {
+            link.pane_id == id
+                && generation.is_none_or(|g| g == link.generation)
+                && attachment.session_instance.as_ref() == Some(&link.session_instance)
+                && attachment
+                    .workspaces
+                    .iter()
+                    .flat_map(|w| &w.panes)
+                    .any(|pane| LinkedWorkspace::matches_pane(link, pane))
+        })
+    }
+
     pub(crate) fn background_visible(
         &self,
         epoch: AttachmentId,
@@ -94,46 +153,6 @@ impl State {
             || self
                 .background
                 .get(&epoch)
-                .is_some_and(|a| self.linked.includes(a, id, Some(generation)))
-    }
-}
-
-/// Keep each tile readable. Arrowing past the last tile on a small display turns a page.
-pub(crate) struct LinkedGrid {
-    pub cols: usize,
-    pub first: usize,
-    pub end: usize,
-    pub width: u16,
-    pub height: u16,
-}
-
-impl LinkedGrid {
-    pub fn new(links: &LinkedWorkspace, width: u16, height: u16) -> Self {
-        // Outer frame and two rows of footer hints.
-        let w = width.saturating_sub(2).max(1);
-        let h = height.saturating_sub(4).max(1);
-        let max_cols = usize::from(w / 22).max(1);
-        let max_rows = usize::from(h / 7).max(1);
-        let size = max_cols * max_rows;
-        let first = links.selected / size * size;
-        let end = (first + size).min(links.links.len());
-        let count = end.saturating_sub(first).max(1);
-        // Prefer near-square desktop tiles, accounting for the shape of a terminal cell.
-        let cols = ((count as f32 * f32::from(w) / (2.5 * f32::from(h)))
-            .sqrt()
-            .round() as usize)
-            .clamp(count.div_ceil(max_rows), max_cols.min(count));
-        let rows = count.div_ceil(cols);
-        Self {
-            cols,
-            first,
-            end,
-            width: w / cols as u16,
-            height: h / rows as u16,
-        }
-    }
-
-    pub fn inner(&self) -> (u16, u16) {
-        (self.width.saturating_sub(2), self.height.saturating_sub(2))
+                .is_some_and(|a| self.linked_source_visible(a, id, Some(generation)))
     }
 }

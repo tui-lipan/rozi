@@ -33,15 +33,11 @@ fn copy_fixture(name: &str, destination: &Path) {
 }
 
 fn extensions_root(root: &Path) -> PathBuf {
-    let store = if cfg!(windows) {
+    if cfg!(windows) {
         root.join("AppData/Local/rozi/extensions")
     } else {
         root.join("data/rozi/extensions")
-    };
-    // Create the shared store before a fixture can give it inherited Windows permissions.
-    rozi::config::extension_store_revision::ensure_control_dir_in(&store)
-        .expect("prepare private extension store");
-    store
+    }
 }
 
 fn mark_git_managed(extensions: &Path, id: &str) {

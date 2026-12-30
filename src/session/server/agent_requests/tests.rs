@@ -130,12 +130,15 @@ impl Rig {
 
     /// Pane `pane`'s integration publishes `text` as the answer to a turn.
     fn publish(&mut self, pane: PaneId, text: &str) {
-        let agent = self.agent(pane);
-        self.server.agent_responses.insert(
-            agent,
+        self.publish_read(pane, text, &[]);
+    }
+
+    fn publish_read(&mut self, pane: PaneId, text: &str, ids: &[&str]) {
+        self.server.store_agent_response(
+            self.agent(pane),
             None,
             AgentResponsePayload {
-                read_requests: Vec::new(),
+                read_requests: ids.iter().map(|id| id.to_string()).collect(),
                 text: text.into(),
                 turn_id: None,
                 source: AgentResponseSource::NativeHook,
@@ -3452,6 +3455,7 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
                 digested: Vec::new(),
                 mid_turn: false,
                 answers: Vec::new(),
+                receipts: HashMap::new(),
                 answers_seen: 0,
                 last_answer_id: None,
                 tracker: AgentTurnTracker::new(true, Some(protocol::AgentState::Idle), false, None),
@@ -4530,4 +4534,66 @@ fn hook_receipts_only_confirm_frames_typed_to_that_agent() {
     let json = serde_json::to_value(reply).unwrap();
     assert_eq!(json["text"], "Result");
     assert!(json.get("read_requests").is_none());
+}
+
+#[test]
+fn receipts_link_both_unseen_questions_to_the_same_turn() {
+    let mut rig = Rig::new(&[3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let a = info(rig.ask_now(3, "A"));
+    let b = info(rig.ask_now(3, "B"));
+    rig.publish(3, "Unrelated");
+    rig.publish_read(3, "AB", &[&a.id, &b.id]);
+    rig.set_state(3, DetectedAgentState::Idle);
+    for id in [a.id, b.id] {
+        let result = rig.request(&id);
+        assert_eq!(result.delivery, Some(AgentRequestDelivery::Read));
+        assert_eq!(result.response.unwrap().content.text, "AB");
+    }
+}
+
+#[test]
+fn receipts_keep_the_last_named_answer_across_digest_acknowledgements() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let question = info(rig.ask_now(3, "Question"));
+    rig.publish_read(3, "First", &[&question.id]);
+    let message = rig.message(2, 3, "Note");
+    let other = rig.message(2, 3, "Another note");
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    rig.server.pump_agent_requests();
+    rig.publish_read(3, "Together", &[&question.id, &message.id, &other.id]);
+    for _ in 0..MAX_RIDERS + 2 {
+        rig.publish(3, "Later");
+        rig.server.pump_agent_requests();
+    }
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(
+        rig.request(&question.id).response.unwrap().content.text,
+        "Together"
+    );
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Delivered);
+}
+
+#[test]
+fn receipts_do_not_resolve_ambiguity_for_an_unnamed_question() {
+    let mut rig = Rig::new(&[3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let unnamed = info(rig.ask_now(3, "Unnamed"));
+    let named = info(rig.ask_now(3, "Named"));
+    let lost = info(rig.ask_now(3, "Lost"));
+    rig.show(3, &unnamed.id);
+    rig.publish(3, "Unrelated");
+    rig.publish(3, "Maybe");
+    rig.publish_read(3, "Certain", &[&named.id]);
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(
+        rig.request(&named.id).response.unwrap().content.text,
+        "Certain"
+    );
+    assert_eq!(
+        rig.request(&unnamed.id).reason.as_deref(),
+        Some(AMBIGUOUS_ANSWER)
+    );
+    assert_eq!(rig.request(&lost.id).reason.as_deref(), Some(NOT_TAKEN));
 }

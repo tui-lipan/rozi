@@ -356,6 +356,8 @@ struct DeliverySlot {
     /// request, paired with its zero-based publication order in the run. Bounded to
     /// `MAX_RIDERS + 1` payloads even when many no-reply digests arrive mid-turn.
     answers: Vec<(usize, AgentResponse)>,
+    /// Latest response naming each question in this run. Several questions can share one answer.
+    receipts: HashMap<String, u64>,
     /// Total number of integration responses observed in this run, including discarded ones.
     answers_seen: usize,
     /// `response_id` of the latest integration response observed in this run.
@@ -618,6 +620,7 @@ impl AgentRequestStore {
         target: &protocol::AgentRef,
         session: Option<&str>,
         ids: &[String],
+        response_id: u64,
     ) {
         for stored in &mut self.requests {
             let info = &mut stored.info;
@@ -626,10 +629,25 @@ impl AgentRequestStore {
                     || info.to_native_session.as_deref() == session)
                 && matches!(
                     info.delivery,
-                    Some(AgentRequestDelivery::Typed | AgentRequestDelivery::Shown)
+                    Some(
+                        AgentRequestDelivery::Typed
+                            | AgentRequestDelivery::Shown
+                            | AgentRequestDelivery::Read
+                    )
                 )
                 && ids.contains(&info.id)
             {
+                if !info.no_reply
+                    && !stored.later
+                    && info.state == AgentRequestState::Active
+                    && let Some(slot) = self.slots.get_mut(target)
+                    && (slot.request == info.id || slot.request_riders().any(|id| id == info.id))
+                {
+                    slot.receipts.insert(info.id.clone(), response_id);
+                }
+                if info.delivery == Some(AgentRequestDelivery::Read) {
+                    continue;
+                }
                 info.delivery = Some(AgentRequestDelivery::Read);
                 info.updated_at_unix_ms = crate::runtime_metrics::unix_time_millis();
                 if info.no_reply && info.state == AgentRequestState::Active {
@@ -2445,7 +2463,10 @@ impl SessionServer {
         let open_indices: Vec<_> = positions
             .into_iter()
             .enumerate()
-            .filter_map(|(i, id)| id.filter(|id| self.settles_in_run(id)).map(|_| i))
+            .filter_map(|(i, id)| {
+                id.filter(|id| self.settles_in_run(id))
+                    .map(|id| (i, slot.receipts.get(id).copied()))
+            })
             .collect();
 
         let slot = slot_mut(&mut self.agent_requests, target);
@@ -2469,7 +2490,14 @@ impl SessionServer {
         while slot.answers.len() > max_keep {
             let wanted: Vec<usize> = open_indices
                 .iter()
-                .map(|&index| (slot.answers_seen + index).saturating_sub(count))
+                .filter_map(|&(index, receipt)| match receipt {
+                    Some(id) => slot
+                        .answers
+                        .iter()
+                        .find(|(_, answer)| answer.response_id == id)
+                        .map(|(seq, _)| *seq),
+                    None => Some((slot.answers_seen + index).saturating_sub(count)),
+                })
                 .collect();
             let min_wanted = wanted.iter().copied().min().unwrap_or(0);
             let drop_pos = slot
@@ -2697,20 +2725,31 @@ impl SessionServer {
                 continue;
             }
             let (req_state, req_reason, mut response) = if published {
-                // An unseen follow-up may still have run. Count the frames from this
-                // question to the end both ways, since only later frames can shift it.
-                let trailing = slot
-                    .riders
-                    .iter()
-                    .rev()
-                    .take_while(|rider| rider.request_id() != Some(id))
-                    .count();
-                let wanted = slot.answers_seen.saturating_sub(count - index);
-                let including_unseen = slot.answers_seen.saturating_sub(trailing + 1);
-                match slot.answers.iter().find(|(seq, _)| *seq == wanted) {
-                    _ if wanted != including_unseen => (
-                        AgentRequestState::Failed, Some(AMBIGUOUS_ANSWER.into()), None,
-                    ),
+                let answer = if let Some(named) = slot.receipts.get(id) {
+                    slot.answers
+                        .iter()
+                        .find(|(_, answer)| answer.response_id == *named)
+                } else {
+                    // An unseen follow-up may still have run. Only later frames can shift this answer.
+                    let trailing = slot
+                        .riders
+                        .iter()
+                        .rev()
+                        .take_while(|rider| rider.request_id() != Some(id))
+                        .count();
+                    let wanted = slot.answers_seen.saturating_sub(count - index);
+                    if wanted != slot.answers_seen.saturating_sub(trailing + 1) {
+                        let info = self.agent_requests.info_mut(id).unwrap();
+                        settle(
+                            info,
+                            AgentRequestState::Failed,
+                            Some(AMBIGUOUS_ANSWER.into()),
+                        );
+                        continue;
+                    }
+                    slot.answers.iter().find(|(seq, _)| *seq == wanted)
+                };
+                match answer {
                     Some((_, response)) => {
                         (AgentRequestState::Answered, None, Some(response.clone()))
                     }
@@ -3105,6 +3144,7 @@ impl SessionServer {
                     digested: Vec::new(),
                     mid_turn: busy,
                     answers: Vec::new(),
+                    receipts: HashMap::new(),
                     answers_seen: 0,
                     last_answer_id: None,
                     // A busy agent's turn ends the first time it stops.

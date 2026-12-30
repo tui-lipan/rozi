@@ -182,9 +182,9 @@ impl AgentResponseStore {
         reference: AgentRef,
         native_session: Option<String>,
         content: AgentResponsePayload,
-    ) {
+    ) -> Option<u64> {
         if self.contains_turn(&reference, &native_session, &content) {
-            return;
+            return None;
         }
         self.generation += 1;
         let entries = self.entries.entry(reference).or_default();
@@ -199,6 +199,7 @@ impl AgentResponseStore {
             entries.pop_front();
         }
         self.evict_oldest();
+        Some(self.generation)
     }
     fn contains_turn(
         &self,
@@ -298,16 +299,16 @@ impl super::SessionServer {
         mut response: AgentResponsePayload,
     ) {
         let ids = std::mem::take(&mut response.read_requests);
-        if !ids.is_empty()
-            && !self
-                .agent_responses
-                .contains_turn(&reference, &native_session, &response)
+        if ids.is_empty() {
+            self.agent_responses
+                .insert(reference, native_session, response);
+        } else if let Some(response_id) =
+            self.agent_responses
+                .insert(reference.clone(), native_session.clone(), response)
         {
             self.agent_requests
-                .mark_read(&reference, native_session.as_deref(), &ids);
+                .mark_read(&reference, native_session.as_deref(), &ids, response_id);
         }
-        self.agent_responses
-            .insert(reference, native_session, response);
     }
 
     pub(super) fn store_published_responses(

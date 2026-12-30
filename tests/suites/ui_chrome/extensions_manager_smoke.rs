@@ -155,7 +155,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         }
         let checking = frame(&mut backend);
         // The running check spins on its row beside the version; the tab only counts results.
-        assert!(!checking.contains("Installed ·"), "{checking}");
+        assert!(!checking.contains('↑'), "{checking}");
         let row = checking
             .lines()
             .find(|line| line.contains("fixture-direct"))
@@ -179,7 +179,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         let list = frame(&mut backend);
         assert!(list.contains("Active"), "{list}");
         assert!(list.contains("fixture-direct"), "{list}");
-        assert!(list.contains("· 1 update"), "{list}");
+        assert!(list.contains(" ↑1"), "{list}");
         assert!(list.contains("0.2.1 → 0.2.2 · git"), "{list}");
         let (original, fixture) = {
             let state = backend.state().extensions.as_ref().unwrap();
@@ -1416,6 +1416,7 @@ fn extensions_manager_checks_and_updates_every_git_installation() {
             .update_checks
             .insert("update-beta".to_string(), available());
         let two = frame(&mut backend);
+        assert!(two.contains(" ↑2"), "{two}");
         assert!(two.contains("update all Ctrl+Y"), "{two}");
 
         // A run in progress: each row settles when its own update finishes. The run itself

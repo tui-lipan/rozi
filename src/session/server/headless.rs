@@ -1936,6 +1936,9 @@ impl SessionServer {
                     completions: runtime.completions,
                     answered: runtime.answered,
                     seen: runtime.seen,
+                    held: runtime.held,
+                    awaiting: runtime.awaiting,
+                    helper: runtime.helper,
                     cwd: protocol::occupant_cwd(
                         &pane.runtime.rows,
                         runtime.reference.slot.as_ref(),

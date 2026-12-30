@@ -1,5 +1,6 @@
-//! Read-only copies of asks sent to other sessions. They never enter the delivery queue,
-//! answer waits, or participate in the receiving server's request-id namespace.
+//! Read-only copies of asks sent to other sessions. They never enter the delivery queue
+//! or participate in the receiving server's request-id namespace. The asker can await its
+//! own copy, which is how its session knows that it still waits for the answer.
 use super::*;
 use crate::control::{AgentDestination, ControlCommand, ControlRequest};
 use crate::session::headless::{SessionControlConnection, SessionControlError};
@@ -53,7 +54,7 @@ fn valid_request_id(id: &str) -> bool {
 
 // Request and conversation ids are unique only on the server that minted them.
 fn key(info: &AgentRequestInfo, id: &str) -> String {
-    format!("sent/{}/{id}", info.to.pane.session_instance)
+    crate::control::sent_request_id(&info.to.pane.session_instance, id)
 }
 
 impl SessionServer {

@@ -217,7 +217,7 @@ Press `Ctrl+A`, then `[` to enter copy mode. It lets you move a cursor with the 
 text, jump between shell prompts, and copy the last command's output. Press `/` in copy mode to
 search the focused pane. See [Keybindings](keybindings.md#copy-mode) for every key. The copy-mode
 cursor is your terminal's own cursor, in its usual shape. With the
-[cursor trail](configuration.md#cursor-trail) in `"jump"` mode, a smear follows its long moves.
+[cursor trail](configuration.md#cursor-trail) set to `"jump"` or `"jumps-only"`, a smear follows its long moves.
 The cursor starts where the shell's cursor is. If you entered copy mode while scrolled back and that
 spot is below the view, the cursor starts at the bottom row of what you are looking at instead.
 

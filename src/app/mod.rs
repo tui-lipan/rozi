@@ -683,6 +683,17 @@ impl Component for AppRoot {
     }
 
     fn on_focus_changed(&mut self, change: &FocusChanged, ctx: &mut Context<Self>) -> Update {
+        // The jump trigger includes changes of focus. Initial focus and a keyed widget
+        // moving under a different parent must leave the next real jump alone.
+        if ctx.state.config.animations.cursor_trail.mode
+            == crate::layout::anim::CursorTrailMode::JumpsOnly
+            && ctx.cursor_trail().is_some()
+            && let Some(old) = &change.old
+            && let Some(new) = &change.new
+            && (old.key.is_none() || old.key != new.key)
+        {
+            ctx.skip_cursor_trail();
+        }
         if let Some(msg) = framework_focus_message(change) {
             ctx.link().send(msg);
         }

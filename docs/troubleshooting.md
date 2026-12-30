@@ -117,7 +117,7 @@ A temporary session closes when you leave it untouched, when you switch away bef
 seconds after its last client disconnects. After a crash, it appears as `ephemeral` in Sessions
 during those 45 seconds.
 
-To keep a temporary session, name it with `Ctrl+A`, then `S`. The server, panes, and processes keep
+To keep a temporary session, name it with `Ctrl+B`, then `S`. The server, panes, and processes keep
 running under the new name. See
 [Recover a temporary session](sessions.md#recover-a-temporary-session).
 
@@ -168,21 +168,21 @@ The host terminal or desktop keeps some chords for itself, and those never reach
 Terminal and the classic console use `Alt+Enter` for fullscreen and `Alt+Space` for the window menu.
 Many desktops reserve `Super`, and Windows intercepts most Windows-key chords.
 
-Use the prefix form instead (`Ctrl+A`, then the command key), unbind the shortcut in your terminal,
+Use the prefix form instead (`Ctrl+B`, then the command key), unbind the shortcut in your terminal,
 or rebind the rozi command under `[keys]`. See
 [Platform caveats](keybindings.md#platform-caveats).
 
-### A program in a pane never receives `Ctrl+A` or an `Alt` chord
+### A program in a pane never receives `Ctrl+B` or an `Alt` chord
 
 rozi takes the prefix and the held-modifier chords before the pane sees them.
 
-- Press `Ctrl+A` twice to send a literal `Ctrl+A`.
-- Move the prefix, for example `[input] prefix = "ctrl-b"`.
+- Press `Ctrl+B` twice to send a literal `Ctrl+B`.
+- Move the prefix, for example `[input] prefix = "ctrl-a"`.
 - Set `[input] modifier_shortcuts = false` to send held-modifier chords to the pane. Prefix
   commands keep working.
 
 `Ctrl+C`, by contrast, always goes to the focused pane and never quits rozi. To leave, press
-`Ctrl+A`, then `q`; named sessions keep running. See
+`Ctrl+B`, then `q`; named sessions keep running. See
 [Prefix and held modifier](keybindings.md#prefix-and-held-modifier) and
 [Leave rozi](sessions.md#leave-rozi).
 

@@ -12,7 +12,7 @@
 # SCENE.sh is sourced once the UI is attached, with the lab environment, `ROZI=1`, and the UI's
 # `ROZI_SOCKET` exported, so plain `rozi split`, `rozi run-action`, and `rozi send-keys` drive it.
 # It may also call:
-#   keys KEY...    type into the UI, as `rozi send-keys` reads keys (`C-a`, `Enter`, `Escape`, text)
+#   keys KEY...    type into the UI, as `rozi send-keys` reads keys (`C-b`, `Enter`, `Escape`, text)
 #   settle MS      wait for the UI to finish drawing
 #   bin NAME BODY  write an executable stub NAME on the lab PATH with BODY as its script
 # and read $LAB, $DEMO (a project directory to start panes in), $EXTENSION, and $ROZI_BIN. A scene

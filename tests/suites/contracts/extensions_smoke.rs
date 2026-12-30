@@ -100,7 +100,7 @@ fn discovered_extension_command_is_registered_and_dispatched_inner() {
 
     backend
         .send_key(KeyEvent::new(
-            KeyCode::Char('a'),
+            KeyCode::Char('b'),
             KeyMods {
                 ctrl: true,
                 ..KeyMods::NONE

@@ -254,7 +254,7 @@ fn an_unbound_key_after_the_prefix_reaches_no_pane() {
         backend.focus_next();
         while rx.try_recv().is_ok() {}
 
-        let prefix = key(KeyCode::Char('a'), KeyMods::CTRL);
+        let prefix = key(KeyCode::Char('b'), KeyMods::CTRL);
         backend.send_key(prefix).expect("prefix enters chord");
         // `y` is deliberately unbound as a prefix chord: nothing should reach the pane.
         backend
@@ -304,7 +304,7 @@ fn an_unbound_key_after_the_prefix_reaches_no_pane() {
 }
 
 #[test]
-fn double_prefix_forwards_one_prefix_key() {
+fn ctrl_a_reaches_the_pane_and_double_prefix_forwards_one_ctrl_b() {
     use crate::session::client::{ClientOutbound, SessionClient};
     use tui_lipan::TestBackend;
 
@@ -326,7 +326,10 @@ fn double_prefix_forwards_one_prefix_key() {
         backend.focus_next();
         while rx.try_recv().is_ok() {}
 
-        let prefix = key(KeyCode::Char('a'), KeyMods::CTRL);
+        let prefix = key(KeyCode::Char('b'), KeyMods::CTRL);
+        backend
+            .send_key(key(KeyCode::Char('a'), KeyMods::CTRL))
+            .expect("Ctrl+A goes directly to the pane");
         backend.send_key(prefix).expect("first prefix enters chord");
         backend
             .send_key(prefix)
@@ -339,16 +342,14 @@ fn double_prefix_forwards_one_prefix_key() {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            inputs,
-            vec![ClientOutbound::PaneInput {
-                latency_sensitive: true,
-                pane_id: 1,
-                local: false,
-                generation: 0,
-                bytes: vec![1],
-            }]
-        );
+        let pane_input = |byte| ClientOutbound::PaneInput {
+            latency_sensitive: true,
+            pane_id: 1,
+            local: false,
+            generation: 0,
+            bytes: vec![byte],
+        };
+        assert_eq!(inputs, [pane_input(0x01), pane_input(0x02)]);
     });
 }
 

@@ -1754,13 +1754,13 @@ mod palette_alias_tests {
     fn scheme_rows_lead_global_and_all_without_a_group() {
         let rows = scheme_rows(&crate::config::InputConfig::default());
         assert_eq!(rows[0].section, HelpSection::Scheme);
-        assert_eq!(rows[0].keys, "Ctrl+A");
+        assert_eq!(rows[0].keys, "Ctrl+B");
         assert_eq!(rows[0].label, "Prefix · then key");
         assert_eq!(rows[1].label, "Mod · hold + key");
         assert_eq!(rows[1].keys, "Alt");
         assert!(!rows[0].overridden);
         assert!(!rows[1].overridden);
-        assert_eq!(rows[0].default_keys, "Ctrl+A");
+        assert_eq!(rows[0].default_keys, "Ctrl+B");
         assert_eq!(rows[1].default_keys, "Alt");
         let global = filtered_help_groups(rows.clone(), HelpTab::Global, "");
         assert_eq!(global[0].0, HelpSection::Scheme);
@@ -1805,14 +1805,14 @@ mod palette_alias_tests {
     #[test]
     fn scheme_rows_mark_non_default_prefix_and_mod_as_overrides() {
         let input = crate::config::InputConfig {
-            prefix: tui_lipan::KeyBinding::from_str("ctrl-b").unwrap(),
+            prefix: tui_lipan::KeyBinding::from_str("ctrl-a").unwrap(),
             modifier: crate::config::WmModifier::Super,
             ..crate::config::InputConfig::default()
         };
         let rows = scheme_rows(&input);
-        assert_eq!(rows[0].keys, "Ctrl+B");
+        assert_eq!(rows[0].keys, "Ctrl+A");
         assert!(rows[0].overridden);
-        assert_eq!(rows[0].default_keys, "Ctrl+A");
+        assert_eq!(rows[0].default_keys, "Ctrl+B");
         assert_eq!(rows[1].keys, "Super");
         assert!(rows[1].overridden);
         assert_eq!(rows[1].default_keys, "Alt");
@@ -1875,7 +1875,7 @@ mod row_fit_tests {
             "Move focus left",
         );
         row.overridden = true;
-        row.default_keys = "Ctrl+A h".into();
+        row.default_keys = "Ctrl+B h".into();
         let line = rendered(&row);
         assert!(line.ends_with("Move focus left"), "{line}");
         let keys = line.split("  Move").next().unwrap_or_default();

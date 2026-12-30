@@ -4,14 +4,14 @@ This page covers how to open, arrange, and resize panes, how each layout places 
 workspaces, floating panes, popups, and the scratchpad fit around the layout. For what panes,
 workspaces, and layouts are, see [Core concepts](core-concepts.md#panes-workspaces-and-layouts).
 
-Each workspace has its own layout. The default is Dwindle. Press `Ctrl+A`, then `m` to cycle
+Each workspace has its own layout. The default is Dwindle. Press `Ctrl+B`, then `m` to cycle
 layouts, or use the `M` command key to open **Layouts**, which previews each one. Press `Ctrl+F` in
 **Layouts** to make the highlighted layout the default for new workspaces. Profiles can set a layout
 per workspace; see [Profiles](profiles.md).
 
 ## Work with panes
 
-Press these command keys after the `Ctrl+A` prefix, or hold `Alt` while pressing them. See
+Press these command keys after the `Ctrl+B` prefix, or hold `Alt` while pressing them. See
 [Keybindings](keybindings.md) for the full reference.
 
 | Task | Command key |
@@ -150,7 +150,7 @@ To maximize one pane briefly without changing the workspace layout, use fullscre
 
 ### Spatial
 
-Press `Ctrl+A`, then `M` and choose **Spatial**. The first time, panes spread out from their
+Press `Ctrl+B`, then `M` and choose **Spatial**. The first time, panes spread out from their
 current positions, keeping their sizes. Monocle panes spread into a grid. You can switch to another
 layout and come back to the same places.
 
@@ -172,7 +172,7 @@ Borderless tiles still scroll with the mouse wheel and keep the last column for 
 In `rozi-desktop` tiles look like floating panes, with rounded corners, a shadow and the same
 [opacity settings](configuration.md#desktop), and the canvas follows the pointer smoothly.
 
-Press `Ctrl+A`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
+Press `Ctrl+B`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
 and press `Enter` to work in it. The overview shows pane titles and status. In a terminal it shows
 rows around each cursor at normal text size. In `rozi-desktop` use `+` and `-` to zoom.
 Panning and zooming keep programs at their original sizes. A zoomed-out tile receives no typing

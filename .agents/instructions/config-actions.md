@@ -13,7 +13,7 @@
   modifier. A key that needs no prefix, such as `Shift+PageUp`, is a literal chord from
   `binding_exprs` (see `scroll_binding` and `zoom_bindings`). Adding a bound action changes the
   row count `help_filter_uses_picker_style_body_chrome` expects.
-- Every bindable action appears in the Keybindings dialog (`Ctrl+A ?`). Its Global, Modes, Unbound
+- Every bindable action appears in the Keybindings dialog (`Ctrl+B ?`). Its Global, Modes, Unbound
   and All tabs show and change every key and write `[keys]`. A command with no default key is
   found and bound there, so it needs no palette row to be discoverable.
 - A catalog entry's `PaletteListing` says where the palette offers it. `Listed` is a row while

@@ -57,7 +57,7 @@ screenshots = ["docs/screenshot.webp"]
 
 A scene is a Bash fragment sourced once the UI is attached, from `$DEMO` (`~/src/demo` in the lab).
 It drives rozi through public commands (`rozi split`, `rozi focus`, `rozi run-action`) and the
-helpers `keys` (keys as `rozi send-keys` reads them: `C-a`, `Enter`, `Escape`, or text), `settle MS`, and `bin NAME BODY`, which
+helpers `keys` (keys as `rozi send-keys` reads them: `C-b`, `Enter`, `Escape`, or text), `settle MS`, and `bin NAME BODY`, which
 puts an executable stub on the lab `PATH`. `$EXTENSION` is the extension directory, `$LAB` the lab.
 
 - **Stage everything.** Never show real conversations, accounts, repositories, paths, or hosts.
@@ -69,7 +69,7 @@ puts an executable stub on the lab `PATH`. `$EXTENSION` is the extension directo
   small fake server started in the background. Reuse the fakes your tests already have. The stub
   must keep the program name rozi reads: let the script itself wait (`while read -r _; do :; done`)
   rather than `exec` into another program.
-- **Lay out before drawing.** Open the sidebar (`keys C-a b`) and split panes first, then start a
+- **Lay out before drawing.** Open the sidebar (`keys C-b b`) and split panes first, then start a
   program that draws at its pane's width, or it draws for the old width and rozi reflows it.
 - **Run `cd` as its own command.** The pane title follows the prompt's directory report, which
   happens at the next prompt, not inside `cd dir && program`.

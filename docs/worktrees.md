@@ -10,7 +10,7 @@ This page covers the **Worktrees** picker, creating, removing, and unlocking che
 
 ## Open a worktree
 
-Open **Worktrees** from the command palette (`Ctrl+A`, then `p`) while a pane is focused in a Git
+Open **Worktrees** from the command palette (`Ctrl+B`, then `p`) while a pane is focused in a Git
 repository, or use the sidebar's [Worktrees tab](sidebar.md#worktrees), which lists the same
 checkouts. The palette lists **Worktrees** only while the focused pane is in a Git repository.
 **Worktrees** has no default command key.

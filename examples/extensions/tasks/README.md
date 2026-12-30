@@ -9,9 +9,9 @@ source. It uses the Python standard library, the `rozi` CLI, and nothing else.
 
 ## What it gives you
 
-- `tasks.run` (`Ctrl+A x t`) — a picker of every task in the project, grouped by source, with the
+- `tasks.run` (`Ctrl+B x t`) — a picker of every task in the project, grouped by source, with the
   last task you ran marked active. `Ctrl+R` rescans without closing.
-- `tasks.repeat` (`Ctrl+A x .`) — run the last task again, in the project it came from.
+- `tasks.repeat` (`Ctrl+B x .`) — run the last task again, in the project it came from.
 - A **Tasks** sidebar tab listing the runnable command for each task under section headers,
   refreshed every 30 seconds. Clicking one types it into the focused pane without a newline, so you
   read it before pressing Enter. A command tab can only `send` the row it was clicked on, so the

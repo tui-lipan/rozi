@@ -99,11 +99,11 @@ pane.
    ```
 
 2. Make it executable with `chmod +x ~/.config/rozi/scripts/yazi-router`.
-3. Bind it to `Ctrl+A`, then `Shift+E`:
+3. Bind it to `Ctrl+B`, then `Shift+E`:
 
    ```toml
    [keys]
-   "ctrl-a shift-e" = { popup = "~/.config/rozi/scripts/yazi-router", keep_open = false }
+   "ctrl-b shift-e" = { popup = "~/.config/rozi/scripts/yazi-router", keep_open = false }
    ```
 
 The script writes Yazi's choice to a private temporary file, removes it on exit, and passes the
@@ -406,12 +406,12 @@ label = "Pick Git branch"
 exec = ["{extension_dir}/scripts/branch-picker"]
 ```
 
-The command's ID is `git-tools.pick-branch`. Bind it to `Ctrl+A`, then `b`, like any other
+The command's ID is `git-tools.pick-branch`. Bind it to `Ctrl+B`, then `b`, like any other
 action:
 
 ```toml
 [keys]
-"git-tools.pick-branch" = "ctrl-a b"
+"git-tools.pick-branch" = "ctrl-b b"
 ```
 
 See [Write an extension](writing-extensions.md) for manifests and services, and

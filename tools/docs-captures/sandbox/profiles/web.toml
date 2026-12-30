@@ -29,7 +29,7 @@ command = "eza --tree --level 2 --icons=always --color=always src | head -40"
 id = 3
 name = "docs"
 cwd = "~/src/rozi"
-command = "bat --style=plain --color=always --paging=never --theme=ansi docs/getting-started.md"
+command = "sed '/^</d' docs/getting-started.md | bat --language=md --style=plain --color=always --paging=never --theme=ansi"
 
 [[workspaces.panes]]
 id = 4

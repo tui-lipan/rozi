@@ -950,7 +950,7 @@ mod tests {
             send_hosted_key(&mut app, KeyCode::Char('+'), KeyMods::CTRL);
             assert_eq!(given(), [13.0]);
 
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             key(&mut app, KeyCode::Char('p'));
             text(&mut app, "settings");
             key(&mut app, KeyCode::Enter);
@@ -1002,7 +1002,7 @@ mod tests {
             let mut hosted = hosted_test_app(false, 1);
             let send = send_hosted_key;
             let prefix =
-                |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('a'), KeyMods::CTRL);
+                |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('b'), KeyMods::CTRL);
             let command = |app: &mut HostedApp<AppRoot>, ch| {
                 prefix(app);
                 send(app, KeyCode::Char(ch), KeyMods::NONE);
@@ -1127,7 +1127,7 @@ mod tests {
                 app.advance_clock(Duration::from_millis(600));
                 app.advance().expect("settle startup");
                 present_hosted_frame(&mut app);
-                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
                 app.dispatch(HostEvent::Key(KeyEvent::new(
                     KeyCode::Char('p'),
                     KeyMods::NONE,
@@ -1179,7 +1179,7 @@ mod tests {
                 }
                 send_hosted_key(app, KeyCode::Enter, KeyMods::NONE);
             };
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('p'), KeyMods::NONE);
             type_text(&mut app, "Settings");
             for ch in "titlebar layout".chars() {
@@ -1476,7 +1476,7 @@ mod tests {
                     app.presented(generation, PresentOutcome::Presented);
                 }
                 let toggle_fullscreen = |app: &mut HostedApp<AppRoot>| {
-                    send_hosted_key(app, KeyCode::Char('a'), KeyMods::CTRL);
+                    send_hosted_key(app, KeyCode::Char('b'), KeyMods::CTRL);
                     send_hosted_key(app, KeyCode::Char('f'), KeyMods::NONE);
                 };
                 toggle_fullscreen(&mut app);
@@ -3899,8 +3899,8 @@ mod tests {
                     .collect::<Vec<_>>()
             };
 
-            // Invoke prefix paste (`Ctrl+A` then `v`), leaving the host reply pending.
-            send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
+            // Invoke prefix paste (`Ctrl+B` then `v`), leaving the host reply pending.
+            send_hosted_key(&mut hosted, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
             assert_eq!(
                 host.pending.borrow().len(),
@@ -4137,7 +4137,7 @@ mod tests {
 
             // 1. Open Command Palette with Fade: verify GPU surface, see-through fade opacity,
             // rounded corners, soft shadow, and GPU backdrop dim.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             app.dispatch(HostEvent::Key(KeyEvent::new(
                 KeyCode::Char('p'),
                 KeyMods::NONE,
@@ -4331,10 +4331,10 @@ mod tests {
             app.advance().expect("settle after drag");
             present_hosted_frame(&mut app);
 
-            // 4. Toggle floating on pane 1 (`Ctrl+A t`), settle the lift-off animation, verify
+            // 4. Toggle floating on pane 1 (`Ctrl+B t`), settle the lift-off animation, verify
             // floating drag is pixel-smooth, then resize its UpperLeft corner pixel-by-pixel
             // across a full cell height and verify the bottom edge pixel never flickers.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('t'), KeyMods::NONE);
             let mut resized_float_frames = 0;
             for _ in 0..10 {
@@ -4545,7 +4545,7 @@ mod tests {
             }
 
             // Focus leaves the floating pane: it turns translucent.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('l'), KeyMods::NONE);
             {
                 let unfocused = settle_frames(&mut app, "without focus");
@@ -4556,7 +4556,7 @@ mod tests {
                     unfocused.opacity
                 );
             }
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('h'), KeyMods::NONE);
             app.advance_clock(Duration::from_millis(300));
             app.advance().expect("refocus float");
@@ -4565,7 +4565,7 @@ mod tests {
             // A workspace slide moves the whole page on one surface; the floating pane on it
             // keeps its own surface, shadow and all, for the whole slide.
             for (digit, settle) in [('2', false), ('1', true)] {
-                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
                 send_hosted_key(&mut app, KeyCode::Char(digit), KeyMods::NONE);
                 let mut sliding_frames = 0;
                 for _ in 0..12 {
@@ -4698,7 +4698,7 @@ mod tests {
 
             // Pinning a tiled pane moves it to the pinned layer. Its surface starts afresh there,
             // and must glide over from the tile rather than jump.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('l'), KeyMods::NONE);
             app.advance_clock(Duration::from_millis(300));
             app.advance().expect("focus tile");
@@ -4722,7 +4722,7 @@ mod tests {
                 drop(frame);
                 app.presented(generation, PresentOutcome::Presented);
             }
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('T'), KeyMods::SHIFT);
             let mut pinned_origins = Vec::new();
             for _ in 0..20 {

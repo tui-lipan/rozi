@@ -1,19 +1,19 @@
 # Keybindings
 
 This page lists rozi's default keys and explains how to change them. To see the keys currently in
-effect, including your overrides, press `Ctrl+A`, then `?` to open the **Keybindings** overlay. You
+effect, including your overrides, press `Ctrl+B`, then `?` to open the **Keybindings** overlay. You
 can edit bindings there or under `[keys]` in `config.toml`.
 
 ## Prefix and held modifier
 
 Every command key in the tables below works in two ways by default:
 
-- Press the prefix `Ctrl+A`, release it, then press the command key.
+- Press the prefix `Ctrl+B`, release it, then press the command key.
 - Hold `Alt` and press the command key.
 
-For example, close a pane with `Ctrl+A`, then `w`, or with `Alt+W`.
+For example, close a pane with `Ctrl+B`, then `w`, or with `Alt+W`.
 
-- Press `Ctrl+A` twice to send a literal `Ctrl+A` to the focused pane.
+- Press `Ctrl+B` twice to send a literal `Ctrl+B` to the focused pane.
 - `Esc` cancels a pending prefix.
 - A key with no binding ends prefix mode and is not sent to the pane.
 - Holding a command key runs the command once. **Grow split**, **Shrink split**, `send` bindings,
@@ -478,8 +478,8 @@ An explicit chord replaces both the prefix and the held-modifier forms:
 
 ```toml
 [keys]
-spawn = "ctrl-b c"
-quit = "ctrl-a d"
+spawn = "ctrl-a c"
+quit = "ctrl-b d"
 ```
 
 Use `add` to keep the defaults and add another binding:
@@ -497,9 +497,9 @@ the prefix or modifier:
 
 ```toml
 [keys]
-spawn = "prefix:enter"      # Ctrl+A Enter, and Ctrl+B Enter after a prefix change
+spawn = "prefix:enter"      # Ctrl+B Enter, and Ctrl+A Enter after a prefix change
 copy-mode = "mod:b"         # Alt+B, dormant while modifier_shortcuts is off
-quit = "ctrl-a d"           # always Ctrl+A D
+quit = "ctrl-b d"           # always Ctrl+B D
 ```
 
 ### Bind the wheel or a mouse button
@@ -522,7 +522,7 @@ sessions = { add = "mouseback" }
 | `mouse10`, `mouse11` | Two more buttons some mice have |
 
 - A bare wheel follows the prefix and modifier scheme like any other command key, so scrolling keeps
-  working: `wheelup` means `Ctrl+A WheelUp` and `Alt+WheelUp`.
+  working: `wheelup` means `Ctrl+B WheelUp` and `Alt+WheelUp`.
 - A mouse button works on its own. Write `scheme:mouseback`, `prefix:mouseback` or `mod:mouseback`
   to make it follow the scheme.
 - A bound button or wheel runs its command wherever the pointer is, and the program in the pane does
@@ -552,7 +552,7 @@ Type to filter the list; the search field keeps focus while you navigate.
 | `Esc` | Close |
 
 <CaptureGallery mode="steps" title="Keybindings">
-<img src="./assets/captures/keys-find.webp" alt="The Keybindings overlay filtered to new pane, with the New pane command selected" data-label="Find the command" data-caption="Ctrl+A, then ?, opens Keybindings. Typing new pane narrows the list to the command.">
+<img src="./assets/captures/keys-find.webp" alt="The Keybindings overlay filtered to new pane, with the New pane command selected" data-label="Find the command" data-caption="Ctrl+B, then ?, opens Keybindings. Typing new pane narrows the list to the command.">
 <img src="./assets/captures/keys-record.webp" alt="The recording card showing the chord Ctrl+Alt+N as the new key" data-label="Press the new key" data-caption="Enter starts recording. Pressing Ctrl+Alt+N shows the chord on the card before anything is saved.">
 <img src="./assets/captures/keys-conflict.webp" alt="The recording card warning that Alt+W is already bound to Close pane" data-label="See conflicts" data-caption="A key that is already taken says so. Here Alt+W already closes the pane, so the card asks before taking it.">
 <img src="./assets/captures/keys-saved.webp" alt="The Keybindings list showing New pane bound to Ctrl+Alt+N" data-label="Saved" data-caption="Enter saves the binding to config.toml, and it works at once. The row shows the new chord next to the default.">
@@ -596,7 +596,7 @@ You cannot take the prefix key for a command this way. Change Prefix first.
   back on.
 
 Every command key that follows the scheme moves with the new Prefix or Mod. Literal chords such as
-`ctrl-a q` stay as written. If some literal chords use the old Prefix or Mod, the card counts them,
+`ctrl-b q` stay as written. If some literal chords use the old Prefix or Mod, the card counts them,
 and `Tab` offers to convert them to `prefix:` or `mod:` forms so they move too. Nothing is converted
 unless you turn that on.
 
@@ -662,7 +662,7 @@ application receives them.
 
 Windows Terminal and the classic console also intercept some `Alt` chords: `Alt+Enter` toggles
 fullscreen, and `Alt+Space` opens the window menu. Other host bindings can collide with rozi's
-held-modifier shortcuts. To avoid this, use the `Ctrl+A` prefix, unbind the host keys you want rozi
+held-modifier shortcuts. To avoid this, use the `Ctrl+B` prefix, unbind the host keys you want rozi
 to receive, or rebind the commands under `[keys]`.
 
 On Windows, `Ctrl+C` reaches the focused pane, and closing the console window detaches the client.

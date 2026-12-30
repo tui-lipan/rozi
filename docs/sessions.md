@@ -78,7 +78,7 @@ Remote hosts use the same session commands. See [Remote sessions](remote.md).
 
 ## Use the session picker
 
-Press `Ctrl+A`, then `s` to open **Sessions**, or click the session badge in the workbar.
+Press `Ctrl+B`, then `s` to open **Sessions**, or click the session badge in the workbar.
 
 <CaptureGallery title="rozi">
 <img src="./assets/captures/session-picker.webp" alt="The session picker listing the running sessions api, docs, and infra with their pane counts" data-caption="Sessions lists every running and restorable session. Type to filter, Enter to attach, or type a new name and press Ctrl+N.">
@@ -224,7 +224,7 @@ session or between local and SSH sessions.
 
 1. If the pane is in another session, open that session in the same window first.
    Switch to the workspace where you want the link.
-2. Press `Ctrl+A`, then `p` and choose **Link pane from session…**.
+2. Press `Ctrl+B`, then `p` and choose **Link pane from session…**.
 3. Search by session or pane title and press `Enter`. The new tile sits alongside your other panes.
    Focus it to type, paste or use the mouse. The source session controls who can send input.
 
@@ -260,7 +260,7 @@ or [save a named set of links](control.md#linked-workspaces) to share with anoth
 
 ## Go to an agent
 
-Press `Ctrl+A`, then `a` to open **Agents**. It lists agents, not every Activity row: detected
+Press `Ctrl+B`, then `a` to open **Agents**. It lists agents, not every Activity row: detected
 coding agents, agents that report their own state, and rows from a publisher that declared itself
 an agent. It covers the current session, other running named local sessions, and every
 [connected host](remote.md#connected-host-monitoring), in sections: **Needs you** (agents waiting
@@ -351,7 +351,7 @@ keeps one such connection. Force-killing any of those processes can still end th
 
 ## Name or rename a session
 
-Press `Ctrl+A`, then `S` to run **Name session** or **Rename session**. The same server, panes,
+Press `Ctrl+B`, then `S` to run **Name session** or **Rename session**. The same server, panes,
 processes, and scrollback continue under the new name.
 
 rozi rejects a name already used by a running session and names reserved for temporary sessions.
@@ -361,7 +361,7 @@ Later edits to the profile a session was created from do not change the running 
 
 ## Leave rozi
 
-`Ctrl+A`, then `q`, and `Ctrl+A`, then `d` run the same leave flow:
+`Ctrl+B`, then `q`, and `Ctrl+B`, then `d` run the same leave flow:
 
 - Named sessions detach and keep running, including named sessions in the background.
 - Untouched temporary sessions close without a prompt.
@@ -418,9 +418,9 @@ A launcher can be scoped to a remote host without a session or an open SSH conne
 
 ```text
 ╭─REMOTE · workbox──────────────────────────╮
-│ Enter / Ctrl+A Enter  shell on workbox    │
-│ Ctrl+A s              pick a session      │
-│ Ctrl+A q / Ctrl+A d   leave               │
+│ Enter / Ctrl+B Enter  shell on workbox    │
+│ Ctrl+B s              pick a session      │
+│ Ctrl+B q / Ctrl+B d   leave               │
 ╰───────────────────────────────────────────╯
 ```
 

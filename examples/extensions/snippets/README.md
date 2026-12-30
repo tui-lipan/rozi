@@ -9,7 +9,7 @@ source.
 
 ## What it gives you
 
-- `snippets.pick` (`Ctrl+A x s`) — saved commands, grouped if some also come from config
+- `snippets.pick` (`Ctrl+B x s`) — saved commands, grouped if some also come from config
 - `Enter` pastes the highlighted command into the focused pane, without pressing Enter
 - `Ctrl-N` prompts for a command, stores it, and refreshes the open picker
 - `Ctrl-D` twice deletes a saved row

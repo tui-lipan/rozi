@@ -1612,7 +1612,7 @@ mod app_tests {
                 .unwrap();
             assert!(!backend.state().tutorial_active());
             let reminder = tour_reminder(&backend).expect("skipping leaves a way back");
-            assert!(reminder.contains("Ctrl+A p"), "{reminder}");
+            assert!(reminder.contains("Ctrl+B p"), "{reminder}");
 
             // The toast's click starts the tour, and the toast has nothing left to say.
             backend
@@ -1707,7 +1707,7 @@ mod app_tests {
             );
             backend.state_mut().config.key_overrides.insert(
                 "help".to_string(),
-                vec![tui_lipan::KeyBinding::from_str("ctrl-a i").unwrap()],
+                vec![tui_lipan::KeyBinding::from_str("ctrl-b i").unwrap()],
             );
             backend.state_mut().commands_dirty = true;
             backend.state_mut().current_mut().session_attached = true;
@@ -1732,7 +1732,7 @@ mod app_tests {
                     assert!(shown.contains(&format!(" {word} ")), "{word}:\n{shown}");
                 }
                 assert!(
-                    shown.contains("Keyboard: tap Ctrl+A, then a key below"),
+                    shown.contains("Keyboard: tap Ctrl+B, then a key below"),
                     "{shown}"
                 );
                 assert!(shown.contains("(pause for hints)"), "{shown}");
@@ -1773,7 +1773,7 @@ mod app_tests {
 
             let shown = frame(&mut backend);
             assert!(
-                shown.contains("Keyboard: tap Ctrl+A, then a key below"),
+                shown.contains("Keyboard: tap Ctrl+B, then a key below"),
                 "{shown}"
             );
             assert!(!shown.contains("hold Alt"), "{shown}");

@@ -3,7 +3,7 @@
 #
 #   tools/ui-scenarios/lipan verify --scenario tools/ui-scenarios/pickers.yaml --json
 #   tools/ui-scenarios/lipan diagnose --sweep 40..120:10x24 --json
-#   printf 'act key:ctrl+a; key:s\ntree\n' | tools/ui-scenarios/lipan debug --json
+#   printf 'act key:ctrl+b; key:s\ntree\n' | tools/ui-scenarios/lipan debug --json
 #   tools/ui-scenarios/lipan dev --verify tools/ui-scenarios --json
 #
 # lipan gives each client a fresh home, but knows nothing of rozi's session server, which would

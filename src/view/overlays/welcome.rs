@@ -1949,7 +1949,7 @@ fn words_markdown() -> String {
 }
 
 /// The keys, two to a row, after a clear intro pointing directly at the table below: `Enter` under
-/// it reads better than `Ctrl+A Enter` seven times. A key the user moved off the prefix keeps its
+/// it reads better than `Ctrl+B Enter` seven times. A key the user moved off the prefix keeps its
 /// whole chord, and a command they unbound has no cell, since a key that does nothing teaches
 /// nothing.
 fn keys_markdown(ctx: &Context<AppRoot>) -> String {
@@ -2081,7 +2081,7 @@ pub(crate) fn preferred_shortcut(ctx: &Context<AppRoot>, id: &str, prefix: &str)
         .cloned()
 }
 
-/// The four focus directions as one chord, `Ctrl+A h j k l`, when each is a prefix chord of one
+/// The four focus directions as one chord, `Ctrl+B h j k l`, when each is a prefix chord of one
 /// key; otherwise the next-pane cycle, which is a single command and always reads plainly.
 fn focus_keys(ctx: &Context<AppRoot>, prefix: &str) -> Option<String> {
     let directions = ["focus-left", "focus-down", "focus-up", "focus-right"]
@@ -2098,7 +2098,7 @@ fn focus_keys(ctx: &Context<AppRoot>, prefix: &str) -> Option<String> {
     }
 }
 
-/// The four swap directions as one chord, e.g. `Ctrl+A Shift+H/J/K/L`, or the first bound swap
+/// The four swap directions as one chord, e.g. `Ctrl+B Shift+H/J/K/L`, or the first bound swap
 /// shortcut when rebound.
 fn swap_keys(ctx: &Context<AppRoot>, prefix: &str) -> Option<String> {
     let directions = ["swap-left", "swap-down", "swap-up", "swap-right"]

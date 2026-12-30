@@ -89,7 +89,7 @@ fn a_sessionless_client_renders_the_launcher_panel() {
         assert!(
             lines
                 .iter()
-                .any(|line| line.contains("Ctrl+A q / Ctrl+A d") && line.contains("leave")),
+                .any(|line| line.contains("Ctrl+B q / Ctrl+B d") && line.contains("leave")),
             "the launcher must say how to leave, got {lines:#?}"
         );
         // The launcher claims a bare Enter (`input::routing::launcher_start_key`); advertising
@@ -97,7 +97,7 @@ fn a_sessionless_client_renders_the_launcher_panel() {
         assert!(
             lines
                 .iter()
-                .any(|line| line.contains("Enter / Ctrl+A Enter") && line.contains("shell")),
+                .any(|line| line.contains("Enter / Ctrl+B Enter") && line.contains("shell")),
             "the launcher must offer the bare Enter it accepts, got {lines:#?}"
         );
         // Prefix and held-modifier spellings resolve to the same table entry

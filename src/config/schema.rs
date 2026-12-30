@@ -1583,6 +1583,15 @@ pub enum DesktopEffects {
     Plain,
 }
 
+/// Which panes use desktop frames when full desktop effects are enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopPaneEffects {
+    Off,
+    Floating,
+    #[default]
+    All,
+}
+
 /// Which macOS Option keys the native frontend treats as Alt.
 ///
 /// The left key by default, so the default held modifier works. The right key still types the
@@ -1651,9 +1660,7 @@ pub struct Config {
     pub window_title: String,
     pub desktop_second_instance: DesktopSecondInstance,
     pub desktop_effects: DesktopEffects,
-    /// Under full desktop effects and separate borders, round tiled panes and give them a soft
-    /// shadow, as floating panes have.
-    pub desktop_rounded_tiles: bool,
+    pub desktop_pane_effects: DesktopPaneEffects,
     /// Under full desktop effects, the opacity of the focused floating pane (`1.0` is opaque).
     pub desktop_floating_active_opacity: f32,
     /// Under full desktop effects, the opacity of floating panes without focus and of a pane
@@ -2974,7 +2981,7 @@ impl Default for Config {
             window_title: DEFAULT_WINDOW_TITLE.to_string(),
             desktop_second_instance: DesktopSecondInstance::default(),
             desktop_effects: DesktopEffects::default(),
-            desktop_rounded_tiles: false,
+            desktop_pane_effects: DesktopPaneEffects::default(),
             desktop_floating_active_opacity: 1.0,
             desktop_floating_inactive_opacity: DEFAULT_FLOATING_INACTIVE_OPACITY,
             desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),

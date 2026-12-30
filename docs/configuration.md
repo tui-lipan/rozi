@@ -260,7 +260,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `workbar_at_bottom` | bool | `false` | Places the workbar below panes. |
 | `show_titles` | bool | `true` | Shows pane titles without changing `titlebar`. |
 | `titlebar` | string | `"bar"` | `"bar"`, `"border"`, `"integrated"`, or `"inset"`. |
-| `detached_titlebar` | bool | `false` | With full desktop effects, leaves a gap below the title without using another terminal row. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
+| `detached_titlebar` | bool | `false` | On panes with desktop effects, leaves a gap below the title without using another terminal row. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
 | `border_mode` | string | `"separate"` | `"separate"`, `"merged"`, `"none"`, or `"dividers"`. |
 | `alert_border` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. Whether pane alerts show and whether they breathe. |
 | `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `content` lays a faint wash of the alert color over the pane; it works in every `border_mode`. |
@@ -329,7 +329,7 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, window padding, effects, rounded tiles,
+height adjustment. Font, background opacity, window padding, effects, pane effects,
 floating opacity and native pane permissions apply immediately.
 Relaunch for the other desktop settings.
 
@@ -337,9 +337,9 @@ Relaunch for the other desktop settings.
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
 | `effects` | `"full"`, `"plain"` | `"full"` | `"full"` adds shadows to dialogs and floating panes, fades floating panes without focus, and moves panes smoothly between cells. A visible square border keeps its corners, even while dragging. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
-| `rounded_tiles` | bool | `false` | With full effects and separate borders, adds a soft shadow to each tile. Only rounded borders get rounded corners. The effect requires a free surface for every tile in the workspace. |
-| `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile under full effects. |
-| `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of floating panes and Spatial tiles without focus, and of a pane you drag, under full effects. `1.0` keeps them opaque. |
+| `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and joined titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
+| `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile with pane effects enabled. |
+| `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of unfocused floating panes, unfocused Spatial tiles and dragged panes with pane effects enabled. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |
 | `macos_titlebar` | `"themed"`, `"native"` | `"themed"` | Match Rozi's current background or use the system title bar. Relaunch the desktop client to apply it. |
 | `icon` | PNG path | Rozi icon | Sets the Dock icon on macOS and the window icon on Windows and X11. Relative paths start beside `config.toml`. A file that cannot be loaded keeps the Rozi icon and shows a startup warning. Relaunch to apply it. |

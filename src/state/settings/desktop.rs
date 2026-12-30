@@ -1,6 +1,6 @@
 use crate::config::{
-    Config, DesktopEffects, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopSecondInstance,
-    InputFrontend,
+    Config, DesktopEffects, DesktopMacosOptionAsAlt, DesktopMacosTitlebar, DesktopPaneEffects,
+    DesktopSecondInstance, InputFrontend,
 };
 
 use super::SettingsChoiceRing;
@@ -15,7 +15,7 @@ pub enum DesktopSetting {
     OptionAsAlt,
     SecondInstance,
     Effects,
-    RoundedTiles,
+    PaneEffects,
     FloatingActiveOpacity,
     FloatingInactiveOpacity,
 }
@@ -45,7 +45,7 @@ impl DesktopSetting {
             OptionAsAlt => return ("desktop", "macos_option_as_alt"),
             SecondInstance => return ("desktop", "second_instance"),
             Effects => return ("desktop", "effects"),
-            RoundedTiles => return ("desktop", "rounded_tiles"),
+            PaneEffects => return ("desktop", "pane_effects"),
             FloatingActiveOpacity => return ("desktop", "floating_active_opacity"),
             FloatingInactiveOpacity => return ("desktop", "floating_inactive_opacity"),
             Family => "family",
@@ -58,7 +58,12 @@ impl DesktopSetting {
     fn options(self) -> &'static [(&'static str, &'static str)] {
         use DesktopSetting::*;
         match self {
-            Ligatures | RoundedTiles => &[("Disabled", "false"), ("Enabled", "true")],
+            Ligatures => &[("Disabled", "false"), ("Enabled", "true")],
+            PaneEffects => &[
+                ("Off", "off"),
+                ("Floating only", "floating"),
+                ("All panes", "all"),
+            ],
             Titlebar => &[("Themed", "themed"), ("Native", "native")],
             OptionAsAlt => &[
                 ("Neither", "none"),
@@ -90,7 +95,11 @@ impl DesktopSetting {
                 usize::from(config.desktop_second_instance == DesktopSecondInstance::NewWindow)
             }
             Effects => usize::from(config.desktop_effects == DesktopEffects::Plain),
-            RoundedTiles => usize::from(config.desktop_rounded_tiles),
+            PaneEffects => match config.desktop_pane_effects {
+                DesktopPaneEffects::Off => 0,
+                DesktopPaneEffects::Floating => 1,
+                DesktopPaneEffects::All => 2,
+            },
             _ => 0,
         }
     }
@@ -132,8 +141,13 @@ impl DesktopSetting {
                 };
                 true
             }
-            RoundedTiles if index < 2 => {
-                config.desktop_rounded_tiles = index == 1;
+            PaneEffects => {
+                config.desktop_pane_effects = match index {
+                    0 => DesktopPaneEffects::Off,
+                    1 => DesktopPaneEffects::Floating,
+                    2 => DesktopPaneEffects::All,
+                    _ => return false,
+                };
                 true
             }
             Effects if index < 2 => {
@@ -162,7 +176,7 @@ impl DesktopSetting {
 
     pub(crate) fn choice_value(self, index: usize) -> Option<String> {
         let &(_, value) = self.options().get(index)?;
-        Some(if matches!(self, Self::Ligatures | Self::RoundedTiles) {
+        Some(if matches!(self, Self::Ligatures) {
             value.to_owned()
         } else {
             string(value)

@@ -1215,57 +1215,81 @@ mod tests {
     }
 
     #[test]
-    fn hosted_rounded_tiles_need_separate_borders_and_room_for_every_tile() {
+    fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
+        use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            use crate::pane::chrome::PaneBorderMode;
-            use crate::state::PaneBorderStyle;
-            let shadowed_tiles = |max_surfaces, border_mode, border_style| {
-                let mut app = hosted_test_app_with(false, max_surfaces, |config| {
-                    config.desktop_rounded_tiles = true;
-                    config.pane.border_mode = border_mode;
-                    config.pane.border_style = border_style;
+            for (effects, mode, native_float) in [
+                (DesktopEffects::Full, All, true),
+                (DesktopEffects::Full, Floating, true),
+                (DesktopEffects::Full, Off, false),
+                (DesktopEffects::Plain, All, false),
+            ] {
+                let mut root = with_test_workspaces(AppRoot::default());
+                let (client, _rx) = crate::session::client::SessionClient::test_channel();
+                root.test_session_client = Some(client);
+                root.config.input.frontend = InputFrontend::Desktop;
+                root.config.animations.enabled = false;
+                root.config.desktop_effects = effects;
+                root.config.desktop_pane_effects = mode;
+                let floating =
+                    &mut root.startup_profile.as_mut().unwrap().profile.workspaces[0].panes[1];
+                floating.floating = true;
+                floating.rect = Some(crate::profiles::ProfileRect {
+                    x: 25.,
+                    y: 8.,
+                    w: 40.,
+                    h: 14.,
                 });
-                let frame = app.frame().expect("draw").expect("first frame");
-                let floating = crate::view::animation::floating_pane_chrome()
-                    .shadow
-                    .expect("floating shadow");
-                let mut count = 0;
-                for surface in frame.surfaces.iter().skip(1) {
-                    let Some(shadow) = surface.shadow else {
-                        continue;
+                let mut profile = HostProfile::new(
+                    120,
+                    35,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                profile.max_surfaces = 32;
+                #[cfg(feature = "native-pane")]
+                {
+                    profile.native_rendering = true;
+                }
+                let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
+                let frame = app.frame().unwrap().unwrap();
+                let shadows = frame.surfaces.iter().filter(|s| s.shadow.is_some()).count();
+                assert_eq!(
+                    shadows,
+                    usize::from(native_float),
+                    "only the float casts a shadow in {effects:?} {mode:?}"
+                );
+                #[cfg(feature = "native-pane")]
+                {
+                    use tui_lipan::host::NativePrimitive;
+                    // The tiled frame is on the base surface. The desktop float has its own.
+                    let has_outline = |surface: &tui_lipan::host::Surface<'_>| {
+                        surface.primitives.iter().any(|op| {
+                            matches!(
+                                op,
+                                NativePrimitive::Box {
+                                    stroke: Some(_),
+                                    ..
+                                }
+                            )
+                        })
                     };
-                    assert_eq!(surface.opacity, 1.0, "tiles stay opaque");
-                    assert!(
-                        shadow.opacity < floating.opacity,
-                        "floating panes must stand out above tiles"
+                    let native_tile = effects == DesktopEffects::Full && mode == All;
+                    assert_eq!(
+                        has_outline(&frame.surfaces[0]),
+                        native_tile,
+                        "tile in {effects:?} {mode:?}"
                     );
                     assert_eq!(
-                        surface.corner_radius > 0.0,
-                        border_style == PaneBorderStyle::Rounded,
-                        "the clip must follow the visible {border_style:?} frame"
+                        frame.surfaces.iter().skip(1).any(has_outline),
+                        native_float,
+                        "float in {effects:?} {mode:?}"
                     );
-                    count += 1;
                 }
-                count
-            };
-            for &style in PaneBorderStyle::all() {
-                assert_eq!(
-                    shadowed_tiles(32, PaneBorderMode::Separate, style),
-                    2,
-                    "both {style:?} tiles keep their shadow"
-                );
             }
-            assert_eq!(
-                shadowed_tiles(32, PaneBorderMode::Merged, PaneBorderStyle::Rounded),
-                0,
-                "merged tiles share edges"
-            );
-            assert_eq!(
-                shadowed_tiles(9, PaneBorderMode::Separate, PaneBorderStyle::Rounded),
-                0,
-                "a host without room for every tile keeps them all square"
-            );
         });
     }
 

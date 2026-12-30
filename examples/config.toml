@@ -102,9 +102,9 @@
 [desktop]
 # Use "plain" for the terminal appearance.
 #effects = "full"
-# With full effects and separate borders, shadow each tile and follow its corner style.
-#rounded_tiles = false
-# Floating pane opacity under full effects. Dragging uses the inactive value.
+# Desktop borders and titlebars for "all" panes, "floating" panes only, or "off".
+#pane_effects = "all"
+# Floating pane opacity with pane effects enabled. Dragging uses the inactive value.
 #floating_active_opacity = 1.0
 #floating_inactive_opacity = 0.9
 # Themed title bar follows the desktop app's background on macOS.
@@ -171,7 +171,7 @@
 # the first row inside the frame, beneath an unbroken top border, with no fill behind it.
 # "border" and "integrated" give back the terminal row that "bar" and "inset" cost.
 #titlebar = "bar"
-# With full desktop effects, leave a small gap between a bar and its separate frame.
+# On panes with desktop effects, leave a small gap between a bar and its separate frame.
 #detached_titlebar = false
 # separate = one frame per pane, merged = shared junctions between neighbors,
 # none = no frames, dividers = lines along internal splits only.

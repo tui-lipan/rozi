@@ -135,6 +135,7 @@ impl Rig {
             agent,
             None,
             AgentResponsePayload {
+                read_requests: Vec::new(),
                 text: text.into(),
                 turn_id: None,
                 source: AgentResponseSource::NativeHook,
@@ -3496,6 +3497,7 @@ fn protected_answers_cannot_exceed_the_session_storage_budget() {
     let response = AgentResponse {
         response_id: 1,
         content: AgentResponsePayload {
+            read_requests: Vec::new(),
             text: "x".repeat(MAX_RESPONSE_BYTES),
             turn_id: None,
             source: AgentResponseSource::AgentCli,
@@ -4474,4 +4476,58 @@ fn waiting_for_message_delivery_never_counts_as_owing_a_reply() {
     rig.set_state(3, DetectedAgentState::Idle);
     assert_eq!(rig.runs(3), (1, 1));
     assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
+}
+
+#[test]
+fn hook_receipts_only_confirm_frames_typed_to_that_agent() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let foreign = rig.ask(None, 2, "Other pane");
+    let question = info(rig.ask_now(3, "Question"));
+    let message = rig.message(2, 3, "Follow-up");
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    rig.server.pump_agent_requests();
+    rig.server.agent_requests.digest_after = DIGEST_AFTER;
+    let queued = rig.ask(None, 3, "Not typed yet");
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Active);
+    let response = AgentResponsePayload {
+        read_requests: vec![
+            foreign.id.clone(),
+            question.id.clone(),
+            message.id.clone(),
+            queued.id.clone(),
+            "unknown".into(),
+        ],
+        text: "Result".into(),
+        turn_id: None,
+        source: AgentResponseSource::NativeHook,
+        fidelity: AgentResponseFidelity::Semantic,
+        complete: true,
+        truncated: false,
+    };
+    rig.server
+        .store_hook_response(None, 3, "session", response)
+        .unwrap();
+    let active = rig.request(&question.id);
+    assert_eq!(active.delivery, Some(AgentRequestDelivery::Read));
+    assert_eq!(active.state, AgentRequestState::Active);
+    assert!(active.response.is_none());
+    assert_eq!(
+        rig.request(&message.id).delivery,
+        Some(AgentRequestDelivery::Read)
+    );
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Delivered);
+    assert_eq!(
+        rig.request(&foreign.id).delivery,
+        Some(AgentRequestDelivery::Typed)
+    );
+    assert_eq!(rig.request(&queued.id).delivery, None);
+    let reply = rig
+        .server
+        .agent_responses
+        .latest(&rig.agent(3), &[Some("session".into())])
+        .unwrap();
+    let json = serde_json::to_value(reply).unwrap();
+    assert_eq!(json["text"], "Result");
+    assert!(json.get("read_requests").is_none());
 }

@@ -2025,8 +2025,7 @@ impl SessionServer {
         let native_session = self
             .response_native_session(&reference)
             .or_else(|| Some(native_session.to_string()));
-        self.agent_responses
-            .insert(reference, native_session, response);
+        self.store_agent_response(reference, native_session, response);
         self.resolve_agent_waits();
         Ok(())
     }
@@ -2202,8 +2201,7 @@ impl SessionServer {
                     .map(|runtime| runtime.reference);
                 if let Some(reference) = reference {
                     let native_session = self.response_native_session(&reference);
-                    self.agent_responses
-                        .insert(reference, native_session, response);
+                    self.store_agent_response(reference, native_session, response);
                 }
             }
         }

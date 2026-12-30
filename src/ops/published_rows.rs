@@ -1487,6 +1487,7 @@ mod tests {
                     id: id.into(),
                     seq,
                     response: crate::control::AgentResponsePayload {
+                        read_requests: Vec::new(),
                         text: "answer".into(),
                         turn_id: None,
                         source: crate::control::AgentResponseSource::NativeApi,
@@ -1586,6 +1587,7 @@ mod tests {
                     id: "a".into(),
                     seq: 1,
                     response: crate::control::AgentResponsePayload {
+                        read_requests: Vec::new(),
                         text: "answer".into(),
                         turn_id: None,
                         source: crate::control::AgentResponseSource::NativeApi,
@@ -1619,6 +1621,7 @@ mod tests {
                         id: (*id).into(),
                         seq: *seq,
                         response: crate::control::AgentResponsePayload {
+                            read_requests: Vec::new(),
                             text: "x".repeat(*bytes),
                             turn_id: None,
                             source: crate::control::AgentResponseSource::NativeApi,

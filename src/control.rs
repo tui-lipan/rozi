@@ -3435,6 +3435,8 @@ impl PublishedAgentResponse {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct AgentResponsePayload {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_requests: Vec<String>,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,

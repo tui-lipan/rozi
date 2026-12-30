@@ -613,6 +613,33 @@ impl AgentRequestStore {
         self.requests.iter().find(|stored| stored.info.id == id)
     }
 
+    pub(super) fn mark_read(
+        &mut self,
+        target: &protocol::AgentRef,
+        session: Option<&str>,
+        ids: &[String],
+    ) {
+        for stored in &mut self.requests {
+            let info = &mut stored.info;
+            if info.to == *target
+                && (info.to_native_session.is_none()
+                    || info.to_native_session.as_deref() == session)
+                && matches!(
+                    info.delivery,
+                    Some(AgentRequestDelivery::Typed | AgentRequestDelivery::Shown)
+                )
+                && ids.contains(&info.id)
+            {
+                info.delivery = Some(AgentRequestDelivery::Read);
+                info.updated_at_unix_ms = crate::runtime_metrics::unix_time_millis();
+                if info.no_reply && info.state == AgentRequestState::Active {
+                    settle(info, AgentRequestState::Delivered, None);
+                }
+                self.revision += 1;
+            }
+        }
+    }
+
     fn info_mut(&mut self, id: &str) -> Option<&mut AgentRequestInfo> {
         self.revision += 1;
         self.requests
@@ -1367,6 +1394,7 @@ impl SessionServer {
             return response;
         }
         let payload = AgentResponsePayload {
+            read_requests: Vec::new(),
             text,
             turn_id: None,
             source: AgentResponseSource::AgentCli,

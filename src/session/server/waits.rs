@@ -1053,6 +1053,7 @@ mod tests {
                 ended: false,
                 seq,
                 response: Some(AgentResponsePayload {
+                    read_requests: Vec::new(),
                     text: text.into(),
                     turn_id: Some(format!("turn-{seq}")),
                     source: AgentResponseSource::NativeHook,

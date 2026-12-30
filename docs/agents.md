@@ -791,6 +791,11 @@ A report can include a response with `--response-stdin`. Supply a JSON object on
 {"text":"## Findings\n\nNo issues found.","source":"native-hook","fidelity":"semantic","complete":true,"truncated":false,"turn_id":"turn-42"}
 ```
 
+A report or publisher response can include `"read_requests":["rq_abc123"]` for requests the
+agent took during that turn. Supply up to 64 IDs of at most 64 bytes each. Only IDs typed to
+that agent count. rozi omits the IDs when returning the response. A missing receipt leaves
+whether the agent read the request unknown.
+
 The response and state are accepted together under the report's sequence number. Do not put
 response text in command-line arguments. Sources are `native-hook`, `native-api`, `transcript`,
 `acp`, `terminal`, and `alternate-screen-history`.

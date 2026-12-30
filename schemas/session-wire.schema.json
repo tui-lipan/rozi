@@ -633,6 +633,12 @@
         "fidelity": {
           "$ref": "#/$defs/AgentResponseFidelity"
         },
+        "read_requests": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "response_id": {
           "format": "uint64",
           "minimum": 0,
@@ -679,6 +685,12 @@
         },
         "fidelity": {
           "$ref": "#/$defs/AgentResponseFidelity"
+        },
+        "read_requests": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "source": {
           "$ref": "#/$defs/AgentResponseSource"

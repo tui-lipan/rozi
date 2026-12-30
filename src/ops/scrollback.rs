@@ -6,8 +6,7 @@ use tui_lipan::prelude::*;
 use crate::AppRoot;
 use crate::input::Action;
 use crate::ops::config::{config_editor, editor_launch, missing_editor_command};
-use crate::pane::lifecycle::find_pane_mut;
-use crate::pane::pty_events::input::input_screen;
+use crate::pane::pty_events::input::{input_screen, pane_screen};
 use crate::platform::paths::{PlatformEnv, write_scrollback_dump};
 use crate::state::PaneIdentity;
 
@@ -63,7 +62,7 @@ pub(crate) fn edit_scrollback(ctx: &mut Context<AppRoot>) -> Update {
     let Some(id) = ctx.state.focused_pane() else {
         return Update::none();
     };
-    let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
+    let Some(pane) = pane_screen(&ctx.state, id) else {
         return Update::none();
     };
     let text = pane.terminal.capture_scrollback_text(None);
@@ -112,6 +111,7 @@ mod tests {
 
     use super::*;
     use crate::pane::id::PaneId;
+    use crate::pane::lifecycle::find_pane_mut;
 
     fn shifted(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyMods::SHIFT)

@@ -299,6 +299,60 @@ mod tests {
     }
 
     #[test]
+    fn copy_search_keeps_tile_focus_and_scrolls_the_source_history() {
+        with_sessions(|ui, _, _| {
+            let tile = ui.state().focused_pane().unwrap();
+            let source = ui
+                .state_mut()
+                .background
+                .get_mut(&42)
+                .unwrap()
+                .find_pane_mut(1)
+                .unwrap();
+            source
+                .terminal
+                .process_server_output("feeder\r\n".repeat(60).as_bytes());
+            source.terminal.set_scrollback(4);
+            ui.dispatch(Msg::RunAction(crate::input::Action::EnterCopyMode))
+                .unwrap();
+            let copy = ui.state().copy_mode.as_ref().unwrap();
+            assert_eq!(copy.target, tile);
+            assert_eq!(copy.navigation.scrollback_offset(), 4);
+            key(ui, KeyCode::Char('/'));
+            ui.dispatch(Msg::SearchQueryChanged("remote prompt".into()))
+                .unwrap();
+            let epoch = ui.state().search_scan_epoch;
+            crate::ops::search::advance_search_scan(ui.state_mut(), epoch, 512);
+            let search = ui.state().search.as_ref().unwrap();
+            assert_eq!(search.matches.len(), 1);
+            let matched = &search.matches[0];
+            assert_eq!(matched.pane, tile);
+            let offset = matched.offset;
+            assert!(offset > 4);
+            ui.dispatch(Msg::SearchActivate(0)).unwrap();
+            assert_eq!(ui.state().focused_pane(), Some(tile));
+            assert_eq!(
+                ui.state()
+                    .copy_mode
+                    .as_ref()
+                    .unwrap()
+                    .navigation
+                    .scrollback_offset(),
+                offset
+            );
+            let pane = &ui.state().background[&42].workspaces[0].panes[0];
+            assert_eq!(pane.terminal.scrollback_offset(), offset);
+            assert_eq!(
+                crate::pane::lifecycle::find_pane(ui.state(), tile)
+                    .unwrap()
+                    .terminal
+                    .scrollback_offset(),
+                0
+            );
+        });
+    }
+
+    #[test]
     fn typing_fitting_and_live_output_follow_the_selected_server_even_when_pane_ids_repeat() {
         with_sessions(|ui, here, away| {
             let tile = ui.state().focused_pane().unwrap();

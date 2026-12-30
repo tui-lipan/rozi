@@ -256,8 +256,13 @@ pub(crate) fn output(
     let media = media.map_or_else(Vec::new, |m| m.acquired);
     if epoch != ctx.state.runtime_epoch {
         apply_stale_output(ctx, epoch, pane_id, local, generation, &bytes, media);
+        let search = if !local && !bytes.is_empty() {
+            crate::ops::search::restart_search_after_output(ctx, epoch, pane_id)
+        } else {
+            None
+        };
         if local || !ctx.state.background_visible(epoch, pane_id, generation) {
-            return Update::none();
+            return search.unwrap_or_else(Update::none);
         }
         if metadata.sequence != 0
             && let Some(source) = ctx.state.background.get_mut(&epoch)
@@ -275,7 +280,9 @@ pub(crate) fn output(
                 metadata.sequence,
             );
         }
-        return Update::terminal_paint();
+        return search.map_or_else(Update::terminal_paint, |update| {
+            Update::terminal_paint().merge(update)
+        });
     }
     let focused = ctx.state.focused_pane();
     // Activity/bell indicators are workspace-agnostic (the workbar counts them across every

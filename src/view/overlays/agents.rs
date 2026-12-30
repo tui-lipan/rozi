@@ -422,6 +422,8 @@ fn state_note(row: &GlobalAgentRow) -> Option<String> {
     match state {
         ActivityState::Blocked | ActivityState::Error => row.reason.clone(),
         ActivityState::Custom => Some(row.status.trim().to_string()),
+        // Why an agent that rests is listed as working.
+        _ if row.awaited_replies.is_some() && !row.finished_unseen => row.reason.clone(),
         _ => None,
     }
 }
@@ -446,6 +448,8 @@ mod tests {
             reason: None,
             blocker: None,
             finished_unseen: false,
+            awaited_replies: None,
+            helper: false,
             elapsed: Some(std::time::Duration::from_secs(240)),
             project: Some("api".into()),
             branch: Some("fix-login".into()),

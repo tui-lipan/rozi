@@ -46,7 +46,12 @@ pub(crate) fn summary_edges(
     AgentEdges {
         became_blocked: current.state == AgentState::Blocked
             && previous.is_none_or(|previous| previous.state != AgentState::Blocked),
-        finished: previous.is_some_and(|previous| current.noticed_runs() > previous.noticed_runs()),
+        finished: previous.is_some_and(|previous| {
+            current.announced_runs() > previous.announced_runs()
+                && current
+                    .seen
+                    .is_none_or(|seen| current.announced_runs() > seen)
+        }),
         failed: current.state == AgentState::Error
             && previous.is_none_or(|previous| previous.state != AgentState::Error),
     }
@@ -112,7 +117,8 @@ pub(crate) fn update_agent_status_edge(
 /// (`None`) and each published row by key, as `current` lists it. Read from the server's
 /// completion counts, so a finish is a finish whether or not this client saw the agent working
 /// first, and whether or not the agent moved to another row in the same update. A run that
-/// answered another agent's request is not one: its answer went to that agent.
+/// answered another agent's request is not one: its answer went to that agent. Nor is one the
+/// server still holds back, until it lets go of it, or one already looked at.
 pub(crate) fn finished_records(
     previous: &[crate::session::protocol::AgentRecord],
     current: &[crate::session::protocol::AgentRecord],
@@ -122,7 +128,10 @@ pub(crate) fn finished_records(
         .filter(|record| {
             previous.iter().any(|earlier| {
                 earlier.reference.instance() == record.reference.instance()
-                    && record.noticed_runs() > earlier.noticed_runs()
+                    && record.announced_runs() > earlier.announced_runs()
+                    && record
+                        .seen
+                        .is_none_or(|seen| record.announced_runs() > seen)
             })
         })
         .map(|record| record.reference.slot.clone())
@@ -145,6 +154,13 @@ pub(crate) fn apply_pane_runtime_state(
     state: PaneRuntimeState,
 ) -> AppliedPaneRuntime {
     let finished = finished_records(&pane.agents, &agents);
+    let held = agents.iter().any(|record| {
+        record.reference.slot.is_none()
+            && pane.agents.iter().any(|earlier| {
+                earlier.reference.instance() == record.reference.instance()
+                    && record.held > earlier.held
+            })
+    });
     // Read under the old records, which name the rows the old runtime published.
     let previous_blocked = pane.agent_blocked();
     let had_agent = pane.terminal.has_agent();
@@ -218,6 +234,10 @@ pub(crate) fn apply_pane_runtime_state(
         previous_blocked,
         finished.contains(&None),
     );
+    // Known now, though the finish is not news yet: when it is, the agent has been idle a while.
+    if held && status_is_active_run(previous_agent_status.as_deref()) {
+        pane.terminal.last_run = previous_age;
+    }
     // A conversation the hooks do not follow can block too; it is news all the same.
     edges.became_blocked = !previous_blocked && pane.agent_blocked();
     edges.failed = !failed_here.is_empty();
@@ -684,12 +704,32 @@ mod tests {
             completions,
             answered,
             seen: None,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             request_task: None,
             task_updated_at_unix_ms: None,
             handle: None,
         };
         assert!(finished_records(&[record(3, 0)], &[record(4, 1)]).is_empty());
         assert_eq!(finished_records(&[record(4, 1)], &[record(5, 1)]), [None]);
+
+        // One held back is a finish once the server lets go of it, unless it was looked at.
+        let held = AgentRecord {
+            held: 1,
+            seen: Some(3),
+            ..record(5, 1)
+        };
+        let released = |seen| AgentRecord {
+            seen: Some(seen),
+            ..record(5, 1)
+        };
+        assert!(finished_records(&[record(4, 1)], std::slice::from_ref(&held)).is_empty());
+        assert_eq!(
+            finished_records(std::slice::from_ref(&held), &[released(3)]),
+            [None]
+        );
+        assert!(finished_records(&[held], &[released(4)]).is_empty());
     }
 
     /// An agent can finish a run in the same update that lists it under another row. That is one
@@ -701,6 +741,9 @@ mod tests {
             reference: AgentRef::for_test(3, 1, Some(RowKey::new("1/s", id))),
             completions,
             answered: 0,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             seen: None,
             request_task: None,
             task_updated_at_unix_ms: None,

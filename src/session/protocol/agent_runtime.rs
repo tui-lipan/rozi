@@ -167,6 +167,17 @@ pub struct AgentRecord {
     /// by the session server. Absent when the server does not track seen runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
+    /// Of [`Self::noticed_runs`], the latest runs whose finish is not news yet: the agent went on
+    /// waiting for replies to its own requests, so it will likely carry on by itself. See
+    /// [`Self::announced_runs`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub held: u64,
+    /// How many of its own requests this agent waits on right now.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub awaiting: u32,
+    /// Another agent's request started the agent's current run, or its latest one while it rests.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
     /// The most recently delivered request's task label, while no newer published row task has
     /// superseded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,6 +282,12 @@ impl AgentRecord {
     pub fn noticed_runs(&self) -> u64 {
         self.completions.saturating_sub(self.answered)
     }
+
+    /// The noticed runs a client may announce: all but the held ones, which become news once the
+    /// agent has stopped waiting and stayed idle.
+    pub fn announced_runs(&self) -> u64 {
+        self.noticed_runs().saturating_sub(self.held)
+    }
 }
 
 impl From<AgentRef> for AgentRecord {
@@ -281,6 +298,9 @@ impl From<AgentRef> for AgentRecord {
             completions: 0,
             answered: 0,
             seen: None,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             request_task: None,
             task_updated_at_unix_ms: None,
             handle: None,
@@ -289,6 +309,10 @@ impl From<AgentRef> for AgentRecord {
 }
 
 fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
@@ -324,6 +348,16 @@ pub struct AgentRuntime {
     /// the session server does not track seen runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
+    /// Of `noticed_runs`, those whose finish is not news yet. See [`AgentRecord::held`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub held: u64,
+    /// How many of its own requests this agent waits on right now.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub awaiting: u32,
+    /// Whether another agent's request started its current or latest run. See
+    /// [`AgentRecord::helper`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
     #[serde(deserialize_with = "super::tolerant::deserialize")]
     #[cfg_attr(feature = "schema-gen", schemars(with = "AgentAuthority"))]
     pub source: AgentAuthority,
@@ -352,6 +386,18 @@ impl AgentRuntime {
     /// The finished runs worth the user's attention. See [`AgentRecord::noticed_runs`].
     pub fn noticed_runs(&self) -> u64 {
         self.completions.saturating_sub(self.answered)
+    }
+
+    /// The noticed runs a client may announce: all but the held ones, which become news once the
+    /// agent has stopped waiting and stayed idle.
+    pub fn announced_runs(&self) -> u64 {
+        self.noticed_runs().saturating_sub(self.held)
+    }
+
+    /// The replies a resting agent waits for before it carries on, zero right after the last one
+    /// came. `None` for an agent that is busy, or that rests with nothing to wait for.
+    pub fn awaited_replies(&self) -> Option<u32> {
+        (self.state.is_quiescent() && (self.awaiting > 0 || self.held > 0)).then_some(self.awaiting)
     }
 }
 
@@ -606,19 +652,18 @@ pub fn effective_agent_runtimes(
                     .reference
                     .clone(),
             };
-            let record = records.iter().find(|record| record.reference == reference);
-            let (completions, answered, seen) = record.map_or((0, 0, None), |record| {
-                (record.completions, record.answered, record.seen)
-            });
-            let request_task = record.and_then(|record| record.request_task.as_deref());
+            let unknown = AgentRecord::from(reference.clone());
+            let record = records
+                .iter()
+                .find(|record| record.reference == reference)
+                .unwrap_or(&unknown);
+            let request_task = record.request_task.as_deref();
             let (task, task_updated_at_unix_ms) = match request_task {
                 Some(task) => (Some(task.label.clone()), Some(task.delivered_at_unix_ms)),
                 None => {
                     let task =
                         occupant_task(&runtime.rows, occupant.slot.as_ref(), &occupant.label);
-                    let updated_at = task
-                        .as_ref()
-                        .and_then(|_| record.and_then(|record| record.task_updated_at_unix_ms));
+                    let updated_at = task.as_ref().and(record.task_updated_at_unix_ms);
                     (task, updated_at)
                 }
             };
@@ -631,11 +676,14 @@ pub fn effective_agent_runtimes(
                 blocker: occupant.blocker,
                 task,
                 task_updated_at_unix_ms,
-                completions,
-                answered,
-                seen,
+                completions: record.completions,
+                answered: record.answered,
+                seen: record.seen,
+                held: record.held,
+                awaiting: record.awaiting,
+                helper: record.helper,
                 source: occupant.source,
-                handle: record.and_then(|record| record.handle.clone()),
+                handle: record.handle.clone(),
             })
         })
         .collect()
@@ -975,6 +1023,9 @@ mod tests {
             task_updated_at_unix_ms: None,
             completions: 0,
             answered: 0,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             seen: None,
             source: AgentAuthority::Published,
             handle: None,

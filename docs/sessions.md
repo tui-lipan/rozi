@@ -264,7 +264,9 @@ Press `Ctrl+A`, then `a` to open **Agents**. It lists agents, not every Activity
 coding agents, agents that report their own state, and rows from a publisher that declared itself
 an agent. It covers the current session, other running named local sessions, and every
 [connected host](remote.md#connected-host-monitoring), in sections: **Needs you** (agents waiting
-for you, failed ones, and finished runs you have not looked at), **Working**, and **Idle**.
+for you, failed ones, and finished runs you have not looked at), **Working**, and **Idle**. An agent
+[waiting for replies from its helpers](agents.md#watch-agents-talk) is under **Working**, and in each
+section the helpers come last.
 
 ```text
 ╭Agents────────────────────────────────────────────────────────────────────────────── dev╮

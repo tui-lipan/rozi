@@ -309,6 +309,72 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_link_source_warns_while_the_picker_or_sidebar_is_armed() {
+        use crate::session::discovery::{DiscoveredSession, DiscoveredSessionStatus};
+        use crate::state::SessionPickerState;
+
+        with_sessions(|ui, _, _| {
+            let mut entry = DiscoveredSession {
+                name: "remote".into(),
+                origin: Default::default(),
+                ephemeral: false,
+                host: Some("workbox".into()),
+                remote_target: ui.state().background[&42].remote_target.clone(),
+                status: DiscoveredSessionStatus::Running {
+                    terminal_engine: None,
+                    panes: 1,
+                    has_layout: true,
+                    clients: 1,
+                    effective_protocol: None,
+                    rozi_version: None,
+                },
+            };
+            let state = ui.state_mut();
+            state.show_session_picker = true;
+            state.session_picker = Some(
+                SessionPickerState::new(vec![entry.clone()]).on_tab(entry.remote_target.clone()),
+            );
+            ui.render();
+            for (msg, verb) in [
+                (Msg::SessionPickerKillSelected, "Killing"),
+                (Msg::SessionPickerRestartSelected, "Restarting"),
+            ] {
+                ui.dispatch(msg).unwrap();
+                ui.render();
+                let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+                assert!(
+                    frame.contains(verb) && frame.contains("disconnect 1 linked pane"),
+                    "{frame}"
+                );
+                let epoch = ui.state().confirm_epoch;
+                ui.dispatch(Msg::ConfirmationExpired(epoch)).unwrap();
+                ui.render();
+                let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+                assert!(!frame.contains("disconnect 1 linked pane"), "{frame}");
+            }
+
+            // The local Sessions group starts with its heading. Keep discovery
+            // from changing the fixture between the first click and the check.
+            let state = ui.state_mut();
+            state.show_session_picker = false;
+            state.session_picker = None;
+            state.command_link = None;
+            state.background.get_mut(&42).unwrap().remote_target = None;
+            entry.remote_target = None;
+            entry.host = None;
+            state.sidebar.shown = [true, false];
+            state.sidebar.panels[0].active_tab = Some(crate::config::SidebarTabId::new("sessions"));
+            state.sidebar.sessions = vec![entry];
+            let previous = state.newest_toast;
+            ui.dispatch(Msg::SidebarRowClose { panel: 0, index: 1 })
+                .unwrap();
+            assert!(ui.state().sidebar.pending_row_close.is_some());
+            assert_ne!(ui.state().newest_toast, previous);
+            assert!(ui.state().background.contains_key(&42));
+        });
+    }
+
+    #[test]
     fn copy_search_keeps_tile_focus_and_scrolls_the_source_history() {
         with_sessions(|ui, _, _| {
             let tile = ui.state().focused_pane().unwrap();

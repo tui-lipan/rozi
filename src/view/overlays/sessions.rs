@@ -737,6 +737,35 @@ fn picker_has_unmatched_query(state: &crate::state::State, picker: &SessionPicke
     !picker.input.text().trim().is_empty() && picker_list_is_empty(state, picker)
 }
 
+/// The armed row still carries the second-press cue. Give the consequence
+/// its own wrapping line so long session names cannot crowd it out.
+fn linked_session_warning(ctx: &Context<AppRoot>, picker: &SessionPickerState) -> Option<Element> {
+    let restart = picker.pending_restart == Some(picker.selected);
+    if !restart && picker.pending_kill != Some(picker.selected) {
+        return None;
+    }
+    let entry = selected_session(&ctx.state, picker)?;
+    // A snapshot or a last-seen row only offers Forget.
+    if !crate::ops::session::can_restart_discovered_session(&ctx.state, entry) {
+        return None;
+    }
+    let warning =
+        ctx.state
+            .linked_kill_warning(&entry.name, entry.remote_target.as_ref(), restart)?;
+    Some(
+        HStack::new()
+            .height(Length::Auto)
+            .padding((1, 1, 0, 1))
+            .child(
+                Text::new(warning)
+                    .overflow(Overflow::Wrap)
+                    .width(Length::Flex(1))
+                    .style(Style::new().fg(ctx.state.theme.status.warning)),
+            )
+            .into(),
+    )
+}
+
 fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -> Element {
     let theme = &ctx.state.theme;
     let query = picker.input.text().trim().to_ascii_lowercase();
@@ -891,6 +920,7 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
     .entries(entries)
     .description_wins(Length::Percent(SESSION_LABEL_SHARE))
     .actions(session_picker_actions(ctx))
+    .detail(linked_session_warning(ctx, picker))
     .armed_row(
         pending_kill
             .or(pending_restart)

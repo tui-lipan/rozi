@@ -421,6 +421,22 @@ pub(crate) fn kill_workspace_with_confirmation(
     ))
 }
 
+fn session_confirmation(state: &State, restart: bool) -> Toast {
+    use crate::pane::pty_events::ToastBody;
+
+    let source = state.current();
+    let name = source.session_name.as_deref().unwrap_or("session");
+    let verb = if restart { "restart" } else { "kill" };
+    let mut body = ToastBody::new(format!("Press again to {verb} session `{name}`"));
+    if let Some(name) = source.session_name.as_deref()
+        && let Some(warning) =
+            state.linked_kill_warning(name, source.remote_target.as_ref(), restart)
+    {
+        body = body.hint(warning);
+    }
+    confirm_toast(&state.theme, state.config.pane.toast_opacity, body)
+}
+
 pub(crate) fn kill_session_with_confirmation(
     ctx: &mut Context<AppRoot>,
     confirmations_enabled: bool,
@@ -442,23 +458,12 @@ pub(crate) fn kill_session_with_confirmation(
         return Update::full();
     }
 
-    let session_name = ctx
-        .state
-        .current()
-        .session_name
-        .clone()
-        .unwrap_or_else(|| "session".to_string());
-
     if confirmations_enabled
         && ctx.state.config.confirm.kill_session
         && !confirm_second_press(
             ctx,
             PendingDestructive::KillSession,
-            confirm_toast(
-                &ctx.state.theme,
-                ctx.state.config.pane.toast_opacity,
-                format!("Press again to kill session `{session_name}`"),
-            ),
+            session_confirmation(&ctx.state, false),
         )
     {
         return Update::full();
@@ -489,23 +494,12 @@ pub(crate) fn restart_session_with_confirmation(
         return Update::full();
     }
 
-    let session_name = ctx
-        .state
-        .current()
-        .session_name
-        .clone()
-        .unwrap_or_else(|| "session".to_string());
-
     if confirmations_enabled
         && ctx.state.config.confirm.kill_session
         && !confirm_second_press(
             ctx,
             PendingDestructive::RestartSession,
-            confirm_toast(
-                &ctx.state.theme,
-                ctx.state.config.pane.toast_opacity,
-                format!("Press again to restart session `{session_name}`"),
-            ),
+            session_confirmation(&ctx.state, true),
         )
     {
         return Update::full();

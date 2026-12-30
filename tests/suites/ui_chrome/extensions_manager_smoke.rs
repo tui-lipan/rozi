@@ -501,7 +501,14 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             h: 200,
         });
         let detail = frame(&mut backend);
-        for group in ["Overview", "Commands", "Suggested keybindings", "Settings"] {
+        assert!(detail.contains("Disabled · 0.2.1"), "{detail}");
+        for group in [
+            "Commands",
+            "Suggested keybindings",
+            "Settings",
+            "Technical",
+            "Launch",
+        ] {
             assert!(detail.contains(group), "missing {group}:\n{detail}");
         }
         assert!(detail.contains("suppressed"), "{detail}");
@@ -769,6 +776,26 @@ fn extensions_manager_browses_catalog_entries_without_hiding_installed_managemen
         backend
             .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("open catalog detail");
+        // The user can install without scrolling. Keep the access warning in that first frame.
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        });
+        let compact = frame(&mut backend);
+        assert!(
+            compact.contains("Unsandboxed · runs as you")
+                && compact.contains("install Enter")
+                && compact.contains("0.2.1 · Compatible · All platforms"),
+            "{compact}"
+        );
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 110,
+            h: 45,
+        });
         let detail = frame(&mut backend);
         assert!(
             detail.contains("Install extension · Vim and Neovim navigator"),
@@ -778,6 +805,11 @@ fn extensions_manager_browses_catalog_entries_without_hiding_installed_managemen
         assert!(!detail.contains("Not audited"), "{detail}");
         assert!(detail.contains("Unsandboxed · runs as you"), "{detail}");
         assert!(detail.contains("External tools may require"), "{detail}");
+        assert!(
+            detail.contains("1 navigation target · 4 suggested keys"),
+            "{detail}"
+        );
+        assert!(detail.contains("5b5c8b9323e2"), "{detail}");
         assert!(detail.contains("install Enter"), "{detail}");
 
         backend
@@ -1252,7 +1284,11 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         press(&mut backend, KeyCode::Enter);
         let installed_report = frame(&mut backend);
         assert!(
-            installed_report.contains("Extensions · catalog-owned"),
+            installed_report.contains("Extensions · catalog-owned")
+                && installed_report
+                    .split_once("Installed manifest description")
+                    .is_some_and(|(_, rest)| rest.contains("Loaded · 0.1.0"))
+                && !installed_report.contains(catalog_description),
             "{installed_report}"
         );
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
@@ -2026,8 +2062,10 @@ fn installed_report_removes_its_extension_and_returns_to_the_list() {
         backend.set_viewport(Rect {
             x: 0,
             y: 0,
-            w: 110,
-            h: 45,
+            // The command hints wrap here. The last action and its confirmation must
+            // remain visible while the report scrolls.
+            w: 58,
+            h: 24,
         });
         backend
             .dispatch(rozi::Msg::RunAction(rozi::input::Action::OpenExtensions))

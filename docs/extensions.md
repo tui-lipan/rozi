@@ -64,9 +64,9 @@ The [public index](https://github.com/tui-lipan/rozi-extension-index) lists GitH
 the `rozi-extension` topic at an exact commit. A shield beside the name (✓ with Nerd Fonts off)
 marks extensions maintained by the rozi author. The report spells out who maintains the extension.
 
-1. Press `Enter` on a row to open its installation report. The report names the repository and
-   commit, and shows compatibility, contribution counts, trust status, and that the extension
-   will run without a sandbox.
+1. Press `Enter` on a row to open its installation report. Check the description and compatibility,
+   then review **Trust** for the maintainer status and the warning about running without a sandbox.
+   **Source** shows the repository and commit. **Contributions** lists what the extension adds.
 2. Optionally press `Ctrl+L` to open the repository in your browser at that exact commit. This is
    the source `rozi` installs, even if the default branch has moved since the index was built.
 3. Press `Enter` again to install that commit.
@@ -140,10 +140,13 @@ On the **Installed** tab:
 | `Ctrl+O` | Open `extension.toml` |
 | `Ctrl+K` | Remove the installation (press twice) |
 
-In the report, `Ctrl+Y` copies it, `Ctrl+O` opens `extension.toml`, `Ctrl+U` updates a Git-managed
-installation, `Ctrl+L` opens the manifest's `homepage` when it declares one, and `Ctrl+K` twice
-removes the installation and returns to the list. The report is read-only and wraps long command,
-path, and diagnostic lines.
+The report starts with the extension's description when available, followed by its status, version
+and update information. Scroll down for technical details, environment variables and launch commands.
+
+Press `Ctrl+Y` to copy the full diagnostics, `Ctrl+O` to open `extension.toml`, or `Ctrl+L` to open
+the homepage if the manifest declares one. `Ctrl+U` updates a Git-managed installation. Pressing
+`Ctrl+K` twice removes the installation and returns to the list. The report is read-only and wraps
+long command, path, and diagnostic lines.
 
 Rows show where an extension came from: a linked checkout shows `linked`, and a Git installation
 with an update shows both versions, such as `0.2.1 → 0.2.2 · git`.
@@ -296,8 +299,8 @@ Copied local extensions and linked checkouts cannot be updated this way.
 found and checks only installations that have none yet. A muted spinner beside a row's version
 shows its check running. On the **Installed** tab, `↑2` means two extensions have updates available.
 An outdated row shows `installed → latest`, using the version from the remote `extension.toml`, or a
-short commit hash when the remote changed without changing its version. The report's **Update** row
-shows the same result, or the error when a remote could not be checked.
+short commit hash when the remote changed without changing its version. The report shows the
+update result beside the installed version, or an error below it if the check failed.
 
 On a row with a known update, `Ctrl+U` runs the same update as the CLI. On any other row,
 `Ctrl+U` checks every Git-managed installation's remote again. When more than one update is known,

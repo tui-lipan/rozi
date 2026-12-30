@@ -1882,65 +1882,25 @@ pub(crate) fn catalog_report_sections(
         kind: ReportKind::Info,
     };
     let platforms = if entry.platforms.is_empty() {
-        "all".to_string()
+        "All platforms".to_string()
     } else {
         entry.platforms.join(", ")
+    };
+    let compatibility = match entry.incompatibility() {
+        Some(reason) => row("Compatibility", reason, ReportTone::Warning),
+        None => row("Compatibility", "Compatible".into(), ReportTone::Success),
     };
     let mut sections = vec![
         ReportSection {
             title: "Overview",
             rows: [
-                installed.then(|| row("Installed", "yes".to_string(), ReportTone::Success)),
+                installed.then(|| row("Installed", "Installed".into(), ReportTone::Success)),
                 Some(row("Version", entry.version.clone(), ReportTone::Plain)),
-                Some(row(
-                    "Compatibility",
-                    entry
-                        .incompatibility()
-                        .unwrap_or_else(|| "compatible".to_string()),
-                    if entry.incompatibility().is_some() {
-                        ReportTone::Warning
-                    } else {
-                        ReportTone::Success
-                    },
-                )),
+                Some(compatibility),
                 Some(row("Platforms", platforms, ReportTone::Plain)),
-                Some(row(
-                    "Description",
-                    entry.description.clone(),
-                    ReportTone::Muted,
-                )),
             ]
             .into_iter()
             .flatten()
-            .collect(),
-        },
-        ReportSection {
-            title: "Source",
-            rows: vec![
-                row("Repository", entry.repository.clone(), ReportTone::Accent),
-                // `Ctrl+L` opens the full commit, and the installation uses it.
-                row(
-                    "Commit",
-                    entry.commit[..entry.commit.len().min(12)].to_string(),
-                    ReportTone::Muted,
-                ),
-            ],
-        },
-        ReportSection {
-            title: "Contributions",
-            // Only what the extension adds: a row of zeros says nothing and buries the others.
-            rows: [
-                ("Commands", entry.commands),
-                ("Services", entry.services),
-                ("Agents", entry.agents),
-                ("Sidebar tabs", entry.sidebar_tabs),
-                ("Context menus", entry.context_menus),
-                ("Navigation targets", entry.navigation_targets),
-                ("Suggested keys", entry.suggested_keybindings),
-            ]
-            .into_iter()
-            .filter(|(_, count)| *count > 0)
-            .map(|(label, count)| row(label, count.to_string(), ReportTone::Plain))
             .collect(),
         },
         ReportSection {
@@ -1972,8 +1932,44 @@ pub(crate) fn catalog_report_sections(
                 ),
             ],
         },
+        ReportSection {
+            title: "Source",
+            rows: vec![
+                row("Repository", entry.repository.clone(), ReportTone::Accent),
+                // `Ctrl+L` opens the full commit, and the installation uses it.
+                row(
+                    "Commit",
+                    entry.commit[..entry.commit.len().min(12)].to_string(),
+                    ReportTone::Muted,
+                ),
+            ],
+        },
     ];
-    sections.retain(|section| !section.rows.is_empty());
+    let contributions: Vec<_> = [
+        ("command", entry.commands),
+        ("service", entry.services),
+        ("agent", entry.agents),
+        ("sidebar tab", entry.sidebar_tabs),
+        ("context menu", entry.context_menus),
+        ("navigation target", entry.navigation_targets),
+        ("suggested key", entry.suggested_keybindings),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(noun, count)| {
+        row(
+            noun,
+            crate::view::vocabulary::count(count, noun),
+            ReportTone::Plain,
+        )
+    })
+    .collect();
+    if !contributions.is_empty() {
+        sections.push(ReportSection {
+            title: "Contributions",
+            rows: contributions,
+        });
+    }
     if let Some(error) = error {
         sections.push(ReportSection {
             title: "Installation failed",

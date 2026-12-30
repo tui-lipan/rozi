@@ -408,7 +408,7 @@ impl AgentScratch {
     }
 
     /// As if the grace after the last reply were over.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn forget_awaited(&mut self) {
         for tracked in self.references.values_mut() {
             tracked.awaited_until = None;

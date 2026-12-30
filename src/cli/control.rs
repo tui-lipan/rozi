@@ -1697,6 +1697,7 @@ fn await_asked(
     };
     let id = request["id"].as_str().expect("checked id").to_string();
     eprintln!("asked {id}");
+    await_in_own_session(command, &request, timeout_ms);
     command.request.command = control::ControlCommand::AgentAwait {
         id,
         timeout_ms: Some(timeout_ms),
@@ -1716,6 +1717,32 @@ fn await_asked(
     }
     eprintln!("{}", value["error"].as_str().unwrap_or_default());
     std::process::exit(2);
+}
+
+/// Await the caller's own copy of a request another session accepted, beside the real await. The
+/// caller's session then knows that its agent waits for a reply, and holds back the finish of the
+/// turn that asked. Only a hint: the answer comes from the session that was asked, and the
+/// connection ends with this process.
+fn await_in_own_session(command: &ControlCli, request: &serde_json::Value, timeout_ms: u64) {
+    use serde::Deserialize;
+    let Some(own) = command.request.source_session.clone() else {
+        return;
+    };
+    let Ok(info) = control::AgentRequestInfo::deserialize(request) else {
+        return;
+    };
+    let asked = &info.to.pane.session_instance;
+    if sent_destination(&command.endpoint, &own, asked).is_none() {
+        return;
+    }
+    let mut own_await = command.request.clone();
+    own_await.command = control::ControlCommand::AgentAwait {
+        id: control::sent_request_id(asked, &info.id),
+        timeout_ms: Some(timeout_ms),
+    };
+    let _ = std::thread::Builder::new()
+        .name("own-await".into())
+        .spawn(move || ask_own_session_endpoint(&own, own_await));
 }
 
 /// Keep the accepted request as `data` and explain how to recover from a failed await.
@@ -2130,6 +2157,9 @@ mod tests {
                 task_updated_at_unix_ms: None,
                 completions: 0,
                 answered: 0,
+                held: 0,
+                awaiting: 0,
+                helper: false,
                 seen: None,
                 source: AgentAuthority::Published,
                 handle: Some("codex-1".into()),

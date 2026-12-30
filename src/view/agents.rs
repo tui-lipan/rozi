@@ -100,6 +100,11 @@ pub(crate) struct GlobalAgentRow {
     /// The agent finished a run this client has not looked at. See
     /// [`crate::state::AgentAttention`].
     pub finished_unseen: bool,
+    /// The replies it rests for, while it waits on its own requests. See
+    /// [`crate::session::protocol::AgentRuntime::awaited_replies`].
+    pub awaited_replies: Option<u32>,
+    /// Another agent's request started its current or latest run.
+    pub helper: bool,
     /// The time the row shows, by the Agents tab's rule: how long a working or blocked state has
     /// held, what a finished run cost, and nothing for an idle agent. See
     /// [`crate::view::sidebar::agents::elapsed`].
@@ -200,9 +205,14 @@ impl GlobalAgentRow {
     }
 
     /// The status this agent presents in the UI: `done` while a finish is unseen, `idle` once
-    /// looked at, and the raw status otherwise.
+    /// looked at, `working` while it waits for replies to its own requests, and the raw status
+    /// otherwise.
     pub fn display_status(&self) -> &str {
-        crate::view::sidebar::agents::agent_display_status(self.raw_status(), self.finished_unseen)
+        crate::view::sidebar::agents::waiting_display_status(
+            self.raw_status(),
+            self.finished_unseen,
+            self.awaited_replies,
+        )
     }
 
     /// The status as the agent reported it, `idle` when it reported none.
@@ -464,9 +474,12 @@ fn summary_row(
         host: target.map(|target| state.remote_target_label(target)),
         session: agent.session.clone(),
         status: agent.state.as_str().to_string(),
-        reason: agent.reason.clone(),
+        reason: crate::view::sidebar::agents::awaited_replies_note(agent.awaited_replies())
+            .or_else(|| agent.reason.clone()),
         blocker: agent.blocker.clone(),
         finished_unseen: state.agent_attention.summary_finished_unseen(agent),
+        awaited_replies: agent.awaited_replies(),
+        helper: agent.helper,
         elapsed: None,
         project: checkout.map(|checkout| project_name(checkout.repository_root())),
         branch: checkout.and_then(|checkout| checkout.branch.clone()),
@@ -518,7 +531,8 @@ fn number_twins(rows: &mut [(GlobalAgentRow, Seat)]) {
     }
 }
 
-/// Every agent this client knows about, the ones most in need of attention first.
+/// Every agent this client knows about, the ones most in need of attention first. Among equally
+/// urgent ones, those another agent put to work come last.
 ///
 /// Ordering is by state and then by identity, never by timestamp. The only clock the remote rows
 /// carry belongs to the machine that stamped it, so sorting one host's minutes against another's
@@ -537,6 +551,7 @@ pub(crate) fn global_agent_rows(state: &State) -> Vec<GlobalAgentRow> {
     rows.sort_by(|a, b| {
         a.rank()
             .cmp(&b.rank())
+            .then_with(|| a.helper.cmp(&b.helper))
             .then_with(|| b.is_here().cmp(&a.is_here()))
             .then_with(|| a.host.cmp(&b.host))
             .then_with(|| a.session.cmp(&b.session))
@@ -653,6 +668,8 @@ fn live_attachment_rows(
             reason: row.reason,
             blocker: row.blocker,
             finished_unseen: row.finished_unseen,
+            awaited_replies: row.awaited_replies,
+            helper: row.helper,
             elapsed,
             project,
             branch,
@@ -696,6 +713,9 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             seen: None,
             changed_at: 0,
             handle: None,
@@ -943,6 +963,41 @@ mod tests {
         );
     }
 
+    /// An agent that ended its turn to wait for its helpers needs nobody yet, and among equally
+    /// urgent agents a person's own come before the helpers.
+    #[test]
+    fn an_agent_awaiting_replies_is_working_and_helpers_come_last() {
+        let mut orchestrator = summary("dev", 3, "idle");
+        (orchestrator.completions, orchestrator.held) = (1, 1);
+        orchestrator.awaiting = 2;
+        orchestrator.seen = Some(0);
+        let mut helper = summary("dev", 1, "working");
+        helper.helper = true;
+        let mut state = state_with_hosts(&[(
+            "alpha",
+            vec![helper, summary("dev", 2, "working"), orchestrator.clone()],
+        )]);
+        let rows = global_agent_rows(&state);
+        let listed: Vec<_> = rows
+            .iter()
+            .map(|row| (row.location.pane(), row.section()))
+            .collect();
+        assert_eq!(
+            listed,
+            [2, 3, 1].map(|pane| (pane, crate::state::AgentSection::Working))
+        );
+        assert_eq!(rows[1].status, "idle", "what it reported stays as it is");
+        assert_eq!(rows[1].description(), "Working · Awaiting 2 replies");
+
+        // Once the server lets go of the finish, it is one to look at.
+        (orchestrator.held, orchestrator.awaiting) = (0, 0);
+        let target = RemoteTarget::Alias("alpha".into());
+        state.remote.agents.insert(target, vec![orchestrator]);
+        let rows = global_agent_rows(&state);
+        assert_eq!(rows[0].section(), crate::state::AgentSection::NeedsYou);
+        assert_eq!(rows[0].description(), "Done");
+    }
+
     /// A row has to say which machine it is on before it says anything else about itself — the
     /// label is what a user searches, and "Codex" alone is the one thing they already know.
     #[test]
@@ -967,6 +1022,8 @@ mod tests {
             agent: "Claude Code".into(),
             name: crate::view::agent_names::AgentName::plain("Claude Code"),
             handle: None,
+            awaited_replies: None,
+            helper: false,
             task: Some("fix login redirect".into()),
             screen_title: None,
             host: None,
@@ -1017,6 +1074,8 @@ mod tests {
             order: 0,
             screen_title: None,
             handle: None,
+            awaited_replies: None,
+            helper: false,
         };
         assert_eq!(
             row_project(&agent_row),

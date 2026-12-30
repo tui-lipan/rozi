@@ -1550,6 +1550,16 @@ pub struct AgentInfo {
     /// when the session server does not track seen runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
+    /// Of noticed runs, those whose finish is not news yet. See [`crate::session::protocol::AgentRecord::held`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub held: u64,
+    /// How many of its own requests this agent waits on right now.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub awaiting: u32,
+    /// Whether another agent's request started its current or latest run. See
+    /// [`crate::session::protocol::AgentRecord::helper`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3349,7 +3359,20 @@ pub struct AgentSeenResult {
     pub noticed: u64,
 }
 
+/// The id an asker's session keeps its copy of a request under, once the session `instance`
+/// accepted it as `id`.
+pub(crate) fn sent_request_id(
+    instance: &crate::session::protocol::SessionInstanceId,
+    id: &str,
+) -> String {
+    format!("sent/{instance}/{id}")
+}
+
 fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 

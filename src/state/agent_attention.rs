@@ -160,7 +160,7 @@ impl AgentAttention {
     pub fn runtime_finished_unseen(&self, runtime: &AgentRuntime) -> bool {
         self.finished_unseen_with_seen(
             &runtime.reference,
-            runtime.noticed_runs(),
+            runtime.announced_runs(),
             runtime.seen,
             runtime.state,
         )
@@ -169,7 +169,7 @@ impl AgentAttention {
     pub fn summary_finished_unseen(&self, summary: &AgentSummary) -> bool {
         self.finished_unseen_with_seen(
             &summary.reference,
-            summary.noticed_runs(),
+            summary.announced_runs(),
             summary.seen,
             summary.state,
         )
@@ -315,6 +315,9 @@ mod tests {
             screen_title: None,
             completions: 1,
             answered: 0,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             seen: None,
             changed_at: 0,
             handle: None,
@@ -331,6 +334,9 @@ mod tests {
                 reference: reference.clone(),
                 completions: 1,
                 answered: 0,
+                held: 0,
+                awaiting: 0,
+                helper: false,
                 seen: None,
                 request_task: None,
                 task_updated_at_unix_ms: None,
@@ -426,6 +432,9 @@ mod tests {
                     completions: 2,
                     answered: 1,
                     seen: supports_seen.then_some(0),
+                    held: 0,
+                    awaiting: 0,
+                    helper: false,
                     request_task: None,
                     task_updated_at_unix_ms: None,
                     handle: None,

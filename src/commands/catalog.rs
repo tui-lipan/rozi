@@ -108,6 +108,13 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::MovePaneToSession,
+        label: "Move pane to session…",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::MinimizePane,
         label: "Minimize",
         category: "Panes",

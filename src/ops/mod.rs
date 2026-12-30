@@ -65,6 +65,7 @@ pub(crate) mod spatial;
 pub(crate) mod tab_settings;
 pub(crate) mod task_card;
 pub(crate) mod theme;
+pub(crate) mod transfer;
 pub(crate) mod ui_recording;
 pub(crate) mod update_check;
 pub(crate) mod usage_count;

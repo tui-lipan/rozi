@@ -594,6 +594,7 @@ impl SessionClient {
                     ClientOutbound::Control(
                         ClientMessage::Shutdown
                             | ClientMessage::ShutdownForRestart
+                            | ClientMessage::ShutdownForUpgrade
                             | ClientMessage::Detach
                     ) | ClientOutbound::Hangup
                 );

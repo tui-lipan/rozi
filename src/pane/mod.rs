@@ -216,6 +216,9 @@ pub(crate) const TERMINAL_FEATURES: &str = "P";
 /// environment may override it.
 pub(crate) const TERMINAL_MARKER_ENV: &str = "ROZI_TERMINAL";
 
+/// Stable across session transfers, fresh for a new process tree.
+pub(crate) const LAUNCH_ID_ENV: &str = "ROZI_PANE_UUID";
+
 /// Private presentation socket for this PTY incarnation. Never inherited outside a pane.
 pub(crate) const NATIVE_PANE_ENV: &str = "TUI_LIPAN_PANE";
 

@@ -67,7 +67,7 @@ struct SnapshotJob {
     layout: Option<SharedLayout>,
     replays: Vec<(PaneId, ReplaySource)>,
     /// Per-pane `content_generation` this snapshot persists, adopted once the write succeeds.
-    captured: Vec<(PaneId, u64)>,
+    captured: Vec<(PaneSeedKey, u64)>,
     /// How the capture split between re-export and reuse, so the shape of a slow snapshot is
     /// visible without reproducing it.
     exported: u32,
@@ -79,7 +79,7 @@ struct SnapshotOutcome {
     generation: u64,
     result: io::Result<()>,
     total: Duration,
-    captured: Vec<(PaneId, u64)>,
+    captured: Vec<(PaneSeedKey, u64)>,
 }
 
 /// A single background writer for durable snapshots.
@@ -650,7 +650,7 @@ impl SessionServer {
     /// Reuse is only ever as safe as this map, so a failed write drops every entry: whatever went
     /// wrong may have left the directory without the files a later reuse would link against, and a
     /// full re-export is the self-healing answer.
-    fn adopt_persisted_replays(&mut self, captured: Vec<(PaneId, u64)>) {
+    fn adopt_persisted_replays(&mut self, captured: Vec<(PaneSeedKey, u64)>) {
         self.persisted_replays = captured.into_iter().collect();
     }
 
@@ -796,6 +796,12 @@ impl SessionServer {
                 cols: pane.base_grid().cols,
                 rows: pane.base_grid().rows,
             });
+            // Moving a pane into a recently vacated slot can give it both
+            // the old id and an identical initial content counter.
+            let key = PaneSeedKey {
+                pane_id,
+                generation: pane.generation,
+            };
             let content_generation = pane.content_generation;
             // Exporting is the expensive half of a snapshot and it scales with retained history,
             // so an idle pane reuses the file the last snapshot already wrote for this exact
@@ -806,7 +812,7 @@ impl SessionServer {
             // possible: a snapshot directory emptied behind the server's back must degrade into a
             // full export rather than failing the attempt, since the worker has no screen to fall
             // back to.
-            let source = if self.persisted_replays.get(&pane_id) == Some(&content_generation)
+            let source = if self.persisted_replays.get(&key) == Some(&content_generation)
                 && replay_file(&final_path, pane_id).is_file()
             {
                 reused += 1;
@@ -818,7 +824,7 @@ impl SessionServer {
                 ReplaySource::Exported(replay)
             };
             replays.push((pane_id, source));
-            captured.push((pane_id, content_generation));
+            captured.push((key, content_generation));
         }
         panes.sort_by_key(|pane| pane.pane_id);
         let layout = self.layout.clone().map(|mut layout| {
@@ -1282,6 +1288,12 @@ impl SessionServer {
             submit,
             waiting_since: Instant::now(),
         });
+    }
+
+    pub(super) fn restoring_foreground(&self, id: PaneId, generation: u64) -> bool {
+        self.pending_foreground
+            .iter()
+            .any(|entry| entry.pane_id == id && entry.generation == generation)
     }
 
     /// Type each queued command into its pane once that pane's shell is ready for it.
@@ -3120,6 +3132,23 @@ mod tests {
             "a changed pane must be re-exported with its new output"
         );
 
+        // The next occupant of pane 2 has different scrollback but the same
+        // content counter. A transfer can install it while a write is in flight.
+        let mut incoming = test_pane();
+        incoming.generation = 3;
+        incoming.screen_mut().process_bytes(b"incoming-history\r\n");
+        assert_eq!(
+            incoming.content_generation,
+            server.panes[&2].content_generation
+        );
+        server.panes.insert(2, incoming);
+        server.mark_dirty();
+        server
+            .maybe_snapshot()
+            .expect("dispatch replacement snapshot");
+        server.wait_for_snapshots().expect("replacement snapshot");
+        assert!(contains(&replay(2), b"incoming-history"));
+
         let _ = fs::remove_dir_all(root);
     }
 
@@ -3224,7 +3253,13 @@ mod tests {
         server.mark_dirty();
         server.maybe_snapshot().expect("dispatch first snapshot");
         server.wait_for_snapshots().expect("first snapshot");
-        assert_eq!(server.persisted_replays.get(&1), Some(&1));
+        assert_eq!(
+            server.persisted_replays.get(&PaneSeedKey {
+                pane_id: 1,
+                generation: 1
+            }),
+            Some(&1)
+        );
 
         // The reuse claim now points at a file that is gone.
         fs::remove_file(root.join("missing/panes/1.replay")).expect("remove replay");
@@ -3874,7 +3909,7 @@ mod tests {
         })
         .unwrap();
         let mut pane = test_pane();
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         (pane, ready)
     }
 
@@ -4929,6 +4964,8 @@ mod tests {
 
     fn test_pane() -> ServerPane {
         ServerPane {
+            launch_id: String::new(),
+            launch_route: None,
             scrollback: 100,
             generation: 1,
             title: None,

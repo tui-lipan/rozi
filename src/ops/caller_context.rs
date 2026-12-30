@@ -48,6 +48,7 @@ fn validate_targets(
         }
         ControlCommand::PaneSet { target, .. }
         | ControlCommand::PaneMove { target, .. }
+        | ControlCommand::TransferPane { target, .. }
         | ControlCommand::PaneClose { target, .. }
         | ControlCommand::PaneReveal { target }
         | ControlCommand::Focus { target } => vec![*target],

@@ -297,7 +297,7 @@ impl SessionServer {
             return;
         }
         let events = pane.screen_without_change().drain_program_resume_events();
-        let Some(root) = pane.pty.as_ref().and_then(tui_lipan::TerminalPty::pid) else {
+        let Some(root) = pane.pty.as_ref().and_then(super::ServerPty::pid) else {
             return;
         };
         if events.is_empty() || owner.is_some() {

@@ -159,8 +159,10 @@ impl ControlCommand {
             | Self::PaneClose { .. }
             | Self::NewPane { .. }
             | Self::AgentsAvailable => Permission::Layout,
-            // Run the owner's automation, or write the owner's files outside a pane.
-            Self::Linked { .. }
+            // Cross session boundaries, run automation, or write files outside a pane.
+            Self::TransferPane { .. }
+            | Self::AdoptPane { .. }
+            | Self::Linked { .. }
             | Self::AgentSent { .. }
             | Self::Invoke { .. }
             | Self::InvocationCancel { .. }
@@ -293,6 +295,9 @@ impl ControlCommand {
             Self::NewPane {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
+            Self::TransferPane { .. } | Self::AdoptPane { .. } => {
+                Some(crate::session::protocol::Capability::PaneTransfer)
+            }
             Self::AgentSent { .. } => Some(crate::session::protocol::Capability::AgentSent),
             Self::AgentsAvailable => Some(crate::session::protocol::Capability::AgentLaunch),
             Self::AgentQuestion { .. } | Self::AgentAnswer { .. } => {
@@ -775,6 +780,16 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_revision: Option<u64>,
     },
+    /// Move a running pane to another session on this host. Workspace numbers start at one.
+    TransferPane {
+        target: PaneId,
+        session: String,
+        workspace: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<LinkedPaneRef>,
+    },
+    /// Private, single-use offer from the source server of a pane transfer.
+    AdoptPane { ticket: String, workspace: usize },
     /// Exchange the places of two tiled panes in one workspace.
     PaneSwap {
         target: PaneId,
@@ -1988,6 +2003,14 @@ pub struct PaneRevealed {
     /// False when the pane was already in view, floats, or sits in a layout that shows every tile.
     pub changed: bool,
     /// The one-based workspace holding the pane.
+    pub workspace: usize,
+}
+
+/// The pane at its new address after a live transfer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct TransferResult {
+    pub pane: crate::session::protocol::PaneRef,
     pub workspace: usize,
 }
 
@@ -4305,6 +4328,8 @@ mod tests {
                 | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
                 crate::session::protocol::Capability::LinkedWorkspaces
+                | crate::session::protocol::Capability::PaneTransfer
+                | crate::session::protocol::Capability::ShutdownForUpgrade
                 | crate::session::protocol::Capability::AgentLaunch
                 | crate::session::protocol::Capability::AgentSeen
                 | crate::session::protocol::Capability::Presence

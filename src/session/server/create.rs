@@ -28,7 +28,7 @@ pub(crate) fn create_detached_session(
 
 /// Start a detached server for `name`. `fresh` discards any snapshot left under the name;
 /// otherwise the server restores it, as a session reopened from the picker does.
-fn start_detached_session(
+pub(crate) fn start_detached_session(
     name: &str,
     resurrect: bool,
     fresh: bool,

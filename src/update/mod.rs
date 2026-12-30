@@ -18,6 +18,7 @@ mod services;
 pub(crate) mod session;
 pub(crate) mod sharing;
 pub(crate) mod sidebar;
+pub(crate) mod transfer;
 pub(crate) mod workbar;
 
 use tui_lipan::UpdateLevel;
@@ -107,6 +108,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Peers(msg) => crate::ops::peers::handle(ctx, msg),
         Msg::ContextMenu(msg) => crate::ops::context_menu::handle(ctx, msg),
         Msg::Sharing(msg) => sharing::handle(ctx, msg),
+        Msg::Transfer(msg) => transfer::handle(ctx, msg),
         Msg::PhonePairing(msg) => phone_pairing::handle(ctx, msg),
         Msg::LocalAgentMetadata(snapshot) => local_agents::apply(ctx, snapshot),
         Msg::PullRequests {
@@ -1469,6 +1471,7 @@ pub(crate) fn sync_modifier_key_reporting(ctx: &mut Context<AppRoot>) {
         Some(
             "collaboration"
                 | "sharing"
+                | "transfer"
                 | "agent-picker"
                 | "remote-picker"
                 | "session-picker"

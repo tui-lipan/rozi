@@ -55,6 +55,7 @@ pub enum Action {
     ToggleMinimizeAll,
     ToggleFullscreen,
     RenamePane,
+    MovePaneToSession,
     RenameWorkspace,
     Paste,
     Zoom(WindowZoom),
@@ -262,6 +263,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::ToggleMinimizeAll,
     Action::ToggleFullscreen,
     Action::RenamePane,
+    Action::MovePaneToSession,
     Action::RenameWorkspace,
     Action::Paste,
     Action::Zoom(WindowZoom::In),
@@ -439,6 +441,7 @@ impl Action {
             Action::ToggleMinimizeAll => "toggle-minimize-all",
             Action::ToggleFullscreen => "toggle-fullscreen",
             Action::RenamePane => "rename-pane",
+            Action::MovePaneToSession => "move-pane-to-session",
             Action::RenameWorkspace => "rename-workspace",
             Action::Paste => "paste",
             Action::Zoom(WindowZoom::In) => "zoom-in",
@@ -596,6 +599,7 @@ impl Action {
             Action::OpenAgentConversations => {
                 Some(crate::session::protocol::Capability::AgentRequestUpdates)
             }
+            Action::MovePaneToSession => Some(crate::session::protocol::Capability::PaneTransfer),
             Action::OpenSharing => Some(crate::session::protocol::Capability::SessionSharing),
             // An older server drops the flag, so the pane would come straight back.
             Action::MinimizePane | Action::RestoreMinimized | Action::ToggleMinimizeAll => {

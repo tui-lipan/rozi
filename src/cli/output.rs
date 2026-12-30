@@ -1241,6 +1241,18 @@ pub(super) fn format_control_text(
         | control::ControlCommand::PaneSet { .. }
         | control::ControlCommand::PaneMove { .. }
         | control::ControlCommand::PaneSwap { .. } => format_layout_change_text(data, styles),
+        control::ControlCommand::AdoptPane { .. }
+        | control::ControlCommand::TransferPane { .. } => data
+            .and_then(|data| {
+                <control::TransferResult as serde::Deserialize>::deserialize(data).ok()
+            })
+            .map(|result| {
+                format!(
+                    "Pane {} in workspace {}\n",
+                    result.pane.pane_id, result.workspace
+                )
+            })
+            .unwrap_or_default(),
         control::ControlCommand::PaneClose { .. } => format_pane_closed_text(data, styles),
         control::ControlCommand::PaneReveal { target } => {
             let changed = data

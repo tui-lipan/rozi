@@ -124,7 +124,24 @@ pub fn open_private_lock(path: &Path) -> io::Result<fs::File> {
     open_private(path, options)
 }
 
-fn open_private(path: &Path, mut options: OpenOptions) -> io::Result<fs::File> {
+/// Open a regular file beneath a private directory without following a leaf link.
+pub(crate) fn open_private_read(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    open_regular(path, options)
+}
+
+fn open_private(path: &Path, options: OpenOptions) -> io::Result<fs::File> {
+    let file = open_regular(path, options)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+fn open_regular(path: &Path, mut options: OpenOptions) -> io::Result<fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -145,11 +162,6 @@ fn open_private(path: &Path, mut options: OpenOptions) -> io::Result<fs::File> {
             io::ErrorKind::InvalidInput,
             "not a regular file",
         ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     Ok(file)
 }

@@ -1975,6 +1975,68 @@
           "type": "object"
         },
         {
+          "description": "Move a running pane to another session on this host. Workspace numbers start at one.",
+          "properties": {
+            "cmd": {
+              "const": "transfer-pane",
+              "type": "string"
+            },
+            "reference": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LinkedPaneRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "target": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "workspace": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "session",
+            "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Private, single-use offer from the source server of a pane transfer.",
+          "properties": {
+            "cmd": {
+              "const": "adopt-pane",
+              "type": "string"
+            },
+            "ticket": {
+              "type": "string"
+            },
+            "workspace": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cmd",
+            "ticket",
+            "workspace"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Exchange the places of two tiled panes in one workspace.",
           "properties": {
             "cmd": {
@@ -4458,6 +4520,68 @@
           "required": [
             "cmd",
             "target",
+            "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Move a running pane to another session on this host. Workspace numbers start at one.",
+          "properties": {
+            "cmd": {
+              "const": "transfer-pane",
+              "type": "string"
+            },
+            "reference": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LinkedPaneRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "target": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "workspace": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "session",
+            "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Private, single-use offer from the source server of a pane transfer.",
+          "properties": {
+            "cmd": {
+              "const": "adopt-pane",
+              "type": "string"
+            },
+            "ticket": {
+              "type": "string"
+            },
+            "workspace": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cmd",
+            "ticket",
             "workspace"
           ],
           "type": "object"
@@ -11367,6 +11491,24 @@
         "frame_interval_p95_us",
         "frame_interval_p99_us",
         "frame_interval_max_us"
+      ],
+      "type": "object"
+    },
+    "TransferResult": {
+      "description": "The pane at its new address after a live transfer.",
+      "properties": {
+        "pane": {
+          "$ref": "#/$defs/PaneRef"
+        },
+        "workspace": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pane",
+        "workspace"
       ],
       "type": "object"
     },

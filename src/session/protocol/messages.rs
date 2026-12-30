@@ -525,6 +525,8 @@ pub enum ClientMessage {
     /// End the session's panes and discard its snapshot, leaving its deployments for whatever
     /// starts under this name next.
     ShutdownForRestart,
+    /// Stop the session with a final snapshot and keep deployments for the replacement.
+    ShutdownForUpgrade,
     /// One row update from a `publish` stream the session server holds, on the connection that
     /// opened it with [`ClientMessage::SessionControl`]. The stream already names its pane,
     /// generation, and publisher, so the update carries only what changed.
@@ -1238,6 +1240,7 @@ impl ClientMessage {
             | ClientMessage::Detach
             | ClientMessage::Shutdown
             | ClientMessage::ShutdownForRestart => None,
+            ClientMessage::ShutdownForUpgrade => Some(super::Capability::ShutdownForUpgrade),
             ClientMessage::RequestRuntimeMetrics => Some(super::Capability::RuntimeMetrics),
             ClientMessage::RequestPaneReplay { .. } => Some(super::Capability::NativePaneSnapshot1),
             ClientMessage::ReadGitDiff { .. } => Some(super::Capability::GitDiff),
@@ -1338,7 +1341,8 @@ impl ClientMessage {
             | ClientMessage::SetSessionOrigin { .. }
             | ClientMessage::Rename { .. }
             | ClientMessage::Shutdown
-            | ClientMessage::ShutdownForRestart => Permission::Admin,
+            | ClientMessage::ShutdownForRestart
+            | ClientMessage::ShutdownForUpgrade => Permission::Admin,
             ClientMessage::ListDirectory { .. }
             | ClientMessage::ListChanges { .. }
             | ClientMessage::ReadGitDiff { .. }

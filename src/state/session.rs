@@ -49,6 +49,7 @@ pub enum PendingSessionAction {
 /// on exactly the same rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingAgentJump {
+    pub exact: Option<crate::session::protocol::PaneRef>,
     pub target: Option<crate::session::remote::RemoteTarget>,
     pub session: String,
     pub pane: PaneId,

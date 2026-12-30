@@ -324,6 +324,29 @@ To keep every agent in sight, show the sidebar's [Agents tab](sidebar.md#agents)
 agent that needs you without opening Agents, bind `focus-next-agent-needing-attention`; each press
 goes to the next one after the agent on screen, in this list's order.
 
+## Move a running pane to another session
+
+Focus the pane and open **Move pane to session…** in Commands. Choose another running local session,
+or type a new name and press `Ctrl+N` to start one. Select the destination workspace and press
+`Enter`. To go along with the pane, press `Ctrl+F` before `Enter`.
+
+The program keeps running with its terminal history. Everyone attached to the old session sees
+the pane leave, and everyone with access to the destination can see it there. The pane gets a
+new address. Remove any old links and add the pane again in its new session.
+
+Both sessions must run under the same account on the same machine. To move a pane on another
+machine, [send the command to the source session](control.md#move-between-sessions) there.
+Both sessions need input unlocked and up-to-date controllers. Only the owner can move panes.
+In the source UI you also need layout control. Release a borrowed size, stop logging and
+recording, and finish outstanding agent requests or publishers before moving. Wait for any
+history read to finish. A pane with a registered program resume command must stay in its
+session. After a move the running program can no longer register a new OSC 7577 resume
+command until it restarts.
+
+You can end the old session with `rozi sessions kill`. Its server process stays around to keep
+the terminal open until the moved program exits. If you move a pane several times, each move
+keeps one such connection. Force-killing any of those processes can still end the program.
+
 ## Name or rename a session
 
 Press `Ctrl+A`, then `S` to run **Name session** or **Rename session**. The same server, panes,

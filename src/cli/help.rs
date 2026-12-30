@@ -215,8 +215,9 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
     HelpSection {
         heading: "PANES",
         advanced_only: false,
-        note: "Use --session <NAME> to reach a session directly. To focus, reveal\n    \
-               or link panes or switch workspaces, use a running UI.",
+        note: "Use --session <NAME> to reach a session directly. Use --target self\n    \
+               inside a pane to follow it across sessions. To focus, reveal or link\n    \
+               panes or switch workspaces, use a running UI.",
         rows: &[
             row(
                 "list-panes [--scope current|attached] [--format text|json]",
@@ -270,6 +271,14 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
             row(
                 "pane move --target <ID> --workspace <1-9> [--if-revision <N>]",
                 "Move a pane to another workspace",
+            ),
+            row(
+                "pane move --to-session <NAME> [--workspace <1-9>]",
+                "Move a live pane between sessions on this host",
+            ),
+            row(
+                "    --target <ID> | --ref <JSON>",
+                "Use the link from list-panes for an exact match",
             ),
             row(
                 "pane swap --target <ID> --with <ID> [--if-revision <N>]",

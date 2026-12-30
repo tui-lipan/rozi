@@ -21,7 +21,7 @@ pub(crate) fn run_record_cli(command: RecordCli) -> Result<()> {
             // control socket is always on this machine, and so is the file a UI recording writes.
             let local = matches!(
                 control.endpoint,
-                ControlEndpoint::Session(_) | ControlEndpoint::Here
+                ControlEndpoint::Session(_) | ControlEndpoint::Here | ControlEndpoint::HereSelf
             ) || matches!(
                 control.request.command,
                 crate::control::ControlCommand::RecordUiStart { .. }
@@ -33,7 +33,11 @@ pub(crate) fn run_record_cli(command: RecordCli) -> Result<()> {
                 && let crate::control::ControlCommand::RecordStart { target, output, .. } =
                     &control.request.command
             {
-                let pane = target.map_or_else(|| "the pane".to_string(), |id| format!("pane {id}"));
+                let pane = if control.endpoint == ControlEndpoint::HereSelf {
+                    "this pane".to_string()
+                } else {
+                    target.map_or_else(|| "the pane".to_string(), |id| format!("pane {id}"))
+                };
                 match output {
                     Some(output) => {
                         eprintln!("Recording {pane} to {output}; press Ctrl-C to stop.")

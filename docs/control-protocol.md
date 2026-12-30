@@ -190,6 +190,7 @@ The shape inside `data` depends on `cmd`. The CLI's JSON output keeps this envel
 | `list-panes` | Array of pane objects. |
 | `layout-get` | A layout report; see [Control CLI](control.md#layout). |
 | `linked` | `LinkedReport` with `links` and, where applicable, `visible` or `names`. See [Linked workspaces](control.md#linked-workspaces). |
+| `transfer-pane` | `TransferResult` with the new `pane` reference and one-based `workspace`. See [Move between sessions](control.md#move-between-sessions). |
 | `layout-set`, `pane-set`, `pane-move`, `pane-swap` | `{ "changed": bool, "revision": number or null, "committed": bool, "workspace": object }`; see [Changing the layout](control.md#changing-the-layout). |
 | `pane-close` | `{ "id": number, "revision": number or null, "committed": bool, "workspace": object or absent }` |
 | `pane-reveal` | `{ "changed": bool, "workspace": number }`; see [Changing the layout](control.md#changing-the-layout). |
@@ -543,6 +544,7 @@ An image in a recorded frame has an `id` naming the `image` event that holds its
 {"cmd":"linked","operation":{"op":"add","target":7}}
 {"cmd":"linked","operation":{"op":"save","name":"builds"}}
 {"cmd":"pane-move","target":7,"workspace":3}
+{"cmd":"transfer-pane","target":7,"session":"builds","workspace":2,"generation":1}
 {"cmd":"pane-swap","target":7,"with":4}
 {"cmd":"pane-close","target":7,"if_revision":21}
 {"cmd":"pane-reveal","target":7}
@@ -769,6 +771,7 @@ These requests behave differently than against a UI:
 | `list-panes` | Lists every pane in the session, including exited ones still open, whose `status` is `exited (<CODE>)`. The window controlling the layout closes a pane when its program exits, unless `[pane] hold_on_exit` keeps it open. `workspace` comes from the shared layout, or is `0` when the layout does not place the pane. |
 | `layout-get` | Reads the server's layout document. `client` and every `view_rect` are absent, since there is no screen. `unplaced_panes` lists panes the document does not place. Before anything places a pane, `revision` and `canvas` are null and `workspaces` is empty. |
 | `pane-close` | Removes the pane from the layout document, ends its process, then commits the new revision; a refused request ends nothing. A pane the document does not place is still closed, without a revision. While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). |
+| `transfer-pane` | Owner only. The destination must be a named session on this host. The servers use `adopt-pane` internally to accept a single-use transfer offer. |
 | `layout-set`, `pane-set`, `pane-move`, `pane-swap` | Applied to the server's layout document and committed as a new revision by client `0`, which every attached client applies. `committed` is always `true`. While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). Refused with `unavailable` for a session that has panes but no layout document. |
 | `metrics` | Returns only `sampled_at_unix_ms` and `server`, sampled at request time, so `age_ms` is `0` and `stale` is `false`. |
 | `new-pane` | While a client holds layout control, [handed to that client](#layout-writes-while-a-client-holds-control). Otherwise `focus` must be `false`, and the server reads `[[rules]]` and the shell from its own config, picks the pane id, appends the pane to the resolved workspace (default 1) in the shared layout, and broadcasts the new revision as client `0`. `pty_ready` reports whether the pane's process started. |

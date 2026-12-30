@@ -16,6 +16,8 @@
 //!   client-local by design (see `architecture.md`'s runtime invariants). A session server has no
 //!   answer for them, so they are refused by name rather than silently accepted or faked.
 
+mod transfer;
+
 use super::*;
 use crate::control::{
     AgentInfo, AgentTarget, CaptureRender, CaptureScrollback, ControlCommand, ControlErrorCode,
@@ -103,6 +105,8 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::LayoutSet { .. }
         | ControlCommand::PaneSet { .. }
         | ControlCommand::PaneMove { .. }
+        | ControlCommand::TransferPane { .. }
+        | ControlCommand::AdoptPane { .. }
         | ControlCommand::PaneSwap { .. }
         | ControlCommand::PaneClose { .. }
         | ControlCommand::AgentsList
@@ -245,6 +249,10 @@ pub fn attached_control_refusal(
         } => read_only.then_some((
             ControlErrorCode::ReadOnly,
             "a read-only client cannot change shared linked workspaces",
+        )),
+        ControlCommand::TransferPane { .. } => read_only.then_some((
+            ControlErrorCode::ReadOnly,
+            "read-only clients cannot move panes between sessions",
         )),
         ControlCommand::InvocationList | ControlCommand::ActionsList => None,
         ControlCommand::Invoke { .. } | ControlCommand::InvocationCancel { .. } => read_only
@@ -584,6 +592,9 @@ impl SessionServer {
             }
         };
         let required = match request.command {
+            ControlCommand::TransferPane { .. } | ControlCommand::AdoptPane { .. } => {
+                Some(protocol::Capability::PaneTransfer)
+            }
             ControlCommand::ShareGrant { .. }
             | ControlCommand::ShareRevoke { .. }
             | ControlCommand::ShareList => Some(protocol::Capability::SessionSharing),
@@ -934,6 +945,19 @@ impl SessionServer {
                     Err(response) => response,
                 }
             }
+            ControlCommand::TransferPane {
+                target,
+                session,
+                workspace,
+                reference,
+            } => self
+                .transfer_pane(
+                    client_id, target, reference, &session, workspace, broadcasts,
+                )
+                .unwrap_or_else(|refused| refused),
+            ControlCommand::AdoptPane { ticket, workspace } => self
+                .adopt_pane(&ticket, workspace, broadcasts)
+                .unwrap_or_else(|refused| refused),
             ControlCommand::PaneMove {
                 target,
                 workspace,
@@ -1345,8 +1369,9 @@ impl SessionServer {
 
     /// Commit `layout` as a revision the server authored, and tell every attached client.
     ///
-    /// Only reached with nobody holding the lease - each caller checks first - so no controller's
-    /// optimistic commit can be racing it.
+    /// Ordinary headless edits only reach this with a free lease. A live transfer
+    /// also runs with an owner controller. It changes the pane set, so stale
+    /// proposals cannot replace its layout.
     fn commit_server_layout(
         &mut self,
         layout: SharedLayout,

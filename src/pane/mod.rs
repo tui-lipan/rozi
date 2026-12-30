@@ -216,6 +216,9 @@ pub(crate) const TERMINAL_FEATURES: &str = "P";
 /// environment may override it.
 pub(crate) const TERMINAL_MARKER_ENV: &str = "ROZI_TERMINAL";
 
+/// Stable across session transfers, fresh for a new process tree.
+pub(crate) const LAUNCH_ID_ENV: &str = "ROZI_PANE_UUID";
+
 /// Private presentation socket for this PTY incarnation. Never inherited outside a pane.
 pub(crate) const NATIVE_PANE_ENV: &str = "TUI_LIPAN_PANE";
 
@@ -763,6 +766,15 @@ impl TerminalPane {
             return None;
         }
         let modes = self.screen_handle().key_modes();
+        self.encode_key_with_modes(key, modes)
+    }
+
+    /// Keep a view's press/release pairs together even when another view shares its screen.
+    fn encode_key_with_modes(
+        &mut self,
+        key: tui_lipan::KeyEvent,
+        modes: tui_lipan::TerminalKeyModes,
+    ) -> Option<Vec<u8>> {
         if !modes.kitty_keyboard.report_event_types {
             self.clear_held_keys();
             return tui_lipan::key_event_to_bytes(key, modes);

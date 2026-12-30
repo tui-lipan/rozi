@@ -7,6 +7,9 @@ use crate::session::protocol::{self, ClientMessage, ServerMessage};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 const RETIRE_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const SNAPSHOT_WAIT: Duration = super::resurrect::SNAPSHOT_SHUTDOWN_GRACE
+    .saturating_mul(2)
+    .saturating_add(Duration::from_secs(1));
 const RETIRE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,20 +30,16 @@ enum Ending {
     Restart,
     /// Restart the session on this build from its own final snapshot, keeping its deployments.
     ///
-    /// No protocol message asks a server of any release to stop and keep a fresh snapshot:
-    /// `ShutdownForRestart` discards it. The stop signal does, on every release, so an upgrade
-    /// always stops the server by its process, exactly as a restart stops an incompatible one.
+    /// Legacy servers leave that snapshot only when stopped by signal.
     Upgrade,
 }
 
 impl Ending {
-    /// The message that asks the server to stop, or `None` when this ending stops it by its
-    /// process instead.
-    fn message(self) -> Option<ClientMessage> {
+    fn message(self) -> ClientMessage {
         match self {
-            Self::Delete => Some(ClientMessage::Shutdown),
-            Self::Restart => Some(ClientMessage::ShutdownForRestart),
-            Self::Upgrade => None,
+            Self::Delete => ClientMessage::Shutdown,
+            Self::Restart => ClientMessage::ShutdownForRestart,
+            Self::Upgrade => ClientMessage::ShutdownForUpgrade,
         }
     }
 
@@ -200,26 +199,23 @@ fn shutdown_existing_named_session(
              was stopped. Run the command again."
         )));
     }
-    let graceful = match ending.message() {
-        // Take the same path as a server this build cannot talk to: stop it by its process, which
-        // saves a final snapshot the replacement restores.
-        None => Err(GracefulFailure {
-            error: io::Error::other("stopped by its process so it saves a final snapshot"),
-            incompatible: true,
-        }),
-        Some(message) => (|| -> Result<(), GracefulFailure> {
-            stream.set_read_timeout(Some(SHUTDOWN_TIMEOUT))?;
-            stream.set_write_timeout(Some(SHUTDOWN_TIMEOUT))?;
-            graceful_shutdown(&mut stream, name, &message)
-        })(),
-    };
+    let graceful = (|| -> Result<(), GracefulFailure> {
+        stream.set_read_timeout(Some(SHUTDOWN_TIMEOUT))?;
+        stream.set_write_timeout(Some(SHUTDOWN_TIMEOUT))?;
+        graceful_shutdown(&mut stream, name, &ending.message())
+    })();
 
     let graceful_error = match graceful {
         Ok(()) => {
             // Keep the authenticated connection open until the server retires so Shutdown remains
             // associated with a live attached client throughout delivery. Dropping immediately
             // makes the final control frame race the peer-EOF teardown under load.
-            let retirement = wait_for_retirement(endpoint, server_pid)?;
+            let timeout = if ending == Ending::Upgrade {
+                SNAPSHOT_WAIT
+            } else {
+                RETIRE_WAIT_TIMEOUT
+            };
+            let retirement = wait_for_retirement(endpoint, server_pid, timeout)?;
             drop(stream);
             return match retirement {
                 // The server deletes its own state before retiring. A second deletion here
@@ -264,13 +260,16 @@ fn shutdown_existing_named_session(
         // snapshot, which the restart then restores. Its shutdown first finishes a save already in
         // flight and then the final one, each within the snapshot grace, so allow both and a
         // margin to exit before killing it.
-        EndpointProbe::Live if stopped == StoppedForRestart::Incompatible => {
-            crate::platform::server_lifecycle::terminate_server_after(
-                server_pid,
-                super::resurrect::SNAPSHOT_SHUTDOWN_GRACE * 2 + Duration::from_secs(1),
+        EndpointProbe::Live => {
+            let grace = if stopped == StoppedForRestart::Incompatible || ending == Ending::Upgrade {
+                SNAPSHOT_WAIT
+            } else {
+                Duration::from_millis(1500)
+            };
+            crate::platform::server_lifecycle::terminate_named_server_after(
+                server_pid, grace, endpoint,
             );
         }
-        EndpointProbe::Live => crate::platform::server_lifecycle::terminate_server(server_pid),
         EndpointProbe::Retired => {
             return cleanup_stale_session(endpoint, name, ending)
                 .map(|()| StoppedForRestart::Stopped);
@@ -282,7 +281,7 @@ fn shutdown_existing_named_session(
             )));
         }
     }
-    match wait_for_retirement(endpoint, Some(server_pid))? {
+    match wait_for_retirement(endpoint, Some(server_pid), RETIRE_WAIT_TIMEOUT)? {
         Retirement::Retired => cleanup_stale_session(endpoint, name, ending).map(|()| stopped),
         Retirement::Recreated => Err(recreated_server_error(name)),
         Retirement::TimedOut => Err(io::Error::new(
@@ -339,8 +338,12 @@ fn cleanup_stale_session(endpoint: &IpcEndpoint, name: &str, ending: Ending) -> 
     snapshot_error.map_or(Ok(()), Err)
 }
 
-fn wait_for_retirement(endpoint: &IpcEndpoint, old_pid: Option<u32>) -> io::Result<Retirement> {
-    let deadline = Instant::now() + RETIRE_WAIT_TIMEOUT;
+fn wait_for_retirement(
+    endpoint: &IpcEndpoint,
+    old_pid: Option<u32>,
+    timeout: Duration,
+) -> io::Result<Retirement> {
+    let deadline = Instant::now() + timeout;
     loop {
         match probe_endpoint(endpoint, old_pid)? {
             EndpointProbe::Retired => return Ok(Retirement::Retired),
@@ -415,7 +418,16 @@ fn graceful_shutdown(
         ),
     )?;
     match protocol::read_frame::<_, ServerMessage>(stream)? {
-        ServerMessage::Attached { .. } => {
+        ServerMessage::Attached { capabilities, .. } => {
+            if let Some(required) = message.required_capability()
+                && !protocol::Capabilities::negotiated(capabilities.as_ref()).supports(required)
+            {
+                // Older servers only save the final snapshot when stopped by signal.
+                return Err(GracefulFailure {
+                    error: io::Error::other("server cannot save a snapshot on protocol shutdown"),
+                    incompatible: true,
+                });
+            }
             protocol::write_frame(stream, message)?;
             Ok(stream.flush()?)
         }

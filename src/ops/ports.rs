@@ -454,7 +454,7 @@ pub(crate) fn handle_event(
                 (was_pinned, std::mem::take(&mut entry.pending_opens))
             };
             let mut update = Update::full();
-            if !was_pinned && local_port != key.remote_port {
+            if !was_pinned && local_port != key.remote_port && !picker_shows_forward(ctx, &key) {
                 let host = ctx.state.remote_target_label(&key.target);
                 crate::pane::pty_events::notify_info(
                     ctx,
@@ -760,6 +760,25 @@ pub(crate) fn activate_forward(ctx: &mut Context<AppRoot>, key: ForwardKey) -> U
     Update::none()
 }
 
+/// Check the filter after Ready updates the row, since the local port is searchable.
+fn picker_shows_forward(ctx: &Context<AppRoot>, key: &ForwardKey) -> bool {
+    let state = &ctx.state;
+    let Some(overlay) = &state.ports_overlay else {
+        return false;
+    };
+    if overlay.form.is_some() || state.modal_overlay() != Some("ports") {
+        return false;
+    }
+    let rows = visible_sorted_keys(state, overlay.query.text());
+    // When the list scrolls, only the selection is certain to be in view.
+    // The frame, search field and footer each take two rows.
+    let height = Length::Percent(crate::view::ACTION_PALETTE_MAX_HEIGHT_PERCENT)
+        .resolve(ctx.viewport().h, 0);
+    rows.contains(key)
+        && (overlay.selected.as_ref() == Some(key)
+            || rows.len() <= usize::from(height.saturating_sub(6)))
+}
+
 pub(crate) fn selected_overlay_key(state: &State) -> Option<ForwardKey> {
     let overlay = state.ports_overlay.as_ref()?;
     let visible = visible_sorted_keys(state, overlay.query.text());
@@ -819,15 +838,6 @@ pub(crate) fn close_selected(ctx: &mut Context<AppRoot>) -> Update {
         overlay.pending_close = None;
         overlay.selected = next;
     }
-    let host = ctx.state.remote_target_label(&key.target);
-    crate::pane::pty_events::notify_info(
-        ctx,
-        format!(
-            "Closed forward `{host} · {}:{}`",
-            key.remote_host.display_label(),
-            key.remote_port
-        ),
-    );
     Update::full()
 }
 
@@ -1657,6 +1667,13 @@ mod tests {
         assert_eq!(entry.state, ForwardState::Ready);
         assert_eq!(entry.local_port, 49184);
         assert!(entry.pending_opens.is_empty());
+        assert!(
+            backend
+                .state()
+                .replaceable_toasts
+                .values()
+                .any(|toast| toast.content().contains("localhost:49184"))
+        );
 
         // Closing target removes only that target's forwards.
         close_target(backend.state_mut(), &workbox);
@@ -2382,10 +2399,10 @@ mod tests {
             port_pinned: false,
             local_port_mode: LocalPortMode::Auto,
             browser_scheme: None,
-            state: ForwardState::Failed,
+            state: ForwardState::Starting,
             generation: 2,
-            handle: None,
-            error: Some("connection refused".into()),
+            handle: Some(ForwardHandle::dormant()),
+            error: None,
             pending_opens: Vec::new(),
         });
 
@@ -2450,6 +2467,16 @@ mod tests {
                 .pending_close
                 .is_none()
         );
+
+        // The selected row shows the assigned local port, then disappears on close.
+        backend
+            .dispatch(crate::Msg::Ports(PortMsg::Event {
+                key: key2.clone(),
+                generation: 2,
+                event: ForwardEvent::Ready { local_port: 49184 },
+            }))
+            .unwrap();
+        assert!(backend.state().replaceable_toasts.is_empty());
 
         // Arm and confirm closing `key2`.
         backend

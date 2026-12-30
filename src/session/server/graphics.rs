@@ -444,7 +444,7 @@ impl SessionServer {
                 let policy = pane
                     .graphics_pacer
                     .policy(now, presenters.get(&id).copied().flatten());
-                super::graphics_pacer::apply_policy(&pty.read_gate(), policy);
+                pty.apply_policy(policy);
             }
         }
         for (&key, pane) in &mut self.local_panes {
@@ -454,7 +454,7 @@ impl SessionServer {
                 let policy = pane
                     .graphics_pacer
                     .policy(now, local_presenters.get(&key).copied().flatten());
-                super::graphics_pacer::apply_policy(&pty.read_gate(), policy);
+                pty.apply_policy(policy);
             }
         }
     }
@@ -475,7 +475,7 @@ impl SessionServer {
         let mut metrics = self.graphics_metrics;
         for pane in self.panes.values().chain(self.local_panes.values()) {
             if let Some(pty) = &pane.pty {
-                let stats = pty.read_gate().stats();
+                let stats = pty.read_stats();
                 metrics.pacer_holds += stats.holds;
                 metrics.pacer_hold_us +=
                     crate::runtime_metrics::duration_micros(stats.total_hold_time);

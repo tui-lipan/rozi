@@ -3712,6 +3712,37 @@ fn attached_layout(panes: &[crate::pane::id::PaneId]) -> crate::layout::shared::
 }
 
 #[test]
+fn transfer_updates_the_workspace_arranged_by_this_detached_window() {
+    crate::test_support::on_large_stack(|| {
+        let mut backend = TestBackend::new(crate::AppRoot::default());
+        let epoch = backend.state().runtime_epoch;
+        let mut shared = crate::state::SharedSessionState::new(1);
+        shared.window = Some(42);
+        shared.pane_scrollback.insert((1, 0), 1000);
+        shared.pane_scrollback.insert((8, 0), 1000);
+        backend.state_mut().current_mut().shared = Some(shared);
+        backend.state_mut().current_mut().workspaces[0].window = Some(42);
+        let mut layout = attached_layout(&[1, 8]);
+        layout.workspaces[0].window = Some(42);
+        backend
+            .update_level(Msg::SessionLayoutCommitted {
+                epoch,
+                rev: 5,
+                author: 0,
+                layout,
+                live: false,
+            })
+            .unwrap();
+        assert!(
+            backend.state().current().workspaces[0]
+                .panes
+                .iter()
+                .any(|pane| pane.id == 8)
+        );
+    });
+}
+
+#[test]
 fn layout_revisions_do_not_duplicate_server_events() {
     crate::test_support::on_large_stack(|| {
         let mut backend = TestBackend::new(crate::AppRoot::default());

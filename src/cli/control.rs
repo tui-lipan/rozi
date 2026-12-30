@@ -85,7 +85,14 @@ pub(crate) fn live_extension_runtime() -> Option<control::ExtensionRuntimeReport
 /// exits or crashes cleans up by construction and never has to say so.
 pub(crate) fn run_publish_cli(command: PublishCli) -> Result<()> {
     let PublishCli { socket, command } = command;
-    let request = control_request(command);
+    let mut request = control_request(command);
+    if let Some(owner) = super::context::moved_caller(&mut request)? {
+        let instance = owner.session_instance.clone();
+        request.caller_context = Some(Box::new(owner));
+        if socket.is_none() {
+            return run_session_publish(&instance, request);
+        }
+    }
     // An explicit `--socket` is the endpoint: never a fallback for one that does not answer.
     if let Some(path) = socket {
         return match open_ui_publish(&path, &request) {
@@ -303,7 +310,9 @@ pub(crate) fn run_subscribe_cli(command: SubscribeCli) -> Result<()> {
                 subscribe_request(events, snapshot, after),
             )
         }
-        ControlEndpoint::Here => run_here_subscribe_cli(events, snapshot, after),
+        ControlEndpoint::Here | ControlEndpoint::HereSelf => {
+            run_here_subscribe_cli(events, snapshot, after)
+        }
         // A session process, which names its session by instance because it may have been renamed.
         ControlEndpoint::OwnSession(instance) => {
             match crate::session::discovery::session_with_instance(&instance) {
@@ -340,7 +349,8 @@ fn run_here_subscribe_cli(
     snapshot: bool,
     after: Option<String>,
 ) -> Result<()> {
-    let request = subscribe_request(events.clone(), snapshot, after.clone());
+    let mut request = subscribe_request(events.clone(), snapshot, after.clone());
+    request.caller_context = super::context::moved_caller(&mut request)?.map(Box::new);
     let context = super::context::verified_caller_context(&request)?;
     if !context.inside_rozi {
         eprintln!(
@@ -1751,11 +1761,39 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
     // Decided here rather than while parsing, like the discovery of a UI with no socket named: it
     // reads the pane's environment, and a parse must mean the same thing wherever it runs.
     let mut request = command.request.clone();
+    let mut endpoint = command.endpoint.clone();
+    let moved = match endpoint {
+        ControlEndpoint::Session(_)
+        | ControlEndpoint::Remote { .. }
+        | ControlEndpoint::Peer { .. }
+            if !matches!(request.command, control::ControlCommand::AgentAsk { .. }) =>
+        {
+            None
+        }
+        _ => super::context::moved_caller(&mut request)?,
+    };
+    // Never send an inherited target to the window left behind by a transfer.
+    // Keep explicit targets in their own namespace, including named sessions.
+    let implicit = moved.is_some() && super::context::uses_implicit_pane(&mut request.command);
+    if implicit && endpoint == ControlEndpoint::Ui(None) {
+        endpoint = ControlEndpoint::Here;
+    }
     let endpoint = super::args::own_session_endpoint(
-        command.endpoint.clone(),
+        endpoint,
         &mut request,
         std::env::var_os("ROZI_SOCKET").is_some_and(|value| !value.is_empty()),
     );
+    if let Some(owner) = moved
+        && (matches!(
+            endpoint,
+            ControlEndpoint::Here
+                | ControlEndpoint::HereSelf
+                | ControlEndpoint::CallerContext
+                | ControlEndpoint::OwnSession(_)
+        ) || implicit && matches!(endpoint, ControlEndpoint::Ui(_)))
+    {
+        request.caller_context = Some(Box::new(owner));
+    }
     let lookup = handle_lookup(command, &endpoint, &request);
     if let Some(target) = request.command.agent_target_mut()
         && let control::AgentTarget::Handle(handle) = target
@@ -1788,7 +1826,7 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
             super::context::caller_context(&request)?,
         ))
         .expect("context serializes"),
-        ControlEndpoint::Here => {
+        ControlEndpoint::Here | ControlEndpoint::HereSelf => {
             let context = super::context::verified_caller_context(&request)?;
             if !context.inside_rozi {
                 return Err(SendFailure::Unreachable(super::context::here_refusal(
@@ -1797,7 +1835,11 @@ fn send_control(command: &ControlCli) -> std::result::Result<serde_json::Value, 
                 )));
             }
             let caller = context.pane.expect("verified pane");
-            super::context::pin_here_target(&mut request.command, caller.pane_id);
+            if endpoint == ControlEndpoint::HereSelf {
+                super::context::pin_self_target(&mut request.command, caller.pane_id);
+            } else {
+                super::context::pin_here_target(&mut request.command, caller.pane_id);
+            }
             request.caller_context = Some(Box::new(caller.clone()));
             if let Some(socket) = super::context::authority_ui(&request, &caller) {
                 ask_ui_endpoint(Some(socket), &request)?

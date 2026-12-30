@@ -216,6 +216,48 @@ jump-back = "mouseback"
 jump-forward = "mouseforward"
 ```
 
+## Linked workspace
+
+To watch tests beside your editor, link the test pane into your current workspace.
+The program keeps running in its original pane. You can link across workspaces in the same
+session or between local and SSH sessions.
+
+1. If the pane is in another session, open that session in the same window first.
+   Switch to the workspace where you want the link.
+2. Press `Ctrl+A`, then `p` and choose **Link pane from session…**.
+3. Search by session or pane title and press `Enter`. The new tile sits alongside your other panes.
+   Focus it to type, paste or use the mouse. The source session controls who can send input.
+
+Resize the tile or make it fullscreen as usual. When permitted, rozi automatically
+[borrows the pane's size](shared-sessions.md#borrowed-pane-sizes) to fit the tile.
+This changes the program's size for everyone viewing it. Hiding the tile gives the size back.
+
+Choose **Go to linked pane source** to visit the original. Closing a linked tile removes it
+from this workspace and forgets the link. The original stays open.
+
+To remove a link from the picker, open **Link pane from session…** again and press
+`Enter` on a **Linked** row. You can also remove a stale link under **Unavailable**.
+
+In **Sessions**, each row counts the session's own panes separately from linked tiles.
+For example, if you link two panes from `web` into `api`, the `api` row shows **2 linked**
+and `web` shows **2 shown here**. Switch to `web` and you'll see **2 from here** on
+`api` and **2 shown elsewhere** on `web`. Counts include placements across workspaces
+in this window. Hiding a link or losing its source removes it from the count.
+
+Before you confirm killing or restarting a source session, the picker tells you how many
+linked tiles in other sessions will disconnect.
+
+Each desktop window has its own connections. To move a workspace to another window, hide
+its linked tiles first with `rozi linked hide`. In the new window, open the source sessions
+and choose **Show linked panes here**.
+
+The client remembers your links between launches. Open the source sessions again and choose
+**Show linked panes here** to place the remembered set in the active workspace. A link only
+works with the original launch, even if a new pane gets the same number.
+
+You can [bind](keybindings.md) `link-pane`, `go-to-linked-source` and `linked-workspace`
+or [save a named set of links](control.md#linked-workspaces) to share with another client.
+
 ## Go to an agent
 
 Press `Ctrl+A`, then `a` to open **Agents**. It lists agents, not every Activity row: detected
@@ -242,16 +284,25 @@ for you, failed ones, and finished runs you have not looked at), **Working**, an
 The frame names the session you are in, as `session` or `session@host`. **Agents** opens on **All**
 with the agent you are in highlighted and marked **Current**: the agent in the focused pane, or for
 a program running several agents there, the one it shows. When you are not in one, it opens on the
-top row. Each session with agents also gets its own tab; switch tabs with `Tab`, `Shift+Tab`, the
-arrow keys, or a click, and type to filter.
+top row. Use `Tab`, `Shift+Tab`, the left and right arrows, or a click to switch tabs.
+
+Press `Ctrl+F` to cycle from **session** tabs to **project** tabs, then **status** tabs and back.
+Each switch returns to **All** and keeps your search. Closing Agents clears the search and selected
+tab. When you reopen it, you start on **All** with the same kind of tabs. rozi saves that choice
+on this machine when you exit. Project and status counts include agents outside your search.
+
+- **Project** collects worktrees and sessions across hosts by repository name. An agent without
+  a project uses its session name. Projects where an agent needs you come first, marked **●**.
+- **Status** lets you watch just **Needs you**, **Working**, or **Idle** as agents change state.
 
 Each row leads with the agent's task when it names one, or else its terminal title, followed by the
 agent's name. The glyph shows the agent's state. The right side adds, in order, the state with how
 long it has held or what its run took, such as `Working 4m00s`, the reason an agent gave for waiting
 or failing, the pull request of its branch with its [work status](worktrees.md#read-work-status),
-such as `#395 Failed`, **Current** on the agent you are in, the session it runs in, and the project and branch it works in. The session appears only on **All** once agents run outside the session you are in: the
-session name for local agents and `session@host` for remote agents. A run its program keeps in the
-background has an italic task.
+such as `#395 Failed`, **Current** on the agent you are in, the session it runs in, and the project
+and branch it works in. When the list includes other sessions, rows show the session name for local
+agents and `session@host` for remote agents. A session tab already names the session, so its rows
+omit it. A run its program keeps in the background has an italic task.
 
 Search matches all of it — the task, the agent, the session, the host, the project and branch, the
 pull request number, and the reason — so typing a branch or a host name narrows the list to the agents there.
@@ -272,6 +323,29 @@ Only agents in sessions this client holds, the one on screen or in the backgroun
 To keep every agent in sight, show the sidebar's [Agents tab](sidebar.md#agents). To go to the next
 agent that needs you without opening Agents, bind `focus-next-agent-needing-attention`; each press
 goes to the next one after the agent on screen, in this list's order.
+
+## Move a running pane to another session
+
+Focus the pane and open **Move pane to session…** in Commands. Choose another running local session,
+or type a new name and press `Ctrl+N` to start one. Select the destination workspace and press
+`Enter`. To go along with the pane, press `Ctrl+F` before `Enter`.
+
+The program keeps running with its terminal history. Everyone attached to the old session sees
+the pane leave, and everyone with access to the destination can see it there. The pane gets a
+new address. Remove any old links and add the pane again in its new session.
+
+Both sessions must run under the same account on the same machine. To move a pane on another
+machine, [send the command to the source session](control.md#move-between-sessions) there.
+Both sessions need input unlocked and up-to-date controllers. Only the owner can move panes.
+In the source UI you also need layout control. Release a borrowed size, stop logging and
+recording, and finish outstanding agent requests or publishers before moving. Wait for any
+history read to finish. A pane with a registered program resume command must stay in its
+session. After a move the running program can no longer register a new OSC 7577 resume
+command until it restarts.
+
+You can end the old session with `rozi sessions kill`. Its server process stays around to keep
+the terminal open until the moved program exits. If you move a pane several times, each move
+keeps one such connection. Force-killing any of those processes can still end the program.
 
 ## Name or rename a session
 

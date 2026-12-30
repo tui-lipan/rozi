@@ -67,7 +67,7 @@ pub(crate) fn transfer_live_pane(state: &mut State, id: PaneId, target: usize) -
     let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(state, id, false) else {
         return false;
     };
-    let mut layout = shared_layout_from_state(state, (1, 1));
+    let mut layout = live_layout_from_state(state, (1, 1));
     // The unit canvas only encodes floats. The first tile in an empty spatial
     // workspace keeps the program's current grid when it has no remembered place.
     let fallback = layout
@@ -96,6 +96,9 @@ pub(crate) fn swap_live_panes(
 /// The document owns placement; existing panes retain their parsers, gestures, focus, anchors,
 /// and animation state. The operation's caller handles its local presentation consequences.
 pub(crate) fn reconcile_controller_layout(state: &mut State, layout: &SharedLayout) {
+    // An interactive edit includes the links it arranged. A native close or spawn can
+    // instead supply the projected document, leaving us to put the links back.
+    let links = linked::take_tiles(state, |id| layout.workspace_position_of(id).is_none());
     let mut panes = std::collections::HashMap::new();
     let mut closing = Vec::new();
     for workspace in &mut state.current_mut().workspaces {
@@ -136,6 +139,7 @@ pub(crate) fn reconcile_controller_layout(state: &mut State, layout: &SharedLayo
     for (workspace, closing) in state.current_mut().workspaces.iter_mut().zip(closing) {
         workspace.panes.extend(closing);
     }
+    linked::restore_tiles(state, links, layout);
     assert!(
         panes.is_empty(),
         "controller removal must first run the close lifecycle"
@@ -513,6 +517,8 @@ pub(crate) fn apply_shared_layout(
         .state
         .canvas_bounds_from_terminal_viewport(ctx.viewport());
 
+    // Client-only tiles never enter the server pane pool, allocator or close lifecycle.
+    let links = linked::take_tiles(&mut ctx.state, |_| true);
     // Missing panes remain in their workspace until their close animation is pruned.
     let DrainedPanes {
         reusable: mut pool,
@@ -535,6 +541,7 @@ pub(crate) fn apply_shared_layout(
     );
 
     restore_closing_panes_in_omitted_workspaces(&mut ctx.state, layout, closing_by_ws);
+    linked::restore_tiles(&mut ctx.state, links, layout);
 
     // Keep surviving local focus. Otherwise prefer the fullscreen pane over the first live pane.
     // Local scrollable anchors survive only while their tiled pane still exists.
@@ -694,11 +701,12 @@ fn drain_orphan_output(
     let Some(shared) = shared else {
         return Vec::new();
     };
-    if let Some(pid) = shared
-        .orphan_child_pids
+    if let Some((pid, launch)) = shared
+        .orphan_processes
         .remove(&(shared_pane.pane_id, shared_pane.generation))
     {
         pane.terminal.child_pid = pid;
+        pane.link_launch = launch;
     }
     // Geometry the server reported before this layout created the pane comes first: the buffered
     // output was written against it, pictures included.
@@ -860,6 +868,114 @@ mod reconciler_tests {
             },
         ];
         state.current_mut().shared = Some(shared);
+    }
+
+    const TILE: PaneId = u32::MAX - 1;
+
+    fn add_linked_tile(state: &mut State) {
+        let mut tile = Pane::new(TILE, 100, FloatRect::default());
+        tile.pty_generation = 5000;
+        tile.linked = Some(crate::control::LinkedPaneRef {
+            session_instance: crate::session::protocol::SessionInstanceId::for_test("source"),
+            pane_id: 1,
+            generation: 1,
+            launch: 42,
+        });
+        let workspace = &mut state.current_mut().workspaces[0];
+        workspace.panes.insert(1, tile);
+        crate::layout::tiling::append_tiled_window(workspace, TILE);
+        workspace.focused_pane = Some(TILE);
+        state.current_mut().focused_pane = Some(TILE);
+    }
+
+    #[test]
+    fn linked_tile_edits_are_local_even_when_reconciling_a_native_document() {
+        let mut state = state_with_split();
+        state.current_mut().workspaces[0].panes[0].pty_generation = 1;
+        let canvas = (100, 30);
+        let native = shared_layout_from_state(&state, canvas);
+        add_linked_tile(&mut state);
+        let workspace = &mut state.current_mut().workspaces[0];
+        assert!(edit_live_pane(
+            workspace,
+            TILE,
+            crate::control::PaneEdit {
+                split_ratio: Some(0.35),
+                fullscreen: Some(true),
+                ..Default::default()
+            }
+        ));
+        let edited = live_layout_from_state(&state, canvas);
+        assert!(edited.workspaces[0].panes[1].fullscreen);
+        assert_eq!(shared_layout_from_state(&state, canvas), native);
+        reconcile_controller_layout(&mut state, &native);
+        assert_eq!(live_layout_from_state(&state, canvas), edited);
+        let workspace = &mut state.current_mut().workspaces[0];
+        assert!(swap_live_panes(workspace, TILE, 2));
+        assert!(transfer_live_pane(&mut state, TILE, 1));
+        assert_eq!(state.current().workspaces[1].panes[0].id, TILE);
+        let projected = shared_layout_from_state(&state, canvas);
+        projected.validate().unwrap();
+        assert_eq!(projected, native);
+    }
+
+    #[test]
+    fn foreign_layout_preserves_linked_focus_and_splits_without_advancing_allocators() {
+        in_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.set_viewport(VIEWPORT);
+            let (client, _rx) = SessionClient::test_channel();
+            attach_follower(&mut backend, client);
+            let mut layout = layout_with_panes(&[(1, 1), (2, 2)]);
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 1,
+                    author: 2,
+                    layout: layout.clone(),
+                    live: false,
+                })
+                .unwrap();
+            add_linked_tile(backend.state_mut());
+            let workspace = &mut backend.state_mut().current_mut().workspaces[0];
+            assert!(edit_live_pane(
+                workspace,
+                TILE,
+                crate::control::PaneEdit {
+                    split_ratio: Some(0.35),
+                    ..Default::default()
+                }
+            ));
+            let mut expected = workspace.tile_tree.clone().unwrap();
+            assert!(crate::layout::tiling::set_leaf_share(&mut expected, 1, 0.6));
+            layout
+                .edit_pane_fields(
+                    1,
+                    crate::control::PaneEdit {
+                        split_ratio: Some(0.6),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            backend
+                .dispatch_server(Msg::SessionLayoutCommitted {
+                    epoch: 0,
+                    rev: 2,
+                    author: 2,
+                    layout,
+                    live: false,
+                })
+                .unwrap();
+            let session = backend.state().current();
+            let workspace = &session.workspaces[0];
+            assert_eq!(workspace.tile_tree.as_ref(), Some(&expected));
+            assert_eq!(workspace.panes[1].id, TILE);
+            assert!(!workspace.panes[1].closing);
+            assert_eq!(session.focused_pane, Some(TILE));
+            assert_eq!(session.next_pane_id, 3);
+            assert_eq!(session.next_pty_generation, 3);
+        });
     }
 
     #[test]

@@ -84,7 +84,7 @@ pub(crate) fn leave_client(ctx: &mut Context<AppRoot>) -> Update {
 /// temporary sessions that prompt was about are closed; without it, everything that can keep
 /// running does. Every path out of the client ends here.
 pub(crate) fn leave_client_now(ctx: &mut Context<AppRoot>, close_temporary: bool) -> Update {
-    crate::ops::sidebar_memory::save_for_exit(&ctx.state);
+    crate::ops::client_memory::save_for_exit(&ctx.state);
     let _ = crate::ops::font_size::save_unsaved(&mut ctx.state);
     clear_pending(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("detached"));
@@ -130,7 +130,7 @@ pub(crate) fn leave_for_relaunch(
     ctx: &mut Context<AppRoot>,
     tokens: &std::collections::HashMap<crate::state::AttachmentId, String>,
 ) -> Update {
-    crate::ops::sidebar_memory::save_for_exit(&ctx.state);
+    crate::ops::client_memory::save_for_exit(&ctx.state);
     let _ = crate::ops::font_size::save_unsaved(&mut ctx.state);
     clear_pending(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("relaunched"));
@@ -236,7 +236,7 @@ pub(crate) fn detach_window(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 fn detach_client(ctx: &mut Context<AppRoot>, hangup: bool) -> Update {
-    crate::ops::sidebar_memory::save_for_exit(&ctx.state);
+    crate::ops::client_memory::save_for_exit(&ctx.state);
     let _ = crate::ops::font_size::save_unsaved(&mut ctx.state);
     crate::ops::session::flush_layout_commit(ctx);
     crate::ops::pick::cancel_pick(ctx, Some("detached"));
@@ -310,6 +310,7 @@ pub(crate) fn close_focused_pane_with_confirmation(
     };
     let needs_confirm = confirmations_enabled
         && ctx.state.config.confirm.close_pane
+        && ctx.state.focused_link().is_none()
         && crate::pane::lifecycle::find_pane(&ctx.state, id)
             .is_some_and(|pane| !pane.closing && pane.terminal.is_running());
 
@@ -420,6 +421,22 @@ pub(crate) fn kill_workspace_with_confirmation(
     ))
 }
 
+fn session_confirmation(state: &State, restart: bool) -> Toast {
+    use crate::pane::pty_events::ToastBody;
+
+    let source = state.current();
+    let name = source.session_name.as_deref().unwrap_or("session");
+    let verb = if restart { "restart" } else { "kill" };
+    let mut body = ToastBody::new(format!("Press again to {verb} session `{name}`"));
+    if let Some(name) = source.session_name.as_deref()
+        && let Some(warning) =
+            state.linked_kill_warning(name, source.remote_target.as_ref(), restart)
+    {
+        body = body.hint(warning);
+    }
+    confirm_toast(&state.theme, state.config.pane.toast_opacity, body)
+}
+
 pub(crate) fn kill_session_with_confirmation(
     ctx: &mut Context<AppRoot>,
     confirmations_enabled: bool,
@@ -441,23 +458,12 @@ pub(crate) fn kill_session_with_confirmation(
         return Update::full();
     }
 
-    let session_name = ctx
-        .state
-        .current()
-        .session_name
-        .clone()
-        .unwrap_or_else(|| "session".to_string());
-
     if confirmations_enabled
         && ctx.state.config.confirm.kill_session
         && !confirm_second_press(
             ctx,
             PendingDestructive::KillSession,
-            confirm_toast(
-                &ctx.state.theme,
-                ctx.state.config.pane.toast_opacity,
-                format!("Press again to kill session `{session_name}`"),
-            ),
+            session_confirmation(&ctx.state, false),
         )
     {
         return Update::full();
@@ -488,23 +494,12 @@ pub(crate) fn restart_session_with_confirmation(
         return Update::full();
     }
 
-    let session_name = ctx
-        .state
-        .current()
-        .session_name
-        .clone()
-        .unwrap_or_else(|| "session".to_string());
-
     if confirmations_enabled
         && ctx.state.config.confirm.kill_session
         && !confirm_second_press(
             ctx,
             PendingDestructive::RestartSession,
-            confirm_toast(
-                &ctx.state.theme,
-                ctx.state.config.pane.toast_opacity,
-                format!("Press again to restart session `{session_name}`"),
-            ),
+            session_confirmation(&ctx.state, true),
         )
     {
         return Update::full();

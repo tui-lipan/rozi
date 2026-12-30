@@ -179,8 +179,7 @@ running. Put `--socket PATH` before the command.
 
 `status`, `agents report`, and `agents release` are the exception. Run from a pane with no
 `ROZI_SOCKET` — a remote pane, or one in a session with no window attached — and without
-`--target`, they go to the session server the pane runs in, which `ROZI_SESSION_INSTANCE`
-identifies. The session keeps the latest state, so every window attached to it shows it, including
+`--target`, they go to the session server the pane runs in, even after a move. The session keeps the latest state, so every window attached to it shows it, including
 one on another machine and one that attaches later.
 
 | Platform | Endpoint named by `ROZI_SOCKET` |
@@ -195,7 +194,7 @@ name yourself.
 Every pane receives `ROZI=1`, `ROZI_PANE`, `ROZI_TERMINAL=1`, `TERM_PROGRAM=rozi`,
 `TERM_PROGRAM_VERSION`, `TERM_FEATURES`, and `ROZI_BIN`, the path to a `rozi` on the machine the pane runs on.
 A local pane also receives `ROZI_SOCKET` when control is available. A session pane also receives `ROZI_SESSION_INSTANCE`, an opaque id of the session
-server it runs in, so a UI holding several sessions can tell whose pane is asking. It is empty in
+server that started it. After a move the CLI uses `ROZI_PANE_UUID` to find the current owner. It is empty in
 a scratch or popup pane. Remote panes do not receive the local client's `ROZI_SOCKET`, and
 neither does a pane opened by `rozi --session <NAME> split` or restored after a restart, because
 there is no UI for them to name. Commands from such a pane reach the UI showing its session once one
@@ -224,10 +223,13 @@ session `dev` has 3 panes and no focused pane; pass --target (ids: 1, 2, 5)
 one-pane session. Without `--session` in a pane that has no UI to name, they target the calling
 pane in its own session; see [Endpoint discovery](#endpoint-discovery).
 
-A pane addressing its own session names itself:
+A script can address its own pane even after a move. Use `--target self` on its own, without
+a session name. The pane's inherited `ROZI_PANE` and `ROZI_SESSION_INSTANCE` still describe
+where it started. `rozi context` reports its current address. A numeric target always means a
+pane on the endpoint you chose.
 
 ```sh
-rozi --session dev status working --target "$ROZI_PANE"
+rozi status working --target self
 ```
 
 Target a pane explicitly when a script drives a pane it created:
@@ -251,10 +253,16 @@ attached.
 | --- | --- | --- |
 | `context [--format text\|json]` | Verify caller identity and report UI availability. | caller only |
 | `list-panes [--scope current\|attached] [--format text\|json]` | List panes visible to this endpoint. `attached` needs a UI. | yes |
+| `linked list\|show\|hide` | List remembered links, show their tiles or hide them in this workspace. | no |
+| `linked add (--target ID\|--ref JSON)` | [Link a pane](#linked-workspaces) into the active workspace. | no |
+| `linked remove --ref JSON` | Remove the tile here and forget the link. | no |
+| `linked save NAME [--ref JSON]...` | Save a set of links on the session. | with refs |
+| `linked saved\|load NAME\|delete NAME` | List, load or delete named sets. | yes |
 | `layout get [--workspace 1-9] [--format text\|json]` | Report workspaces and where each pane sits. | yes |
 | `layout set --workspace 1-9 [<LAYOUT>] [--master-ratio R \| --tidy] [--if-revision N]` | Choose a layout, set the master share, or tidy a Spatial workspace. | yes |
 | `pane set --target ID [--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H \| --rect-fraction X,Y,W,H] [--split-ratio R \| --width-ratio R \| --place X,Y,COLS,ROWS] [--if-revision N]` | Float, tile, place, size, minimize, or fullscreen a pane. | yes |
 | `pane move --target ID --workspace 1-9 [--if-revision N]` | Move a pane to another workspace. | yes |
+| `pane move --target ID --to-session NAME [--workspace 1-9]` | [Move a running pane between sessions](#move-between-sessions). | yes |
 | `pane swap --target ID --with ID [--if-revision N]` | Exchange two tiled panes. | yes |
 | `pane close --target ID [--if-revision N]` | Close a pane without asking. | yes |
 | `pane reveal --target ID` | Reveal a pane in Scrollable or Spatial without focusing it. | no |
@@ -521,6 +529,46 @@ stays plain. `NO_COLOR`, `CLICOLOR=0`, and `TERM=dumb` disable styling. `CLICOLO
 for a consumer that renders ANSI color from a pipe. JSON, `publish` and `subscribe` streams, and
 version output are never styled. The one-shot detach summary uses the same palette when rozi
 restores the terminal.
+
+## Linked workspaces
+
+`linked add` remembers a pane and [shows it as a tile](sessions.md#linked-workspace) in the
+active workspace. A pane already there appears only once. Use `--target` for a pane in the
+current session or pass the whole `link` object from another attached session. This example
+adds pane 3 from this session and pane 2 from the open session `builds`.
+
+```sh
+rozi linked add --target 3
+reference=$(rozi list-panes --scope attached --format json |
+  jq -c '.data[] | select(.session == "builds" and .id == 2) | .link')
+rozi linked add --ref "$reference"
+rozi linked list --format json
+```
+
+A link identifies one launch. If a session pane lacks a `link`, update its session server.
+A controlling UI accepts the tile ID from `list-panes` for immediate `send-keys`, `send-text`
+and `capture-pane` requests. Use the original pane in its own session for waits, scripted mouse
+input and commands from inside a pane with `--here`.
+
+`linked hide` removes the tiles from this workspace while keeping the remembered set.
+`linked show` places that set here. `linked remove --ref "$reference"` also forgets the link.
+All three leave the original panes running.
+
+The session owner can share the remembered set by name. Each client needs to open the source
+sessions to see and use those panes. Loading a set replaces the client's remembered links and
+displays them in the active workspace.
+
+```sh
+rozi linked save tests
+rozi linked saved --format json
+rozi linked load tests
+rozi linked delete tests
+```
+
+A session holds up to 64 named sets of up to 64 links each until the server exits.
+Names use 1 to 64 letters, digits, underscores or hyphens. Saving under the same name replaces
+that set. With `--session`, `save` requires one `--ref` per pane and `load` returns the references
+without changing any window.
 
 ## JSON schema
 
@@ -891,6 +939,23 @@ A write needs the same layout authority as a person rearranging panes:
 - A scratch pane is client-local and has no shared layout, so `pane set` refuses it with
   `unsupported`.
 - A pane the layout does not place fails with `pane-not-found`.
+
+### Move between sessions
+
+```sh
+rozi --session dev pane move --target 3 --to-session builds --workspace 2
+rozi --remote workbox --session dev pane move --target 7 --to-session builds
+```
+
+Choose a running named destination on the source host. The default is workspace 1.
+To refuse the move if that program has been replaced, pass `--ref JSON` instead of
+`--target ID`. Use the pane's `link` object from `list-panes --format json`. The JSON reply gives the new `data.pane` reference and `data.workspace`.
+Use the new address for later commands. The source server coordinates both layout changes,
+so `--if-revision` applies only to moves within one session.
+
+Both servers need the `pane-transfer` capability. A program started without a portable
+identity cannot move. See [Move a running pane](sessions.md#move-a-running-pane-to-another-session)
+for what stays running after a move.
 
 ### Watching the layout
 

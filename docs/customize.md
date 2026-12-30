@@ -262,14 +262,14 @@ session = "portal"      # portal, wave, fade, or off
 toast = "slide"         # slide, fade, or off
 
 [animations.cursor_trail]
-mode = "jump"           # off, focus, or jump
+mode = "jump"           # off, focus, jumps-only, or jump
 style = "smear"         # smear, sparks, or tint
 ```
 
-The cursor trail smears the cursor from where it was to where it lands, and snaps it back into
-place. `"focus"` draws it when you move to another pane or a prompt; `"jump"` also draws it when
-the cursor jumps far inside one pane, for example to another line in an editor. It is off by
-default; **Settings › Motion › Cursor trail** holds it. Its spring settings work
+The cursor trail is off by default. In **Settings › Motion › Cursor trail › Mode**, choose
+**Jumps only** to follow long moves in an editor without a trail between panes.
+**Focus changes** follows moves between panes and prompts. **All jumps** follows both.
+The trail's spring settings work
 like smear-cursor.nvim's; see [Cursor trail](configuration.md#cursor-trail) for every setting. If
 your editor or terminal draws its own cursor trail, leave this off to avoid two trails.
 

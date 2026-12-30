@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use tui_lipan::TerminalPty;
+use super::PtyProcess;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, FILETIME,
     GetLastError, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE,
@@ -218,17 +218,17 @@ fn is_msys_shell(entry: &TableEntry) -> bool {
 pub struct WindowsProcessInspector;
 
 impl ProcessInspector for WindowsProcessInspector {
-    fn cwd(&self, _pty: &TerminalPty) -> Option<PathBuf> {
+    fn cwd(&self, _pty: &dyn PtyProcess) -> Option<PathBuf> {
         None
     }
 
-    fn foreground_program(&self, _pty: &TerminalPty) -> Option<String> {
+    fn foreground_program(&self, _pty: &dyn PtyProcess) -> Option<String> {
         None
     }
 
     fn agent_processes_in(
         &self,
-        pty: &TerminalPty,
+        pty: &dyn PtyProcess,
         scan: &ProcessScan,
         _foreground_job: Option<&ForegroundJob>,
     ) -> Option<AgentProcessSet> {

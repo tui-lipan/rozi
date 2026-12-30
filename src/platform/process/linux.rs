@@ -11,7 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use tui_lipan::TerminalPty;
+use super::PtyProcess;
 
 use super::{ForegroundJob, ForegroundLaunch, ForegroundProcess, ProcessInspector};
 
@@ -86,12 +86,12 @@ pub fn parse_smaps(input: &str) -> Result<SmapsSummary, String> {
 pub struct LinuxProcessInspector;
 
 impl ProcessInspector for LinuxProcessInspector {
-    fn cwd(&self, pty: &TerminalPty) -> Option<PathBuf> {
+    fn cwd(&self, pty: &dyn PtyProcess) -> Option<PathBuf> {
         let pid = pty.pid()?;
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
-    fn shell_job(&self, pty: &TerminalPty) -> Option<u32> {
+    fn shell_job(&self, pty: &dyn PtyProcess) -> Option<u32> {
         let group = u32::try_from(pty.foreground_process_group_id()?).ok()?;
         (Some(group) != pty.pid()).then_some(group)
     }
@@ -100,26 +100,26 @@ impl ProcessInspector for LinuxProcessInspector {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
-    fn foreground_program(&self, pty: &TerminalPty) -> Option<String> {
+    fn foreground_program(&self, pty: &dyn PtyProcess) -> Option<String> {
         let pgid = pty.foreground_process_group_id()?;
         let comm = std::fs::read_to_string(format!("/proc/{pgid}/comm")).ok()?;
         let name = comm.trim();
         (!name.is_empty()).then(|| name.to_string())
     }
 
-    fn foreground_process(&self, pty: &TerminalPty) -> Option<ForegroundProcess> {
+    fn foreground_process(&self, pty: &dyn PtyProcess) -> Option<ForegroundProcess> {
         let process_group_id = pty.foreground_process_group_id()?.try_into().ok()?;
         process_group_member(process_group_id, process_group_id)
     }
 
-    fn foreground_launch(&self, pty: &TerminalPty) -> Option<ForegroundLaunch> {
+    fn foreground_launch(&self, pty: &dyn PtyProcess) -> Option<ForegroundLaunch> {
         let pgid = pty.foreground_process_group_id()?;
         let executable = process_executable(pgid.try_into().ok()?);
         let argv = read_nul_records(&format!("/proc/{pgid}/cmdline"));
         (executable.is_some() || !argv.is_empty()).then_some(ForegroundLaunch { executable, argv })
     }
 
-    fn foreground_job(&self, pty: &TerminalPty) -> Option<ForegroundJob> {
+    fn foreground_job(&self, pty: &dyn PtyProcess) -> Option<ForegroundJob> {
         foreground_job_for_group(
             pty.foreground_process_group_id()?.try_into().ok()?,
             &scan_processes(),
@@ -128,7 +128,7 @@ impl ProcessInspector for LinuxProcessInspector {
 
     fn foreground_job_in(
         &self,
-        pty: &TerminalPty,
+        pty: &dyn PtyProcess,
         scan: &super::ProcessScan,
     ) -> Option<ForegroundJob> {
         foreground_job_for_group(
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn reports_cwd_and_foreground_program_for_a_live_child() {
-        let pty = TerminalPty::spawn(
+        let pty = tui_lipan::TerminalPty::spawn(
             tui_lipan::TerminalPtyConfig::new("/bin/sh")
                 .arg("-c")
                 .arg("cd /tmp && exec sleep 30"),

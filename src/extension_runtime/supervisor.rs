@@ -53,6 +53,7 @@ const OWNED_ENV: &[&str] = &[
 /// started from inside a pane, and those values describe that pane, not this process.
 const INHERITED_ENV_REMOVED: &[&str] = &[
     crate::pane::TERMINAL_MARKER_ENV,
+    crate::pane::LAUNCH_ID_ENV,
     crate::pane::NATIVE_PANE_ENV,
     "ROZI_PANE",
     "ROZI_SESSION_INSTANCE",

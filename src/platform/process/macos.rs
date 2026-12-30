@@ -13,7 +13,7 @@ use std::ffi::CStr;
 use std::os::raw::c_void;
 use std::path::PathBuf;
 
-use tui_lipan::TerminalPty;
+use super::PtyProcess;
 
 use super::{ForegroundJob, ForegroundLaunch, ForegroundProcess, ProcessInspector};
 
@@ -23,12 +23,12 @@ const MAX_FOREGROUND_PROCESSES: usize = 64;
 pub struct MacosProcessInspector;
 
 impl ProcessInspector for MacosProcessInspector {
-    fn cwd(&self, pty: &TerminalPty) -> Option<PathBuf> {
+    fn cwd(&self, pty: &dyn PtyProcess) -> Option<PathBuf> {
         let pid = pty.pid()?;
         cwd_for_pid(pid)
     }
 
-    fn shell_job(&self, pty: &TerminalPty) -> Option<u32> {
+    fn shell_job(&self, pty: &dyn PtyProcess) -> Option<u32> {
         let group = u32::try_from(pty.foreground_process_group_id()?).ok()?;
         (Some(group) != pty.pid()).then_some(group)
     }
@@ -37,26 +37,26 @@ impl ProcessInspector for MacosProcessInspector {
         cwd_for_pid(pid)
     }
 
-    fn foreground_program(&self, pty: &TerminalPty) -> Option<String> {
+    fn foreground_program(&self, pty: &dyn PtyProcess) -> Option<String> {
         let pgid = pty.foreground_process_group_id()?;
         process_for_pid(pgid).map(|process| process.name)
     }
 
-    fn foreground_process(&self, pty: &TerminalPty) -> Option<ForegroundProcess> {
+    fn foreground_process(&self, pty: &dyn PtyProcess) -> Option<ForegroundProcess> {
         process_for_pid(pty.foreground_process_group_id()?)
     }
 
     /// Path only: reading another process's arguments on Darwin means `KERN_PROCARGS2`, which is
     /// a different contract from every other call in this file and cannot be verified here.
     /// Callers already treat empty arguments as "not available", which is also the Windows answer.
-    fn foreground_launch(&self, pty: &TerminalPty) -> Option<ForegroundLaunch> {
+    fn foreground_launch(&self, pty: &dyn PtyProcess) -> Option<ForegroundLaunch> {
         Some(ForegroundLaunch {
             executable: Some(path_for_pid(pty.foreground_process_group_id()?)?),
             argv: Vec::new(),
         })
     }
 
-    fn foreground_job(&self, pty: &TerminalPty) -> Option<ForegroundJob> {
+    fn foreground_job(&self, pty: &dyn PtyProcess) -> Option<ForegroundJob> {
         let process_group_id = pty.foreground_process_group_id()?.try_into().ok()?;
         let mut processes: Vec<_> = process_group_pids(process_group_id)
             .into_iter()

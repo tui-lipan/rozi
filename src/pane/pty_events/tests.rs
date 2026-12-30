@@ -1511,6 +1511,126 @@ fn pane_animation_styles_keep_the_pty_grid_stable() {
 }
 
 #[test]
+fn linked_input_uses_source_modes_permissions_and_launch_even_with_sync_enabled() {
+    use crate::Msg;
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use crate::session::protocol::{ClientMessage, SessionInstanceId};
+    use crate::state::{Attachment, ConnectionState, SharedSessionState};
+    use tui_lipan::TestBackend;
+
+    crate::test_support::on_deeper_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut ui = TestBackend::new(AppRoot::default());
+        let state = ui.state_mut();
+        let (host, here) = SessionClient::test_channel();
+        state.current_mut().session_client = Some(host);
+        let (client, there) = SessionClient::test_channel();
+        let mut source = Attachment::new();
+        source.epoch = 42;
+        source.connection = ConnectionState::Connected;
+        source.session_attached = true;
+        source.session_client = Some(client);
+        source.shared = Some(SharedSessionState::new(1));
+        let instance = SessionInstanceId::for_test("source");
+        source.session_instance = Some(instance.clone());
+        let mut original = Pane::new(1, 100, rect());
+        original.opening = false;
+        original.terminal_active = true;
+        original.pty_generation = 3;
+        original.link_launch = Some(17);
+        original.terminal.bind_session(1, 3);
+        original
+            .terminal
+            .process_server_output(b"\x1b[>11u\x1b[?2004h");
+        source.workspaces[0].panes.push(original);
+        state.background.insert(42, source);
+        let id = u32::MAX - 1;
+        let mut tile = Pane::new(id, 100, rect());
+        tile.linked = Some(crate::control::LinkedPaneRef {
+            session_instance: instance,
+            pane_id: 1,
+            generation: 3,
+            launch: 17,
+        });
+        tile.opening = false;
+        tile.terminal_active = true;
+        let workspace = &mut state.current_mut().workspaces[0];
+        let native = workspace.panes[0].id;
+        workspace.panes.push(tile);
+        crate::layout::tiling::append_tiled_window(workspace, id);
+        workspace.synchronized = true;
+        assert_eq!(synchronized_key_targets(state, native), vec![native]);
+        assert_eq!(synchronized_key_targets(state, id), vec![id]);
+
+        let press = key(KeyCode::Char('b'), KeyMods::NONE)
+            .with_physical(Some(tui_lipan::PhysicalKey::KeyB));
+        ui.dispatch(Msg::PaneKey(id, press)).unwrap();
+        ui.dispatch(Msg::PaneKey(
+            native,
+            press.with_kind(tui_lipan::KeyEventKind::Release),
+        ))
+        .unwrap();
+        let paste = || {
+            Msg::PanePaste(
+                id,
+                TerminalPasteEvent {
+                    content: ClipboardContent::Text("text".into()),
+                    origin: PasteOrigin::Clipboard,
+                },
+            )
+        };
+        ui.dispatch(paste()).unwrap();
+
+        ui.state_mut()
+            .background
+            .get_mut(&42)
+            .unwrap()
+            .shared
+            .as_mut()
+            .unwrap()
+            .read_only = true;
+        ui.dispatch(Msg::PaneKey(id, press)).unwrap();
+        ui.dispatch(paste()).unwrap();
+        let source = ui.state_mut().background.get_mut(&42).unwrap();
+        source.shared.as_mut().unwrap().read_only = false;
+        source.find_pane_mut(1).unwrap().link_launch = Some(18);
+        ui.dispatch(Msg::PaneKey(id, press)).unwrap();
+        ui.dispatch(paste()).unwrap();
+
+        let inputs = there
+            .try_iter()
+            .filter_map(|msg| match msg {
+                ClientOutbound::Control(ClientMessage::LinkedInput {
+                    pane_id,
+                    generation,
+                    launch,
+                    bytes,
+                    ..
+                }) => {
+                    assert_eq!((pane_id, generation, launch), (1, 3, 17));
+                    Some(bytes)
+                }
+                ClientOutbound::PaneInput { .. } => panic!("missing launch guard"),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            inputs,
+            [
+                b"\x1b[98u".as_slice(),
+                b"\x1b[98;1:3u",
+                b"\x1b[200~text\x1b[201~"
+            ]
+        );
+        assert!(!here.try_iter().any(|msg| matches!(
+            msg,
+            ClientOutbound::PaneInput { .. }
+                | ClientOutbound::Control(ClientMessage::LinkedInput { .. })
+        )));
+    });
+}
+
+#[test]
 fn synchronized_targets_exclude_floating_and_scratch() {
     let mut state = State::new(crate::config::Config::default(), Theme::default());
     state.current_mut().workspaces[0]

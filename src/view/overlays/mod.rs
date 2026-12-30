@@ -37,6 +37,7 @@ mod git_diff;
 pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;
 mod layout;
+pub(crate) mod linked;
 mod palette;
 mod pane_preview;
 pub(crate) use pane_preview::{PANE_PREVIEW_KEYS, pane_preview_overlay};
@@ -57,6 +58,7 @@ mod settings;
 mod sharing;
 mod steps;
 mod task_card;
+mod transfer;
 mod welcome;
 mod worktrees;
 
@@ -91,6 +93,7 @@ pub(crate) use settings::{
 };
 pub(crate) use sharing::sharing_overlay;
 pub(crate) use task_card::task_card_overlay;
+pub(crate) use transfer::transfer_overlay;
 pub(crate) use welcome::{
     preferred_shortcut, tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay,
 };

@@ -16,10 +16,12 @@
 //!   client-local by design (see `architecture.md`'s runtime invariants). A session server has no
 //!   answer for them, so they are refused by name rather than silently accepted or faked.
 
+mod transfer;
+
 use super::*;
 use crate::control::{
     AgentInfo, AgentTarget, CaptureRender, CaptureScrollback, ControlCommand, ControlErrorCode,
-    ControlRequest, ControlResponse,
+    ControlRequest, ControlResponse, LinkedAction,
 };
 use crate::layout::shared::{
     SHARED_LAYOUT_VERSION, SharedLayout, SharedPane, SharedWorkspace, float_rect_to_frac,
@@ -103,6 +105,8 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::LayoutSet { .. }
         | ControlCommand::PaneSet { .. }
         | ControlCommand::PaneMove { .. }
+        | ControlCommand::TransferPane { .. }
+        | ControlCommand::AdoptPane { .. }
         | ControlCommand::PaneSwap { .. }
         | ControlCommand::PaneClose { .. }
         | ControlCommand::AgentsList
@@ -150,6 +154,16 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
         | ControlCommand::ShareGrant { .. }
         | ControlCommand::ShareRevoke { .. }
         | ControlCommand::ShareList => None,
+        ControlCommand::Linked { operation } => match operation {
+            LinkedAction::Save { links: Some(_), .. }
+            | LinkedAction::Saved
+            | LinkedAction::Load { .. }
+            | LinkedAction::Delete { .. } => None,
+            LinkedAction::Save { links: None, .. } => {
+                Some("saving linked panes needs a UI or explicit --ref arguments")
+            }
+            _ => Some("editing or displaying a linked workspace needs a UI"),
+        },
         ControlCommand::ListAttachedPanes => Some(
             "list-panes --scope attached needs a UI; a session server knows only its own panes",
         ),
@@ -226,6 +240,19 @@ pub fn attached_control_refusal(
         ControlCommand::Unknown => Some((
             ControlErrorCode::Unsupported,
             control::unsupported_command_reason(true),
+        )),
+        ControlCommand::Linked {
+            operation: LinkedAction::Load { .. } | LinkedAction::Saved,
+        } => None,
+        ControlCommand::Linked {
+            operation: LinkedAction::Save { links: Some(_), .. } | LinkedAction::Delete { .. },
+        } => read_only.then_some((
+            ControlErrorCode::ReadOnly,
+            "a read-only client cannot change shared linked workspaces",
+        )),
+        ControlCommand::TransferPane { .. } => read_only.then_some((
+            ControlErrorCode::ReadOnly,
+            "read-only clients cannot move panes between sessions",
         )),
         ControlCommand::InvocationList | ControlCommand::ActionsList => None,
         ControlCommand::Invoke { .. } | ControlCommand::InvocationCancel { .. } => read_only
@@ -564,18 +591,24 @@ impl SessionServer {
                 permission,
             }
         };
-        if matches!(
-            request.command,
+        let required = match request.command {
+            ControlCommand::TransferPane { .. } | ControlCommand::AdoptPane { .. } => {
+                Some(protocol::Capability::PaneTransfer)
+            }
             ControlCommand::ShareGrant { .. }
-                | ControlCommand::ShareRevoke { .. }
-                | ControlCommand::ShareList
-        ) && !negotiated.supports(protocol::Capability::SessionSharing)
+            | ControlCommand::ShareRevoke { .. }
+            | ControlCommand::ShareList => Some(protocol::Capability::SessionSharing),
+            ControlCommand::Linked { .. } => Some(protocol::Capability::LinkedWorkspaces),
+            _ => None,
+        };
+        if let Some(cap) = required
+            && !negotiated.supports(cap)
         {
             return vec![(
                 Target::Sender,
                 reply.message(ControlResponse::error_with(
                     ControlErrorCode::Unsupported,
-                    "this client did not negotiate session-sharing",
+                    format!("this client did not negotiate {cap}"),
                 )),
             )];
         }
@@ -912,6 +945,19 @@ impl SessionServer {
                     Err(response) => response,
                 }
             }
+            ControlCommand::TransferPane {
+                target,
+                session,
+                workspace,
+                reference,
+            } => self
+                .transfer_pane(
+                    client_id, target, reference, &session, workspace, broadcasts,
+                )
+                .unwrap_or_else(|refused| refused),
+            ControlCommand::AdoptPane { ticket, workspace } => self
+                .adopt_pane(&ticket, workspace, broadcasts)
+                .unwrap_or_else(|refused| refused),
             ControlCommand::PaneMove {
                 target,
                 workspace,
@@ -1195,6 +1241,7 @@ impl SessionServer {
             } => self.session_notify(message, title, level),
             ControlCommand::ShareGrant { user, role } => self.share_grant(&user, role, broadcasts),
             ControlCommand::ShareRevoke { user } => self.share_revoke(user.as_deref(), broadcasts),
+            ControlCommand::Linked { operation } => self.linked_workspace(operation),
             ControlCommand::ShareList => self.share_list(),
             // Every remaining variant was refused above by `session_control_unsupported`, or is
             // held for its answer by `serve_control`, as deployments are.
@@ -1202,6 +1249,73 @@ impl SessionServer {
                 session_control_unsupported(&other).unwrap_or("unsupported control command"),
             ),
         }
+    }
+
+    fn linked_workspace(&mut self, operation: LinkedAction) -> ControlResponse {
+        let invalid =
+            |message| ControlResponse::error_with(ControlErrorCode::InvalidArgument, message);
+        let mut report = control::LinkedReport {
+            links: Vec::new(),
+            visible: None,
+            names: None,
+        };
+        match &operation {
+            LinkedAction::Save { name, .. }
+            | LinkedAction::Delete { name }
+            | LinkedAction::Load { name }
+                if name.is_empty()
+                    || name.len() > 64
+                    || !name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) =>
+            {
+                return invalid(
+                    "use 1 to 64 letters, digits, underscores or hyphens for the workspace name",
+                );
+            }
+            _ => {}
+        }
+        let missing = || {
+            ControlResponse::error_with(
+                ControlErrorCode::Unavailable,
+                "this session has no linked workspace by that name",
+            )
+        };
+        let sets = &mut self.linked_workspaces;
+        match operation {
+            LinkedAction::Save {
+                name,
+                links: Some(links),
+            } => {
+                if links.is_empty() {
+                    return invalid("choose at least one pane to save");
+                }
+                if let Err(message) = control::validate_links(&links) {
+                    return invalid(message);
+                }
+                if sets.len() >= 64 && !sets.contains_key(&name) {
+                    return invalid("a session holds up to 64 linked workspaces");
+                }
+                sets.insert(name, links.clone());
+                report.links = links;
+            }
+            LinkedAction::Load { name } => {
+                let Some(links) = sets.get(&name) else {
+                    return missing();
+                };
+                report.links = links.clone();
+            }
+            LinkedAction::Delete { .. } | LinkedAction::Saved => {
+                if let LinkedAction::Delete { name } = operation
+                    && sets.remove(&name).is_none()
+                {
+                    return missing();
+                }
+                report.names = Some(sets.keys().cloned().collect());
+            }
+            _ => return invalid("editing or displaying a linked workspace needs a UI"),
+        }
+        ControlResponse::ok(report)
     }
 
     /// `layout get` from the shared layout document alone.
@@ -1255,8 +1369,9 @@ impl SessionServer {
 
     /// Commit `layout` as a revision the server authored, and tell every attached client.
     ///
-    /// Only reached with nobody holding the lease - each caller checks first - so no controller's
-    /// optimistic commit can be racing it.
+    /// Ordinary headless edits only reach this with a free lease. A live transfer
+    /// also runs with an owner controller. It changes the pane set, so stale
+    /// proposals cannot replace its layout.
     fn commit_server_layout(
         &mut self,
         layout: SharedLayout,
@@ -1727,6 +1842,12 @@ impl SessionServer {
                     session: self.session_name.clone(),
                     id: *id,
                     reference: Some(reference),
+                    link: control::LinkedPaneRef::from_launch(
+                        &self.instance_id,
+                        *id,
+                        pane.generation,
+                        pane.runtime.link_launch,
+                    ),
                     agent_ref: runtime.as_ref().map(|runtime| runtime.reference.clone()),
                     // The user's name for the pane wins, as on a UI endpoint. The layout carries a
                     // rename or a cleared name; the pane only the name it was started with, which

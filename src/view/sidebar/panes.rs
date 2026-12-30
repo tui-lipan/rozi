@@ -1,3 +1,4 @@
+use super::super::pane::PaneContent;
 use super::row::{self, Priority, Row, RowTarget, Shape, SidebarRow};
 use crate::state::State;
 
@@ -29,23 +30,30 @@ pub(super) fn panes_rows(state: &State) -> Vec<SidebarRow> {
         );
         for (pane, location) in panes.into_iter().zip(locations) {
             let id = pane.id;
-            let program = pane
-                .terminal
-                .foreground_program
-                .as_deref()
-                .unwrap_or("shell");
-            // The heading already says where the workspace is; a pane elsewhere says where.
-            let badge = match place(location.as_deref(), shared.as_deref()) {
-                Some(place) => format!("{} · {program}", row::truncate_start(place, budget)),
-                None => program.to_string(),
-            };
+            let content = PaneContent::resolve(state, pane);
+            let name = content
+                .unavailable
+                .map(str::to_owned)
+                .unwrap_or_else(|| pane_identity(content.pane));
+            let badge = content.linked_badge(state).unwrap_or_else(|| {
+                let program = pane
+                    .terminal
+                    .foreground_program
+                    .as_deref()
+                    .unwrap_or("shell");
+                // The heading already says where the workspace is; a pane elsewhere says where.
+                match place(location.as_deref(), shared.as_deref()) {
+                    Some(place) => format!("{} · {program}", row::truncate_start(place, budget)),
+                    None => program.to_string(),
+                }
+            });
             // Off screen until restored; choosing the row brings it back.
             let badge = if pane.minimized {
                 format!("minimized · {badge}")
             } else {
                 badge
             };
-            let row = Row::new(pane_identity(pane))
+            let row = Row::new(name)
                 .active(state.current().focused_pane == Some(id))
                 .title_style(super::super::fg_only(&state.theme.primary))
                 .priority(Priority::Balanced)

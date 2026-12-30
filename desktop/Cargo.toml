@@ -28,7 +28,7 @@ codegen-units = 1
 # Unlike the CLI, keep unwinding: tui-lipan-desktop turns a panic in GPU start-up into an error the
 # user sees instead of a window that never opens.
 
-# Draft only. Keyboard hover dismissal and lazy transcript rows need the next
-# tui-lipan release. Remove both patches and the deny.toml exception before publishing.
+# Draft only. tui-lipan 0.64 needs the next tui-lipan-desktop release. Move to it, then remove this
+# patch and the deny.toml exception before publishing.
 [patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "f2238424a517f6295edec1647472a4df6826638c" }
+tui-lipan-desktop = { git = "https://github.com/tui-lipan/tui-lipan-desktop", rev = "8525b3b84999d5ea35d33f05a67e7a560ca205de" }

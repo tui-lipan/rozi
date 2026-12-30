@@ -28,6 +28,8 @@ use std::collections::BTreeSet;
 pub enum Capability {
     /// Periodic server-side runtime metrics, on request.
     RuntimeMetrics,
+    /// A snapshot-preserving shutdown retires the server endpoint without killing PTY relays.
+    ShutdownForUpgrade,
     /// Semantic agent state in a [`super::ServerMessage::SessionInfo`] reply, for a host monitor
     /// that never attaches. See [`super::AgentSummary`].
     AgentSummaries,
@@ -117,6 +119,10 @@ pub enum Capability {
     MinimizedPanes,
     /// The server keeps fixed cell positions and enforces non-overlap for spatial workspaces.
     SpatialLayout,
+    /// A session holds named linked workspaces, accessible through the linked control command.
+    LinkedWorkspaces,
+    /// A running pane can be transferred between sessions on the same host.
+    PaneTransfer,
     /// The server may hand a pane's layout write to the client holding layout control, as
     /// [`super::ServerMessage::RelayedControl`], and the client answers with
     /// [`super::ClientMessage::RelayedControlResult`]. Lets an agent on a session's host split
@@ -149,7 +155,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 38] = [
+    pub const ALL: [Capability; 41] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -171,10 +177,12 @@ impl Capability {
         Capability::GitDiff,
         Capability::GitDiffContext,
         Capability::GraphicsRootFrameEdits,
+        Capability::LinkedWorkspaces,
         Capability::MinimizedPanes,
         Capability::NativePaneSnapshot1,
         Capability::PaneFit,
         Capability::PaneProgramTitle,
+        Capability::PaneTransfer,
         Capability::Presence,
         Capability::ProjectSummaries,
         Capability::RemoteAskerAddress,
@@ -182,6 +190,7 @@ impl Capability {
         Capability::SendMouse,
         Capability::SessionPublish,
         Capability::SessionSharing,
+        Capability::ShutdownForUpgrade,
         Capability::SpatialLayout,
         Capability::SpawnAgentResume,
         Capability::SplitDirection,
@@ -194,6 +203,7 @@ impl Capability {
     pub const fn as_str(self) -> &'static str {
         match self {
             Capability::RuntimeMetrics => "runtime-metrics",
+            Capability::ShutdownForUpgrade => "shutdown-for-upgrade",
             Capability::AgentSummaries => "agent-summaries",
             Capability::ProjectSummaries => "project-summaries",
             Capability::GraphicsRootFrameEdits => "graphics-root-frame-edits",
@@ -223,6 +233,8 @@ impl Capability {
             Capability::GitDiff => "git-diff",
             Capability::GitDiffContext => "git-diff-context",
             Capability::SpatialLayout => "spatial-layout",
+            Capability::LinkedWorkspaces => "linked-workspaces",
+            Capability::PaneTransfer => "pane-transfer",
             Capability::SplitDirection => "split-direction",
             Capability::WindowWorkspaces => "window-workspaces",
             Capability::RemoteAskerAddress => "remote-asker-address",
@@ -266,9 +278,13 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentLaunch | Self::AgentSeen | Self::Presence | Self::WorktreeRemoveIgnored => {
-                "0.5.3"
-            }
+            Self::LinkedWorkspaces
+            | Self::PaneTransfer
+            | Self::ShutdownForUpgrade
+            | Self::AgentLaunch
+            | Self::AgentSeen
+            | Self::Presence
+            | Self::WorktreeRemoveIgnored => "0.5.3",
         }
     }
 
@@ -366,6 +382,21 @@ pub struct GatedValue {
 
 /// Every vocabulary value added within this generation. Empty at the start of a generation.
 pub const GATED_VOCABULARY: &[GatedValue] = &[
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "linked",
+        capability: Capability::LinkedWorkspaces,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "transfer-pane",
+        capability: Capability::PaneTransfer,
+    },
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "adopt-pane",
+        capability: Capability::PaneTransfer,
+    },
     GatedValue {
         vocabulary: "ControlLayoutKind",
         value: "spatial",

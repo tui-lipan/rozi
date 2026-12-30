@@ -46,7 +46,7 @@ exclude = [
 
 [dependencies]
 # Changing a dependency? Update desktop/Cargo.lock too; see .agents/instructions/framework.md.
-tui-lipan = { version = "0.63.0", features = [
+tui-lipan = { version = "0.64.0", features = [
   "terminal",
   "terminal-images",
   "terminal-serde",
@@ -273,8 +273,3 @@ opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
-
-# Draft only. Keyboard hover dismissal and lazy transcript rows need the next
-# tui-lipan release. Remove both patches and the deny.toml exception before publishing.
-[patch.crates-io]
-tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "f2238424a517f6295edec1647472a4df6826638c" }

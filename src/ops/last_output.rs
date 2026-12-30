@@ -3,7 +3,7 @@
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
-use crate::pane::lifecycle::find_pane_mut;
+use crate::pane::pty_events::input::pane_screen;
 
 /// Resolve `last_command_output_range`, copy the text, and confirm with a toast.
 ///
@@ -13,7 +13,7 @@ pub(crate) fn copy_last_output(ctx: &mut Context<AppRoot>) -> Update {
     let Some(id) = ctx.state.focused_pane() else {
         return Update::none();
     };
-    let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
+    let Some(pane) = pane_screen(&ctx.state, id) else {
         return Update::none();
     };
     let Some(text) = pane.terminal.capture_last_command_output() else {

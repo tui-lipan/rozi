@@ -594,6 +594,7 @@ impl SessionClient {
                     ClientOutbound::Control(
                         ClientMessage::Shutdown
                             | ClientMessage::ShutdownForRestart
+                            | ClientMessage::ShutdownForUpgrade
                             | ClientMessage::Detach
                     ) | ClientOutbound::Hangup
                 );
@@ -893,6 +894,37 @@ impl SessionClient {
         });
     }
 
+    /// Guard every chunk of a linked paste against a switch to another program.
+    pub fn send_linked_input(
+        &self,
+        pane_id: PaneId,
+        generation: u64,
+        launch: u64,
+        bytes: Vec<u8>,
+        latency_sensitive: bool,
+    ) {
+        // A byte in a JSON array can occupy four bytes including its comma.
+        const CHUNK: usize = 64 * 1024;
+        let send = |bytes| {
+            self.send_control(ClientMessage::LinkedInput {
+                pane_id,
+                generation,
+                launch,
+                bytes,
+                latency_sensitive,
+            })
+        };
+        if bytes.len() <= CHUNK {
+            send(bytes);
+        } else {
+            for chunk in bytes.chunks(CHUNK) {
+                if !send(chunk.to_vec()) {
+                    break;
+                }
+            }
+        }
+    }
+
     pub fn send_input(&self, pane_id: PaneId, generation: u64, local: bool, bytes: Vec<u8>) {
         self.send(ClientOutbound::PaneInput {
             latency_sensitive: true,
@@ -1161,6 +1193,18 @@ impl SessionClient {
     pub fn evict_client(&self, target: ClientId) {
         self.send_control(ClientMessage::EvictClient { target });
     }
+    /// Borrow this pane’s grid without changing its layout or its base size.
+    pub(crate) fn fit_pane(&self, pane_id: PaneId, generation: u64, cols: u16, rows: u16) -> bool {
+        self.send_control(ClientMessage::FitPane {
+            pane_id,
+            generation,
+            cols,
+            rows,
+            cell_width: self.cell.width,
+            cell_height: self.cell.height,
+        })
+    }
+
     /// Give a pane someone borrowed its own size back.
     pub fn release_pane_fit(&self, pane_id: PaneId, generation: u64) {
         self.send_control(ClientMessage::ReleasePaneFit {
@@ -1339,8 +1383,13 @@ impl SessionClient {
             return;
         }
         let bytes = message.wire_bytes();
-        if self.outbound.try_push(message, bytes).is_err() {
+        if let Err(error) = self.outbound.try_push(message, bytes) {
             self.transport_failed.store(true, Ordering::Release);
+            // The writer can finish before the reader sees EOF. Leave disconnect reporting
+            // to the reader instead of replacing it with a spurious capacity error.
+            if matches!(error, PushError::Closed(_)) {
+                return;
+            }
             self.outbound.close();
             if let Some(inbound) = &self.inbound {
                 inbound.fail("session outbound queue exceeded 8 MiB".to_string());
@@ -3132,29 +3181,30 @@ mod tests {
         assert!(inbound_rx.try_recv().is_err());
     }
 
+    fn queued_client(capacity: usize) -> (SessionClient, Arc<InboundMailbox>) {
+        let (mut client, _) = SessionClient::test_channel();
+        let mailbox = InboundMailbox::for_test_with_limits(1024, 0, 0);
+        client.test_observer = None;
+        client.outbound = Arc::new(ByteQueue::new(capacity));
+        client.inbound = Some(Arc::clone(&mailbox));
+        (client, mailbox)
+    }
+
+    #[test]
+    fn a_send_after_writer_shutdown_does_not_report_queue_overflow() {
+        let (client, mailbox) = queued_client(MAX_CLIENT_OUTBOUND_BYTES);
+        // The writer has stopped after the final request, but the reader has yet to see EOF.
+        client.outbound.close();
+        client.set_parked(true);
+        mailbox.disconnected();
+        assert_eq!(mailbox.pop().unwrap().0, InboundEvent::Disconnected);
+    }
+
     #[test]
     fn large_paste_counts_bytes_and_overflow_fails_transport_explicitly() {
         let capacity = 64;
-        let outbound = Arc::new(ByteQueue::new(capacity));
-        let client = SessionClient {
-            transport: None,
-            outbound: Arc::clone(&outbound),
-            attachment_replies: Arc::new(attachments::Replies::default()),
-            transport_failed: Arc::new(AtomicBool::new(false)),
-            inbound: None,
-            latest_server_metrics: Arc::new(Mutex::new(None)),
-            metrics_request_pending: Arc::new(AtomicBool::new(false)),
-            piped_buffer: None,
-            test_observer: None,
-            path_family: crate::platform::paths::PathFamily::local(),
-            ssh_connection: None,
-            server_pid: None,
-            effective_protocol: PROTOCOL_VERSION,
-            server_protocol: PROTOCOL_VERSION..=PROTOCOL_VERSION,
-            capabilities: protocol::Capabilities::current(),
-            server_version: None,
-            cell: tui_lipan::TerminalCellSize::default(),
-        };
+        let (client, mailbox) = queued_client(capacity);
+        let outbound = &client.outbound;
 
         client.send_input(
             1,
@@ -3173,6 +3223,10 @@ mod tests {
         assert!(client.transport_failed.load(Ordering::Acquire));
         assert!(outbound.stats().closed);
         assert_eq!(outbound.stats().high_water_bytes, capacity);
+        assert!(matches!(
+            mailbox.pop(),
+            Some((InboundEvent::Failed(_), _, _))
+        ));
     }
 
     #[test]

@@ -228,7 +228,7 @@ impl super::State {
             .as_ref()
             .and_then(|picker| match &picker.tab {
                 super::AgentPickerTab::Session { target, .. } => target.as_ref(),
-                super::AgentPickerTab::All => None,
+                _ => None,
             });
         let collision = self
             .remote

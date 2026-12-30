@@ -615,7 +615,13 @@ pub(crate) fn attachment_session_row(
         remote_target: attachment.remote_target.clone(),
         status: crate::session::discovery::DiscoveredSessionStatus::Running {
             terminal_engine: None,
-            panes: attachment.workspaces.iter().map(|w| w.panes.len()).sum(),
+            // The server owns native panes. Private links get a separate count in each UI.
+            panes: attachment
+                .workspaces
+                .iter()
+                .flat_map(|ws| &ws.panes)
+                .filter(|pane| pane.linked.is_none())
+                .count(),
             has_layout: true,
             clients: attachment.attached_client_count(),
             effective_protocol: attachment

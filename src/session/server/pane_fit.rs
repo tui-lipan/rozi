@@ -84,11 +84,20 @@ impl SessionServer {
                 },
             )];
         }
-        for (id, pane) in &mut self.panes {
-            if *id != pane_id
-                && let Some(fit) = pane.fit.as_mut().filter(|fit| fit.holder == client)
-            {
-                fit.ending = Some(PaneFitReason::Released);
+        // A linked workspace can show several panes from this server at
+        // once. Older clients rely on fitting one to give the last one back.
+        let multiple = self.client(client).is_some_and(|connection| {
+            connection
+                .capabilities
+                .supports(protocol::Capability::LinkedWorkspaces)
+        });
+        if !multiple {
+            for (id, pane) in &mut self.panes {
+                if *id != pane_id
+                    && let Some(fit) = pane.fit.as_mut().filter(|fit| fit.holder == client)
+                {
+                    fit.ending = Some(PaneFitReason::Released);
+                }
             }
         }
         if let Some(pane) = self.live_pane_mut(None, pane_id, generation) {
@@ -554,8 +563,28 @@ mod tests {
     }
 
     #[test]
-    fn a_client_borrows_one_pane_and_anyone_arranging_may_restore_it() {
+    fn a_linked_workspace_borrows_and_releases_each_pane_independently() {
         let mut rig = rig();
+        rig.server.panes.insert(2, test_pane(GENERATION));
+        rig.fit(rig.phone, PANE, 52, 38);
+        rig.fit(rig.phone, 2, 61, 24);
+        assert_eq!(rig.grid(PANE), (52, 38));
+        rig.fit(rig.phone, PANE, 100, 50);
+        assert_eq!(rig.grid(PANE), (100, 50));
+        assert_eq!(rig.grid(2), (61, 24));
+        rig.release(rig.phone);
+        assert_eq!(rig.grid(PANE), (120, 40));
+        assert_eq!(rig.grid(2), (61, 24));
+        rig.server.remove_client(rig.phone);
+        rig.server.settle_pane_fits();
+        assert!(rig.server.panes[&2].fit.is_none());
+    }
+
+    #[test]
+    fn a_legacy_client_borrows_one_pane_and_anyone_arranging_may_restore_it() {
+        let mut rig = rig();
+        rig.server.client_mut(rig.phone).unwrap().capabilities =
+            protocol::Capabilities::for_panes().without(protocol::Capability::LinkedWorkspaces);
         rig.server.panes.insert(2, test_pane(GENERATION));
         rig.fit(rig.phone, PANE, 52, 38);
         rig.fit(rig.phone, 2, 52, 38);

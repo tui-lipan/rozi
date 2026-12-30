@@ -295,8 +295,6 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
             "second_instance",
             "effects",
             "rounded_tiles",
-            "native_pane_accessibility",
-            "native_file_drops",
             "floating_active_opacity",
             "floating_inactive_opacity",
             "macos_option_as_alt",

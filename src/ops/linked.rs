@@ -49,19 +49,27 @@ pub(crate) fn dismiss(ctx: &mut Context<AppRoot>) {
     ctx.state.linked.picking = false;
 }
 
+pub(crate) fn tile_here(state: &State, link: &LinkedPaneRef) -> Option<PaneId> {
+    state
+        .current()
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .find(|pane| !pane.closing && pane.linked.as_ref() == Some(link))
+        .map(|pane| pane.id)
+}
+
 /// Do not display a second copy beside its own source.
-pub(crate) fn already_here(state: &State, link: &LinkedPaneRef) -> bool {
-    let a = state.current();
-    a.active_workspace_ref().panes.iter().any(|p| {
-        !p.closing
-            && (p.linked.as_ref() == Some(link)
-                || (a.session_instance.as_ref() == Some(&link.session_instance)
-                    && LinkedWorkspace::matches_pane(link, p)))
-    })
+pub(crate) fn native_here(state: &State, link: &LinkedPaneRef) -> bool {
+    let source = state.current();
+    source.session_instance.as_ref() == Some(&link.session_instance)
+        && source.active_workspace_ref().panes.iter().any(|pane| {
+            !pane.closing && pane.linked.is_none() && LinkedWorkspace::matches_pane(link, pane)
+        })
 }
 
 fn place(ctx: &mut Context<AppRoot>, link: &LinkedPaneRef) -> Option<PaneId> {
-    if already_here(&ctx.state, link) {
+    if native_here(&ctx.state, link) || tile_here(&ctx.state, link).is_some() {
         return None;
     }
     let label = ctx
@@ -170,18 +178,30 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: LinkedMsg) -> Update {
         return Update::none();
     }
     dismiss(ctx);
-    match msg {
-        LinkedMsg::Add(link) => {
-            if let Err(why) = ctx
+    if let LinkedMsg::Pick {
+        epoch,
+        workspace,
+        link,
+        unlink,
+    } = msg
+        && ctx.state.runtime_epoch == epoch
+        && ctx.state.current().active_workspace == workspace
+        && tile_here(&ctx.state, &link) == unlink
+    {
+        if let Some(id) = unlink {
+            // The source may have gone away. Only the exact placement shown on the row
+            // has to survive for the normal tile-close path to forget it.
+            return crate::pane::lifecycle::close_pane(ctx, id);
+        }
+        if !native_here(&ctx.state, &link)
+            && let Err(why) = ctx
                 .state
                 .linked_screen(&link)
                 .map(|_| ())
                 .and_then(|_| add(ctx, link))
-            {
-                notify_info(ctx, why);
-            }
+        {
+            notify_info(ctx, why);
         }
-        LinkedMsg::CancelPick => {}
     }
     super::focus::request_current_pane_focus(ctx);
     Update::full()
@@ -439,6 +459,78 @@ mod tests {
                     generation: 3
                 })
             )));
+        });
+    }
+
+    #[test]
+    fn picker_unlinks_the_tile_without_closing_either_session_pane() {
+        with_sessions(|ui, here, away| {
+            let link = ui.state().focused_link().unwrap().clone();
+            ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
+                .unwrap();
+            ui.render();
+            let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("✓ Linked") && frame.contains("Enter to unlink"),
+                "{frame}"
+            );
+            key(ui, KeyCode::Enter);
+            assert!(ui.state().linked.links.is_empty());
+            assert!(!ui.state().has_linked_panes());
+            assert_eq!(ui.state().focused_pane(), Some(1));
+            assert!(ui.state().linked_screen(&link).is_ok());
+            assert!(
+                !here
+                    .try_iter()
+                    .chain(away.try_iter())
+                    .any(|message| matches!(
+                        message,
+                        ClientOutbound::Control(ClientMessage::Kill { .. })
+                    ))
+            );
+        });
+    }
+
+    #[test]
+    fn picker_can_forget_a_placement_after_its_source_disconnected() {
+        with_sessions(|ui, _, _| {
+            ui.state_mut().background.remove(&42);
+            ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
+                .unwrap();
+            ui.render();
+            let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("Unavailable") && frame.contains("Enter to unlink"),
+                "{frame}"
+            );
+            key(ui, KeyCode::Enter);
+            assert!(ui.state().linked.links.is_empty());
+            assert!(!ui.state().has_linked_panes());
+            assert_eq!(ui.state().focused_pane(), Some(1));
+        });
+    }
+
+    #[test]
+    fn queued_picker_choice_cannot_toggle_a_new_placement() {
+        with_sessions(|ui, _, _| {
+            let link = ui.state().focused_link().unwrap().clone();
+            let id = ui.state().focused_pane().unwrap();
+            let epoch = ui.state().runtime_epoch;
+            let workspace = ui.state().current().active_workspace;
+            // The row was rendered either before linking or for a different tile.
+            for unlink in [None, Some(id - 1)] {
+                ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
+                    .unwrap();
+                ui.dispatch(Msg::Linked(LinkedMsg::Pick {
+                    epoch,
+                    workspace,
+                    link: link.clone(),
+                    unlink,
+                }))
+                .unwrap();
+                assert_eq!(tile_here(ui.state(), &link), Some(id));
+                assert!(ui.state().linked.links.contains(&link));
+            }
         });
     }
 

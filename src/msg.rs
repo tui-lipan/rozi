@@ -83,7 +83,13 @@ pub enum HostMsg {
 #[derive(Clone)]
 pub enum LinkedMsg {
     CancelPick,
-    Add(control::LinkedPaneRef),
+    /// Capture the action shown on the row. A refresh cannot reverse a queued choice.
+    Pick {
+        epoch: crate::state::AttachmentId,
+        workspace: usize,
+        link: control::LinkedPaneRef,
+        unlink: Option<PaneId>,
+    },
 }
 
 #[derive(Clone)]

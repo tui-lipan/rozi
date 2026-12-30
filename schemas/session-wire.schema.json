@@ -164,6 +164,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "awaiting": {
+          "description": "How many of its own requests this agent waits on right now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "completions": {
           "format": "uint64",
           "minimum": 0,
@@ -175,6 +181,16 @@
             "string",
             "null"
           ]
+        },
+        "held": {
+          "description": "Of [`Self::noticed_runs`], the latest runs whose finish is not news yet: the agent went on\nwaiting for replies to its own requests, so it will likely carry on by itself. See\n[`Self::announced_runs`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "helper": {
+          "description": "Another agent's request started the agent's current run, or its latest one while it rests.",
+          "type": "boolean"
         },
         "reference": {
           "$ref": "#/$defs/AgentRef"
@@ -702,6 +718,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "awaiting": {
+          "description": "How many of its own requests this agent waits on right now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "blocker": {
           "anyOf": [
             {
@@ -731,6 +753,16 @@
             "string",
             "null"
           ]
+        },
+        "held": {
+          "description": "Of `noticed_runs`, those whose finish is not news yet. See [`super::AgentRecord::held`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "helper": {
+          "description": "Whether another agent's request started its current or latest run. See\n[`super::AgentRecord::helper`].",
+          "type": "boolean"
         },
         "label": {
           "description": "The agent's display name (`Claude Code`). Several agents of one pane share it; [`Self::task`]\nis what tells them apart.",

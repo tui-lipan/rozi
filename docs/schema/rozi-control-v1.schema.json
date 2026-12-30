@@ -171,6 +171,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "awaiting": {
+          "description": "How many of its own requests this agent waits on right now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "blocker": {
           "anyOf": [
             {
@@ -201,6 +207,16 @@
             "string",
             "null"
           ]
+        },
+        "held": {
+          "description": "Of noticed runs, those whose finish is not news yet. See [`crate::session::protocol::AgentRecord::held`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "helper": {
+          "description": "Whether another agent's request started its current or latest run. See\n[`crate::session::protocol::AgentRecord::helper`].",
+          "type": "boolean"
         },
         "label": {
           "type": "string"
@@ -930,6 +946,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "awaiting": {
+          "description": "How many of its own requests this agent waits on right now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "blocker": {
           "anyOf": [
             {
@@ -952,6 +974,16 @@
             "string",
             "null"
           ]
+        },
+        "held": {
+          "description": "Of `noticed_runs`, those whose finish is not news yet. See [`AgentRecord::held`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "helper": {
+          "description": "Whether another agent's request started its current or latest run. See\n[`AgentRecord::helper`].",
+          "type": "boolean"
         },
         "identity": {
           "$ref": "#/$defs/AgentIdentity"

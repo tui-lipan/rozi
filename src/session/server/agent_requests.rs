@@ -8,6 +8,7 @@ mod outgoing;
 
 use super::headless::ReplyTo;
 use super::responses::MAX_RESPONSE_BYTES;
+use super::runtime::HELD_FINISH_GRACE;
 use super::waits::{AgentTurnTracker, WaitKey};
 use super::*;
 use crate::control::{
@@ -100,6 +101,11 @@ pub(super) struct AgentRequestStore {
     /// until that agent stops and rests or leaves its pane.
     retained_digests: HashMap<protocol::AgentRef, Vec<String>>,
     awaits: HashMap<WaitKey, PendingAwait>,
+    /// Whether, at the last look, an agent waited on its own requests, had just stopped, or had a
+    /// finish held.
+    awaiting: bool,
+    /// When the next held finish becomes news.
+    held_until: Option<Instant>,
     /// When unsubmitted input was last written to a pane (keyboard input, `send-text`, or
     /// `send-keys`), kept for one quiet window so requests do not type over a draft.
     pane_input: HashMap<PaneId, Instant>,
@@ -136,6 +142,8 @@ impl Default for AgentRequestStore {
             slots: HashMap::new(),
             retained_digests: HashMap::new(),
             awaits: HashMap::new(),
+            awaiting: false,
+            held_until: None,
             pane_input: HashMap::new(),
             submitted: HashMap::new(),
             screens: HashMap::new(),
@@ -560,11 +568,37 @@ impl AgentRequestStore {
             || now.saturating_duration_since(stopped_since) >= SCREEN_SETTLE_LIMIT
     }
 
-    /// When the earliest `await` times out.
+    /// The requests each agent waits on, of those it asked itself.
+    fn awaited(&self) -> HashMap<protocol::AgentInstance, HashSet<&str>> {
+        let mut awaited: HashMap<_, HashSet<&str>> = HashMap::new();
+        for pending in self.awaits.values() {
+            let Some(caller) = pending.caller.as_ref().map(protocol::AgentRef::instance) else {
+                continue;
+            };
+            let asker = self
+                .read(&pending.id)
+                .and_then(|info| info.from.as_ref())
+                .map(protocol::AgentRef::instance);
+            if asker.as_ref() == Some(&caller) {
+                awaited.entry(caller).or_default().insert(&pending.id);
+            }
+        }
+        awaited
+    }
+
+    /// A request kept here: one this session delivers, or its copy of one sent to another.
+    fn read(&self, id: &str) -> Option<&AgentRequestInfo> {
+        self.get(id)
+            .map(|stored| &stored.info)
+            .or_else(|| self.outgoing.read(id))
+    }
+
+    /// When the earliest `await` times out, or a held finish becomes news.
     pub(super) fn await_deadline(&self) -> Option<Instant> {
         self.awaits
             .values()
             .filter_map(|pending| pending.deadline)
+            .chain(self.held_until)
             .min()
     }
 
@@ -1945,7 +1979,16 @@ impl SessionServer {
     fn await_answer(&self, pending: &PendingAwait) -> Option<ControlResponse> {
         let request = match self.agent_requests.lookup(&pending.id) {
             Ok(request) => request,
-            Err(response) => return Some(response),
+            // The asker's own copy of what it asked another session.
+            Err(response) => match self.agent_requests.outgoing.read(&pending.id) {
+                Some(copy)
+                    if copy.from.as_ref().map(protocol::AgentRef::instance)
+                        == pending.caller.as_ref().map(protocol::AgentRef::instance) =>
+                {
+                    copy
+                }
+                _ => return Some(response),
+            },
         };
         if request.state.is_resolved() {
             return Some(ControlResponse::ok(request.clone()));
@@ -2031,7 +2074,48 @@ impl SessionServer {
             self.deliver_queued_requests();
             self.answer_request_awaits();
         }
+        self.sync_agent_awaiting();
         self.agent_requests.prune();
+    }
+
+    /// Tell every client which agents wait on their own requests, and which finishes became news.
+    fn sync_agent_awaiting(&mut self) {
+        let awaited = self.agent_requests.awaited();
+        if awaited.is_empty() && !self.agent_requests.awaiting {
+            return;
+        }
+        let now = Instant::now();
+        let mut held_until: Option<Instant> = None;
+        let mut moved = Vec::new();
+        let mut waiting = !awaited.is_empty();
+        for (&id, pane) in &mut self.panes {
+            let count = |incarnation| {
+                let agent = protocol::AgentInstance {
+                    pane: protocol::PaneRef {
+                        session_instance: self.instance_id.clone(),
+                        pane_id: id,
+                        generation: pane.generation,
+                    },
+                    incarnation,
+                };
+                awaited.get(&agent).map_or(0, |ids| ids.len() as u32)
+            };
+            let (changed, due) =
+                pane.agent
+                    .sync_awaiting(&pane.runtime, count, now, HELD_FINISH_GRACE);
+            waiting |= pane.agent.may_hold_finish(now, HELD_FINISH_GRACE);
+            held_until = held_until.into_iter().chain(due).min();
+            if changed {
+                pane.runtime.sequence = pane.runtime.sequence.wrapping_add(1);
+                moved.push((id, pane.generation, pane.runtime.clone()));
+            }
+        }
+        self.agent_requests.awaiting = waiting;
+        self.agent_requests.held_until = held_until;
+        for (id, generation, state) in moved {
+            let message = self.finish_pane_runtime_change(None, id, generation, state, None);
+            self.broadcast_control(&message);
+        }
     }
 
     /// Drop retention protection for digests whose delivery slot was released by `reply --later`

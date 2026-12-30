@@ -63,6 +63,11 @@ pub(super) const STATE_SETTLE_GRACE: Duration = Duration::from_secs(2);
 /// the agent draws a prompt again, because that is positive idle evidence rather than silence.
 pub(super) const AGENT_HOLD_MAX: Duration = Duration::from_secs(15 * 60);
 
+/// How long an agent that waited for replies gets to carry on after the last one, before its
+/// finish becomes news. An agent's program takes a moment to hand it what a background command
+/// printed.
+pub(super) const HELD_FINISH_GRACE: Duration = Duration::from_secs(10);
+
 pub(super) fn integration_error_code(code: &str) -> crate::control::ControlErrorCode {
     match code {
         "conflict" => crate::control::ControlErrorCode::Conflict,
@@ -146,20 +151,7 @@ impl AgentScratch {
             self.next_incarnation = self.next_incarnation.saturating_add(1).max(1);
             self.references.insert(
                 slot,
-                TrackedAgentReference {
-                    identity,
-                    incarnation: self.next_incarnation,
-                    completions: 0,
-                    state_changed_at: crate::runtime_metrics::unix_time_millis(),
-                    run_open: false,
-                    answered: 0,
-                    seen: 0,
-                    request_run: false,
-                    request_task: None,
-                    task_updated_at_unix_ms: None,
-                    from_detected: false,
-                    handle: None,
-                },
+                TrackedAgentReference::new(identity, self.next_incarnation),
             );
         }
         // A claim beside published rows keeps its own reference, so it is the same agent - not a
@@ -362,51 +354,13 @@ impl AgentScratch {
         let incarnation = integration.reference.incarnation;
         let identity = integration.identity.id.clone();
         self.next_incarnation = self.next_incarnation.max(incarnation);
-        let now = crate::runtime_metrics::unix_time_millis();
-        let (
-            completions,
-            state_changed_at,
-            run_open,
-            answered,
-            seen,
-            request_run,
-            request_task,
-            task_updated_at_unix_ms,
-            handle,
-        ) = self
+        let mut tracked = self
             .references
-            .get(&None)
+            .remove(&None)
             .filter(|tracked| tracked.incarnation == incarnation && tracked.identity == identity)
-            .map_or((0, now, false, 0, 0, false, None, None, None), |tracked| {
-                (
-                    tracked.completions,
-                    tracked.state_changed_at,
-                    tracked.run_open,
-                    tracked.answered,
-                    tracked.seen,
-                    tracked.request_run,
-                    tracked.request_task.clone(),
-                    tracked.task_updated_at_unix_ms,
-                    tracked.handle.clone(),
-                )
-            });
-        self.references.insert(
-            None,
-            TrackedAgentReference {
-                identity,
-                incarnation,
-                completions,
-                state_changed_at,
-                run_open,
-                answered,
-                seen,
-                request_run,
-                request_task,
-                task_updated_at_unix_ms,
-                from_detected: false,
-                handle,
-            },
-        );
+            .unwrap_or_else(|| TrackedAgentReference::new(identity, incarnation));
+        tracked.from_detected = false;
+        self.references.insert(None, tracked);
     }
 
     /// Each agent `runtime` holds, under the reference that names it now: what
@@ -427,6 +381,8 @@ impl AgentScratch {
     pub(super) fn begin_request_run(&mut self, reference: &protocol::AgentRef) {
         if let Some(tracked) = self.tracked_mut(reference) {
             tracked.request_run = true;
+            // Typed into a run that something else started, it does not take that run over.
+            tracked.helper |= !tracked.run_open;
         }
     }
 
@@ -449,6 +405,66 @@ impl AgentScratch {
             tracked.request_task = None;
             tracked.task_updated_at_unix_ms = Some(updated_at_unix_ms);
         }
+    }
+
+    /// As if the grace after the last reply were over.
+    #[cfg(test)]
+    pub(super) fn forget_awaited(&mut self) {
+        for tracked in self.references.values_mut() {
+            tracked.awaited_until = None;
+        }
+    }
+
+    /// Whether a finish of an agent here is not news yet, or would not be if it came now.
+    pub(super) fn may_hold_finish(&self, now: Instant, grace: Duration) -> bool {
+        self.references
+            .values()
+            .any(|tracked| tracked.held > 0 || tracked.expects_reply(now, grace))
+    }
+
+    /// Take over how many of its own requests each agent waits on, by incarnation, and let go of
+    /// the finishes held for one that has stopped waiting for `grace` and still rests. Returns
+    /// whether a record changed, and when the next finish is due.
+    pub(super) fn sync_awaiting(
+        &mut self,
+        runtime: &PaneRuntimeState,
+        awaiting: impl Fn(u64) -> u32,
+        now: Instant,
+        grace: Duration,
+    ) -> (bool, Option<Instant>) {
+        let mut changed = false;
+        let mut due: Option<Instant> = None;
+        for tracked in self.references.values_mut() {
+            let count = awaiting(tracked.incarnation);
+            if count != tracked.awaiting {
+                if count == 0 {
+                    tracked.awaited_until = Some(now);
+                }
+                tracked.awaiting = count;
+                changed = true;
+            }
+        }
+        if self.references.values().any(|tracked| tracked.held > 0) {
+            for entry in self.agent_states(runtime) {
+                let Some(tracked) = self.references.get_mut(&entry.slot) else {
+                    continue;
+                };
+                // One that works again tells with its next finish, and one that failed or waits
+                // for a person has its own news.
+                if tracked.held == 0 || tracked.run_open || !entry.state.is_quiescent() {
+                    continue;
+                }
+                if !tracked.expects_reply(now, grace) {
+                    tracked.held = 0;
+                    changed = true;
+                } else if tracked.awaiting == 0
+                    && let Some(at) = tracked.awaited_until
+                {
+                    due = Some(due.map_or(at + grace, |due| due.min(at + grace)));
+                }
+            }
+        }
+        (changed, due)
     }
 
     /// The request's turn is over. A run it started has been counted by now; if it started none,
@@ -528,7 +544,11 @@ impl AgentScratch {
                 // A launch is only ambiguous for what the pane's own screen or report says. A
                 // published conversation's state is the publisher's word about a real turn.
                 protocol::AgentState::Working => {
-                    tracked.run_open |= counting || entry.slot.is_some();
+                    let opens = !tracked.run_open && (counting || entry.slot.is_some());
+                    if opens {
+                        tracked.run_open = true;
+                        tracked.helper = tracked.request_run;
+                    }
                 }
                 protocol::AgentState::Blocked => {}
                 state => {
@@ -536,6 +556,10 @@ impl AgentScratch {
                         tracked.completions = tracked.completions.saturating_add(1);
                         if tracked.request_run {
                             tracked.answered = tracked.answered.saturating_add(1);
+                        } else if tracked.expects_reply(Instant::now(), HELD_FINISH_GRACE) {
+                            tracked.held = tracked.held.saturating_add(1);
+                        } else {
+                            tracked.held = 0;
                         }
                     }
                     if tracked.run_open {
@@ -582,20 +606,7 @@ impl AgentScratch {
             self.next_incarnation = self.next_incarnation.saturating_add(1).max(1);
             self.references.insert(
                 slot.clone(),
-                TrackedAgentReference {
-                    identity: identity.to_string(),
-                    incarnation: self.next_incarnation,
-                    completions: 0,
-                    state_changed_at: crate::runtime_metrics::unix_time_millis(),
-                    run_open: false,
-                    answered: 0,
-                    seen: 0,
-                    request_run: false,
-                    request_task: None,
-                    task_updated_at_unix_ms: None,
-                    from_detected: false,
-                    handle: None,
-                },
+                TrackedAgentReference::new(identity.to_string(), self.next_incarnation),
             );
         }
         let tracked = &self.references[&slot];
@@ -692,6 +703,10 @@ impl AgentScratch {
         let target = runs.map_or(noticed, |limit| limit.min(noticed));
         let changed = target > tracked.seen;
         tracked.seen = tracked.seen.max(target);
+        // Someone read a held finish before it became news, so it never will.
+        let held = tracked.held.min(noticed.saturating_sub(tracked.seen));
+        let changed = changed || held != tracked.held;
+        tracked.held = held;
         Some((tracked.seen, noticed, changed))
     }
 
@@ -709,6 +724,9 @@ impl AgentScratch {
                 completions: tracked.completions,
                 answered: tracked.answered,
                 seen: Some(tracked.seen),
+                held: tracked.held,
+                awaiting: tracked.awaiting,
+                helper: tracked.helper,
                 request_task: tracked.request_task.clone(),
                 task_updated_at_unix_ms: tracked.task_updated_at_unix_ms,
                 handle: tracked.handle.clone(),

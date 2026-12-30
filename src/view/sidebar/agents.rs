@@ -54,6 +54,10 @@ pub(crate) struct AgentRow {
     pub screen_title: Option<String>,
     /// The agent's handle, such as `codex-2`, for an agent the session has named.
     pub handle: Option<String>,
+    /// The replies it rests for. See [`crate::session::protocol::AgentRuntime::awaited_replies`].
+    pub awaited_replies: Option<u32>,
+    /// See [`crate::session::protocol::AgentRecord::helper`].
+    pub helper: bool,
 }
 
 /// A row's identity within a pane that publishes several agents or activities.
@@ -131,13 +135,40 @@ pub(crate) fn agent_display_status(status: &str, finished_unseen: bool) -> &str 
     }
 }
 
+/// [`agent_display_status`], except that an agent resting until replies to its own requests come
+/// reads `working`: it carries on without anyone's help.
+pub(crate) fn waiting_display_status(
+    status: &str,
+    finished_unseen: bool,
+    awaited_replies: Option<u32>,
+) -> &str {
+    if awaited_replies.is_some() && !finished_unseen {
+        pane_status::WORKING
+    } else {
+        agent_display_status(status, finished_unseen)
+    }
+}
+
+/// What such an agent waits for. Nothing in the moment between the last reply and carrying on.
+pub(crate) fn awaited_replies_note(awaited_replies: Option<u32>) -> Option<String> {
+    match awaited_replies? {
+        0 => None,
+        1 => Some("Awaiting 1 reply".into()),
+        count => Some(format!("Awaiting {count} replies")),
+    }
+}
+
 impl AgentRow {
     /// Status this row displays and sorts by: for an agent, a seen `done` reads and sorts as
     /// `idle`; generic activities keep their raw status.
     pub(crate) fn display_status(&self) -> Option<&str> {
         let status = self.status.as_deref()?;
         if self.identity.is_some() {
-            Some(agent_display_status(status, self.finished_unseen))
+            Some(waiting_display_status(
+                status,
+                self.finished_unseen,
+                self.awaited_replies,
+            ))
         } else {
             Some(status)
         }
@@ -247,6 +278,7 @@ pub(crate) fn attachment_agent_rows(
                     // Presented as merged with the hooks' report, the same as the occupant's state,
                     // so the status, activity, age, and sort order never disagree with automation.
                     let effective = pane.terminal.effective_rows();
+                    let runtimes = pane.agent_runtimes();
                     let hidden = crate::session::protocol::hidden_agent_slots(&effective);
                     pane.occupants()
                         .into_iter()
@@ -379,7 +411,7 @@ pub(crate) fn attachment_agent_rows(
                                         pane.terminal.status_age(),
                                         pane.terminal.last_run,
                                         if occupant.is_agent() {
-                                            pane.agent_runtimes().iter().any(|runtime| {
+                                            runtimes.iter().any(|runtime| {
                                                 runtime.reference.slot.is_none()
                                                     && state
                                                         .agent_attention
@@ -394,12 +426,16 @@ pub(crate) fn attachment_agent_rows(
                             let screen_title = (occupant.is_agent() && slot.is_none())
                                 .then(|| screen_title(&pane.terminal, kind_label))
                                 .flatten();
-                            let handle = occupant.agent.as_ref().and_then(|_| {
-                                pane.agents
+                            let runtime = occupant.agent.as_ref().and_then(|_| {
+                                runtimes
                                     .iter()
-                                    .find(|record| record.reference.slot == occupant.slot)
-                                    .and_then(|record| record.handle.clone())
+                                    .find(|runtime| runtime.reference.slot == occupant.slot)
                             });
+                            let awaited_replies =
+                                runtime.and_then(|runtime| runtime.awaited_replies());
+                            let waits_for = awaited_replies_note(awaited_replies);
+                            let helper = runtime.is_some_and(|runtime| runtime.helper);
+                            let handle = runtime.and_then(|runtime| runtime.handle.clone());
                             // A row named for its agent reads the agent's name; a row titled by
                             // its own work keeps that title.
                             let title = match &occupant.agent {
@@ -417,7 +453,7 @@ pub(crate) fn attachment_agent_rows(
                                 pane_index,
                                 title,
                                 status: Some(status),
-                                activity,
+                                activity: waits_for.clone().or(activity),
                                 age,
                                 run,
                                 cwd_host: place.host,
@@ -446,12 +482,14 @@ pub(crate) fn attachment_agent_rows(
                                             })
                                     })
                                     .or(reported_title),
-                                reason: occupant.reason.clone(),
+                                reason: waits_for.or_else(|| occupant.reason.clone()),
                                 blocker: occupant.blocker.clone(),
                                 identity: occupant.agent.clone(),
                                 order,
                                 screen_title,
                                 handle,
+                                awaited_replies,
+                                helper,
                             }
                         })
                 })
@@ -540,6 +578,8 @@ fn command_row(
         order: occupants.len(),
         screen_title: None,
         handle: None,
+        awaited_replies: None,
+        helper: false,
     })
 }
 
@@ -3163,6 +3203,8 @@ mod tests {
             order: 0,
             screen_title: None,
             handle: None,
+            awaited_replies: None,
+            helper: false,
         };
         // A live state reports how long it has held, and keeps advancing.
         assert_eq!(
@@ -3241,6 +3283,8 @@ mod tests {
             order: 0,
             screen_title: None,
             handle: None,
+            awaited_replies: None,
+            helper: false,
         };
         assert_eq!(row_duration(&row), None);
     }
@@ -3405,6 +3449,8 @@ mod tests {
             order: 0,
             screen_title: None,
             handle: None,
+            awaited_replies: None,
+            helper: false,
         };
         let child = ClusterChild {
             label: "a task title long enough to fill the sidebar".into(),
@@ -3470,6 +3516,8 @@ mod tests {
             order: 0,
             screen_title: None,
             handle: None,
+            awaited_replies: None,
+            helper: false,
         };
         let later = member(2, None);
         let titled = member(0, Some("✳ fix login"));

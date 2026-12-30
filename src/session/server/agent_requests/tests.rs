@@ -2982,6 +2982,148 @@ fn an_await_answers_once_and_never_holds_up_its_request() {
     assert_eq!(code(refused), Some(ControlErrorCode::Conflict));
 }
 
+/// An orchestrator that ends its turn to wait for its helpers has nothing for a person yet. Its
+/// finish becomes news once the replies are in and it still rests, unless someone read it first.
+#[test]
+fn a_finish_is_held_while_the_agent_waits_for_replies_to_its_own_requests() {
+    let mut rig = Rig::new(&[2, 3, 4]);
+    let reply = ReplyTo::Headless {
+        capabilities: protocol::Capabilities::current(),
+        effective_protocol: PROTOCOL_VERSION,
+        permission: crate::session::protocol::Permission::View,
+    };
+    let agent = |rig: &Rig, pane| {
+        rig.server
+            .current_agent_runtime(&rig.agent(pane))
+            .unwrap()
+            .clone()
+    };
+    let grace_over = |rig: &mut Rig| {
+        let pane = rig.server.panes.get_mut(&2).unwrap();
+        let later = Instant::now() + HELD_FINISH_GRACE;
+        pane.agent
+            .sync_awaiting(&pane.runtime, |_| 0, later, HELD_FINISH_GRACE)
+    };
+
+    rig.set_state(2, DetectedAgentState::Working);
+    let asks = [
+        rig.ask(Some(2), 3, "review the parser"),
+        rig.ask(Some(2), 4, "review the lexer"),
+    ];
+    for (client, ask) in [(7, &asks[0]), (8, &asks[1]), (9, &asks[1])] {
+        let caller = Some(rig.agent(2));
+        let held = rig
+            .server
+            .register_request_await(client, caller, &ask.id, None, reply.clone());
+        assert!(held.is_none());
+    }
+    // A script waiting on the same request says nothing about the agent that asked.
+    let script = rig
+        .server
+        .register_request_await(10, None, &asks[0].id, None, reply.clone());
+    assert!(script.is_none());
+    rig.server.pump_agent_requests();
+    rig.set_state(2, DetectedAgentState::Idle);
+    let waiting = agent(&rig, 2);
+    assert_eq!((waiting.completions, waiting.announced_runs()), (1, 0));
+    assert_eq!(
+        waiting.awaited_replies(),
+        Some(2),
+        "two awaits of one request wait for one reply"
+    );
+    assert!(!waiting.helper);
+
+    rig.set_state(3, DetectedAgentState::Working);
+    assert!(agent(&rig, 3).helper);
+    assert!(rig.reply(3, &asks[0].id, "fine").ok);
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(agent(&rig, 2).awaited_replies(), Some(1));
+    assert!(rig.reply(4, &asks[1].id, "fine too").ok);
+    rig.server.pump_agent_requests();
+    // The last reply is in, but the agent may not have been handed it yet.
+    let waiting = agent(&rig, 2);
+    assert_eq!((waiting.awaited_replies(), waiting.held), (Some(0), 1));
+    assert!(rig.server.agent_requests.await_deadline().is_some());
+
+    // Carrying on keeps the first finish quiet; the next one speaks for both.
+    rig.set_state(2, DetectedAgentState::Working);
+    assert_eq!(grace_over(&mut rig), (false, None));
+    assert_eq!(agent(&rig, 2).announced_runs(), 0);
+    let pane = rig.server.panes.get_mut(&2).unwrap();
+    pane.agent.forget_awaited();
+    rig.set_state(2, DetectedAgentState::Idle);
+    assert_eq!(agent(&rig, 2).announced_runs(), 2);
+
+    // One that rests on becomes news when the grace is over.
+    let hold = |rig: &mut Rig| {
+        let pane = rig.server.panes.get_mut(&2).unwrap();
+        let now = Instant::now();
+        pane.agent
+            .sync_awaiting(&pane.runtime, |_| 1, now, HELD_FINISH_GRACE);
+        rig.set_state(2, DetectedAgentState::Working);
+        rig.set_state(2, DetectedAgentState::Idle);
+        assert_eq!(agent(rig, 2).held, 1);
+    };
+    hold(&mut rig);
+    assert_eq!(agent(&rig, 2).announced_runs(), 2);
+    let pane = rig.server.panes.get_mut(&2).unwrap();
+    pane.agent
+        .sync_awaiting(&pane.runtime, |_| 0, Instant::now(), HELD_FINISH_GRACE);
+    assert_eq!(grace_over(&mut rig), (true, None));
+    assert_eq!(agent(&rig, 2).announced_runs(), 3);
+    assert_eq!(agent(&rig, 2).awaited_replies(), None);
+
+    // A turn that ends right after the last reply came during it is held too, and let go of.
+    let request = rig.ask(Some(2), 3, "and the docs");
+    let caller = Some(rig.agent(2));
+    let held = rig
+        .server
+        .register_request_await(7, caller, &request.id, None, reply.clone());
+    assert!(held.is_none());
+    rig.server.pump_agent_requests();
+    rig.set_state(2, DetectedAgentState::Working);
+    assert!(rig.reply(3, &request.id, "fine").ok);
+    rig.server.pump_agent_requests();
+    rig.server.pump_agent_requests();
+    rig.set_state(2, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    assert_eq!(agent(&rig, 2).held, 1);
+    assert!(rig.server.agent_requests.await_deadline().is_some());
+    assert_eq!(grace_over(&mut rig), (true, None));
+    assert_eq!(agent(&rig, 2).announced_runs(), 4);
+
+    // Someone who looks meanwhile has read it.
+    hold(&mut rig);
+    let reference = rig.agent(2);
+    let (seen, noticed, told) = rig.server.mark_agent_seen(&reference, None).unwrap();
+    assert_eq!((seen, noticed, told.is_some()), (5, 5, true));
+    assert_eq!(agent(&rig, 2).held, 0);
+}
+
+/// Work a person gives a helper makes it theirs again; a request typed into that work does not
+/// take it back.
+#[test]
+fn an_agent_is_a_helper_only_for_the_run_a_request_started() {
+    let mut rig = Rig::new(&[3]);
+    let helper = |rig: &Rig| {
+        rig.server
+            .current_agent_runtime(&rig.agent(3))
+            .unwrap()
+            .helper
+    };
+    assert!(!helper(&rig));
+    let request = rig.ask(None, 3, "review the parser");
+    rig.set_state(3, DetectedAgentState::Working);
+    assert!(helper(&rig));
+    assert!(rig.reply(3, &request.id, "fine").ok);
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert!(helper(&rig), "it stays one while it rests");
+    rig.set_state(3, DetectedAgentState::Working);
+    assert!(!helper(&rig));
+    assert!(rig.ask_now(3, "and the lexer").ok);
+    assert!(!helper(&rig));
+}
+
 /// The earlier delivery can carry the later wall-clock time: the clock stepped
 /// backwards, or both deliveries shared one millisecond. The follow-up names
 /// the one that was typed last.
@@ -3620,6 +3762,28 @@ fn sent_requests_follow_their_destination_without_becoming_local_requests() {
     let id = &ids[0][0];
     assert!(request_lists(&origin.server, older)[0].is_empty());
     assert!(!origin.server.agent_request(id).ok);
+    // Only the asker can wait for its own copy, which tells its session that it does.
+    let reply = ReplyTo::Headless {
+        capabilities: protocol::Capabilities::current(),
+        effective_protocol: PROTOCOL_VERSION,
+        permission: crate::session::protocol::Permission::View,
+    };
+    let refused = origin
+        .server
+        .register_request_await(7, None, id, None, reply.clone());
+    assert_eq!(
+        refused.and_then(|refused| refused.code),
+        Some(ControlErrorCode::StaleReference)
+    );
+    let caller = Some(sender.clone());
+    let held = origin
+        .server
+        .register_request_await(7, caller, id, None, reply);
+    assert!(held.is_none());
+    origin.server.pump_agent_requests();
+    let asker = origin.server.current_agent_runtime(&sender).unwrap();
+    assert_eq!(asker.awaiting, 1);
+    origin.server.remove_agent_waits(7);
     assert!(!origin.server.cancel_request(Some(sender.clone()), id).ok);
     let read = |server: &mut SessionServer, command| {
         let replies = server.handle_attached_control(

@@ -211,7 +211,8 @@ checkout comes first, then its worktrees by branch, and agents outside any Git c
 under **Elsewhere**.
 
 Within a checkout, agents waiting for you come first, then failed ones, then finished runs you have
-not looked at, then agents still working, then idle ones. An agent with several runs in one checkout
+not looked at, then agents still working, then idle ones. Among equals, agents working for
+[another agent](agents.md#watch-agents-talk) come last. An agent with several runs in one checkout
 lists them beneath one row that shows its most urgent run's state.
 
 A run is titled by the agent's task when it names one, then by its terminal title, then by the

@@ -2359,6 +2359,19 @@ mod tests {
                 "title badge hover should elevate its own fill"
             );
 
+            backend
+                .send_key(tui_lipan::KeyEvent::new(
+                    tui_lipan::KeyCode::Char('x'),
+                    tui_lipan::KeyMods::NONE,
+                ))
+                .unwrap();
+            let typing = frame_cells(&mut backend).1;
+            assert_eq!(
+                cell_bg(&typing, width, title_x, title_y),
+                title,
+                "typing clears hover even with the pointer still over the title"
+            );
+
             hover(&mut backend, session_x, session_y);
             let hovered = frame_cells(&mut backend).1;
             assert_eq!(
@@ -2416,7 +2429,8 @@ mod tests {
 
     fn attached_backend() -> tui_lipan::TestBackend<crate::AppRoot> {
         crate::test_support::isolate_user_dirs();
-        let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+        let app = crate::app::desktop_client_app(&crate::config::Config::default());
+        let mut backend = tui_lipan::TestBackend::new_with_app(app, crate::AppRoot::default(), ());
         backend.set_viewport(tui_lipan::Rect {
             x: 0,
             y: 0,

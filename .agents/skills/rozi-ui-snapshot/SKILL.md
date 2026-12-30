@@ -77,12 +77,15 @@ steps:
 ```
 
 ```sh
-tools/ui-scenarios/lipan verify --scenario /absolute/scratch/flow.yaml --json
+tools/ui-scenarios/lipan verify --scenario /absolute/scratch/flow.yaml --accessibility --json
 tools/ui-scenarios/lipan diagnose --scenario /absolute/scratch/flow.yaml --sweep 40..120:10x24 --json
 printf '%s\n' 'act key:ctrl+b; key:s; wait:600' 'tree @dialog' 'inspect focused' |
   tools/ui-scenarios/lipan debug --viewport 80x24 --json
 ```
 
+- `--accessibility` audits the final screen at each viewport. End the flow on the dialog
+  you want to check. For intermediate screens, call `TestBackend::audit_accessibility()`
+  after rendering. Errors fail verification. Review warnings separately.
 - `expect` needs an automation ID and reads that control alone. Check a dialog's rows and text
   with `wait-for:exists,@list-item=Rename pane,2000` in an `act`. List what is there with `tree`.
 - Every viewport attaches to the same session. Open overlays are private to each run, but panes,

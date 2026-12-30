@@ -278,6 +278,9 @@ ends with **+ New pane**, which opens a pane on that workspace.
 Right-click a pane in another workspace to go to it or manage it without switching: rename it,
 move it to another workspace, open its directory, or copy its pane ID.
 
+Typing or pasting clears the hover highlight and hides the hover-only close button
+until you move the pointer, click or scroll. The keyboard selection stays visible.
+
 To close a pane, hover its row and click `x` twice, or select the row in a focused sidebar and press
 `x` twice. This confirmation always applies, whatever your `[confirm]` settings.
 

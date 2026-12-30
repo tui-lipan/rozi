@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run a `lipan` command on this checkout's client, attached to a private session that ends with it.
 #
-#   tools/ui-scenarios/lipan verify --scenario tools/ui-scenarios/pickers.yaml --json
+#   tools/ui-scenarios/lipan verify --scenario tools/ui-scenarios/pickers.yaml --accessibility --json
 #   tools/ui-scenarios/lipan diagnose --sweep 40..120:10x24 --json
 #   printf 'act key:ctrl+b; key:s\ntree\n' | tools/ui-scenarios/lipan debug --json
 #   tools/ui-scenarios/lipan dev --verify tools/ui-scenarios --json
@@ -20,9 +20,15 @@ want=$(sed -n '/^name = "tui-lipan"$/{n;s/^version = "\(.*\)"$/\1/p;}' "$root/Ca
 # lipan has no version flag. Its bundled widget reference names the release.
 have=$(lipan widgets --json 2>/dev/null | sed -n 's/.*"tui_lipan": *"\([^"]*\)".*/\1/p')
 if [ "$have" != "$want" ]; then
-  echo "needs lipan $want, found ${have:-none}: cargo install lipan-cli --locked --version $want" >&2
+  echo "needs lipan $want, found ${have:-none}. See .agents/instructions/development.md#lipan-commands" >&2
   exit 2
 fi
+for arg in "$@"; do
+  if [ "$arg" = --accessibility ] && ! lipan verify --help 2>&1 | grep -q -- --accessibility; then
+    echo "Install the lipan CLI with accessibility support from .agents/instructions/development.md#lipan-commands" >&2
+    exit 2
+  fi
+done
 
 # A directory of its own: lipan builds with other features, and swapping them in `target/` would
 # replace the binary other checks run.

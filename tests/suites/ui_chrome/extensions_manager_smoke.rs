@@ -32,12 +32,17 @@ fn copy_fixture(name: &str, destination: &Path) {
     }
 }
 
+/// The extension store under `root`, created the way rozi creates it. rozi refuses a store that
+/// other users can read, which is what a plain `create_dir_all` makes.
 fn extensions_root(root: &Path) -> PathBuf {
-    if cfg!(windows) {
+    let extensions = if cfg!(windows) {
         root.join("AppData/Local/rozi/extensions")
     } else {
         root.join("data/rozi/extensions")
-    }
+    };
+    rozi::config::extension_store_revision::ensure_control_dir_in(&extensions)
+        .expect("create private extension store");
+    extensions
 }
 
 fn mark_git_managed(extensions: &Path, id: &str) {
@@ -2051,11 +2056,12 @@ fn installed_report_removes_its_extension_and_returns_to_the_list() {
         let root = rozi::test_support::isolate_user_dirs();
         let _config = rozi::test_support::lock_config_file();
         let extensions = extensions_root(root);
-        let id = "report-remove";
+        // Other tests list this store too, and one asserts that "remove" is not on screen.
+        let id = "report-installed";
         install_git_extension(&extensions, id);
         let _cleanup = RemoveInstalledExtensions {
             extensions: extensions.clone(),
-            ids: &["report-remove"],
+            ids: &["report-installed"],
         };
 
         let mut backend = TestBackend::new(AppRoot::default());
@@ -2099,6 +2105,7 @@ fn installed_report_removes_its_extension_and_returns_to_the_list() {
         backend.send_key(ctrl_k).expect("confirm removal");
         let list = frame(&mut backend);
         assert!(!extensions.join(id).exists(), "second press removes");
+        assert!(!list.contains("were not told to reload"), "{list}");
         let state = backend
             .state()
             .extensions

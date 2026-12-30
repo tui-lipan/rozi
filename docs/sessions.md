@@ -235,6 +235,18 @@ This changes the program's size for everyone viewing it. Hiding the tile gives t
 Choose **Go to linked pane source** to visit the original. Closing a linked tile removes it
 from this workspace and forgets the link. The original stays open.
 
+To remove a link from the picker, open **Link pane from session…** again and press
+`Enter` on a **Linked** row. You can also remove a stale link under **Unavailable**.
+
+In **Sessions**, each row counts the session's own panes separately from linked tiles.
+For example, if you link two panes from `web` into `api`, the `api` row shows **2 linked**
+and `web` shows **2 shown here**. Switch to `web` and you'll see **2 from here** on
+`api` and **2 shown elsewhere** on `web`. Counts include placements across workspaces
+in this window. Hiding a link or losing its source removes it from the count.
+
+Before you confirm killing or restarting a source session, the picker tells you how many
+linked tiles in other sessions will disconnect.
+
 Each desktop window has its own connections. To move a workspace to another window, hide
 its linked tiles first with `rozi linked hide`. In the new window, open the source sessions
 and choose **Show linked panes here**.

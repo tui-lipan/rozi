@@ -289,8 +289,9 @@ fn remind(ctx: &mut Context<AppRoot>, reminder: TutorialReminder) {
         Some(keys) => format!("Click, or press `{keys}` and type `tour`"),
         None => "Click to start".to_string(),
     };
-    crate::pane::pty_events::notify_tour_reminder(
+    crate::pane::pty_events::notify_offer(
         ctx,
+        ToastChannel::TourReminder,
         title,
         ToastBody::new(what).hint(hint),
         on_click,

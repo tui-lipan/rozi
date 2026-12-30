@@ -102,6 +102,9 @@ export DEMO="$HOME/src/demo"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/rozi" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" \
     "$XDG_RUNTIME_DIR" "$TMPDIR" "$LAB/bin" "$DEMO"
 chmod 700 "$XDG_RUNTIME_DIR"
+# A scene's stand-in agents are no first visit: keep the extension suggestion out of the picture.
+mkdir -m 700 "$XDG_STATE_HOME/rozi"
+touch "$XDG_STATE_HOME/rozi/agent-extension-hint-"{claude,codex,antigravity}
 ln -s "$ROZI_BIN" "$LAB/bin/rozi"
 cat > "$HOME/.bashrc" <<'EOF'
 # The system bashrc titles panes user@host:dir. Report only the directory, so titles follow `cd`.

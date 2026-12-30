@@ -294,6 +294,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::ExtensionsCatalogLoaded { epoch, result } => {
             crate::ops::extensions_manager::catalog_loaded(ctx, epoch, result)
         }
+        Msg::ExtensionsOpenReport(id) => crate::ops::extensions_manager::open_report(ctx, id),
         Msg::ExtensionsSubmitCatalogInstall => {
             crate::ops::extensions_manager::submit_catalog_install(ctx)
         }
@@ -1627,10 +1628,11 @@ fn post_update_sync(
     }
 
     // Repairs: dialogs held back until a session is on screen (the welcome card, release notes),
-    // then the usage count notice they would otherwise cover.
+    // then the usage count notice and the agent extension hint they would otherwise cover.
     if crate::ops::welcome::show_if_due(ctx)
         || crate::ops::release_notes::show_if_due(ctx)
         || overlays::usage_count_notice_if_due(ctx)
+        || crate::ops::agent_extension_hint::show_if_due(ctx)
     {
         update = update.merge(Update::full());
     }

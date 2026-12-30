@@ -1211,6 +1211,8 @@ pub(crate) enum ToastChannel {
     UpdateNotice,
     /// The part of the tour a user left unseen, put away once a tour opens.
     TourReminder,
+    /// What an agent's extension adds, the first time that agent is on screen.
+    AgentExtension,
 }
 
 impl SessionPickerState {
@@ -1578,6 +1580,9 @@ pub struct ExtensionsState {
     /// A fetch of the index is running. `catalog_entries` may meanwhile hold the cached index.
     pub catalog_loading: bool,
     pub catalog_detail: Option<CatalogExtensionDetailState>,
+    /// The extension whose report opens once the index lists it, for a user who asked for it by
+    /// name. Moving to anything else in the meantime drops it.
+    pub(crate) report_requested: Option<&'static str>,
     pub(crate) installation_kinds: BTreeMap<String, crate::extension_installation::InstallKind>,
     /// Background update checks of Git installations, by extension id. An id without an entry
     /// has not been checked since the picker opened.

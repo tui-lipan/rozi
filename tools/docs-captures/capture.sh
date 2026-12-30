@@ -70,6 +70,9 @@ prepare_sandbox() {
   rm -rf "$sandbox"
   mkdir -p "$sandbox"/{bin,config/rozi,state,cache,data,run,home/src}
   chmod 700 "$sandbox/run"
+  # The stand-in agents are no first visit: keep the extension suggestion out of the pictures.
+  mkdir -m 700 "$sandbox/state/rozi"
+  touch "$sandbox/state/rozi/agent-extension-hint-"{claude,codex,antigravity}
   # A `rozi` typed in a pane runs this build, not an installed one.
   ln -s "$bin" "$sandbox/bin/rozi"
   cp "$here/sandbox/bin/"* "$sandbox/bin/"

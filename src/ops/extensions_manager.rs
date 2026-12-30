@@ -66,6 +66,7 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
         catalog_epoch,
         catalog_loading: false,
         catalog_detail: None,
+        report_requested: None,
         installation_kinds: scan.installation_kinds,
         update_checks: BTreeMap::new(),
         update_check_epoch: 0,
@@ -80,6 +81,38 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
     load_catalog(ctx);
     normalize_selection(ctx);
     Update::full()
+}
+
+/// Open the picker on one extension's report. The index may still be on its way, so the report
+/// follows when it lists the extension, unless the user has moved on by then.
+pub(crate) fn open_report(ctx: &mut Context<AppRoot>, id: &'static str) -> Update {
+    let update = open(ctx);
+    if let Some(state) = ctx.state.extensions.as_mut() {
+        state.report_requested = Some(id);
+    }
+    open_requested_report(ctx);
+    update
+}
+
+fn open_requested_report(ctx: &mut Context<AppRoot>) {
+    let Some(state) = ctx.state.extensions.as_mut() else {
+        return;
+    };
+    let Some(index) = state.report_requested.and_then(|id| {
+        state
+            .catalog_entries
+            .iter()
+            .position(|entry| entry.id == id && entry.is_trusted())
+    }) else {
+        return;
+    };
+    state.report_requested = None;
+    state.catalog_selected = Some(index);
+    state.catalog_detail = Some(CatalogExtensionDetailState {
+        entry: state.catalog_entries[index].clone(),
+        error: None,
+    });
+    crate::ops::focus::request_extension_detail_focus(ctx);
 }
 
 pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
@@ -98,6 +131,7 @@ pub(crate) fn tab_selected(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     }
     state.tab = tab;
     state.pending_remove = None;
+    state.report_requested = None;
     normalize_selection(ctx);
     Update::full()
 }
@@ -108,6 +142,7 @@ pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, event: InputEvent) -> Up
     };
     event.apply_to(&mut state.query);
     state.pending_remove = None;
+    state.report_requested = None;
     normalize_selection(ctx);
     Update::full()
 }
@@ -144,6 +179,7 @@ pub(crate) fn select(ctx: &mut Context<AppRoot>, row: ExtensionPickerRow) -> Upd
     if changed {
         state.pending_remove = None;
     }
+    state.report_requested = None;
     Update::full()
 }
 
@@ -211,6 +247,7 @@ pub(crate) fn open_install(ctx: &mut Context<AppRoot>) -> Update {
     let Some(state) = ctx.state.extensions.as_mut() else {
         return Update::none();
     };
+    state.report_requested = None;
     state.install_prompt = Some(crate::state::ExtensionInstallPromptState {
         input: TextInput::new(""),
         error: None,
@@ -479,6 +516,7 @@ pub(crate) fn catalog_loaded(
         }
     }
     normalize_selection(ctx);
+    open_requested_report(ctx);
     Update::full()
 }
 

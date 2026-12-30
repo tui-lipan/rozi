@@ -15,8 +15,9 @@ pub(crate) use notifications::{
     finished_rows_notice, maybe_notify_pane_exit, maybe_notify_pane_failure,
     maybe_notify_pane_status, maybe_notify_program_status, maybe_notify_rows_done,
     maybe_notify_rows_failed, maybe_notify_session_agent, notify_announcement, notify_error,
-    notify_info, notify_on, notify_path_error, notify_path_info, notify_screenshot_saved,
-    notify_tour_reminder, notify_update, notify_update_installed, notify_warning, push_toast,
+    notify_info, notify_offer, notify_on, notify_path_error, notify_path_info,
+    notify_screenshot_saved, notify_update, notify_update_installed, notify_warning, push_toast,
+    toast_may_be_up,
 };
 pub(crate) use resize::{flush_background_resizes, flush_pending_resizes, handle_pane_resize};
 

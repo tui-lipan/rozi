@@ -262,6 +262,8 @@ pub enum Msg {
         epoch: u64,
         result: std::result::Result<Vec<crate::extension_catalog::CatalogEntry>, String>,
     },
+    /// Open Extensions on the report of one catalog extension, by manifest id.
+    ExtensionsOpenReport(&'static str),
     ExtensionsSubmitCatalogInstall,
     ExtensionsManageCatalogEntry,
     ExtensionsCatalogInstallFinished {

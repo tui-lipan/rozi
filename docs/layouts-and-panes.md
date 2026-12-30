@@ -67,7 +67,8 @@ If you trust the local apps you run, you can grant either permission in
 to all eligible native panes.
 
 - Set `native_pane_accessibility = true` to let a screen reader explore controls
-  the app shares while its native view is visible.
+  the app shares while its native view is visible. An app built with tui-lipan 0.63
+  or older keeps its native view, and the screen reader gets the terminal text.
 - Set `native_pane_drag_and_drop = true` and keep [drag and drop](terminal.md#drag-and-drop)
   enabled. If the app under the pointer accepts direct drops, it receives the
   text or local file paths and the position within its pane.

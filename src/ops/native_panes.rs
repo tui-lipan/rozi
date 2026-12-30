@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -28,6 +29,7 @@ type Writer = Weak<mpsc::SyncSender<PaneInput>>;
 struct Delivery {
     frame: Arc<PaneFrame>,
     writer: Writer,
+    accessibility: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,9 @@ impl Access {
 struct Mailbox {
     access: Access,
     child_pid: u32,
+    // Older apps reject the accessibility hello and reconnect. Offer them the plain
+    // one on that retry, without downgrading the next app in this PTY.
+    retry_plain: AtomicBool,
     // None is an empty mailbox, Some(None) withdraws a previous frame at EOF.
     pending: Mutex<Option<Option<Delivery>>>,
 }
@@ -58,6 +63,7 @@ impl Mailbox {
         Self {
             access,
             child_pid,
+            retry_plain: AtomicBool::new(false),
             pending: Mutex::new(None),
         }
     }
@@ -106,7 +112,7 @@ impl NativePanes {
                     // Give each connection a new handle so input follows its frame.
                     slot.frame = frame.map(|delivery| {
                         let handle = PaneFrameHandle::new(delivery.frame)
-                            .accessibility(slot.mailbox.access.accessibility);
+                            .accessibility(delivery.accessibility);
                         (handle, Rc::new(delivery.writer))
                     });
                     update = Update::full();
@@ -482,7 +488,9 @@ fn serve(
 
 fn read_frames(mut stream: IpcConnection, cell: Cell, mailbox: &Mailbox, notify: &impl Fn()) {
     let mut hello = *b"LIPN\x02\0\0\0\0\0\0\0";
-    hello[5] = u8::from(mailbox.access.accessibility);
+    let accessibility =
+        mailbox.access.accessibility && !mailbox.retry_plain.swap(false, Ordering::Relaxed);
+    hello[5] = u8::from(accessibility);
     hello[8..10].copy_from_slice(&cell.0.to_le_bytes());
     hello[10..].copy_from_slice(&cell.1.to_le_bytes());
     if stream.write_all(&hello).is_ok()
@@ -505,14 +513,20 @@ fn read_frames(mut stream: IpcConnection, cell: Cell, mailbox: &Mailbox, notify:
             })
             .is_ok()
         {
+            let mut received = false;
             while let Ok(frame) = PaneFrame::read_from(&mut stream) {
+                received = true;
                 mailbox.publish(
                     Delivery {
                         frame: Arc::new(frame),
                         writer: Arc::downgrade(&tx),
+                        accessibility,
                     },
                     notify,
                 );
+            }
+            if accessibility && !received {
+                mailbox.retry_plain.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -705,6 +719,7 @@ mod tests {
                     Delivery {
                         frame: Arc::new(snapshot),
                         writer: Arc::downgrade(&tx),
+                        accessibility,
                     },
                     &|| {},
                 );
@@ -827,8 +842,13 @@ mod tests {
         let targets = HashMap::from([(first.clone(), a.clone()), (second.clone(), b.clone())]);
         worker.tx.send(Request::Visible(targets, (9, 18))).unwrap();
         let accessible = b"LIPN\x02\x01\0\0\x09\0\x12\0";
-        let mut one = connect(&first, accessible);
-        let mut two = connect(&second, b"LIPN\x02\0\0\0\x09\0\x12\0");
+        let plain = b"LIPN\x02\0\0\0\x09\0\x12\0";
+        // An app from before accessibility closes on that hello, then retries.
+        drop(connect(&first, accessible));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(a.pending.lock().unwrap().take(), Some(None)));
+        let mut one = connect(&first, plain);
+        let mut two = connect(&second, plain);
         let socket = endpoint(
             first.session_instance.as_str(),
             first.pane_id,
@@ -852,6 +872,27 @@ mod tests {
             },
         );
         assert_eq!(panes.drain().level(), tui_lipan::UpdateLevel::Full);
+        let shares_controls = |panes: &NativePanes| {
+            let handle = panes.slots[&first].frame.as_ref().unwrap().0.clone();
+            let screen = tui_lipan::TerminalScreen::new(12, 32, 100);
+            let view = Terminal::new()
+                .screen(tui_lipan::TerminalScreenHandle::new(Rc::new(
+                    std::cell::RefCell::new(screen),
+                )))
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .pane_frame(handle);
+            let (mut app, _outer) = host(view.into(), 32, 12);
+            let generation = app.frame().unwrap().unwrap().generation;
+            app.presented(generation, PresentOutcome::Presented);
+            app.semantics()
+                .nodes()
+                .any(|node| node.name.as_deref() == Some("Native search"))
+        };
+        assert!(
+            !shares_controls(&panes),
+            "the plain retry ignores an unsolicited outline"
+        );
         assert!(b.pending.lock().unwrap().is_none());
         sample.write_to(&mut one).unwrap();
         wait();
@@ -871,6 +912,7 @@ mod tests {
         sample.write_to(&mut relaunch).unwrap();
         wait();
         assert_eq!(panes.drain().level(), tui_lipan::UpdateLevel::Full);
+        assert!(shares_controls(&panes), "a new app can share its controls");
         sample.write_to(&mut two).unwrap();
         wait();
         assert!(matches!(b.pending.lock().unwrap().take(), Some(Some(_))));

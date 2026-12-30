@@ -67,7 +67,8 @@ changes let the application reconnect.
 
 Desktop also retires the connection when [native pane permissions](../docs/configuration.md#desktop)
 change. The accessibility flag in the hello and the frame handle come from the same
-permission. Positioned drops use the handle's separate opt-in and the existing host drop
+permission. An app from before that flag closes the connection and retries, so Desktop offers
+it the plain hello once. Positioned drops use the handle's separate opt-in and the existing host drop
 registration. tui-lipan also checks that the presented frame advertises direct drops.
 Without that flag, the event goes to rozi's usual terminal router.
 A completed drop goes to the presenting connection even during synchronized

@@ -10009,6 +10009,78 @@ fn run_session_event_parity_mutations(harness: &mut EventParityHarness) {
     harness.deliver();
 }
 
+fn disable_claude_follow_ups(server: &mut SessionServer) {
+    let mut definition = server.settings.agents.by_id("claude").unwrap().clone();
+    definition.follow_ups = false;
+    server.apply_agent_definitions(super::agent_catalog(vec![definition]));
+}
+
+#[test]
+fn reloading_follow_ups_keeps_a_hook_reporters_handle() {
+    use protocol::AgentState;
+    let mut server = SessionServer::new_named("dev");
+    pane_with_agent(&mut server);
+    for (seq, state) in [(1, AgentState::Working), (2, AgentState::Done)] {
+        assert!(agent_report(&mut server, "hook", Some(state), "origin", seq).ok);
+    }
+    server.sync_pane_runtime_inner(None, 7, 1, true, &mut Default::default());
+    let mut expected = server.agent_summaries();
+    assert!(expected[0].handle.is_some());
+    assert_eq!(expected[0].completions, 1);
+    disable_claude_follow_ups(&mut server);
+    expected[0].follow_ups = Some(false);
+    assert_eq!(server.agent_summaries(), expected);
+}
+
+#[test]
+fn reloading_follow_ups_keeps_the_run_and_updates_the_attached_client() {
+    crate::test_support::on_large_stack(|| {
+        let mut harness = EventParityHarness::new(1);
+        let client = harness.clients[0].id;
+        let server = &mut harness.server;
+        server.sync_pane_runtime_inner(None, 1, 1, true, &mut Default::default());
+        let kind = protocol::PublisherKind::Agent;
+        for status in ["working", "idle"] {
+            let publisher = super::runtime::PanePublisher {
+                epoch: 0,
+                responses: Vec::new(),
+                id: "sessions".into(),
+                kind,
+            };
+            let mut row = session_row("sessions".into(), kind, "claude", "origin");
+            row.status = status.into();
+            let message = server
+                .report_pane_rows(client, 1, 1, false, publisher, vec![row])
+                .unwrap()
+                .unwrap();
+            server.broadcast_control(&message);
+        }
+        let reference = server.agent_records(None, 1)[0].reference.clone();
+        let (_, _, message) = server.mark_agent_seen(&reference, None).unwrap();
+        server.broadcast_control(&message.unwrap());
+        harness.deliver();
+        let attached = |h: &EventParityHarness| {
+            let pane = &h.clients[0].backend.state().current().workspaces[0].panes[0];
+            (pane.terminal.runtime_sequence, pane.agents[0].clone())
+        };
+        let (sequence, mut expected) = attached(&harness);
+        assert!(expected.handle.is_some());
+        assert_eq!(
+            (expected.completions, expected.seen, expected.follow_ups),
+            (1, Some(1), Some(true))
+        );
+        let cursor = harness.server.session_events.latest_seq();
+        disable_claude_follow_ups(&mut harness.server);
+        harness.deliver();
+        expected.follow_ups = Some(false);
+        assert_eq!(attached(&harness), (sequence + 1, expected.clone()));
+        assert_eq!(harness.server.agent_records(None, 1), [expected]);
+        assert!(!harness.server.session_events.iter().any(|event| {
+            event.seq > cursor && event.kind == crate::events::EventKind::AgentStateChanged
+        }));
+    });
+}
+
 #[test]
 fn session_events_are_the_same_with_zero_one_and_two_clients_attached() {
     crate::test_support::on_large_stack(|| {

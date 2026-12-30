@@ -1,17 +1,18 @@
 use super::*;
+use crate::config::{ReportKind, ReportRow, ReportSection, ReportTone};
+use crate::view::vocabulary::SEPARATOR;
+use tui_lipan::utils::spans::{line_text, line_width};
 use tui_lipan::{ContentFormatter, FormatInput, FormattedBlock, FormattedDocument, FormattedLine};
+use unicode_width::UnicodeWidthStr;
 
 const EXTENSIONS_WIDTH: u16 = 84;
 // Frame, search, divider, tabs, spacer and hints.
 const EXTENSIONS_CHROME_ROWS: u16 = 8;
-const EXTENSION_DETAIL_WIDTH: u16 = 76;
-/// Columns a report line can use: the modal less its border, the document's own horizontal
-/// padding, and its scrollbar column.
-const REPORT_TEXT_WIDTH: u16 = EXTENSION_DETAIL_WIDTH - 5;
-/// Columns a wrapped report line leaves free, so a line the estimate counts one short is not
-/// wrapped again by the document.
+/// Frame, horizontal padding and scrollbar.
+const REPORT_CHROME_COLUMNS: u16 = 5;
+/// Leave a cell free so a hanging value doesn't wrap again inside the document.
 const REPORT_WRAP_SLACK: usize = 1;
-/// The narrowest a wrapped value is squeezed to, however deep its label or indent.
+/// Below this many columns, put a value under its label.
 const REPORT_MIN_WRAP_WIDTH: usize = 20;
 /// Columns one step of a report line's `indent` moves it.
 const REPORT_INDENT_COLUMNS: usize = 2;
@@ -687,33 +688,14 @@ pub(crate) fn extension_detail_overlay(ctx: &Context<AppRoot>) -> Element {
         )
         .cue_in_hint(),
     ];
-    let formatter = ExtensionReportFormatter::new(detail.sections.clone(), &ctx.state.theme);
-    let document = DocumentView::new(crate::config::report_text(&detail.sections))
-        .height(report_height(ctx, &formatter))
-        .formatter(formatter)
-        .wrap(true)
-        .line_numbers(false)
-        .border(false)
-        .padding((0, 1, 0, 1))
-        .scrollbar(true)
-        .scrollbar_config(modal_scrollbar_config(&ctx.state.theme))
-        // The report is the modal's only focusable widget, so it has to be its tab stop: an
-        // overlay whose focus ring is empty swallows every key before dispatch, which is what
-        // used to leave the arrows and Page keys inert over a report too long to fit.
-        .focusable(true)
-        .style(fg_only(&ctx.state.theme.primary))
-        .focus_content_style(fg_only(&ctx.state.theme.primary))
-        .on_key(overlay_interceptor(ctx, &actions))
-        .key(extension_detail_key());
-    let content = VStack::new()
-        .child(document)
-        .child(overlay_hints(ctx, &actions));
-    let title = format!("Extensions · {}", entry.display_name());
-
-    action_palette_modal_with_width(ctx, &title, EXTENSION_DETAIL_WIDTH)
-        .on_close(ctx.link().callback(|_| Msg::CloseExtensionDetail))
-        .child(content)
-        .key("rozi-extension-detail-modal")
+    extension_report_modal(
+        ctx,
+        &format!("Extensions · {}", entry.display_name()),
+        "rozi-extension-detail-modal",
+        entry.description.as_deref(),
+        &detail.sections,
+        &actions,
+    )
 }
 
 fn catalog_extension_detail_overlay(ctx: &Context<AppRoot>) -> Element {
@@ -754,89 +736,75 @@ fn catalog_extension_detail_overlay(ctx: &Context<AppRoot>) -> Element {
         installed,
         detail.error.as_deref(),
     );
-    let formatter = ExtensionReportFormatter::new(sections.clone(), &ctx.state.theme);
-    let document = DocumentView::new(crate::config::report_text(&sections))
-        .height(report_height(ctx, &formatter))
-        .formatter(formatter)
-        .wrap(true)
-        .line_numbers(false)
-        .border(false)
-        .padding((0, 1, 0, 1))
-        .scrollbar(true)
-        .scrollbar_config(modal_scrollbar_config(&ctx.state.theme))
-        .focusable(true)
-        .style(fg_only(&ctx.state.theme.primary))
-        .focus_content_style(fg_only(&ctx.state.theme.primary))
-        .on_key(overlay_interceptor(ctx, &actions))
-        .key(extension_detail_key());
-    let content = VStack::new()
-        .child(document)
-        .child(overlay_hints(ctx, &actions));
     let title = if installed {
         format!("Extensions · {}", entry.title)
     } else {
         format!("Install extension · {}", entry.title)
     };
+    extension_report_modal(
+        ctx,
+        &title,
+        "rozi-catalog-extension-detail-modal",
+        Some(&entry.description),
+        &sections,
+        &actions,
+    )
+}
 
-    action_palette_modal_with_width(ctx, &title, EXTENSION_DETAIL_WIDTH)
+fn extension_report_modal(
+    ctx: &Context<AppRoot>,
+    title: &str,
+    key: &'static str,
+    description: Option<&str>,
+    sections: &[ReportSection],
+    actions: &[OverlayAction],
+) -> Element {
+    let theme = &ctx.state.theme;
+    let width = EXTENSIONS_WIDTH
+        .min(ctx.viewport().w)
+        .saturating_sub(REPORT_CHROME_COLUMNS)
+        .max(1);
+    let mut report = ExtensionReport::new(theme, usize::from(width));
+    let cap = ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100;
+    // In a 24-row terminal, reclaim the gap under the description for the source line.
+    report.describe(description, sections, cap < 16);
+    // Keep the document's source lines aligned with the compact display. Ctrl+Y still copies
+    // the complete installed report directly from its diagnostic sections.
+    let text = report
+        .lines
+        .iter()
+        .map(|line| line_text(&line.spans))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let document = DocumentView::new(text)
+        .height(report.height(cap, actions))
+        .formatter(ExtensionReportFormatter(report.lines))
+        .wrap(true)
+        .line_numbers(false)
+        .border(false)
+        .padding((0, 1, 0, 1))
+        .scrollbar(true)
+        .scrollbar_config(modal_scrollbar_config(theme))
+        // The document owns focus so arrows and Page keys scroll long reports.
+        .focusable(true)
+        .style(fg_only(&theme.primary))
+        .focus_content_style(fg_only(&theme.primary))
+        .on_key(overlay_interceptor(ctx, actions))
+        .key(extension_detail_key());
+    let content = VStack::new()
+        .height(Length::Auto)
+        .child(document)
+        .child(overlay_hints(ctx, actions));
+    action_palette_modal_with_width(ctx, title, EXTENSIONS_WIDTH)
         .on_close(ctx.link().callback(|_| Msg::CloseExtensionDetail))
         .child(content)
-        .key("rozi-catalog-extension-detail-modal")
+        .key(key)
 }
 
-/// Height for the report body: content-sized while the report fits, capped once it does not.
-///
-/// `action_palette_modal_with_width` caps the modal at 65% of the viewport, and a `Length::Auto`
-/// document squeezed by that cap clips its tail rather than scrolling - the hint row then
-/// overdraws the last visible line. So the cap is applied here instead, from an estimate that
-/// leans the safe way: the row count rounds up (word wrapping breaks earlier than this counts,
-/// never later) and the budget rounds down, so a report near the boundary takes the capped branch,
-/// where the document scrolls. Over-capping costs a few unused rows; under-capping costs the hints.
-fn report_height(ctx: &Context<AppRoot>, formatter: &ExtensionReportFormatter) -> Length {
-    // Modal border, hint row, and one row of slack.
-    const CHROME_ROWS: u16 = 4;
-
-    let cap = (ctx.viewport().h * 65 / 100)
-        .saturating_sub(CHROME_ROWS)
-        .max(3);
-    let rows: u32 = formatter
-        .document()
-        .blocks
-        .iter()
-        .map(|block| match block {
-            FormattedBlock::Lines(lines) => lines
-                .iter()
-                .map(|line| {
-                    let budget = usize::from(REPORT_TEXT_WIDTH)
-                        .saturating_sub(usize::from(line.indent) * REPORT_INDENT_COLUMNS)
-                        .max(1);
-                    let width = tui_lipan::utils::spans::line_width(&line.spans);
-                    if width <= budget {
-                        return 1;
-                    }
-                    // A wrapped row loses the tail it could not break, which on a long path or a
-                    // `KEY=value` list is a sizeable part of it. Counting each row at three quarters
-                    // keeps the estimate above the real height instead of under it.
-                    width.div_ceil((budget * 3 / 4).max(1)) as u32
-                })
-                .sum(),
-            _ => 0,
-        })
-        .sum();
-    if rows > u32::from(cap) {
-        Length::Px(cap)
-    } else {
-        Length::Auto
-    }
-}
-
-#[derive(Clone)]
-struct ExtensionReportFormatter {
-    sections: Vec<crate::config::ReportSection>,
+struct ExtensionReport {
+    lines: Vec<FormattedLine>,
+    width: usize,
     heading: Style,
-    label: Style,
-    /// A row's label: quieter than its value, so the values carry the report.
-    key: Style,
     value: Style,
     muted: Style,
     success: Style,
@@ -845,13 +813,12 @@ struct ExtensionReportFormatter {
     home: Option<String>,
 }
 
-impl ExtensionReportFormatter {
-    fn new(sections: Vec<crate::config::ReportSection>, theme: &Theme) -> Self {
+impl ExtensionReport {
+    fn new(theme: &Theme, width: usize) -> Self {
         Self {
-            sections,
+            lines: Vec::new(),
+            width,
             heading: rozi_fg(theme).bold(),
-            label: fg_only(&theme.primary).bold(),
-            key: fg_only(&theme.muted),
             value: fg_only(&theme.primary),
             muted: fg_only(&theme.muted),
             success: Style::new().fg(theme.status.success),
@@ -861,51 +828,137 @@ impl ExtensionReportFormatter {
         }
     }
 
-    fn document(&self) -> FormattedDocument {
-        let mut lines = Vec::new();
-        let mut source_line = 0;
-        for (section_index, section) in self.sections.iter().enumerate() {
-            if section_index > 0 {
-                push_report_line(&mut lines, &mut source_line, 0, vec![Span::new("")]);
-            }
-            push_report_line(
-                &mut lines,
-                &mut source_line,
-                0,
-                vec![Span::new(section.title).style(self.heading)],
-            );
-            let label_width = section
-                .rows
-                .iter()
-                .map(|row| row.label.chars().count())
-                .max()
-                .unwrap_or_default();
-            for row in &section.rows {
-                self.push_row(&mut lines, &mut source_line, label_width, row);
-            }
-        }
-        FormattedDocument {
-            blocks: vec![FormattedBlock::Lines(lines)],
+    fn line(&mut self, indent: u16, spans: Vec<Span>) {
+        self.lines.push(FormattedLine {
+            spans,
+            source_line: self.lines.len(),
+            indent,
+            links: Vec::new(),
+        });
+    }
+
+    /// Short reports size to their contents. For longer ones the document takes the space
+    /// left after the footer wraps, so all shortcuts stay visible and the report scrolls.
+    fn height(&self, cap: u16, actions: &[OverlayAction]) -> Length {
+        // Two borders and the gap above the hints. Budget one row per hint at most.
+        let chrome = 3 + actions.iter().filter(|action| action.shows_hint()).count();
+        let rows: usize = self
+            .lines
+            .iter()
+            .map(|line| {
+                let width =
+                    line_width(&line.spans) + usize::from(line.indent) * REPORT_INDENT_COLUMNS;
+                if width <= self.width {
+                    1
+                } else {
+                    // Leave room for word wrapping before the right edge.
+                    width.div_ceil((self.width * 3 / 4).max(1))
+                }
+            })
+            .sum();
+        if rows + chrome <= usize::from(cap) {
+            Length::Auto
+        } else {
+            Length::Flex(1)
         }
     }
 
-    fn push_row(
-        &self,
-        lines: &mut Vec<FormattedLine>,
-        source_line: &mut usize,
-        label_width: usize,
-        row: &crate::config::ReportRow,
-    ) {
+    fn describe(&mut self, description: Option<&str>, sections: &[ReportSection], compact: bool) {
+        if let Some(text) = description.filter(|text| !text.trim().is_empty()) {
+            let paragraph = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            self.line(0, vec![Span::new(paragraph).style(self.value)]);
+        }
+        for section in sections {
+            let overview = section.title == "Overview";
+            if !(self.lines.is_empty() || compact && overview) {
+                self.line(0, vec![Span::new("")]);
+            }
+            if !overview {
+                self.line(0, vec![Span::new(section.title).style(self.heading)]);
+            }
+            match section.title {
+                "Overview" | "Source" | "Contributions" => self.fields(&section.rows),
+                "Trust" => {
+                    for row in &section.rows {
+                        self.trust(row);
+                    }
+                }
+                _ => self.rows(section.rows.iter()),
+            }
+        }
+    }
+
+    /// Keep a count with its noun and a commit with its repository whenever they fit.
+    fn fields(&mut self, rows: &[ReportRow]) {
+        let mut fields = Vec::new();
+        let mut details = Vec::new();
+        let mut trust = None;
+        for row in rows {
+            let text = match row.label.as_str() {
+                "Version" if row.tone == ReportTone::Muted => continue,
+                "Status" => crate::view::capitalized(&row.value),
+                "Update" if row.tone == ReportTone::Accent => {
+                    format!("Update available {}", row.value)
+                }
+                "Update" if row.value == "checking…" => "Checking for updates…".to_string(),
+                "Update" => crate::view::capitalized(&row.value),
+                "Trust" => {
+                    trust = Some(row);
+                    continue;
+                }
+                "Homepage" | "Update check" => {
+                    details.push(row);
+                    continue;
+                }
+                _ => row.value.clone(),
+            };
+            if !fields.is_empty() {
+                if line_width(&fields) + SEPARATOR.width() + text.width() > self.width {
+                    self.line(0, std::mem::take(&mut fields));
+                } else {
+                    fields.push(Span::new(SEPARATOR).style(self.muted));
+                }
+            }
+            fields.push(Span::new(text).style(self.tone(row.tone)));
+        }
+        if !fields.is_empty() {
+            self.line(0, fields);
+        }
+        self.rows(details.into_iter());
+        if let Some(row) = trust {
+            self.trust(row);
+        }
+    }
+
+    fn rows<'a>(&mut self, rows: impl Iterator<Item = &'a ReportRow> + Clone) {
+        let width = rows
+            .clone()
+            .map(|row| row.label.width())
+            .max()
+            .unwrap_or_default();
+        for row in rows {
+            self.row(width, row);
+        }
+    }
+
+    fn trust(&mut self, row: &ReportRow) {
+        let marker = match row.tone {
+            ReportTone::Success => "✓ ",
+            ReportTone::Warning => "⚠ ",
+            _ => "  ",
+        };
+        let style = self.tone(row.tone);
+        self.wrapped(0, vec![Span::new(marker).style(style)], &row.value, style);
+    }
+
+    fn row(&mut self, label_width: usize, row: &ReportRow) {
         let tone = self.tone(row.tone);
         if row.value.contains('\n') {
-            // A list item: its name on a line of its own, its details indented beneath.
             let name = match row.tone {
-                crate::config::ReportTone::Accent => self.label,
+                ReportTone::Accent => self.value.bold(),
                 _ => tone.bold(),
             };
-            push_report_line(
-                lines,
-                source_line,
+            self.line(
                 0,
                 vec![
                     Span::new("• ").style(self.heading),
@@ -915,55 +968,66 @@ impl ExtensionReportFormatter {
             for detail in row.value.lines() {
                 let detail = compact_home_paths(detail, self.home.as_deref());
                 let (key, value) = match detail.split_once(": ") {
-                    Some((key, value)) => (format!("{key}: "), value.to_string()),
-                    None => (String::new(), detail),
+                    Some((key, value)) => (format!("{key}: "), value),
+                    None => (String::new(), detail.as_str()),
                 };
-                let lead_width = key.chars().count();
-                push_wrapped_report_line(
-                    lines,
-                    source_line,
+                let style = match row.tone {
+                    ReportTone::Warning | ReportTone::Error => tone,
+                    _ => self.value,
+                };
+                self.wrapped(
                     REPORT_ITEM_INDENT,
-                    vec![Span::new(key).style(self.key)],
-                    lead_width,
-                    &value,
-                    self.detail_tone(row.tone),
+                    vec![Span::new(key).style(self.muted)],
+                    value,
+                    style,
                 );
             }
         } else {
             let value = compact_home_paths(&row.value, self.home.as_deref());
-            // A name leads its row; every other label steps back for its value.
             let label_style = match row.kind {
-                crate::config::ReportKind::Command(_) => self.value,
-                _ => self.key,
+                ReportKind::Command(_) => self.value,
+                _ => self.muted,
             };
-            push_wrapped_report_line(
-                lines,
-                source_line,
+            let gap = " ".repeat(label_width - row.label.width() + 3);
+            self.wrapped(
                 0,
-                vec![Span::new(format!("{:<label_width$}   ", row.label)).style(label_style)],
-                label_width + 3,
+                vec![Span::new(format!("{}{gap}", row.label)).style(label_style)],
                 &value,
                 tone,
             );
         }
     }
 
-    fn tone(&self, tone: crate::config::ReportTone) -> Style {
-        match tone {
-            crate::config::ReportTone::Plain => self.value,
-            crate::config::ReportTone::Accent => self.heading,
-            crate::config::ReportTone::Success => self.success,
-            crate::config::ReportTone::Warning => self.warning,
-            crate::config::ReportTone::Error => self.error,
-            crate::config::ReportTone::Muted => self.muted,
+    /// Keep continuation lines under their value. When a long key leaves too little room,
+    /// put the value on its own indented line instead.
+    fn wrapped(&mut self, indent: u16, mut lead: Vec<Span>, text: &str, style: Style) {
+        let lead_width = line_width(&lead);
+        let mut hang = usize::from(indent) * REPORT_INDENT_COLUMNS + lead_width;
+        if hang + REPORT_MIN_WRAP_WIDTH > self.width && lead_width > 2 {
+            self.line(indent, lead);
+            hang = usize::from(indent + 1) * REPORT_INDENT_COLUMNS;
+            lead = vec![Span::new("  ")];
+        }
+        let width = self.width.saturating_sub(hang + REPORT_WRAP_SLACK).max(1);
+        let mut chunks = wrap_report_text(text, width).into_iter();
+        lead.push(Span::new(chunks.next().unwrap_or_default()).style(style));
+        self.line(indent, lead);
+        for chunk in chunks {
+            self.line(
+                0,
+                vec![Span::new(" ".repeat(hang)), Span::new(chunk).style(style)],
+            );
         }
     }
 
-    fn detail_tone(&self, tone: crate::config::ReportTone) -> Style {
+    fn tone(&self, tone: ReportTone) -> Style {
         match tone {
-            crate::config::ReportTone::Warning => self.warning,
-            crate::config::ReportTone::Error => self.error,
-            _ => self.value,
+            ReportTone::Plain => self.value,
+            ReportTone::Accent => self.heading,
+            ReportTone::Success => self.success,
+            ReportTone::Warning => self.warning,
+            ReportTone::Error => self.error,
+            ReportTone::Muted => self.muted,
         }
     }
 }
@@ -1000,9 +1064,14 @@ fn compact_home_paths(value: &str, home: Option<&str>) -> String {
     compact
 }
 
+#[derive(Clone)]
+struct ExtensionReportFormatter(Vec<FormattedLine>);
+
 impl ContentFormatter for ExtensionReportFormatter {
     fn format(&self, _input: FormatInput<'_>) -> FormattedDocument {
-        self.document()
+        FormattedDocument {
+            blocks: vec![FormattedBlock::Lines(self.0.clone())],
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1015,40 +1084,6 @@ impl ContentFormatter for ExtensionReportFormatter {
 
     fn clone_box(&self) -> Box<dyn ContentFormatter> {
         Box::new(self.clone())
-    }
-}
-
-/// Pushes `lead` and as much of `text` as fits, then the rest on continuation lines that hang
-/// under where the text began, so a wrapped value never reads as a new row. The wrap is made here
-/// rather than by the document: its own wrapping returns to the line's indent, not to the value.
-///
-/// Continuation lines share the source line of the first, which is the one line of the copied
-/// report text.
-fn push_wrapped_report_line(
-    lines: &mut Vec<FormattedLine>,
-    source_line: &mut usize,
-    indent: u16,
-    lead: Vec<Span>,
-    lead_width: usize,
-    text: &str,
-    style: Style,
-) {
-    let hang = usize::from(indent) * REPORT_INDENT_COLUMNS + lead_width;
-    let width = usize::from(REPORT_TEXT_WIDTH)
-        .saturating_sub(hang + REPORT_WRAP_SLACK)
-        .max(REPORT_MIN_WRAP_WIDTH);
-    let mut chunks = wrap_report_text(text, width).into_iter();
-    let mut spans = lead;
-    spans.push(Span::new(chunks.next().unwrap_or_default()).style(style));
-    push_report_line(lines, source_line, indent, spans);
-    for chunk in chunks {
-        lines.push(FormattedLine {
-            // Spaces rather than `indent`, which moves in steps of two columns.
-            spans: vec![Span::new(" ".repeat(hang)), Span::new(chunk).style(style)],
-            source_line: *source_line - 1,
-            indent: 0,
-            links: Vec::new(),
-        });
     }
 }
 
@@ -1096,21 +1131,6 @@ fn wrap_report_text(text: &str, width: usize) -> Vec<String> {
         lines.push(current);
     }
     lines
-}
-
-fn push_report_line(
-    lines: &mut Vec<FormattedLine>,
-    source_line: &mut usize,
-    indent: u16,
-    spans: Vec<Span>,
-) {
-    lines.push(FormattedLine {
-        spans,
-        source_line: *source_line,
-        indent,
-        links: Vec::new(),
-    });
-    *source_line += 1;
 }
 
 #[cfg(test)]

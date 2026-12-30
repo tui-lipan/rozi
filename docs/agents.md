@@ -747,8 +747,8 @@ needs you or fails always shows at once, whether it asked or was asked. For a re
 session, this works with `ask --wait` but not with a later `await`.
 
 In lists, agents working for another agent come after equally urgent agents of your own. An agent
-counts as one when its current or latest turn began with a question from `agents ask`. One-way
-messages do not count. A prompt you type makes the agent yours again.
+counts as one while its current or latest turn was started by `agents ask`; a prompt you type makes
+it yours again.
 
 **Agent conversations…** in the command palette (`agent-conversations`) shows requests sent and
 received by this session's agents, with waiting conversations first. Search for a session name

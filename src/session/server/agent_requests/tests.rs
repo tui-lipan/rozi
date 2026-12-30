@@ -4413,13 +4413,21 @@ fn waiting_for_message_delivery_never_counts_as_owing_a_reply() {
     assert_eq!(sender.awaited_replies(), None);
     assert_eq!(sender.announced_runs(), 1);
     assert!(
-        !rig.server
+        rig.server
             .current_agent_runtime(&rig.agent(3))
             .unwrap()
             .helper
     );
-    assert_eq!(rig.ask(Some(3), 2, "What changed?").parent, None);
-    rig.run_turn(3);
-    assert_eq!(rig.runs(3), (1, 0));
+    // Only the message that started the run is its parent, even while a rider is active.
+    rig.set_state(3, DetectedAgentState::Working);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    let rider = rig.message(2, 3, "One more thing");
+    assert_eq!(rider.state, AgentRequestState::Active);
+    assert_eq!(
+        rig.ask(Some(3), 2, "What changed?").parent.as_ref(),
+        Some(&note.id)
+    );
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(rig.runs(3), (1, 1));
     assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
 }

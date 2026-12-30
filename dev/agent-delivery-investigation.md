@@ -96,3 +96,11 @@ in detached `--no-resurrect` sessions shows:
    (`src/agent_detection/draft.rs`) reads Claude's and Codex's prompts, where typed text is not dim
    and hints are. Other agents' prompts are not read, so only the quiet window protects those.
 5. `docs/agents.md` and `src/skill/SKILL.md` document recovering answers after a killed `ask --wait`.
+
+## Confirming delivery
+
+A regression test reproduced a dropped mid-turn question taking the unrelated native answer
+to the turn already in progress. The server now remembers each id seen during the run, including
+brief appearances on alternate screens. Unconfirmed follow-ups fail at rest and take no answer
+position. An explicit reply can correct this failure. One-way messages also wait for evidence
+and an unchanged idle pane gets one retry of the entire frame.

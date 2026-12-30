@@ -3476,6 +3476,18 @@ impl AgentResponseSource {
     }
 }
 
+/// Strongest evidence of delivery observed by the session.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub enum AgentRequestDelivery {
+    Typed,
+    Shown,
+    Read,
+    #[serde(other)]
+    Unknown,
+}
+
 /// Where an agent request is.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -3486,7 +3498,7 @@ pub enum AgentRequestState {
     /// Typed into the agent and not yet answered.
     Active,
     Answered,
-    /// A one-way message was typed into the pane.
+    /// Delivery of a one-way message was confirmed.
     Delivered,
     Failed,
     Cancelled,
@@ -3569,6 +3581,8 @@ pub struct AgentRequestInfo {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reply: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentRequestDelivery>,
     pub state: AgentRequestState,
     /// Why the request is still queued, what became of it once typed in, or why it failed or
     /// was cancelled.
@@ -3619,6 +3633,8 @@ pub struct AgentRequestSummary {
     pub from_address: Option<AskerAddress>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_reply: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentRequestDelivery>,
     pub state: AgentRequestState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -3709,6 +3725,7 @@ impl From<&AgentRequestInfo> for AgentRequestSummary {
                 .map(|response| response.content.truncated),
             created_at_unix_ms: request.created_at_unix_ms,
             updated_at_unix_ms: request.updated_at_unix_ms,
+            delivery: request.delivery,
             delivered_at_unix_ms: request.delivered_at_unix_ms,
             to_session: None,
             earlier_evicted: false,

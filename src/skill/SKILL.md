@@ -368,7 +368,8 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   Agent conversations view draws as one thread. From another session or host, pass
   `--follows <ID>` with your earlier request's id to join its conversation.
 - Use `agents ask --no-reply --target <PANE> -- <TEXT>` for a message that needs no answer.
-  It uses the same queue and reaches `delivered` after typing. Messages waiting on one agent
+  It reaches `delivered` when rozi sees the id, the agent reports reading it, or the message
+  starts a turn on an idle agent. Messages waiting on one agent
   arrive together; after five minutes they are typed into a busy agent mid-turn.
 - **Long text.** Pipe it with `ask --stdin` (up to 64 KiB). Text over 4 KiB reaches the other
   agent as its first line and `rozi agents request <ID>`, which prints all of it. Run that when a
@@ -400,8 +401,9 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   typed into its pane and its screen has not changed for two seconds. Text the user left unsent in
   Claude Code's or Codex's prompt holds it back too. Until then it is `queued`, with a `reason`, and
   `active` once typed in. If the agent neither starts nor shows the request within ten seconds, it
-  is typed once more when the agent's screen has not changed at all, and fails with `the agent did
-  not take the request` otherwise or after that; ask again once the agent is ready.
+  is typed once more only if the screen is unchanged. Mid-turn requests are never retyped.
+  Without evidence they fail at rest, but a late explicit reply still counts. Check `delivery`
+  in JSON for `typed`, `shown` (id seen on screen), or `read` (acknowledged by the agent).
 - **Now.** `--now` types the request in at once, even while the agent works or answers another
   request; Claude Code, Codex, and Antigravity take it as a follow-up. Use it for an addendum to
   work already under way. It is refused while the agent shows a dialog, someone is typing into

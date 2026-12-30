@@ -259,6 +259,16 @@
       ],
       "type": "object"
     },
+    "AgentRequestDelivery": {
+      "description": "Strongest evidence of delivery observed by the session.",
+      "enum": [
+        "typed",
+        "shown",
+        "read",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "AgentRequestDirection": {
       "description": "Which of the session's requests `agent-requests` lists, relative to the calling agent.",
       "oneOf": [
@@ -296,6 +306,16 @@
           "type": [
             "integer",
             "null"
+          ]
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRequestDelivery"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "from": {
@@ -442,7 +462,7 @@
         },
         {
           "const": "delivered",
-          "description": "A one-way message was typed into the pane.",
+          "description": "Delivery of a one-way message was confirmed.",
           "type": "string"
         }
       ]
@@ -467,6 +487,16 @@
           "type": [
             "integer",
             "null"
+          ]
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentRequestDelivery"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "earlier_evicted": {

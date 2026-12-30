@@ -438,6 +438,7 @@ mod tests {
             reason: None,
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
+            delivery: None,
             delivered_at_unix_ms: None,
             no_reply: false,
             to_session: None,

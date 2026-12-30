@@ -632,7 +632,8 @@ host gets a copy of each file first, kept until that session stops, as for [past
 if the ask fails, the copies are removed.
 
 Send a message with `agents ask --no-reply --target <PANE> -- <TEXT>` when you only need it delivered.
-The message uses the same queue and ends in `delivered` once it is typed into the pane. Messages
+The message stays `active` until rozi sees its id, the agent reports reading it, or it starts a
+turn on an idle agent. It then becomes `delivered` and has no answer. Messages
 waiting on the same agent are typed in together, in one turn. Once one has waited five minutes on
 an agent that is working and takes follow-ups, they are typed in mid-turn, as with `--now`.
 
@@ -671,7 +672,9 @@ with `conflict` while someone is typing into its pane, while Claude Code's or Co
 unsent text, or once four requests were typed in while it answers another. A request typed in while
 the agent was busy is answered once the agent has stayed stopped for two seconds, so a follow-up
 turn it starts at once still counts. Without replies, the agent's last integration responses answer
-those requests in order, the last response the last request.
+those requests in order, the last response the last request. If rozi never sees a mid-turn
+request id on screen and the agent neither reads nor replies to it, the request fails. rozi never
+retypes it mid-turn. A later explicit reply from that agent can still answer it.
 
 | State | Meaning |
 | --- | --- |
@@ -682,7 +685,10 @@ those requests in order, the last response the last request.
 | `cancelled` | Cancelled by whoever asked, or the asking agent left or changed conversation before delivery. |
 
 JSON gives each request that was typed in its `delivered_at_unix_ms`; a request cancelled after
-that says so in its `reason`, since the agent may still act on it.
+that says so in its `reason`, since the agent may still act on it. The optional `delivery` field
+on requests and summaries records the strongest evidence so far. `typed` means rozi wrote the
+request, `shown` means rozi saw its id on screen, and `read` means the agent acknowledged it,
+including with `reply` or `reply --later`. Older servers omit this field.
 
 `agents await` prints the answer, or the request's state when it failed or was cancelled, and
 takes `--require-reply` too. A request asked while answering another belongs to its chain (`parent`

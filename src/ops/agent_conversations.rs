@@ -407,6 +407,7 @@ mod tests {
             reason: None,
             created_at_unix_ms: at,
             updated_at_unix_ms: at,
+            delivery: None,
             delivered_at_unix_ms: None,
             no_reply: false,
             to_session: None,

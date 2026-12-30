@@ -1179,6 +1179,7 @@ mod tests {
             }),
             created_at_unix_ms: 10,
             updated_at_unix_ms: 20,
+            delivery: None,
             delivered_at_unix_ms: Some(12),
         }
     }
@@ -1332,6 +1333,7 @@ mod tests {
             response_truncated: None,
             created_at_unix_ms: created,
             updated_at_unix_ms: updated,
+            delivery: None,
             delivered_at_unix_ms: None,
             to_session: None,
             earlier_evicted: false,

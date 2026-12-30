@@ -456,6 +456,11 @@ impl AgentScratch {
                 }
                 if !tracked.expects_reply(now, grace) {
                     tracked.held = 0;
+                    // To a person it finished now. This also wakes clients that sleep until an
+                    // agent changes, and keeps them quiet for as long as after any other finish.
+                    let finished = crate::runtime_metrics::unix_time_millis();
+                    tracked.state_changed_at = finished.max(tracked.state_changed_at + 1);
+                    self.summary_changed_at = finished.max(self.summary_changed_at + 1);
                     changed = true;
                 } else if tracked.awaiting == 0
                     && let Some(at) = tracked.awaited_until

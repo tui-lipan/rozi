@@ -3069,7 +3069,13 @@ fn a_finish_is_held_while_the_agent_waits_for_replies_to_its_own_requests() {
     let pane = rig.server.panes.get_mut(&2).unwrap();
     pane.agent
         .sync_awaiting(&pane.runtime, |_| 0, Instant::now(), HELD_FINISH_GRACE);
+    let changed_at = |rig: &Rig| rig.server.agent_summaries()[0].changed_at;
+    let held_since = changed_at(&rig);
     assert_eq!(grace_over(&mut rig), (true, None));
+    assert!(
+        changed_at(&rig) > held_since,
+        "a phone that sleeps until an agent changes would miss it"
+    );
     assert_eq!(agent(&rig, 2).announced_runs(), 3);
     assert_eq!(agent(&rig, 2).awaited_replies(), None);
 

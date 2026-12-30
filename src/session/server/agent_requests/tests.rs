@@ -80,6 +80,13 @@ impl Rig {
         self.server.resolve_agent_waits();
     }
 
+    fn show(&mut self, pane: PaneId, text: &str) {
+        let pane = self.server.panes.get_mut(&pane).unwrap();
+        pane.screen_mut().process_bytes(text.as_bytes());
+        pane.content_generation += 1;
+        self.server.pump_agent_requests();
+    }
+
     /// Run pane `pane`'s agent through one turn: working, then idle.
     fn run_turn(&mut self, pane: PaneId) {
         self.set_state(pane, DetectedAgentState::Working);
@@ -696,11 +703,12 @@ fn a_request_waits_for_an_unsent_draft_to_leave_the_prompt() {
     assert_eq!(waiting.state, AgentRequestState::Queued);
     assert_eq!(waiting.reason.as_deref(), Some(UNSENT_TEXT));
 
-    // Nor does a message that waited long enough go in mid-turn.
+    // Neither a question nor a message that waited long enough goes in mid-turn.
     rig.server.agent_requests.digest_after = Duration::ZERO;
     rig.set_state(3, DetectedAgentState::Working);
     rig.server.pump_agent_requests();
     assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
 
     rig.set_state(3, DetectedAgentState::Idle);
     draw(&mut rig, "idle-with-background-shell");
@@ -722,29 +730,23 @@ fn a_request_waits_for_an_unsent_draft_to_leave_the_prompt() {
 fn only_a_pane_showing_the_request_counts_as_having_taken_it() {
     let mut rig = Rig::new(&[3, 4]);
     rig.server.agent_requests.delivery_check = Duration::ZERO;
-    let show = |rig: &mut Rig, pane: PaneId, text: &str| {
-        rig.server
-            .panes
-            .get_mut(&pane)
-            .unwrap()
-            .screen_mut()
-            .process_bytes(text.as_bytes());
-    };
-
     // Shown, here wrapped across two rows: it arrived, so it waits for its turn as before.
     let shown = rig.ask(None, 3, "What is 2+3?");
     let (head, tail) = shown.id.split_at(6);
-    show(&mut rig, 3, &format!("Request {head}\r\n{tail}:\r\n"));
+    rig.show(3, &format!("Request {head}\r\n{tail}:\r\n"));
     rig.server.pump_agent_requests();
     assert_eq!(rig.request(&shown.id).state, AgentRequestState::Active);
     let slot = &rig.server.agent_requests.slots[&rig.agent(3)];
-    assert!(slot.shown);
+    assert_eq!(
+        rig.request(&shown.id).delivery,
+        Some(AgentRequestDelivery::Shown)
+    );
     assert_eq!(slot.attempts, 1);
 
     // The pane moved on to something else without showing it: typing it again could land
     // anywhere, so it fails instead.
     let missing = rig.ask(None, 4, "What is 2+3?");
-    show(&mut rig, 4, "Do you trust this folder?\r\n");
+    rig.show(4, "Do you trust this folder?\r\n");
     rig.server.pump_agent_requests();
     let failed = rig.request(&missing.id);
     assert_eq!(failed.state, AgentRequestState::Failed);
@@ -771,6 +773,8 @@ fn a_message_exits_the_queue_as_delivered_and_keeps_no_answer() {
     ));
     assert_eq!(queued.state, AgentRequestState::Queued);
     rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(rig.request(&queued.id).state, AgentRequestState::Active);
+    rig.set_state(3, DetectedAgentState::Working);
     let delivered = rig.request(&queued.id);
     assert_eq!(delivered.state, AgentRequestState::Delivered);
     assert!(delivered.delivered_at_unix_ms.is_some());
@@ -812,6 +816,7 @@ fn a_queued_message_names_its_sender_after_that_agent_leaves() {
     rig.server.panes.get_mut(&2).unwrap().runtime.detected_agent = None;
     assert!(rig.server.current_agent_runtime(&sender).is_err());
     rig.set_state(3, DetectedAgentState::Idle);
+    rig.show(3, &queued.id);
     assert_eq!(rig.request(&queued.id).state, AgentRequestState::Delivered);
     assert!(
         rig.typed_into(
@@ -894,7 +899,8 @@ fn a_message_from_another_session_says_how_to_write_back_to_that_exact_agent() {
     assert!(
         typed.contains(&format!(
             "Message for rozi:claude-2 from \"Codex (7 · t3)\", outside this session \
-             (no reply needed)\n\nPR #617 is open.\n\n{WRITE_BACK}"
+             (no reply needed) {}\n\nPR #617 is open.\n\n{WRITE_BACK}",
+            message.id
         )),
         "{typed}"
     );
@@ -963,6 +969,7 @@ fn an_outside_address_is_kept_only_when_a_command_can_carry_it_as_it_is() {
 
     rig.set_state(3, DetectedAgentState::Idle);
     rig.server.pump_agent_requests();
+    rig.show(3, &reachable.id);
     assert_eq!(
         rig.request(&reachable.id).state,
         AgentRequestState::Delivered
@@ -973,7 +980,7 @@ fn an_outside_address_is_kept_only_when_a_command_can_carry_it_as_it_is() {
     let digest = typed_until(&rig.typed[&3], end).replace('\r', "\n");
     let digest = &digest[..digest.find(end).expect("a write-back line") + end.len()];
     assert!(
-        digest.starts_with("10 messages (no reply needed)\n\n"),
+        digest.starts_with("10 messages (no reply needed) rq_"),
         "{digest}"
     );
     assert!(
@@ -1091,20 +1098,22 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
     let mut rig = Rig::new(&[2, 3]);
     rig.set_state(3, DetectedAgentState::Working);
     let moved = rig.message(2, 3, "The base branch moved.");
-    let request = rig.ask(Some(2), 3, "Review the parser");
     let long = format!("Contract notes\n{}", "x".repeat(INLINE_PROMPT_BYTES));
     let notes = rig.message(2, 3, &long);
     let passed = rig.message(2, 3, "Tests pass.");
 
+    let request = rig.ask(Some(2), 3, "Review the parser");
+    let later = rig.message(2, 3, "Do not jump the question");
     rig.set_state(3, DetectedAgentState::Idle);
     rig.server.pump_agent_requests();
     for message in [&moved, &notes, &passed] {
+        rig.show(3, &message.id);
         assert_eq!(rig.request(&message.id).state, AgentRequestState::Delivered);
     }
     let typed = typed_until(&rig.typed[&3], "Tests pass.");
     let digest = typed.replace('\r', "\n");
     assert!(
-        digest.contains("3 messages (no reply needed)\n\nFrom rozi:claude-1 (Claude Code in pane 2):\nThe base branch moved.\n\n"),
+        digest.contains(&format!("3 messages (no reply needed) {} {} {}\n\nFrom rozi:claude-1 (Claude Code in pane 2):\nThe base branch moved.\n\n", moved.id, notes.id, passed.id)),
         "{digest}"
     );
     // Too long to type, so the agent is told how to read it; what follows still fits.
@@ -1118,11 +1127,13 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
     // Each is kept while the agent may still read it, not only the first.
     let agent = rig.agent(3);
     assert!(rig.server.agent_requests.in_run(&agent, &notes.id));
-    // A request asked among them still waits for a turn of its own.
+    // A digest stops at the next question.
+    assert_eq!(rig.request(&later.id).state, AgentRequestState::Queued);
     assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
     rig.run_turn(3);
     assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
     assert!(!rig.server.agent_requests.in_run(&agent, &notes.id));
+    assert_eq!(rig.request(&later.id).state, AgentRequestState::Queued);
 }
 
 #[test]
@@ -1137,10 +1148,13 @@ fn a_digest_takes_only_the_messages_the_protected_budget_has_room_for() {
     rig.server.agent_requests.protected_budget = 2 * bytes + bytes / 2;
     rig.set_state(3, DetectedAgentState::Idle);
     rig.server.pump_agent_requests();
+    rig.show(3, &first.id);
     assert_eq!(rig.request(&first.id).state, AgentRequestState::Delivered);
+    rig.show(3, &second.id);
     assert_eq!(rig.request(&second.id).state, AgentRequestState::Delivered);
     assert_eq!(rig.request(&third.id).state, AgentRequestState::Queued);
     rig.run_turn(3);
+    rig.show(3, &third.id);
     assert_eq!(rig.request(&third.id).state, AgentRequestState::Delivered);
 }
 
@@ -1166,6 +1180,7 @@ fn a_message_that_waited_long_on_a_busy_agent_is_typed_in_mid_turn() {
     rig.server.agent_requests.digest_after = Duration::ZERO;
     rig.server.pump_agent_requests();
     for message in [&early, &late] {
+        rig.show(3, &message.id);
         let delivered = rig.request(&message.id);
         assert_eq!(delivered.state, AgentRequestState::Delivered);
         assert_eq!(delivered.to_native_session.as_deref(), Some("s1"));
@@ -1186,6 +1201,7 @@ fn mid_turn_digests_do_not_consume_rider_slots_or_block_reply_later() {
     // request rider capacity.
     for round in 0..=MAX_RIDERS + 1 {
         let note = rig.message(2, 3, &format!("Progress note {round}"));
+        rig.show(3, &note.id);
         assert_eq!(
             rig.request(&note.id).state,
             AgentRequestState::Delivered,
@@ -1206,6 +1222,42 @@ fn mid_turn_digests_do_not_consume_rider_slots_or_block_reply_later() {
 }
 
 #[test]
+fn an_unseen_digest_must_not_give_its_ack_to_the_primary_question() {
+    for ack in [false, true] {
+        let mut rig = Rig::new(&[2, 3]);
+        rig.server.agent_requests.digest_after = Duration::ZERO;
+        let question = rig.ask(Some(2), 3, "Primary question");
+        rig.set_state(3, DetectedAgentState::Working);
+        let note = rig.message(2, 3, "Status update 0");
+        rig.show(3, "[Pasted text #1]");
+        rig.publish(3, "Answer to primary question");
+        if ack {
+            rig.publish(3, "Ack 0");
+        }
+        rig.set_state(3, DetectedAgentState::Idle);
+        assert_eq!(rig.request(&note.id).reason.as_deref(), Some(NOT_TAKEN));
+        let result = rig.request(&question.id);
+        if ack {
+            assert_eq!(
+                result.state,
+                AgentRequestState::Failed,
+                "{:?}",
+                result.response
+            );
+            assert_eq!(result.reason.as_deref(), Some(AMBIGUOUS_ANSWER));
+            assert!(result.response.is_none());
+            let reply = info(rig.reply(3, &question.id, "Explicit answer"));
+            assert_eq!(reply.response.unwrap().content.text, "Explicit answer");
+        } else {
+            assert_eq!(
+                result.response.unwrap().content.text,
+                "Answer to primary question"
+            );
+        }
+    }
+}
+
+#[test]
 fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
     let mut rig = Rig::new(&[2, 3]);
     rig.server.agent_requests.digest_after = Duration::ZERO;
@@ -1216,6 +1268,7 @@ fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
     // Deliver the first mid-turn digest BEFORE publishing the primary answer so the slot is
     // mid-turn and keeps the primary request active across subsequent digest-triggered turns.
     let first_note = rig.message(2, 3, "Status update 0");
+    rig.show(3, &first_note.id);
     assert_eq!(
         rig.request(&first_note.id).state,
         AgentRequestState::Delivered
@@ -1235,6 +1288,7 @@ fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
     let agent = rig.agent(3);
     for round in 1..=MAX_RIDERS + 2 {
         let note = rig.message(2, 3, &format!("Status update {round}"));
+        rig.show(3, &note.id);
         assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
         rig.publish(3, &format!("Ack {round}"));
         rig.server.pump_agent_requests();
@@ -1274,9 +1328,11 @@ fn already_working_agent_with_mid_turn_digests_attributes_the_primary_request_an
     ));
     assert_eq!(request.state, AgentRequestState::Active);
 
+    rig.show(3, &request.id);
     // Six separate mid-turn no-reply digests arrive while the run is in flight.
     for round in 0..6 {
         let note = rig.message(2, 3, &format!("Digest {round}"));
+        rig.show(3, &note.id);
         assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
     }
 
@@ -1328,9 +1384,11 @@ fn evicted_attribution_fails_instead_of_assigning_an_unrelated_response() {
     ));
     assert_eq!(request.state, AgentRequestState::Active);
 
+    rig.show(3, &request.id);
     // Six separate mid-turn digests arrive.
     for round in 0..6 {
         let note = rig.message(2, 3, &format!("Digest {round}"));
+        rig.show(3, &note.id);
         assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
     }
 
@@ -1379,13 +1437,13 @@ fn immediate_no_reply_messages_respect_the_protected_storage_budget() {
     };
 
     let first = info(now_no_reply(&mut rig, "First immediate note"));
-    assert_eq!(first.state, AgentRequestState::Delivered);
+    assert_eq!(first.state, AgentRequestState::Active);
     let one = request_bytes(&rig.request(&first.id));
     // Room for two messages total, not three.
     rig.server.agent_requests.protected_budget = 2 * one + one / 2;
 
     let second = info(now_no_reply(&mut rig, "Second immediate note"));
-    assert_eq!(second.state, AgentRequestState::Delivered);
+    assert_eq!(second.state, AgentRequestState::Active);
     assert!(rig.typed_into(3, "Second immediate note"));
 
     let third = now_no_reply(&mut rig, "Third immediate note");
@@ -1416,12 +1474,14 @@ fn repeated_mid_turn_digests_respect_the_protected_storage_budget() {
     rig.set_state(3, DetectedAgentState::Working);
 
     let first = rig.message(2, 3, "First note");
+    rig.show(3, &first.id);
     assert_eq!(rig.request(&first.id).state, AgentRequestState::Delivered);
     let one = request_bytes(&rig.request(&first.id));
     // Room for two messages total, not three.
     rig.server.agent_requests.protected_budget = 2 * one + one / 2;
 
     let second = rig.message(2, 3, "Second note");
+    rig.show(3, &second.id);
     assert_eq!(rig.request(&second.id).state, AgentRequestState::Delivered);
     let third = rig.message(2, 3, "Third note");
     assert_eq!(
@@ -1436,6 +1496,7 @@ fn repeated_mid_turn_digests_respect_the_protected_storage_budget() {
     // Once the run finishes and frees protected bytes, the waiting message delivers.
     rig.set_state(3, DetectedAgentState::Idle);
     rig.server.pump_agent_requests();
+    rig.show(3, &third.id);
     assert_eq!(rig.request(&third.id).state, AgentRequestState::Delivered);
 }
 
@@ -1451,6 +1512,7 @@ fn reply_later_keeps_pointer_digests_protected_from_pruning_until_the_agent_stop
     // while continuing its run.
     let long = format!("Pointer digest\n{}", "x".repeat(INLINE_PROMPT_BYTES));
     let digest = rig.message(2, 3, &long);
+    rig.show(3, &digest.id);
     assert_eq!(rig.request(&digest.id).state, AgentRequestState::Delivered);
     let agent = rig.agent(3);
     assert!(rig.server.reply_later(Some(agent.clone()), &active.id).ok);
@@ -1478,6 +1540,7 @@ fn reply_later_keeps_pointer_digests_protected_from_pruning_until_the_agent_stop
                 response: None,
                 created_at_unix_ms: 0,
                 updated_at_unix_ms: 0,
+                delivery: None,
                 delivered_at_unix_ms: Some(0),
                 no_reply: true,
             },
@@ -1653,6 +1716,7 @@ fn a_request_asked_now_is_typed_in_mid_turn_unless_that_is_unsafe() {
     let second = info(ask_now(&mut rig, "and the lexer"));
     assert_eq!(second.state, AgentRequestState::Active);
 
+    rig.show(3, &second.id);
     // The turn under way ends and the agent goes straight on to what was typed in, so nothing is
     // answered from the screen until it rests.
     rig.set_state(3, DetectedAgentState::Idle);
@@ -1890,6 +1954,8 @@ fn requests_typed_into_one_run_keep_their_own_answers() {
     let second = info(rig.ask_now(3, "start the benchmarks"));
     let third = info(rig.ask_now(3, "and the lexer"));
 
+    rig.show(3, &first.id);
+    rig.show(3, &third.id);
     // The agent answers each in a turn of its own, through its integration alone; the second
     // promises a later reply, and its turn's answer is still its own.
     let turn = |rig: &mut Rig, answer: &str| {
@@ -3365,6 +3431,7 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
                 response: None,
                 created_at_unix_ms: 0,
                 updated_at_unix_ms: 0,
+                delivery: None,
                 delivered_at_unix_ms: Some(0),
                 no_reply: false,
             },
@@ -3390,7 +3457,8 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
                 delivered: Instant::now(),
                 departed: true,
                 waiting_after_screen_block: false,
-                shown: true,
+                initial_messages: 0,
+                started_idle: true,
                 attempts: 1,
                 contradicted_since: None,
                 before: 0,
@@ -3916,6 +3984,7 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
                 response: None,
                 created_at_unix_ms: at,
                 updated_at_unix_ms: at,
+                delivery: None,
                 delivered_at_unix_ms: Some(at),
             },
             target_agent: "codex".into(),
@@ -3958,6 +4027,7 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
             response: None,
             created_at_unix_ms: 500,
             updated_at_unix_ms: 500,
+            delivery: None,
             delivered_at_unix_ms: Some(500),
         },
         target_agent: "codex".into(),
@@ -4076,6 +4146,7 @@ fn attached_control_lists_retained_requests_but_refuses_caller_relative_directio
                 response: None,
                 created_at_unix_ms: at,
                 updated_at_unix_ms: at,
+                delivery: None,
                 delivered_at_unix_ms: Some(at),
             },
             target_agent: "codex".into(),
@@ -4205,4 +4276,202 @@ fn a_summary_drops_its_number_once_its_conversation_partner_exits() {
         .expect("solo codex summary");
     assert_eq!(codex.handle.as_deref(), Some("codex-1"));
     assert!(!codex.numbered);
+}
+
+#[test]
+fn dropped_mid_turn_question_does_not_inherit_the_current_answer() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let request = info(rig.ask_now(3, "Did the tests pass?"));
+    rig.publish(3, "Unrelated answer to the user's task");
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    let result = rig.request(&request.id);
+    assert_eq!(
+        result.state,
+        AgentRequestState::Failed,
+        "{:?}",
+        result.response
+    );
+    assert_eq!(result.reason.as_deref(), Some(NOT_TAKEN));
+    assert!(result.response.is_none());
+}
+
+#[test]
+fn a_placeholder_cannot_answer_a_question_but_a_late_reply_can() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let request = info(rig.ask_now(3, "Did the tests pass?"));
+    rig.show(3, "[Pasted text #1]\r\nAll done.");
+    rig.set_state(3, DetectedAgentState::Idle);
+    let failed = rig.request(&request.id);
+    assert_eq!(failed.reason.as_deref(), Some(NOT_TAKEN));
+    assert_eq!(failed.delivery, Some(AgentRequestDelivery::Typed));
+    assert!(failed.response.is_none());
+    assert!(!rig.reply(2, &request.id, "yes").ok);
+    let answer = info(rig.reply(3, &request.id, "yes"));
+    assert_eq!(answer.state, AgentRequestState::Answered);
+    assert_eq!(answer.delivery, Some(AgentRequestDelivery::Read));
+    let mut json = serde_json::to_value(AgentRequestSummary::from(&answer)).unwrap();
+    assert_eq!(json["delivery"], "read");
+    json["delivery"] = "future".into();
+    let future: AgentRequestSummary = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(future.delivery, Some(AgentRequestDelivery::Unknown));
+    json.as_object_mut().unwrap().remove("delivery");
+    let old: AgentRequestSummary = serde_json::from_value(json).unwrap();
+    assert_eq!(old.delivery, None);
+    assert_eq!(answer.response.unwrap().content.text, "yes");
+    assert!(!rig.reply(3, &request.id, "no").ok);
+}
+
+#[test]
+fn only_confirmed_follow_ups_take_response_positions() {
+    let mut rig = Rig::new(&[3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let first = info(rig.ask_now(3, "First"));
+    let lost = info(rig.ask_now(3, "Lost"));
+    let last = info(rig.ask_now(3, "Last"));
+    rig.show(3, &format!("\x1b[?1049hRequest {}\r\n", first.id));
+    for gap in [" ", "\r\n     "] {
+        rig.show(
+            3,
+            &format!(
+                "\x1b[2J\x1b[HRequest {}, following{gap}{}:",
+                last.id, lost.id
+            ),
+        );
+    }
+    rig.show(3, "\x1b[2J\x1b[H");
+    for answer in ["User task", "First answer", "Last answer"] {
+        rig.publish(3, answer);
+    }
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(rig.request(&lost.id).state, AgentRequestState::Failed);
+    assert_eq!(rig.request(&lost.id).reason.as_deref(), Some(NOT_TAKEN));
+    // The middle question can shift the first answer, but never the last.
+    let first = rig.request(&first.id);
+    assert_eq!(first.delivery, Some(AgentRequestDelivery::Shown));
+    assert_eq!(first.reason.as_deref(), Some(AMBIGUOUS_ANSWER));
+    let last = rig.request(&last.id);
+    assert_eq!(last.delivery, Some(AgentRequestDelivery::Shown));
+    assert_eq!(last.response.unwrap().content.text, "Last answer");
+}
+
+#[test]
+fn an_idle_digest_retries_as_one_frame_and_fails_without_evidence() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let first = rig.message(2, 3, "First");
+    let last = rig.message(2, 3, "Last");
+    rig.set_state(3, DetectedAgentState::Idle);
+    rig.server.agent_requests.delivery_check = Duration::ZERO;
+    for _ in 0..2 {
+        let frame = typed_until(&rig.typed[&3], "Last");
+        assert!(
+            frame.contains(&first.id) && frame.contains(&last.id),
+            "{frame}"
+        );
+        assert!(frame.contains("First") && frame.contains("Last"), "{frame}");
+        rig.server.pump_agent_requests();
+    }
+    for id in [first.id, last.id] {
+        let message = rig.request(&id);
+        assert_eq!(message.state, AgentRequestState::Failed);
+        assert_eq!(message.reason.as_deref(), Some(NOT_TAKEN));
+        assert!(message.response.is_none());
+    }
+}
+
+#[test]
+fn mid_turn_digest_confirms_each_message_even_after_reply_later() {
+    let mut rig = Rig::new(&[2, 3]);
+    let question = rig.ask(Some(2), 3, "Run the tests");
+    rig.set_state(3, DetectedAgentState::Working);
+    let seen = rig.message(2, 3, "Seen");
+    let lost = rig.message(2, 3, "Lost");
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    rig.server.pump_agent_requests();
+    let agent = rig.agent(3);
+    let deferred = info(rig.server.reply_later(Some(agent), &question.id));
+    assert_eq!(deferred.delivery, Some(AgentRequestDelivery::Read));
+    rig.show(3, &seen.id);
+    assert_eq!(rig.request(&seen.id).state, AgentRequestState::Delivered);
+    assert_eq!(rig.request(&lost.id).state, AgentRequestState::Active);
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(rig.request(&lost.id).reason.as_deref(), Some(NOT_TAKEN));
+}
+
+#[test]
+fn queued_questions_follow_up_in_order_after_five_minutes() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let questions: Vec<_> = (0..MAX_RIDERS + 2)
+        .map(|i| rig.ask(Some(2), 3, &format!("Question {i}")))
+        .collect();
+    let message = rig.message(2, 3, "After the questions");
+    rig.report(3, protocol::AgentState::Working, "s1");
+    assert_eq!(
+        rig.request(&questions[0].id).state,
+        AgentRequestState::Queued
+    );
+    for stored in &mut rig.server.agent_requests.requests {
+        stored.asked -= Duration::from_secs(300);
+    }
+    rig.server.pump_agent_requests();
+    for question in &questions[..=MAX_RIDERS] {
+        let sent = rig.request(&question.id);
+        assert_eq!(sent.state, AgentRequestState::Active);
+        assert_eq!(sent.reason.as_deref(), Some(DELIVERED_MID_TURN));
+        assert_eq!(sent.to_native_session.as_deref(), Some("s1"));
+    }
+    let last = questions.last().unwrap();
+    assert_eq!(rig.request(&last.id).state, AgentRequestState::Queued);
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
+    rig.report(3, protocol::AgentState::Idle, "s1");
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&last.id).state, AgentRequestState::Active);
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
+}
+
+#[test]
+fn waiting_for_message_delivery_never_counts_as_owing_a_reply() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(2, DetectedAgentState::Working);
+    let note = rig.message(2, 3, "The build finished");
+    assert_eq!(note.state, AgentRequestState::Active);
+    assert!(!AgentRequestSummary::from(&note).waiting());
+    let reply = ReplyTo::Headless {
+        capabilities: protocol::Capabilities::current(),
+        effective_protocol: PROTOCOL_VERSION,
+        permission: crate::session::protocol::Permission::View,
+    };
+    let caller = Some(rig.agent(2));
+    assert!(
+        rig.server
+            .register_request_await(7, caller, &note.id, None, reply)
+            .is_none()
+    );
+    rig.server.pump_agent_requests();
+    rig.set_state(2, DetectedAgentState::Idle);
+    let sender = rig.server.current_agent_runtime(&rig.agent(2)).unwrap();
+    assert_eq!(sender.awaited_replies(), None);
+    assert_eq!(sender.announced_runs(), 1);
+    assert!(
+        rig.server
+            .current_agent_runtime(&rig.agent(3))
+            .unwrap()
+            .helper
+    );
+    // Only the message that started the run is its parent, even while a rider is active.
+    rig.set_state(3, DetectedAgentState::Working);
+    rig.server.agent_requests.digest_after = Duration::ZERO;
+    let rider = rig.message(2, 3, "One more thing");
+    assert_eq!(rider.state, AgentRequestState::Active);
+    assert_eq!(
+        rig.ask(Some(3), 2, "What changed?").parent.as_ref(),
+        Some(&note.id)
+    );
+    rig.set_state(3, DetectedAgentState::Idle);
+    assert_eq!(rig.runs(3), (1, 1));
+    assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
 }

@@ -399,6 +399,7 @@ pub(crate) fn state_word(request: &AgentRequestSummary) -> &'static str {
     match request.state {
         _ if request.sent_only() => "Sent",
         AgentRequestState::Queued => REQUEST_QUEUED,
+        AgentRequestState::Active if request.no_reply => super::vocabulary::REQUEST_CONFIRMING,
         AgentRequestState::Active if request.answering_later() => REQUEST_LATER,
         AgentRequestState::Active => REQUEST_ACTIVE,
         AgentRequestState::Answered => REQUEST_ANSWERED,
@@ -438,6 +439,7 @@ mod tests {
             reason: None,
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
+            delivery: None,
             delivered_at_unix_ms: None,
             no_reply: false,
             to_session: None,

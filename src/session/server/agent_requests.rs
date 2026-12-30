@@ -12,9 +12,9 @@ use super::runtime::HELD_FINISH_GRACE;
 use super::waits::{AgentTurnTracker, WaitKey};
 use super::*;
 use crate::control::{
-    AgentRequestDirection, AgentRequestInfo, AgentRequestList, AgentRequestState,
-    AgentRequestSummary, AgentResponse, AgentResponseFidelity, AgentResponsePayload,
-    AgentResponseSource, AgentTarget, ControlErrorCode, ControlResponse,
+    AgentRequestDelivery, AgentRequestDirection, AgentRequestInfo, AgentRequestList,
+    AgentRequestState, AgentRequestSummary, AgentResponse, AgentResponseFidelity,
+    AgentResponsePayload, AgentResponseSource, AgentTarget, ControlErrorCode, ControlResponse,
 };
 
 /// Why nothing is typed into an agent whose prompt holds text its user has not sent.
@@ -52,9 +52,9 @@ const UNSETTLED_SWITCH: &str =
 const MAX_DELIVERY_ATTEMPTS: u8 = 2;
 /// The trailing lines of a pane, visible screen and scrollback, searched for a delivered request.
 const RECENT_LINES: usize = 500;
-/// Why a request fails when its agent never took it.
-const NOT_TAKEN: &str =
-    "the agent did not take the request: it never appeared on the agent's screen";
+/// Why a request fails when delivery could not be confirmed.
+const NOT_TAKEN: &str = "rozi never saw the request on the agent's screen";
+const AMBIGUOUS_ANSWER: &str = "rozi could not tell this answer apart from others in the same run. Ask again or read the pane.";
 /// How long a stopped agent whose screen keeps changing is waited on before it counts as still.
 /// Some agents animate even at rest, and those must not hold their requests forever.
 const SCREEN_SETTLE_LIMIT: Duration = Duration::from_secs(10);
@@ -63,10 +63,9 @@ const DELIVERED: &str = "typed into the agent; waiting for its answer";
 /// What an active request says once typed into an agent that was busy at the time.
 const DELIVERED_MID_TURN: &str =
     "typed into the agent while it was busy; it takes it as a follow-up";
-/// How many requests may be typed into an agent with `now` during a run it is answering another.
+/// How many follow-up questions can join an active run.
 const MAX_RIDERS: usize = 4;
-/// How long a message waits on a busy agent that takes follow-ups before it is typed in mid-turn,
-/// together with every other message waiting on that agent.
+/// How long a queued question or message waits before delivery to a working agent that takes follow-ups.
 const DIGEST_AFTER: Duration = Duration::from_secs(5 * 60);
 /// A prompt longer than this is typed as its first line and the command that shows the rest, as
 /// is a message once a digest has typed this much.
@@ -322,33 +321,26 @@ fn write_back(address: &crate::control::AskerAddress) -> String {
 
 /// One follow-up typed into an active delivery slot, in delivery order.
 enum RunDelivery {
-    /// A request typed in with `--now` that settles with this run unless answered first.
+    /// A follow-up question that settles with this run unless answered first.
     Request(String),
     /// A `--no-reply` message or digest typed in mid-turn. Owes no answer and does not count
     /// against [`MAX_RIDERS`], yet keeps its turn position so its integration response cannot
     /// overwrite an earlier request's.
-    NoReply,
+    NoReply(std::ops::Range<usize>),
 }
 
 impl RunDelivery {
     fn request_id(&self) -> Option<&str> {
         match self {
             Self::Request(id) => Some(id.as_str()),
-            Self::NoReply => None,
-        }
-    }
-
-    fn into_request_id(self) -> Option<String> {
-        match self {
-            Self::Request(id) => Some(id),
-            Self::NoReply => None,
+            Self::NoReply(_) => None,
         }
     }
 }
 
 struct DeliverySlot {
     request: String,
-    /// Follow-ups typed in during this run, in delivery order: `--now` requests and mid-turn
+    /// Follow-ups typed in during this run, in delivery order: questions and mid-turn
     /// no-reply digests. Keeping both in order preserves response attribution while only
     /// `RunDelivery::Request` entries count against [`MAX_RIDERS`].
     riders: Vec<RunDelivery>,
@@ -375,8 +367,9 @@ struct DeliverySlot {
     departed: bool,
     /// A blocker held the turn open. Wait for work to resume or for a fresh quiet window.
     waiting_after_screen_block: bool,
-    /// Whether the request has been seen on the agent's screen, so it is known to have arrived.
-    shown: bool,
+    /// Number of messages in the first frame, before any follow-ups.
+    initial_messages: usize,
+    started_idle: bool,
     /// How many times the request has been typed.
     attempts: u8,
     /// Since when the agent's published row and its own report have named different
@@ -399,16 +392,6 @@ impl DeliverySlot {
     fn has_request_riders(&self) -> bool {
         self.request_riders().next().is_some()
     }
-}
-
-/// What became of a delivered request its agent has neither started nor answered.
-enum Delivery {
-    /// It is on the agent's screen.
-    Shown,
-    /// Nothing on the pane changed: what was typed was dropped.
-    Lost,
-    /// The pane changed, but never showed it.
-    Missing,
 }
 
 struct PendingAwait {
@@ -545,14 +528,16 @@ impl AgentRequestStore {
     }
 
     /// Note what `pane` shows now.
-    fn watch_screen(&mut self, pane: PaneId, generation: u64) {
-        let seen = self
+    fn watch_screen(&mut self, pane: PaneId, generation: u64) -> bool {
+        if self
             .screens
-            .entry(pane)
-            .or_insert((generation, Instant::now()));
-        if seen.0 != generation {
-            *seen = (generation, Instant::now());
+            .get(&pane)
+            .is_some_and(|seen| seen.0 == generation)
+        {
+            return false;
         }
+        self.screens.insert(pane, (generation, Instant::now()));
+        true
     }
 
     /// Whether `pane` has shown the same thing for a quiet window, or its agent has been stopped
@@ -577,6 +562,7 @@ impl AgentRequestStore {
             };
             let asker = self
                 .read(&pending.id)
+                .filter(|info| !info.no_reply)
                 .and_then(|info| info.from.as_ref())
                 .map(protocol::AgentRef::instance);
             if asker.as_ref() == Some(&caller) {
@@ -783,7 +769,10 @@ impl AgentRequestStore {
             .requests
             .iter()
             .filter(|stored| {
-                (self.in_run(from, &stored.info.id)
+                // The first message owns the run. Other messages awaiting delivery
+                // confirmation do not create extra parents.
+                (!stored.info.no_reply
+                    && self.in_run(from, &stored.info.id)
                     && stored.info.state == AgentRequestState::Active)
                     || self.answering(from) == Some(stored.info.id.as_str())
                     || (stored.later
@@ -897,7 +886,7 @@ impl AgentRequestStore {
         self.requests
             .iter()
             .filter(|stored| {
-                stored.info.state.is_resolved()
+                (stored.info.state.is_resolved() || stored.info.no_reply)
                     && self.is_protected(&stored.info.to, &stored.info.id)
             })
             .map(|stored| request_bytes(&stored.info))
@@ -1253,6 +1242,7 @@ impl SessionServer {
             response: None,
             created_at_unix_ms: created,
             updated_at_unix_ms: created,
+            delivery: None,
             delivered_at_unix_ms: None,
         };
         self.agent_requests.revision += 1;
@@ -1400,6 +1390,7 @@ impl SessionServer {
             content: payload,
         };
         let info = self.agent_requests.info_mut(id).expect("looked up above");
+        info.delivery = Some(AgentRequestDelivery::Read);
         info.response = Some(response);
         settle(info, AgentRequestState::Answered, None);
         let answered = info.clone();
@@ -1544,6 +1535,7 @@ impl SessionServer {
             .find(|stored| stored.info.id == id)
             .expect("looked up above");
         stored.later = true;
+        stored.info.delivery = Some(AgentRequestDelivery::Read);
         if stored.info.to_native_session.is_none() {
             stored.info.to_native_session = turn_session;
         }
@@ -1727,7 +1719,12 @@ impl SessionServer {
             );
             self.agent_requests.revision += 1;
         }
-        self.agent_requests.slots.remove(target);
+        let slot = self
+            .agent_requests
+            .slots
+            .remove(target)
+            .expect("suspended slot");
+        self.fail_pending_messages(slot.digested);
         if let Some(pane) = self.panes.get_mut(&target.pane.pane_id) {
             pane.agent.end_request_run(target);
         }
@@ -1855,7 +1852,17 @@ impl SessionServer {
                 conflict(format!("request `{id}` is already answered"))
             });
         }
-        if request.state.is_resolved() {
+        if !request.no_reply
+            && request.state == AgentRequestState::Failed
+            && matches!(
+                request.reason.as_deref(),
+                Some(NOT_TAKEN | AMBIGUOUS_ANSWER)
+            )
+            && !text.is_empty()
+        {
+            return None;
+        }
+        if request.no_reply || request.state.is_resolved() {
             return Some(conflict(format!(
                 "request `{id}` is {}",
                 state_name(request.state)
@@ -2131,21 +2138,32 @@ impl SessionServer {
             if self.agent_requests.slots.contains_key(&target) {
                 continue;
             }
-            let Ok(runtime) = self.request_agent(&target) else {
-                self.agent_requests.retained_digests.remove(&target);
-                continue;
-            };
-            let stopped = runtime.state.is_stopped()
-                && self.agent_screen_block(target.pane.pane_id).is_none();
-            let Some(stopped_since) = self.agent_requests.observe(&target, stopped) else {
-                continue;
-            };
-            let rested = self
+            if let Ok(runtime) = self.request_agent(&target) {
+                let stopped = runtime.state.is_stopped()
+                    && self.agent_screen_block(target.pane.pane_id).is_none();
+                let Some(since) = self.agent_requests.observe(&target, stopped) else {
+                    continue;
+                };
+                if !self.agent_requests.screen_still(target.pane.pane_id, since)
+                    || since.elapsed() < self.agent_requests.quiet
+                {
+                    continue;
+                }
+            }
+            let ids = self
                 .agent_requests
-                .screen_still(target.pane.pane_id, stopped_since)
-                && stopped_since.elapsed() >= self.agent_requests.quiet;
-            if rested {
-                self.agent_requests.retained_digests.remove(&target);
+                .retained_digests
+                .remove(&target)
+                .unwrap();
+            self.fail_pending_messages(ids);
+        }
+    }
+
+    fn fail_pending_messages(&mut self, ids: Vec<String>) {
+        for id in ids {
+            if self.request_active(&id) {
+                let info = self.agent_requests.info_mut(&id).unwrap();
+                settle(info, AgentRequestState::Failed, Some(NOT_TAKEN.into()));
             }
         }
     }
@@ -2172,8 +2190,44 @@ impl SessionServer {
             )
             .collect();
         for pane in panes {
-            if let Some(generation) = self.panes.get(&pane).map(|pane| pane.content_generation) {
-                self.agent_requests.watch_screen(pane, generation);
+            if let Some(p) = self.panes.get(&pane)
+                && self.agent_requests.watch_screen(pane, p.content_generation)
+            {
+                self.observe_delivery(pane);
+            }
+        }
+    }
+
+    // A queued follow-up can disappear from an alternate screen well before the turn ends.
+    fn observe_delivery(&mut self, pane: PaneId) {
+        let pending = self.agent_requests.requests.iter_mut().filter(|stored| {
+            let info = &stored.info;
+            info.to.pane.pane_id == pane
+                && info.state == AgentRequestState::Active
+                && info.delivery == Some(AgentRequestDelivery::Typed)
+                && !stored.later
+        });
+        let mut text = None;
+        for stored in pending {
+            let info = &mut stored.info;
+            let screen = text.get_or_insert_with(|| {
+                let screen = self.panes[&pane].screen();
+                let total = screen.total_text_lines();
+                screen
+                    .export_text(total.saturating_sub(RECENT_LINES), total)
+                    .replace('\n', "")
+            });
+            // A later frame can itself mention this id in its conversation header.
+            if screen
+                .match_indices(&info.id)
+                .any(|(i, _)| !screen[..i].trim_end().ends_with("following"))
+            {
+                info.delivery = Some(AgentRequestDelivery::Shown);
+                info.updated_at_unix_ms = crate::runtime_metrics::unix_time_millis();
+                if info.no_reply {
+                    settle(info, AgentRequestState::Delivered, None);
+                }
+                self.agent_requests.revision += 1;
             }
         }
     }
@@ -2226,6 +2280,16 @@ impl SessionServer {
                 TurnOutcome::Failed("the agent moved to another conversation".into()),
             );
         }
+        let stopped = runtime.state.is_stopped();
+        if runtime.state == protocol::AgentState::Working && !slot.departed {
+            let messages = slot.digested[..slot.initial_messages].to_vec();
+            for id in messages {
+                if self.request_active(&id) {
+                    let info = self.agent_requests.info_mut(&id).unwrap();
+                    settle(info, AgentRequestState::Delivered, None);
+                }
+            }
+        }
         self.collect_run_answers(target);
         let slot = self.agent_requests.slots.get(target).expect("listed slot");
         if !slot.mid_turn
@@ -2234,7 +2298,6 @@ impl SessionServer {
             let response = response.clone();
             return self.finish_request_turn(target, TurnOutcome::Answered(response));
         }
-        let stopped = runtime.state.is_stopped();
         if !self.request_turn_ready(target, runtime.state) {
             return;
         }
@@ -2256,28 +2319,30 @@ impl SessionServer {
             }
             return self.answer_request_from_screen(target);
         }
-        let unconfirmed = stopped && !slot.departed && !slot.shown && !turn_ended;
+        let unconfirmed = stopped && !slot.departed && !turn_ended;
         let undetected = stopped && !slot.departed && elapsed >= undetected_turn;
         let id = slot.request.clone();
         // Neither a turn, a reply, nor the screen has shown that the agent took the request.
         if unconfirmed
             && (undetected || elapsed >= self.agent_requests.delivery_check)
-            && self.settles_in_run(&id)
+            && self.request_active(&id)
+            && self.agent_requests.get(&id).unwrap().info.delivery
+                == Some(AgentRequestDelivery::Typed)
         {
-            match self.delivery(target) {
-                Delivery::Shown => {
-                    self.agent_requests
-                        .slots
-                        .get_mut(target)
-                        .expect("listed slot")
-                        .shown = true;
-                }
-                // Until the turn is given up on, a dropped request is typed again.
-                Delivery::Lost if !undetected && self.retype_request(target) => return,
-                Delivery::Lost | Delivery::Missing => {
-                    return self.finish_request_turn(target, TurnOutcome::Failed(NOT_TAKEN.into()));
-                }
+            let before = self.agent_requests.slots[target].before;
+            if !undetected
+                && self.agent_requests.slots[target]
+                    .digested
+                    .iter()
+                    .all(|id| self.request_active(id))
+                && self
+                    .recent_pane_text(target.pane.pane_id)
+                    .is_some_and(|text| fingerprint(&text) == before)
+                && self.retype_request(target)
+            {
+                return;
             }
+            return self.finish_request_turn(target, TurnOutcome::Failed(NOT_TAKEN.into()));
         }
         // An agent can report the end of its turn while it is still writing what it answers.
         if (turn_ended || undetected) && rested {
@@ -2298,6 +2363,40 @@ impl SessionServer {
             .is_none_or(|pane| Some(pane.runtime.agent_launch) != launch)
     }
 
+    /// One position per confirmed frame, including a single gap per digest.
+    fn response_positions<'a>(&self, slot: &'a DeliverySlot) -> Vec<Option<&'a str>> {
+        let seen = |id: &str| {
+            self.agent_requests.get(id).is_some_and(|stored| {
+                matches!(
+                    stored.info.delivery,
+                    Some(AgentRequestDelivery::Shown | AgentRequestDelivery::Read)
+                ) || stored.info.state == AgentRequestState::Delivered
+            })
+        };
+        let mut positions = Vec::new();
+        if !slot.mid_turn
+            || (slot.started_idle && slot.departed)
+            || seen(&slot.request)
+            || slot.digested[..slot.initial_messages]
+                .iter()
+                .any(|id| seen(id))
+        {
+            positions.push(Some(slot.request.as_str()));
+        }
+        for rider in &slot.riders {
+            match rider {
+                RunDelivery::Request(id) if seen(id) => positions.push(Some(id.as_str())),
+                RunDelivery::NoReply(range)
+                    if slot.digested[range.clone()].iter().any(|id| seen(id)) =>
+                {
+                    positions.push(None)
+                }
+                _ => {}
+            }
+        }
+        positions
+    }
+
     /// Keep what `target`'s integration published since the last look, so a run that takes several
     /// turns keeps each open request's answer even once the response journal has dropped it.
     ///
@@ -2306,19 +2405,22 @@ impl SessionServer {
     /// published response lightly, while eviction always preserves the responses currently
     /// attributed to open requests.
     fn collect_run_answers(&mut self, target: &protocol::AgentRef) {
-        let open_indices: Vec<usize> = {
-            let slot = &self.agent_requests.slots[target];
-            std::iter::once(Some(slot.request.as_str()))
-                .chain(slot.riders.iter().map(RunDelivery::request_id))
-                .enumerate()
-                .filter_map(|(index, id)| id.filter(|id| self.settles_in_run(id)).map(|_| index))
-                .collect()
-        };
-        let slot = slot_mut(&mut self.agent_requests, target);
-        if open_indices.is_empty() {
-            slot.answers.clear();
+        let slot = &self.agent_requests.slots[target];
+        if !std::iter::once(slot.request.as_str())
+            .chain(slot.request_riders())
+            .any(|id| self.settles_in_run(id))
+        {
             return;
         }
+        let positions = self.response_positions(slot);
+        let count = positions.len();
+        let open_indices: Vec<_> = positions
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, id)| id.filter(|id| self.settles_in_run(id)).map(|_| i))
+            .collect();
+
+        let slot = slot_mut(&mut self.agent_requests, target);
         let Some(fence) = slot.tracker.fence() else {
             return;
         };
@@ -2336,7 +2438,6 @@ impl SessionServer {
         // first, and then entries furthest past the nearest open request below them so trailing
         // digest acknowledgements are evicted before plausible shifted answers for open requests.
         let max_keep = MAX_RIDERS + 1;
-        let count = 1 + slot.riders.len();
         while slot.answers.len() > max_keep {
             let wanted: Vec<usize> = open_indices
                 .iter()
@@ -2415,25 +2516,9 @@ impl SessionServer {
     /// has not promised a later reply. Only such a request needs proof its agent took it, since a
     /// promise could only follow reading it, and only it is settled by the run's end.
     fn settles_in_run(&self, id: &str) -> bool {
-        self.agent_requests
-            .get(id)
-            .is_some_and(|stored| stored.info.state == AgentRequestState::Active && !stored.later)
-    }
-
-    /// Whether `target`'s pane shows the request it was given, and if not, whether anything on
-    /// it changed since the request was typed.
-    fn delivery(&self, target: &protocol::AgentRef) -> Delivery {
-        let slot = self.agent_requests.slots.get(target).expect("listed slot");
-        let Some(text) = self.recent_pane_text(target.pane.pane_id) else {
-            return Delivery::Missing;
-        };
-        if shows_request(&text, &slot.request) {
-            Delivery::Shown
-        } else if fingerprint(&text) == slot.before {
-            Delivery::Lost
-        } else {
-            Delivery::Missing
-        }
+        self.agent_requests.get(id).is_some_and(|stored| {
+            stored.info.state == AgentRequestState::Active && !stored.later && !stored.info.no_reply
+        })
     }
 
     /// Type `target`'s request again after the first typing left no trace, when nothing stops a
@@ -2460,7 +2545,12 @@ impl SessionServer {
             return true;
         }
         let request = &self.agent_requests.get(&id).expect("slot request").info;
-        let frame = self.request_frame(request);
+        let slot = &self.agent_requests.slots[target];
+        let frame = if slot.digested.len() > 1 {
+            self.digest_frame(&slot.digested)
+        } else {
+            self.request_frame(request)
+        };
         let before = self
             .recent_pane_text(target.pane.pane_id)
             .map(|text| fingerprint(&text));
@@ -2494,8 +2584,10 @@ impl SessionServer {
         let slot = self.agent_requests.slots.get(target).expect("listed slot");
         let id = slot.request.clone();
         // A request its agent already replied to needs nothing from the screen.
-        let open = std::iter::once(slot.request.as_str())
-            .chain(slot.request_riders())
+        let open = self
+            .response_positions(slot)
+            .iter()
+            .flatten()
             .any(|id| self.settles_in_run(id));
         let Some(fence) = slot.tracker.fence().cloned().filter(|_| open) else {
             return self.finish_request_turn(target, TurnOutcome::Unanswered);
@@ -2561,20 +2653,36 @@ impl SessionServer {
         // The integration answers each turn: the agent takes what was typed in order (including
         // mid-turn digests), so the last answer is the last delivery's, and deliveries folded into
         // one turn share that turn's.
-        let count = 1 + slot.riders.len();
-        for (index, id) in std::iter::once(Some(slot.request))
-            .chain(slot.riders.into_iter().map(RunDelivery::into_request_id))
-            .enumerate()
-        {
+        let positions = self.response_positions(&slot);
+        let count = positions.len();
+        for id in std::iter::once(slot.request.as_str()).chain(slot.request_riders()) {
+            if self.settles_in_run(id) && !positions.contains(&Some(id)) {
+                let info = self.agent_requests.info_mut(id).unwrap();
+                settle(info, AgentRequestState::Failed, Some(NOT_TAKEN.into()));
+            }
+        }
+        for (index, id) in positions.into_iter().enumerate() {
             let Some(id) = id else {
                 continue;
             };
-            if !self.settles_in_run(&id) {
+            if !self.settles_in_run(id) {
                 continue;
             }
             let (req_state, req_reason, mut response) = if published {
-                let wanted = (slot.answers_seen + index).saturating_sub(count);
+                // An unseen follow-up may still have run. Count the frames from this
+                // question to the end both ways, since only later frames can shift it.
+                let trailing = slot
+                    .riders
+                    .iter()
+                    .rev()
+                    .take_while(|rider| rider.request_id() != Some(id))
+                    .count();
+                let wanted = slot.answers_seen.saturating_sub(count - index);
+                let including_unseen = slot.answers_seen.saturating_sub(trailing + 1);
                 match slot.answers.iter().find(|(seq, _)| *seq == wanted) {
+                    _ if wanted != including_unseen => (
+                        AgentRequestState::Failed, Some(AMBIGUOUS_ANSWER.into()), None,
+                    ),
                     Some((_, response)) => {
                         (AgentRequestState::Answered, None, Some(response.clone()))
                     }
@@ -2593,10 +2701,11 @@ impl SessionServer {
             if let Some(response) = response.as_mut() {
                 response.response_id = self.agent_responses.next_id();
             }
-            let info = self.agent_requests.info_mut(&id).expect("checked above");
+            let info = self.agent_requests.info_mut(id).expect("checked above");
             info.response = response;
             settle(info, req_state, req_reason);
         }
+        self.fail_pending_messages(slot.digested);
     }
 
     fn deliver_queued_requests(&mut self) {
@@ -2625,11 +2734,12 @@ impl SessionServer {
                 continue;
             }
             let readiness = match self.request_readiness(&id, now) {
-                // Keep per-target delivery FIFO: an earlier queued request waiting on this
-                // target must not be jumped by a later one on the ordinary delivery path.
-                Readiness::Ready(_) if waiting_targets.contains(&to) => {
+                Readiness::Ready(_) | Readiness::Wait(_) if waiting_targets.contains(&to) => {
                     Readiness::Wait("waiting for an earlier request to this agent".into())
                 }
+                Readiness::Wait(reason) => self
+                    .mid_turn_delivery(&id, now)
+                    .map_or(Readiness::Wait(reason), Readiness::Ready),
                 other => other,
             };
             let outcome = match readiness {
@@ -2637,27 +2747,14 @@ impl SessionServer {
                     let batch = self.with_waiting_messages(&id);
                     match self.deliver_request(&batch, state) {
                         Ok(()) => continue,
-                        Err(reason) => {
-                            waiting_targets.insert(to);
-                            Readiness::Wait(reason)
-                        }
-                    }
-                }
-                Readiness::Wait(reason) => {
-                    waiting_targets.insert(to);
-                    match self.mid_turn_digest(&id, now) {
-                        Some(state) => {
-                            let batch = self.with_waiting_messages(&id);
-                            match self.deliver_request(&batch, state) {
-                                Ok(()) => continue,
-                                Err(_) => Readiness::Wait(reason),
-                            }
-                        }
-                        None => Readiness::Wait(reason),
+                        Err(reason) => Readiness::Wait(reason),
                     }
                 }
                 other => other,
             };
+            if matches!(outcome, Readiness::Wait(_)) {
+                waiting_targets.insert(to);
+            }
             let info = self.agent_requests.info_mut(&id).expect("queued above");
             match outcome {
                 Readiness::Fail(reason) => settle(info, AgentRequestState::Failed, Some(reason)),
@@ -2669,7 +2766,7 @@ impl SessionServer {
         }
     }
 
-    /// `id`, and when it is a message, every other message queued for the same agent in the same
+    /// `id`, and when it is a message, the consecutive messages queued for that agent in the same
     /// conversation it is in now, oldest first: they are typed in together as one digest. The run
     /// keeps them until it ends, so only those that fit in what is left of the protected budget
     /// join; the rest wait for the next turn. `id` goes alone, as any single delivery does.
@@ -2698,14 +2795,13 @@ impl SessionServer {
             .requests
             .iter()
             .map(|stored| &stored.info)
-            .filter(|info| {
+            .filter(|info| info.state == AgentRequestState::Queued && info.to == to)
+            .take_while(|info| {
                 info.no_reply
-                    && info.state == AgentRequestState::Queued
-                    && info.to == to
                     && (info.to_native_session.is_none()
                         || info.to_native_session == native_session)
             })
-            .filter(|info| {
+            .take_while(|info| {
                 if info.id == id {
                     return true;
                 }
@@ -2726,26 +2822,14 @@ impl SessionServer {
         batch
     }
 
-    /// The state of the busy agent message `id` waits on, when the message has waited long
-    /// enough to be typed in mid-turn: the agent takes follow-ups, it is working, and typing into
-    /// it now is safe. Only the oldest message waiting on an agent asks this, so a digest goes out
-    /// at most once per [`AgentRequestStore::digest_after`].
-    fn mid_turn_digest(&mut self, id: &str, now: Instant) -> Option<protocol::AgentState> {
+    /// Deliver only the head of this agent's queue, with the same guards as `--now`.
+    fn mid_turn_delivery(&mut self, id: &str, now: Instant) -> Option<protocol::AgentState> {
         let stored = self.agent_requests.get(id)?;
-        if !stored.info.no_reply
-            || now.saturating_duration_since(stored.asked) < self.agent_requests.digest_after
-        {
+        if now.saturating_duration_since(stored.asked) < self.agent_requests.digest_after {
             return None;
         }
-        // Every mid-turn digest stays protected until its run ends; do not admit even its first
-        // message past the session's protected storage budget.
+        let no_reply = stored.info.no_reply;
         let prompt_len = stored.info.prompt.len();
-        if !self
-            .agent_requests
-            .fits_protected_budget(request_bytes(&stored.info))
-        {
-            return None;
-        }
         let to = stored.info.to.clone();
         let runtime = self.request_agent(&to).ok()?;
         let follow_ups = self
@@ -2759,7 +2843,11 @@ impl SessionServer {
         {
             return None;
         }
-        self.now_readiness(&to, true, prompt_len).ok()
+        let state = self.now_readiness(&to, no_reply, prompt_len).ok()?;
+        if !no_reply && let Some(session) = self.answering_session(&to) {
+            self.agent_requests.info_mut(id)?.to_native_session = Some(session);
+        }
+        Some(state)
     }
 
     /// Why a queued request's asking agent can no longer receive its answer. A conversation not
@@ -2996,7 +3084,8 @@ impl SessionServer {
                     delivered: Instant::now(),
                     departed: busy,
                     waiting_after_screen_block: false,
-                    shown: no_reply,
+                    started_idle: !busy,
+                    initial_messages: if no_reply { ids.len() } else { 0 },
                     attempts: 1,
                     contradicted_since: None,
                     before,
@@ -3010,20 +3099,23 @@ impl SessionServer {
             return Err(error_text(response));
         }
         let slot = slot_mut(&mut self.agent_requests, &to);
-        if rider && no_reply {
-            slot.riders.push(RunDelivery::NoReply);
-            slot.digested.extend(ids.iter().cloned());
-            slot.mid_turn = true;
-        } else {
-            slot.digested.extend(ids[1..].iter().cloned());
-            if rider {
-                slot.riders.push(RunDelivery::Request(id.to_owned()));
-                slot.mid_turn = true;
-            } else if let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {
-                pane.agent.begin_request_run(&to);
-            }
+        let start = slot.digested.len();
+        if no_reply {
+            slot.digested.extend_from_slice(ids);
         }
-        let reason = if busy || rider {
+        if rider {
+            slot.riders.push(if no_reply {
+                RunDelivery::NoReply(start..slot.digested.len())
+            } else {
+                RunDelivery::Request(id.to_owned())
+            });
+            slot.mid_turn = true;
+        } else if let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {
+            pane.agent.begin_request_run(&to);
+        }
+        let reason = if no_reply {
+            "waiting for delivery confirmation"
+        } else if busy || rider {
             DELIVERED_MID_TURN
         } else {
             DELIVERED
@@ -3033,11 +3125,8 @@ impl SessionServer {
         for id in ids {
             self.agent_requests.set_launch(id, launch);
             let info = self.agent_requests.info_mut(id).expect("queued request");
-            if info.no_reply {
-                settle(info, AgentRequestState::Delivered, None);
-            } else {
-                settle(info, AgentRequestState::Active, Some(reason.into()));
-            }
+            info.delivery = Some(AgentRequestDelivery::Typed);
+            settle(info, AgentRequestState::Active, Some(reason.into()));
             info.delivered_at_unix_ms = Some(info.updated_at_unix_ms);
             delivered_at = info.updated_at_unix_ms;
             self.agent_requests.note_delivery(id);
@@ -3138,8 +3227,9 @@ impl SessionServer {
             })
             .collect();
         format!(
-            "{} messages (no reply needed)\n\n{}",
+            "{} messages (no reply needed) {}\n\n{}",
             entries.len(),
+            ids.join(" "),
             entries.join("\n\n")
         )
     }
@@ -3166,7 +3256,10 @@ impl SessionServer {
                 .as_ref()
                 .map(|address| format!("\n\n{}", write_back(address)))
                 .unwrap_or_default();
-            return format!("Message{asker} (no reply needed)\n\n{prompt}{back}");
+            return format!(
+                "Message{asker} (no reply needed) {}\n\n{prompt}{back}",
+                request.id
+            );
         }
         // Only name a request that has already reached the conversation. Order is
         // the order they were typed, not `delivered_at_unix_ms`: that clock is what
@@ -3228,12 +3321,6 @@ fn pointer(request: &AgentRequestInfo) -> String {
         request.prompt.len().div_ceil(1024),
         request.id
     )
-}
-
-/// Whether `text` shows request `id`: its id, which the typed request opens with, even where the
-/// terminal wrapped it across rows.
-fn shows_request(text: &str, id: &str) -> bool {
-    text.contains(id) || text.replace('\n', "").contains(id)
 }
 
 fn fingerprint(text: &str) -> u64 {

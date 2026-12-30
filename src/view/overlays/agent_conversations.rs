@@ -192,7 +192,7 @@ fn list_overlay(ctx: &Context<AppRoot>, selected: Option<&str>, query: &str) -> 
     let mut groups: Vec<(&'static str, Vec<SearchEntry<String>>)> = Vec::new();
     let history = if listed
         .iter()
-        .any(|conversation| conversation.status().sent_only())
+        .any(|conversation| !conversation.waiting() && !conversation.status().state.is_resolved())
     {
         "History"
     } else {
@@ -1119,6 +1119,9 @@ fn pending_status(request: &AgentRequestSummary, addressee: &str, now: u64) -> O
             Some(reason) => format!("Waiting for {addressee}: {reason}"),
             None => format!("Waiting for {addressee}"),
         }),
+        AgentRequestState::Active if request.no_reply => {
+            Some(format!("{}{SEPARATOR}{waited}", state_word(request)))
+        }
         AgentRequestState::Active if request.answering_later() => {
             Some(format!("{addressee} will answer later{SEPARATOR}{waited}"))
         }
@@ -1179,6 +1182,7 @@ mod tests {
             }),
             created_at_unix_ms: 10,
             updated_at_unix_ms: 20,
+            delivery: None,
             delivered_at_unix_ms: Some(12),
         }
     }
@@ -1332,6 +1336,7 @@ mod tests {
             response_truncated: None,
             created_at_unix_ms: created,
             updated_at_unix_ms: updated,
+            delivery: None,
             delivered_at_unix_ms: None,
             to_session: None,
             earlier_evicted: false,

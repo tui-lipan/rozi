@@ -69,6 +69,7 @@ pub(crate) const AGENT_CLOSED: &str = "closed";
 
 /// A request between agents: queued until it is typed into its agent, then waiting on its answer.
 pub(crate) const REQUEST_QUEUED: &str = "Queued";
+pub(crate) const REQUEST_CONFIRMING: &str = "Confirming delivery";
 pub(crate) const REQUEST_ACTIVE: &str = "Asked";
 pub(crate) const REQUEST_LATER: &str = "Answering later";
 pub(crate) const REQUEST_ANSWERED: &str = "Answered";

@@ -2152,6 +2152,7 @@ fn an_agent_in_a_pane_added_while_parked_is_known_when_the_session_returns() {
                 response_truncated: None,
                 created_at_unix_ms: 1000,
                 updated_at_unix_ms: 1000,
+                delivery: None,
                 delivered_at_unix_ms: None,
                 to_session: None,
                 earlier_evicted: false,

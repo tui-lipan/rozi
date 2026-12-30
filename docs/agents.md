@@ -172,7 +172,7 @@ session. After updating rozi, restart running sessions to pick up its new built-
 | `resume.argv` | no | Native resume command; see [Declare native resume support](#declare-native-resume-support). |
 | `resume.attach` | no | Command for a conversation that is still running; see the same section. |
 | `launch_prompt` | no | Which launch arguments carry a prompt; see [Recognize a launch prompt](#recognize-a-launch-prompt). |
-| `follow_ups` | no | Text typed in while the agent works reaches it as a follow-up, so rozi may type [messages](#ask-another-agent) in mid-turn. On for Claude Code, Codex, and Antigravity. |
+| `follow_ups` | no | Text typed in while the agent works reaches it as a follow-up, so rozi may type [questions and messages](#ask-another-agent) in mid-turn. On for Claude Code, Codex, and Antigravity. |
 
 A new definition needs at least one name or path. Only an override of a built-in may omit `match`.
 A second definition with the same `id` in the same file is ignored.
@@ -632,9 +632,9 @@ host gets a copy of each file first, kept until that session stops, as for [past
 if the ask fails, the copies are removed.
 
 Send a message with `agents ask --no-reply --target <PANE> -- <TEXT>` when you only need it delivered.
-The message uses the same queue and ends in `delivered` once it is typed into the pane. Messages
-waiting on the same agent are typed in together, in one turn. Once one has waited five minutes on
-an agent that is working and takes follow-ups, they are typed in mid-turn, as with `--now`.
+The message stays `active` until rozi sees its id, the agent reports reading it, or it starts a
+turn on an idle agent. It then becomes `delivered` and has no answer. Consecutive
+messages for the same agent arrive together. A question between messages keeps its place.
 
 `--stdin` reads the text from stdin instead. Text over 4 KiB is typed as its first line and the
 `agents request <ID>` command that prints all of it, as are messages past the first 4 KiB of a
@@ -647,7 +647,9 @@ holds requests back until you send or clear it. The typed text names the request
 it: `rozi agents reply <ID> --format text --stdin`, with the answer on stdin. If the agent neither
 starts a turn nor shows the request within ten seconds, rozi types it once more when nothing on its
 screen changed, and otherwise fails it: a program still starting can drop what is typed into it.
-Without `--now`, an agent receives one request at a time. An approval dialog or usage-limit pause keeps an active
+Once a question or message has waited five minutes and reached the front of its agent's queue,
+rozi can type it into a working agent with `follow_ups` enabled. The same safeguards and four-question
+follow-up limit apply as with `--now`. An approval dialog or usage-limit pause keeps an active
 request open. A delivered request with a known native conversation stays open if its agent
 restarts in the same pane. Once the agent reports the original conversation in its slot or on
 screen, it can reply to the original request id. Without a reply, the answer is the agent's
@@ -671,7 +673,11 @@ with `conflict` while someone is typing into its pane, while Claude Code's or Co
 unsent text, or once four requests were typed in while it answers another. A request typed in while
 the agent was busy is answered once the agent has stayed stopped for two seconds, so a follow-up
 turn it starts at once still counts. Without replies, the agent's last integration responses answer
-those requests in order, the last response the last request.
+those requests in order, the last response the last request. If rozi never sees a mid-turn
+request id on screen and the agent neither reads nor replies to it, the request fails. rozi never
+retypes it mid-turn. If an unconfirmed follow-up makes it unclear which answer belongs to an
+earlier question, that question also fails. Read the pane or ask again. In either case, a later
+explicit reply from the agent can still answer the question.
 
 | State | Meaning |
 | --- | --- |
@@ -682,7 +688,10 @@ those requests in order, the last response the last request.
 | `cancelled` | Cancelled by whoever asked, or the asking agent left or changed conversation before delivery. |
 
 JSON gives each request that was typed in its `delivered_at_unix_ms`; a request cancelled after
-that says so in its `reason`, since the agent may still act on it.
+that says so in its `reason`, since the agent may still act on it. The optional `delivery` field
+on requests and summaries records the strongest evidence so far. `typed` means rozi wrote the
+request, `shown` means rozi saw its id on screen, and `read` means the agent acknowledged it,
+including with `reply` or `reply --later`. Older servers omit this field.
 
 `agents await` prints the answer, or the request's state when it failed or was cancelled, and
 takes `--require-reply` too. A request asked while answering another belongs to its chain (`parent`
@@ -724,8 +733,8 @@ budget, including their prompts. A reply that exceeds the remaining budget is re
 
 ### Watch agents talk
 
-A pane's title shows its agent's open requests after its name: `Codex 2 →2` for two it asked and
-waits on, `←1` for one it was asked. When a request is delivered or answered, light runs outward
+A pane's title counts only requests that need a reply. It shows `Codex 2 →2` for two
+questions it asked and `←1` for one it was asked. When a request is delivered or answered, light runs outward
 along the border from the marks of the pane that sent it in your theme's accent color, and a moment
 later inward into the marks of the pane that received it in a second color. When only one of the two
 panes is on screen, it lights at once. Turn this off with `animations.agent_handoff`. A run that

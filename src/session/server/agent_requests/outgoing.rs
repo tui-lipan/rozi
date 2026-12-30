@@ -173,15 +173,20 @@ impl Outgoing {
         };
         let copy = &self.copies[index];
         let old = &copy.info;
-        if old.state.is_resolved()
+        if (old.state.is_resolved()
+            && !(matches!(old.reason.as_deref(), Some(NOT_TAKEN | AMBIGUOUS_ANSWER))
+                && next.delivery == Some(AgentRequestDelivery::Read)))
             || old.created_at_unix_ms != next.created_at_unix_ms
             || old.prompt != next.prompt
             || (!next.state.is_resolved() && next.updated_at_unix_ms < old.updated_at_unix_ms)
-            || (old.state == next.state && old.reason == next.reason)
+            || (old.state == next.state
+                && old.reason == next.reason
+                && old.delivery == next.delivery)
         {
             return false;
         }
         let mut info = old.clone();
+        info.delivery = next.delivery.or(old.delivery);
         info.state = next.state;
         info.reason = next.reason;
         info.response = next.response;

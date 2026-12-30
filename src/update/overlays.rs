@@ -110,6 +110,9 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         | Action::OpenSessionPicker
         | Action::OpenPorts
         | Action::OpenAgentPane
+        | Action::LinkPane
+        | Action::GoToLinkedSource
+        | Action::OpenLinkedWorkspace
         | Action::OpenAgentPeers
         | Action::OpenCollaborators
         | Action::OpenSharing

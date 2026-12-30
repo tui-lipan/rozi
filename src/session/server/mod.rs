@@ -362,6 +362,8 @@ pub struct SessionServer {
     /// The pane mid-spawn, which raises no runtime events until it has been announced.
     spawning_pane: Option<PaneId>,
     shares: sharing::Shares,
+    /// Shared by reference only, for the lifetime of this server instance.
+    linked_workspaces: std::collections::BTreeMap<String, Vec<control::LinkedPaneRef>>,
     session_publishers: session_publishers::SessionPublishers,
 }
 
@@ -2498,6 +2500,7 @@ impl SessionServer {
             undelivered_ui_events: VecDeque::new(),
             spawning_pane: None,
             shares: sharing::Shares::default(),
+            linked_workspaces: Default::default(),
             session_publishers: session_publishers::SessionPublishers::default(),
             settings,
         }

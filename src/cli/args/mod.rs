@@ -977,11 +977,14 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     output: None,
                 }));
             }
-            "layout" | "pane" => {
-                let (command, output_format) = if arg == "layout" {
-                    layout::parse_layout_args(&mut iter)?
-                } else {
-                    layout::parse_pane_args(&mut iter)?
+            // Keep a bare `rozi linked` available to a session or profile named linked.
+            "layout" | "pane" | "linked"
+                if arg != "linked" || iter.peek().is_some_and(|next| !next.starts_with('-')) =>
+            {
+                let (command, output_format) = match arg.as_str() {
+                    "layout" => layout::parse_layout_args(&mut iter)?,
+                    "linked" => layout::parse_linked_args(&mut iter)?,
+                    _ => layout::parse_pane_args(&mut iter)?,
                 };
                 return Ok(ParsedCli::Control(ControlCli {
                     config_path: cli.config_path.clone(),
@@ -2835,6 +2838,36 @@ mod tests {
         assert!(
             parse_cli_args(vec!["update".into(), "--rollback".into(), "--check".into()]).is_err()
         );
+    }
+
+    #[test]
+    fn linked_cli_preserves_session_launch_and_never_resolves_a_foreign_number() {
+        let parse =
+            |args: &[&str]| parse_cli_args(args.iter().map(|arg| arg.to_string()).collect());
+        let target = expect_run(parse(&["linked", "--read-only"]).unwrap());
+        assert_eq!(target.attach_session.as_deref(), Some("linked"));
+        assert!(parse(&["--session", "work", "linked", "add", "--target", "2"]).is_err());
+        assert!(parse(&["--session", "work", "linked", "save", "watch"]).is_err());
+        let reference = r#"{"session_instance":"other","pane_id":2,"generation":5,"launch":6}"#;
+        let ParsedCli::Control(save) = parse(&[
+            "--session",
+            "work",
+            "linked",
+            "save",
+            "watch",
+            "--ref",
+            reference,
+        ])
+        .unwrap() else {
+            panic!("expected control request");
+        };
+        assert_eq!(
+            serde_json::to_value(save.request.command).unwrap(),
+            serde_json::json!({
+                "cmd":"linked","operation":{"op":"save","name":"watch","links":[{"session_instance":"other","pane_id":2,"generation":5,"launch":6}]}
+            })
+        );
+        assert!(parse(&["linked", "add", "--target", "2", "--ref", reference]).is_err());
     }
 
     #[test]

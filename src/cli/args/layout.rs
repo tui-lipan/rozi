@@ -330,3 +330,66 @@ fn parse_fraction_rect(iter: &mut impl Iterator<Item = String>) -> Result<Fracti
         height: parse(&parts[3])?,
     })
 }
+
+/// Exact references come from `list-panes --scope attached`. Numbers alone are
+/// meaningful only when adding a pane of the current attachment.
+pub(super) fn parse_linked_args(iter: &mut impl Iterator<Item = String>) -> Parsed {
+    use crate::control::{LinkedAction, LinkedTarget};
+    let op = require_value(iter, "linked requires a subcommand")?;
+    let mut flags = Flags::new("linked");
+    let mut target = None;
+    let mut links = Vec::new();
+    let mut name = None;
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--format" => flags.format(iter)?,
+            "--ref" if matches!(op.as_str(), "add" | "remove" | "save") => {
+                let raw = require_value(iter, "--ref requires a pane reference")?;
+                let link = serde_json::from_str(&raw)
+                    .map_err(|error| format!("invalid pane reference: {error}"))?;
+                links.push(link);
+            }
+            "--target" if op == "add" => {
+                once(&mut target, parse_pane_id(iter, "--target")?, "--target")?
+            }
+            value
+                if matches!(op.as_str(), "save" | "load" | "delete") && !value.starts_with('-') =>
+            {
+                once(&mut name, arg, "name")?
+            }
+            _ => return Err(format!("unexpected argument `{arg}` after linked {op}")),
+        }
+    }
+    let name = || name.ok_or_else(|| format!("linked {op} requires a name"));
+    let operation = match op.as_str() {
+        "list" => LinkedAction::List,
+        "show" => LinkedAction::Show,
+        "hide" => LinkedAction::Hide,
+        "saved" => LinkedAction::Saved,
+        "load" => LinkedAction::Load { name: name()? },
+        "delete" => LinkedAction::Delete { name: name()? },
+        "save" => LinkedAction::Save {
+            name: name()?,
+            links: (!links.is_empty()).then_some(links),
+        },
+        "add" => LinkedAction::Add {
+            target: match (target, links.as_slice()) {
+                (Some(id), []) => LinkedTarget::Pane(id),
+                (None, [link]) => LinkedTarget::Reference(link.clone()),
+                _ => {
+                    return Err("linked add requires one --target <ID> or --ref <JSON>".to_string());
+                }
+            },
+        },
+        "remove" if links.len() == 1 => LinkedAction::Remove {
+            reference: links.remove(0),
+        },
+        "remove" => return Err("linked remove requires one --ref <JSON>".to_string()),
+        _ => {
+            return Err(
+                "linked expects list, show, hide, add, remove, save, load, saved or delete".into(),
+            );
+        }
+    };
+    Ok((ControlCommand::Linked { operation }, flags.format))
+}

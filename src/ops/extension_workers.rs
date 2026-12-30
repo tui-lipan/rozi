@@ -142,6 +142,7 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         | ControlCommand::Notify { .. }
         | ControlCommand::CommandVisibility { .. }
         | ControlCommand::Subscribe { .. } => Gate::Ui,
+        ControlCommand::Linked { .. } => Gate::Denied("linked workspaces span this client’s sessions"),
         ControlCommand::ListAttachedPanes => Gate::Attached,
         ControlCommand::ListPanes
         | ControlCommand::LayoutGet { .. }
@@ -446,11 +447,12 @@ pub(crate) fn admit_attached_publish(
 /// that a local pane happens to share is refused too rather than resolved to the local pane.
 fn shared_pane(state: &State, worker: &Worker, id: PaneId) -> Result<(), ControlResponse> {
     let shared = !crate::pane::lifecycle::pane_is_local(state, id)
-        && state
-            .current()
-            .workspaces
-            .iter()
-            .any(|workspace| workspace.panes.iter().any(|pane| pane.id == id));
+        && state.current().workspaces.iter().any(|workspace| {
+            workspace
+                .panes
+                .iter()
+                .any(|pane| pane.id == id && pane.linked.is_none())
+        });
     if shared {
         Ok(())
     } else {

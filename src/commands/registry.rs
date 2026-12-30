@@ -597,6 +597,7 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
                 state.active_workspace_ref().spatial_canvas_visible()
             }
             Action::Jump(forward) => state.jump_target(forward).is_some(),
+            Action::GoToLinkedSource => state.focused_link().is_some(),
             Action::OpenPorts => state.current().remote_target.is_some() || !state.ports.is_empty(),
             Action::PromoteToMaster => crate::ops::focus::can_promote_focused_to_master(state),
             Action::MinimizePane => focused_pane(state).is_some_and(|pane| pane.floating),

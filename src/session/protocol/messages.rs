@@ -174,7 +174,8 @@ pub enum ClientMessage {
     },
     /// Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases
     /// it, leaves, or someone else types in the pane. Placement in the layout does not change.
-    /// Repeating it changes the borrowed size; naming another pane gives the first one back.
+    /// Clients negotiating linked-workspaces may fit multiple panes. For other clients,
+    /// fitting another pane releases the previous one.
     /// Answered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.
     FitPane {
         pane_id: PaneId,
@@ -426,6 +427,15 @@ pub enum ClientMessage {
     /// Heartbeat reply to a [`ServerMessage::Ping`].
     Pong {
         seq: u64,
+    },
+    /// Input from a linked view. A replacement program in a kept-open pane
+    /// can have the same generation, so each chunk also names the launch.
+    LinkedInput {
+        pane_id: PaneId,
+        generation: u64,
+        launch: u64,
+        bytes: Vec<u8>,
+        latency_sensitive: bool,
     },
     /// Pane input that also asks for [`ServerMessage::InputMarked`] with the same `token`.
     ///
@@ -1244,6 +1254,7 @@ impl ClientMessage {
             ClientMessage::ReportAgentSession { .. } => {
                 Some(super::Capability::AgentSessionReports)
             }
+            ClientMessage::LinkedInput { .. } => Some(super::Capability::LinkedWorkspaces),
             ClientMessage::SendMouse { .. } => Some(super::Capability::SendMouse),
             ClientMessage::FitPane { .. } | ClientMessage::ReleasePaneFit { .. } => {
                 Some(super::Capability::PaneFit)
@@ -1310,6 +1321,7 @@ impl ClientMessage {
             | ClientMessage::ReportAgentSession { .. }
             | ClientMessage::ReportPaneRows { .. }
             | ClientMessage::MarkedInput { .. }
+            | ClientMessage::LinkedInput { .. }
             | ClientMessage::SendMouse { .. }
             | ClientMessage::Attachment { .. }
             | ClientMessage::DragAndDrop { .. }

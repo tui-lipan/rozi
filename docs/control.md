@@ -251,6 +251,11 @@ attached.
 | --- | --- | --- |
 | `context [--format text\|json]` | Verify caller identity and report UI availability. | caller only |
 | `list-panes [--scope current\|attached] [--format text\|json]` | List panes visible to this endpoint. `attached` needs a UI. | yes |
+| `linked list\|show\|hide` | List remembered links, show their tiles or hide them in this workspace. | no |
+| `linked add (--target ID\|--ref JSON)` | [Link a pane](#linked-workspaces) into the active workspace. | no |
+| `linked remove --ref JSON` | Remove the tile here and forget the link. | no |
+| `linked save NAME [--ref JSON]...` | Save a set of links on the session. | with refs |
+| `linked saved\|load NAME\|delete NAME` | List, load or delete named sets. | yes |
 | `layout get [--workspace 1-9] [--format text\|json]` | Report workspaces and where each pane sits. | yes |
 | `layout set --workspace 1-9 [<LAYOUT>] [--master-ratio R \| --tidy] [--if-revision N]` | Choose a layout, set the master share, or tidy a Spatial workspace. | yes |
 | `pane set --target ID [--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H \| --rect-fraction X,Y,W,H] [--split-ratio R \| --width-ratio R \| --place X,Y,COLS,ROWS] [--if-revision N]` | Float, tile, place, size, minimize, or fullscreen a pane. | yes |
@@ -521,6 +526,46 @@ stays plain. `NO_COLOR`, `CLICOLOR=0`, and `TERM=dumb` disable styling. `CLICOLO
 for a consumer that renders ANSI color from a pipe. JSON, `publish` and `subscribe` streams, and
 version output are never styled. The one-shot detach summary uses the same palette when rozi
 restores the terminal.
+
+## Linked workspaces
+
+`linked add` remembers a pane and [shows it as a tile](sessions.md#linked-workspace) in the
+active workspace. A pane already there appears only once. Use `--target` for a pane in the
+current session or pass the whole `link` object from another attached session. This example
+adds pane 3 from this session and pane 2 from the open session `builds`.
+
+```sh
+rozi linked add --target 3
+reference=$(rozi list-panes --scope attached --format json |
+  jq -c '.data[] | select(.session == "builds" and .id == 2) | .link')
+rozi linked add --ref "$reference"
+rozi linked list --format json
+```
+
+A link identifies one launch. If a session pane lacks a `link`, update its session server.
+A controlling UI accepts the tile ID from `list-panes` for immediate `send-keys`, `send-text`
+and `capture-pane` requests. Use the original pane in its own session for waits, scripted mouse
+input and commands from inside a pane with `--here`.
+
+`linked hide` removes the tiles from this workspace while keeping the remembered set.
+`linked show` places that set here. `linked remove --ref "$reference"` also forgets the link.
+All three leave the original panes running.
+
+The session owner can share the remembered set by name. Each client needs to open the source
+sessions to see and use those panes. Loading a set replaces the client's remembered links and
+displays them in the active workspace.
+
+```sh
+rozi linked save tests
+rozi linked saved --format json
+rozi linked load tests
+rozi linked delete tests
+```
+
+A session holds up to 64 named sets of up to 64 links each until the server exits.
+Names use 1 to 64 letters, digits, underscores or hyphens. Saving under the same name replaces
+that set. With `--session`, `save` requires one `--ref` per pane and `load` returns the references
+without changing any window.
 
 ## JSON schema
 

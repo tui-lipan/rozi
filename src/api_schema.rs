@@ -35,6 +35,7 @@ pub fn bundle() -> Value {
     // and a consumer needs a definition naming the thing it actually received.
     add::<crate::control::PaneListPayload>(&mut generator, &mut roots);
     add::<crate::control::PaneInfo>(&mut generator, &mut roots);
+    add::<crate::control::LinkedReport>(&mut generator, &mut roots);
     add::<crate::control::LayoutReport>(&mut generator, &mut roots);
     add::<crate::control::LayoutChange>(&mut generator, &mut roots);
     add::<crate::control::PaneClosed>(&mut generator, &mut roots);

@@ -1759,6 +1759,23 @@
           "type": "object"
         },
         {
+          "description": "Manage a linked workspace or a named set of exact references on this session.",
+          "properties": {
+            "cmd": {
+              "const": "linked",
+              "type": "string"
+            },
+            "operation": {
+              "$ref": "#/$defs/LinkedAction"
+            }
+          },
+          "required": [
+            "cmd",
+            "operation"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Report workspaces and where each pane sits. `workspace` is one-based and narrows the report\nto that workspace.",
           "properties": {
             "cmd": {
@@ -4226,6 +4243,23 @@
           },
           "required": [
             "cmd"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Manage a linked workspace or a named set of exact references on this session.",
+          "properties": {
+            "cmd": {
+              "const": "linked",
+              "type": "string"
+            },
+            "operation": {
+              "$ref": "#/$defs/LinkedAction"
+            }
+          },
+          "required": [
+            "cmd",
+            "operation"
           ],
           "type": "object"
         },
@@ -7516,6 +7550,222 @@
       ],
       "type": "object"
     },
+    "LinkedAction": {
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "show",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "hide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Resolve a numeric target in the displayed session only.",
+          "properties": {
+            "op": {
+              "const": "add",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/LinkedTarget"
+            }
+          },
+          "required": [
+            "op",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "remove",
+              "type": "string"
+            },
+            "reference": {
+              "$ref": "#/$defs/LinkedPaneRef"
+            }
+          },
+          "required": [
+            "op",
+            "reference"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Publish remembered links or an explicit ordered set of pane references.",
+          "properties": {
+            "links": {
+              "items": {
+                "$ref": "#/$defs/LinkedPaneRef"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "save",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "load",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "saved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "delete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LinkedPaneRef": {
+      "description": "An exact link to one terminal launch. The same session may reuse both\na pane number and its generation after the original pane closes.",
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "launch": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pane_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_instance": {
+          "$ref": "#/$defs/SessionInstanceId"
+        }
+      },
+      "required": [
+        "session_instance",
+        "pane_id",
+        "generation",
+        "launch"
+      ],
+      "type": "object"
+    },
+    "LinkedReport": {
+      "properties": {
+        "links": {
+          "items": {
+            "$ref": "#/$defs/LinkedPaneRef"
+          },
+          "type": "array"
+        },
+        "names": {
+          "description": "The named sets of links on this session, returned by `saved` and `delete`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "visible": {
+          "description": "Whether the active workspace contains linked tiles. Returned by the UI.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "links"
+      ],
+      "type": "object"
+    },
+    "LinkedTarget": {
+      "anyOf": [
+        {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/LinkedPaneRef"
+        }
+      ]
+    },
     "MenuRowSpec": {
       "description": "One published row.",
       "properties": {
@@ -8014,6 +8264,17 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkedPaneRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Exact reference for `linked add --ref`, available only for launches identified by the server."
         },
         "minimized": {
           "description": "The pane floats and shows only as a pill in the corner tray until it is restored.",

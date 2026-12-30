@@ -81,6 +81,18 @@ pub enum HostMsg {
 }
 
 #[derive(Clone)]
+pub enum LinkedMsg {
+    CancelPick,
+    /// Capture the action shown on the row. A refresh cannot reverse a queued choice.
+    Pick {
+        epoch: crate::state::AttachmentId,
+        workspace: usize,
+        link: control::LinkedPaneRef,
+        unlink: Option<PaneId>,
+    },
+}
+
+#[derive(Clone)]
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
     WindowPlaced(String),
@@ -644,6 +656,7 @@ pub enum Msg {
     Host(HostMsg),
     CloseAgentPicker,
     PreviewPane(crate::state::AgentLocation),
+    Linked(LinkedMsg),
     ClosePanePreview,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),

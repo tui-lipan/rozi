@@ -705,6 +705,27 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::LinkPane,
+        label: "Link pane from session…",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::GoToLinkedSource,
+        label: "Go to linked pane source",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::OpenLinkedWorkspace,
+        label: "Show linked panes here",
+        category: "Session",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::OpenAgentPicker,
         label: "Agents…",
         category: "Session",

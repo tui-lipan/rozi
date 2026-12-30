@@ -6,7 +6,7 @@ use tui_lipan::prelude::*;
 use crate::AppRoot;
 use crate::input::Action;
 use crate::ops::config::{config_editor, editor_launch, missing_editor_command};
-use crate::pane::lifecycle::{find_pane_in_namespace, find_pane_mut};
+use crate::pane::pty_events::input::{input_screen, pane_screen};
 use crate::platform::paths::{PlatformEnv, write_scrollback_dump};
 use crate::state::PaneIdentity;
 
@@ -15,7 +15,7 @@ use crate::state::PaneIdentity;
 pub(crate) fn focused_pane_on_alternate_screen(state: &crate::state::State) -> bool {
     state
         .focused_pane_target()
-        .and_then(|(id, local)| find_pane_in_namespace(state, id, local))
+        .and_then(|(id, local)| input_screen(state, id, local))
         .is_some_and(|pane| pane.terminal.is_alternate_screen())
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn scroll_focused_pane(ctx: &mut Context<AppRoot>, action: Action) ->
     let Some((id, local)) = ctx.state.focused_pane_target() else {
         return Update::none();
     };
-    let Some(pane) = find_pane_in_namespace(&ctx.state, id, local) else {
+    let Some(pane) = input_screen(&ctx.state, id, local) else {
         return Update::none();
     };
     let Some(offset) = scroll_target(
@@ -62,7 +62,7 @@ pub(crate) fn edit_scrollback(ctx: &mut Context<AppRoot>) -> Update {
     let Some(id) = ctx.state.focused_pane() else {
         return Update::none();
     };
-    let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
+    let Some(pane) = pane_screen(&ctx.state, id) else {
         return Update::none();
     };
     let text = pane.terminal.capture_scrollback_text(None);
@@ -111,6 +111,7 @@ mod tests {
 
     use super::*;
     use crate::pane::id::PaneId;
+    use crate::pane::lifecycle::find_pane_mut;
 
     fn shifted(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyMods::SHIFT)

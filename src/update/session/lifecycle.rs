@@ -104,7 +104,15 @@ pub(crate) fn disconnected(ctx: &mut Context<AppRoot>, epoch: u64, name: String)
             // report.
             if let Some(target) = target {
                 ctx.state.settle_lost_sessions(&target);
-                return crate::ops::session::reconnect_dropped_sessions(ctx, &target);
+                let update = crate::ops::session::reconnect_dropped_sessions(ctx, &target);
+                return if ctx.state.has_linked_panes() {
+                    update.merge(Update::full())
+                } else {
+                    update
+                };
+            }
+            if ctx.state.has_linked_panes() {
+                return Update::full();
             }
         }
         return Update::none();

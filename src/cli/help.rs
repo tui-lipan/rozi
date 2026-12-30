@@ -215,13 +215,32 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
     HelpSection {
         heading: "PANES",
         advanced_only: false,
-        note: "With --session <NAME> these reach that session server directly, with\n    \
-               nothing attached. focus, pane reveal, and the workspace commands need\n    \
-               a UI.",
+        note: "Use --session <NAME> to reach a session directly. To focus, reveal\n    \
+               or link panes or switch workspaces, use a running UI.",
         rows: &[
             row(
                 "list-panes [--scope current|attached] [--format text|json]",
                 "List live panes; JSON when piped",
+            ),
+            row(
+                "linked list|show|hide",
+                "List links, show tiles here or hide them",
+            ),
+            row(
+                "linked add (--target <ID>|--ref <JSON>)",
+                "Link a pane into the active workspace",
+            ),
+            row(
+                "linked remove --ref <JSON>",
+                "Forget a link and keep the original open",
+            ),
+            row(
+                "linked save <NAME> [--ref <JSON>]...",
+                "Share remembered links or given references",
+            ),
+            row(
+                "linked saved|load <NAME>|delete <NAME>",
+                "List, load or delete shared sets of links",
             ),
             row(
                 "layout get [--workspace <1-9>] [--format text|json]",

@@ -89,6 +89,10 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
     if envelope.request.command.pane_wait().is_some() {
         return crate::ops::capture_wait::start(ctx, envelope);
     }
+    if let Some(response) = linked_control(&ctx.state, &envelope, relayed) {
+        let _ = envelope.reply.send(response);
+        return Update::none();
+    }
     // What a pane says about itself goes to its own session, on screen or held in the background.
     let caller_epoch = if envelope.request.source_session.is_some()
         && envelope.request.command.speaks_for_caller()
@@ -107,8 +111,11 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
     let response = match envelope.request.command {
         ControlCommand::Unknown => ControlResponse::unsupported_command(false),
         ControlCommand::ListPanes => list_panes(ctx, attribution.as_ref()),
+        ControlCommand::Linked { .. } => return crate::ops::linked_store::control(ctx, envelope),
         ControlCommand::ListAttachedPanes => list_attached_panes(ctx, attribution.as_ref()),
-        ControlCommand::LayoutGet { workspace } => layout_report(ctx, workspace),
+        ControlCommand::LayoutGet { workspace } => {
+            layout_report(ctx, workspace, attribution.is_some())
+        }
         ControlCommand::LayoutSet {
             workspace,
             layout,
@@ -638,6 +645,158 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
     Update::full()
 }
 
+pub(super) fn unsupported_linked_target(id: PaneId) -> ControlResponse {
+    ControlResponse::error_with(
+        ControlErrorCode::Unsupported,
+        format!(
+            "Pane {id} is a linked tile. Run this command on the original pane in its own session."
+        ),
+    )
+}
+
+/// Resolve client-local tiles before any operation can treat their ids as server pane ids.
+/// A placed worker, controller relay or verified session request has no cross-session authority.
+fn linked_control(
+    state: &crate::state::State,
+    envelope: &ControlEnvelope,
+    relayed: bool,
+) -> Option<ControlResponse> {
+    use crate::control::ControlCommand::*;
+    let request = &envelope.request;
+    let command = &request.command;
+    let source = request.source_pane;
+    let scoped = relayed || envelope.worker.is_some() || request.caller_context.is_some();
+    let is_tile = |id| crate::pane::pty_events::input::linked_tile(state, id, false).is_some();
+    // Tiles have no processes, so one can never be the calling pane.
+    if let Some(id) = source.filter(|id| is_tile(*id)) {
+        return Some(unsupported_linked_target(id));
+    }
+    if command.relays_to_controller() {
+        return command
+            .relayed_targets(source)
+            .into_iter()
+            .find(|id| is_tile(*id))
+            .map(unsupported_linked_target);
+    }
+    let id = match command {
+        SendText { target, .. }
+        | SendKeys { target, .. }
+        | SendMouse { target, .. }
+        | CapturePane { target, .. }
+        | PaneLogging { target, .. }
+        | SetStatus { target, .. }
+        | RecordStart { target, .. } => target.or(source).or_else(|| state.focused_pane()),
+        RecordStop { target, .. }
+        | RecordMark { target, .. }
+        | AgentReport { target, .. }
+        | AgentSession { target, .. }
+        | AgentRelease { target, .. } => target.or(source),
+        PaneReveal { target } | Focus { target } => Some(*target),
+        MoveToWorkspace { .. } => state.focused_pane(),
+        RunAction { .. } if scoped => state.focused_pane(),
+        _ => match command.routed_agent_target() {
+            Some(crate::control::AgentTarget::Pane(id)) => Some(*id),
+            _ => None,
+        },
+    }?;
+    // A pane-originated recording can be routed to a parked attachment.
+    if matches!(
+        command,
+        RecordStart { .. } | RecordStop { .. } | RecordMark { .. }
+    ) && let Some(instance) = &request.source_session
+        && state.background.values().any(|attachment| {
+            attachment.session_instance.as_ref() == Some(instance)
+                && attachment
+                    .workspaces
+                    .iter()
+                    .flat_map(|ws| &ws.panes)
+                    .any(|pane| pane.id == id && pane.linked.is_some())
+        })
+    {
+        return Some(unsupported_linked_target(id));
+    }
+    let tile = crate::pane::lifecycle::find_pane(state, id)?;
+    let link = tile.linked.as_ref()?;
+    if scoped {
+        return Some(ControlResponse::error_with(
+            ControlErrorCode::OutOfScope,
+            "Linked tiles are private to the UI.",
+        ));
+    }
+    if matches!(command, Focus { .. } | PaneReveal { .. }) {
+        return None;
+    }
+    if tile.closing {
+        return Some(ControlResponse::missing_pane(id, None));
+    }
+    if !matches!(
+        command,
+        SendText { .. } | SendKeys { .. } | CapturePane { .. }
+    ) {
+        return Some(unsupported_linked_target(id));
+    }
+    Some(linked_pane_command(state, id, link, command))
+}
+
+/// Read the same screen the tile displays. Only immediate input has a launch-aware protocol,
+/// and its permissions and key modes belong to the source attachment.
+fn linked_pane_command(
+    state: &crate::state::State,
+    id: PaneId,
+    link: &crate::control::LinkedPaneRef,
+    command: &ControlCommand,
+) -> ControlResponse {
+    if !state.is_controller() || state.current().is_read_only() {
+        return ControlResponse::error_with(
+            ControlErrorCode::NotController,
+            "Linked tile control requires a controlling UI. Target the original session directly.",
+        );
+    }
+    let (_, source, pane) = match state.linked_screen(link) {
+        Ok(resolved) => resolved,
+        Err(why) => return ControlResponse::error_with(ControlErrorCode::StaleReference, why),
+    };
+    if !source.session_attached || source.session_client.is_none() {
+        return ControlResponse::error_with(
+            ControlErrorCode::SessionNotAttached,
+            "linked session is detached",
+        );
+    }
+    if let ControlCommand::CapturePane {
+        scrollback,
+        render,
+        scale,
+        image_pixels,
+        ..
+    } = command
+    {
+        return capture_screen(id, pane, scrollback.clone(), *render, *scale, *image_pixels);
+    }
+    if source.is_read_only() {
+        return ControlResponse::error_with(
+            ControlErrorCode::ReadOnly,
+            "linked session is read-only",
+        );
+    }
+    let (_, client) = match crate::pane::pty_events::input::linked_client(state, link) {
+        Ok(destination) => destination,
+        Err(why) => return ControlResponse::error(why),
+    };
+    let bytes = match command {
+        ControlCommand::SendText { text, .. } => text.as_bytes().to_vec(),
+        ControlCommand::SendKeys { keys, literal, .. } => {
+            let modes = pane.terminal.screen_handle().key_modes();
+            match encode_control_keys(keys, *literal, modes) {
+                Ok(bytes) => bytes,
+                Err(response) => return response,
+            }
+        }
+        _ => return unsupported_linked_target(id),
+    };
+    client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, true);
+    ControlResponse::empty()
+}
+
 fn runtime_metrics(ctx: &Context<AppRoot>) -> ControlResponse {
     if let Some(client) = &ctx.state.current().session_client {
         // Refresh asynchronously for the next sample; this response always uses the cache.
@@ -654,6 +813,8 @@ impl PaneInfo {
         session: &str,
         session_instance: Option<&crate::session::protocol::SessionInstanceId>,
     ) -> Self {
+        // A linked tile's id belongs to the UI. Only the original pane has a server reference.
+        let session_instance = session_instance.filter(|_| pane.linked.is_none());
         // The agent a pane id names: its own, or the published row on screen.
         let runtime = match crate::session::protocol::pane_agent(
             pane.agent_runtimes(),
@@ -669,6 +830,16 @@ impl PaneInfo {
                 session_instance: session_instance.clone(),
                 pane_id: pane.id,
                 generation: pane.pty_generation,
+            }),
+            link: pane.linked.clone().or_else(|| {
+                session_instance.and_then(|instance| {
+                    crate::control::LinkedPaneRef::from_launch(
+                        instance,
+                        pane.id,
+                        pane.pty_generation,
+                        pane.link_launch,
+                    )
+                })
             }),
             on_screen: true,
             agent_ref: session_instance
@@ -824,7 +995,11 @@ fn reported_layout(ctx: &Context<AppRoot>) -> crate::layout::shared::SharedLayou
 /// [`layout_canvas`]. That is the same document a session endpoint reports, so the two answers
 /// agree once the client's changes are committed. The client half adds what only this UI knows:
 /// focus, the workspace it shows, and where it draws each pane.
-fn layout_report(ctx: &mut Context<AppRoot>, workspace: Option<usize>) -> ControlResponse {
+fn layout_report(
+    ctx: &mut Context<AppRoot>,
+    workspace: Option<usize>,
+    worker: bool,
+) -> ControlResponse {
     if let Err(response) = crate::control::validate_layout_workspace(workspace) {
         return response;
     }
@@ -844,7 +1019,10 @@ fn layout_report(ctx: &mut Context<AppRoot>, workspace: Option<usize>) -> Contro
         unplaced_panes: Vec::new(),
         client: Some(crate::control::ClientLayoutView {
             active_workspace: attachment.active_workspace + 1,
-            focused_pane: attachment.focused_pane,
+            focused_pane: attachment.focused_pane.filter(|id| {
+                !worker
+                    || crate::pane::pty_events::input::linked_tile(&ctx.state, *id, false).is_none()
+            }),
             controller: ctx.state.is_controller(),
             committed,
             viewport: crate::control::CellSize {
@@ -995,8 +1173,7 @@ fn layout_set(
     {
         return ControlResponse::error_with(ControlErrorCode::Unsupported, reason);
     }
-    let mut layout =
-        crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
+    let mut layout = crate::layout::shared::live_layout_from_state(&ctx.state, layout_canvas(ctx));
     let mut changed = edit
         .kind
         .is_some_and(|kind| layout.set_layout_kind(index, kind));
@@ -1066,7 +1243,7 @@ fn pane_set(
     }
 
     let canvas = layout_canvas(ctx);
-    let before = crate::layout::shared::shared_layout_from_state(&ctx.state, canvas);
+    let before = crate::layout::shared::live_layout_from_state(&ctx.state, canvas);
     let mut layout = before.clone();
     let changed = match layout.edit_pane(target, edit) {
         Ok(changed) => changed,
@@ -1162,8 +1339,7 @@ fn pane_move(
     if !ctx.state.take_workspace(destination) {
         return another_windows_workspace(workspace);
     }
-    let mut layout =
-        crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
+    let mut layout = crate::layout::shared::live_layout_from_state(&ctx.state, layout_canvas(ctx));
     let changed = match layout.move_pane(target, destination) {
         Ok(changed) => changed,
         Err(error) => return ControlResponse::error(error.to_string()),
@@ -1245,8 +1421,7 @@ fn pane_swap(
         }
         Err(response) => return response,
     };
-    let mut layout =
-        crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
+    let mut layout = crate::layout::shared::live_layout_from_state(&ctx.state, layout_canvas(ctx));
     let changed = match layout.swap_panes(target, with) {
         Ok(changed) => changed,
         Err(error) => return ControlResponse::error(error.to_string()),
@@ -1276,13 +1451,12 @@ fn pane_close(
         Err(response) => return (response, Update::none()),
     };
     ctx.state.current_mut().engaged = true;
-    let mut layout =
-        crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
+    let mut layout = crate::layout::shared::live_layout_from_state(&ctx.state, layout_canvas(ctx));
     layout.remove_pane(target);
     let update = crate::pane::lifecycle::close_pane(ctx, target);
     crate::ops::session::control_lease::commit_layout_document(&mut ctx.state, layout, false);
     let (revision, committed) = flushed_revision(ctx);
-    let layout = crate::layout::shared::shared_layout_from_state(&ctx.state, layout_canvas(ctx));
+    let layout = crate::layout::shared::live_layout_from_state(&ctx.state, layout_canvas(ctx));
     let workspace = workspace_reports(ctx, &layout, Some(index + 1)).pop();
     (
         ControlResponse::ok(crate::control::PaneClosed {
@@ -1296,7 +1470,7 @@ fn pane_close(
 }
 
 fn list_panes(ctx: &Context<AppRoot>, caller: Option<&crate::state::Worker>) -> ControlResponse {
-    let mut panes = attachment_panes(ctx.state.current(), true, caller);
+    let mut panes = attachment_panes(&ctx.state, ctx.state.current(), true, caller);
     // The scratchpad's panes are this client's own, never a placed worker's to see.
     if caller.is_none() {
         panes.extend(scratch_panes(ctx));
@@ -1321,6 +1495,7 @@ fn list_attached_panes(
         });
         if admitted && attachment.session_attached {
             panes.extend(attachment_panes(
+                &ctx.state,
                 attachment,
                 std::ptr::eq(attachment, current),
                 worker,
@@ -1335,6 +1510,7 @@ fn list_attached_panes(
 
 /// `attachment`'s panes as `caller` sees them: a placed worker, or a caller on this machine.
 fn attachment_panes(
+    state: &crate::state::State,
     attachment: &crate::state::Attachment,
     on_screen: bool,
     caller: Option<&crate::state::Worker>,
@@ -1353,7 +1529,16 @@ fn attachment_panes(
             .is_some_and(|(target, worker)| worker.binding.host.remote() == Some(target));
     for (workspace_index, workspace) in attachment.workspaces.iter().enumerate() {
         for pane in workspace.panes.iter().filter(|pane| !pane.closing) {
+            if caller.is_some() && pane.linked.is_some() {
+                continue;
+            }
             let mut info = PaneInfo::new(pane, workspace_index + 1, &session, session_instance);
+            if let Some(link) = &pane.linked {
+                info.status = match state.linked_screen(link) {
+                    Ok((_, _, original)) => original.terminal.status_text(),
+                    Err(why) => why.to_owned(),
+                };
+            }
             info.on_screen = on_screen;
             if !same_host {
                 info.foreground_pid = None;
@@ -1674,6 +1859,9 @@ fn agent_report_destination(
             format!("pane {id} not found"),
         )
     })?;
+    if pane.linked.is_some() {
+        return Err(unsupported_linked_target(id));
+    }
     let client = match origin_epoch {
         Some(epoch) => state
             .attachment_for_epoch(epoch)
@@ -1763,6 +1951,9 @@ fn set_background_status(
             format!("pane {id} not found"),
         );
     };
+    if pane.linked.is_some() {
+        return unsupported_linked_target(id);
+    }
     if let Err(response) = status_writable(attachment, id) {
         return response;
     }
@@ -1859,6 +2050,9 @@ fn control_input_target(
             format!("pane {id} not found"),
         ));
     };
+    if pane.linked.is_some() {
+        return Err(unsupported_linked_target(id));
+    }
     let ready = pane.terminal.accepts_input();
     if !ready && !pane.terminal.is_running() {
         return Err(ControlResponse::error_with(
@@ -1941,7 +2135,16 @@ fn send_keys_to(
     mark: Option<u64>,
 ) -> std::result::Result<InputTarget, ControlResponse> {
     let target = control_input_target(ctx, target)?;
+    let bytes = encode_control_keys(keys, literal, target.modes)?;
+    deliver_control_input(ctx, &target, bytes, mark);
+    Ok(target)
+}
 
+fn encode_control_keys(
+    keys: &[String],
+    literal: bool,
+    modes: TerminalKeyModes,
+) -> std::result::Result<Vec<u8>, ControlResponse> {
     // Encode every argument before writing any so invalid input never reaches the PTY, and so a
     // queued batch is all-or-nothing rather than half-written when a later key is unrepresentable.
     let mut bytes = Vec::new();
@@ -1949,7 +2152,7 @@ fn send_keys_to(
         match parse_send_keys_arg(key, literal).map_err(ControlResponse::error)? {
             SendKeysItem::Text(text) => bytes.extend(text.into_bytes()),
             SendKeysItem::Key(event) => {
-                let Some(encoded) = key_event_to_bytes(event, target.modes) else {
+                let Some(encoded) = key_event_to_bytes(event, modes) else {
                     return Err(ControlResponse::error(
                         "key is not representable for session forwarding yet",
                     ));
@@ -1959,8 +2162,7 @@ fn send_keys_to(
         }
     }
 
-    deliver_control_input(ctx, &target, bytes, mark);
-    Ok(target)
+    Ok(bytes)
 }
 
 pub(super) struct MarkedMouseSend {
@@ -2186,6 +2388,17 @@ fn capture_pane(
             ctx.state.current().recent_pane_exits.code(id, None),
         );
     };
+    capture_screen(id, pane, scrollback, render, scale, image_pixels)
+}
+
+fn capture_screen(
+    id: PaneId,
+    pane: &crate::state::Pane,
+    scrollback: Option<CaptureScrollback>,
+    render: CaptureRender,
+    scale: Option<u8>,
+    image_pixels: bool,
+) -> ControlResponse {
     let content = match pane.terminal.with_screen_mut(|screen| {
         crate::pane::capture_screen(screen, scrollback, render, scale, image_pixels)
     }) {
@@ -5439,6 +5652,179 @@ mod tests {
             crate::control::CaptureContent::Text { text } => text,
             other => panic!("expected text, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn linked_control_uses_the_source_launch_and_never_queues_on_the_host() {
+        use crate::session::protocol::SessionInstanceId;
+        use crate::state::{Attachment, ConnectionState, SharedSessionState};
+
+        crate::test_support::on_deeper_stack(|| {
+            let mut backend = settled_backend();
+            let here = attach_test_session(&mut backend);
+            let state = backend.state_mut();
+            state.current_mut().session_instance = Some(SessionInstanceId::for_test("host"));
+            let (client, away) = SessionClient::test_channel();
+            let mut source = Attachment::new();
+            source.epoch = 42;
+            source.connection = ConnectionState::Connected;
+            source.session_attached = true;
+            source.session_client = Some(client);
+            source.shared = Some(SharedSessionState::new(1));
+            let instance = SessionInstanceId::for_test("source");
+            source.session_instance = Some(instance.clone());
+            let mut original = Pane::new(1, 100, FloatRect::default());
+            original.pty_generation = 3;
+            original.link_launch = Some(17);
+            original.terminal.bind_session(1, 3);
+            original.terminal.process_server_output(b"source prompt");
+            source.workspaces[0].panes.push(original);
+            state.background.insert(42, source);
+
+            let id = u32::MAX - 1;
+            let mut tile = Pane::new(id, 0, FloatRect::default());
+            tile.pty_generation = 17;
+            tile.opening = false;
+            tile.terminal_active = true;
+            let link = crate::control::LinkedPaneRef {
+                session_instance: instance,
+                pane_id: 1,
+                generation: 3,
+                launch: 17,
+            };
+            tile.linked = Some(link.clone());
+            let workspace = &mut state.current_mut().workspaces[0];
+            workspace.panes.push(tile);
+            crate::layout::tiling::append_tiled_window(workspace, id);
+
+            let list = dispatch(&mut backend, ControlCommand::ListPanes);
+            let panes: crate::control::PaneListPayload =
+                serde_json::from_value(list.data.unwrap()).unwrap();
+            let info = panes.0.iter().find(|p| p.id == id).unwrap();
+            assert!(info.reference.is_none());
+            assert_eq!(info.link.as_ref(), Some(&link));
+            let capture = || ControlCommand::CapturePane {
+                target: Some(id),
+                scrollback: None,
+                render: CaptureRender::Text,
+                scale: None,
+                wait: None,
+                image_pixels: false,
+            };
+            assert!(captured_text(&dispatch(&mut backend, capture())).contains("source prompt"));
+
+            let text = |wait| ControlCommand::SendText {
+                target: Some(id),
+                text: "hello".into(),
+                wait,
+                capture: None,
+                scale: None,
+            };
+            assert!(dispatch(&mut backend, text(None)).ok);
+            assert!(
+                dispatch(
+                    &mut backend,
+                    ControlCommand::SendKeys {
+                        target: Some(id),
+                        keys: vec!["Enter".into()],
+                        literal: false,
+                        wait: None,
+                        capture: None,
+                        scale: None
+                    }
+                )
+                .ok
+            );
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .controller = Some(2);
+            assert_eq!(
+                dispatch(&mut backend, text(None)).code,
+                Some(ControlErrorCode::NotController)
+            );
+            backend
+                .state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .controller = Some(1);
+            let wait = ask(&mut backend, text(pane_wait(Some("prompt"), 5000)));
+            assert_eq!(
+                wait.try_recv().unwrap().code,
+                Some(ControlErrorCode::Unsupported)
+            );
+            assert!(backend.state().capture_waits_are_empty());
+            assert_eq!(
+                dispatch(
+                    &mut backend,
+                    ControlCommand::SendMouse {
+                        target: Some(id),
+                        action: crate::control::MouseAction::Move {
+                            position: crate::control::MousePoint { x: 1, y: 1 },
+                            modifiers: Default::default(),
+                        },
+                        wait: None,
+                        capture: None,
+                        scale: None
+                    }
+                )
+                .code,
+                Some(ControlErrorCode::Unsupported)
+            );
+            backend
+                .state_mut()
+                .background
+                .get_mut(&42)
+                .unwrap()
+                .shared
+                .as_mut()
+                .unwrap()
+                .read_only = true;
+            assert_eq!(
+                dispatch(&mut backend, text(None)).code,
+                Some(ControlErrorCode::ReadOnly)
+            );
+            let source = backend.state_mut().background.get_mut(&42).unwrap();
+            source.shared.as_mut().unwrap().read_only = false;
+            source.workspaces[0].panes[0].link_launch = Some(18);
+            assert_eq!(
+                dispatch(&mut backend, capture()).code,
+                Some(ControlErrorCode::StaleReference)
+            );
+            assert_eq!(
+                dispatch(&mut backend, text(None)).code,
+                Some(ControlErrorCode::StaleReference)
+            );
+            let input = |message: &ClientOutbound| {
+                matches!(
+                    message,
+                    ClientOutbound::PaneInput { .. }
+                        | ClientOutbound::Control(
+                            ClientMessage::LinkedInput { .. } | ClientMessage::MarkedInput { .. }
+                        )
+                )
+            };
+            assert_eq!(here.try_iter().filter(input).count(), 0);
+            let sent = away.try_iter().filter(input).collect::<Vec<_>>();
+            assert_eq!(
+                sent,
+                [b"hello".to_vec(), b"\r".to_vec()].map(|bytes| ClientOutbound::Control(
+                    ClientMessage::LinkedInput {
+                        pane_id: 1,
+                        generation: 3,
+                        launch: 17,
+                        bytes,
+                        latency_sensitive: true
+                    }
+                ))
+            );
+            assert!(backend.state().pending_control_input.is_empty());
+        });
     }
 
     #[test]

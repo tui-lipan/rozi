@@ -358,6 +358,7 @@ pub(crate) fn preserve_persisted_state() -> PersistedStateSnapshot {
         [
             "agent-picker-filter.json",
             "last-sessions.json",
+            "linked-panes.json",
             "recent-remotes",
             "saved-hosts",
             "reconnect-hosts",

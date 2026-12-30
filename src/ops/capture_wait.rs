@@ -94,6 +94,13 @@ fn register(
     let plan = WaitPlan::for_command(&request.command)?
         .ok_or_else(|| ControlResponse::error("the request holds no pane wait"))?;
     let target = plan.target.or(request.source_pane);
+    // Waiting and marked input are tied to the foreground attachment's event stream.
+    // Reject the whole operation before sending any bytes or allocating a wait token.
+    if let Some(id) = target.or_else(|| ctx.state.focused_pane())
+        && crate::pane::pty_events::input::linked_tile(&ctx.state, id, false).is_some()
+    {
+        return Err(super::control::unsupported_linked_target(id));
+    }
     let started = Instant::now();
     let epoch = ctx.state.runtime_epoch;
     let (pane_id, local, generation, stage) = if plan.after_input {

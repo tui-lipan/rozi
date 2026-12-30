@@ -142,7 +142,12 @@ pub fn profile_from_state(state: &State) -> Profile {
             .workspaces
             .iter()
             .enumerate()
-            .filter(|(_, workspace)| workspace.panes.iter().any(|pane| !pane.closing))
+            .filter(|(_, workspace)| {
+                workspace
+                    .panes
+                    .iter()
+                    .any(|pane| !pane.closing && pane.linked.is_none())
+            })
             .map(|(index, workspace)| workspace_profile_from_state(index, workspace))
             .collect(),
     }
@@ -633,7 +638,7 @@ fn workspace_profile_from_state(index: usize, workspace: &Workspace) -> Workspac
     let pane_indices: HashMap<PaneId, usize> = workspace
         .panes
         .iter()
-        .filter(|pane| !pane.closing)
+        .filter(|pane| !pane.closing && pane.linked.is_none())
         .enumerate()
         .map(|(index, pane)| (pane.id, index))
         .collect();
@@ -655,7 +660,7 @@ fn workspace_profile_from_state(index: usize, workspace: &Workspace) -> Workspac
         panes: workspace
             .panes
             .iter()
-            .filter(|pane| !pane.closing)
+            .filter(|pane| !pane.closing && pane.linked.is_none())
             .enumerate()
             .map(|(index, pane)| {
                 let (command, argv) = match pane.identity.launch.as_ref() {

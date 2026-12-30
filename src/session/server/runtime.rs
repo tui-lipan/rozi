@@ -2816,7 +2816,8 @@ fn update_row_resume_on_launch(
 }
 
 fn runtime_state_changed(candidate: &PaneRuntimeState, current: &PaneRuntimeState) -> bool {
-    !cwd_unchanged(&candidate.cwd, &current.cwd)
+    candidate.link_launch != current.link_launch
+        || !cwd_unchanged(&candidate.cwd, &current.cwd)
         || candidate.cwd_host != current.cwd_host
         || candidate.display_path != current.display_path
         || candidate.project_root != current.project_root
@@ -2985,7 +2986,16 @@ fn compute_pane_runtime(
         .program
         .as_deref()
         .is_some_and(|program| is_pane_shell(pane, program));
+    // Generation belongs to the layout. A link needs the identity of this particular
+    // process, allocated by the server and unchanged by subsequent runtime polls.
+    static NEXT_LAUNCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let link_launch = pane.runtime.link_launch.or_else(|| {
+        pane.pty
+            .as_ref()
+            .map(|_| NEXT_LAUNCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    });
     let mut candidate = PaneRuntimeState {
+        link_launch,
         cwd: path.cwd,
         cwd_host: path.cwd_host,
         display_path: path.display_path,

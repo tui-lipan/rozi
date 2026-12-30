@@ -2018,3 +2018,126 @@ fn desktop_copy_toast_renews_and_disabling_it_keeps_errors_visible() {
         );
     });
 }
+
+#[test]
+fn predictive_echo_only_decorates_the_remote_view_until_the_host_replies() {
+    use crate::config::PredictiveEcho;
+    use crate::session::client::SessionClient;
+    use crate::session::remote::RemoteTarget;
+    use crate::state::ConnectionState;
+    use tui_lipan::TestBackend;
+
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = TestBackend::new(AppRoot::default());
+        let (client, _rx) = SessionClient::test_channel();
+        let state = backend.state_mut();
+        state.config.animations.enabled = false;
+        state.config.remote.predictive_echo = PredictiveEcho::Always;
+        let epoch = state.runtime_epoch;
+        let attachment = state.current_mut();
+        attachment.session_client = Some(client);
+        attachment.session_name = Some("dev".into());
+        attachment.session_attached = true;
+        attachment.connection = ConnectionState::Connected;
+        let pane = &mut attachment.workspaces[0].panes[0];
+        pane.opening = false;
+        pane.terminal_active = true;
+        let (pane_id, generation) = (pane.id, pane.pty_generation);
+        let out = |bytes: &[u8]| crate::Msg::SessionOutput {
+            media: None,
+            metadata: Default::default(),
+            epoch,
+            pane_id,
+            local: false,
+            generation,
+            bytes: bytes.to_vec(),
+        };
+        let type_keys = |backend: &mut TestBackend<AppRoot>, text: &str| {
+            for ch in text.chars() {
+                backend
+                    .send_key(key(KeyCode::Char(ch), KeyMods::NONE))
+                    .unwrap();
+            }
+        };
+        backend.render();
+        backend.focus_next();
+        backend.dispatch(out(b"$ ")).unwrap();
+        type_keys(&mut backend, "gi");
+        backend.dispatch(out(b"gi")).unwrap();
+        type_keys(&mut backend, "t");
+        assert!(
+            !backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .join("")
+                .contains("$ git")
+        );
+        backend.dispatch(out(b"t\r\n$ ")).unwrap();
+
+        backend.state_mut().current_mut().remote_target = Some(RemoteTarget::Alias("box".into()));
+        type_keys(&mut backend, "gi");
+        backend.dispatch(out(b"gi")).unwrap();
+        let before = backend.capture_frame().cursor.unwrap();
+        type_keys(&mut backend, "tx");
+        let frame = backend.capture_frame();
+        let (x, y) = (before.x, before.y);
+        assert_eq!(frame.cell(x, y).symbol, "t");
+        assert!(frame.cell(x, y).modifiers.underline.is_some());
+        assert_eq!(frame.cursor.unwrap().x, x + 2);
+        let pane = &backend.state().current().workspaces[0].panes[0];
+        assert!(!pane.terminal.capture_text().contains("gitx"));
+        assert!(!pane.terminal.capture_scrollback_text(None).contains("gitx"));
+
+        // A status line shouldn't disturb predictions or rebuild the window.
+        assert_eq!(
+            backend
+                .update_level(out(b"\x1b7\x1b[4;1Hstatus\x1b8"))
+                .unwrap(),
+            UpdateLevel::TerminalPaint
+        );
+        backend.refresh_live_terminals();
+        assert_eq!(backend.capture_frame().cell(x, y).symbol, "t");
+        backend.dispatch(out(b"t")).unwrap();
+        let frame = backend.capture_frame();
+        assert!(frame.cell(x, y).modifiers.underline.is_none());
+        assert!(frame.cell(x + 1, y).modifiers.underline.is_some());
+        backend.dispatch(out(b"X")).unwrap();
+        assert_eq!(backend.capture_frame().cell(x + 1, y).symbol, "X");
+
+        type_keys(&mut backend, "ab");
+        backend.dispatch(out(b"ab")).unwrap();
+        type_keys(&mut backend, "c");
+        assert!(
+            backend
+                .capture_frame()
+                .cell(x + 4, y)
+                .modifiers
+                .underline
+                .is_some()
+        );
+        backend.send_paste("xyz").unwrap();
+        assert!(
+            backend
+                .capture_frame()
+                .cell(x + 4, y)
+                .modifiers
+                .underline
+                .is_none()
+        );
+        backend.dispatch(out(b"cxyz")).unwrap();
+        type_keys(&mut backend, "ab");
+        backend.dispatch(out(b"ab")).unwrap();
+        backend
+            .send_key(key(KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        type_keys(&mut backend, "secret");
+        assert!(
+            !backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .join("")
+                .contains("secret")
+        );
+    });
+}

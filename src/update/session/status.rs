@@ -329,10 +329,14 @@ pub(crate) fn pane_runtime_changed(
             pane.pty_generation == generation && state.sequence > pane.terminal.runtime_sequence
         })
         .map(|pane| super::runtime_events::RuntimeBaseline::of(&ctx.state, pane));
+    let mut context_changed = false;
     if let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, pane_id, local)
         && pane.pty_generation == generation
         && state.sequence > pane.terminal.runtime_sequence
     {
+        context_changed = pane.terminal.foreground_program != state.foreground_program
+            || pane.terminal.foreground_pid != state.foreground_pid
+            || pane.terminal.command_phase != state.command_phase;
         title = Some(pane.display_title(None));
         if pane.terminal.recording != state.recording {
             recording_changed = Some(state.recording);
@@ -350,6 +354,11 @@ pub(crate) fn pane_runtime_changed(
                 title.clone().expect("matched pane has a title"),
             ));
         }
+    }
+    if !local && context_changed {
+        ctx.state
+            .predictive_echo
+            .reset_if_target(epoch, pane_id, generation);
     }
     ctx.state
         .agent_attention

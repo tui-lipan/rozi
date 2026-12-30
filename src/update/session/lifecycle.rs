@@ -481,6 +481,7 @@ pub(crate) fn attached(
         ctx.skip_cursor_trail();
     }
     adopt_client(ctx, client, requested_read_only, &panes, reply);
+    ctx.state.predictive_echo.reset();
     let effective_read_only = ctx
         .state
         .current()

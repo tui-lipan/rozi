@@ -141,6 +141,7 @@ settings_actions! {
     ToggleNerdIcons,
     CycleWhichKey,
     CycleCursorBlink,
+    CyclePredictiveEcho,
     CycleMousePointer,
     CycleCopyOnSelect,
     ToggleCopyToast,

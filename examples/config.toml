@@ -513,6 +513,9 @@
 # Set true to refuse SSH prompts. By default, prompts use the app dialog or CLI terminal.
 # Unattended CLI commands always refuse prompts.
 #batch_mode = false
+# Underline predicted typing in remote sessions. Use "auto" on slow connections
+# or "always" at any speed. Keep "never" for sensitive input.
+#predictive_echo = "never"
 # This machine's peer identity for cross-machine agent write-back and reverse peer bridges.
 # Opt-in; no default.
 #identity = "laptop"

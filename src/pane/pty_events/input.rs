@@ -67,6 +67,10 @@ impl PendingPasteQueue {
     pub(crate) fn reset(&mut self) {
         self.entries.clear();
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 fn send_or_queue_bytes(
@@ -186,6 +190,16 @@ fn linked_update(
     }
 }
 
+fn printable_key_char(key: KeyEvent) -> Option<char> {
+    if key.mods.ctrl || key.mods.alt || key.mods.super_key {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char(ch) if crate::pane::predictive_echo::is_simple_printable(ch) => Some(ch),
+        _ => None,
+    }
+}
+
 pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: KeyEvent) -> Update {
     if key.is_dispatched()
         && let Some(update) = crate::ops::session::handle_offline_session_key(ctx, key)
@@ -196,10 +210,16 @@ pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: K
         forward_key_release(&mut ctx.state, key);
         return Update::none();
     }
-    forward_keyboard_input(ctx, id, key.is_dispatched(), |pane, modes| match modes {
-        Some(modes) => pane.terminal.encode_key_with_modes(key, modes),
-        None => pane.terminal.encode_key(pane.pty_generation, key),
-    })
+    forward_keyboard_input(
+        ctx,
+        id,
+        key.is_dispatched(),
+        printable_key_char(key),
+        |pane, modes| match modes {
+            Some(modes) => pane.terminal.encode_key_with_modes(key, modes),
+            None => pane.terminal.encode_key(pane.pty_generation, key),
+        },
+    )
 }
 
 fn forward_key_release(state: &mut State, key: KeyEvent) {
@@ -258,6 +278,7 @@ fn forward_keyboard_input(
     ctx: &mut Context<AppRoot>,
     source: PaneId,
     typing: bool,
+    printable: Option<char>,
     mut encode: impl FnMut(&mut Pane, Option<TerminalKeyModes>) -> Option<Vec<u8>>,
 ) -> Update {
     if crate::ops::spatial::is_preview(&ctx.state, source) {
@@ -282,6 +303,7 @@ fn forward_keyboard_input(
         crate::ops::focus::acknowledge_pane_input(&mut ctx.state, source);
     }
     let mut repaint = false;
+    let mut sent_to_source = false;
     for id in synchronized_key_targets(&ctx.state, source) {
         let local = pane_is_local(&ctx.state, id);
         let scratch = crate::scratchpad::contains(&ctx.state, id);
@@ -294,6 +316,7 @@ fn forward_keyboard_input(
         };
         if let Some(client) = client {
             if let Some(bytes) = encode(pane, None) {
+                sent_to_source |= typing && !local && id == source;
                 send_or_queue_bytes(pane, &client, id, local, bytes);
                 if typing && pane.terminal.set_scrollback(0) {
                     repaint = true;
@@ -304,10 +327,42 @@ fn forward_keyboard_input(
             repaint = true;
         }
     }
-    if repaint {
-        Update::full()
-    } else {
-        Update::none()
+    let mut arm_timeout = None;
+    if sent_to_source
+        && ctx.state.config.remote.predictive_echo != crate::config::PredictiveEcho::Never
+    {
+        let state = &mut ctx.state;
+        if let Some(ch) = printable
+            && let Some(target) = crate::pane::predictive_echo::eligible_target(state)
+            && target.pane_id == source
+            && let Some(pane) = state.attachment.find_pane_mut(source)
+        {
+            let outcome = state.predictive_echo.on_printable_key(
+                target,
+                state.config.remote.predictive_echo,
+                ch,
+                &pane.terminal,
+                std::time::Instant::now(),
+            );
+            repaint |= outcome.view_changed;
+            arm_timeout = outcome.arm_timeout;
+        } else {
+            repaint |= state.predictive_echo.reset();
+        }
+    }
+    let command = arm_timeout.map(|seq| {
+        ctx.link().command_after(
+            crate::pane::predictive_echo::PENDING_TIMEOUT,
+            move |link: CommandLink<crate::Msg>| {
+                link.send(crate::Msg::PredictiveEchoTimeout(seq));
+            },
+        )
+    });
+    match (repaint, command) {
+        (true, Some(command)) => Update::full_with_command(command),
+        (true, None) => Update::full(),
+        (false, Some(command)) => Update::command_only(command),
+        (false, None) => Update::none(),
     }
 }
 
@@ -359,6 +414,9 @@ fn send_pane_bytes_inner(
     if !scratch {
         ctx.state.current_mut().engaged = true;
     }
+    if !local {
+        ctx.state.predictive_echo.invalidate(id);
+    }
     let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, id, local) else {
         return Ok(());
     };
@@ -409,7 +467,12 @@ pub(crate) fn handle_pane_input(
             if ctx.state.mode != crate::state::Mode::Normal {
                 return Update::none();
             }
-            return forward_keyboard_input(ctx, id, true, |_, _| Some(input.bytes.to_vec()));
+            let printable = (input.bytes.len() == 1)
+                .then(|| input.bytes[0] as char)
+                .filter(|&ch| crate::pane::predictive_echo::is_simple_printable(ch));
+            return forward_keyboard_input(ctx, id, true, printable, |_, _| {
+                Some(input.bytes.to_vec())
+            });
         }
         TerminalInputKind::Paste => return paste_pane_bytes(ctx, id, input.bytes.to_vec()),
         TerminalInputKind::FocusIn | TerminalInputKind::FocusOut => {}
@@ -473,9 +536,10 @@ pub(crate) fn prepare_pane_paste_in_namespace(
     }
     let acknowledged =
         crate::ops::focus::acknowledge_pane_input_in_namespace(&mut ctx.state, id, local);
+    let cleared = ctx.state.predictive_echo.reset();
     let scrolled = find_pane_in_namespace_mut(&mut ctx.state, id, local)
         .is_some_and(|pane| pane.terminal.set_scrollback(0));
-    Ok((client, acknowledged || scrolled))
+    Ok((client, acknowledged || cleared || scrolled))
 }
 
 pub(crate) fn paste_pane_bytes(ctx: &mut Context<AppRoot>, id: PaneId, bytes: Vec<u8>) -> Update {
@@ -588,7 +652,8 @@ pub(crate) fn handle_pane_mouse(
     let acknowledged = matches!(
         event.kind,
         MouseKind::Down(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
-    ) && crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
+    ) && (crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id)
+        | ctx.state.predictive_echo.reset());
     // Forwarded activity also means the pointer is over this pane, so re-apply the hover policy.
     let hover = crate::ops::focus::hover_focus_pane(ctx, id, event.mods);
     let hover = if acknowledged { Update::full() } else { hover };
@@ -684,7 +749,8 @@ pub(crate) fn scroll_pane_in_namespace(
     local: bool,
     offset: usize,
 ) -> Update {
-    let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
+    let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id)
+        | (offset > 0 && ctx.state.predictive_echo.reset());
     let pane = input_screen_mut(&mut ctx.state, id, local);
     let scrolled = pane.is_some_and(|pane| pane.terminal.set_scrollback(offset));
     finish_pane_scroll(ctx, id, offset, acknowledged, scrolled)

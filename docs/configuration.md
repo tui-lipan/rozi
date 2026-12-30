@@ -122,6 +122,7 @@ session's panes.
 | `session.resurrect`, `session.resurrect_foreground`, `session.resurrect_agents`, `session.resurrect_programs`, `session.allow_takeover` | Session servers started after the change. |
 | `logging.*` | Session servers started after the change. |
 | `remote.reconnect_on_launch` | Next client launch. |
+| `remote.predictive_echo` | Immediately in this window. |
 | Other `remote.*` settings | New SSH connections. |
 | `rules` | New pane spawns that carry a command. |
 | `services` | On reload. Changed services restart, removed services stop, and unchanged services keep running. |
@@ -793,6 +794,7 @@ See [Sessions](sessions.md).
 | `server_alive_count_max` | integer | `3` | Minimum `1`. |
 | `install` | string | `"prompt"` | Whether to install rozi on the remote host: `"prompt"`, `"always"`, or `"never"`. Noninteractive runs never install. |
 | `batch_mode` | bool | `false` | When `true`, refuses SSH prompts. By default, a running client answers them in a dialog. See [Remote sessions](remote.md#prompts-inside-the-ui). |
+| `predictive_echo` | string | `"never"` | [Show predicted characters](remote.md#predictive-local-echo) in remote sessions. Choose `"never"`, `"auto"` for slow connections, or `"always"` for any connection. |
 
 ### `[remote.hosts.<alias>]`
 

@@ -585,6 +585,27 @@ pub(crate) fn badge_role_color(theme: &Theme, color: BadgeColor) -> Color {
     }
 }
 
+/// The light on a pane that receives a request or an answer: the theme color furthest from
+/// `border_active`, which lights the sending pane. `info` alone would not do, since many themes use
+/// their accent for it. Status colors other than `info` are left out, so an arriving message never
+/// looks like a blocked, failed or finished agent.
+pub(crate) fn handoff_receive_color(theme: &Theme) -> Color {
+    let Some(sending) = theme.border_active.to_rgb() else {
+        return theme.status.info;
+    };
+    let distance = |color: Color| {
+        color.to_rgb().map(|color| {
+            let square = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
+            square(color.0, sending.0) + square(color.1, sending.1) + square(color.2, sending.2)
+        })
+    };
+    let icons = &theme.file_icons;
+    [theme.status.info, icons.cyan, icons.blue, icons.purple]
+        .into_iter()
+        .max_by_key(|color| distance(*color))
+        .unwrap_or(theme.status.info)
+}
+
 /// Readable peak color for an unfocused pane alert border.
 pub(crate) fn pane_frame_alert_foreground(theme: &Theme, color: BadgeColor) -> Color {
     readable_chrome_color(
@@ -821,6 +842,20 @@ mod tests {
         assert!(!chrome_color_animates(Color::Black));
         assert!(!chrome_color_animates(Color::Indexed(14)));
         assert!(chrome_color_animates(Color::Rgb(0, 255, 255)));
+    }
+
+    /// Many presets use their accent as `info`, which would light both panes of a handoff alike.
+    #[test]
+    fn a_receiving_pane_lights_apart_from_a_sending_one_in_every_preset() {
+        for name in tui_lipan::style::presets::PRESET_NAMES {
+            let theme = tui_lipan::style::presets::preset_by_name(name).unwrap();
+            let sending = theme.border_active.to_rgb().unwrap();
+            let receiving = handoff_receive_color(&theme).to_rgb().unwrap();
+            let apart = u32::from(sending.0.abs_diff(receiving.0))
+                + u32::from(sending.1.abs_diff(receiving.1))
+                + u32::from(sending.2.abs_diff(receiving.2));
+            assert!(apart >= 60, "{name}: {sending:?} and {receiving:?}");
+        }
     }
 
     #[test]

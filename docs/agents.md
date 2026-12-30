@@ -725,10 +725,12 @@ budget, including their prompts. A reply that exceeds the remaining budget is re
 ### Watch agents talk
 
 A pane's title shows its agent's open requests after its name: `Codex 2 →2` for two it asked and
-waits on, `←1` for one it was asked. When a request is delivered or answered, light runs outward along the border from the marks of
-the pane that sent it, then inward into the marks of the pane that received it. When only one of
-the two panes is on screen, it lights at once. Turn this off with `animations.agent_handoff`. A run that answered a request leaves no
-Done mark, sound, or notification, since its answer went to the agent that asked.
+waits on, `←1` for one it was asked. When a request is delivered or answered, light runs outward
+along the border from the marks of the pane that sent it in your theme's accent color, and a moment
+later inward into the marks of the pane that received it in a second color. When only one of the two
+panes is on screen, it lights at once. Turn this off with `animations.agent_handoff`. A run that
+answered a request leaves no Done mark, sound, or notification, since its answer went to the agent
+that asked.
 
 An agent that ends its turn while it waits for replies, with `ask --wait` or `await` in the
 background, is not done yet. It is listed as **Working** with **Awaiting 3 replies**, and gets no

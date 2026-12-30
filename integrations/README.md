@@ -45,3 +45,7 @@ it, instead of what the terminal shows. It needs a rozi with the `agent-replies`
 
 In Codex, review the hook through `/hooks` before using it. A running client loads the hook the
 next time it starts.
+
+For Claude Code, the Stop hook also checks the last 1 MiB of the transcript named by the hook
+for rozi requests in the turn. It reports their IDs with the reply. A missing or unreadable
+transcript leaves the reply intact.

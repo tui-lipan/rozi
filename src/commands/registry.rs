@@ -626,9 +626,9 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
                 directional_row_applies(action, state)
             }
             Action::FlipSplit => can_flip_focused_split(state),
-            Action::SwitchWorkspace(index) => other_workspace(state, index),
+            Action::SwitchWorkspace(index) => workspace_row_applies(state, index),
             Action::MoveToWorkspace(index) => {
-                other_workspace(state, index)
+                workspace_row_applies(state, index)
                     && focused_pane(state).is_some()
                     && state.can_take_workspace(index)
             }
@@ -673,9 +673,27 @@ fn can_flip_focused_split(state: &State) -> bool {
         && focused_pane(state).is_some_and(|pane| tiled.contains(&pane.id))
 }
 
-fn other_workspace(state: &State, index: usize) -> bool {
+/// Whether the palette offers workspace `index` as somewhere to go: one in use, or the next empty
+/// one. Two rows for each of the nine would bury every other match for "workspace" or "move".
+fn workspace_row_applies(state: &State, index: usize) -> bool {
     let current = state.current();
-    index != current.active_workspace && index < current.workspaces.len()
+    let in_use = |workspace: &crate::state::Workspace| {
+        workspace.visible_count() > 0
+            || workspace.window.is_some()
+            || workspace
+                .name
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+    };
+    let next_empty = || {
+        (0..current.workspaces.len())
+            .find(|&slot| slot != current.active_workspace && !in_use(&current.workspaces[slot]))
+    };
+    index != current.active_workspace
+        && current
+            .workspaces
+            .get(index)
+            .is_some_and(|workspace| in_use(workspace) || next_empty() == Some(index))
 }
 
 /// The display chord for a built-in command's first current binding (e.g. `ctrl+a e`), read live
@@ -1820,6 +1838,32 @@ mod tests {
 
         state.scratch_visible = true;
         assert!(!palette_visible(Action::SwitchWorkspace(2), &state));
+    }
+
+    #[test]
+    fn workspace_rows_stop_at_the_next_empty_one() {
+        let offered = |state: &State| -> Vec<usize> {
+            (0..state.current().workspaces.len())
+                .filter(|&index| palette_visible(Action::SwitchWorkspace(index), state))
+                .collect()
+        };
+        let mut state = State::new(Config::default(), Theme::default());
+        assert_eq!(
+            offered(&state),
+            [1],
+            "a fresh session still has somewhere to go"
+        );
+
+        // A name or a pane puts a workspace in use, and the gap before them is the next empty one.
+        state.current_mut().workspaces[4].name = Some("api".to_string());
+        state.current_mut().workspaces[6]
+            .panes
+            .push(Pane::new(9, 100, FloatRect::default()));
+        assert_eq!(offered(&state), [1, 4, 6]);
+
+        // A pane on its way out no longer counts.
+        state.current_mut().workspaces[6].panes[0].closing = true;
+        assert_eq!(offered(&state), [1, 4]);
     }
 
     /// Leaving the client is one action reached by both `q` and the tmux `d`.

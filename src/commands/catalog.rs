@@ -1261,8 +1261,8 @@ pub(super) const WORKSPACE_SHIFT_SYMBOLS: [&str; 9] = ["!", "@", "#", "$", "%", 
 
 /// Whether the command palette offers a command id, and when.
 ///
-/// Workspace switches and moves are nine rows each, so they answer a query without filling the
-/// list. Relocating a whole workspace stays on its keys.
+/// Workspace switches and moves answer a query without filling the list. Relocating a whole
+/// workspace stays on its keys.
 pub(crate) fn palette_listing(id: &str) -> PaletteListing {
     if let Some(action) = workspace_command_action(id) {
         return match action {

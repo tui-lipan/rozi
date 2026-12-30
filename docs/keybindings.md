@@ -219,7 +219,8 @@ These actions are available in the command palette unless noted, and you can bin
 
 Some commands appear in the palette only once you type: focusing, moving or swapping a pane in a
 direction, flipping a split, and switching or moving a pane to a workspace. You can find a workspace
-by its number or its name.
+by its number or its name. The palette offers the workspaces that have panes or a name, and the next
+empty one.
 
 `reload-extensions` is not in the command palette. Bind it under `[keys]`, or run it with `rozi run-action reload-extensions`.
 

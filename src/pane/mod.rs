@@ -763,6 +763,15 @@ impl TerminalPane {
             return None;
         }
         let modes = self.screen_handle().key_modes();
+        self.encode_key_with_modes(key, modes)
+    }
+
+    /// Keep a view's press/release pairs together even when another view shares its screen.
+    fn encode_key_with_modes(
+        &mut self,
+        key: tui_lipan::KeyEvent,
+        modes: tui_lipan::TerminalKeyModes,
+    ) -> Option<Vec<u8>> {
         if !modes.kitty_keyboard.report_event_types {
             self.clear_held_keys();
             return tui_lipan::key_event_to_bytes(key, modes);

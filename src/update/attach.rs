@@ -120,6 +120,9 @@ pub(super) fn bind_attached_pane_backends(
         });
     for meta in panes {
         if let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, meta.pane_id, false) {
+            if pane.linked.is_some() {
+                continue;
+            }
             apply_pane_meta(pane, &meta, program_titles);
         }
         let attachment = ctx.state.current_mut();
@@ -237,7 +240,11 @@ pub(crate) fn spawn_state_panes_on_session(
     let mut next_generation = ctx.state.current().next_pty_generation;
     let mut replay_inserts: Vec<((crate::pane::id::PaneId, u64), String)> = Vec::new();
     for workspace in &mut ctx.state.current_mut().workspaces {
-        for pane in workspace.panes.iter_mut().filter(|pane| !pane.closing) {
+        for pane in workspace
+            .panes
+            .iter_mut()
+            .filter(|pane| !pane.closing && pane.linked.is_none())
+        {
             if pane.opening_animation.is_none() {
                 pane.begin_open_animation(animation_config);
             }

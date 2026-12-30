@@ -315,7 +315,7 @@ pub(crate) fn can_restore_pane_size(
 ) -> bool {
     !crate::pane::lifecycle::pane_is_local(state, id)
         && crate::pane::lifecycle::find_pane(state, id)
-            .is_some_and(|pane| pane.terminal.borrowed.is_some())
+            .is_some_and(|pane| pane.linked.is_none() && pane.terminal.borrowed.is_some())
         && state
             .current()
             .shared
@@ -454,7 +454,10 @@ pub(crate) fn publish_drag(
     if ctx.state.scratch_visible || !ctx.state.current().session_attached {
         return;
     }
-    if !ctx.state.is_controller() {
+    if !ctx.state.is_controller()
+        || crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, false)
+            .is_none_or(|pane| pane.linked.is_some())
+    {
         return;
     }
     let Some(client) = ctx.state.current().session_client.clone() else {
@@ -574,15 +577,15 @@ pub(crate) fn flush_layout_commit(ctx: &mut Context<AppRoot>) {
         bounds.w.round().max(1.0) as u16,
         bounds.h.round().max(1.0) as u16,
     );
-    let layout = crate::layout::shared::shared_layout_from_state(&ctx.state, canvas);
+    let layout = crate::layout::shared::live_layout_from_state(&ctx.state, canvas);
     let live = layout_gesture_active(&ctx.state);
     commit_layout_document(&mut ctx.state, layout, live);
 }
 
-/// Publish the exact document an edit produced, after its local reconciliation.
+/// Publish the native part of an edit after its local reconciliation.
 pub(crate) fn commit_layout_document(
     state: &mut crate::state::State,
-    layout: crate::layout::shared::SharedLayout,
+    mut layout: crate::layout::shared::SharedLayout,
     live: bool,
 ) {
     if !state.current().session_attached || !state.is_controller() {
@@ -600,6 +603,7 @@ pub(crate) fn commit_layout_document(
     {
         return;
     }
+    layout.strip_linked_tiles(state);
     let canvas = (layout.canvas_cols, layout.canvas_rows);
     let Some(shared) = state.current_mut().shared.as_mut() else {
         return;
@@ -608,7 +612,6 @@ pub(crate) fn commit_layout_document(
     // pane geometry are the main view's: the server keeps those whatever a window sends. Compare
     // and send them as the document has them, or every revision from another writer would look
     // like a change here and two windows would commit in answer to each other without end.
-    let mut layout = layout;
     if shared.window.is_some()
         && let Some(document) = shared.last_committed_layout.as_ref()
     {

@@ -612,9 +612,6 @@ impl Component for AppRoot {
     }
 
     fn on_viewport_changed(&mut self, _viewport: Rect, ctx: &mut Context<Self>) -> Update {
-        if ctx.state.linked.visible {
-            crate::update::session::presentation::sync_background(ctx);
-        }
         #[cfg(all(unix, feature = "native-pane"))]
         let update = crate::ops::native_panes::sync(ctx);
         #[cfg(not(all(unix, feature = "native-pane")))]

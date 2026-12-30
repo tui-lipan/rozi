@@ -26,7 +26,9 @@ pub(super) fn validate(state: &State, request: &ControlRequest) -> Result<(), Co
         ));
     }
     let pane = crate::pane::lifecycle::find_pane_in_namespace(state, caller.pane_id, false);
-    if !pane.is_some_and(|pane| pane.pty_generation == caller.generation && !pane.closing) {
+    if !pane.is_some_and(|pane| {
+        pane.pty_generation == caller.generation && !pane.closing && pane.linked.is_none()
+    }) {
         return Err(ControlResponse::error_with(
             ControlErrorCode::StaleReference,
             "the verified caller pane was replaced or removed",

@@ -21,6 +21,7 @@ use crate::ops::search::open_search;
 use crate::ops::theme::open_theme_picker;
 use crate::ops::user_command;
 use crate::pane::lifecycle::{find_pane, spawn_floating_pane_at_cursor, spawn_pane};
+use crate::pane::pty_events::input::{input_screen, linked_client, linked_tile};
 use crate::state::Mode;
 
 /// Read the system clipboard and send it to the focused pane's PTY, bracketed-paste wrapped so
@@ -40,6 +41,17 @@ pub(crate) fn paste_into_pane(ctx: &mut Context<AppRoot>, id: crate::pane::id::P
     use tui_lipan::host::{ClipboardFormat, ClipboardSelection};
 
     let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    if let Some(link) = linked_tile(&ctx.state, id, local)
+        && let Err(reason) = linked_client(&ctx.state, link)
+    {
+        return crate::pane::pty_events::notify_on(
+            ctx,
+            crate::state::ToastChannel::InputState,
+            None,
+            reason,
+        )
+        .update();
+    }
     let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
         .filter(|pane| !pane.closing)
     else {
@@ -107,7 +119,10 @@ pub(crate) fn paste_clipboard_answer(
     if ctx.state.runtime_epoch != epoch && !(local && crate::scratchpad::contains(&ctx.state, id)) {
         return Update::none();
     }
-    let allowed = ctx.state.pane_input_block_reason().is_none();
+    let allowed = match linked_tile(&ctx.state, id, local) {
+        Some(link) => linked_client(&ctx.state, link).is_ok(),
+        None => ctx.state.pane_input_block_reason().is_none(),
+    };
     let ready = {
         let Some(pane) =
             crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
@@ -139,11 +154,10 @@ fn drain_ready_pane_inputs(
                 deliver_clipboard_paste(ctx, id, local, generation, content)
             }
             crate::pane::pty_events::ReadyPaneInput::Bytes(bytes) => {
-                if let Some(client) = ctx.state.pty_client_in_namespace(id, local)
-                    && crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
-                        .is_some_and(|pane| pane.pty_generation == generation && !pane.closing)
+                if crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
+                    .is_some_and(|pane| pane.pty_generation == generation && !pane.closing)
                 {
-                    client.send_input(id, generation, local, bytes);
+                    let _ = crate::pane::pty_events::send_pane_bytes_now(ctx, id, local, bytes);
                 }
                 Update::none()
             }
@@ -160,11 +174,11 @@ fn deliver_clipboard_paste(
     generation: u64,
     content: tui_lipan::host::ServiceResult<Option<tui_lipan::ClipboardContent>>,
 ) -> Update {
-    let Some(pane) = crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
-        .filter(|pane| pane.pty_generation == generation && !pane.closing)
-    else {
+    if !crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local)
+        .is_some_and(|pane| pane.pty_generation == generation && !pane.closing)
+    {
         return Update::none();
-    };
+    }
     let content = match content {
         Ok(Some(content)) => content,
         Ok(None) => return Update::none(),
@@ -190,6 +204,9 @@ fn deliver_clipboard_paste(
     if text.is_empty() {
         return Update::none();
     }
+    let Some(pane) = input_screen(&ctx.state, id, local) else {
+        return Update::none();
+    };
     let modes = pane.terminal.screen_handle().key_modes();
     if let Err(err) =
         crate::pane::pty_events::send_pane_bytes_now(ctx, id, local, encode_paste(&text, modes))
@@ -296,6 +313,7 @@ fn navigation_key(direction: Direction) -> KeyEvent {
 /// focus/workspace-switch/copy/search/palette/theme and terminal input stay local and are allowed.
 pub(crate) fn is_layout_mutating(state: &crate::state::State, action: Action) -> bool {
     match action {
+        Action::Close if state.focused_link().is_some() => false,
         Action::Spawn
         | Action::SpawnFloat
         | Action::Split(_)
@@ -366,6 +384,8 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::PreviousSession
                 | Action::Jump(_)
                 | Action::OpenAgentPane
+                | Action::LinkPane
+                | Action::GoToLinkedSource
                 | Action::OpenLinkedWorkspace
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
@@ -707,7 +727,9 @@ fn dispatch_action(
         Action::Jump(forward) => crate::ops::focus::jump(ctx, forward),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPane => crate::ops::context_menu::agents::open_picker(ctx),
-        Action::OpenLinkedWorkspace => crate::ops::linked::open(ctx),
+        Action::LinkPane => crate::ops::linked::open(ctx),
+        Action::GoToLinkedSource => crate::ops::linked::jump(ctx),
+        Action::OpenLinkedWorkspace => crate::ops::linked::show(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
         Action::OpenAgentConversations => crate::ops::agent_conversations::open(ctx),
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
@@ -908,6 +930,8 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenPorts
             | Action::OpenAgentPane
             | Action::OpenAgentPicker
+            | Action::LinkPane
+            | Action::GoToLinkedSource
             | Action::OpenLinkedWorkspace
             | Action::OpenAgentConversations
             | Action::OpenAgentPeers

@@ -1,4 +1,4 @@
-//! Shared vocabulary for a client's grid and the named arrangements a session keeps.
+//! Shared vocabulary for linked tiles and the named sets of links a session keeps.
 //! Neither form contains terminal data or instructions to connect to another host.
 
 use crate::pane::id::PaneId;
@@ -54,7 +54,7 @@ pub enum LinkedAction {
     Remove {
         reference: LinkedPaneRef,
     },
-    /// Publish this client's current grid, or an explicit ordered set of pane references.
+    /// Publish remembered links or an explicit ordered set of pane references.
     Save {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,10 +84,10 @@ pub enum LinkedTarget {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct LinkedReport {
     pub links: Vec<LinkedPaneRef>,
-    /// Present when reading or editing this UI's own grid.
+    /// Whether the active workspace contains linked tiles. Returned by the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
-    /// The named grids on this session, returned by `saved` and `delete`.
+    /// The named sets of links on this session, returned by `saved` and `delete`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Vec<String>>,
 }

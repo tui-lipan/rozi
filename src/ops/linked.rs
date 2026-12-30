@@ -1,25 +1,30 @@
-//! Navigation is local. Only a deliberate typing or fit request reaches a pane's server.
+//! Linked panes are normal workspace placements owned by the UI. Only the source
+//! attachment owns terminal state. Adding or removing a tile never starts or kills a PTY.
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
-use crate::control::LinkedPaneRef;
-use crate::msg::{LinkedInput, LinkedMsg};
-use crate::state::{LinkedGrid, LinkedWorkspace, Mode, State};
+use crate::control::{LinkedPaneRef, MAX_LINKED_PANES};
+use crate::layout::anim::GeometryAnimation;
+use crate::msg::LinkedMsg;
+use crate::pane::id::PaneId;
+use crate::pane::pty_events::notify_info;
+use crate::state::{Attachment, LinkedWorkspace, Mode, Pane, State};
 
-pub(crate) const GRID_KEYS: &str = "rozi-linked-keys";
-pub(crate) const INPUT: &str = "rozi-linked-input";
 pub(crate) const PICKER: &str = "rozi-link-pane";
 
+pub(crate) fn session_label(state: &State, source: &Attachment) -> String {
+    crate::state::AgentPickerTab::Session {
+        session: source
+            .session_name
+            .clone()
+            .unwrap_or_else(|| "Temporary".into()),
+        target: source.remote_target.clone(),
+    }
+    .label(state)
+}
+
 pub(crate) fn request_focus(ctx: &mut Context<AppRoot>) {
-    let linked = &ctx.state.linked;
-    let key = if linked.picking {
-        PICKER
-    } else if linked.typing.is_some() {
-        INPUT
-    } else {
-        GRID_KEYS
-    };
-    super::focus::focus_key(ctx, key);
+    super::focus::focus_key(ctx, PICKER);
 }
 
 pub(crate) fn can_open(state: &State) -> bool {
@@ -27,6 +32,7 @@ pub(crate) fn can_open(state: &State) -> bool {
         && !state.scratch_visible
         && !state.popup_is_present()
         && !state.has_modal_overlay()
+        && state.current().session_attached
 }
 
 pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
@@ -34,240 +40,169 @@ pub(crate) fn open(ctx: &mut Context<AppRoot>) -> Update {
         return Update::none();
     }
     super::linked_store::restore_links(ctx);
-    let linked = &mut ctx.state.linked;
-    linked.visible = true;
-    linked.selected = linked.selected.min(linked.links.len().saturating_sub(1));
-    linked.picking = linked.links.is_empty();
+    ctx.state.linked.picking = true;
     request_focus(ctx);
     Update::full()
 }
 
 pub(crate) fn dismiss(ctx: &mut Context<AppRoot>) {
-    release_fit(&mut ctx.state);
-    stop_typing(&mut ctx.state);
-    ctx.state.linked.visible = false;
     ctx.state.linked.picking = false;
 }
 
-pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
-    if !ctx.state.linked.visible {
+/// Do not display a second copy beside its own source.
+pub(crate) fn already_here(state: &State, link: &LinkedPaneRef) -> bool {
+    let a = state.current();
+    a.active_workspace_ref().panes.iter().any(|p| {
+        !p.closing
+            && (p.linked.as_ref() == Some(link)
+                || (a.session_instance.as_ref() == Some(&link.session_instance)
+                    && LinkedWorkspace::matches_pane(link, p)))
+    })
+}
+
+fn place(ctx: &mut Context<AppRoot>, link: &LinkedPaneRef) -> Option<PaneId> {
+    if already_here(&ctx.state, link) {
+        return None;
+    }
+    let label = ctx
+        .state
+        .linked_screen(link)
+        .ok()
+        .map(|(_, source, _)| session_label(&ctx.state, source))
+        .unwrap_or_else(|| format!("Pane {}", link.pane_id));
+    let viewport = ctx.viewport();
+    let state = &mut ctx.state;
+    let next = state.current().next_pane_id;
+    let id = state.linked.allocate_id(next)?;
+    let bounds = state.canvas_bounds_from_terminal_viewport(viewport);
+    let top_gap = state.workspace_top_gap();
+    let tile_gap = state.tile_gap();
+    let split = crate::layout::SplitRule::LongerSide(state.config.layout.split_width_multiplier);
+    let mut tile = Pane::new(
+        id,
+        0,
+        crate::layout::geometry::default_floating_rect(bounds, id),
+    );
+    tile.linked = Some(link.clone());
+    tile.identity.custom_title = Some(label);
+    tile.opening = false;
+    tile.terminal_active = true;
+    tile.pty_generation = link.launch;
+    tile.terminal.bind_session(id, link.launch);
+    tile.terminal.cols = 0;
+    tile.terminal.rows = 0;
+    let workspace = state.current_mut().active_workspace_mut();
+    let previous = workspace.focused_pane;
+    for other in &mut workspace.panes {
+        other.fullscreen = false;
+    }
+    workspace.panes.push(tile);
+    crate::layout::place_spawned_pane(workspace, id, previous, bounds, top_gap, tile_gap, split);
+    state.begin_pane_event(GeometryAnimation::Spawn);
+    super::focus::focus_pane(state, id);
+    super::focus::request_pane_focus(ctx, id);
+    Some(id)
+}
+
+pub(super) fn add(
+    ctx: &mut Context<AppRoot>,
+    link: LinkedPaneRef,
+) -> std::result::Result<(), &'static str> {
+    if !ctx.state.linked.links.contains(&link) {
+        if ctx.state.linked.links.len() >= MAX_LINKED_PANES {
+            return Err("Remove a link before adding another (64 links maximum)");
+        }
+        ctx.state.linked.links.push(link.clone());
+        super::linked_store::remember(ctx);
+    }
+    place(ctx, &link);
+    Ok(())
+}
+
+pub(crate) fn show(ctx: &mut Context<AppRoot>) -> Update {
+    if !can_open(&ctx.state) {
+        return Update::none();
+    }
+    super::linked_store::restore_links(ctx);
+    if ctx.state.linked.links.is_empty() {
+        return open(ctx);
+    }
+    for link in ctx.state.linked.links.clone() {
+        place(ctx, &link);
+    }
+    Update::full()
+}
+
+/// Hide only the placements in this workspace. The remembered set is reusable.
+pub(super) fn hide(ctx: &mut Context<AppRoot>, only: Option<&LinkedPaneRef>) {
+    let ids: Vec<_> = ctx
+        .state
+        .current()
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .filter(|p| {
+            !p.closing
+                && p.linked
+                    .as_ref()
+                    .is_some_and(|l| only.is_none_or(|o| o == l))
+        })
+        .map(|p| p.id)
+        .collect();
+    for id in ids {
+        // The usual close path sets this before picking the next focus. Without it
+        // the last tile in an otherwise empty workspace can select itself.
+        if let Some(tile) = crate::pane::lifecycle::find_pane_mut(&mut ctx.state, id) {
+            tile.closing = true;
+        }
+        crate::pane::lifecycle::namespace::remove_pane(&mut ctx.state, id);
+    }
+    super::focus::request_current_pane_focus(ctx);
+}
+
+pub(crate) fn forget(ctx: &mut Context<AppRoot>, link: &LinkedPaneRef) {
+    ctx.state.linked.links.retain(|l| l != link);
+    super::linked_store::remember(ctx);
+}
+
+pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: LinkedMsg) -> Update {
+    if ctx.state.modal_overlay() != Some("link-pane") {
         return Update::none();
     }
     dismiss(ctx);
+    match msg {
+        LinkedMsg::Add(link) => {
+            if let Err(why) = ctx
+                .state
+                .linked_screen(&link)
+                .map(|_| ())
+                .and_then(|_| add(ctx, link))
+            {
+                notify_info(ctx, why);
+            }
+        }
+        LinkedMsg::CancelPick => {}
+    }
     super::focus::request_current_pane_focus(ctx);
     Update::full()
 }
 
-fn stop_typing(state: &mut State) {
-    if let Some(epoch) = state.linked.typing.take()
-        && let Some(link) = state.linked.selected().cloned()
-        && let Some(source) = state.attachment_for_epoch_mut(epoch)
-        && source.session_instance.as_ref() == Some(&link.session_instance)
-        && let Some(pane) = source.find_pane_mut(link.pane_id)
-        && LinkedWorkspace::matches_pane(&link, pane)
-    {
-        pane.terminal.clear_held_keys();
-    }
-}
-
-fn release_fit(state: &mut State) {
-    if let Some((epoch, link)) = state.linked.fit.take()
-        && let Ok((id, source, _)) = state.linked_screen(&link)
-        && id == epoch
-        && let Some(client) = &source.session_client
-    {
-        client.release_pane_fit(link.pane_id, link.generation);
-    }
-}
-
-/// A permission loss or disconnect must not leave the UI in an armed state.
-pub(crate) fn sync(ctx: &mut Context<AppRoot>) -> bool {
-    if let Some((epoch, link)) = &ctx.state.linked.fit
-        && !ctx
-            .state
-            .linked_screen(link)
-            .is_ok_and(|(id, source, pane)| id == *epoch && LinkedWorkspace::can_fit(source, pane))
-    {
-        // The server ends a fit on disconnect, revocation and exit.
-        ctx.state.linked.fit = None;
-    }
-    let state = &ctx.state;
-    let Some(epoch) = state.linked.typing else {
-        return false;
-    };
-    if state
-        .linked
-        .selected()
-        .and_then(|link| state.linked_screen(link).ok())
-        .is_some_and(|(id, source, pane)| id == epoch && LinkedWorkspace::can_type(source, pane))
-        && state.modal_overlay() == Some("linked-workspace")
-    {
-        return false;
-    }
-    stop_typing(&mut ctx.state);
-    if ctx.state.modal_overlay() == Some("linked-workspace") {
-        request_focus(ctx);
-    }
-    true
-}
-
-fn toggle_fit(ctx: &mut Context<AppRoot>) {
-    if ctx.state.linked.fit.is_some() {
-        release_fit(&mut ctx.state);
-        return;
-    }
-    let linked = &ctx.state.linked;
-    let Some(link) = linked.selected() else {
-        return;
-    };
-    let Ok((epoch, source, pane)) = ctx.state.linked_screen(link) else {
-        return;
-    };
-    let viewport = ctx.viewport();
-    let (cols, rows) = LinkedGrid::new(linked, viewport.w, viewport.h).inner();
-    if cols < 20 || rows < 5 {
-        crate::pane::pty_events::notify_info(ctx, "Fit needs a tile at least 20 columns by 5 rows");
-        return;
-    }
-    if LinkedWorkspace::can_fit(source, pane)
-        && pane.terminal.borrowed.is_none()
-        && let Some(client) = &source.session_client
-        && client.fit_pane(link.pane_id, link.generation, cols.min(500), rows.min(200))
-    {
-        ctx.state.linked.fit = Some((epoch, link.clone()));
-    }
-}
-
-pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: LinkedMsg) -> Update {
-    use LinkedMsg::*;
-    if !matches!(
-        ctx.state.modal_overlay(),
-        Some("linked-workspace" | "link-pane")
-    ) {
-        return Update::none();
-    }
-    if ctx.state.linked.picking {
-        match msg {
-            CancelPick if ctx.state.linked.links.is_empty() => return close(ctx),
-            CancelPick => {}
-            Add(link)
-                if ctx.state.linked.links.len() < crate::control::MAX_LINKED_PANES
-                    && !ctx.state.linked.links.contains(&link)
-                    && ctx.state.linked_screen(&link).is_ok() =>
-            {
-                let linked = &mut ctx.state.linked;
-                linked.selected = linked.links.len();
-                linked.links.push(link);
-                super::linked_store::remember(ctx);
-            }
-            _ => return Update::none(),
-        }
-        ctx.state.linked.picking = false;
-        request_focus(ctx);
-        return Update::full();
-    }
-    match msg {
-        Close => return close(ctx),
-        CancelPick | Add(_) => return Update::none(),
-        Input(link, event) => return input(ctx, link, event),
-        Browse => stop_typing(&mut ctx.state),
-        _ if ctx.state.linked.typing.is_some() => return Update::none(),
-        Pick => {
-            release_fit(&mut ctx.state);
-            ctx.state.linked.picking = true;
-        }
-        Select(link) => {
-            let Some(index) = ctx.state.linked.links.iter().position(|l| *l == link) else {
-                return Update::none();
-            };
-            if index != ctx.state.linked.selected {
-                release_fit(&mut ctx.state);
-                ctx.state.linked.selected = index;
-            }
-        }
-        Unlink => {
-            release_fit(&mut ctx.state);
-            let linked = &mut ctx.state.linked;
-            if linked.selected().is_some() {
-                linked.links.remove(linked.selected);
-                linked.selected = linked.selected.min(linked.links.len().saturating_sub(1));
-                super::linked_store::remember(ctx);
-            }
-        }
-        Jump => return jump(ctx),
-        Type => {
-            if let Some(link) = ctx.state.linked.selected()
-                && let Ok((epoch, source, pane)) = ctx.state.linked_screen(link)
-                && LinkedWorkspace::can_type(source, pane)
-            {
-                ctx.state.linked.typing = Some(epoch);
-            }
-        }
-        Fit => toggle_fit(ctx),
-    }
-    request_focus(ctx);
-    Update::full()
-}
-
-fn jump(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(link) = ctx.state.linked.selected().cloned() else {
+pub(crate) fn jump(ctx: &mut Context<AppRoot>) -> Update {
+    let Some(link) = ctx.state.focused_link().cloned() else {
         return Update::none();
     };
     let Ok((epoch, _, _)) = ctx.state.linked_screen(&link) else {
-        return Update::none();
+        notify_info(ctx, "The linked pane is no longer available");
+        return Update::full();
     };
-    dismiss(ctx);
     let mut update = Update::full();
     if epoch != ctx.state.runtime_epoch {
         update = update.merge(super::session::switch_to_parked(ctx, epoch));
     }
-    // Bringing a parked session back reconciles its pending layout first.
     if epoch == ctx.state.runtime_epoch && ctx.state.linked_screen(&link).is_ok() {
         super::focus::focus_pane_anywhere(ctx, link.pane_id);
     }
     update
-}
-
-fn input(ctx: &mut Context<AppRoot>, link: LinkedPaneRef, msg: LinkedInput) -> Update {
-    let state = &mut ctx.state;
-    if state.linked.selected() != Some(&link) {
-        return Update::none();
-    }
-    let Ok((epoch, source, pane)) = state.linked_screen(&link) else {
-        return Update::none();
-    };
-    if Some(epoch) != state.linked.typing || !LinkedWorkspace::can_type(source, pane) {
-        return Update::none();
-    }
-    let Some(source) = state.attachment_for_epoch_mut(epoch) else {
-        return Update::none();
-    };
-    let Some(client) = source.session_client.clone() else {
-        return Update::none();
-    };
-    source.engaged = true;
-    let Some(pane) = source.find_pane_mut(link.pane_id) else {
-        return Update::none();
-    };
-    let bytes = match msg {
-        LinkedInput::Key(key) => pane.terminal.encode_key(link.generation, key),
-        LinkedInput::Text(input) => Some(input.bytes.to_vec()),
-        LinkedInput::Mouse(bytes) => {
-            client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, false);
-            return Update::none();
-        }
-        LinkedInput::Scroll(offset) => {
-            pane.terminal.set_scrollback(offset);
-            return Update::terminal_paint();
-        }
-    };
-    if let Some(bytes) = bytes {
-        client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, true);
-        if pane.terminal.set_scrollback(0) {
-            return Update::terminal_paint();
-        }
-    }
-    Update::none()
 }
 
 #[cfg(test)]
@@ -324,6 +259,7 @@ mod tests {
         + 'static,
     ) {
         crate::test_support::on_deeper_stack(move || {
+            crate::test_support::isolate_user_dirs();
             let _guard = crate::test_support::lock_persisted_state();
             let _saved = crate::test_support::preserve_persisted_state();
             let mut ui = TestBackend::new(AppRoot::default());
@@ -344,11 +280,9 @@ mod tests {
             ));
             let away = attach(&mut source, "remote");
             state.background.insert(42, source);
-            ui.dispatch(Msg::RunAction(crate::input::Action::OpenLinkedWorkspace))
+            ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
                 .unwrap();
             ui.render();
-            key(&mut ui, KeyCode::Enter);
-            key(&mut ui, KeyCode::Char('a'));
             key(&mut ui, KeyCode::Enter);
             let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
             assert!(
@@ -357,7 +291,9 @@ mod tests {
                     && frame.contains("remote@workbox"),
                 "{frame}"
             );
-            assert_eq!(ui.state().linked.links.len(), 2);
+            assert_eq!(ui.state().linked.links.len(), 1);
+            assert!(ui.state().focused_link().is_some());
+            assert!(ui.state().modal_overlay().is_none());
             test(&mut ui, here, away);
         });
     }
@@ -365,7 +301,18 @@ mod tests {
     #[test]
     fn typing_fitting_and_live_output_follow_the_selected_server_even_when_pane_ids_repeat() {
         with_sessions(|ui, here, away| {
-            assert!(away.try_iter().any(|m| matches!(m, ClientOutbound::PresentationInterest(v) if v.iter().any(|i| i.visible && i.pane_id == 1))));
+            let tile = ui.state().focused_pane().unwrap();
+            ui.dispatch(Msg::PaneResize(tile, 47, 24)).unwrap();
+            let traffic: Vec<_> = away.try_iter().collect();
+            assert!(traffic.iter().any(|m| matches!(m, ClientOutbound::PresentationInterest(v) if v.iter().any(|i| i.visible && i.pane_id == 1))));
+            assert!(traffic.iter().any(|m| matches!(
+                m,
+                ClientOutbound::Control(ClientMessage::FitPane {
+                    pane_id: 1,
+                    generation: 3,
+                    ..
+                })
+            )));
             assert_eq!(
                 ui.update_level(Msg::SessionOutput {
                     epoch: 42,
@@ -385,15 +332,6 @@ mod tests {
             ui.render();
             let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
             assert!(frame.contains("remote prompt ready"), "{frame}");
-            key(ui, KeyCode::Char('f'));
-            assert!(away.try_iter().any(|m| matches!(
-                m,
-                ClientOutbound::Control(ClientMessage::FitPane {
-                    pane_id: 1,
-                    generation: 3,
-                    ..
-                })
-            )));
             ui.dispatch(Msg::SessionResized {
                 epoch: 42,
                 pane_id: 1,
@@ -405,7 +343,7 @@ mod tests {
             })
             .unwrap();
             ui.render();
-            key(ui, KeyCode::Char('i'));
+
             key(ui, KeyCode::Char('x'));
             assert!(away.try_iter().any(|m| matches!(
                 m,
@@ -414,11 +352,32 @@ mod tests {
                 }) if bytes == b"x"
             )));
             assert!(!here.try_iter().any(is_input));
-            ui.send_key(KeyEvent::new(KeyCode::Char('g'), KeyMods::CTRL))
+
+            ui.state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .controller = Some(1);
+            for full in [true, false] {
+                ui.dispatch(Msg::RunAction(crate::input::Action::ToggleFullscreen))
+                    .unwrap();
+                ui.render();
+                assert_eq!(ui.state().current().workspaces[0].panes[1].fullscreen, full);
+            }
+            // Followers may remove a private tile without taking the layout lease.
+            ui.state_mut()
+                .current_mut()
+                .shared
+                .as_mut()
+                .unwrap()
+                .controller = Some(2);
+            ui.dispatch(Msg::RunAction(crate::input::Action::Close))
                 .unwrap();
-            ui.render();
-            assert!(ui.state().linked.typing.is_none());
-            key(ui, KeyCode::Char('u'));
+            assert!(ui.state().linked.links.is_empty());
+            assert!(!ui.state().has_linked_panes());
+            assert_eq!(ui.state().focused_pane(), Some(1));
+            assert_eq!(ui.state().background[&42].workspaces[0].panes.len(), 1);
             assert!(away.try_iter().any(|m| matches!(
                 m,
                 ClientOutbound::Control(ClientMessage::ReleasePaneFit {
@@ -426,71 +385,28 @@ mod tests {
                     generation: 3
                 })
             )));
-            assert_eq!(ui.state().linked.links.len(), 1);
-            assert_eq!(ui.state().background[&42].workspaces[0].panes.len(), 1);
-            key(ui, KeyCode::Esc);
-            assert!(!ui.state().linked.visible);
         });
     }
 
     #[test]
-    fn jumping_to_a_parked_source_preserves_the_grid_and_selection() {
+    fn jump_focuses_the_original_pane_and_keeps_the_tile() {
         with_sessions(|ui, _, _| {
-            key(ui, KeyCode::Enter);
-            assert!(!ui.state().linked.visible);
+            let original = ui.state().runtime_epoch;
+            ui.dispatch(Msg::RunAction(crate::input::Action::GoToLinkedSource))
+                .unwrap();
             assert_eq!(ui.state().runtime_epoch, 42);
             assert_eq!(ui.state().focused_pane(), Some(1));
-            ui.dispatch(Msg::RunAction(crate::input::Action::OpenLinkedWorkspace))
-                .unwrap();
-            ui.render();
-            assert!(ui.state().linked.visible);
-            assert_eq!(ui.state().linked.selected, 1);
-            key(ui, KeyCode::Left);
-            key(ui, KeyCode::Enter);
-            assert_eq!(ui.state().current().session_name.as_deref(), Some("local"));
+            assert_eq!(
+                ui.state().background[&original].workspaces[0].panes.len(),
+                2
+            );
         });
     }
 
     #[test]
-    fn reusing_a_pane_id_and_generation_requires_a_new_link() {
-        with_sessions(|ui, _, away| {
-            key(ui, KeyCode::Char('i'));
-            assert_eq!(ui.state().linked.typing, Some(42));
-            let original = ui.state().linked.selected().unwrap().clone();
-            let other = ui.state_mut().background.get_mut(&42).unwrap();
-            other.workspaces[0].panes[0].link_launch = Some(18);
-            ui.dispatch(Msg::Linked(LinkedMsg::Input(
-                original.clone(),
-                LinkedInput::Key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE)),
-            )))
-            .unwrap();
-            assert!(ui.state().linked_screen(&original).is_err());
-            assert!(!ui.state().background_visible(42, 1, 3));
-            assert!(ui.state().linked.typing.is_none());
-            assert!(!away.try_iter().any(is_input));
-            ui.render();
-            key(ui, KeyCode::Char('i'));
-            assert!(ui.state().linked.typing.is_none());
-            key(ui, KeyCode::Char('a'));
-            key(ui, KeyCode::Enter);
-            assert_eq!(ui.state().linked.selected().unwrap().launch, 18);
-            assert!(ui.state().background_visible(42, 1, 3));
-        });
-    }
-
-    #[test]
-    fn locking_or_restarting_a_linked_pane_revokes_input_and_never_targets_its_replacement() {
-        with_sessions(|ui, _, away| {
-            key(ui, KeyCode::Char('i'));
-            assert_eq!(ui.state().linked.typing, Some(42));
-            key(ui, KeyCode::Char('y'));
-            assert!(away.try_iter().any(|m| matches!(
-                m,
-                ClientOutbound::Control(ClientMessage::LinkedInput {
-                    pane_id: 1, generation: 3, launch: 17, bytes, latency_sensitive: true
-                }) if bytes == b"y"
-            )));
-            let original = ui.state().linked.selected().unwrap().clone();
+    fn neither_locked_nor_replaced_sources_receive_input() {
+        with_sessions(|ui, here, away| {
+            let link = ui.state().focused_link().unwrap().clone();
             ui.state_mut()
                 .background
                 .get_mut(&42)
@@ -499,20 +415,15 @@ mod tests {
                 .as_mut()
                 .unwrap()
                 .input_locked = true;
-            ui.dispatch(Msg::Linked(LinkedMsg::Input(
-                original.clone(),
-                LinkedInput::Key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE)),
-            )))
-            .unwrap();
-            assert!(ui.state().linked.typing.is_none());
-            let other = ui.state_mut().background.get_mut(&42).unwrap();
-            other.shared.as_mut().unwrap().input_locked = false;
-            other.workspaces[0].panes[0].pty_generation = 4;
-            assert!(ui.state().linked_screen(&original).is_err());
-            ui.render();
-            key(ui, KeyCode::Char('i'));
-            assert!(ui.state().linked.typing.is_none());
+            key(ui, KeyCode::Char('x'));
+            let source = ui.state_mut().background.get_mut(&42).unwrap();
+            source.shared.as_mut().unwrap().input_locked = false;
+            source.workspaces[0].panes[0].link_launch = Some(18);
+            key(ui, KeyCode::Char('y'));
+            assert!(ui.state().linked_screen(&link).is_err());
+            assert!(!ui.state().background_visible(42, 1, 3));
             assert!(!away.try_iter().any(is_input));
+            assert!(!here.try_iter().any(is_input));
         });
     }
 }

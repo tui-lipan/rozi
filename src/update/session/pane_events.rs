@@ -439,15 +439,7 @@ pub(crate) fn pane_fit_changed(
         return Update::none();
     };
     pane.terminal.borrowed = borrowed;
-    // Another viewer borrowing this pane supersedes our fit. Closing the grid must leave
-    // their size alone.
-    if !mine
-        && ctx.state.linked.fit.as_ref().is_some_and(|(id, link)| {
-            *id == epoch && link.pane_id == pane_id && link.generation == generation
-        })
-    {
-        ctx.state.linked.fit = None;
-    }
+    crate::ops::linked_fit::holder_changed(&mut ctx.state, epoch, pane_id, generation, mine);
     if current || ctx.state.background_visible(epoch, pane_id, generation) {
         ctx.state.commands_dirty = true;
         return Update::full();

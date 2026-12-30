@@ -231,7 +231,7 @@ fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> Shar
 }
 
 fn preview_update(state: &crate::state::State, epoch: u64) -> Update {
-    if state.linked.visible
+    if state.has_linked_panes()
         || state
             .pane_preview
             .as_ref()

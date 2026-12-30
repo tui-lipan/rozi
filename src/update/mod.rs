@@ -1535,8 +1535,8 @@ fn post_update_sync(
 
     // Repairs: which panes the session is told this client is showing, after focus, workspace,
     // layout or attachment changes.
-    if ctx.state.linked.visible && crate::ops::linked::sync(ctx) {
-        update = update.merge(Update::full());
+    if ctx.state.has_linked_panes() || !ctx.state.linked.fits.is_empty() {
+        crate::ops::linked_fit::sync(ctx);
     }
     session::presentation::sync_interest(ctx);
     #[cfg(all(unix, feature = "native-pane"))]

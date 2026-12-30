@@ -10,7 +10,7 @@ use crate::layout::tiling::PanePlacement;
 use crate::ops::context_menu::ContextMenuMsg;
 use crate::pane::chrome::{PaneBorderMode, PaneTitlebarMode};
 use crate::pane::id::PaneId;
-use crate::state::{AlertMode, ChromeSlot, Pane, Workspace};
+use crate::state::{AlertMode, Attachment, ChromeSlot, LinkedWorkspace, Pane, State, Workspace};
 use crate::{AppRoot, Msg};
 
 use super::animation;
@@ -87,7 +87,7 @@ fn title_spans(lead: &str, title: &str) -> Vec<Span> {
 /// just made highlights it.
 fn title_recording_spans(ctx: &Context<AppRoot>, pane: &Pane, color: Color) -> Option<Vec<Span>> {
     let ui = super::ui_recording_chip(&ctx.state) == Some(super::UiRecordingChip::Title(pane.id));
-    let own = usize::from(pane.terminal.recording && !pane.closing);
+    let own = usize::from(PaneContent::resolve(&ctx.state, pane).recording());
     let covered = covered_recordings(&ctx.state, pane);
     let panes = |n: usize| {
         if n == 1 {
@@ -287,7 +287,7 @@ fn rich_title(spans: Vec<Span>) -> RichText {
 /// blinks on the calm pulse phase while the pulse chain runs, and holds steady whenever motion is
 /// off. A mark just made highlights it for a moment.
 fn recording_dot(ctx: &Context<AppRoot>, pane: &Pane, color: Color) -> Option<Span> {
-    let own = pane.terminal.recording && !pane.closing;
+    let own = PaneContent::resolve(&ctx.state, pane).recording();
     if !own && !covers_a_recording(&ctx.state, pane) {
         return None;
     }
@@ -386,12 +386,13 @@ pub(crate) struct PaneFrameChrome {
     pub border_gradient: Option<tui_lipan::ColorGradient>,
 }
 
-pub(crate) fn pane_frame_chrome(
+pub(super) fn pane_frame_chrome(
     ctx: &Context<AppRoot>,
-    pane: &Pane,
+    content: PaneContent<'_>,
     effective_focus: Option<PaneId>,
     kind: PaneKind,
 ) -> PaneFrameChrome {
+    let pane = content.tile;
     let pane_config = ctx.state.pane_config_for(pane.id);
     let theme = &ctx.state.theme;
     let focused = effective_focus == Some(pane.id);
@@ -508,7 +509,7 @@ pub(crate) fn pane_frame_chrome(
         ctx.state.config.pane.highlight_focused_background,
     );
     let frame_bg = animation::chrome_color(ctx, pane, ChromeSlot::FrameBg, frame_bg_target);
-    let exited = matches!(pane.terminal.status, ManagedTerminalStatus::Exited(_));
+    let exited = content.exited();
     let frame_style = if exited {
         frame_fg_style.bg(frame_bg).dim()
     } else {
@@ -805,8 +806,71 @@ pub(crate) fn pane_has_tile_above(placements: &[PanePlacement], pane: PaneId, ga
     })
 }
 
-/// What the end of a pane's title says about its place, or who borrows its size.
-fn pane_badge(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
+/// Only the screen and its metadata come from the linked session. The tile owns layout,
+/// widget keys, focus, selection and every callback ID, even when its source is disconnected.
+#[derive(Clone, Copy)]
+pub(super) struct PaneContent<'a> {
+    tile: &'a Pane,
+    pub pane: &'a Pane,
+    pub session: &'a Attachment,
+    pub unavailable: Option<&'static str>,
+}
+
+impl<'a> PaneContent<'a> {
+    pub fn resolve(state: &'a State, tile: &'a Pane) -> Self {
+        let source = tile.linked.as_ref().map(|link| state.linked_screen(link));
+        let (session, pane, unavailable) = match source {
+            None => (state.current(), tile, None),
+            Some(Ok((_, session, pane))) => (session, pane, None),
+            Some(Err(reason)) => (state.current(), tile, Some(reason)),
+        };
+        Self {
+            tile,
+            pane,
+            session,
+            unavailable,
+        }
+    }
+
+    fn recording(self) -> bool {
+        !self.tile.closing && self.pane.terminal.recording
+    }
+
+    fn exited(self) -> bool {
+        matches!(self.pane.terminal.status, ManagedTerminalStatus::Exited(_))
+    }
+
+    pub fn linked_badge(self, state: &State) -> Option<String> {
+        self.tile.linked.as_ref()?;
+        let session = if self.unavailable.is_some() {
+            self.tile.titlebar_title(false)
+        } else {
+            crate::ops::linked::session_label(state, self.session)
+        };
+        let origin = format!("from {session}");
+        if self.unavailable.is_none()
+            && self.pane.terminal.is_running()
+            && !LinkedWorkspace::can_type(self.session, self.pane)
+        {
+            return Some(format!("Read-only · {origin}"));
+        }
+        Some(origin)
+    }
+
+    /// Only panes held open after exit need an exit code in the title.
+    fn status_title(self) -> String {
+        if self.unavailable.is_some()
+            && let Some(link) = &self.tile.linked
+        {
+            return format!("Pane {}", link.pane_id);
+        }
+        self.pane.status_title(self.session.remote_target.is_some())
+    }
+}
+
+/// The tile's source, placement or the client borrowing its size.
+fn pane_badge(ctx: &Context<AppRoot>, content: PaneContent<'_>) -> Option<String> {
+    let pane = content.tile;
     let tearing_off = ctx.state.moving_pane.is_some_and(|session| {
         session.id == pane.id
             && session.outside_window
@@ -825,6 +889,12 @@ fn pane_badge(ctx: &Context<AppRoot>, pane: &Pane) -> Option<String> {
     } else {
         None
     };
+    if let Some(origin) = content.linked_badge(&ctx.state) {
+        return Some(match place {
+            Some(place) => format!("{origin} · {place}"),
+            None => origin,
+        });
+    }
     let borrowed = pane
         .terminal
         .borrowed
@@ -851,16 +921,6 @@ struct TitleParts {
     marker: Color,
 }
 
-/// A pane's title plus the status markers the chrome appends to it.
-///
-/// A closing pane wears none. It exits by definition - that is what closing it does - so its code
-/// is not news, and appending a marker mid-close rewrites the title while the pane is shrinking
-/// away underneath it. The markers exist for panes that stay: `[pane] hold_on_exit` keeps a
-/// naturally exited pane in the layout to be respawned, and that one does need to say so.
-fn status_title(ctx: &Context<AppRoot>, pane: &Pane) -> String {
-    pane.status_title(ctx.state.current().remote_target.is_some())
-}
-
 fn title_parts(ctx: &Context<AppRoot>, pane: &Pane, focused_pane: Option<PaneId>) -> TitleParts {
     let pane_config = ctx.state.pane_config_for(pane.id);
     let theme = &ctx.state.theme;
@@ -869,8 +929,9 @@ fn title_parts(ctx: &Context<AppRoot>, pane: &Pane, focused_pane: Option<PaneId>
     let focused = focused_pane == Some(id);
     let titlebar_focused = focused && ctx.state.config.pane.highlight_focused_titlebar;
     let icon = pane_icon(ctx, pane);
-    let badge = pane_badge(ctx, pane);
-    let title = status_title(ctx, pane);
+    let content = PaneContent::resolve(&ctx.state, pane);
+    let badge = pane_badge(ctx, content);
+    let title = content.status_title();
 
     let title_bar_bg_target = pane_title_fill(theme, titlebar_focused);
     let frame_bg_target = crate::ops::theme::pane_frame_background(
@@ -1080,8 +1141,8 @@ pub(crate) struct SeamTitle {
 /// above every tile instead. The layouts mirror `pane_element`'s header (and the top-edge
 /// decoration that completes it) cell for cell, so a title looks the same on or off a seam.
 ///
-/// Only plain tiles reach a seam - floating and fullscreen panes never merge - so the badge here
-/// names whoever borrows the pane's size, or a tile being dragged out to its own window.
+/// Only plain tiles reach a seam. The badge can name a linked session, a client borrowing
+/// the pane's size or a tile being dragged out to its own window.
 pub(crate) fn seam_title_element(
     ctx: &Context<AppRoot>,
     pane: &Pane,
@@ -1240,9 +1301,10 @@ pub(crate) fn pane_element(
     let id = pane.id;
     let focused = effective_focus == Some(id);
     let icon = pane_icon(ctx, pane);
-    let badge = pane_badge(ctx, pane);
+    let content = PaneContent::resolve(&ctx.state, pane);
+    let badge = pane_badge(ctx, content);
     let border_mode = pane_config.border_mode;
-    let chrome = pane_frame_chrome(ctx, pane, effective_focus, kind);
+    let chrome = pane_frame_chrome(ctx, content, effective_focus, kind);
     let PaneFrameChrome {
         border_gradient,
         show_border,
@@ -1262,7 +1324,7 @@ pub(crate) fn pane_element(
     } else {
         frame_style
     };
-    let exited = matches!(pane.terminal.status, ManagedTerminalStatus::Exited(_));
+    let exited = content.exited();
     let frame_bg_target = crate::ops::theme::pane_frame_background(
         theme,
         focused,
@@ -1320,7 +1382,7 @@ pub(crate) fn pane_element(
             .contrast_policy(ContrastPolicy::Off)
     };
     let title = show_titles.then(|| {
-        let title = status_title(ctx, pane);
+        let title = content.status_title();
         match title_marker {
             Some(marker) => format!("{marker} · {title}"),
             None => title,
@@ -1455,9 +1517,13 @@ pub(crate) fn pane_element(
     // Spatial tiles have independent edges. Keep scrollbars on their frame so
     // the first line of scrollback never takes a column from the shared grid.
     let scrollbar = !pane.closing && (kind != PaneKind::Spatial || show_border);
-    let mut terminal_widget = Terminal::new()
-        .screen(pane.terminal.screen_handle())
-        .decorations(terminal_decorations_for_pane(ctx, pane))
+    let terminal_widget = match content.unavailable {
+        Some(reason) => Terminal::new().content(reason),
+        None => Terminal::new()
+            .screen(content.pane.terminal.screen_handle())
+            .decorations(terminal_decorations_for_pane(ctx, content)),
+    };
+    let mut terminal_widget = terminal_widget
         .paste_shortcut_behavior(
             if ctx.state.config.input.frontend == crate::config::InputFrontend::MacosDesktop {
                 TerminalPasteShortcutBehavior::Forward
@@ -1471,7 +1537,7 @@ pub(crate) fn pane_element(
         .show_cursor(app_allows_cursor(
             ctx.state.hint_mode.as_ref().map(|hints| hints.target),
             id,
-            exited && copy_cursor.is_none(),
+            content.unavailable.is_some() || (exited && copy_cursor.is_none()),
             ctx.command_chord_pending(),
         ))
         // Copy mode's cursor is the caret while it lasts, so it blinks in the user's shape and the
@@ -1499,6 +1565,7 @@ pub(crate) fn pane_element(
     // Keep Rozi's input handlers and the live screen for selection, search and fallback.
     #[cfg(all(unix, feature = "native-pane"))]
     if terminal_ready
+        && pane.linked.is_none()
         && !matches!(kind, PaneKind::Popup | PaneKind::Scratch)
         && pinned_target.is_none()
         && ctx.state.mode == crate::state::Mode::Normal
@@ -1524,7 +1591,12 @@ pub(crate) fn pane_element(
                 .callback(move |offset| Msg::PaneScroll(id, offset)),
         );
     }
-    if terminal_ready && crate::ops::attachments::bridge_enabled(&ctx.state, id) {
+    // The attachment bridge addresses the session on screen. Linked text pastes use the
+    // displayed terminal's paste modes and follow the same input route as typed bytes.
+    if terminal_ready
+        && pane.linked.is_none()
+        && crate::ops::attachments::bridge_enabled(&ctx.state, id)
+    {
         terminal_widget =
             terminal_widget.on_paste(ctx.link().callback(move |event| Msg::PanePaste(id, event)));
     }
@@ -1566,16 +1638,6 @@ pub(crate) fn pane_element(
         }
         if !copying && pinned_target.is_none() {
             terminal_widget = terminal_widget
-                .link_patterns(ctx.state.pane_link_patterns.clone())
-                .on_link_hover(
-                    ctx.link()
-                        .callback(move |event: Option<TerminalLinkEvent>| {
-                            Msg::PaneLinkHover(id, event.map(|link| (link.kind, link.uri)))
-                        }),
-                )
-                .on_link_activate(ctx.link().callback(move |event: TerminalLinkEvent| {
-                    Msg::PaneLinkActivate(id, event.kind, event.uri)
-                }))
                 .on_mouse_forward_event(ctx.link().callback(move |event| Msg::PaneMouse(id, event)))
                 // A respawned pane runs a different child, so a right gesture the old one began
                 // must not reach it.
@@ -1583,11 +1645,26 @@ pub(crate) fn pane_element(
             if ctx.state.config.mouse.context_menus {
                 terminal_widget = with_pane_context_menu(ctx, terminal_widget, id);
             }
-            let links = crate::ops::links::PathLinks::for_pane(&ctx.state, id);
-            let cache = ctx.state.path_links.clone();
-            terminal_widget = terminal_widget.link_paths(TerminalPathFilter::new(move |path| {
-                links.accepts(path, &cache)
-            }));
+            // Path and agent handlers resolve against the active session and its host.
+            if pane.linked.is_none() {
+                terminal_widget = terminal_widget
+                    .link_patterns(ctx.state.pane_link_patterns.clone())
+                    .on_link_hover(
+                        ctx.link()
+                            .callback(move |event: Option<TerminalLinkEvent>| {
+                                Msg::PaneLinkHover(id, event.map(|link| (link.kind, link.uri)))
+                            }),
+                    )
+                    .on_link_activate(ctx.link().callback(move |event: TerminalLinkEvent| {
+                        Msg::PaneLinkActivate(id, event.kind, event.uri)
+                    }));
+                let links = crate::ops::links::PathLinks::for_pane(&ctx.state, id);
+                let cache = ctx.state.path_links.clone();
+                terminal_widget =
+                    terminal_widget.link_paths(TerminalPathFilter::new(move |path| {
+                        links.accepts(path, &cache)
+                    }));
+            }
         }
     }
     if copy_cursor.is_some() {
@@ -1605,13 +1682,20 @@ pub(crate) fn pane_element(
             ));
         }
     }
-    let remote = ctx.state.current().remote_target.is_some();
-    let mut name = format!("Pane {id}: {}", pane.titlebar_title(remote));
+    let remote = content.session.remote_target.is_some();
+    let mut name = format!("Pane {id}: {}", content.pane.titlebar_title(remote));
+    if let Some(reason) = content.unavailable {
+        name.push_str(", ");
+        name.push_str(reason);
+    } else if let Some(origin) = content.linked_badge(&ctx.state) {
+        name.push_str(", ");
+        name.push_str(&origin);
+    }
     for (enabled, status) in [
         (pane.floating, "floating"),
         (pane.pinned, "pinned"),
         (pane.fullscreen, "zoomed"),
-        (pane.terminal.recording, "recording"),
+        (content.recording(), "recording"),
         (exited, "exited"),
         (copy_cursor.is_some(), "copy mode"),
     ] {
@@ -2089,16 +2173,19 @@ fn pane_screenshot_flash(state: &crate::state::State, id: PaneId, kind: PaneKind
 /// Returned separately from the screen so the widget can re-apply them to whatever the screen
 /// reports at paint time. Both sources depend only on hint/search state, and a change in either
 /// already warrants a full frame of its own.
-fn terminal_decorations_for_pane(ctx: &Context<AppRoot>, pane: &Pane) -> Vec<TerminalDecoration> {
+fn terminal_decorations_for_pane(
+    ctx: &Context<AppRoot>,
+    content: PaneContent<'_>,
+) -> Vec<TerminalDecoration> {
     if let Some(hints) = ctx
         .state
         .hint_mode
         .as_ref()
-        .filter(|hints| hints.target == pane.id)
+        .filter(|hints| hints.target == content.tile.id)
     {
-        return terminal_hint_decorations(ctx, pane, hints);
+        return terminal_hint_decorations(ctx, content.pane, hints);
     }
-    terminal_search_decorations(ctx, pane)
+    terminal_search_decorations(ctx, content)
 }
 
 fn terminal_hint_decorations(
@@ -2134,8 +2221,11 @@ fn terminal_hint_decorations(
     decorations
 }
 
-fn terminal_search_decorations(ctx: &Context<AppRoot>, pane: &Pane) -> Vec<TerminalDecoration> {
-    let Some(query) = search_highlight_query(ctx, pane.id) else {
+fn terminal_search_decorations(
+    ctx: &Context<AppRoot>,
+    content: PaneContent<'_>,
+) -> Vec<TerminalDecoration> {
+    let Some(query) = search_highlight_query(ctx, content.tile.id) else {
         return Vec::new();
     };
     let needle = query.to_ascii_lowercase();
@@ -2144,8 +2234,8 @@ fn terminal_search_decorations(ctx: &Context<AppRoot>, pane: &Pane) -> Vec<Termi
     }
 
     // Matching runs over the plain snapshot text; only the highlights it produces are handed on.
-    let snapshot = pane.terminal.snapshot();
-    let active = active_search_highlight(ctx, pane);
+    let snapshot = content.pane.terminal.snapshot();
+    let active = active_search_highlight(ctx, content);
     let mut decorations = Vec::new();
     for (row, line) in snapshot.text.lines().enumerate() {
         let haystack = line.to_ascii_lowercase();
@@ -2234,13 +2324,15 @@ fn search_highlight_query(ctx: &Context<AppRoot>, id: PaneId) -> Option<&str> {
 
 fn active_search_highlight(
     ctx: &Context<AppRoot>,
-    pane: &Pane,
+    content: PaneContent<'_>,
 ) -> Option<crate::pane::TerminalSearchHighlight> {
     let search = ctx.state.search.as_ref()?;
     let matched = search.matches.get(search.current)?;
     // `scrollback_offset()` reads the screen directly; going through `snapshot()` here would clone
     // a whole snapshot just to compare one integer.
-    if matched.pane != pane.id || matched.offset != pane.terminal.scrollback_offset() {
+    if matched.pane != content.tile.id
+        || matched.offset != content.pane.terminal.scrollback_offset()
+    {
         return None;
     }
     Some(crate::pane::TerminalSearchHighlight {

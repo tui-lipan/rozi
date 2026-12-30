@@ -156,7 +156,7 @@ pub fn session_control_unsupported(command: &ControlCommand) -> Option<&'static 
             | LinkedAction::Load { .. }
             | LinkedAction::Delete { .. } => None,
             LinkedAction::Save { links: None, .. } => {
-                Some("saving the current linked grid needs a UI or explicit --ref arguments")
+                Some("saving linked panes needs a UI or explicit --ref arguments")
             }
             _ => Some("editing or displaying a linked workspace needs a UI"),
         },

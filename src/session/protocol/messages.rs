@@ -174,7 +174,8 @@ pub enum ClientMessage {
     },
     /// Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases
     /// it, leaves, or someone else types in the pane. Placement in the layout does not change.
-    /// Repeating it changes the borrowed size; naming another pane gives the first one back.
+    /// Clients negotiating linked-workspaces may fit multiple panes. For other clients,
+    /// fitting another pane releases the previous one.
     /// Answered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.
     FitPane {
         pane_id: PaneId,

@@ -731,6 +731,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if ctx.state.collaboration.is_some() {
         root = root.child(collaboration_overlay(ctx));
     }
+    if let Some(picker) = &ctx.state.transfer {
+        root = root.child(overlays::transfer_overlay(ctx, picker));
+    }
     if ctx.state.sharing.is_some() {
         root = root.child(sharing_overlay(ctx));
     }

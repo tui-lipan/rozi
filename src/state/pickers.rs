@@ -1473,6 +1473,15 @@ impl SaveProfileState {
     }
 }
 
+pub(crate) struct TransferPicker {
+    pub source: crate::control::LinkedPaneRef,
+    pub sessions: Option<Vec<(String, usize)>>,
+    pub query: String,
+    pub destination: Option<String>,
+    pub follow: bool,
+    pub creating: bool,
+}
+
 /// The open layout-mode picker. The list is the fixed [`crate::layout::model::LayoutKind::all`] set, so this
 /// only tracks the highlighted row — the row set is derived at render time. `selected` lets the
 /// `set default` key act on whichever mode is highlighted; `original` is the active workspace's

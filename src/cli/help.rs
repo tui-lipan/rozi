@@ -217,7 +217,7 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
         advanced_only: false,
         note: "With --session <NAME> these reach that session server directly, with\n    \
                nothing attached. focus, pane reveal, and the workspace commands need\n    \
-               a UI.",
+               a UI. Use --target self inside a pane to follow it across sessions.",
         rows: &[
             row(
                 "list-panes [--scope current|attached] [--format text|json]",
@@ -271,6 +271,14 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
             row(
                 "pane move --target <ID> --workspace <1-9> [--if-revision <N>]",
                 "Move a pane to another workspace",
+            ),
+            row(
+                "pane move --to-session <NAME> [--workspace <1-9>]",
+                "Move a live pane between sessions on this host",
+            ),
+            row(
+                "    --target <ID> | --ref <JSON>",
+                "Use the link from list-panes for an exact match",
             ),
             row(
                 "pane swap --target <ID> --with <ID> [--if-revision <N>]",

@@ -294,11 +294,80 @@ fn probe_ui_at(path: &std::path::Path) -> Option<control::UiContextMetadata> {
     serde_json::from_value(response.data?).ok()
 }
 
+/// A process running inside a moved PTY still has its original environment. Resolve
+/// its address before looking for a UI or a session. The usual path reads one
+/// private file without probing any additional session servers.
+pub(super) fn moved_caller(
+    request: &mut control::ControlRequest,
+) -> std::io::Result<Option<crate::session::protocol::PaneRef>> {
+    if request.source_session.is_none() || request.source_pane.is_none() {
+        return Ok(None);
+    }
+    let Some(id) = std::env::var_os(crate::pane::LAUNCH_ID_ENV) else {
+        return Ok(None);
+    };
+    let id = id
+        .to_str()
+        .ok_or_else(|| std::io::Error::other("invalid pane launch id"))?;
+    let owner = crate::session::server::launch_id::lookup(id)?
+        .ok_or_else(|| std::io::Error::other("this pane's launch is no longer registered"))?;
+    if request.source_session.as_ref() == Some(&owner.session_instance)
+        && request.source_pane == Some(owner.pane_id)
+    {
+        return Ok(None);
+    }
+    request.source_session = Some(owner.session_instance.clone());
+    request.source_pane = Some(owner.pane_id);
+    Ok(Some(owner))
+}
+
 /// Omitted pane targets on `--here` mean the verified caller, even in a many-pane session.
 pub(super) fn pin_here_target(
     command: &mut control::ControlCommand,
     pane: crate::pane::id::PaneId,
 ) {
+    if let Some(target) = optional_target(command) {
+        target.get_or_insert(pane);
+    }
+}
+
+/// `--target self` also applies to commands that require an explicit pane, e.g.
+/// pane close. A follow-up command such as awaiting an agent reply has no such target.
+pub(super) fn pin_self_target(
+    command: &mut control::ControlCommand,
+    pane: crate::pane::id::PaneId,
+) {
+    use control::ControlCommand::*;
+    match command {
+        PaneSet { target, .. }
+        | PaneMove { target, .. }
+        | TransferPane { target, .. }
+        | PaneSwap { target, .. }
+        | PaneReveal { target }
+        | PaneClose { target, .. } => *target = pane,
+        NewPane { target, .. } => *target = Some(pane),
+        _ => {
+            if let Some(target) = optional_target(command) {
+                *target = Some(pane);
+            } else if let Some(target) = command.agent_target_mut() {
+                *target = control::AgentTarget::Pane(pane);
+            }
+        }
+    }
+}
+
+/// Requests that would otherwise use the inherited pane number in whichever
+/// session the old UI happens to display.
+pub(super) fn uses_implicit_pane(command: &mut control::ControlCommand) -> bool {
+    matches!(
+        command,
+        control::ControlCommand::NewPane { target: None, .. }
+    ) || optional_target(command).is_some_and(|target| target.is_none())
+}
+
+fn optional_target(
+    command: &mut control::ControlCommand,
+) -> Option<&mut Option<crate::pane::id::PaneId>> {
     use control::ControlCommand::*;
     let target = match command {
         CapturePane { target, .. }
@@ -315,9 +384,9 @@ pub(super) fn pin_here_target(
         | RecordMark {
             id: None, target, ..
         } => target,
-        _ => return,
+        _ => return None,
     };
-    target.get_or_insert(pane);
+    Some(target)
 }
 
 #[cfg(test)]

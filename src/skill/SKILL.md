@@ -457,6 +457,7 @@ rozi pane set --target <PANE_ID> --split-ratio 0.6      # Dwindle
 rozi pane set --target <PANE_ID> --width-ratio 0.5      # Scrollable
 rozi pane set --target <PANE_ID> --minimized true      # floating panes only
 rozi pane move --target <PANE_ID> --workspace 3
+rozi pane move --target <PANE_ID> --to-session <NAME> --workspace 2
 rozi pane swap --target <PANE_ID> --with <PANE_ID>
 rozi pane close --target <PANE_ID>
 ```
@@ -484,6 +485,10 @@ When asked to show several panes together, use `rozi linked add --target <PANE_I
 pane on screen or `rozi linked add --ref '<JSON>'` for the exact `link` from
 `list-panes --scope attached --format json`. `rozi linked show` opens the grid. `rozi linked hide`
 leaves the links in place. `rozi linked remove --ref '<JSON>'` removes one without closing it.
+
+A move between sessions keeps the program running on the same host. Use the returned `data.pane`
+reference for later commands. Inside a moved pane use `--target self` without `--session` for
+your own pane. `ROZI_PANE` still names the number at launch.
 
 ## Record a pane or the UI
 

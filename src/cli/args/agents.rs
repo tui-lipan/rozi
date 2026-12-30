@@ -209,7 +209,10 @@ pub(super) struct ParsedAgents {
 /// As many files as one paste can carry.
 const MAX_ATTACHMENTS: usize = 16;
 
-pub(super) fn parse_agents(mut args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
+pub(super) fn parse_agents(
+    mut args: Vec<String>,
+    cli: &mut super::CliArgs,
+) -> std::result::Result<ParsedAgents, String> {
     if args.first().map(String::as_str) == Some("ask") {
         return parse_ask(args.into_iter().skip(1).collect());
     }
@@ -219,7 +222,7 @@ pub(super) fn parse_agents(mut args: Vec<String>) -> std::result::Result<ParsedA
         args.retain(|arg| arg != "--require-reply");
         require_reply = args.len() < before;
     }
-    parse_agents_args(args).map(|(command, format)| ParsedAgents {
+    parse_agents_args(args, cli).map(|(command, format)| ParsedAgents {
         command,
         format,
         await_ms: None,
@@ -230,6 +233,7 @@ pub(super) fn parse_agents(mut args: Vec<String>) -> std::result::Result<ParsedA
 
 fn parse_agents_args(
     args: Vec<String>,
+    cli: &mut super::CliArgs,
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut iter = args.into_iter();
     let subcommand = iter.next().ok_or_else(|| {
@@ -314,8 +318,8 @@ fn parse_agents_args(
         "requests" => parse_requests(args),
         "cancel" => parse_request_id(args, "agents cancel")
             .map(|(id, format)| (ControlCommand::AgentCancel { id }, format)),
-        "report" => parse_report(args),
-        "release" => parse_release(args),
+        "report" => parse_report(args, cli),
+        "release" => parse_release(args, cli),
         other => Err(format!(
             "unknown agents subcommand `{other}`; expected list, available, launch, go, get, read, response, question, answer, seen, wait, prompt, ask, reply, await, request, requests, cancel, report, or release"
         )),
@@ -390,6 +394,7 @@ fn parse_seen(
 
 fn parse_report(
     args: Vec<String>,
+    cli: &mut super::CliArgs,
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut target = None;
     let mut agent = None;
@@ -406,12 +411,7 @@ fn parse_report(
     while let Some(flag) = iter.next() {
         match flag.as_str() {
             "--target" => {
-                let value = super::require_value(&mut iter, "--target requires a pane id")?;
-                target = Some(
-                    value
-                        .parse()
-                        .map_err(|_| "--target requires a numeric pane id".to_string())?,
-                );
+                target = Some(super::parse_target(&mut iter, cli)?);
             }
             "--unless-quiet" => {
                 let value = super::require_value(&mut iter, "--unless-quiet requires a state")?;
@@ -520,6 +520,7 @@ fn parse_report(
 
 fn parse_release(
     args: Vec<String>,
+    cli: &mut super::CliArgs,
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut target = None;
     let mut integration = None;
@@ -527,13 +528,7 @@ fn parse_release(
     let mut iter = args.into_iter();
     while let Some(flag) = iter.next() {
         match flag.as_str() {
-            "--target" => {
-                target = Some(
-                    super::require_value(&mut iter, "--target requires a pane id")?
-                        .parse()
-                        .map_err(|_| "--target requires a numeric pane id".to_string())?,
-                )
-            }
+            "--target" => target = Some(super::parse_target(&mut iter, cli)?),
             "--seq" => {
                 seq = Some(
                     super::require_value(&mut iter, "--seq requires an integer")?
@@ -1034,6 +1029,8 @@ fn set_target(
     *target = Some(if flag == "--target" {
         match value.parse() {
             Ok(pane) => AgentTarget::Pane(pane),
+            // No handle has this spelling. The CLI binds it before any handle lookup.
+            Err(_) if value == "self" => AgentTarget::Handle(value),
             Err(_) => AgentTarget::Handle(
                 crate::session::protocol::parse_agent_handle(&value)
                     .ok_or_else(|| {
@@ -1117,6 +1114,16 @@ fn positional_target(command: &str, pane: &str) -> String {
 mod tests {
     use super::super::{ParsedCli, parse_cli_args};
     use super::*;
+
+    fn parse_agents(args: Vec<String>) -> Result<ParsedAgents, String> {
+        super::parse_agents(args, &mut Default::default())
+    }
+
+    fn parse_agents_args(
+        args: Vec<String>,
+    ) -> Result<(ControlCommand, Option<ListFormat>), String> {
+        super::parse_agents_args(args, &mut Default::default())
+    }
 
     #[test]
     fn response_commands_keep_capture_and_semantic_output_independent() {

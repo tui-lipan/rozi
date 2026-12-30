@@ -50,6 +50,7 @@ mod media;
 mod notifications;
 pub use headless::{attached_control_refusal, session_control_unsupported};
 mod command;
+pub(crate) mod launch_id;
 mod lease;
 mod pane_fit;
 mod pane_log;
@@ -59,6 +60,8 @@ mod program_resume;
 mod program_status;
 mod project_summary;
 mod prompt_input;
+mod pty_transport;
+use pty_transport::ServerPty;
 mod recordings;
 mod resurrect;
 pub use pane_log::PaneLog;
@@ -80,7 +83,8 @@ mod wake;
 mod windows;
 mod worktree;
 pub(crate) use create::{
-    create_detached_session, report_startup_error, restart_named_session, upgrade_named_session,
+    create_detached_session, report_startup_error, restart_named_session, start_detached_session,
+    upgrade_named_session,
 };
 pub(crate) use deployments::DEPLOY_CHUNK_BYTES;
 pub(crate) use shutdown::{
@@ -323,7 +327,7 @@ pub struct SessionServer {
     /// Per-pane `content_generation` captured by the last *successful* snapshot, and therefore the
     /// generation whose replay file the live snapshot directory currently holds. Cleared whenever
     /// a snapshot fails, so a broken or externally removed directory self-heals into a full export.
-    persisted_replays: HashMap<PaneId, u64>,
+    persisted_replays: HashMap<PaneSeedKey, u64>,
     /// Commands restored panes were observed running, waiting for their new shell to reach a
     /// prompt before being typed into it. See
     /// [`SessionServer::flush_pending_foreground`](resurrect).
@@ -483,6 +487,10 @@ impl Default for ServerSettings {
 }
 
 pub struct ServerPane {
+    /// This process tree's identity follows the PTY between servers. A transferred
+    /// pane retires its discovery record when it exits or is removed.
+    launch_id: String,
+    launch_route: Option<launch_id::Route>,
     pub scrollback: usize,
     graphics_pacer: graphics_pacer::GraphicsPacer,
     output_sequence: u64,
@@ -514,7 +522,7 @@ pub struct ServerPane {
     /// replacement - a pane you could never close.
     pub command_completed: bool,
     pub palette: WirePalette,
-    pub pty: Option<TerminalPty>,
+    pub pty: Option<ServerPty>,
     /// The canonical screen geometry has not yet been successfully applied to the PTY.
     /// An identical resize request retries only the PTY call while this remains set.
     pty_resize_pending: bool,
@@ -804,7 +812,7 @@ impl RowResumeOwner {
 /// the session, and that snapshot must still say which conversation to reopen. Kept only until
 /// something says the conversation is no longer the pane's: live agent rows arriving again, the
 /// shell returning to its prompt, a different agent appearing, or the program being replaced.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RetainedResume {
     pub agent: String,
     pub session: String,
@@ -3067,6 +3075,7 @@ fn agent_catalog(
 /// whatever does, and a headless pane must have no UI socket at all rather than a stranger's.
 const INHERITED_ENV_REMOVED: &[&str] = &[
     "ROZI_PANE",
+    crate::pane::LAUNCH_ID_ENV,
     crate::session::protocol::SESSION_INSTANCE_ENV,
     "ROZI_SOCKET",
     "ROZI_BIN",
@@ -3396,6 +3405,8 @@ pub fn run_named_session_mode_with_nonce(
     {
         endpoint.remove_stale();
     }
+    drop(server);
+    pty_transport::wait_for_relays();
     result
 }
 

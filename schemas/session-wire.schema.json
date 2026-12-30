@@ -3018,6 +3018,19 @@
           "type": "object"
         },
         {
+          "description": "Stop the session with a final snapshot and keep deployments for the replacement.",
+          "properties": {
+            "type": {
+              "const": "shutdown-for-upgrade",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One row update from a `publish` stream the session server holds, on the connection that\nopened it with [`ClientMessage::SessionControl`]. The stream already names its pane,\ngeneration, and publisher, so the update carries only what changed.",
           "properties": {
             "responses": {
@@ -3540,6 +3553,68 @@
           "required": [
             "cmd",
             "target",
+            "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Move a running pane to another session on this host. Workspace numbers start at one.",
+          "properties": {
+            "cmd": {
+              "const": "transfer-pane",
+              "type": "string"
+            },
+            "reference": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LinkedPaneRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "target": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "workspace": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cmd",
+            "target",
+            "session",
+            "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Private, single-use offer from the source server of a pane transfer.",
+          "properties": {
+            "cmd": {
+              "const": "adopt-pane",
+              "type": "string"
+            },
+            "ticket": {
+              "type": "string"
+            },
+            "workspace": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cmd",
+            "ticket",
             "workspace"
           ],
           "type": "object"
@@ -11499,6 +11574,7 @@
     "native-pane-snapshot-1",
     "pane-fit",
     "pane-program-title",
+    "pane-transfer",
     "presence",
     "project-summaries",
     "remote-asker-address",
@@ -11506,6 +11582,7 @@
     "send-mouse",
     "session-publish",
     "session-sharing",
+    "shutdown-for-upgrade",
     "spatial-layout",
     "spawn-agent-resume",
     "split-direction",

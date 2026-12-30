@@ -472,6 +472,7 @@ pub struct State {
     pub ports: PortForwardRuntimeState,
     pub collaboration: Option<CollaborationState>,
     pub sharing: Option<SharingState>,
+    pub(crate) transfer: Option<TransferPicker>,
     pub(crate) saved_picker: Option<SavedPicker>,
     pub(crate) phone_pairing: Option<PhonePairing>,
     /// Raised when an attach lands on a session another client is actively controlling, so
@@ -741,8 +742,15 @@ pub enum AttachedReply {
     PaletteAction(String),
     /// A sharing-picker request, answered into the open Sharing picker.
     Sharing(SharingRequestKind),
+    Transfer {
+        session: String,
+        follow: bool,
+    },
     /// The text of an agent request, by id and requested version, for the Agent conversations view.
-    AgentRequestText { id: String, updated_at: u64 },
+    AgentRequestText {
+        id: String,
+        updated_at: u64,
+    },
     /// The session server's retained agent request summaries, for the Agent conversations view.
     AgentRequestsHistory,
     /// The agents the session's host can start, for the menu and picker.
@@ -976,6 +984,7 @@ impl State {
             agent_peers_overlay: None,
             collaboration: None,
             sharing: None,
+            transfer: None,
             saved_picker: None,
             phone_pairing: None,
             follow_prompt: None,
@@ -1949,6 +1958,7 @@ impl State {
             (self.follow_prompt.is_some(), "follow-prompt"),
             (self.collaboration.is_some(), "collaboration"),
             (self.sharing.is_some(), "sharing"),
+            (self.transfer.is_some(), "transfer"),
             (self.saved_picker.is_some(), "saved-picker"),
             (self.phone_pairing.is_some(), "phone-pairing"),
             (self.linked.picking, "link-pane"),
@@ -2619,7 +2629,7 @@ mod retention_tests {
     }
 
     #[test]
-    fn background_output_ignores_a_stale_generation() {
+    fn background_output_keeps_a_new_generation_for_its_pending_layout() {
         let mut state = state();
         let generation = state.current().active_workspace_ref().panes[0].pty_generation;
         state.runtime_epoch = 7;
@@ -2627,13 +2637,22 @@ mod retention_tests {
         state.runtime_epoch = 8;
 
         let parked = state.attachment_for_epoch_mut(7).expect("parked");
-        parked.apply_background_output(1, generation.wrapping_add(1), b"hi");
+        parked.shared = Some(SharedSessionState::new(1));
+        parked.apply_background_output(1, generation + 1, b"hi");
+        assert_eq!(
+            parked
+                .shared
+                .as_mut()
+                .unwrap()
+                .take_orphan_output(1, generation + 1),
+            Some(b"hi".to_vec())
+        );
 
         assert!(
             !state.background.get(&7).unwrap().workspaces[0].panes[0]
                 .activity
                 .has_unseen_output,
-            "output for a stale generation is dropped"
+            "replay for the replacement must not affect the old pane"
         );
     }
 }

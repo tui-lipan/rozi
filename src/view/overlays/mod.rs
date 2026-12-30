@@ -58,6 +58,7 @@ mod settings;
 mod sharing;
 mod steps;
 mod task_card;
+mod transfer;
 mod welcome;
 mod worktrees;
 
@@ -92,6 +93,7 @@ pub(crate) use settings::{
 };
 pub(crate) use sharing::sharing_overlay;
 pub(crate) use task_card::task_card_overlay;
+pub(crate) use transfer::transfer_overlay;
 pub(crate) use welcome::{
     preferred_shortcut, tutorial_coach_layer, tutorial_setup_sub_overlay, welcome_overlay,
 };

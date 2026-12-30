@@ -40,7 +40,11 @@ pub(crate) fn handle_relayed_request(
     handle_request(ctx, envelope, true)
 }
 
-fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed: bool) -> Update {
+fn handle_request(
+    ctx: &mut Context<AppRoot>,
+    mut envelope: ControlEnvelope,
+    relayed: bool,
+) -> Update {
     if let Err(response) = crate::ops::caller_context::validate(&ctx.state, &envelope.request) {
         let _ = envelope.reply.send(response);
         return Update::none();
@@ -149,6 +153,52 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
             workspace,
             if_revision,
         } => pane_move(ctx, target, workspace, if_revision),
+        ControlCommand::AdoptPane { .. } => ControlResponse::unsupported_command(false),
+        ControlCommand::TransferPane {
+            target,
+            ref mut reference,
+            ..
+        } => {
+            if extension.is_some() {
+                ControlResponse::error_with(
+                    ControlErrorCode::NotPermitted,
+                    "an extension cannot transfer panes between sessions",
+                )
+            } else if let Some(pane) =
+                crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, target, false)
+                    .filter(|pane| !pane.closing)
+            {
+                let Some(current) =
+                    ctx.state
+                        .current()
+                        .session_instance
+                        .as_ref()
+                        .and_then(|instance| {
+                            crate::control::LinkedPaneRef::from_launch(
+                                instance,
+                                target,
+                                pane.pty_generation,
+                                pane.link_launch,
+                            )
+                        })
+                else {
+                    let _ = envelope.reply.send(ControlResponse::error_with(
+                        ControlErrorCode::Conflict,
+                        "the pane has not finished starting",
+                    ));
+                    return Update::none();
+                };
+                reference.get_or_insert(current);
+                crate::ops::attached_control::send(
+                    ctx,
+                    envelope.request,
+                    crate::state::AttachedReply::Control(envelope.reply),
+                );
+                return Update::none();
+            } else {
+                ControlResponse::error_with(ControlErrorCode::PaneNotFound, "shared pane not found")
+            }
+        }
         ControlCommand::PaneSwap {
             target,
             with,

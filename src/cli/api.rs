@@ -90,6 +90,8 @@ const REPLY_PAYLOADS: &[(&str, &[&str])] = &[
     ("pane-close", &["PaneClosed"]),
     ("pane-logging", &["PaneLoggingState"]),
     ("pane-move", &["LayoutChange"]),
+    ("transfer-pane", &["TransferResult"]),
+    ("adopt-pane", &["TransferResult"]),
     ("pane-reveal", &["PaneRevealed"]),
     ("pane-set", &["LayoutChange"]),
     ("pane-swap", &["LayoutChange"]),

@@ -878,7 +878,7 @@ mod delivery_tests {
             }
         }
         let mut pane = test_pane(3);
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         pane.screen_mut().process_bytes(b"\x1b[?2004h");
         server.panes.insert(7, pane);
         let candidate = AttachmentOperation::Begin {

@@ -622,7 +622,7 @@ impl SessionServer {
             if let Some(pane) = self.pane_mut(owner, pane_id) {
                 pane.graphics_pacer.reset();
                 if let Some(pty) = &pane.pty {
-                    pty.read_gate().resume();
+                    pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
                 }
                 pane.screen_without_change()
                     .flush_output_transaction_boundary();
@@ -1559,6 +1559,14 @@ impl SessionServer {
                     peer: None,
                 },
             )],
+            ClientMessage::ShutdownForUpgrade => {
+                if self.client_attached(client_id) && !self.client_read_only(client_id) {
+                    // The loop takes its final snapshot before it stops the PTYs.
+                    self.shutdown_disposition = ShutdownDisposition::Stop;
+                    self.shutdown = true;
+                }
+                Vec::new()
+            }
             message @ (ClientMessage::Shutdown | ClientMessage::ShutdownForRestart) => {
                 if !self.client_attached(client_id) || self.client_read_only(client_id) {
                     return Vec::new();

@@ -420,6 +420,9 @@ fn answer(
             }
             Update::full()
         }
+        AttachedReply::Transfer { session, follow } => {
+            crate::ops::transfer::answered(ctx, epoch, session, follow, response)
+        }
         AttachedReply::Sharing(kind) => crate::ops::sharing::answered(ctx, epoch, kind, response),
         AttachedReply::AgentRequestText { id, updated_at } => {
             crate::ops::agent_conversations::text_arrived(ctx, epoch, id, updated_at, response)
@@ -663,6 +666,30 @@ mod tests {
                 code(&ask(&mut backend, add)),
                 Some(ControlErrorCode::StaleReference)
             );
+        });
+    }
+
+    #[test]
+    fn transfer_forwards_the_launch_of_the_shared_pane_on_screen() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            let (client, outbound) = SessionClient::test_channel();
+            let state = backend.state_mut();
+            attach(state.current_mut(), client, "source");
+            let pane = &mut state.current_mut().workspaces[0].panes[0];
+            pane.pty_generation = 14;
+            pane.link_launch = Some(9);
+            let target = pane.id;
+            let command = ControlCommand::TransferPane {
+                target,
+                session: "other".into(),
+                workspace: 4,
+                reference: None,
+            };
+            let _waiting = ask(&mut backend, command);
+            let [(_, request)] = forwarded(&outbound).try_into().unwrap();
+            assert!(matches!(request.command,
+                ControlCommand::TransferPane { target: id, reference: Some(crate::control::LinkedPaneRef { generation: 14, launch: 9, .. }), workspace: 4, .. } if id == target));
         });
     }
 

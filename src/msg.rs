@@ -1344,6 +1344,7 @@ pub enum Msg {
     Peers(crate::ops::peers::PeerMsg),
     /// Open, act on, or close the right-click menu.
     ContextMenu(crate::ops::context_menu::ContextMenuMsg),
+    Transfer(crate::update::transfer::Msg),
     /// In-app session sharing picker actions.
     Sharing(crate::update::sharing::Msg),
     /// The dialog that lets a phone in.

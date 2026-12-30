@@ -300,6 +300,7 @@ fn jump_to_other_session(
         return Update::none();
     };
     let jump = PendingAgentJump {
+        exact: None,
         target,
         session,
         pane,
@@ -379,6 +380,13 @@ pub(crate) fn land_on_pending_agent(ctx: &mut Context<AppRoot>) -> bool {
     let Some(jump) = ctx.state.pending_agent_jump.take() else {
         return false;
     };
+    if let Some(reference) = jump.exact
+        && (ctx.state.current().session_instance.as_ref() != Some(&reference.session_instance)
+            || crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, jump.pane, false)
+                .is_none_or(|pane| pane.pty_generation != reference.generation))
+    {
+        return false;
+    }
     land_on_pane(ctx, jump.pane, jump.row.as_ref())
 }
 
@@ -2042,6 +2050,7 @@ mod tests {
             crate::state::State::new(crate::config::Config::default(), Theme::default());
         let target = RemoteTarget::Alias("workbox".into());
         state.pending_agent_jump = Some(PendingAgentJump {
+            exact: None,
             target: Some(target.clone()),
             session: "backend".into(),
             pane: 5,

@@ -32,6 +32,10 @@ pub(super) struct SessionPublishers {
 }
 
 impl SessionPublishers {
+    pub(super) fn publishes_for(&self, pane: PaneId) -> bool {
+        self.streams.keys().any(|key| key.pane == pane)
+    }
+
     /// Whether `connection` holds a `publish` stream.
     pub(super) fn holds(&self, connection: ClientId) -> bool {
         self.by_connection.contains_key(&connection)

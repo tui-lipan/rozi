@@ -139,6 +139,8 @@ pub enum ControlCapability {
     SidebarTabSettings,
     /// Spatial workspaces support signed cell places and tidying.
     SpatialLayout,
+    /// A running pane can be transferred between sessions on the same host.
+    PaneTransfer,
     /// `new-pane` honors `direction`, splitting right or down. An older binary ignores the field and
     /// follows the tile's shape.
     SplitDirection,
@@ -152,7 +154,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 55] = [
+    pub const ALL: [ControlCapability; 56] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -182,6 +184,7 @@ impl ControlCapability {
         ControlCapability::LinkedWorkspaces,
         ControlCapability::PaneControl,
         ControlCapability::PaneReveal,
+        ControlCapability::PaneTransfer,
         ControlCapability::PickPromptFromQuery,
         ControlCapability::PickQueryEvents,
         ControlCapability::PortForwarding,
@@ -265,6 +268,7 @@ impl ControlCapability {
             ControlCapability::SidebarStreams => "sidebar-streams",
             ControlCapability::SidebarTabSettings => "sidebar-tab-settings",
             ControlCapability::SpatialLayout => "spatial-layout",
+            ControlCapability::PaneTransfer => "pane-transfer",
             ControlCapability::SplitDirection => "split-direction",
             ControlCapability::SplitPlacement => "split-placement",
             ControlCapability::SplitSize => "split-size",

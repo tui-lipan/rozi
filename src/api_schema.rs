@@ -39,6 +39,7 @@ pub fn bundle() -> Value {
     add::<crate::control::LayoutReport>(&mut generator, &mut roots);
     add::<crate::control::LayoutChange>(&mut generator, &mut roots);
     add::<crate::control::PaneClosed>(&mut generator, &mut roots);
+    add::<crate::control::TransferResult>(&mut generator, &mut roots);
     add::<crate::control::PaneRevealed>(&mut generator, &mut roots);
     add::<crate::control::AgentListPayload>(&mut generator, &mut roots);
     add::<crate::control::GlobalAgentListPayload>(&mut generator, &mut roots);

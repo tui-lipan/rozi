@@ -572,6 +572,19 @@ impl AgentRequestStore {
         self.awaits.retain(|&(holder, _), _| holder != client);
     }
 
+    /// Replies go back to the server which accepted the request. Moving an involved
+    /// pane while a request is unresolved would leave nobody able to answer it there.
+    pub(super) fn involves_pane(&self, pane: &protocol::PaneRef) -> bool {
+        self.requests.iter().any(|request| {
+            let info = &request.info;
+            !info.state.is_resolved()
+                && (&info.to.pane == pane
+                    || info.from.as_ref().is_some_and(|from| &from.pane == pane))
+        }) || self.outgoing.summaries().any(|info| {
+            !info.state.is_resolved() && info.from.as_ref().is_some_and(|from| &from.pane == pane)
+        })
+    }
+
     pub(super) fn holds_await(&self, client: ClientId) -> bool {
         self.awaits.keys().any(|&(holder, _)| holder == client)
     }

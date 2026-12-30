@@ -488,6 +488,10 @@ pub(crate) fn command_available(action: Action, state: &State) -> bool {
                         client.supports(crate::session::protocol::Capability::AgentLaunch)
                     })
         }
+        Action::MovePaneToSession => {
+            state.current().session_attached
+                && state.focused_pane_target().is_some_and(|(_, local)| !local)
+        }
         Action::OpenSharing => state.current().session_attached,
         // A disabled shortcut does not match, so the key reaches a full-screen program instead.
         Action::ScrollPageUp
@@ -550,6 +554,14 @@ pub(crate) fn can_upgrade_attached_session(state: &State) -> bool {
 /// Why `action` is disabled on the currently attached session, or `None` when the session supports
 /// it (or no session is attached).
 pub(crate) fn action_disabled_reason(action: Action, state: &State) -> Option<String> {
+    if action == Action::MovePaneToSession {
+        if state.current().is_guest_session() || state.current().is_read_only() {
+            return Some("only the session owner can move a pane".into());
+        }
+        if state.current().remote_target.is_some() {
+            return Some("choose the destination with pane move on the session host".into());
+        }
+    }
     if action == Action::OpenSharing {
         if let Some(reason) = crate::platform::user::session_sharing_unavailable() {
             return Some(reason.to_string());
@@ -2353,6 +2365,7 @@ mod tests {
                     Some(Capability::AgentRequestUpdates)
                 }
                 crate::input::Action::OpenSharing => Some(Capability::SessionSharing),
+                crate::input::Action::MovePaneToSession => Some(Capability::PaneTransfer),
                 crate::input::Action::MinimizePane
                 | crate::input::Action::RestoreMinimized
                 | crate::input::Action::ToggleMinimizeAll => Some(Capability::MinimizedPanes),

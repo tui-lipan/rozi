@@ -319,6 +319,7 @@ pub(crate) fn is_layout_mutating(state: &crate::state::State, action: Action) ->
         | Action::RelocateWorkspace(_)
         | Action::MoveWorkspace(..)
         | Action::TogglePaneSynchronization
+        | Action::MovePaneToSession
         | Action::RenamePane
         | Action::RenameWorkspace
         | Action::KillWorkspace
@@ -349,6 +350,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::MoveToWorkspace(_)
                 | Action::RelocateWorkspace(_)
                 | Action::MoveWorkspace(..)
+                | Action::MovePaneToSession
                 | Action::SpatialBookmarks
                 | Action::SpatialMinimap
                 | Action::TogglePin
@@ -625,6 +627,7 @@ fn dispatch_action(
             Update::full()
         }
         Action::ToggleFullscreen => toggle_fullscreen(ctx),
+        Action::MovePaneToSession => crate::ops::transfer::open(ctx),
         Action::RenamePane => open_rename_pane(ctx),
         Action::RenameWorkspace => crate::ops::identity::open_rename_workspace(ctx),
         Action::Paste => paste_from_focused_pane(ctx),
@@ -912,6 +915,7 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenAgentConversations
             | Action::OpenAgentPeers
             | Action::OpenCollaborators
+            | Action::MovePaneToSession
             | Action::OpenSharing
             | Action::SpatialBookmarks
             | Action::PairedDevices
@@ -969,6 +973,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.agent_conversations = None;
     ctx.state.extensions = None;
     ctx.state.collaboration = None;
+    ctx.state.transfer = None;
     ctx.state.sharing = None;
     ctx.state.saved_picker = None;
     ctx.state.phone_pairing = None;

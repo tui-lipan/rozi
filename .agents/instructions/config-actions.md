@@ -55,6 +55,9 @@
   `source_session` with pane-originated recordings and agent reports/releases, even for background
   attachments. Refuse ambiguous recordings and mismatched instances. Without explicit routing,
   agent reports/releases can find the caller's server by matching `SessionInfo.instance`.
+- A transferred PTY keeps its original environment. Resolve `ROZI_PANE_UUID` to the current
+  pane before routing an implicit caller or `--target self`. An explicit numeric target belongs
+  to its named endpoint. Strip the launch ID alongside `ROZI_TERMINAL` outside panes.
 - Preserve the [pane environment](../../docs/scripting.md). Suppress the local `ROZI_SOCKET` on
   remote, headless and resurrected panes. Supply the server executable when `ROZI_BIN` is missing.
   Use the server version for terminal identity at spawn, respecting pane overrides. Only the server

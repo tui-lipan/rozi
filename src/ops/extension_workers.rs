@@ -178,6 +178,8 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         ControlCommand::Popup { .. } => Gate::Denied(
             "a popup opens in this client's own popup pane, which runs on this machine",
         ),
+        ControlCommand::TransferPane { .. } | ControlCommand::AdoptPane { .. } =>
+            Gate::Denied("a placed process cannot move panes between sessions"),
         ControlCommand::AgentAnswer { .. } => {
             Gate::Denied("answering an agent approves what it asks, which is the user's to do")
         }

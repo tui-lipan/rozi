@@ -436,7 +436,11 @@ impl Attachment {
         media: Vec<tui_lipan::TerminalOutputMedia>,
     ) {
         let policy = self.image_media_policy();
-        if let Some(pane) = self.find_pane_mut(pane_id) {
+        // A parked layout can still hold an older occupant of this slot. Buffer
+        // replay for its successor until the new layout is installed.
+        if let Some(pane) = self.find_pane_mut(pane_id)
+            && pane.pty_generation >= generation
+        {
             if pane.pty_generation == generation {
                 pane.terminal.set_media_policy(policy);
                 if pane

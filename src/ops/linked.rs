@@ -8,20 +8,9 @@ use crate::layout::anim::GeometryAnimation;
 use crate::msg::LinkedMsg;
 use crate::pane::id::PaneId;
 use crate::pane::pty_events::notify_info;
-use crate::state::{Attachment, LinkedWorkspace, Mode, Pane, State};
+use crate::state::{LinkedWorkspace, Mode, Pane, State};
 
 pub(crate) const PICKER: &str = "rozi-link-pane";
-
-pub(crate) fn session_label(state: &State, source: &Attachment) -> String {
-    crate::state::AgentPickerTab::Session {
-        session: source
-            .session_name
-            .clone()
-            .unwrap_or_else(|| "Temporary".into()),
-        target: source.remote_target.clone(),
-    }
-    .label(state)
-}
 
 pub(crate) fn request_focus(ctx: &mut Context<AppRoot>) {
     super::focus::focus_key(ctx, PICKER);
@@ -49,26 +38,34 @@ pub(crate) fn dismiss(ctx: &mut Context<AppRoot>) {
     ctx.state.linked.picking = false;
 }
 
+pub(crate) fn tile_here(state: &State, link: &LinkedPaneRef) -> Option<PaneId> {
+    state
+        .current()
+        .active_workspace_ref()
+        .panes
+        .iter()
+        .find(|pane| !pane.closing && pane.linked.as_ref() == Some(link))
+        .map(|pane| pane.id)
+}
+
 /// Do not display a second copy beside its own source.
-pub(crate) fn already_here(state: &State, link: &LinkedPaneRef) -> bool {
-    let a = state.current();
-    a.active_workspace_ref().panes.iter().any(|p| {
-        !p.closing
-            && (p.linked.as_ref() == Some(link)
-                || (a.session_instance.as_ref() == Some(&link.session_instance)
-                    && LinkedWorkspace::matches_pane(link, p)))
-    })
+pub(crate) fn native_here(state: &State, link: &LinkedPaneRef) -> bool {
+    let source = state.current();
+    source.session_instance.as_ref() == Some(&link.session_instance)
+        && source.active_workspace_ref().panes.iter().any(|pane| {
+            !pane.closing && pane.linked.is_none() && LinkedWorkspace::matches_pane(link, pane)
+        })
 }
 
 fn place(ctx: &mut Context<AppRoot>, link: &LinkedPaneRef) -> Option<PaneId> {
-    if already_here(&ctx.state, link) {
+    if native_here(&ctx.state, link) || tile_here(&ctx.state, link).is_some() {
         return None;
     }
     let label = ctx
         .state
         .linked_screen(link)
         .ok()
-        .map(|(_, source, _)| session_label(&ctx.state, source))
+        .map(|(_, source, _)| ctx.state.linked_session_label(source))
         .unwrap_or_else(|| format!("Pane {}", link.pane_id));
     let viewport = ctx.viewport();
     let state = &mut ctx.state;
@@ -170,18 +167,30 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: LinkedMsg) -> Update {
         return Update::none();
     }
     dismiss(ctx);
-    match msg {
-        LinkedMsg::Add(link) => {
-            if let Err(why) = ctx
+    if let LinkedMsg::Pick {
+        epoch,
+        workspace,
+        link,
+        unlink,
+    } = msg
+        && ctx.state.runtime_epoch == epoch
+        && ctx.state.current().active_workspace == workspace
+        && tile_here(&ctx.state, &link) == unlink
+    {
+        if let Some(id) = unlink {
+            // The source may have gone away. Only the exact placement shown on the row
+            // has to survive for the normal tile-close path to forget it.
+            return crate::pane::lifecycle::close_pane(ctx, id);
+        }
+        if !native_here(&ctx.state, &link)
+            && let Err(why) = ctx
                 .state
                 .linked_screen(&link)
                 .map(|_| ())
                 .and_then(|_| add(ctx, link))
-            {
-                notify_info(ctx, why);
-            }
+        {
+            notify_info(ctx, why);
         }
-        LinkedMsg::CancelPick => {}
     }
     super::focus::request_current_pane_focus(ctx);
     Update::full()
@@ -271,6 +280,7 @@ mod tests {
             });
             let state = ui.state_mut();
             state.linked.restored = true;
+            state.config.animations.enabled = false;
             *state.current_mut() = Attachment::new();
             let here = attach(state.current_mut(), "local");
             let mut source = Attachment::new();
@@ -295,6 +305,66 @@ mod tests {
             assert!(ui.state().focused_link().is_some());
             assert!(ui.state().modal_overlay().is_none());
             test(&mut ui, here, away);
+        });
+    }
+
+    #[test]
+    fn closing_a_link_source_warns_while_the_picker_or_sidebar_is_armed() {
+        use crate::state::SessionPickerState;
+
+        with_sessions(|ui, _, _| {
+            let mut entry =
+                crate::ops::session::discovery::attachment_session_row(&ui.state().background[&42])
+                    .unwrap();
+            entry.host = Some("workbox".into());
+            let state = ui.state_mut();
+            state.show_session_picker = true;
+            state.session_picker = Some(
+                SessionPickerState::new(vec![entry.clone()]).on_tab(entry.remote_target.clone()),
+            );
+            ui.render();
+            for (msg, verb) in [
+                (Msg::SessionPickerKillSelected, "Killing"),
+                (Msg::SessionPickerRestartSelected, "Restarting"),
+            ] {
+                ui.update_level(msg).unwrap();
+                let picker = ui.state().session_picker.as_ref().unwrap();
+                assert_eq!(
+                    picker.pending_kill.or(picker.pending_restart),
+                    Some(0),
+                    "{verb}"
+                );
+                ui.render();
+                let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+                assert!(
+                    frame.contains(verb) && frame.contains("disconnect 1 linked pane"),
+                    "{frame}"
+                );
+                let epoch = ui.state().confirm_epoch;
+                ui.update_level(Msg::ConfirmationExpired(epoch)).unwrap();
+                ui.render();
+                let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+                assert!(!frame.contains("disconnect 1 linked pane"), "{frame}");
+            }
+
+            // The local Sessions group starts with its heading. Keep discovery
+            // from changing the fixture between the first click and the check.
+            let state = ui.state_mut();
+            state.show_session_picker = false;
+            state.session_picker = None;
+            state.command_link = None;
+            state.background.get_mut(&42).unwrap().remote_target = None;
+            entry.remote_target = None;
+            entry.host = None;
+            state.sidebar.shown = [true, false];
+            state.sidebar.panels[0].active_tab = Some(crate::config::SidebarTabId::new("sessions"));
+            state.sidebar.sessions = vec![entry];
+            let previous = state.newest_toast;
+            ui.update_level(Msg::SidebarRowClose { panel: 0, index: 1 })
+                .unwrap();
+            assert!(ui.state().sidebar.pending_row_close.is_some());
+            assert_ne!(ui.state().newest_toast, previous);
+            assert!(ui.state().background.contains_key(&42));
         });
     }
 
@@ -443,6 +513,78 @@ mod tests {
     }
 
     #[test]
+    fn picker_unlinks_the_tile_without_closing_either_session_pane() {
+        with_sessions(|ui, here, away| {
+            let link = ui.state().focused_link().unwrap().clone();
+            ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
+                .unwrap();
+            ui.render();
+            let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("✓ Linked") && frame.contains("Enter to unlink"),
+                "{frame}"
+            );
+            key(ui, KeyCode::Enter);
+            assert!(ui.state().linked.links.is_empty());
+            assert!(!ui.state().has_linked_panes());
+            assert_eq!(ui.state().focused_pane(), Some(1));
+            assert!(ui.state().linked_screen(&link).is_ok());
+            assert!(
+                !here
+                    .try_iter()
+                    .chain(away.try_iter())
+                    .any(|message| matches!(
+                        message,
+                        ClientOutbound::Control(ClientMessage::Kill { .. })
+                    ))
+            );
+        });
+    }
+
+    #[test]
+    fn picker_can_forget_a_placement_after_its_source_disconnected() {
+        with_sessions(|ui, _, _| {
+            ui.state_mut().background.remove(&42);
+            ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
+                .unwrap();
+            ui.render();
+            let frame = ui.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                frame.contains("Unavailable") && frame.contains("Enter to unlink"),
+                "{frame}"
+            );
+            key(ui, KeyCode::Enter);
+            assert!(ui.state().linked.links.is_empty());
+            assert!(!ui.state().has_linked_panes());
+            assert_eq!(ui.state().focused_pane(), Some(1));
+        });
+    }
+
+    #[test]
+    fn queued_picker_choice_cannot_toggle_a_new_placement() {
+        with_sessions(|ui, _, _| {
+            let link = ui.state().focused_link().unwrap().clone();
+            let id = ui.state().focused_pane().unwrap();
+            let epoch = ui.state().runtime_epoch;
+            let workspace = ui.state().current().active_workspace;
+            // The row was rendered either before linking or for a different tile.
+            for unlink in [None, Some(id - 1)] {
+                ui.dispatch(Msg::RunAction(crate::input::Action::LinkPane))
+                    .unwrap();
+                ui.dispatch(Msg::Linked(LinkedMsg::Pick {
+                    epoch,
+                    workspace,
+                    link: link.clone(),
+                    unlink,
+                }))
+                .unwrap();
+                assert_eq!(tile_here(ui.state(), &link), Some(id));
+                assert!(ui.state().linked.links.contains(&link));
+            }
+        });
+    }
+
+    #[test]
     fn jump_focuses_the_original_pane_and_keeps_the_tile() {
         with_sessions(|ui, _, _| {
             let original = ui.state().runtime_epoch;
@@ -478,6 +620,76 @@ mod tests {
             assert!(!ui.state().background_visible(42, 1, 3));
             assert!(!away.try_iter().any(is_input));
             assert!(!here.try_iter().any(is_input));
+        });
+    }
+
+    #[test]
+    fn session_rows_track_placements_in_each_direction_and_never_reuse_a_launch() {
+        use crate::ops::session::discovery::attachment_session_row;
+        use crate::view::vocabulary::SessionLinkRows;
+        with_sessions(|ui, _, _| {
+            let state = ui.state();
+            let local = attachment_session_row(state.current()).unwrap();
+            let mut remote = attachment_session_row(&state.background[&42]).unwrap();
+            let rows = SessionLinkRows::new(state);
+            assert!(matches!(
+                local.status,
+                crate::session::discovery::DiscoveredSessionStatus::Running { panes: 1, .. }
+            ));
+            assert_eq!(rows.get(&local).description(), "1 linked");
+            assert_eq!(rows.get(&remote).description(), "1 shown here");
+            assert_eq!(rows.get(&remote).badge(false), "1 linked");
+            assert_eq!(
+                state
+                    .linked_kill_warning("remote", remote.remote_target.as_ref(), false)
+                    .as_deref(),
+                Some("Killing remote@workbox will disconnect 1 linked pane in local.")
+            );
+            assert!(state.linked_kill_warning("local", None, false).is_none());
+            let host = remote.remote_target.take();
+            assert!(rows.get(&remote).description().is_empty());
+            assert!(state.linked_kill_warning("remote", None, false).is_none());
+            remote.remote_target = host;
+            let source_epoch = state.runtime_epoch;
+            let mut other = Pane::new(700, 0, FloatRect::default());
+            other.linked = state.focused_link().cloned();
+            ui.state_mut().current_mut().workspaces[1].panes.push(other);
+            ui.dispatch(Msg::RunAction(crate::input::Action::GoToLinkedSource))
+                .unwrap();
+            let state = ui.state();
+            assert_eq!(
+                SessionLinkRows::new(state).get(&local).description(),
+                "2 from here"
+            );
+            assert_eq!(
+                state
+                    .linked_kill_warning("remote", remote.remote_target.as_ref(), true)
+                    .as_deref(),
+                Some("Restarting remote@workbox will disconnect 2 linked panes in local.")
+            );
+            ui.state_mut()
+                .background
+                .get_mut(&source_epoch)
+                .unwrap()
+                .workspaces[1]
+                .panes[0]
+                .closing = true;
+            assert_eq!(
+                SessionLinkRows::new(ui.state()).get(&local).description(),
+                "1 from here"
+            );
+            ui.state_mut().current_mut().workspaces[0].panes[0].link_launch = Some(18);
+            assert!(
+                SessionLinkRows::new(ui.state())
+                    .get(&local)
+                    .description()
+                    .is_empty()
+            );
+            assert!(
+                ui.state()
+                    .linked_kill_warning("remote", remote.remote_target.as_ref(), false)
+                    .is_none()
+            );
         });
     }
 }

@@ -845,7 +845,7 @@ impl<'a> PaneContent<'a> {
         let session = if self.unavailable.is_some() {
             self.tile.titlebar_title(false)
         } else {
-            crate::ops::linked::session_label(state, self.session)
+            state.linked_session_label(self.session)
         };
         let origin = format!("from {session}");
         if self.unavailable.is_none()

@@ -161,3 +161,70 @@ impl State {
                 .is_some_and(|a| self.linked_source_visible(a, id, Some(generation)))
     }
 }
+
+impl State {
+    /// Each live placement joins a source to the session that contains its tile.
+    /// Include inactive workspaces. A remembered reference alone is not a placement.
+    pub(crate) fn session_link_placements(
+        &self,
+    ) -> impl Iterator<Item = (&Attachment, &Attachment)> {
+        std::iter::once(self.current())
+            .chain(self.background.values())
+            .flat_map(move |destination| {
+                destination
+                    .workspaces
+                    .iter()
+                    .flat_map(|ws| &ws.panes)
+                    .filter(|tile| !tile.closing)
+                    .filter_map(move |tile| {
+                        let (_, source, _) = self.linked_screen(tile.linked.as_ref()?).ok()?;
+                        Some((source, destination))
+                    })
+            })
+    }
+
+    pub(crate) fn linked_session_label(&self, source: &Attachment) -> String {
+        crate::state::AgentPickerTab::Session {
+            session: source
+                .session_name
+                .clone()
+                .unwrap_or_else(|| "Temporary".into()),
+            target: source.remote_target.clone(),
+        }
+        .label(self)
+    }
+
+    /// Losing a source breaks its tiles in other sessions held by this window.
+    pub(crate) fn linked_kill_warning(
+        &self,
+        name: &str,
+        target: Option<&crate::session::remote::RemoteTarget>,
+        restart: bool,
+    ) -> Option<String> {
+        let session = self.attachment_by_identity(name, target)?;
+        let mut destinations = self
+            .session_link_placements()
+            .filter(|(source, dest)| {
+                std::ptr::eq(*source, session) && !std::ptr::eq(*dest, session)
+            })
+            .map(|(_, dest)| dest);
+        let first = destinations.next()?;
+        let mut total = 1;
+        let mut several = false;
+        for destination in destinations {
+            total += 1;
+            several |= !std::ptr::eq(first, destination);
+        }
+        let location = if several {
+            "other sessions".into()
+        } else {
+            self.linked_session_label(first)
+        };
+        let action = if restart { "Restarting" } else { "Killing" };
+        let noun = if total == 1 { "pane" } else { "panes" };
+        Some(format!(
+            "{action} {} will disconnect {total} linked {noun} in {location}.",
+            self.linked_session_label(session)
+        ))
+    }
+}

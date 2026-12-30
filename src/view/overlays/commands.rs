@@ -80,13 +80,28 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
                 )),
         );
         item_index += 1;
+        let hint = entry.keybinding_hint.as_deref().unwrap_or("");
         if let Some(reason) = disabled_reason.as_deref() {
             item = item.description(picker_description(reason));
-        } else {
-            let hint = entry.keybinding_hint.as_deref().unwrap_or("");
-            if !hint.is_empty() {
-                item = item.description(picker_description(hint));
-            }
+        } else if matches!(action, Some(Action::KillSession | Action::RestartSession))
+            && let Some(name) = ctx.state.current().session_name.as_deref()
+            && ctx
+                .state
+                .linked_kill_warning(
+                    name,
+                    ctx.state.current().remote_target.as_ref(),
+                    action == Some(Action::RestartSession),
+                )
+                .is_some()
+        {
+            // Choosing a command is itself confirmation. Keep its consequence
+            // short enough to read alongside the action in the results.
+            item = item.description(picker_description(crate::view::vocabulary::fields([
+                "Disconnects linked panes",
+                hint,
+            ])));
+        } else if !hint.is_empty() {
+            item = item.description(picker_description(hint));
         }
         match groups.iter_mut().find(|(name, _)| *name == category) {
             Some((_, items)) => items.push(item),

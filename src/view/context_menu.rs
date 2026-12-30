@@ -535,11 +535,23 @@ fn session_menu(
         entries.push(ContextMenuEntry::action(KILL, "Forget").destructive(true));
         return entries;
     }
-    entries.push(ContextMenuEntry::action(RESTART, "Restart").disabled(
+    // Selecting a menu item confirms it immediately.
+    let action = |id, label| {
+        let item = ContextMenuEntry::action(id, label);
+        match ctx.state.linked_kill_warning(
+            &entry.name,
+            entry.remote_target.as_ref(),
+            id == RESTART,
+        ) {
+            Some(warning) => item.detail(warning),
+            None => item,
+        }
+    };
+    entries.push(action(RESTART, "Restart").disabled(
         !crate::ops::session::can_restart_discovered_session(&ctx.state, entry),
     ));
     entries.push(
-        ContextMenuEntry::action(KILL, "Kill")
+        action(KILL, "Kill")
             .destructive(true)
             .disabled(killing || !crate::ops::session::session_row_can_kill(entry)),
     );

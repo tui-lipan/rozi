@@ -36,6 +36,24 @@ fn close_row(ctx: &mut Context<AppRoot>, row: crate::view::sidebar::SidebarRow) 
         if let crate::state::SidebarClose::Worktree { path, force: true } = &close {
             crate::ops::worktrees::remind_removal_warning(ctx, path);
         }
+        // The narrow row keeps the second-click cue and its original hitbox.
+        // Show the consequence for the same interval as the armed row.
+        if let crate::state::SidebarClose::Session {
+            name,
+            remote_target,
+        } = &close
+            && let Some(message) =
+                ctx.state
+                    .linked_kill_warning(name, remote_target.as_ref(), false)
+        {
+            use crate::pane::pty_events::{ToastBody, confirm_toast, push_toast};
+            let toast = confirm_toast(
+                &ctx.state.theme,
+                ctx.state.config.pane.toast_opacity,
+                ToastBody::verbatim(message),
+            );
+            push_toast(ctx, toast);
+        }
         ctx.state.sidebar.pending_row_close = Some(close);
         return crate::ops::confirm::arm(ctx);
     }

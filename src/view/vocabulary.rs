@@ -532,6 +532,91 @@ pub(crate) fn session_row_presence(state: &State, entry: &DiscoveredSession) -> 
     session_presence_for(state, &entry.name, entry.remote_target.as_ref()).discovered(&entry.status)
 }
 
+/// Counts are relative to the session on screen. A tile in a different workspace of
+/// the same session counts once, without implying a second session supplies it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SessionLinks {
+    linked: usize,
+    shown_here: usize,
+    shown_elsewhere: usize,
+    from_here: usize,
+}
+
+impl SessionLinks {
+    pub fn description(self) -> String {
+        fields(
+            [
+                (self.shown_here, "shown here"),
+                (self.from_here, "from here"),
+                (self.linked, "linked"),
+                (self.shown_elsewhere, "shown elsewhere"),
+            ]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}")),
+        )
+    }
+
+    pub fn badge(self, nerd_icons: bool) -> String {
+        let total = self.linked + self.shown_here + self.from_here + self.shown_elsewhere;
+        if total == 0 {
+            String::new()
+        } else if nerd_icons {
+            format!("󰌷 {total}") // nf-md-link U+F0337
+        } else {
+            format!("{total} linked")
+        }
+    }
+}
+
+/// Compute once per list, keyed like session discovery so SSH names never collide with local ones.
+#[derive(Default)]
+pub(crate) struct SessionLinkRows<'a>(
+    std::collections::HashMap<(&'a str, Option<&'a RemoteTarget>), SessionLinks>,
+);
+
+impl<'a> SessionLinkRows<'a> {
+    pub fn new(state: &'a State) -> Self {
+        let mut rows = Self::default();
+        for (source, destination) in state.session_link_placements() {
+            let from_here = std::ptr::eq(source, state.current());
+            let shown_here = std::ptr::eq(destination, state.current());
+            if let Some(name) = destination.session_name.as_deref() {
+                let row = rows
+                    .0
+                    .entry((name, destination.remote_target.as_ref()))
+                    .or_default();
+                if from_here && !shown_here {
+                    row.from_here += 1;
+                } else {
+                    row.linked += 1;
+                }
+            }
+            if !std::ptr::eq(source, destination)
+                && let Some(name) = source.session_name.as_deref()
+            {
+                let row = rows
+                    .0
+                    .entry((name, source.remote_target.as_ref()))
+                    .or_default();
+                if shown_here {
+                    row.shown_here += 1;
+                } else {
+                    row.shown_elsewhere += 1;
+                }
+            }
+        }
+        rows
+    }
+
+    pub fn get(&self, entry: &DiscoveredSession) -> SessionLinks {
+        self.0
+            .get(&(entry.name.as_str(), entry.remote_target.as_ref()))
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
 /// What a discovered session row says about the session after its status: its panes, the agents a
 /// host monitor reports, who else shares it, and the profile it came from. The agents come before
 /// the rest because a description cut short loses its end first, and `Codex blocked` is the part
@@ -542,6 +627,7 @@ pub(crate) fn session_facts(
     entry: &DiscoveredSession,
     agents: Option<&str>,
     others: u32,
+    links: SessionLinks,
 ) -> String {
     let panes = match &entry.status {
         DiscoveredSessionStatus::Running { panes, .. }
@@ -559,9 +645,16 @@ pub(crate) fn session_facts(
         .as_ref()
         .map(|profile| format!("from {profile}"));
     fields(
-        [panes, agents.map(str::to_string), shared, version, profile]
-            .into_iter()
-            .flatten(),
+        [
+            panes,
+            agents.map(str::to_string),
+            Some(links.description()),
+            shared,
+            version,
+            profile,
+        ]
+        .into_iter()
+        .flatten(),
     )
 }
 
@@ -995,7 +1088,7 @@ mod tests {
         let mut entry = discovered("dev", &RemoteTarget::Alias("workbox".into()));
         entry.origin.profile = Some("web".into());
         assert_eq!(
-            session_facts(&entry, Some("Codex blocked"), 2),
+            session_facts(&entry, Some("Codex blocked"), 2, SessionLinks::default()),
             "1 pane · Codex blocked · shared with 2 others · from web"
         );
         entry.status = DiscoveredSessionStatus::Running {
@@ -1007,7 +1100,7 @@ mod tests {
             rozi_version: Some(env!("CARGO_PKG_VERSION").into()),
         };
         assert_eq!(
-            session_facts(&entry, None, 0),
+            session_facts(&entry, None, 0, SessionLinks::default()),
             "1 pane · from web",
             "same-version session stays unbadged"
         );
@@ -1020,12 +1113,15 @@ mod tests {
             rozi_version: Some("0.0.41".into()),
         };
         assert_eq!(
-            session_facts(&entry, None, 0),
+            session_facts(&entry, None, 0, SessionLinks::default()),
             "1 pane · rozi 0.0.41 · from web",
             "older in-window session shows a quiet version badge"
         );
         entry.status = DiscoveredSessionStatus::Restorable;
-        assert_eq!(session_facts(&entry, None, 0), "from web");
+        assert_eq!(
+            session_facts(&entry, None, 0, SessionLinks::default()),
+            "from web"
+        );
     }
 
     /// The row has one line to spend, so it spends it on the most urgent thing the monitor knows.

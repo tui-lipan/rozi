@@ -119,6 +119,7 @@ fn payload(state: &State, slot: usize) -> Option<Payload> {
     if !attachment.session_attached
         || !state.is_controller()
         || !populated(slot)
+        || workspace.has_linked_panes()
         || workspace.visible_count() == 0
         || !keeps_one
     {

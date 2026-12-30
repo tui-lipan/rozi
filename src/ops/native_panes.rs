@@ -541,6 +541,7 @@ mod tests {
     use crate::session::protocol::SessionInstanceId;
     use std::io::Read;
     use std::time::Instant;
+    use tui_lipan::ValueSensitivity;
     use tui_lipan::host::{HostProfile, HostedApp, PixelSize, PresentOutcome};
 
     struct Example(Option<PaneFrameHandle>);
@@ -725,10 +726,13 @@ mod tests {
         assert_eq!(panes.drain().level(), tui_lipan::UpdateLevel::Full);
         let has_outline = |panes: &NativePanes| {
             let handle = panes.slots[&first].frame.as_ref().unwrap().0.clone();
-            present(handle)
-                .semantics()
-                .nodes()
-                .any(|node| node.name.as_deref() == Some("Passphrase") && node.value.is_none())
+            present(handle).semantics().nodes().any(|node| {
+                // The field is announced as masked, and its text never leaves the app.
+                node.name.as_deref() == Some("Passphrase")
+                    && node.value.as_ref().is_some_and(|value| {
+                        value.sensitivity == ValueSensitivity::Masked && value.text.is_none()
+                    })
+            })
         };
         assert!(
             !has_outline(&panes),

@@ -679,7 +679,6 @@ pub(super) fn client_app(config: &Config) -> App {
         // reload cannot move it. Detaching and reattaching picks up a new value.
         .frame_rate(config.frame_rate)
         .mouse(true)
-        .dismiss_hover_on_key(true)
         .scroll_wheel_multiplier(config.input.scroll_multiplier)
         // Leader chords (`ctrl-a c`) and WM-modifier chords (`alt-c`) are executable command
         // shortcuts (see `commands/`), not a framework keymap file - resolve them ahead of

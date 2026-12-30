@@ -107,7 +107,10 @@ pub enum Msg {
     #[cfg(all(unix, feature = "native-pane"))]
     NativePaneUpdated,
     #[cfg(all(unix, feature = "native-pane"))]
-    NativePaneActivity(crate::session::protocol::PaneRef, Option<KeyMods>),
+    NativePaneActivity(
+        crate::session::protocol::PaneRef,
+        crate::ops::native_panes::Activity,
+    ),
     CommandLinkReady(CommandLink<Msg>),
     /// Capture the UI after the invoking picker has finished closing.
     UiScreenshotFrameReady,

@@ -304,6 +304,8 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
             "translucent_cells",
             "window_padding",
             "bold_is_bright",
+            "native_pane_accessibility",
+            "native_pane_drag_and_drop",
             "window_size",
             "font",
         ],

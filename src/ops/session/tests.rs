@@ -1398,6 +1398,43 @@ fn cancelling_occupied_attach_does_not_retain_it_as_offline() {
     });
 }
 
+#[test]
+fn restarting_the_current_session_does_not_park_its_stopped_client() {
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use crate::session::protocol::ClientMessage;
+
+    crate::test_support::on_large_stack(|| {
+        let mut backend = shared_controller_backend();
+        let (client, sent) = SessionClient::test_channel();
+        let state = backend.state_mut();
+        state.config.confirm.kill_session = false;
+        state.current_mut().session_client = Some(client);
+        state.current_mut().connection = crate::state::ConnectionState::Connected;
+        state.current_mut().pending_session_attach = None;
+        let old_epoch = state.runtime_epoch;
+
+        backend
+            .update_level(crate::Msg::RunAction(crate::input::Action::RestartSession))
+            .expect("restart the current session");
+
+        let last = sent.try_iter().last();
+        assert!(
+            matches!(
+                last,
+                Some(ClientOutbound::Control(ClientMessage::ShutdownForRestart))
+            ),
+            "expected shutdown as the last request, got {last:?}"
+        );
+        let state = backend.state();
+        assert!(!state.background.contains_key(&old_epoch));
+        let pending = state.current().pending_session_attach.as_ref().unwrap();
+        assert_eq!(pending.request.name, "dev");
+        assert_eq!(pending.request.mode, crate::state::AttachMode::JoinOrStart);
+        assert_ne!(pending.epoch, old_epoch);
+        assert_eq!(pending.parked_epoch, None);
+    });
+}
+
 /// Killing the last session never auto-attaches. From inside the session it lands on the launcher;
 /// from the open picker the picker stays up, empty, so a new session is one key away.
 #[test]

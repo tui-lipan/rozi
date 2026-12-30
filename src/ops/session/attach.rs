@@ -831,6 +831,18 @@ pub(crate) fn kill_current_session(ctx: &mut Context<AppRoot>) -> Update {
     offer_session_picker_or_launcher(ctx)
 }
 
+/// Restart and upgrade retire the current attachment. Give the next attach a clean slate so
+/// it cannot park the old client after its final write or restore it if the new attach fails.
+fn leave_for_replacement(
+    ctx: &mut Context<AppRoot>,
+) -> Option<crate::session::client::SessionClient> {
+    crate::ops::session::flush_layout_commit(ctx);
+    crate::ops::exit::mark_session_detached(ctx, None);
+    let client = ctx.state.current().session_client.clone();
+    install_fresh_attachment(ctx, crate::state::Attachment::new());
+    client
+}
+
 /// A named session comes back under its name, with its deployments. A temporary session is replaced
 /// under a new name, so it really does end.
 fn end_server_for_restart(client: &crate::session::client::SessionClient, ephemeral: bool) {
@@ -859,9 +871,7 @@ pub(crate) fn restart_current_session(ctx: &mut Context<AppRoot>) -> Update {
     let remote_host = ctx.state.current().remote_host.clone();
     let remote_target = ctx.state.current().remote_target.clone();
     let ephemeral = ctx.state.is_ephemeral_session();
-    crate::ops::session::flush_layout_commit(ctx);
-    crate::ops::exit::mark_session_detached(ctx, None);
-    if let Some(client) = ctx.state.current().session_client.clone() {
+    if let Some(client) = leave_for_replacement(ctx) {
         end_server_for_restart(&client, ephemeral);
     }
     if let Some(target) = remote_target.as_ref() {
@@ -897,9 +907,7 @@ pub(crate) fn upgrade_current_session(ctx: &mut Context<AppRoot>) -> Update {
     };
     let remote_host = ctx.state.current().remote_host.clone();
     let remote_target = ctx.state.current().remote_target.clone();
-    crate::ops::session::flush_layout_commit(ctx);
-    crate::ops::exit::mark_session_detached(ctx, None);
-    if let Some(client) = ctx.state.current().session_client.clone() {
+    if let Some(client) = leave_for_replacement(ctx) {
         client.detach();
     }
     let failure = if let Some(target) = remote_target.as_ref() {

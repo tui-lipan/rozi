@@ -186,15 +186,15 @@ pub(crate) fn agent_requests_changed(
         };
         let sender = handoff.sender.and_then(pane);
         let receiver = pane(handoff.receiver);
-        // With both panes on screen the light travels: the receiver's ripple waits for the
-        // sender's to finish, so the exchange reads as one flow from one pane to the other.
+        // With both panes on screen the light travels: the receiver's ripple starts shortly after
+        // the sender's, so the exchange reads as one flow from one pane to the other.
         let both_visible = sender.zip(receiver).is_some_and(|(sender, receiver)| {
             [sender.pane, receiver.pane]
                 .into_iter()
                 .all(|pane| crate::ops::context_menu::visible_pane(&ctx.state, pane).is_some())
         });
         let delay = if both_visible {
-            HANDOFF_RIPPLE_TICKS
+            HANDOFF_STAGGER_TICKS
         } else {
             0
         };
@@ -226,7 +226,7 @@ pub(crate) fn agent_requests_changed(
     )))
 }
 
-use crate::view::pane_particles::HANDOFF_RIPPLE_TICKS;
+use crate::view::pane_particles::{HANDOFF_RIPPLE_TICKS, HANDOFF_STAGGER_TICKS};
 
 /// When a handoff ripple that waits `delay` effect ticks of 16 ms has played, with a frame to
 /// spare.

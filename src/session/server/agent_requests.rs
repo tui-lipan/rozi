@@ -54,6 +54,7 @@ const MAX_DELIVERY_ATTEMPTS: u8 = 2;
 const RECENT_LINES: usize = 500;
 /// Why a request fails when delivery could not be confirmed.
 const NOT_TAKEN: &str = "rozi never saw the request on the agent's screen";
+const AMBIGUOUS_ANSWER: &str = "rozi could not tell this answer apart from others in the same run. Ask again or read the pane.";
 /// How long a stopped agent whose screen keeps changing is waited on before it counts as still.
 /// Some agents animate even at rest, and those must not hold their requests forever.
 const SCREEN_SETTLE_LIMIT: Duration = Duration::from_secs(10);
@@ -1853,7 +1854,10 @@ impl SessionServer {
         }
         if !request.no_reply
             && request.state == AgentRequestState::Failed
-            && request.reason.as_deref() == Some(NOT_TAKEN)
+            && matches!(
+                request.reason.as_deref(),
+                Some(NOT_TAKEN | AMBIGUOUS_ANSWER)
+            )
             && !text.is_empty()
         {
             return None;
@@ -2216,7 +2220,7 @@ impl SessionServer {
             // A later frame can itself mention this id in its conversation header.
             if screen
                 .match_indices(&info.id)
-                .any(|(i, _)| !screen[..i].ends_with("following "))
+                .any(|(i, _)| !screen[..i].trim_end().ends_with("following"))
             {
                 info.delivery = Some(AgentRequestDelivery::Shown);
                 info.updated_at_unix_ms = crate::runtime_metrics::unix_time_millis();
@@ -2665,8 +2669,20 @@ impl SessionServer {
                 continue;
             }
             let (req_state, req_reason, mut response) = if published {
-                let wanted = (slot.answers_seen + index).saturating_sub(count);
+                // An unseen follow-up may still have run. Count the frames from this
+                // question to the end both ways, since only later frames can shift it.
+                let trailing = slot
+                    .riders
+                    .iter()
+                    .rev()
+                    .take_while(|rider| rider.request_id() != Some(id))
+                    .count();
+                let wanted = slot.answers_seen.saturating_sub(count - index);
+                let including_unseen = slot.answers_seen.saturating_sub(trailing + 1);
                 match slot.answers.iter().find(|(seq, _)| *seq == wanted) {
+                    _ if wanted != including_unseen => (
+                        AgentRequestState::Failed, Some(AMBIGUOUS_ANSWER.into()), None,
+                    ),
                     Some((_, response)) => {
                         (AgentRequestState::Answered, None, Some(response.clone()))
                     }

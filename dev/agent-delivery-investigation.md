@@ -101,9 +101,12 @@ in detached `--no-resurrect` sessions shows:
 
 A regression test reproduced a dropped mid-turn question taking the unrelated native answer
 to the turn already in progress. The server now remembers each id seen during the run, including
-brief appearances on alternate screens. Unconfirmed follow-ups fail at rest and take no answer
-position. An explicit reply can correct this failure. One-way messages also wait for evidence
-and an unchanged idle pane gets one retry of the entire frame.
+brief appearances on alternate screens. An id after `following` only identifies an earlier
+request, even when the header wraps. Unconfirmed follow-ups fail at rest. An earlier question
+also fails if counting the unseen frames would change which response it gets. A terminal read
+can return the same ambiguous native response, so only an explicit reply can correct that failure.
+One-way messages also wait for evidence and an unchanged idle pane gets one retry of the
+entire frame.
 
 Questions now use the same five-minute threshold as messages on working agents that take
 follow-ups. The queue checks the oldest waiting item per agent, stops a digest at a question,

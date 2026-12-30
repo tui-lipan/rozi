@@ -1222,6 +1222,42 @@ fn mid_turn_digests_do_not_consume_rider_slots_or_block_reply_later() {
 }
 
 #[test]
+fn an_unseen_digest_must_not_give_its_ack_to_the_primary_question() {
+    for ack in [false, true] {
+        let mut rig = Rig::new(&[2, 3]);
+        rig.server.agent_requests.digest_after = Duration::ZERO;
+        let question = rig.ask(Some(2), 3, "Primary question");
+        rig.set_state(3, DetectedAgentState::Working);
+        let note = rig.message(2, 3, "Status update 0");
+        rig.show(3, "[Pasted text #1]");
+        rig.publish(3, "Answer to primary question");
+        if ack {
+            rig.publish(3, "Ack 0");
+        }
+        rig.set_state(3, DetectedAgentState::Idle);
+        assert_eq!(rig.request(&note.id).reason.as_deref(), Some(NOT_TAKEN));
+        let result = rig.request(&question.id);
+        if ack {
+            assert_eq!(
+                result.state,
+                AgentRequestState::Failed,
+                "{:?}",
+                result.response
+            );
+            assert_eq!(result.reason.as_deref(), Some(AMBIGUOUS_ANSWER));
+            assert!(result.response.is_none());
+            let reply = info(rig.reply(3, &question.id, "Explicit answer"));
+            assert_eq!(reply.response.unwrap().content.text, "Explicit answer");
+        } else {
+            assert_eq!(
+                result.response.unwrap().content.text,
+                "Answer to primary question"
+            );
+        }
+    }
+}
+
+#[test]
 fn mid_turn_digests_preserve_response_attribution_across_many_turns() {
     let mut rig = Rig::new(&[2, 3]);
     rig.server.agent_requests.digest_after = Duration::ZERO;
@@ -4296,21 +4332,29 @@ fn only_confirmed_follow_ups_take_response_positions() {
     let lost = info(rig.ask_now(3, "Lost"));
     let last = info(rig.ask_now(3, "Last"));
     rig.show(3, &format!("\x1b[?1049hRequest {}\r\n", first.id));
-    rig.show(
-        3,
-        &format!("\x1b[2J\x1b[HRequest {}, following {}:", last.id, lost.id),
-    );
+    for gap in [" ", "\r\n     "] {
+        rig.show(
+            3,
+            &format!(
+                "\x1b[2J\x1b[HRequest {}, following{gap}{}:",
+                last.id, lost.id
+            ),
+        );
+    }
     rig.show(3, "\x1b[2J\x1b[H");
     for answer in ["User task", "First answer", "Last answer"] {
         rig.publish(3, answer);
     }
     rig.set_state(3, DetectedAgentState::Idle);
     assert_eq!(rig.request(&lost.id).state, AgentRequestState::Failed);
-    for (id, expected) in [(first.id, "First answer"), (last.id, "Last answer")] {
-        let answer = rig.request(&id);
-        assert_eq!(answer.delivery, Some(AgentRequestDelivery::Shown));
-        assert_eq!(answer.response.unwrap().content.text, expected);
-    }
+    assert_eq!(rig.request(&lost.id).reason.as_deref(), Some(NOT_TAKEN));
+    // The middle question can shift the first answer, but never the last.
+    let first = rig.request(&first.id);
+    assert_eq!(first.delivery, Some(AgentRequestDelivery::Shown));
+    assert_eq!(first.reason.as_deref(), Some(AMBIGUOUS_ANSWER));
+    let last = rig.request(&last.id);
+    assert_eq!(last.delivery, Some(AgentRequestDelivery::Shown));
+    assert_eq!(last.response.unwrap().content.text, "Last answer");
 }
 
 #[test]

@@ -403,7 +403,8 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   Claude Code's or Codex's prompt holds it back too. Until then it is `queued`, with a `reason`, and
   `active` once typed in. If the agent neither starts nor shows the request within ten seconds, it
   is typed once more only if the screen is unchanged. Mid-turn requests are never retyped.
-  Without evidence they fail at rest, but a late explicit reply still counts. Check `delivery`
+  Without evidence they fail at rest. If that leaves an earlier answer ambiguous, read the pane
+  or ask again. A late explicit reply still counts in either case. Check `delivery`
   in JSON for `typed`, `shown` (id seen on screen), or `read` (acknowledged by the agent).
 - **Now.** `--now` types the request in at once, even while the agent works or answers another
   request; Claude Code, Codex, and Antigravity take it as a follow-up. Use it for an addendum to

@@ -675,7 +675,9 @@ the agent was busy is answered once the agent has stayed stopped for two seconds
 turn it starts at once still counts. Without replies, the agent's last integration responses answer
 those requests in order, the last response the last request. If rozi never sees a mid-turn
 request id on screen and the agent neither reads nor replies to it, the request fails. rozi never
-retypes it mid-turn. A later explicit reply from that agent can still answer it.
+retypes it mid-turn. If an unconfirmed follow-up makes it unclear which answer belongs to an
+earlier question, that question also fails. Read the pane or ask again. In either case, a later
+explicit reply from the agent can still answer the question.
 
 | State | Meaning |
 | --- | --- |

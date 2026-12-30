@@ -174,7 +174,7 @@ impl Outgoing {
         let copy = &self.copies[index];
         let old = &copy.info;
         if (old.state.is_resolved()
-            && !(old.reason.as_deref() == Some(NOT_TAKEN)
+            && !(matches!(old.reason.as_deref(), Some(NOT_TAKEN | AMBIGUOUS_ANSWER))
                 && next.delivery == Some(AgentRequestDelivery::Read)))
             || old.created_at_unix_ms != next.created_at_unix_ms
             || old.prompt != next.prompt

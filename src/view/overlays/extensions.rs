@@ -8,6 +8,8 @@ use unicode_width::UnicodeWidthStr;
 const EXTENSIONS_WIDTH: u16 = 84;
 // Frame, search, divider, tabs, spacer and hints.
 const EXTENSIONS_CHROME_ROWS: u16 = 8;
+/// The description's rows, then the status with the gap above it, in a window with room for both.
+const EXTENSIONS_FOOT_ROWS: u16 = 3 + 2;
 /// Frame, horizontal padding and scrollbar.
 const REPORT_CHROME_COLUMNS: u16 = 5;
 /// Leave a cell free so a hanging value doesn't wrap again inside the document.
@@ -90,13 +92,19 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
 
     let targets: Arc<[Option<ExtensionPickerRow>]> = targets.into();
     let select_targets = targets.clone();
-    let (list_rows, description) = super::palette::picker_list_layout(
+    let (mut list_rows, description) = super::palette::picker_list_layout(
         ctx,
         EXTENSIONS_WIDTH,
         EXTENSIONS_CHROME_ROWS,
         targets.len(),
         description,
     );
+    let described = description.is_some();
+    if described {
+        let card = ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100;
+        list_rows =
+            list_rows.min(card.saturating_sub(EXTENSIONS_CHROME_ROWS + EXTENSIONS_FOOT_ROWS));
+    }
     let page = isize::from(i16::try_from(list_rows.saturating_sub(1).max(1)).unwrap_or(i16::MAX));
     let keys = key_handler(ctx, state.tab, targets, selected_index, page, &actions);
     let search = Input::bound(&state.query)
@@ -175,7 +183,7 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
             body = body.child(description);
         }
     }
-    if let Some(status) = catalog_status(ctx, state) {
+    if let Some(status) = catalog_status(ctx, state, described) {
         body = body.child(status);
     }
     body = body.child(overlay_hints(ctx, &actions));
@@ -546,10 +554,12 @@ fn key_handler(
 }
 
 /// The discovery status row: a spinner while the index is fetched, the failure when it could not
-/// be. A group cannot carry either, since the palette hides a group with no selectable rows.
+/// be, and otherwise, where there is room for it, a word for agents the index has nothing for. A
+/// group cannot carry these, since the palette hides a group with no selectable rows.
 fn catalog_status(
     ctx: &Context<AppRoot>,
     state: &crate::state::ExtensionsState,
+    below_description: bool,
 ) -> Option<Element> {
     if state.tab == crate::state::ExtensionsTab::Installed {
         return None;
@@ -567,8 +577,7 @@ fn catalog_status(
             .style(Style::new().fg(theme.status.info))
             .label_style(fg_only(&theme.muted))
             .into()
-    } else {
-        let error = state.catalog_error.as_deref()?;
+    } else if let Some(error) = state.catalog_error.as_deref() {
         let label = if listed {
             "index not refreshed"
         } else {
@@ -578,11 +587,21 @@ fn catalog_status(
             .overflow(Overflow::Ellipsis)
             .style(Style::new().fg(theme.status.warning))
             .into()
+    } else {
+        if !below_description {
+            return None;
+        }
+        Text::new("Other agents, such as Gemini and Cursor, work without an extension")
+            .overflow(Overflow::Ellipsis)
+            .style(fg_only(&theme.muted))
+            .into()
     };
+    // Directly under the description it would read as its next line.
+    let gap = u16::from(below_description);
     Some(
         HStack::new()
-            .height(Length::Px(1))
-            .padding((0, 1, 0, 1))
+            .height(Length::Px(1 + gap))
+            .padding((gap, 1, 0, 1))
             .child(content)
             .into(),
     )

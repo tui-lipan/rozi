@@ -448,6 +448,9 @@ impl Component for AppRoot {
             state.release_notes_due = due;
         }
         state.welcome_due = self.welcome;
+        if self.startup_tasks {
+            state.agent_extension_hints_due = ops::agent_extension_hint::due_at_startup();
+        }
         state.event_hub = self.event_hub.clone();
         state.current_mut().deferred_profile_seed =
             self.startup_profile.as_ref().and_then(|profile| {

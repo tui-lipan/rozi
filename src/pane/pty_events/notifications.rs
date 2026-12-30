@@ -104,6 +104,14 @@ fn prune_tracked_toasts(ctx: &mut Context<AppRoot>) {
         .retain(|_, tracked| tracked.touched_at.elapsed() < TOAST_TRACKING_TTL);
 }
 
+/// Whether a tracked toast could still be on screen, for news that should not pile onto it.
+pub(crate) fn toast_may_be_up(state: &crate::state::State) -> bool {
+    state
+        .replaceable_toasts
+        .values()
+        .any(|tracked| tracked.touched_at.elapsed().as_secs_f64() < ANNOUNCEMENT_TOAST_SECS)
+}
+
 /// Raise `toast`, collapsing it into an identical one that is already on screen.
 ///
 /// Three outcomes, in order of preference: an unchanged message in the same slot is *renewed* (the
@@ -406,10 +414,11 @@ pub(crate) fn notify_update_installed(
     )
 }
 
-/// Point at the part of the tour a user just left unseen. A click sends `on_click`, which starts
-/// it, and dismisses the toast.
-pub(crate) fn notify_tour_reminder(
+/// Offer something the user can take up now or ignore, such as the part of the tour they left
+/// unseen. A click sends `on_click`, which opens it, and dismisses the toast.
+pub(crate) fn notify_offer(
     ctx: &mut Context<AppRoot>,
+    channel: ToastChannel,
     title: &str,
     message: ToastBody,
     on_click: crate::Msg,
@@ -426,12 +435,7 @@ pub(crate) fn notify_tour_reminder(
     .duration(ANNOUNCEMENT_TOAST_SECS)
     .max_width(Length::Px(48))
     .on_click(callback);
-    notify(
-        ctx,
-        ToastKey::Channel(ToastChannel::TourReminder),
-        content,
-        toast,
-    )
+    notify(ctx, ToastKey::Channel(channel), content, toast)
 }
 
 /// Put the tour reminder away: a tour is open.

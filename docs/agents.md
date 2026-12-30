@@ -24,6 +24,13 @@ not match the version you run.
 **Focus next blocked pane** jumps to the next pane waiting for input, across workspaces. The command
 palette lists it only while a pane other than the focused one is blocked.
 
+rozi needs no extension to show an agent. For Claude Code, Codex and Antigravity there are
+extensions that add more: [separate rows for Claude Code conversations](#claude-code-background-sessions)
+and [Codex threads](#codex-threads), and reopening your conversation when a session is restored. The
+first time you focus one of these agents on Linux or macOS, rozi suggests its extension once. Click the
+message to read the extension's report before you install it. To write an extension for another
+agent, see [Publish state](#publish-state-instead-of-reading-the-screen).
+
 ## Open an agent
 
 Press `Ctrl+B`, then `p` and choose **Launch pane…**. Type to filter installed agents and

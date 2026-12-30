@@ -619,6 +619,9 @@ pub struct State {
     /// session is on screen and no dialog covers it, unless another client showed it first. Cleared
     /// when it fires.
     pub(crate) usage_count_notice_due: bool,
+    /// Agents whose extension this install has not suggested yet, by definition id. One leaves the
+    /// list when its suggestion fires.
+    pub(crate) agent_extension_hints_due: Vec<&'static str>,
     /// Replacing this client with another build: the dialog planning it, and the restore a
     /// relaunched client works through.
     pub relaunch: RelaunchState,
@@ -1057,6 +1060,7 @@ impl State {
             defer_startup_picker: false,
             welcome_due: false,
             usage_count_notice_due: false,
+            agent_extension_hints_due: Vec::new(),
             tutorial: None,
             tutorial_preview: None,
             relaunch: RelaunchState::default(),

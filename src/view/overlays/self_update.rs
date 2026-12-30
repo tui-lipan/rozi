@@ -23,25 +23,13 @@ pub(crate) fn self_update_overlay(ctx: &Context<AppRoot>) -> Element {
     };
     let buttons = match &run.phase {
         UpdatePhase::Failed { .. } => vec![
-            DialogButton::new(
-                "Close",
-                Msg::SelfUpdateHide,
-                Msg::SelfUpdateFocusAnswer(DIALOG_REFUSE),
-            ),
-            DialogButton::new(
-                "Try again",
-                Msg::SelfUpdateRetry,
-                Msg::SelfUpdateFocusAnswer(DIALOG_AFFIRM),
-            ),
+            DialogButton::new("Close", Msg::SelfUpdateHide),
+            DialogButton::new("Try again", Msg::SelfUpdateRetry),
         ],
         // Nothing to answer: the card is about to become the restart dialog.
         UpdatePhase::Installed => Vec::new(),
         // Says that the update goes on: "Hide" alone reads as if it might stop it.
-        _ => vec![DialogButton::new(
-            "Run in background",
-            Msg::SelfUpdateHide,
-            Msg::SelfUpdateFocusAnswer(DIALOG_REFUSE),
-        )],
+        _ => vec![DialogButton::new("Run in background", Msg::SelfUpdateHide)],
     };
     // A settled card reports its outcome in its frame; with no answer to focus, it would otherwise
     // fall back to the resting border while it waits to become the restart dialog.

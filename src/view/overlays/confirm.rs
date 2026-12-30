@@ -10,25 +10,19 @@ pub(crate) const DIALOG_REFUSE: usize = 0;
 pub(crate) const DIALOG_AFFIRM: usize = 1;
 
 /// One answer in a dialog's button row.
-///
-/// Focus *is* the selection here, so a chip carries the message that moves focus onto it as well
-/// as the one that commits it: its neighbours send the first, and `Enter`, `Space`, or a click
-/// send the second.
 pub(super) struct DialogButton<'a> {
     label: &'a str,
     answer: Msg,
-    focus: Msg,
     /// Fill with the error accent rather than the ordinary focus highlight, for an answer that
     /// destroys something. The same signal an armed picker row and an armed prompt already use.
     destructive: bool,
 }
 
 impl<'a> DialogButton<'a> {
-    pub(super) fn new(label: &'a str, answer: Msg, focus: Msg) -> Self {
+    pub(super) fn new(label: &'a str, answer: Msg) -> Self {
         Self {
             label,
             answer,
-            focus,
             destructive: false,
         }
     }
@@ -62,19 +56,25 @@ pub(super) fn dialog_button_row(
         .height(Length::Auto)
         .padding((0, 1, 1, 1))
         .justify(Justify::End);
+    // These modals trap Tab on the answers. Use that same ring for the letter shortcuts
+    // and modified arrows. The group handles plain arrows and Home/End.
+    let close = close.clone();
+    let actions = overlay_action_keys(actions);
+    let shortcuts = ctx.link().key_handler(move |key| match key.code {
+        KeyCode::Left | KeyCode::Right if key.mods.is_empty() => None,
+        KeyCode::Esc => Some(close.clone()),
+        _ => matching_action(&actions, key).or(match key.code {
+            KeyCode::Left | KeyCode::Char('h') => Some(Msg::DialogPrevious),
+            KeyCode::Right | KeyCode::Char('l') => Some(Msg::DialogNext),
+            _ => None,
+        }),
+    });
     for (index, button) in buttons.iter().enumerate() {
-        // Wrapping, so two chips swap on either arrow and a longer row still walks end to end.
-        let previous = buttons[(index + buttons.len() - 1) % buttons.len()]
-            .focus
-            .clone();
-        let next = buttons[(index + 1) % buttons.len()].focus.clone();
-        let close = close.clone();
         let answer = button.answer.clone();
-        let actions = overlay_action_keys(actions);
         let key = crate::view::dialog_answer_key(index);
         // A filled chip already carries a background, so lifting the background is what reads as
         // hover on it; an unfilled one has only its text to lift.
-        let hover = if ctx.has_focus_within_key(key.clone()) {
+        let hover = if ctx.has_visible_focus_within_key(key.clone()) {
             Style::new().transform_bg(crate::view::hover_lift())
         } else {
             Style::new().transform_fg(crate::view::hover_lift())
@@ -88,18 +88,11 @@ pub(super) fn dialog_button_row(
                 .hover_style(hover)
                 .padding((0, 3))
                 .on_click(ctx.link().callback(move |_| answer.clone()))
-                // `Enter` and `Space` fall through to the button's own activation, which is what
-                // fires `on_click`; only movement and the escape hatch are claimed here.
-                .on_key(ctx.link().key_handler(move |key| match key.code {
-                    KeyCode::Left | KeyCode::Char('h') => Some(previous.clone()),
-                    KeyCode::Right | KeyCode::Char('l') => Some(next.clone()),
-                    KeyCode::Esc => Some(close.clone()),
-                    _ => matching_action(&actions, key),
-                })),
+                .on_key(shortcuts.clone()),
             key,
         ));
     }
-    row.into()
+    row.focus_group(FocusGroup::horizontal().wrap(true).single_tab_stop(false))
 }
 
 /// What the dialog has to say for itself, on the line above the answers. The scrollable and

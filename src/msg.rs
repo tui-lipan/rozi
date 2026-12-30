@@ -64,7 +64,6 @@ pub enum HostMsg {
         session: String,
     },
     TaskClose,
-    TaskFocus,
     /// Rozi was installed on a host, or was not, for the connection `connect_epoch` if there is one.
     Installed {
         session: String,
@@ -96,6 +95,8 @@ pub enum Msg {
     NativePaneUpdated,
     #[cfg(all(unix, feature = "native-pane"))]
     NativePaneActivity(crate::session::protocol::PaneRef, Option<KeyMods>),
+    DialogPrevious,
+    DialogNext,
     CommandLinkReady(CommandLink<Msg>),
     /// Capture the UI after the invoking picker has finished closing.
     UiScreenshotFrameReady,
@@ -118,8 +119,6 @@ pub enum Msg {
     RelaunchConfirm,
     /// Close the Restart rozi dialog without relaunching.
     RelaunchCancel,
-    /// Move focus to one of the Restart rozi dialog's answers.
-    RelaunchFocusAnswer(usize),
     /// Stop waiting for servers that have not answered a reservation or a commit.
     RelaunchAnswerTimeout {
         attempt: u64,
@@ -155,8 +154,6 @@ pub enum Msg {
     },
     /// Run a failed update again.
     SelfUpdateRetry,
-    /// Move focus to one of the update card's answers.
-    SelfUpdateFocusAnswer(usize),
     /// This install is about to join the anonymous weekly usage count for the first time, and this
     /// client is the one that tells the user. The client records the notice as shown once it has
     /// raised it; until then another launch may be told to show it again.
@@ -208,7 +205,6 @@ pub enum Msg {
     KeybindingResetPrefix,
     KeybindingResetModifier,
     KeybindingResetAll,
-    KeybindingFocusAnswer(usize),
     KeybindingResolveConflict(bool),
     KeybindingConfirmResetAll(bool),
     KeybindingCapturePrefix,
@@ -224,6 +220,7 @@ pub enum Msg {
     SettingsActivate(crate::state::SettingsAction),
     SettingsCycleChoice(crate::state::SettingsAction),
     SettingsChoiceSelect(usize),
+    SettingsChoiceClearPreview,
     SettingsChoicePick(usize),
     SettingsChoiceSave,
     SettingsChoiceCancel,
@@ -299,7 +296,7 @@ pub enum Msg {
     SettingsNumberApply,
     CloseThemePicker,
     /// Index into [`crate::config::theme_choices`]: preview the highlighted theme.
-    PreviewTheme(usize),
+    PreviewTheme(Option<usize>),
     /// Index into [`crate::config::theme_choices`]: commit the chosen theme.
     SelectTheme(usize),
     ThemeTick,
@@ -585,9 +582,8 @@ pub enum Msg {
     SpatialMapClick(crate::state::WorkspaceId, Option<PaneId>, (i32, i32)),
     Saved(crate::ops::saved::Msg),
     CloseLayoutPicker,
-    LayoutPickerQueryChanged(String),
     /// Highlight moved to a different layout row (keeps `set default` acting on the visible row).
-    LayoutPickerSelect(usize),
+    LayoutPickerSelect(Option<usize>),
     /// Enter: switch the active workspace to the highlighted layout and close the picker.
     SelectLayout(usize),
     /// Ctrl+F: persist the highlighted layout as the configured default.
@@ -709,8 +705,6 @@ pub enum Msg {
     AnswerRemoteAskpass(bool),
     /// Turn down key login on this host for good.
     NeverOfferKeyLogin,
-    /// Move focus onto the `index`-th chip of that prompt's answer row.
-    RemoteAskpassFocusAnswer(usize),
     CancelRemoteAskpass,
     CloseCollaboration,
     CollaborationQueryChanged(String),

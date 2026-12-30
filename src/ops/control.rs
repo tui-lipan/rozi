@@ -4519,9 +4519,9 @@ mod tests {
             let spatial = index(LayoutKind::Spatial);
             ui.dispatch(Msg::RunAction(crate::input::Action::OpenLayoutPicker))
                 .unwrap();
-            ui.dispatch(Msg::LayoutPickerSelect(index(LayoutKind::Monocle)))
+            ui.dispatch(Msg::LayoutPickerSelect(Some(index(LayoutKind::Monocle))))
                 .unwrap();
-            ui.dispatch(Msg::LayoutPickerSelect(spatial)).unwrap();
+            ui.dispatch(Msg::LayoutPickerSelect(Some(spatial))).unwrap();
             let workspace = ui.state().active_workspace_ref();
             assert_eq!(workspace.layout_kind, LayoutKind::Spatial);
             assert!(workspace.panes.iter().all(|p| p.place.unwrap().cols < 100));
@@ -4541,7 +4541,7 @@ mod tests {
             );
             ui.dispatch(Msg::RunAction(crate::input::Action::OpenLayoutPicker))
                 .unwrap();
-            ui.dispatch(Msg::LayoutPickerSelect(spatial)).unwrap();
+            ui.dispatch(Msg::LayoutPickerSelect(Some(spatial))).unwrap();
             ui.dispatch(Msg::SelectLayout(spatial)).unwrap();
             assert_eq!(
                 ui.state().active_workspace_ref().layout_kind,

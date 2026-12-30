@@ -1323,16 +1323,8 @@ fn keybinding_modifier_overlay(ctx: &Context<AppRoot>) -> Element {
 
 fn keybinding_reset_all_overlay(ctx: &Context<AppRoot>) -> Element {
     let buttons = [
-        DialogButton::new(
-            "Cancel",
-            Msg::KeybindingConfirmResetAll(false),
-            Msg::KeybindingFocusAnswer(DIALOG_REFUSE),
-        ),
-        DialogButton::new(
-            "Reset all",
-            Msg::KeybindingConfirmResetAll(true),
-            Msg::KeybindingFocusAnswer(DIALOG_AFFIRM),
-        ),
+        DialogButton::new("Cancel", Msg::KeybindingConfirmResetAll(false)),
+        DialogButton::new("Reset all", Msg::KeybindingConfirmResetAll(true)),
     ];
     dialog_overlay(
         ctx,

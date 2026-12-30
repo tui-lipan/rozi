@@ -478,15 +478,6 @@ pub(super) fn never_offer_key_login(ctx: &mut Context<AppRoot>) -> Update {
     send_askpass_answer(ctx, "never".to_string())
 }
 
-/// Move focus within the answer row of the prompt on screen. Focus is the selection, so this is
-/// the whole of its cursor movement.
-pub(super) fn askpass_focus_answer(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    if ctx.state.askpass.is_some() {
-        crate::ops::focus::request_dialog_answer_focus(ctx, index);
-    }
-    Update::full()
-}
-
 fn send_askpass_answer(ctx: &mut Context<AppRoot>, answer: String) -> Update {
     let Some(askpass) = ctx.state.askpass.as_ref() else {
         return Update::none();

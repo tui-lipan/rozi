@@ -312,11 +312,6 @@ pub(super) fn keybinding_reset_all(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-pub(super) fn keybinding_focus_answer(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    ctx.request_focus(crate::view::dialog_answer_key(index));
-    Update::full()
-}
-
 pub(super) fn keybinding_confirm_reset_all(ctx: &mut Context<AppRoot>, reset: bool) -> Update {
     if !reset {
         return keybinding_cancel_capture(ctx);

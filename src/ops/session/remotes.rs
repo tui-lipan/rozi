@@ -133,10 +133,6 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: HostMsg) -> Update {
         } => crate::ops::task_card::progressed(ctx, &session, done, total),
         HostMsg::TaskSettled { session } => crate::ops::task_card::settled(ctx, &session),
         HostMsg::TaskClose => crate::ops::task_card::close(ctx),
-        HostMsg::TaskFocus => {
-            crate::ops::focus::request_dialog_answer_focus(ctx, crate::view::DIALOG_REFUSE);
-            Update::full()
-        }
         HostMsg::Installed {
             session,
             target,

@@ -709,14 +709,24 @@ pub enum AbandonedSettingsEffect {
 
 /// Drop a live-preview picker and restore the value from before it opened.
 pub fn abandon_settings_choice(state: &mut super::State) -> Option<AbandonedSettingsEffect> {
-    let editor = state.settings_choice.take()?;
-    if !editor.action.previews_choice() {
+    let effect = clear_settings_choice_preview(state);
+    state.settings_choice = None;
+    effect
+}
+
+/// Restore all backing keys, including hidden layout choices, without closing the picker.
+pub(crate) fn clear_settings_choice_preview(
+    state: &mut super::State,
+) -> Option<AbandonedSettingsEffect> {
+    let editor = state.settings_choice.as_mut()?;
+    let index = std::mem::replace(&mut editor.index, editor.original_index);
+    if !editor.action.previews_choice() || editor.snapshot.unchanged(index, &state.config) {
         return None;
     }
-    if editor.snapshot.unchanged(editor.index, &state.config) {
-        return None;
-    }
-    editor.snapshot.restore(editor.action, &mut state.config);
+    editor
+        .snapshot
+        .clone()
+        .restore(editor.action, &mut state.config);
     match editor.action {
         SettingsAction::CycleWhichKey => Some(AbandonedSettingsEffect::WhichKeyDelay(
             state.config.input.which_key.reveal_delay(),

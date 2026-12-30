@@ -127,10 +127,11 @@ fn setup_choice_overlay(
         .entries(entries)
         .placeholder("Search…")
         .initial_selected_item_index(Some(choice.index))
-        .sync_selection(true)
         .input_key_interceptor(overlay_interceptor(ctx, &actions))
-        .on_select(ctx.link().callback(|event: SearchEvent<usize>| {
-            Msg::Tutorial(TutorialMsg::SetupChoicePreview(event.item.value))
+        .on_highlight(ctx.link().callback(|event: Option<SearchEvent<usize>>| {
+            Msg::Tutorial(TutorialMsg::SetupChoicePreview(
+                event.map(|event| event.item.value),
+            ))
         }))
         .on_activate(ctx.link().callback(|event: SearchEvent<usize>| {
             Msg::Tutorial(TutorialMsg::SetupChoiceCommit(event.item.value))
@@ -169,16 +170,8 @@ fn setup_confirm_close_overlay(ctx: &Context<AppRoot>, tutorial: &TutorialState)
         format!("You can reopen the tutorial anytime from {palette_hint}.")
     };
     let buttons = [
-        DialogButton::new(
-            "Keep going",
-            Msg::Tutorial(TutorialMsg::SetupCancelClose),
-            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_REFUSE)),
-        ),
-        DialogButton::new(
-            "Leave tour",
-            Msg::CloseWelcome,
-            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_AFFIRM)),
-        ),
+        DialogButton::new("Keep going", Msg::Tutorial(TutorialMsg::SetupCancelClose)),
+        DialogButton::new("Leave tour", Msg::CloseWelcome),
     ];
     dialog_overlay(
         ctx,
@@ -1083,16 +1076,8 @@ fn welcome_stage_modal(ctx: &Context<AppRoot>) -> Element {
     let with_logo = viewport.w >= LOGO_MIN_VIEWPORT.0 && viewport.h >= LOGO_MIN_VIEWPORT.1;
     let whole = with_logo || viewport.h >= INVITATION_ROWS;
     let buttons = [
-        DialogButton::new(
-            "Skip for now",
-            Msg::CloseWelcome,
-            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_REFUSE)),
-        ),
-        DialogButton::new(
-            "Start the tour",
-            Msg::Tutorial(TutorialMsg::StartSetup),
-            Msg::Tutorial(TutorialMsg::FocusAnswer(DIALOG_AFFIRM)),
-        ),
+        DialogButton::new("Skip for now", Msg::CloseWelcome),
+        DialogButton::new("Start the tour", Msg::Tutorial(TutorialMsg::StartSetup)),
     ];
     let actions = [
         OverlayAction::new(
@@ -1674,23 +1659,21 @@ fn complete_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Ele
     }
 
     let settings = Msg::Tutorial(TutorialMsg::OpenSettings);
-    let focus = |index| Msg::Tutorial(TutorialMsg::FocusAnswer(index));
     let mut actions = Vec::new();
     let buttons = match tutorial.track {
         TutorialTrack::Basics => {
             actions.push(OverlayAction::new("s", "settings", settings, true));
             [
-                DialogButton::new("Start working", Msg::CloseWelcome, focus(DIALOG_REFUSE)),
+                DialogButton::new("Start working", Msg::CloseWelcome),
                 DialogButton::new(
                     "Continue to part 2",
                     Msg::Tutorial(TutorialMsg::StartPowerTour),
-                    focus(DIALOG_AFFIRM),
                 ),
             ]
         }
         TutorialTrack::Power => [
-            DialogButton::new("Open settings", settings, focus(DIALOG_REFUSE)),
-            DialogButton::new("Start working", Msg::CloseWelcome, focus(DIALOG_AFFIRM)),
+            DialogButton::new("Open settings", settings),
+            DialogButton::new("Start working", Msg::CloseWelcome),
         ],
     };
     actions.extend([

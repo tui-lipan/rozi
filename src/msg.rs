@@ -324,6 +324,7 @@ pub enum Msg {
     /// Forward a pane's newest held pointer position when its next frame interval begins.
     /// See [`crate::pane::pty_events::pointer_flow`].
     PointerFlowTick(crate::pane::id::PaneId),
+    PredictiveEchoTimeout(u64),
     /// The config watcher saw `config.toml` change on disk; reload it if the content differs.
     ConfigFileChanged,
     /// The installed extension set changed, from this client, another one, or the CLI; reload

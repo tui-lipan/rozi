@@ -280,6 +280,7 @@ pub struct State {
     pub split_drag: Option<SplitDragSession>,
     /// Drags and drops from the host terminal, and drags programs in panes start.
     pub drag_and_drop: DragAndDropState,
+    pub(crate) predictive_echo: crate::pane::predictive_echo::PredictiveEcho,
     pub animation: GeometryAnimation,
     pub pane_event_animation: Option<crate::layout::anim::PaneEventAnimationSnapshot>,
     /// Invalidates the framework-owned workspace Canvas when a pane relocates between workspace
@@ -895,6 +896,7 @@ impl State {
             resizing_pane: None,
             split_drag: None,
             drag_and_drop: DragAndDropState::default(),
+            predictive_echo: crate::pane::predictive_echo::PredictiveEcho::default(),
             animation: GeometryAnimation::None,
             pane_event_animation: None,
             pane_canvas_epoch: 0,

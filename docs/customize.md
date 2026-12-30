@@ -34,7 +34,7 @@ Settings is divided into categories:
 | Appearance | Theme, nerd icons, pane background, borders, and titlebar, and picker chrome |
 | Bars | Workbar and sidebar |
 | Motion | Animations and the cursor trail |
-| Input | Mouse pointer, which-key, focus on hover, scroll multiplier, cursor blink, and clipboard |
+| Input | Mouse pointer, which-key, focus on hover, scroll multiplier, cursor blink, predictive echo, and clipboard |
 | Alerts | Pane and workspace tab effects, workspace markers, desktop notifications, and sounds |
 | Sessions | Startup, resurrection, default layout, confirmations, and updates |
 | All | Every setting |

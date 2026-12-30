@@ -82,6 +82,7 @@ fn post_update_kind(msg: &Msg) -> PostUpdateKind {
             | Msg::SessionPaneHistorySnapshot { .. }
             | Msg::SessionPaneHistoryFallback { .. }
             | Msg::HistoryHydrationTick { .. }
+            | Msg::PredictiveEchoTimeout(_)
             | Msg::DevtoolsMetricsTick
             | Msg::UiRecordingFrame(_)
             | Msg::UiRecordingFlush { .. }
@@ -347,6 +348,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::AlertPulseTick => panes::alert_pulse_tick(ctx),
         Msg::DragEdgeScrollTick => crate::ops::resize_move::drag_edge_scroll_tick(ctx),
         Msg::PointerFlowTick(id) => crate::pane::pty_events::input::pointer_flow_tick(ctx, id),
+        Msg::PredictiveEchoTimeout(seq) => session::pane_events::predictive_echo_timeout(ctx, seq),
         Msg::WorkbarCommandPoll { epoch, command } => workbar::poll_command(ctx, epoch, command),
         Msg::WorkbarCommandOutput {
             epoch,
@@ -1658,6 +1660,10 @@ fn post_update_sync(
     crate::ops::theme::sync_app_theme(ctx);
     // Repairs: drag-and-drop registration with the host, and drags over panes that have gone.
     crate::ops::drag_and_drop::sync(ctx);
+    // Repairs: foreground predictive echo state after focus, mode, session, or config changes.
+    if crate::pane::predictive_echo::sync_state(&mut ctx.state) {
+        update = update.merge(Update::full());
+    }
 
     // Before the layout diff below, so a pinned pane gathered onto this client's workspace (after a
     // takeover, an attach, or a scripted move) is published with everything else.

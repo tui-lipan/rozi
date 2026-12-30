@@ -112,6 +112,7 @@ const REMOTE_KEYS: &[&str] = &[
     "reconnect_on_launch",
     "install",
     "batch_mode",
+    "predictive_echo",
     "hosts",
     "peers",
     "ports",

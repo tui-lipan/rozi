@@ -1551,6 +1551,7 @@ mod palette_alias_tests {
             "sidebar background",
             "sidebar tab",
             "workbar background",
+            "predictive echo",
         ] {
             assert!(
                 aliases.iter().any(|alias| alias.as_ref() == term),

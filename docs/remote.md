@@ -437,6 +437,20 @@ program that accesses a clipboard API directly still uses the remote host's
 clipboard. See [Select, copy, and paste](terminal.md#select-copy-and-paste) for
 file limits, retention, and the distinction from running plain `ssh` in a pane.
 
+## Predictive local echo
+
+If typing feels slow in a `rozi --remote` session, open **Settings › Input › Predictive echo**
+and choose **Auto**. Once rozi sees the program echo what you type, it can show the next
+characters immediately. The underline disappears as the host catches up. If the program
+prints something else, its output replaces the prediction.
+
+**Always** also predicts on fast connections. Both modes wait for fresh evidence after
+`Enter` or a control key and skip pasted text. This applies only to your window and won't
+affect a plain `ssh` command in a local pane.
+
+Leave [`predictive_echo`](configuration.md#remote) on **Never** (the default) for sensitive
+input. If a program suddenly starts hiding what you type, a prediction could briefly show it.
+
 ## Reconnection and switching
 
 Switching to another local or remote session keeps the current one connected in the background.

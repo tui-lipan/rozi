@@ -47,6 +47,12 @@ fn apply_current_pane_output(
     } else {
         state.current().image_media_policy()
     };
+    let echo_target = crate::pane::predictive_echo::EchoTarget {
+        epoch: state.runtime_epoch,
+        pane_id,
+        generation,
+    };
+    let tracks_echo = !local && state.predictive_echo.tracks(echo_target);
     let Some(pane) = find_pane_in_namespace_mut(state, pane_id, local) else {
         return CurrentPaneOutput::Orphan(media);
     };
@@ -104,6 +110,14 @@ fn apply_current_pane_output(
             bell_alert_raised = !pane.activity.bell;
             pane.activity.bell = true;
         }
+    }
+    if tracks_echo {
+        let snapshot = pane.terminal.snapshot();
+        let alt = pane.terminal.is_alternate_screen();
+        chrome_changed |=
+            state
+                .predictive_echo
+                .on_output(&snapshot, alt, std::time::Instant::now());
     }
     CurrentPaneOutput::Applied(PaneOutputEffects {
         indicator_raised,
@@ -406,13 +420,17 @@ pub(crate) fn resized(
         };
     }
     if apply_or_hold_geometry(ctx.state.current_mut(), pane_id, generation, geometry) {
+        let cleared = ctx
+            .state
+            .predictive_echo
+            .reset_if_target(epoch, pane_id, generation);
         if let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, pane_id, false)
             && pane.terminal.take_history_hydration_failed()
             && let Some(client) = &ctx.state.current().session_client
         {
             client.request_pane_replay(pane_id, generation);
         }
-        if ctx.state.pane_is_rendered(pane_id) {
+        if cleared || ctx.state.pane_is_rendered(pane_id) {
             return Update::full();
         }
     }
@@ -528,10 +546,14 @@ pub(crate) fn pane_reset(
     ) {
         return Update::none();
     }
+    let cleared = ctx
+        .state
+        .predictive_echo
+        .reset_if_target(epoch, pane_id, generation);
     if let Some(update) = crate::ops::search::restart_search_after_pane_output(ctx, pane_id) {
         return update;
     }
-    if ctx.state.pane_is_rendered(pane_id) {
+    if cleared || ctx.state.pane_is_rendered(pane_id) {
         Update::full()
     } else {
         Update::none()
@@ -631,6 +653,11 @@ pub(crate) fn exited(
     let _ = pane.terminal.finish_history_hydration();
     pane.terminal.set_history_loading(false);
     let already_closing = pane.closing;
+    if !local {
+        ctx.state
+            .predictive_echo
+            .reset_if_target(epoch, pane_id, generation);
+    }
     if !local && !already_closing {
         ctx.state
             .current_mut()
@@ -759,6 +786,25 @@ pub(crate) fn pane_logging_changed(
         None => {}
     }
     Update::full()
+}
+
+pub(crate) fn predictive_echo_timeout(ctx: &mut Context<AppRoot>, seq: u64) -> Update {
+    let (view_changed, rearm) = ctx
+        .state
+        .predictive_echo
+        .on_timeout(seq, std::time::Instant::now());
+    let command = rearm.map(|(next_seq, delay)| {
+        ctx.link()
+            .command_after(delay, move |link: CommandLink<crate::Msg>| {
+                link.send(crate::Msg::PredictiveEchoTimeout(next_seq));
+            })
+    });
+    match (view_changed, command) {
+        (true, Some(command)) => Update::full_with_command(command),
+        (true, None) => Update::full(),
+        (false, Some(command)) => Update::command_only(command),
+        (false, None) => Update::none(),
+    }
 }
 
 pub(crate) fn flush_pane_resizes(

@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use tui_lipan::CapStyle;
 
 use crate::config::{
-    Config, CopyFeedback, CopyOnSelect, CursorBlink, MiddleClickPaste, MousePointer, RestoreMode,
-    RightClickClipboardAction, SessionOnAttach, SessionPickerOpenOn, SessionStartup, WhichKey,
+    Config, CopyFeedback, CopyOnSelect, CursorBlink, MiddleClickPaste, MousePointer,
+    PredictiveEcho, RestoreMode, RightClickClipboardAction, SessionOnAttach, SessionPickerOpenOn,
+    SessionStartup, WhichKey,
 };
 use crate::input::Action;
 use crate::layout::anim::{
@@ -1058,6 +1059,31 @@ pub static SETTINGS: &[SettingSpec] = {
                 config_field!(cursor.blink),
                 CursorBlink::label,
                 ChoiceSave::Key(ConfigKey::new("cursor", "blink"), CursorBlink::id),
+            )),
+        ),
+        row(
+            CyclePredictiveEcho,
+            G::Input,
+            "Predictive echo",
+            "Underline typing until the remote host replies. Choose Never for sensitive input.",
+            &[
+                "mosh",
+                "local echo",
+                "remote",
+                "ssh",
+                "latency",
+                "lag",
+                "typing",
+            ],
+            Choice(&EnumChoice::new(
+                "Predictive echo",
+                Choices::Fixed(PredictiveEcho::all),
+                config_field!(remote.predictive_echo),
+                PredictiveEcho::label,
+                ChoiceSave::Key(
+                    ConfigKey::new("remote", "predictive_echo"),
+                    PredictiveEcho::as_str,
+                ),
             )),
         ),
         // Clipboard

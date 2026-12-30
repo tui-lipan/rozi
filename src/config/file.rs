@@ -478,6 +478,7 @@ struct RemoteFileConfig {
     server_alive_count_max: Option<u64>,
     install: Option<String>,
     batch_mode: Option<bool>,
+    predictive_echo: Option<String>,
     #[serde(default)]
     hosts: HashMap<String, RemoteHostFileConfig>,
     #[serde(default)]
@@ -1350,6 +1351,14 @@ fn load_config_for_client(
             Some(value) => config.remote.install = value,
             None => warnings.push(format!(
                 "Ignored unknown remote.install \"{install}\" (expected `prompt`, `never`, or `always`)"
+            )),
+        }
+    }
+    if let Some(predictive_echo) = non_empty(parsed.remote.predictive_echo) {
+        match PredictiveEcho::parse(&predictive_echo) {
+            Some(value) => config.remote.predictive_echo = value,
+            None => warnings.push(format!(
+                "Ignored unknown remote.predictive_echo \"{predictive_echo}\" (expected `never`, `auto`, or `always`)"
             )),
         }
     }
@@ -5168,5 +5177,29 @@ mod cursor_tests {
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         assert!(!loaded.config.remote.ports.auto_forward_links);
         assert!(!loaded.config.remote.ports.prefer_same_port);
+    }
+
+    #[test]
+    fn remote_predictive_echo_defaults_to_never_loads_values_and_warns_on_invalid() {
+        let default_loaded = load_config_from_text("", Path::new("config.toml"));
+        assert_eq!(
+            default_loaded.config.remote.predictive_echo,
+            PredictiveEcho::Never
+        );
+
+        for value in PredictiveEcho::all() {
+            let text = format!("[remote]\npredictive_echo = \"{}\"\n", value.as_str());
+            let loaded = load_config_from_text(&text, Path::new("config.toml"));
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.remote.predictive_echo, *value);
+        }
+
+        let loaded = load_config_from_text(
+            "[remote]\npredictive_echo = \"sometimes\"\n",
+            Path::new("config.toml"),
+        );
+        assert_eq!(loaded.config.remote.predictive_echo, PredictiveEcho::Never);
+        assert_eq!(loaded.warnings.len(), 1);
+        assert!(loaded.warnings[0].contains("remote.predictive_echo"));
     }
 }

@@ -1514,14 +1514,33 @@ pub(crate) fn pane_element(
     // ask for a repaint instead of a rebuild of every pane in the window. Decorations ride along
     // separately so search hits and hint labels survive a paint-only frame.
     let copy_cursor = copy_mode_cursor(ctx, id);
+    let mut cursor_override = copy_cursor;
     // Spatial tiles have independent edges. Keep scrollbars on their frame so
     // the first line of scrollback never takes a column from the shared grid.
     let scrollbar = !pane.closing && (kind != PaneKind::Spatial || show_border);
     let terminal_widget = match content.unavailable {
         Some(reason) => Terminal::new().content(reason),
-        None => Terminal::new()
-            .screen(content.pane.terminal.screen_handle())
-            .decorations(terminal_decorations_for_pane(ctx, content)),
+        None => {
+            let mut decorations = terminal_decorations_for_pane(ctx, content);
+            if !matches!(kind, PaneKind::Popup | PaneKind::Scratch)
+                && pane.linked.is_none()
+                && copy_cursor.is_none()
+                && decorations.is_empty()
+                && let Some((decoration, cursor)) = ctx.state.predictive_echo.overlay_for(
+                    crate::pane::predictive_echo::EchoTarget {
+                        epoch: ctx.state.runtime_epoch,
+                        pane_id: id,
+                        generation: pane.pty_generation,
+                    },
+                )
+            {
+                cursor_override = Some(cursor);
+                decorations.push(decoration);
+            }
+            Terminal::new()
+                .screen(content.pane.terminal.screen_handle())
+                .decorations(decorations)
+        }
     };
     let mut terminal_widget = terminal_widget
         .paste_shortcut_behavior(
@@ -1541,8 +1560,8 @@ pub(crate) fn pane_element(
             ctx.command_chord_pending(),
         ))
         // Copy mode's cursor is the caret while it lasts, so it blinks in the user's shape and the
-        // cursor trail follows it.
-        .cursor_override(copy_cursor)
+        // cursor trail follows it. Predictive echo advances the caret provisionally on remote panes.
+        .cursor_override(cursor_override)
         .style(theme.primary.patch(Style::new().bg(frame_bg)))
         .selection_style(theme.text_selection)
         .focus_style(Style::default())

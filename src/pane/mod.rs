@@ -8,6 +8,7 @@ pub mod chrome;
 pub mod id;
 pub mod launch;
 pub mod lifecycle;
+pub(crate) mod predictive_echo;
 pub mod pty_events;
 pub mod rules;
 pub(crate) mod spans;

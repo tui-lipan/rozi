@@ -643,6 +643,47 @@ impl RemoteInstallPolicy {
     }
 }
 
+/// When to show predicted keystrokes in a remote session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PredictiveEcho {
+    /// Never predict local echo.
+    #[default]
+    Never,
+    /// Predict local echo when remote echoes are slow.
+    Auto,
+    /// Predict even on fast links once the program has echoed input.
+    Always,
+}
+
+impl PredictiveEcho {
+    pub fn all() -> &'static [Self] {
+        &[Self::Never, Self::Auto, Self::Always]
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::all()
+            .iter()
+            .copied()
+            .find(|mode| raw.trim().eq_ignore_ascii_case(mode.as_str()))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::Auto => "auto",
+            Self::Always => "always",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Never => "Never",
+            Self::Auto => "Auto",
+            Self::Always => "Always",
+        }
+    }
+}
+
 /// Per-alias `[remote.hosts.<name>]` settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemoteHostConfig {
@@ -705,6 +746,8 @@ pub struct RemoteConfig {
     /// commands use the terminal. Without either, SSH always runs in batch mode, and so does
     /// every connection nobody asked for (see [`RemoteConfig::unattended`]).
     pub batch_mode: bool,
+    /// Only the attached client draws predictions.
+    pub predictive_echo: PredictiveEcho,
     pub ports: RemotePortsConfig,
 }
 
@@ -733,6 +776,7 @@ impl Default for RemoteConfig {
             server_alive_count_max: 3,
             install: RemoteInstallPolicy::default(),
             batch_mode: false,
+            predictive_echo: PredictiveEcho::default(),
             ports: RemotePortsConfig::default(),
         }
     }

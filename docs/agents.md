@@ -396,7 +396,10 @@ the agent, so a replacement started in the same pane does not receive it.
 JSON output also gives each agent's `reason` for its state, the `task` its published row names,
 `completions` (the runs it has finished), `answered` (runs that answered another agent's request,
 omitted when zero), and `seen` (noticed runs already looked at, absent when the server does not
-track it). A run is unseen when `state` is `idle` or `done` and `completions - answered > seen`.
+track it). `awaiting` counts the agent's own requests it [waits on](#watch-agents-talk) right now,
+`held` the finished runs that are not news yet because of that, and `helper` is `true` while its
+current or latest run was started by another agent's request; each is omitted when zero or false.
+A run is unseen when `state` is `idle` or `done` and `completions - answered - held > seen`.
 A script that compares `completions` between two reads learns that a run ended even if it never
 saw the agent working. Mark finished runs as looked at from a script or remote client with
 `rozi agents seen --target <PANE_OR_HANDLE>` (or `--ref '<json>'`), optionally capped at `--runs N`
@@ -726,6 +729,17 @@ waits on, `←1` for one it was asked. When a request is delivered or answered, 
 the pane that sent it, then inward into the marks of the pane that received it. When only one of
 the two panes is on screen, it lights at once. Turn this off with `animations.agent_handoff`. A run that answered a request leaves no
 Done mark, sound, or notification, since its answer went to the agent that asked.
+
+An agent that ends its turn while it waits for replies, with `ask --wait` or `await` in the
+background, is not done yet. It is listed as **Working** with **Awaiting 3 replies**, and gets no
+Done mark, sound, or notification. Usually the replies start its next turn, whose finish you hear
+of. If it still rests ten seconds after the last wait ended, its finish shows then. An agent that
+needs you or fails always shows at once, whether it asked or was asked. For a request to another
+session, this works with `ask --wait` but not with a later `await`.
+
+In lists, agents working for another agent come after equally urgent agents of your own. An agent
+counts as one while its current or latest turn was started by `agents ask`; a prompt you type makes
+it yours again.
 
 **Agent conversations…** in the command palette (`agent-conversations`) shows requests sent and
 received by this session's agents, with waiting conversations first. Search for a session name

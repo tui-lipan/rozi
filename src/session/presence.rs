@@ -43,7 +43,7 @@ pub(crate) fn keeps_quiet(agent: &AgentSummary, idle: Option<Duration>, now_ms: 
         }
         AgentState::Idle | AgentState::Done => {
             let unseen = agent.seen.map_or(agent.state == AgentState::Done, |seen| {
-                agent.noticed_runs() > seen
+                agent.announced_runs() > seen
             });
             unseen && (since < DONE_GRACE || acted && idle < ACTIVE)
         }

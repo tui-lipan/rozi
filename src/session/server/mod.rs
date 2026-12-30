@@ -839,6 +839,14 @@ struct TrackedAgentReference {
     seen: u64,
     /// A request was typed into this agent, so the run it starts next answers it.
     request_run: bool,
+    /// A request started its current or latest run; see [`protocol::AgentRecord::helper`].
+    helper: bool,
+    /// How many of its own requests it waits on; see [`protocol::AgentRecord::awaiting`].
+    awaiting: u32,
+    /// When it last stopped waiting on its own requests.
+    awaited_until: Option<Instant>,
+    /// Finished runs that are not news yet; see [`protocol::AgentRecord::held`].
+    held: u64,
     request_task: Option<std::sync::Arc<protocol::AgentTask>>,
     /// When a published row last reported a new task title, superseding any earlier request task.
     task_updated_at_unix_ms: Option<u64>,
@@ -847,6 +855,38 @@ struct TrackedAgentReference {
     from_detected: bool,
     /// Its handle, once [`AgentHandles`] has given it one. A replacement gets a new one.
     handle: Option<String>,
+}
+
+impl TrackedAgentReference {
+    fn new(identity: String, incarnation: u64) -> Self {
+        Self {
+            identity,
+            incarnation,
+            completions: 0,
+            state_changed_at: crate::runtime_metrics::unix_time_millis(),
+            run_open: false,
+            answered: 0,
+            seen: 0,
+            request_run: false,
+            helper: false,
+            awaiting: 0,
+            awaited_until: None,
+            held: 0,
+            request_task: None,
+            task_updated_at_unix_ms: None,
+            from_detected: false,
+            handle: None,
+        }
+    }
+
+    /// Whether it still waits for a reply, or got the last one so recently that its program may
+    /// not have handed it over yet.
+    fn expects_reply(&self, now: Instant, grace: Duration) -> bool {
+        self.awaiting > 0
+            || self
+                .awaited_until
+                .is_some_and(|at| now.saturating_duration_since(at) < grace)
+    }
 }
 
 /// Hands out agent handles: an agent's kind and the next number for that kind in this session.

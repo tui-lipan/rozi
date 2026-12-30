@@ -58,6 +58,16 @@ pub struct AgentSummary {
     /// the session server does not track seen runs. See [`super::AgentRecord::seen`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
+    /// Of `noticed_runs`, those whose finish is not news yet. See [`super::AgentRecord::held`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub held: u64,
+    /// How many of its own requests this agent waits on right now.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub awaiting: u32,
+    /// Whether another agent's request started its current or latest run. See
+    /// [`super::AgentRecord::helper`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
     /// Unix milliseconds when this pane's semantic agent state last changed.
     pub changed_at: u64,
     /// The agent's handle, such as `codex-2`. See [`super::AgentRuntime::handle`].
@@ -73,6 +83,10 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 impl AgentSummary {
     pub fn pane(&self) -> crate::pane::id::PaneId {
         self.reference.pane.pane_id
@@ -85,6 +99,18 @@ impl AgentSummary {
     /// The finished runs worth the user's attention. See [`super::AgentRecord::noticed_runs`].
     pub fn noticed_runs(&self) -> u64 {
         self.completions.saturating_sub(self.answered)
+    }
+
+    /// The noticed runs a client may announce: all but the held ones, which become news once the
+    /// agent has stopped waiting and stayed idle.
+    pub fn announced_runs(&self) -> u64 {
+        self.noticed_runs().saturating_sub(self.held)
+    }
+
+    /// The replies a resting agent waits for before it carries on, zero right after the last one
+    /// came. `None` for an agent that is busy, or that rests with nothing to wait for.
+    pub fn awaited_replies(&self) -> Option<u32> {
+        (self.state.is_quiescent() && (self.awaiting > 0 || self.held > 0)).then_some(self.awaiting)
     }
 
     /// Whether two summaries describe the same agent, so a client can tell a state *change* from a
@@ -126,6 +152,9 @@ mod tests {
             screen_title: None,
             completions: 0,
             answered: 0,
+            held: 0,
+            awaiting: 0,
+            helper: false,
             seen: None,
             changed_at: 0,
             handle: None,

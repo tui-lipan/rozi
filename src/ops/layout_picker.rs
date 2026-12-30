@@ -1,4 +1,3 @@
-use tui_lipan::SearchMatchMode;
 use tui_lipan::prelude::*;
 
 use crate::AppRoot;
@@ -95,24 +94,29 @@ pub(crate) fn cancel_layout_picker(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-/// Highlight moved to a different row: preview that layout live so the workspace reflects the
-/// selection before the user commits with Enter.
-pub(crate) fn layout_picker_selection_changed(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    let Some(kind) = LayoutKind::all().get(index).copied() else {
+/// No match undoes the live preview and leaves no layout to set as default.
+pub(crate) fn layout_picker_selection_changed(
+    ctx: &mut Context<AppRoot>,
+    index: Option<usize>,
+) -> Update {
+    let Some(picker) = ctx.state.layout_picker.as_mut() else {
         return Update::none();
     };
-    if let Some(picker) = ctx.state.layout_picker.as_mut() {
-        picker.selected = index;
+    if picker.selected == index {
+        return Update::none();
     }
+    let kind = match index {
+        Some(index) => {
+            let Some(&kind) = LayoutKind::all().get(index) else {
+                return Update::none();
+            };
+            kind
+        }
+        None => picker.original,
+    };
+    picker.selected = index;
     preview_layout(ctx, kind);
     Update::full()
-}
-
-pub(crate) fn layout_picker_query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update {
-    if let Some(picker) = ctx.state.layout_picker.as_mut() {
-        picker.query = query;
-    }
-    Update::none()
 }
 
 /// Enter on a row: commit the highlighted layout and close the picker. Live preview has usually
@@ -147,23 +151,15 @@ pub(crate) fn select_layout(ctx: &mut Context<AppRoot>, index: usize) -> Update 
 /// Persist the highlighted layout as `[layout] default`. The picker stays open and its `default`
 /// badge moves to the new row; only a write failure surfaces a toast.
 pub(crate) fn layout_picker_set_default(ctx: &mut Context<AppRoot>) -> Update {
-    let Some(picker) = ctx.state.layout_picker.as_ref() else {
+    let Some(&kind) = ctx
+        .state
+        .layout_picker
+        .as_ref()
+        .and_then(|picker| picker.selected)
+        .and_then(|index| LayoutKind::all().get(index))
+    else {
         return Update::none();
     };
-    let Some(kind) = LayoutKind::all().get(picker.selected).copied() else {
-        return Update::none();
-    };
-    let items = [SearchItem::new(kind.label(), ())];
-    if tui_lipan::rank_search_palette_indices_with_mode(
-        &items,
-        &picker.query,
-        SearchMatchMode::Hybrid,
-        |_, _, score| score as f64,
-    )
-    .is_empty()
-    {
-        return Update::none();
-    }
     match crate::config::persist_layout_default(kind) {
         Ok(_) => ctx.state.config.layout.default = kind,
         Err(message) => {

@@ -55,12 +55,7 @@ pub(crate) fn relaunch_overlay(ctx: &Context<AppRoot>) -> Element {
                 caption,
                 vec![
                     cancel("Later"),
-                    DialogButton::new(
-                        affirm,
-                        Msg::RelaunchConfirm,
-                        Msg::RelaunchFocusAnswer(DIALOG_AFFIRM),
-                    )
-                    .destructive(plan.destructive()),
+                    DialogButton::new(affirm, Msg::RelaunchConfirm).destructive(plan.destructive()),
                 ],
             )
         }
@@ -95,11 +90,7 @@ pub(crate) fn relaunch_overlay(ctx: &Context<AppRoot>) -> Element {
 }
 
 fn cancel(label: &str) -> DialogButton<'_> {
-    DialogButton::new(
-        label,
-        Msg::RelaunchCancel,
-        Msg::RelaunchFocusAnswer(DIALOG_REFUSE),
-    )
+    DialogButton::new(label, Msg::RelaunchCancel)
 }
 
 /// Something a restart touches: a session, or a process this client runs itself.

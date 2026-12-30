@@ -110,13 +110,6 @@ pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
     Update::full()
 }
 
-pub(crate) fn focus_answer(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    if ctx.state.relaunch.dialog.is_some() {
-        crate::ops::focus::request_dialog_answer_focus(ctx, index);
-    }
-    Update::full()
-}
-
 /// The binary was found, or not. A found one is planned against every session right away.
 pub(crate) fn candidate_found(
     ctx: &mut Context<AppRoot>,

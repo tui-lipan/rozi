@@ -706,10 +706,7 @@ fn askpass_choice_overlay(
     };
     let buttons: Vec<_> = answers
         .iter()
-        .enumerate()
-        .map(|(index, (label, answer))| {
-            DialogButton::new(label, answer.clone(), Msg::RemoteAskpassFocusAnswer(index))
-        })
+        .map(|(label, answer)| DialogButton::new(label, answer.clone()))
         .collect();
     // Rozi's own offers arrive as `Label: value` lines. Shown as rows, so the host one is about to
     // write to reads at a glance instead of drowning in one grey paragraph.

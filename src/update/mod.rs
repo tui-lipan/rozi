@@ -239,7 +239,6 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::KeybindingResetPrefix => keybindings::keybinding_reset_prefix(ctx),
         Msg::KeybindingResetModifier => keybindings::keybinding_reset_modifier(ctx),
         Msg::KeybindingResetAll => keybindings::keybinding_reset_all(ctx),
-        Msg::KeybindingFocusAnswer(index) => keybindings::keybinding_focus_answer(ctx, index),
         Msg::KeybindingResolveConflict(replace) => {
             keybindings::keybinding_resolve_conflict(ctx, replace)
         }
@@ -258,6 +257,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SettingsCycleChoice(action) => overlays::settings_cycle_choice(ctx, action),
         Msg::SettingsChoiceSelect(index) => overlays::settings_choice_select(ctx, index),
         Msg::SettingsChoicePick(index) => overlays::settings_choice_pick(ctx, index),
+        Msg::SettingsChoiceClearPreview => overlays::settings_choice_clear_preview(ctx),
         Msg::SettingsChoiceSave => overlays::settings_choice_save(ctx),
         Msg::SettingsChoiceCancel => overlays::settings_choice_cancel(ctx),
         Msg::CloseExtensions => crate::ops::extensions_manager::close(ctx),
@@ -556,9 +556,6 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         }
         Msg::Saved(msg) => crate::ops::saved::handle(ctx, msg),
         Msg::CloseLayoutPicker => crate::ops::layout_picker::cancel_layout_picker(ctx),
-        Msg::LayoutPickerQueryChanged(query) => {
-            crate::ops::layout_picker::layout_picker_query_changed(ctx, query)
-        }
         Msg::LayoutPickerSelect(index) => {
             crate::ops::layout_picker::layout_picker_selection_changed(ctx, index)
         }
@@ -682,7 +679,6 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::SubmitRemoteAskpass => prompts::submit_askpass(ctx),
         Msg::AnswerRemoteAskpass(affirmative) => prompts::answer_askpass(ctx, affirmative),
         Msg::NeverOfferKeyLogin => prompts::never_offer_key_login(ctx),
-        Msg::RemoteAskpassFocusAnswer(index) => prompts::askpass_focus_answer(ctx, index),
         Msg::CancelRemoteAskpass => prompts::cancel_askpass(ctx),
         Msg::FollowPromptSelect(index) => prompts::follow_prompt_select(ctx, index),
         Msg::FollowPromptChoose(index) => prompts::follow_prompt_choose(ctx, index),
@@ -1017,10 +1013,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             crate::ops::self_update::restart_installed(ctx, version, note)
         }
         Msg::SelfUpdateRetry => crate::ops::self_update::retry(ctx),
-        Msg::SelfUpdateFocusAnswer(index) => crate::ops::self_update::focus_answer(ctx, index),
         Msg::RelaunchConfirm => crate::ops::relaunch::confirm(ctx),
         Msg::RelaunchCancel => crate::ops::relaunch::close(ctx),
-        Msg::RelaunchFocusAnswer(index) => crate::ops::relaunch::focus_answer(ctx, index),
         Msg::RelaunchAnswerTimeout { attempt } => {
             crate::ops::relaunch::answer_timeout(ctx, attempt)
         }

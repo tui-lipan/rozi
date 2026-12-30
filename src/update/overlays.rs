@@ -594,7 +594,21 @@ fn cycle_settings_choice(
 }
 
 pub(crate) fn discard_settings_choice(ctx: &mut Context<AppRoot>) {
-    match crate::state::abandon_settings_choice(&mut ctx.state) {
+    let effect = crate::state::abandon_settings_choice(&mut ctx.state);
+    sync_restored_choice(ctx, effect);
+}
+
+pub(super) fn settings_choice_clear_preview(ctx: &mut Context<AppRoot>) -> Update {
+    let effect = crate::state::clear_settings_choice_preview(&mut ctx.state);
+    sync_restored_choice(ctx, effect);
+    Update::full()
+}
+
+fn sync_restored_choice(
+    ctx: &mut Context<AppRoot>,
+    effect: Option<crate::state::AbandonedSettingsEffect>,
+) {
+    match effect {
         Some(crate::state::AbandonedSettingsEffect::WhichKeyDelay(delay)) => {
             ctx.set_command_chord_reveal_delay(delay);
         }
@@ -894,7 +908,7 @@ pub(super) fn close_theme_picker(ctx: &mut Context<AppRoot>) -> Update {
     cancel_theme_picker(ctx);
     crate::ops::overlay_return::finish(ctx)
 }
-pub(super) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+pub(super) fn preview_theme(ctx: &mut Context<AppRoot>, index: Option<usize>) -> Update {
     preview(ctx, index)
 }
 pub(super) fn select_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
@@ -1583,32 +1597,49 @@ mod tests {
             backend
                 .dispatch(Msg::RunAction(crate::input::Action::ToggleHelp))
                 .unwrap();
-            let row_color = |backend: &mut TestBackend<AppRoot>| {
-                backend.render();
-                let frame = backend.capture_frame();
-                let (y, x) = frame
+            use tui_lipan::core::event::{MouseButton, MouseKind};
+            let locate = |backend: &TestBackend<AppRoot>, label: &str| {
+                backend
+                    .capture_frame()
                     .to_fixed_grid_lines()
                     .iter()
                     .enumerate()
                     .find_map(|(y, line)| {
-                        let chars: Vec<char> = line.chars().collect();
-                        let target: Vec<char> = "New pane".chars().collect();
-                        chars
-                            .windows(target.len())
-                            .position(|window| window == target.as_slice())
-                            .map(|x| (y, x))
+                        let offset = line.find(label)?;
+                        Some((line[..offset].chars().count() as u16, y as u16))
                     })
-                    .expect("Keybindings lists New pane");
-                frame.cell(x as u16, y as u16).fg
+                    .unwrap_or_else(|| panic!("missing {label}"))
             };
-            let open = row_color(&mut backend);
-
-            backend.dispatch(Msg::KeybindingResetAll).unwrap();
-            let behind = row_color(&mut backend);
+            backend.render();
+            let (col, row) = locate(&backend, "New pane");
+            let open = backend.capture_frame().cell(col, row).fg;
+            let (x, y) = locate(&backend, "reset all");
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                backend
+                    .send_mouse(MouseEvent {
+                        x,
+                        y,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
             assert!(
                 frame(&mut backend).contains("Reset all keybindings?"),
                 "the dialog opened"
             );
+            let (x, y) = locate(&backend, " Reset all ");
+            let (cancel, _) = locate(&backend, "Cancel");
+            let frame = backend.capture_frame();
+            assert_ne!(
+                frame.cell(x, y).bg,
+                frame.cell(cancel, y).bg,
+                "a mouse-opened dialog shows its default answer"
+            );
+            let behind = frame.cell(col, row).fg;
             assert_ne!(open, behind, "Keybindings recedes behind Reset all");
         });
     }

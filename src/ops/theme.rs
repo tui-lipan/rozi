@@ -311,10 +311,14 @@ pub(crate) fn open_theme_picker_for(ctx: &mut Context<AppRoot>, slot: ThemePairS
     Update::full()
 }
 
-pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: Option<usize>) -> Update {
     if !ctx.state.show_theme_picker {
         return Update::none();
     }
+    let Some(index) = index else {
+        restore_theme_preview(ctx);
+        return Update::full();
+    };
     let choices = picker_choices(ctx.state.theme_picker_slot);
     let Some(choice) = choices.get(index) else {
         return Update::none();
@@ -331,13 +335,17 @@ pub(crate) fn preview_theme(ctx: &mut Context<AppRoot>, index: usize) -> Update 
     Update::full()
 }
 
-pub(crate) fn cancel_theme_picker(ctx: &mut Context<AppRoot>) {
-    ctx.state.theme_picker_slot = ThemePairSlot::Active;
+fn restore_theme_preview(ctx: &mut Context<AppRoot>) {
     if let Some(preview) = ctx.state.theme_picker_preview.take() {
         ctx.state.theme = preview.theme;
         apply_terminal_palette_to_state(&mut ctx.state);
     }
     ctx.state.theme_picker_selected = None;
+}
+
+pub(crate) fn cancel_theme_picker(ctx: &mut Context<AppRoot>) {
+    ctx.state.theme_picker_slot = ThemePairSlot::Active;
+    restore_theme_preview(ctx);
     ctx.state.show_theme_picker = false;
     ctx.state.commands_dirty = true;
 }

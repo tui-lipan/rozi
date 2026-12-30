@@ -366,6 +366,7 @@ pub(crate) struct OverlayPalette<'a, T> {
     preserve_groups: Option<bool>,
     preserve_item_order: bool,
     on_query_change: Option<Callback<Arc<str>>>,
+    on_highlight: Option<Callback<Option<SearchEvent<T>>>>,
     on_select: Option<Callback<SearchEvent<T>>>,
     on_activate: Option<Callback<SearchEvent<T>>>,
     on_context_menu: Option<Callback<(SearchEvent<T>, MouseEvent)>>,
@@ -404,6 +405,7 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             preserve_groups: None,
             preserve_item_order: false,
             on_query_change: None,
+            on_highlight: None,
             on_select: None,
             on_activate: None,
             on_context_menu: None,
@@ -529,6 +531,11 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
         self
     }
 
+    pub(crate) fn on_highlight(mut self, callback: Callback<Option<SearchEvent<T>>>) -> Self {
+        self.on_highlight = Some(callback);
+        self
+    }
+
     pub(crate) fn on_select(mut self, callback: Callback<SearchEvent<T>>) -> Self {
         self.on_select = Some(callback);
         self
@@ -584,6 +591,7 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             preserve_groups,
             preserve_item_order,
             on_query_change,
+            on_highlight,
             on_select,
             on_activate,
             on_context_menu,
@@ -612,8 +620,10 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
             .placeholder(placeholder.into_owned())
             .initial_query(initial_query.into_owned())
             .initial_selected_item_index(selected)
-            .preserve_item_order(preserve_item_order)
-            .sync_selection(true);
+            .preserve_item_order(preserve_item_order);
+        if let Some(callback) = on_highlight {
+            palette = palette.on_highlight(callback);
+        }
         if let Some(key) = item_key {
             palette = palette.item_key(key);
         }
@@ -718,7 +728,7 @@ pub(super) fn apply_palette_options<T: Clone + PartialEq + 'static>(
         palette = palette.on_query_change(callback);
     }
     if let Some(callback) = on_select {
-        palette = palette.on_select(callback);
+        palette = palette.sync_selection(true).on_select(callback);
     }
     if let Some(callback) = on_activate {
         palette = palette.on_activate(callback);

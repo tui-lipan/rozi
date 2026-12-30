@@ -1369,7 +1369,7 @@ mod tests {
             // Previewing (what highlight changes emit) moves the remembered row, so a subsequent
             // filter preserves this selection instead of snapping back to the active theme.
             backend
-                .dispatch(Msg::PreviewTheme(0))
+                .dispatch(Msg::PreviewTheme(Some(0)))
                 .expect("preview the first theme");
             assert_eq!(backend.state().theme_picker_selected, Some(0));
 
@@ -1402,22 +1402,37 @@ mod tests {
                     .as_ref()
                     .expect("picker state present")
                     .selected,
-                0,
+                Some(0),
                 "the picker highlights the workspace's current layout",
             );
 
-            let columns = LayoutKind::all()
-                .iter()
-                .position(|kind| *kind == LayoutKind::Columns)
-                .expect("columns is a layout");
-            backend
-                .dispatch(Msg::LayoutPickerSelect(columns))
-                .expect("highlight columns");
+            backend.render();
+            backend.send_text("columns").unwrap();
             let active = backend.state().current().active_workspace;
             assert_eq!(
                 backend.state().current().workspaces[active].layout_kind,
                 LayoutKind::Columns,
                 "highlighting a row previews that layout live",
+            );
+
+            backend.send_text("z").unwrap();
+            assert_eq!(
+                backend.state().active_workspace_ref().layout_kind,
+                LayoutKind::Dwindle
+            );
+            assert_eq!(
+                backend.state().layout_picker.as_ref().unwrap().selected,
+                None
+            );
+            backend
+                .send_key(tui_lipan::KeyEvent::new(
+                    tui_lipan::KeyCode::Backspace,
+                    tui_lipan::KeyMods::NONE,
+                ))
+                .unwrap();
+            assert_eq!(
+                backend.state().active_workspace_ref().layout_kind,
+                LayoutKind::Columns
             );
 
             // Cancelling without Enter restores the layout the picker opened on.

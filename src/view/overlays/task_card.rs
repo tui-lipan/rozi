@@ -59,11 +59,7 @@ pub(crate) fn task_card_overlay(ctx: &Context<AppRoot>) -> Element {
             light: Some(light(ctx, card)),
         },
         Msg::Host(HostMsg::TaskClose),
-        &[DialogButton::new(
-            label,
-            Msg::Host(HostMsg::TaskClose),
-            Msg::Host(HostMsg::TaskFocus),
-        )],
+        &[DialogButton::new(label, Msg::Host(HostMsg::TaskClose))],
     )
 }
 

@@ -68,7 +68,7 @@ pub enum TutorialMsg {
     /// Open the full searchable Theme picker and return to Quick setup afterwards.
     SetupOpenThemePicker,
     /// Highlight an option in the Quick setup choice sub-picker (live preview, not persisted yet).
-    SetupChoicePreview(usize),
+    SetupChoicePreview(Option<usize>),
     /// Commit and persist the selected option in the Quick setup choice sub-picker.
     SetupChoiceCommit(usize),
     /// Cancel the Quick setup choice sub-picker and restore its pre-preview value.
@@ -77,8 +77,6 @@ pub enum TutorialMsg {
     SetupRequestClose,
     /// Dismiss the close confirmation dialog and return to Quick setup.
     SetupCancelClose,
-    /// Move focus to one of the buttons of the card or dialog on screen.
-    FocusAnswer(usize),
     /// Undo all Quick setup changes made during this tutorial session.
     SetupReset,
     /// Skip the current active practice task.
@@ -233,10 +231,6 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: TutorialMsg) -> Update {
         TutorialMsg::SetupChoiceCancel => setup_choice_cancel(ctx),
         TutorialMsg::SetupRequestClose => setup_request_close(ctx),
         TutorialMsg::SetupCancelClose => setup_cancel_close(ctx),
-        TutorialMsg::FocusAnswer(index) => {
-            ctx.request_focus(crate::view::dialog_answer_key(index));
-            Update::full()
-        }
         TutorialMsg::SetupReset => setup_reset(ctx),
         TutorialMsg::SkipTask => skip_task(ctx),
         TutorialMsg::AdvanceCompletedStep { epoch } => advance_completed_step(ctx, epoch),
@@ -697,22 +691,26 @@ fn apply_setup_choice_value(
     }
 }
 
-fn setup_choice_preview(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    let Some(row) = ctx
-        .state
+fn setup_choice_preview(ctx: &mut Context<AppRoot>, index: Option<usize>) -> Update {
+    let state = &mut ctx.state;
+    let Some(choice) = state
         .tutorial
         .as_mut()
         .and_then(|t| t.setup_choice.as_mut())
-        .and_then(|choice| {
-            (index < choice.options.len()).then(|| {
-                choice.index = index;
-                choice.row
-            })
-        })
     else {
         return Update::none();
     };
-    apply_setup_choice_value(ctx, row, index, false);
+    if let Some(index) = index {
+        if index >= choice.options.len() {
+            return Update::none();
+        }
+        choice.index = index;
+        let row = choice.row;
+        apply_setup_choice_value(ctx, row, index, false);
+    } else {
+        choice.index = choice.original_index;
+        restore_setup_choice(&mut state.config, &choice.restore);
+    }
     Update::full()
 }
 
@@ -2025,6 +2023,20 @@ mod app_tests {
             backend
                 .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
                 .unwrap();
+            assert_eq!(
+                backend.state().config.pane.border_mode,
+                PaneBorderMode::Merged
+            );
+            backend.send_text("z").unwrap();
+            assert_eq!(
+                backend.state().config.pane.border_mode,
+                PaneBorderMode::Separate,
+                "no match restores the setting while the picker stays open"
+            );
+            backend
+                .send_key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE))
+                .unwrap();
+            backend.send_text("mer").unwrap();
             assert_eq!(
                 backend.state().config.pane.border_mode,
                 PaneBorderMode::Merged

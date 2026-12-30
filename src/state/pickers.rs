@@ -1488,21 +1488,19 @@ pub(crate) struct TransferPicker {
 /// `set default` key act on whichever mode is highlighted; `original` is the active workspace's
 /// layout when the picker opened, restored if the user leaves without committing (live preview).
 pub struct LayoutPickerState {
-    pub selected: usize,
+    pub selected: Option<usize>,
     pub original: crate::layout::model::LayoutKind,
     /// Tiles placed for the first time by a Spatial preview. Discard these on cancel so
     /// the first real switch still spreads out the user's then-current arrangement.
     pub preview_places: HashSet<PaneId>,
-    pub query: String,
 }
 
 impl LayoutPickerState {
     pub fn new(selected: usize, original: crate::layout::model::LayoutKind) -> Self {
         Self {
-            selected,
+            selected: Some(selected),
             original,
             preview_places: HashSet::new(),
-            query: String::new(),
         }
     }
 }

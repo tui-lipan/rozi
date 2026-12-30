@@ -334,13 +334,6 @@ pub(crate) fn retry(ctx: &mut Context<AppRoot>) -> Update {
     start(ctx)
 }
 
-pub(crate) fn focus_answer(ctx: &mut Context<AppRoot>, index: usize) -> Update {
-    if ctx.state.self_update.visible() {
-        crate::ops::focus::request_dialog_answer_focus(ctx, index);
-    }
-    Update::full()
-}
-
 /// The answer the card opens on: **Run in background** while working, **Try again** once failed.
 fn focus_default(ctx: &mut Context<AppRoot>) {
     let failed = ctx

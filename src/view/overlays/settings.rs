@@ -557,12 +557,12 @@ pub(crate) fn settings_choice_overlay(ctx: &Context<AppRoot>) -> Element {
         .entries(entries)
         .placeholder("Search…")
         .initial_selected_item_index(Some(editor.index))
-        .sync_selection(true)
         .input_key_interceptor(overlay_interceptor(ctx, &actions))
-        .on_select(
-            ctx.link()
-                .callback(|event: SearchEvent<usize>| Msg::SettingsChoiceSelect(event.item.value)),
-        )
+        .on_highlight(ctx.link().callback(|event: Option<SearchEvent<usize>>| {
+            event.map_or(Msg::SettingsChoiceClearPreview, |event| {
+                Msg::SettingsChoiceSelect(event.item.value)
+            })
+        }))
         .on_activate(
             ctx.link()
                 .callback(|event: SearchEvent<usize>| Msg::SettingsChoicePick(event.item.value)),
@@ -677,11 +677,9 @@ pub(crate) fn theme_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         .placeholder("Search themes…")
         .preserve_groups(false)
         .initial_selected_item_index(initial_selected)
-        .sync_selection(true)
-        .on_select(
-            ctx.link()
-                .callback(|event: SearchEvent<usize>| Msg::PreviewTheme(event.item.value)),
-        )
+        .on_highlight(ctx.link().callback(|event: Option<SearchEvent<usize>>| {
+            Msg::PreviewTheme(event.map(|event| event.item.value))
+        }))
         .on_activate(
             ctx.link()
                 .callback(|event: SearchEvent<usize>| Msg::SelectTheme(event.item.value)),

@@ -17,8 +17,7 @@ pub(crate) fn layout_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         .state
         .layout_picker
         .as_ref()
-        .map(|picker| picker.selected);
-    let selected_action = selected.unwrap_or_default();
+        .and_then(|picker| picker.selected);
     let entries = crate::layout::model::LayoutKind::all()
         .iter()
         .enumerate()
@@ -36,10 +35,18 @@ pub(crate) fn layout_picker_overlay(ctx: &Context<AppRoot>) -> Element {
             entry
         })
         .collect::<Vec<_>>();
-    let actions = vec![
-        OverlayAction::new("enter", "switch", Msg::SelectLayout(selected_action), true).hint_only(),
-        OverlayAction::new("ctrl-f", "set default", Msg::LayoutPickerSetDefault, true),
-    ];
+    let mut actions = Vec::new();
+    if let Some(index) = selected {
+        actions.push(
+            OverlayAction::new("enter", "switch", Msg::SelectLayout(index), true).hint_only(),
+        );
+        actions.push(OverlayAction::new(
+            "ctrl-f",
+            "set default",
+            Msg::LayoutPickerSetDefault,
+            true,
+        ));
+    }
 
     let mut palette =
         OverlayPalette::new("Layouts", layout_picker_key(), Msg::CloseLayoutPicker, 52)
@@ -62,21 +69,9 @@ pub(crate) fn layout_picker_overlay(ctx: &Context<AppRoot>) -> Element {
         .placeholder("Search layouts…")
         .preserve_groups(false)
         .selected(selected)
-        .initial_query(
-            ctx.state
-                .layout_picker
-                .as_ref()
-                .map(|picker| picker.query.clone())
-                .unwrap_or_default(),
-        )
-        .on_query_change(
-            ctx.link()
-                .callback(|query: Arc<str>| Msg::LayoutPickerQueryChanged(query.to_string())),
-        )
-        .on_select(
-            ctx.link()
-                .callback(|event: SearchEvent<usize>| Msg::LayoutPickerSelect(event.item.value)),
-        )
+        .on_highlight(ctx.link().callback(|event: Option<SearchEvent<usize>>| {
+            Msg::LayoutPickerSelect(event.map(|event| event.item.value))
+        }))
         .on_activate(
             ctx.link()
                 .callback(|event: SearchEvent<usize>| Msg::SelectLayout(event.item.value)),

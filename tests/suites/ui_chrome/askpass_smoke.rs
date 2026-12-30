@@ -657,9 +657,15 @@ fn the_key_login_offer_changes_nothing_unless_a_key_is_chosen() {
                 .and_then(|key| key.as_ref().rsplit('-').next()?.parse::<usize>().ok())
         };
         assert_eq!(focused(&backend), Some(1), "opens on Not now");
-        for expected in [2, 0, 1] {
+        for (code, expected) in [
+            (KeyCode::Right, 2),
+            (KeyCode::Right, 0),
+            (KeyCode::Char('h'), 2),
+            (KeyCode::Char('l'), 0),
+            (KeyCode::Tab, 1),
+        ] {
             backend
-                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+                .send_key(KeyEvent::new(code, KeyMods::NONE))
                 .unwrap();
             backend.render();
             assert_eq!(focused(&backend), Some(expected));

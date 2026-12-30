@@ -149,8 +149,11 @@ impl IpcListener {
 
     /// Accept one pending connection. Returns `WouldBlock` immediately when non-blocking and no
     /// connection is pending - callers loop this the same way they looped `UnixListener::accept`.
+    /// The connection itself always starts blocking: macOS and the BSDs hand it the listener's
+    /// non-blocking mode, Linux does not.
     pub fn accept(&self) -> io::Result<IpcConnection> {
         let (stream, _addr) = self.0.accept()?;
+        stream.set_nonblocking(false)?;
         Ok(IpcConnection::Local(stream))
     }
 
@@ -395,7 +398,6 @@ mod tests {
             }
         };
         let mut buf = [0u8; 4];
-        server_conn.set_nonblocking(false).unwrap();
         server_conn.read_exact(&mut buf).expect("read");
         assert_eq!(&buf, b"ping");
 

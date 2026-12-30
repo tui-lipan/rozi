@@ -1624,11 +1624,7 @@ pub(crate) fn installed_tab_label(state: &ExtensionsState) -> String {
         .filter(|check| matches!(check, ExtensionUpdateCheck::Available { .. }))
         .count();
     if updates > 0 {
-        format!(
-            "{label} {} · {updates} update{}",
-            state.entries.len(),
-            if updates == 1 { "" } else { "s" }
-        )
+        format!("{label} {} ↑{updates}", state.entries.len())
     } else {
         format!("{label} {}", state.entries.len())
     }

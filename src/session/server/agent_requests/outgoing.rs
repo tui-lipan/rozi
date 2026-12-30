@@ -383,6 +383,7 @@ mod tests {
             copy.info.response = Some(AgentResponse {
                 response_id: 1,
                 content: AgentResponsePayload {
+                    read_requests: Vec::new(),
                     text: "x".repeat(MAX_RESPONSE_BYTES),
                     turn_id: None,
                     source: AgentResponseSource::AgentCli,

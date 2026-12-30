@@ -370,6 +370,7 @@ fn semantic_response_arriving_during_traversal_wins() {
         rig.reference.clone(),
         None,
         AgentResponsePayload {
+            read_requests: Vec::new(),
             text: "exact reply".into(),
             turn_id: Some("turn".into()),
             source: AgentResponseSource::NativeApi,

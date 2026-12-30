@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -14,21 +15,63 @@ import time
 MAX_REPLY_BYTES = 1024 * 1024
 
 
-def final_reply(payload: dict) -> str | None:
+def request_ids(prompt: str) -> list[str]:
+    header = prompt.partition("\n")[0]
+    request = re.fullmatch(r"Request (rq_[a-f0-9]{6})(?: (?:for |from ).*|, following rq_[a-f0-9]{6})?:", header)
+    if request:
+        return [request[1]]
+    frame = re.fullmatch(r"(?:Message(?: (?:for |from ).*)?|([0-9]+) messages) \(no reply needed\)((?: rq_[a-f0-9]{6})+)", header)
+    if frame and str(frame[2].count(" ")) == (frame[1] or "1"):
+        return frame[2].split()
+    return []
+
+
+def claude_receipts(path: str) -> list[str]:
+    try:
+        with open(path, "rb") as transcript:
+            size = transcript.seek(0, os.SEEK_END)
+            transcript.seek(max(0, size - MAX_REPLY_BYTES))
+            if size > MAX_REPLY_BYTES:
+                transcript.readline(MAX_REPLY_BYTES)
+            lines = transcript.read(MAX_REPLY_BYTES).splitlines()
+        ids = []
+        for line in reversed(lines):
+            record = json.loads(line)
+            if record.get("type") == "user":
+                content = record["message"]["content"]
+                if isinstance(content, list):
+                    content = "".join(p["text"] for p in content if p.get("type") == "text")
+                if content:
+                    ids.extend(request_ids(content))
+                    break
+            if record.get("type") == "attachment":
+                attachment = record["attachment"]
+                if attachment.get("type") == "queued_command":
+                    ids.extend(request_ids(attachment["prompt"]))
+        return ids[:64]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return []
+
+
+def final_reply(payload: dict, agent: str) -> str | None:
     """The reply a Stop hook brings, as the JSON `--response-stdin` takes."""
     text = payload.get("last_assistant_message")
     if payload.get("hook_event_name") != "Stop" or not isinstance(text, str) or not text.strip():
         return None
     whole = text.encode("utf-8", "replace")
     turn = payload.get("turn_id")
-    return json.dumps({
+    response = {
         "text": whole[:MAX_REPLY_BYTES].decode("utf-8", "ignore"),
         "turn_id": turn if isinstance(turn, str) else None,
         "source": "native-hook",
         "fidelity": "semantic",
         "complete": len(whole) <= MAX_REPLY_BYTES,
         "truncated": len(whole) > MAX_REPLY_BYTES,
-    })
+    }
+    path = payload.get("transcript_path")
+    if agent == "claude" and isinstance(path, str) and (ids := claude_receipts(path)):
+        response["read_requests"] = ids
+    return json.dumps(response)
 
 
 def main() -> None:
@@ -43,7 +86,7 @@ def main() -> None:
     session = payload.get("session_id") if isinstance(payload, dict) else None
     if not isinstance(session, str) or not session or session.startswith("-"):
         return
-    reply = final_reply(payload)
+    reply = final_reply(payload, sys.argv[1])
     if payload.get("hook_event_name") == "Stop" and reply is None:
         return
 

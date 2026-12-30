@@ -1168,6 +1168,7 @@ mod tests {
             response: Some(AgentResponse {
                 response_id: 1,
                 content: AgentResponsePayload {
+                    read_requests: Vec::new(),
                     text: text.into(),
                     turn_id: None,
                     source,

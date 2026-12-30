@@ -5244,6 +5244,7 @@ mod tests {
                 id: "current".into(),
                 seq: 1,
                 response: AgentResponsePayload {
+                    read_requests: Vec::new(),
                     text: "Result from the saved slot".into(),
                     turn_id: None,
                     source: AgentResponseSource::NativeApi,

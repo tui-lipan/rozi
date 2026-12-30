@@ -138,6 +138,7 @@ fn rendered_payload(
         text.truncate(end);
     }
     AgentResponsePayload {
+        read_requests: Vec::new(),
         text,
         turn_id: None,
         source,

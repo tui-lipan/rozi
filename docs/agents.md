@@ -672,9 +672,10 @@ It is refused with `agent-blocked` while the agent shows a dialog, but not at a 
 with `conflict` while someone is typing into its pane, while Claude Code's or Codex's prompt holds
 unsent text, or once four requests were typed in while it answers another. A request typed in while
 the agent was busy is answered once the agent has stayed stopped for two seconds, so a follow-up
-turn it starts at once still counts. Without replies, the agent's last integration responses answer
-those requests in order, the last response the last request. If rozi never sees a mid-turn
-request id on screen and the agent neither reads nor replies to it, the request fails. rozi never
+turn it starts at once still counts. Without an explicit reply, rozi uses the last integration
+response that names the question in `read_requests`. One response can answer several questions.
+For questions without a receipt, rozi matches responses by delivery order. If rozi never sees a
+mid-turn request id on screen and the agent neither reads nor replies to it, the request fails. rozi never
 retypes it mid-turn. If an unconfirmed follow-up makes it unclear which answer belongs to an
 earlier question, that question also fails. Read the pane or ask again. In either case, a later
 explicit reply from the agent can still answer the question.
@@ -790,6 +791,11 @@ A report can include a response with `--response-stdin`. Supply a JSON object on
 ```json
 {"text":"## Findings\n\nNo issues found.","source":"native-hook","fidelity":"semantic","complete":true,"truncated":false,"turn_id":"turn-42"}
 ```
+
+A report or publisher response can include `"read_requests":["rq_abc123"]` for requests the
+agent took during that turn. Supply up to 64 IDs of at most 64 bytes each. Only IDs typed to
+that agent count. rozi omits the IDs when returning the response. A missing receipt leaves
+whether the agent read the request unknown.
 
 The response and state are accepted together under the report's sequence number. Do not put
 response text in command-line arguments. Sources are `native-hook`, `native-api`, `transcript`,

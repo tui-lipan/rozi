@@ -894,6 +894,12 @@ pub fn canonical_published_row_ids(rows: &[PublishedRow]) -> std::collections::H
 pub fn validate_agent_response_payload(
     response: &crate::control::AgentResponsePayload,
 ) -> std::result::Result<(), (&'static str, String)> {
+    if response.read_requests.len() > 64 || response.read_requests.iter().any(|id| id.len() > 64) {
+        return Err((
+            "invalid-argument",
+            "a response can report at most 64 request ids of at most 64 bytes each".into(),
+        ));
+    }
     if response.text.len() > super::MAX_AGENT_RESPONSE_BYTES
         || response.turn_id.as_ref().is_some_and(|id| id.len() > 1024)
     {

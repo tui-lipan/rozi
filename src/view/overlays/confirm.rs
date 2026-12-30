@@ -89,8 +89,8 @@ pub(super) fn dialog_button_row(
         FocusGroup::horizontal()
             .wrap(true)
             .single_tab_stop(false)
-            .previous_keys("h".parse().expect("built-in overlay key parses"))
-            .next_keys("l".parse().expect("built-in overlay key parses")),
+            .previous_keys(KeyCode::Char('h').into())
+            .next_keys(KeyCode::Char('l').into()),
     )
 }
 

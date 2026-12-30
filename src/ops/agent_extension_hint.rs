@@ -172,6 +172,8 @@ mod tests {
             state: DetectedAgentState::Idle,
             blocker: None,
         });
+        // The session's host, not the machine the test runs on, decides whether to offer.
+        pane.terminal.cwd = Some("/src/app".to_string());
         let id = pane.id;
         attachment.focused_pane = Some(id);
         backend

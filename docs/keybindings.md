@@ -163,7 +163,7 @@ See [Sidebar keys](#sidebar-keys) for the keys that work once the sidebar has fo
 
 ## Commands without default keys
 
-These actions are available in the command palette, and you can bind them under `[keys]`:
+These actions are available in the command palette unless noted, and you can bind them under `[keys]`:
 
 - `split-right`, `split-down`, which split the focused pane in that direction in Dwindle and open
   a new pane elsewhere
@@ -178,7 +178,7 @@ These actions are available in the command palette, and you can bind them under 
   finished unseen, in any session or on any connected host; see [Agents](sidebar.md#agents)
 - `agent-conversations`; see [Watch agents talk](agents.md#watch-agents-talk)
 - `agent-peers`; see [Cross-machine agent peers](remote.md#cross-machine-agent-peers)
-- `smart-focus-left`, `smart-focus-down`, `smart-focus-up`, `smart-focus-right`
+- `smart-focus-left`, `smart-focus-down`, `smart-focus-up`, `smart-focus-right` (key binding only)
 - `settings`
 - `extensions`
 - `update-rozi` (listed only when a newer release is known)
@@ -216,6 +216,10 @@ These actions are available in the command palette, and you can bind them under 
 - `mark-pane-recording` (listed while the focused pane records)
 - `toggle-ui-recording`
 - `mark-ui-recording` (listed while the UI records)
+
+Some commands appear in the palette only once you type: focusing, moving or swapping a pane in a
+direction, flipping a split, and switching or moving a pane to a workspace. You can find a workspace
+by its number or its name.
 
 `reload-extensions` is not in the command palette. Bind it under `[keys]`, or run it with `rozi run-action reload-extensions`.
 

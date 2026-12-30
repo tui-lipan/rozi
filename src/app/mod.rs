@@ -2491,6 +2491,92 @@ mod tests {
     }
 
     #[test]
+    fn command_palette_finds_commands_it_does_not_list() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 96,
+                h: 60,
+            });
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::Spawn))
+                .expect("second pane");
+            backend.state_mut().current_mut().workspaces[2].name = Some("api".to_string());
+
+            let open = |backend: &mut TestBackend<AppRoot>| {
+                backend
+                    .dispatch(Msg::RunAction(crate::input::Action::TogglePalette))
+                    .expect("open command palette");
+                backend.render();
+            };
+            let press = |backend: &mut TestBackend<AppRoot>, key: KeyCode| {
+                backend
+                    .send_key(KeyEvent::new(key, KeyMods::NONE))
+                    .expect("key");
+                backend.render();
+            };
+            let frame = |backend: &TestBackend<AppRoot>| {
+                backend.capture_frame().to_fixed_grid_lines().join("\n")
+            };
+            // The first result, two lines under the search field.
+            let first = |backend: &TestBackend<AppRoot>| {
+                let frame = frame(backend);
+                let mut lines = frame.lines().skip_while(|line| !line.contains("Commands"));
+                lines.nth(3).unwrap_or_default().to_string()
+            };
+
+            // One key is enough to bring in the search-only rows, and Enter runs the first of
+            // them, not what one key had matched in the browsable list.
+            open(&mut backend);
+            assert!(!frame(&backend).contains("Swap pane"));
+            press(&mut backend, KeyCode::Char('m'));
+            assert!(first(&backend).contains("Move pane"), "{}", frame(&backend));
+            press(&mut backend, KeyCode::Enter);
+            assert!(!backend.state().show_palette);
+            assert_eq!(backend.state().mode, crate::state::Mode::Normal);
+            assert!(!backend.state().has_modal_overlay());
+
+            // Clearing the query goes back to browsing.
+            open(&mut backend);
+            for ch in "swap".chars() {
+                press(&mut backend, KeyCode::Char(ch));
+            }
+            assert!(first(&backend).contains("Swap pane"), "{}", frame(&backend));
+            for _ in 0..4 {
+                press(&mut backend, KeyCode::Backspace);
+            }
+            assert!(!frame(&backend).contains("Swap pane"));
+            press(&mut backend, KeyCode::Esc);
+
+            // A workspace answers to its name, and going there comes before sending the pane.
+            open(&mut backend);
+            for ch in "api".chars() {
+                press(&mut backend, KeyCode::Char(ch));
+            }
+            let row = first(&backend);
+            assert!(
+                row.contains("Switch to workspace 3:api"),
+                "{}",
+                frame(&backend)
+            );
+            let frame = frame(&backend);
+            let mover = frame
+                .lines()
+                .find(|line| line.contains("Move pane to workspace 3:api"));
+            assert!(
+                mover.is_some_and(|line| line.contains("Shift+3")),
+                "{frame}"
+            );
+            press(&mut backend, KeyCode::Enter);
+            assert_eq!(backend.state().current().active_workspace, 2);
+        });
+    }
+
+    #[test]
     fn command_palette_sidebar_query_selects_live_toggle_first() {
         crate::test_support::on_large_stack(|| {
             for initially_visible in [false, true] {

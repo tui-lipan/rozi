@@ -107,7 +107,7 @@ If you pause after pressing `Ctrl+A`, rozi shows the keys you can press next.
 
 <CaptureGallery title="~/src/rozi — api">
 <img src="./assets/captures/which-key.webp" alt="The which-key hint listing the command keys available after Ctrl+A" data-label="After Ctrl+A" data-caption="Pausing after the prefix lists every command key and what it does.">
-<img src="./assets/captures/palette.webp" alt="The command palette listing rozi commands with their keys" data-label="Command palette" data-caption="The command palette searches every command, and shows its key if it has one.">
+<img src="./assets/captures/palette.webp" alt="The command palette listing rozi commands with their keys" data-label="Command palette" data-caption="Type in the command palette to find a command. It shows the key if there is one.">
 </CaptureGallery>
 
 ## Next

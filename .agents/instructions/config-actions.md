@@ -14,8 +14,10 @@
 - Every bindable action appears in the Keybindings dialog (`Ctrl+A ?`). Its Global, Modes, Unbound
   and All tabs show and change every key and write `[keys]`. A command with no default key is
   found and bound there, so it needs no palette row to be discoverable.
-- The palette lists a built-in only with `palette: true` in the catalog. Toggles and preferences
-  stay behind **Settings…**, whose aliases in `command_palette_aliases` answer their names, and
+- A catalog entry's `PaletteListing` says where the palette offers it. `Listed` is a row while
+  browsing. `SearchOnly` is a row only once the user types, for a family too large to browse such as
+  the four swaps. `Hidden` is never a row. `palette_listing` covers the generated `workspace.*` ids,
+  which `Action::from_id` cannot resolve. Preferences stay behind **Settings…**, whose aliases in `command_palette_aliases` answer their names, and
   `preferences_are_grouped_behind_settings` enforces it. When the palette shows a row, use the
   narrowest of the registry's three rules:
   - `command_available` disables the action itself. Its key no longer matches and falls through

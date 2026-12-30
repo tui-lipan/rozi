@@ -68,7 +68,7 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         }
     } else if !cycle_layout_in_palette {
         ctx.state.show_palette = false;
-        ctx.state.command_palette_sidebar_query = false;
+        ctx.state.command_palette_query = Default::default();
         ctx.state.command_palette_handoff = None;
     }
     let update = if from_palette {
@@ -176,7 +176,7 @@ pub(super) fn command_palette_handoff_finished(ctx: &mut Context<AppRoot>, epoch
     ctx.state.command_palette_handoff = None;
     if ctx.state.show_palette && !ctx.state.show_pick {
         ctx.state.show_palette = false;
-        ctx.state.command_palette_sidebar_query = false;
+        ctx.state.command_palette_query = Default::default();
         ctx.state.commands_dirty = true;
         request_current_pane_focus(ctx);
         return Update::full();
@@ -186,7 +186,7 @@ pub(super) fn command_palette_handoff_finished(ctx: &mut Context<AppRoot>, epoch
 
 pub(super) fn close_palette(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.show_palette = false;
-    ctx.state.command_palette_sidebar_query = false;
+    ctx.state.command_palette_query = Default::default();
     ctx.state.command_palette_handoff = None;
     ctx.state.commands_dirty = true;
     request_current_pane_focus(ctx);
@@ -194,11 +194,11 @@ pub(super) fn close_palette(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(super) fn command_palette_query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update {
-    let sidebar_query = query.trim().eq_ignore_ascii_case("sidebar");
-    if ctx.state.command_palette_sidebar_query == sidebar_query {
+    let query = crate::state::CommandPaletteQuery::of(&query);
+    if ctx.state.command_palette_query == query {
         return Update::none();
     }
-    ctx.state.command_palette_sidebar_query = sidebar_query;
+    ctx.state.command_palette_query = query;
     Update::full()
 }
 

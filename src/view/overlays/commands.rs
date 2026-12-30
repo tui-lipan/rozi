@@ -1,4 +1,6 @@
 use super::*;
+use crate::commands::PaletteListing;
+use crate::state::CommandPaletteQuery;
 use tui_lipan::{PointerShape, SearchEntry};
 
 /// Whether `registry_id` names a `[[commands]]` entry its extension has hidden from the palette.
@@ -42,44 +44,50 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
         return handoff_running(ctx, &handoff.label);
     }
     // Commands (labels, categories, live keybinding hints, and the handler to run) come
-    // straight from the registry `commands/` builds. Only palette-eligible ids appear here
-    // (see `commands::is_palette_eligible`); the help overlay remains the full reference,
-    // including frequent directional/toggle keys this intentionally omits. Group by category
+    // straight from the registry `commands/` builds. `commands::palette_listing` says which ids
+    // appear here, and which only once there is a query; the help overlay remains the full
+    // reference, including the frequent toggles this intentionally omits. Group by category
     // (first-seen order) so each category header appears once even when entries of the same
     // category aren't registered contiguously.
     let mut groups: Vec<(String, Vec<SearchEntry<Callback<()>>>)> = Vec::new();
     let mut disabled_reasons = std::collections::HashMap::new();
-    let mut item_index = 0;
-    let mut toggle_sidebar_index = None;
+    let mut toggle_sidebar = None;
+    let query = ctx.state.command_palette_query;
     for entry in ctx.command_registry().entries() {
-        let action = Action::from_id(entry.id.as_str());
-        if !crate::commands::is_palette_eligible(entry.id.as_str())
+        let workspace_action = crate::commands::workspace_command_action(entry.id.as_str());
+        let action = workspace_action.or_else(|| Action::from_id(entry.id.as_str()));
+        let offered = match crate::commands::palette_listing(entry.id.as_str()) {
+            PaletteListing::Listed => true,
+            PaletteListing::SearchOnly => query != CommandPaletteQuery::Empty,
+            PaletteListing::Hidden => false,
+        };
+        if !offered
             || action.is_some_and(|action| !crate::commands::palette_visible(action, &ctx.state))
             || hidden_named_command(ctx, entry.id.as_str())
         {
             continue;
         }
-        if entry.id.as_str() == "toggle-sidebar" {
-            toggle_sidebar_index = Some(item_index);
-        }
+        // Resolved here rather than at registration, which a workspace rename does not repeat.
+        let label = workspace_action.map_or_else(
+            || entry.label.to_string(),
+            |action| crate::commands::resolved_label(action, "", &ctx.state),
+        );
         let category = entry.category.as_deref().unwrap_or("Other").to_string();
         let disabled_reason =
             action.and_then(|action| crate::commands::action_disabled_reason(action, &ctx.state));
         let handler = if let Some(reason) = disabled_reason.as_ref() {
-            disabled_reasons.insert(entry.label.to_string(), reason.clone());
+            disabled_reasons.insert(label.clone(), reason.clone());
             Callback::new(|_| {})
         } else {
             entry.handler.clone()
         };
         let mut item = SearchEntry::Item(
-            SearchItem::new(entry.label.to_string(), handler)
+            SearchItem::new(label, handler)
                 .aliases(command_palette_aliases(entry.id.as_str()))
                 .priority(i32::from(
-                    ctx.state.command_palette_sidebar_query
-                        && entry.id.as_str() == "toggle-sidebar",
+                    query == CommandPaletteQuery::Sidebar && entry.id.as_str() == "toggle-sidebar",
                 )),
         );
-        item_index += 1;
         let hint = entry.keybinding_hint.as_deref().unwrap_or("");
         if let Some(reason) = disabled_reason.as_deref() {
             item = item.description(picker_description(reason));
@@ -103,20 +111,33 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
         } else if !hint.is_empty() {
             item = item.description(picker_description(hint));
         }
-        match groups.iter_mut().find(|(name, _)| *name == category) {
-            Some((_, items)) => items.push(item),
-            None => groups.push((category, vec![item])),
+        let group = match groups.iter().position(|(name, _)| *name == category) {
+            Some(group) => group,
+            None => {
+                groups.push((category, Vec::new()));
+                groups.len() - 1
+            }
+        };
+        if entry.id.as_str() == "toggle-sidebar" {
+            toggle_sidebar = Some((group, groups[group].1.len()));
         }
+        groups[group].1.push(item);
     }
+    // The palette counts items in the order it lists them, which grouping has just settled.
+    let toggle_sidebar_index = toggle_sidebar.map(|(group, item)| {
+        let before: usize = groups[..group].iter().map(|(_, items)| items.len()).sum();
+        before + item
+    });
 
     let entries = command_entries_with_groups(groups);
     let mut palette = action_search_palette(ctx, entries, "Search commands…")
-        .initial_selected_item_index(
-            ctx.state
-                .command_palette_sidebar_query
-                .then_some(toggle_sidebar_index)
-                .flatten(),
-        )
+        // Search-only rows arrive after the first keystroke already highlighted a match. Moving
+        // this seed with the query makes the palette pick its best match again.
+        .initial_selected_item_index(match query {
+            CommandPaletteQuery::Empty => Some(0),
+            CommandPaletteQuery::Text => None,
+            CommandPaletteQuery::Sidebar => toggle_sidebar_index,
+        })
         .on_query_change(
             ctx.link()
                 .callback(|query: Arc<str>| Msg::CommandPaletteQueryChanged(query.to_string())),
@@ -366,6 +387,8 @@ pub(super) fn command_palette_aliases(id: &str) -> Vec<Arc<str>> {
         "upgrade-session" => alias_list(&["upgrade", "restart from snapshot", "update session"]),
         "release-notes" => alias_list(&["release notes", "changelog", "changes", "news"]),
         "new-temporary-session" => alias_list(&["ephemeral"]),
+        "quit" => alias_list(&["detach", "exit", "leave"]),
+        "worktrees" => alias_list(&["git", "branch", "checkout"]),
         "previous-session" => alias_list(&["last session", "switch session", "go back"]),
         "jump-back" => alias_list(&["previous pane", "go back", "history"]),
         "jump-forward" => alias_list(&["next pane", "go forward", "history"]),

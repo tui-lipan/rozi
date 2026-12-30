@@ -176,7 +176,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
     }
 
     push_forward_prefix_command(ctx, &mut entries, config);
-    push_workspace_commands(ctx, &mut entries, config);
+    push_workspace_commands(ctx, &mut entries);
     push_named_commands(ctx, &mut entries, config);
     push_user_commands(ctx, &mut entries, config);
     push_session_actions(ctx, &mut entries);
@@ -277,54 +277,43 @@ fn prefix_forward_binding(config: &Config) -> Option<(KeyBinding, KeyEvent)> {
     (events.len() == 1).then(|| (binding, events.remove(0)))
 }
 
-fn push_workspace_commands(
-    ctx: &Context<AppRoot>,
-    entries: &mut Vec<CommandEntry>,
-    config: &Config,
-) {
-    for index in 0..9 {
-        let digit = WORKSPACE_DIGITS[index];
-        let symbol = WORKSPACE_SHIFT_SYMBOLS[index];
-
-        push_workspace_command(
-            ctx,
-            entries,
-            &format!("workspace.switch.{}", index + 1),
-            default_shortcuts_for(config, &[digit]),
-            Action::SwitchWorkspace(index),
-        );
-        push_workspace_command(
-            ctx,
-            entries,
-            &format!("workspace.move.{}", index + 1),
-            default_shortcuts_for(config, &[symbol.to_string(), format!("shift-{digit}")]),
-            Action::MoveToWorkspace(index),
-        );
-        push_workspace_command(
-            ctx,
-            entries,
-            &format!("workspace.relocate.{}", index + 1),
-            default_shortcuts_for(
-                config,
-                &[format!("ctrl-{symbol}"), format!("ctrl-shift-{digit}")],
-            ),
-            Action::RelocateWorkspace(index),
-        );
+fn push_workspace_commands(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>) {
+    // One kind after another, so a palette query matching several lists switches ahead of moves.
+    for (index, digit) in WORKSPACE_DIGITS.into_iter().enumerate() {
+        push_workspace_command(ctx, entries, "switch", "", &[digit.to_string()], index);
+    }
+    let shifted = || WORKSPACE_DIGITS.into_iter().zip(WORKSPACE_SHIFT_SYMBOLS);
+    for (index, (digit, symbol)) in shifted().enumerate() {
+        let keys = [format!("shift-{digit}"), symbol.to_string()];
+        push_workspace_command(ctx, entries, "move", "Shift+", &keys, index);
+    }
+    for (index, (digit, symbol)) in shifted().enumerate() {
+        let keys = [format!("ctrl-shift-{digit}"), format!("ctrl-{symbol}")];
+        push_workspace_command(ctx, entries, "relocate", "Ctrl+Shift+", &keys, index);
     }
 }
 
+/// Register `workspace.<kind>.<index + 1>`. `keys` are the spellings terminals report for one key.
+/// The hint names it by its digit, since the shifted symbol differs between keyboard layouts.
 fn push_workspace_command(
     ctx: &Context<AppRoot>,
     entries: &mut Vec<CommandEntry>,
-    id: &str,
-    shortcuts: Vec<KeyBinding>,
-    action: Action,
+    kind: &str,
+    modifiers: &str,
+    keys: &[String],
+    index: usize,
 ) {
+    let id = format!("workspace.{kind}.{}", index + 1);
+    let action = workspace_command_action(&id).expect("generated workspace ids resolve");
     let link = ctx.link().clone();
     entries.push(
-        CommandEntry::builder(id.to_string())
+        CommandEntry::builder(id)
             .category("Workspaces")
-            .shortcuts(KeyBindings::from_bindings(shortcuts))
+            .keybinding_hint(format!("{modifiers}{}", index + 1))
+            .shortcuts(KeyBindings::from_bindings(default_shortcuts_for(
+                &ctx.state.config,
+                keys,
+            )))
             .repeatable(false)
             .handler(Callback::new(move |_| link.send(Msg::RunAction(action))))
             .build(),
@@ -630,10 +619,81 @@ pub(crate) fn palette_visible(action: Action, state: &State) -> bool {
             Action::FocusNextAgentNeedingAttention => {
                 crate::ops::agents::next_agent_needing_attention(state).is_some()
             }
+            Action::ToggleFloat | Action::TogglePin | Action::ToggleFullscreen => {
+                focused_pane(state).is_some()
+            }
+            Action::Focus(_) | Action::Move(_) | Action::Swap(_) => {
+                directional_row_applies(action, state)
+            }
+            Action::FlipSplit => can_flip_focused_split(state),
+            Action::SwitchWorkspace(index) => workspace_row_applies(state, index),
+            Action::MoveToWorkspace(index) => {
+                workspace_row_applies(state, index)
+                    && focused_pane(state).is_some()
+                    && state.can_take_workspace(index)
+            }
             // A tool for working on rozi itself; F12 still opens it in any build.
             Action::ToggleDevtools => cfg!(debug_assertions),
             _ => true,
         }
+}
+
+/// Whether a directional action could do anything from the focused pane. It does not ask whether
+/// this very direction leads anywhere, which would take the layout's geometry for every row: such a
+/// row does nothing, like its key.
+fn directional_row_applies(action: Action, state: &State) -> bool {
+    let Some(focused) = focused_pane(state).filter(|pane| !pane.fullscreen) else {
+        return false;
+    };
+    let workspace = state.active_workspace_ref();
+    let has_neighbour = workspace
+        .panes
+        .iter()
+        .any(|pane| pane.id != focused.id && !pane.closing && !pane.minimized);
+    match action {
+        Action::Focus(_) => has_neighbour,
+        // A floating pane slides instead of trading places.
+        Action::Swap(_) => has_neighbour || focused.floating,
+        // A lone tile still has a canvas to move across in Spatial.
+        Action::Move(_) => {
+            has_neighbour
+                || focused.floating
+                || workspace.layout_kind == crate::layout::model::LayoutKind::Spatial
+        }
+        _ => true,
+    }
+}
+
+/// Only Dwindle draws the stored split axes, and only a tile beside another has one to flip.
+fn can_flip_focused_split(state: &State) -> bool {
+    let workspace = state.active_workspace_ref();
+    let tiled = workspace.active_tiled_ids_by_pane_order();
+    workspace.layout_kind == crate::layout::model::LayoutKind::Dwindle
+        && tiled.len() > 1
+        && focused_pane(state).is_some_and(|pane| tiled.contains(&pane.id))
+}
+
+/// Whether the palette offers workspace `index` as somewhere to go: one in use, or the next empty
+/// one. Two rows for each of the nine would bury every other match for "workspace" or "move".
+fn workspace_row_applies(state: &State, index: usize) -> bool {
+    let current = state.current();
+    let in_use = |workspace: &crate::state::Workspace| {
+        workspace.visible_count() > 0
+            || workspace.window.is_some()
+            || workspace
+                .name
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+    };
+    let next_empty = || {
+        (0..current.workspaces.len())
+            .find(|&slot| slot != current.active_workspace && !in_use(&current.workspaces[slot]))
+    };
+    index != current.active_workspace
+        && current
+            .workspaces
+            .get(index)
+            .is_some_and(|workspace| in_use(workspace) || next_empty() == Some(index))
 }
 
 /// The display chord for a built-in command's first current binding (e.g. `ctrl+a e`), read live
@@ -958,6 +1018,23 @@ pub(crate) fn legacy_paste_binding(
 /// Resolve a command's live display label, reflecting current state for toggle actions (e.g.
 /// "Disable floating" vs "Enable floating") and the active layout for `ToggleLayout`.
 pub(crate) fn resolved_label(action: Action, base_label: &str, state: &State) -> String {
+    let workspace = |index: usize| {
+        let name = state
+            .current()
+            .workspaces
+            .get(index)
+            .and_then(|workspace| workspace.name.as_deref());
+        crate::view::vocabulary::workspace_slot(index, name)
+    };
+    match action {
+        Action::SwitchWorkspace(index) => {
+            return format!("Switch to workspace {}", workspace(index));
+        }
+        Action::MoveToWorkspace(index) => {
+            return format!("Move pane to workspace {}", workspace(index));
+        }
+        _ => {}
+    }
     if let Some(text) = toggle_command_label(action, state) {
         return text;
     }
@@ -1248,6 +1325,12 @@ fn focused_pane(state: &State) -> Option<&Pane> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tui_lipan::FloatRect;
+
+    /// Whether the palette lists `id` before the user types anything.
+    fn is_palette_eligible(id: &str) -> bool {
+        palette_listing(id) == PaletteListing::Listed
+    }
     use tui_lipan::core::event::{KeyCode, KeyEvent, KeyMods};
 
     fn plain(ch: char) -> KeyEvent {
@@ -1642,10 +1725,9 @@ mod tests {
 
     #[test]
     fn is_palette_eligible_excludes_workspace_and_frequent_single_key_actions() {
-        assert!(!is_palette_eligible("workspace.switch.1"));
         assert!(is_palette_eligible("spawn"));
         assert!(is_palette_eligible("close"));
-        assert!(!is_palette_eligible("toggle-float"));
+        assert!(is_palette_eligible("toggle-float"));
         assert!(!is_palette_eligible("toggle-layout"));
         assert!(is_palette_eligible("rename-pane"));
         assert!(is_palette_eligible("save-profile"));
@@ -1659,6 +1741,129 @@ mod tests {
         assert!(!is_palette_eligible("app.focus-prev"));
         assert!(!is_palette_eligible("app.dismiss-overlay"));
         assert!(!is_palette_eligible("app.toggle-devtools"));
+    }
+
+    #[test]
+    fn large_families_answer_a_query_without_filling_the_list() {
+        for id in [
+            "focus-left",
+            "move-up",
+            "swap-right",
+            "flip-split",
+            "workspace.switch.1",
+            "workspace.move.9",
+        ] {
+            assert_eq!(palette_listing(id), PaletteListing::SearchOnly, "{id}");
+        }
+        for id in [
+            "focus-left-no-wrap",
+            "smart-focus-left",
+            "toggle-layout",
+            "grow-split",
+            "scroll-to-top",
+            "power-tutorial",
+            "choose-theme",
+            "workspace.relocate.1",
+            "rozi.forward-prefix",
+            "app.quit",
+        ] {
+            assert_eq!(palette_listing(id), PaletteListing::Hidden, "{id}");
+        }
+    }
+
+    #[test]
+    fn directional_rows_appear_only_where_the_focused_pane_has_somewhere_to_go() {
+        use crate::layout::model::{Direction::Left, LayoutKind};
+
+        let offered = |state: &State| {
+            [Action::Focus(Left), Action::Swap(Left), Action::Move(Left)]
+                .map(|action| palette_visible(action, state))
+        };
+        let mut state = State::new(Config::default(), Theme::default());
+        state.active_workspace_mut().panes.clear();
+        state
+            .active_workspace_mut()
+            .panes
+            .push(Pane::new(1, 100, FloatRect::default()));
+        state.set_focused_pane(Some(1));
+        assert_eq!(offered(&state), [false, false, false]);
+        assert!(!palette_visible(Action::FlipSplit, &state));
+
+        state.active_workspace_mut().layout_kind = LayoutKind::Spatial;
+        assert_eq!(offered(&state), [false, false, true]);
+        state.active_workspace_mut().layout_kind = LayoutKind::Dwindle;
+
+        state.active_workspace_mut().panes[0].floating = true;
+        assert_eq!(offered(&state), [false, true, true]);
+        state.active_workspace_mut().panes[0].floating = false;
+
+        state
+            .active_workspace_mut()
+            .panes
+            .push(Pane::new(2, 100, FloatRect::default()));
+        assert_eq!(offered(&state), [true, true, true]);
+        assert!(palette_visible(Action::FlipSplit, &state));
+
+        state.active_workspace_mut().panes[0].fullscreen = true;
+        assert_eq!(offered(&state), [false, false, false]);
+    }
+
+    #[test]
+    fn workspace_rows_leave_out_the_current_one_and_places_a_pane_cannot_go() {
+        let mut state = State::new(Config::default(), Theme::default());
+        state.active_workspace_mut().panes.clear();
+        assert!(!palette_visible(Action::SwitchWorkspace(0), &state));
+        assert!(palette_visible(Action::SwitchWorkspace(1), &state));
+        assert!(
+            !palette_visible(Action::MoveToWorkspace(1), &state),
+            "no pane"
+        );
+
+        for index in [0, 1] {
+            state.current_mut().workspaces[index].panes.push(Pane::new(
+                index as u32 + 1,
+                100,
+                FloatRect::default(),
+            ));
+        }
+        state.set_focused_pane(Some(1));
+        assert!(!palette_visible(Action::MoveToWorkspace(0), &state));
+        assert!(palette_visible(Action::MoveToWorkspace(1), &state));
+
+        // Another desktop window shows it: switching brings that window forward, but this one
+        // cannot put a pane there.
+        state.current_mut().workspaces[1].window = Some(7);
+        assert!(palette_visible(Action::SwitchWorkspace(1), &state));
+        assert!(!palette_visible(Action::MoveToWorkspace(1), &state));
+
+        state.scratch_visible = true;
+        assert!(!palette_visible(Action::SwitchWorkspace(2), &state));
+    }
+
+    #[test]
+    fn workspace_rows_stop_at_the_next_empty_one() {
+        let offered = |state: &State| -> Vec<usize> {
+            (0..state.current().workspaces.len())
+                .filter(|&index| palette_visible(Action::SwitchWorkspace(index), state))
+                .collect()
+        };
+        let mut state = State::new(Config::default(), Theme::default());
+        assert_eq!(
+            offered(&state),
+            [1],
+            "a fresh session still has somewhere to go"
+        );
+
+        // A name or a pane puts a workspace in use, and the gap before them is the next empty one.
+        state.current_mut().workspaces[4].name = Some("api".to_string());
+        state.current_mut().workspaces[6]
+            .panes
+            .push(Pane::new(9, 100, FloatRect::default()));
+        assert_eq!(offered(&state), [1, 4, 6]);
+
+        // A pane on its way out no longer counts.
+        state.current_mut().workspaces[6].panes[0].closing = true;
+        assert_eq!(offered(&state), [1, 4]);
     }
 
     /// Leaving the client is one action reached by both `q` and the tmux `d`.
@@ -1703,7 +1908,7 @@ mod tests {
         let mut seen = HashSet::new();
         let categories: Vec<_> = BUILTIN_COMMANDS
             .iter()
-            .filter(|command| command.palette)
+            .filter(|command| command.palette == PaletteListing::Listed)
             .filter_map(|command| seen.insert(command.category).then_some(command.category))
             .collect();
         assert_eq!(
@@ -1760,14 +1965,16 @@ mod tests {
         let actions = |category| {
             BUILTIN_COMMANDS
                 .iter()
-                .filter(|command| command.palette && command.category == category)
+                .filter(|command| {
+                    command.palette == PaletteListing::Listed && command.category == category
+                })
                 .map(|command| command.action)
                 .collect::<Vec<_>>()
         };
 
         let panes = actions("Panes");
         assert_eq!(
-            &panes[..7],
+            &panes[..10],
             &[
                 Action::Spawn,
                 Action::SpawnFloat,
@@ -1775,6 +1982,9 @@ mod tests {
                 Action::Split(crate::layout::model::SplitAxis::Horizontal),
                 Action::Split(crate::layout::model::SplitAxis::Vertical),
                 Action::Close,
+                Action::ToggleFloat,
+                Action::TogglePin,
+                Action::ToggleFullscreen,
                 Action::RenamePane,
             ]
         );

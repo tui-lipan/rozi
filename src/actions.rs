@@ -801,7 +801,7 @@ fn dispatch_action(
         Action::TogglePalette => {
             ctx.state.settings_number_editor = None;
             ctx.state.show_palette = !ctx.state.show_palette;
-            ctx.state.command_palette_sidebar_query = false;
+            ctx.state.command_palette_query = Default::default();
             if ctx.state.show_palette {
                 ctx.state.keybindings = None;
                 request_palette_focus(ctx);

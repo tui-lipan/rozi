@@ -215,6 +215,33 @@ pub struct WorkspaceSlide {
     pub content_viewport: Rect,
 }
 
+/// What the command palette's trimmed query asks of the list, beyond the matching the palette does
+/// itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandPaletteQuery {
+    /// Browsing: only the listed commands, in their groups.
+    #[default]
+    Empty,
+    /// Searching: search-only commands join in.
+    Text,
+    /// Searching for exactly `sidebar`. This scopes the primary Sidebar toggle's result priority to
+    /// that one broad query.
+    Sidebar,
+}
+
+impl CommandPaletteQuery {
+    pub fn of(query: &str) -> Self {
+        let query = query.trim();
+        if query.is_empty() {
+            Self::Empty
+        } else if query.eq_ignore_ascii_case("sidebar") {
+            Self::Sidebar
+        } else {
+            Self::Text
+        }
+    }
+}
+
 pub struct State {
     pub config: Config,
     /// Runner cadence fixed when this client starts; config reloads apply on the next launch.
@@ -356,9 +383,7 @@ pub struct State {
     pub sidebar: SidebarState,
     pub workbar: WorkbarState,
     pub show_palette: bool,
-    /// Whether the command palette's trimmed query is exactly `sidebar`. This scopes the primary
-    /// Sidebar toggle's result priority to that one broad query without disturbing empty-list order.
-    pub command_palette_sidebar_query: bool,
+    pub command_palette_query: CommandPaletteQuery,
     /// A detached extension command selected from Commands may immediately open `rozi pick`.
     /// Keep Commands visible until that picker arrives, or until the command finishes without one.
     pub command_palette_handoff: Option<CommandPaletteHandoff>,
@@ -909,7 +934,7 @@ impl State {
             sidebar,
             workbar: WorkbarState::default(),
             show_palette: false,
-            command_palette_sidebar_query: false,
+            command_palette_query: CommandPaletteQuery::Empty,
             command_palette_handoff: None,
             command_palette_handoff_epoch: 0,
             keybindings: None,

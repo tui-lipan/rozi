@@ -149,6 +149,14 @@ pub(crate) fn count(count: usize, noun: &str) -> String {
     }
 }
 
+/// A workspace as text: its number, then its name when it has one (`2:api`).
+pub(crate) fn workspace_slot(index: usize, name: Option<&str>) -> String {
+    match name.filter(|name| !name.is_empty()) {
+        Some(name) => format!("{}:{name}", index + 1),
+        None => (index + 1).to_string(),
+    }
+}
+
 /// A session's display name: [`EPHEMERAL`] for a temporary session, its own name otherwise.
 pub(crate) fn session_name(name: &str) -> &str {
     if crate::session::naming::is_ephemeral_session_name(name) {

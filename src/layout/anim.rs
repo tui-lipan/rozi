@@ -438,12 +438,15 @@ pub enum CursorTrailMode {
     Focus,
     /// A trail on focus moves, and when the caret jumps far inside one pane.
     Jump,
+    /// A trail on long moves inside one pane or prompt, without a trail between them.
+    JumpsOnly,
 }
 
 config_choice!(CursorTrailMode {
     Off => "off", "Off";
     Focus => "focus", "Focus changes";
     Jump => "jump", "All jumps";
+    JumpsOnly => "jumps-only", "Jumps only";
 });
 
 /// How a cursor trail looks: `[animations.cursor_trail] style`.

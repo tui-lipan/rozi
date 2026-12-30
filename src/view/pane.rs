@@ -1,6 +1,7 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    CapStyle, DecorationGlyph, EdgeDecoration, EffectAmount, FloatRect, FrameLabel, PointerShape,
+    CapStyle, CellEffect, DecorationGlyph, EdgeDecoration, EffectAmount, EffectCell, EffectContext,
+    EffectPrepareContext, FloatRect, FrameLabel, PointerShape, PreparedCellEffect, TerminalColor,
     TerminalDecoration, TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalSelection,
 };
 
@@ -16,7 +17,7 @@ use crate::{AppRoot, Msg};
 use super::animation;
 
 use super::integrated_scrollbar_config;
-use super::pane_reveal::pane_reveal_scope;
+use super::pane_reveal::{pane_reveal_scope, terminal_color};
 use super::widget_keys::pane_window_key;
 
 /// Caller-decided border-merge posture for one pane (see `view::render`).
@@ -533,6 +534,45 @@ pub(super) fn pane_frame_chrome(
         frame_fg_style,
         frame_bg,
         frame_style,
+    }
+}
+
+/// The screen resolves default cells (and usually ANSI black) to the target immediately.
+/// Paint them with the same fade as the border and the gaps left by wrapped wide glyphs.
+/// Captures and OSC queries keep the actual palette throughout.
+#[derive(Debug)]
+struct PaneBackgroundFade {
+    target: TerminalColor,
+    paint: Paint,
+}
+
+impl CellEffect for PaneBackgroundFade {
+    fn apply(&self, _: &mut EffectCell, _: &EffectContext) {}
+
+    fn prepare(&self, _: &EffectPrepareContext) -> Option<Box<dyn PreparedCellEffect>> {
+        // Resolve the frame's animation handle once per paint, including paint-only ticks.
+        let current = terminal_color(self.paint.flatten_over(self.target.into()))?;
+        if current == self.target {
+            return None;
+        }
+        Some(Box::new(PreparedPaneBackground {
+            target: self.target,
+            current,
+        }))
+    }
+}
+
+#[derive(Debug)]
+struct PreparedPaneBackground {
+    target: TerminalColor,
+    current: TerminalColor,
+}
+
+impl PreparedCellEffect for PreparedPaneBackground {
+    fn apply(&self, cell: &mut EffectCell, _: &EffectContext) {
+        if cell.bg() == self.target {
+            cell.set_bg(self.current);
+        }
     }
 }
 
@@ -1562,7 +1602,9 @@ pub(crate) fn pane_element(
         // Copy mode's cursor is the caret while it lasts, so it blinks in the user's shape and the
         // cursor trail follows it. Predictive echo advances the caret provisionally on remote panes.
         .cursor_override(cursor_override)
-        .style(theme.primary.patch(Style::new().bg(frame_bg)))
+        // Clear gaps in the terminal grid with the same color as palette-backed cells.
+        // The cell effect below fades both together after unfocused dimming.
+        .style(theme.primary.patch(Style::new().bg(frame_bg_target)))
         .selection_style(theme.text_selection)
         .focus_style(Style::default())
         .focusable(terminal_ready && takes_pointer_focus)
@@ -1573,6 +1615,7 @@ pub(crate) fn pane_element(
                 .variant(pane_scrollbar_variant(border_mode, kind))
                 .thumb_style(frame_fg_style)
                 .thumb_focus_style(frame_fg_style)
+                // The integrated track paints on the border, outside the terminal cells.
                 .track_style(frame_fg_style.bg(frame_bg))
         })
         .scrollbar(scrollbar)
@@ -1736,25 +1779,31 @@ pub(crate) fn pane_element(
     {
         terminal = terminal.pointer_shape(PointerShape::Text);
     }
-    // Always wrapped, tinted or not, so an alert coming and going never changes the terminal's
-    // place in the tree.
-    let scope = match pane_content_alert_tint(ctx, pane, focused) {
-        // Cells only: the tint marks the text a pane shows, not the pictures in it, so an image keeps
-        // its own pixels whether the tint holds still or breathes.
-        Some((color, amount)) => EffectScope::new().cells_only().tint_by(color, amount),
-        None => EffectScope::new(),
-    };
-    let scope = match pane_unfocused_dim(ctx, pane, focused, kind) {
-        Some(opacity) => {
-            let fade = ColorTransform::opacity_toward(opacity, theme.surface.backdrop);
-            scope.effect(VisualEffect::ColorTransform {
-                fg: Some(fade),
-                bg: Some(fade),
-            })
-        }
-        None => scope,
-    };
-    let terminal: Element = scope.child(terminal).into();
+    // Keep both scopes in the tree so starting a fade or an alert never remounts the terminal.
+    // Dim toward the destination first so the default background stays untouched. Dimming
+    // after the fade would pull an unfocused pane ahead of its border on every frame.
+    let mut dim = EffectScope::new();
+    if let Some(opacity) = pane_unfocused_dim(ctx, pane, focused, kind) {
+        let fade = ColorTransform::opacity_toward(opacity, frame_bg_target);
+        dim = dim.effect(VisualEffect::ColorTransform {
+            fg: Some(fade),
+            bg: Some(fade),
+        });
+    }
+    // The background and alert affect cells only. Unfocused dimming also affects pictures.
+    let mut cells = EffectScope::new().cells_only();
+    if frame_bg.color() != frame_bg_target
+        && let Some(target) = terminal_color(frame_bg_target)
+    {
+        cells = cells.custom_effect(PaneBackgroundFade {
+            target,
+            paint: frame_bg,
+        });
+    }
+    if let Some((color, amount)) = pane_content_alert_tint(ctx, pane, focused) {
+        cells = cells.tint_by(color, amount);
+    }
+    let terminal: Element = cells.child(dim.child(terminal)).into();
 
     // Border fusing is buffer-level: any two box-drawing glyphs sharing a cell merge unless the
     // later frame draws in Replace mode, so only panes in the settled merged layer may merge
@@ -3542,6 +3591,79 @@ mod tests {
         let blank = &frame.cells[row * usize::from(frame.width) + column + 8];
         assert_eq!(blank.symbol, " ", "{}", frame.plain_text());
         (text.fg, blank.bg)
+    }
+
+    #[test]
+    fn theme_preview_fades_terminal_backgrounds_with_the_frame() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = dim_backend(0.0, Color::Rgb(6, 7, 15));
+            let pane = crate::pane::lifecycle::find_pane_mut(backend.state_mut(), 1).unwrap();
+            pane.terminal.with_screen_mut(|screen| {
+                screen.process_bytes(b"\x1b[18;1Habc\x1b[40md\x1b[48;2;80;60;110me\x1b[0m ");
+            });
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::OpenThemePicker))
+                .unwrap();
+            backend.advance(Duration::from_secs(1));
+            let sample = |backend: &TestBackend<AppRoot>| {
+                let frame = backend.capture_frame();
+                let (row, col, _) = cell_at(&frame, "abcde").unwrap();
+                let start = row * usize::from(frame.width) + col;
+                let border = frame.cells[start - 1].bg;
+                for offset in [0, 3, 5] {
+                    assert_eq!(frame.cells[start + offset].bg, border, "column {offset}");
+                }
+                (border, frame.cells[start + 4].bg)
+            };
+            let before = sample(&backend).0;
+            let index = crate::config::theme_choices()
+                .iter()
+                .position(|choice| choice.id() == "rozi-light")
+                .unwrap();
+            backend.dispatch(Msg::PreviewTheme(Some(index))).unwrap();
+            let duration = backend.state().config.animations.focus_chrome_duration;
+            backend.advance_frame(duration / 2);
+            let (middle, explicit) = sample(&backend);
+            backend.advance(duration);
+            let (after, fixed) = sample(&backend);
+            assert_ne!(before, middle);
+            assert_ne!(middle, after);
+            assert_eq!(explicit, fixed);
+            assert_ne!(fixed, after);
+            // Reverse direction mid-fade, as when moving quickly through the picker.
+            backend.dispatch(Msg::PreviewTheme(None)).unwrap();
+            backend.advance_frame(duration / 3);
+            sample(&backend);
+            backend.dispatch(Msg::PreviewTheme(Some(index))).unwrap();
+            backend.advance_frame(duration / 3);
+            sample(&backend);
+            backend.dispatch(Msg::CloseThemePicker).unwrap();
+            backend.advance_frame(duration / 2);
+            sample(&backend);
+            backend.advance(Duration::from_secs(1));
+            assert_eq!(sample(&backend).0, before);
+        });
+    }
+
+    #[test]
+    fn reloading_a_theme_keeps_dimmed_and_highlighted_panes_on_their_own_frame_color() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = dim_backend(0.25, Color::Rgb(6, 7, 15));
+            let state = backend.state_mut();
+            state.config.pane.highlight_focused_background = true;
+            state.theme.surface.backdrop = Color::Rgb(200, 201, 202);
+            state.theme.surface.panel = Color::Rgb(230, 231, 232);
+            crate::ops::theme::apply_terminal_palette_to_state(state);
+            let duration = state.config.animations.focus_chrome_duration;
+            backend.render();
+            backend.advance_frame(duration / 2);
+            let frame = backend.capture_frame();
+            for label in ["probe1", "probe2"] {
+                let (row, column, text) = cell_at(&frame, label).unwrap();
+                let border = &frame.cells[row * usize::from(frame.width) + column - 1];
+                assert_eq!(text.bg, border.bg, "{label}");
+            }
+        });
     }
 
     #[test]

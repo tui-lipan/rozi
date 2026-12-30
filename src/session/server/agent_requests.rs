@@ -561,6 +561,7 @@ impl AgentRequestStore {
             };
             let asker = self
                 .read(&pending.id)
+                .filter(|info| !info.no_reply)
                 .and_then(|info| info.from.as_ref())
                 .map(protocol::AgentRef::instance);
             if asker.as_ref() == Some(&caller) {
@@ -767,13 +768,11 @@ impl AgentRequestStore {
             .requests
             .iter()
             .filter(|stored| {
-                (!stored.info.no_reply
-                    && self.in_run(from, &stored.info.id)
-                    && stored.info.state == AgentRequestState::Active)
-                    || self.answering(from) == Some(stored.info.id.as_str())
-                    || (stored.later
-                        && stored.info.state == AgentRequestState::Active
-                        && stored.info.to == *from)
+                !stored.info.no_reply
+                    && (self.answering(from) == Some(stored.info.id.as_str())
+                        || (stored.info.state == AgentRequestState::Active
+                            && (self.in_run(from, &stored.info.id)
+                                || (stored.later && stored.info.to == *from))))
             })
             .collect();
         let parent = match (parent, owed.as_slice()) {
@@ -3091,7 +3090,7 @@ impl SessionServer {
                 RunDelivery::Request(id.to_owned())
             });
             slot.mid_turn = true;
-        } else if let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {
+        } else if !no_reply && let Some(pane) = self.panes.get_mut(&to.pane.pane_id) {
             pane.agent.begin_request_run(&to);
         }
         let reason = if no_reply {

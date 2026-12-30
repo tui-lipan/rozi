@@ -3679,7 +3679,7 @@ impl AgentRequestSummary {
     }
 
     pub fn waiting(&self) -> bool {
-        !self.state.is_resolved() && !self.sent_only()
+        !self.no_reply && !self.state.is_resolved() && !self.sent_only()
     }
 
     /// The conversation this request belongs to; a request from an older server is its chain's.

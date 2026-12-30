@@ -4388,3 +4388,38 @@ fn queued_questions_follow_up_in_order_after_five_minutes() {
     assert_eq!(rig.request(&last.id).state, AgentRequestState::Active);
     assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
 }
+
+#[test]
+fn waiting_for_message_delivery_never_counts_as_owing_a_reply() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(2, DetectedAgentState::Working);
+    let note = rig.message(2, 3, "The build finished");
+    assert_eq!(note.state, AgentRequestState::Active);
+    assert!(!AgentRequestSummary::from(&note).waiting());
+    let reply = ReplyTo::Headless {
+        capabilities: protocol::Capabilities::current(),
+        effective_protocol: PROTOCOL_VERSION,
+        permission: crate::session::protocol::Permission::View,
+    };
+    let caller = Some(rig.agent(2));
+    assert!(
+        rig.server
+            .register_request_await(7, caller, &note.id, None, reply)
+            .is_none()
+    );
+    rig.server.pump_agent_requests();
+    rig.set_state(2, DetectedAgentState::Idle);
+    let sender = rig.server.current_agent_runtime(&rig.agent(2)).unwrap();
+    assert_eq!(sender.awaited_replies(), None);
+    assert_eq!(sender.announced_runs(), 1);
+    assert!(
+        !rig.server
+            .current_agent_runtime(&rig.agent(3))
+            .unwrap()
+            .helper
+    );
+    assert_eq!(rig.ask(Some(3), 2, "What changed?").parent, None);
+    rig.run_turn(3);
+    assert_eq!(rig.runs(3), (1, 0));
+    assert_eq!(rig.request(&note.id).state, AgentRequestState::Delivered);
+}

@@ -731,8 +731,8 @@ budget, including their prompts. A reply that exceeds the remaining budget is re
 
 ### Watch agents talk
 
-A pane's title shows its agent's open requests after its name: `Codex 2 →2` for two it asked and
-waits on, `←1` for one it was asked. When a request is delivered or answered, light runs outward
+A pane's title counts only requests that need a reply. It shows `Codex 2 →2` for two
+questions it asked and `←1` for one it was asked. When a request is delivered or answered, light runs outward
 along the border from the marks of the pane that sent it in your theme's accent color, and a moment
 later inward into the marks of the pane that received it in a second color. When only one of the two
 panes is on screen, it lights at once. Turn this off with `animations.agent_handoff`. A run that
@@ -747,8 +747,8 @@ needs you or fails always shows at once, whether it asked or was asked. For a re
 session, this works with `ask --wait` but not with a later `await`.
 
 In lists, agents working for another agent come after equally urgent agents of your own. An agent
-counts as one while its current or latest turn was started by `agents ask`; a prompt you type makes
-it yours again.
+counts as one when its current or latest turn began with a question from `agents ask`. One-way
+messages do not count. A prompt you type makes the agent yours again.
 
 **Agent conversations…** in the command palette (`agent-conversations`) shows requests sent and
 received by this session's agents, with waiting conversations first. Search for a session name

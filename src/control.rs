@@ -9,10 +9,13 @@ use crate::pane::id::PaneId;
 use crate::platform::ipc::{EndpointRegistry, IpcListener};
 
 mod capability;
+mod linked;
 pub mod mouse;
 pub mod pick;
 
 pub use capability::ControlCapability;
+pub(crate) use linked::validate_links;
+pub use linked::{LinkedAction, LinkedPaneRef, LinkedReport, LinkedTarget, MAX_LINKED_PANES};
 pub use mouse::{
     MAX_MOUSE_COUNT, MouseAction, MouseButton, MouseModifiers, MousePoint, MouseScrollDirection,
 };
@@ -108,7 +111,8 @@ impl ControlCommand {
     pub fn required_permission(&self) -> crate::session::protocol::Permission {
         use crate::session::protocol::Permission;
         match self {
-            Self::Context
+            Self::Linked { operation: LinkedAction::Load { .. } | LinkedAction::Saved }
+            | Self::Context
             | Self::ListPanes
             | Self::LayoutGet { .. }
             | Self::AgentsList
@@ -155,8 +159,11 @@ impl ControlCommand {
             | Self::PaneClose { .. }
             | Self::NewPane { .. }
             | Self::AgentsAvailable => Permission::Layout,
-            // Run the owner's automation, or write the owner's files outside a pane.
-            Self::AgentSent { .. }
+            // Cross session boundaries, run automation, or write files outside a pane.
+            Self::TransferPane { .. }
+            | Self::AdoptPane { .. }
+            | Self::Linked { .. }
+            | Self::AgentSent { .. }
             | Self::Invoke { .. }
             | Self::InvocationCancel { .. }
             | Self::ExtensionsDeploy { .. }
@@ -199,6 +206,7 @@ impl ControlCommand {
     /// Every generation-52 command is baseline. New commands must make this choice explicitly.
     pub fn required_session_capability(&self) -> Option<crate::session::protocol::Capability> {
         match self {
+            Self::Linked { .. } => Some(crate::session::protocol::Capability::LinkedWorkspaces),
             Self::LayoutSet {
                 layout: Some(ControlLayoutKind::Spatial),
                 ..
@@ -287,6 +295,9 @@ impl ControlCommand {
             Self::NewPane {
                 direction: Some(_), ..
             } => Some(crate::session::protocol::Capability::SplitDirection),
+            Self::TransferPane { .. } | Self::AdoptPane { .. } => {
+                Some(crate::session::protocol::Capability::PaneTransfer)
+            }
             Self::AgentSent { .. } => Some(crate::session::protocol::Capability::AgentSent),
             Self::AgentsAvailable => Some(crate::session::protocol::Capability::AgentLaunch),
             Self::AgentQuestion { .. } | Self::AgentAnswer { .. } => {
@@ -422,6 +433,7 @@ impl ControlCommand {
                 // Only a UI has a view to scroll or focus to move. A pane in a background session
                 // must not reach the one on screen, whose pane with the same id is another pane.
                 | Self::PaneReveal { .. }
+                | Self::Linked { .. }
                 | Self::Focus { .. }
         )
     }
@@ -709,6 +721,8 @@ pub enum ControlCommand {
     ListPanes,
     /// The panes of every session this UI has attached, on screen or not.
     ListAttachedPanes,
+    /// Manage a linked workspace or a named set of exact references on this session.
+    Linked { operation: LinkedAction },
     /// Report workspaces and where each pane sits. `workspace` is one-based and narrows the report
     /// to that workspace.
     LayoutGet {
@@ -766,6 +780,16 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_revision: Option<u64>,
     },
+    /// Move a running pane to another session on this host. Workspace numbers start at one.
+    TransferPane {
+        target: PaneId,
+        session: String,
+        workspace: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<LinkedPaneRef>,
+    },
+    /// Private, single-use offer from the source server of a pane transfer.
+    AdoptPane { ticket: String, workspace: usize },
     /// Exchange the places of two tiled panes in one workspace.
     PaneSwap {
         target: PaneId,
@@ -1550,6 +1574,9 @@ pub struct PaneInfo {
     pub id: PaneId,
     /// Absent only from a UI endpoint that has no session behind it.
     pub reference: Option<crate::session::protocol::PaneRef>,
+    /// Exact reference for `linked add --ref`, available only for launches identified by the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkedPaneRef>,
     /// Whether this pane's session is the one on screen. Pane ids repeat across sessions, so a
     /// command naming a pane by id reaches this pane only while this is true.
     pub on_screen: bool,
@@ -1976,6 +2003,14 @@ pub struct PaneRevealed {
     /// False when the pane was already in view, floats, or sits in a layout that shows every tile.
     pub changed: bool,
     /// The one-based workspace holding the pane.
+    pub workspace: usize,
+}
+
+/// The pane at its new address after a live transfer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct TransferResult {
+    pub pane: crate::session::protocol::PaneRef,
     pub workspace: usize,
 }
 
@@ -4292,7 +4327,10 @@ mod tests {
                 | crate::session::protocol::Capability::GitDiffContext
                 | crate::session::protocol::Capability::SpatialLayout
                 | crate::session::protocol::Capability::AgentReplies => "0.5.2",
-                crate::session::protocol::Capability::AgentLaunch
+                crate::session::protocol::Capability::LinkedWorkspaces
+                | crate::session::protocol::Capability::PaneTransfer
+                | crate::session::protocol::Capability::ShutdownForUpgrade
+                | crate::session::protocol::Capability::AgentLaunch
                 | crate::session::protocol::Capability::AgentSeen
                 | crate::session::protocol::Capability::Presence
                 | crate::session::protocol::Capability::WorktreeRemoveIgnored => "0.5.3",
@@ -4518,6 +4556,7 @@ mod tests {
             session: "dev".to_string(),
             id: 3,
             reference: None,
+            link: None,
             agent_ref: None,
             title: "pane 3".to_string(),
             program_title: None,

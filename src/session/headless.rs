@@ -117,6 +117,7 @@ pub struct SessionControlConnection {
     offered: protocol::Capabilities,
     capabilities: Option<protocol::Capabilities>,
     rozi_version: Option<String>,
+    pub(crate) instance: Option<protocol::SessionInstanceId>,
 }
 
 impl SessionControlConnection {
@@ -149,6 +150,7 @@ impl SessionControlConnection {
             offered,
             capabilities: None,
             rozi_version: None,
+            instance: None,
         })
     }
 
@@ -177,10 +179,10 @@ impl SessionControlConnection {
     /// Negotiate the capability set and learn the server's release without attaching.
     pub fn probe(&mut self) -> Result<(), SessionControlError> {
         let mut stream = self.connect()?;
-        let (capabilities, rozi_version) =
-            query_capabilities(&self.name, &mut stream, &self.offered)?;
-        self.capabilities = Some(capabilities);
-        self.rozi_version = rozi_version;
+        let probe = query_capabilities(&self.name, &mut stream, &self.offered)?;
+        self.capabilities = Some(probe.capabilities);
+        self.rozi_version = probe.rozi_version;
+        self.instance = probe.instance;
         Ok(())
     }
 
@@ -223,11 +225,17 @@ impl SessionControlConnection {
     }
 }
 
+struct SessionProbe {
+    capabilities: protocol::Capabilities,
+    rozi_version: Option<String>,
+    instance: Option<protocol::SessionInstanceId>,
+}
+
 fn query_capabilities(
     name: &str,
     stream: &mut IpcConnection,
     offered: &protocol::Capabilities,
-) -> Result<(protocol::Capabilities, Option<String>), SessionControlError> {
+) -> Result<SessionProbe, SessionControlError> {
     let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
     let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
     protocol::write_frame(
@@ -246,11 +254,13 @@ fn query_capabilities(
         ServerMessage::SessionInfo {
             capabilities,
             rozi_version,
+            instance,
             ..
-        } => Ok((
-            protocol::Capabilities::negotiated(capabilities.as_ref()),
+        } => Ok(SessionProbe {
+            capabilities: protocol::Capabilities::negotiated(capabilities.as_ref()),
             rozi_version,
-        )),
+            instance,
+        }),
         ServerMessage::Error { code, message, .. } => Err(SessionControlError::Refused {
             session: name.to_owned(),
             code,
@@ -270,7 +280,8 @@ pub fn session_capabilities_over(
     name: &str,
     stream: &mut IpcConnection,
 ) -> Result<(protocol::Capabilities, Option<String>), SessionControlError> {
-    query_capabilities(name, stream, &protocol::Capabilities::current())
+    let probe = query_capabilities(name, stream, &protocol::Capabilities::current())?;
+    Ok((probe.capabilities, probe.rozi_version))
 }
 
 /// Check that a previously queried capability set offers `capability`.
@@ -503,6 +514,8 @@ fn reply_timeout(command: &crate::control::ControlCommand) -> Option<Duration> {
         // A server may hand a layout write to the client holding layout control, on another
         // machine, and that client answers a split once its PTY is ready.
         command if command.relays_to_controller() => return Some(RELAYED_REPLY_TIMEOUT),
+        // The source probes and then asks the destination, each with its own request timeout.
+        ControlCommand::TransferPane { .. } => return Some(RELAYED_REPLY_TIMEOUT),
         command => match command.pane_wait() {
             Some(wait) => Some(wait.timeout_ms),
             None => return Some(REQUEST_TIMEOUT),

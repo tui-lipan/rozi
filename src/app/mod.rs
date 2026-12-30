@@ -63,6 +63,7 @@ pub struct AppRoot {
     startup_session: StartupSession,
     /// Loaded once; never synchronized into another running client.
     sidebar_memory: Option<[bool; 2]>,
+    agent_picker_filter: state::AgentPickerFilter,
     /// Whether to install the process-global terminal-hangup handler
     /// ([`platform::server_lifecycle::on_hangup`]) at startup. Only the real [`run`] wants this:
     /// a `TestBackend`-driven test constructs its app through [`Default`], and a test process must
@@ -129,6 +130,7 @@ impl Default for AppRoot {
                 auto_created: true,
             },
             sidebar_memory: None,
+            agent_picker_filter: Default::default(),
             watch_hangup: false,
             startup_tasks: false,
             window_lifetime: Default::default(),
@@ -163,9 +165,13 @@ impl AppRoot {
             (notes, due)
         });
         let welcome = ops::welcome::due_at_startup(startup.first_install);
-        let sidebar_memory = ops::sidebar_memory::load().unwrap_or_else(|error| {
+        let sidebar_memory = ops::client_memory::load_docks().unwrap_or_else(|error| {
             startup_messages.push(format!("Could not read remembered sidebars: {error}"));
             None
+        });
+        let agent_picker_filter = ops::client_memory::load_agent_filter().unwrap_or_else(|error| {
+            startup_messages.push(format!("Could not read the Agents filter: {error}"));
+            state::AgentPickerFilter::default()
         });
         Self {
             config,
@@ -181,6 +187,7 @@ impl AppRoot {
             control_guard,
             startup_session,
             sidebar_memory,
+            agent_picker_filter,
             watch_hangup: true,
             startup_tasks: true,
             window_lifetime: Default::default(),
@@ -405,6 +412,7 @@ impl Component for AppRoot {
         } else {
             State::new(self.config.clone(), default_theme)
         };
+        state.agent_picker_filter = self.agent_picker_filter;
         if let Some(remembered) = self.sidebar_memory {
             state
                 .sidebar
@@ -683,6 +691,17 @@ impl Component for AppRoot {
     }
 
     fn on_focus_changed(&mut self, change: &FocusChanged, ctx: &mut Context<Self>) -> Update {
+        // The jump trigger includes changes of focus. Initial focus and a keyed widget
+        // moving under a different parent must leave the next real jump alone.
+        if ctx.state.config.animations.cursor_trail.mode
+            == crate::layout::anim::CursorTrailMode::JumpsOnly
+            && ctx.cursor_trail().is_some()
+            && let Some(old) = &change.old
+            && let Some(new) = &change.new
+            && (old.key.is_none() || old.key != new.key)
+        {
+            ctx.skip_cursor_trail();
+        }
         if let Some(msg) = framework_focus_message(change) {
             ctx.link().send(msg);
         }
@@ -2008,27 +2027,59 @@ mod tests {
         assert_ne!(fresh, anchor);
     }
 
+    fn client_with_memory(config: Config) -> AppRoot {
+        AppRoot::new(
+            config,
+            None,
+            Vec::new(),
+            None,
+            None,
+            AppRoot::default().startup_session,
+        )
+    }
+
+    #[test]
+    fn agents_remembers_only_the_grouping_across_reopen_and_client_restart() {
+        use crate::state::{AgentPickerFilter, AgentPickerTab};
+        crate::test_support::on_deeper_stack(|| {
+            let _persist = crate::test_support::lock_persisted_state();
+            let _restore = crate::test_support::empty_persisted_state();
+            let _docks = ops::client_memory::tests::MemoryFile::new();
+            let open = Msg::RunAction(crate::input::Action::OpenAgentPicker);
+            let mut client = TestBackend::new(AppRoot::default());
+            client.state_mut().config.session.autosave = false;
+            client.dispatch(open.clone()).unwrap();
+            client.dispatch(Msg::AgentPickerCycleFilter).unwrap();
+            client.dispatch(Msg::AgentPickerCycleFilter).unwrap();
+            client.dispatch(Msg::AgentPickerTab(0)).unwrap();
+            client
+                .dispatch(Msg::AgentPickerQueryChanged("checkout".into()))
+                .unwrap();
+            client.dispatch(Msg::CloseAgentPicker).unwrap();
+            client.dispatch(open).unwrap();
+            let picker = client.state().agent_picker.as_ref().unwrap();
+            assert_eq!(picker.tab, AgentPickerTab::All);
+            assert!(picker.input.text().is_empty());
+            assert_eq!(
+                client.state().agent_picker_filter,
+                AgentPickerFilter::Status
+            );
+            client.dispatch(Msg::Hangup).unwrap();
+
+            // A second window that never changed its filter must not replace the first one's choice.
+            let mut untouched = TestBackend::new(AppRoot::default());
+            untouched.state_mut().config.session.autosave = false;
+            untouched.dispatch(Msg::Hangup).unwrap();
+            let restarted = client_with_memory(Config::default()).create_state(&());
+            assert_eq!(restarted.agent_picker_filter, AgentPickerFilter::Status);
+        });
+    }
+
     #[test]
     fn client_startup_reads_dock_memory_once_and_startup_only_controls_showing_it() {
         crate::test_support::on_deeper_stack(|| {
             let _persist = crate::test_support::lock_persisted_state();
-            let file = ops::sidebar_memory::tests::MemoryFile::new();
-            let root = |config| {
-                AppRoot::new(
-                    config,
-                    None,
-                    Vec::new(),
-                    None,
-                    None,
-                    StartupSession::Attach {
-                        request: state::AttachRequest::new(
-                            crate::session::naming::ephemeral_session_name(),
-                            state::AttachMode::Join,
-                        ),
-                        auto_created: true,
-                    },
-                )
-            };
+            let file = ops::client_memory::tests::MemoryFile::new();
             let mut config = Config::default();
             config
                 .sidebar
@@ -2037,8 +2088,8 @@ mod tests {
             for startup in [false, true] {
                 config.sidebar.startup = startup;
                 for remembered in [[true, false], [false, true], [true, true]] {
-                    ops::sidebar_memory::save(Some(remembered)).unwrap();
-                    let client = root(config.clone());
+                    ops::client_memory::save_docks(Some(remembered)).unwrap();
+                    let client = client_with_memory(config.clone());
                     let mut state = client.create_state(&());
                     assert_eq!(
                         state.sidebar.shown,
@@ -2054,7 +2105,7 @@ mod tests {
                         if startup && remembered[1] { 1.0 } else { 0.0 }
                     );
                     // Another client's exit is only observed by the next new client.
-                    ops::sidebar_memory::save(Some([!remembered[0], true])).unwrap();
+                    ops::client_memory::save_docks(Some([!remembered[0], true])).unwrap();
                     if !startup {
                         state.sidebar.show_restored();
                     }
@@ -2065,17 +2116,17 @@ mod tests {
             }
             std::fs::remove_file(&file.path).unwrap();
             config.sidebar.startup = true;
-            let first = root(config.clone()).create_state(&());
+            let first = client_with_memory(config.clone()).create_state(&());
             assert_eq!(first.sidebar.shown, [true, true]);
-            ops::sidebar_memory::save(Some([true, false])).unwrap();
-            let remembered = root(config.clone()).create_state(&());
+            ops::client_memory::save_docks(Some([true, false])).unwrap();
+            let remembered = client_with_memory(config.clone()).create_state(&());
             assert_eq!(
                 remembered.sidebar.shown,
                 [true, false],
                 "local memory overrides the startup default"
             );
             std::fs::write(&file.path, "broken memory").unwrap();
-            let client = root(config);
+            let client = client_with_memory(config);
             assert!(
                 client
                     .startup_messages

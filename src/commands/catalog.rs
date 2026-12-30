@@ -108,6 +108,13 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         palette: true,
     },
     BuiltinCommand {
+        action: Action::MovePaneToSession,
+        label: "Move pane to session…",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
         action: Action::MinimizePane,
         label: "Minimize",
         category: "Panes",
@@ -700,6 +707,27 @@ pub(crate) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
     BuiltinCommand {
         action: Action::OpenPorts,
         label: "Ports…",
+        category: "Session",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::LinkPane,
+        label: "Link pane from session…",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::GoToLinkedSource,
+        label: "Go to linked pane source",
+        category: "Panes",
+        default_keys: &[],
+        palette: true,
+    },
+    BuiltinCommand {
+        action: Action::OpenLinkedWorkspace,
+        label: "Show linked panes here",
         category: "Session",
         default_keys: &[],
         palette: true,

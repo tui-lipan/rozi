@@ -132,10 +132,12 @@ fn store_pane_metadata(
     {
         pane.terminal.use_server_scrollback(meta.scrollback);
         pane.terminal.child_pid = meta.pid;
+        pane.link_launch = meta.runtime.link_launch;
     } else if let Some(shared) = attachment.shared.as_mut() {
-        shared
-            .orphan_child_pids
-            .insert((meta.pane_id, meta.generation), meta.pid);
+        shared.orphan_processes.insert(
+            (meta.pane_id, meta.generation),
+            (meta.pid, meta.runtime.link_launch),
+        );
     }
 }
 
@@ -175,7 +177,12 @@ pub(crate) fn layout_committed(
         if let Some(shared) = ctx.state.current_mut().shared.as_mut() {
             shared.assumed_rev = shared.assumed_rev.max(rev);
         }
-        let layout = keep_own_workspaces(ctx, layout);
+        // Server-authored transfers change even the workspaces this window normally owns.
+        let layout = if author == 0 {
+            layout
+        } else {
+            keep_own_workspaces(ctx, layout)
+        };
         let update = reconcile_with_pending_spawns(ctx, &layout, rev);
         // A step of the controller's gesture is drawn where it lands, as the controller draws it.
         // Only the default transition yields: a revision that closes panes keeps its exit motion.
@@ -229,10 +236,11 @@ fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> Shar
 }
 
 fn preview_update(state: &crate::state::State, epoch: u64) -> Update {
-    if state
-        .pane_preview
-        .as_ref()
-        .is_some_and(|p| p.epoch == epoch)
+    if state.has_linked_panes()
+        || state
+            .pane_preview
+            .as_ref()
+            .is_some_and(|p| p.epoch == epoch)
     {
         Update::full()
     } else {

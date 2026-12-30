@@ -22,6 +22,7 @@ mod extension_workers;
 pub(crate) mod git_diff;
 mod identity;
 mod keybindings;
+mod linked;
 mod menu_streams;
 mod mode;
 mod navigation;
@@ -62,6 +63,7 @@ pub use extension_runtime::*;
 pub use extension_workers::*;
 pub use identity::*;
 pub use keybindings::*;
+pub(crate) use linked::LinkedWorkspace;
 pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
@@ -445,6 +447,10 @@ pub struct State {
     /// is connected to. Holds no rows of its own: they are a pure projection of live pane state and
     /// the host monitors' latest snapshots, rebuilt each frame so a poll cannot leave it stale.
     pub agent_picker: Option<AgentPickerState>,
+    /// The tab grouping survives closing the picker and switching sessions.
+    pub(crate) agent_picker_filter: AgentPickerFilter,
+    pub(crate) agent_picker_filter_changed: bool,
+    pub(crate) linked: LinkedWorkspace,
     pub(crate) pane_preview: Option<PanePreview>,
     /// The requests between the session's agents, as a list or one chain's diagram.
     pub agent_conversations: Option<AgentConversationsState>,
@@ -466,6 +472,7 @@ pub struct State {
     pub ports: PortForwardRuntimeState,
     pub collaboration: Option<CollaborationState>,
     pub sharing: Option<SharingState>,
+    pub(crate) transfer: Option<TransferPicker>,
     pub(crate) saved_picker: Option<SavedPicker>,
     pub(crate) phone_pairing: Option<PhonePairing>,
     /// Raised when an attach lands on a session another client is actively controlling, so
@@ -724,14 +731,27 @@ pub struct PendingAttachedControl {
 pub enum AttachedReply {
     /// A control-socket caller.
     Control(std::sync::mpsc::Sender<crate::control::ControlResponse>),
+    /// Replace the set of linked panes only if it still shows the requested base.
+    LoadLinks {
+        reply: std::sync::mpsc::Sender<crate::control::ControlResponse>,
+        workspace: usize,
+        before: Vec<crate::control::LinkedPaneRef>,
+    },
     /// One of this UI's own recording commands, answered on screen.
     Action(RecordingAction),
     /// A deployed action run from the palette, answered on screen.
     PaletteAction(String),
     /// A sharing-picker request, answered into the open Sharing picker.
     Sharing(SharingRequestKind),
+    Transfer {
+        session: String,
+        follow: bool,
+    },
     /// The text of an agent request, by id and requested version, for the Agent conversations view.
-    AgentRequestText { id: String, updated_at: u64 },
+    AgentRequestText {
+        id: String,
+        updated_at: u64,
+    },
     /// The session server's retained agent request summaries, for the Agent conversations view.
     AgentRequestsHistory,
     /// The agents the session's host can start, for the menu and picker.
@@ -948,6 +968,9 @@ impl State {
             show_session_picker: false,
             session_picker: None,
             agent_picker: None,
+            agent_picker_filter: AgentPickerFilter::default(),
+            agent_picker_filter_changed: false,
+            linked: LinkedWorkspace::default(),
             pane_preview: None,
             agent_conversations: None,
             local_agent_snapshot: None,
@@ -962,6 +985,7 @@ impl State {
             agent_peers_overlay: None,
             collaboration: None,
             sharing: None,
+            transfer: None,
             saved_picker: None,
             phone_pairing: None,
             follow_prompt: None,
@@ -1202,11 +1226,10 @@ impl State {
         &self,
         pane_id: PaneId,
     ) -> Option<crate::session::client::SessionClient> {
-        if self.scratch.panes.iter().any(|pane| pane.id == pane_id) {
-            self.scratch_client()
-        } else {
-            self.current().session_client.clone()
-        }
+        self.pty_client_in_namespace(
+            pane_id,
+            self.scratch.panes.iter().any(|pane| pane.id == pane_id),
+        )
     }
 
     pub(crate) fn pty_client_in_namespace(
@@ -1216,6 +1239,12 @@ impl State {
     ) -> Option<crate::session::client::SessionClient> {
         if local && self.popup.as_ref().is_none_or(|pane| pane.id != pane_id) {
             self.scratch_client()
+        } else if self.linked.may_be_tile(pane_id)
+            && crate::pane::lifecycle::find_pane_in_namespace(self, pane_id, false)
+                .is_some_and(|p| p.linked.is_some())
+        {
+            // A linked tile has no PTY here. Only a launch-checked send can reach its source.
+            None
         } else {
             self.current().session_client.clone()
         }
@@ -1628,6 +1657,7 @@ impl State {
             .pane_preview
             .as_ref()
             .is_some_and(|preview| preview.epoch == self.runtime_epoch && preview.pane == id)
+            || self.linked_source_visible(self.current(), id, None)
             || self.scratch.panes.iter().any(|pane| pane.id == id)
             || self.popup.as_ref().is_some_and(|pane| pane.id == id)
         {
@@ -1934,8 +1964,10 @@ impl State {
             (self.follow_prompt.is_some(), "follow-prompt"),
             (self.collaboration.is_some(), "collaboration"),
             (self.sharing.is_some(), "sharing"),
+            (self.transfer.is_some(), "transfer"),
             (self.saved_picker.is_some(), "saved-picker"),
             (self.phone_pairing.is_some(), "phone-pairing"),
+            (self.linked.picking, "link-pane"),
             (self.pane_preview.is_some(), "pane-preview"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),
@@ -2602,7 +2634,7 @@ mod retention_tests {
     }
 
     #[test]
-    fn background_output_ignores_a_stale_generation() {
+    fn background_output_keeps_a_new_generation_for_its_pending_layout() {
         let mut state = state();
         let generation = state.current().active_workspace_ref().panes[0].pty_generation;
         state.runtime_epoch = 7;
@@ -2610,13 +2642,22 @@ mod retention_tests {
         state.runtime_epoch = 8;
 
         let parked = state.attachment_for_epoch_mut(7).expect("parked");
-        parked.apply_background_output(1, generation.wrapping_add(1), b"hi");
+        parked.shared = Some(SharedSessionState::new(1));
+        parked.apply_background_output(1, generation + 1, b"hi");
+        assert_eq!(
+            parked
+                .shared
+                .as_mut()
+                .unwrap()
+                .take_orphan_output(1, generation + 1),
+            Some(b"hi".to_vec())
+        );
 
         assert!(
             !state.background.get(&7).unwrap().workspaces[0].panes[0]
                 .activity
                 .has_unseen_output,
-            "output for a stale generation is dropped"
+            "replay for the replacement must not affect the old pane"
         );
     }
 }

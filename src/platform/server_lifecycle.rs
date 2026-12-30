@@ -271,6 +271,7 @@ fn base_server_command(
     // pane it spawns; nothing else it starts should inherit it.
     command
         .env_remove(crate::pane::TERMINAL_MARKER_ENV)
+        .env_remove(crate::pane::LAUNCH_ID_ENV)
         .env_remove(crate::pane::NATIVE_PANE_ENV)
         .env_remove(tui_lipan::program_resume::TOKEN_ENV)
         .envs(
@@ -540,7 +541,11 @@ mod imp {
     ///
     /// The server is not our child (it was detached at bootstrap, or predates this client
     /// entirely), so liveness is polled with `kill(pid, 0)` rather than `waitpid`.
-    pub fn terminate_server(pid: u32, grace: std::time::Duration) {
+    pub fn terminate_server(
+        pid: u32,
+        grace: std::time::Duration,
+        endpoint: Option<&crate::platform::ipc::IpcEndpoint>,
+    ) {
         use std::time::{Duration, Instant};
 
         let pid = pid as libc::pid_t;
@@ -548,10 +553,17 @@ mod imp {
 
         let deadline = Instant::now() + grace;
         while Instant::now() < deadline {
-            if !alive(pid) {
+            if !alive(pid) || endpoint.is_some_and(|endpoint| !endpoint.path().exists()) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));
+        }
+        // The retiring process may still host a PTY it handed to another
+        // session. Never escalate after it gave up its name.
+        if endpoint.is_some_and(|endpoint| {
+            endpoint.connect().ok().and_then(|stream| stream.peer_pid()) != Some(pid as u32)
+        }) {
+            return;
         }
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
@@ -709,7 +721,11 @@ mod imp {
     /// with it - the Windows equivalent of the Unix `SIGTERM`-then-`SIGKILL` escalation, minus the
     /// grace window (there is no signal to ask nicely with; the graceful ask was the protocol
     /// `Shutdown` message that already failed by the time we get here).
-    pub fn terminate_server(pid: u32, _grace: std::time::Duration) {
+    pub fn terminate_server(
+        pid: u32,
+        _grace: std::time::Duration,
+        _endpoint: Option<&crate::platform::ipc::IpcEndpoint>,
+    ) {
         unsafe {
             let handle = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
             if handle.is_null() {
@@ -775,7 +791,17 @@ pub fn terminate_server(pid: u32) {
 /// stop signal comes first and the kill only after `grace`. Windows has no signal to ask with, so
 /// there the termination is immediate.
 pub fn terminate_server_after(pid: u32, grace: std::time::Duration) {
-    imp::terminate_server(pid, grace);
+    imp::terminate_server(pid, grace, None);
+}
+
+/// For a named server endpoint retirement ends the wait, even when the process
+/// stays alive to host another session's PTY.
+pub(crate) fn terminate_named_server_after(
+    pid: u32,
+    grace: std::time::Duration,
+    endpoint: &crate::platform::ipc::IpcEndpoint,
+) {
+    imp::terminate_server(pid, grace, Some(endpoint));
 }
 
 /// Whether this host can run rozi at all, with a user-facing reason when it cannot

@@ -4,12 +4,17 @@ use std::time::Duration;
 use tui_lipan::core::event::MouseKind;
 use tui_lipan::host::ServiceResult;
 use tui_lipan::prelude::*;
-use tui_lipan::{ClipboardContent, ForwardedMouseEvent, TerminalInputKind};
+use tui_lipan::{ClipboardContent, ForwardedMouseEvent, TerminalInputKind, TerminalKeyModes};
 
 use crate::AppRoot;
+use crate::control::LinkedPaneRef;
 use crate::pane::id::PaneId;
-use crate::pane::lifecycle::{find_pane_in_namespace_mut, find_pane_mut};
+use crate::pane::lifecycle::{
+    find_pane_in_namespace, find_pane_in_namespace_mut, find_pane_mut, pane_is_local,
+};
 use crate::pane::pty_events::notifications::{Notified, input_blocked};
+use crate::session::client::SessionClient;
+use crate::state::{AttachmentId, Pane, State, ToastChannel};
 
 /// Orders input for this PTY while one or more host clipboard reads are pending.
 #[derive(Default)]
@@ -65,8 +70,8 @@ impl PendingPasteQueue {
 }
 
 fn send_or_queue_bytes(
-    pane: &mut crate::state::Pane,
-    client: &crate::session::client::SessionClient,
+    pane: &mut Pane,
+    client: &SessionClient,
     id: PaneId,
     local: bool,
     bytes: Vec<u8>,
@@ -74,8 +79,110 @@ fn send_or_queue_bytes(
     let queue = &mut pane.terminal.pending_paste_queue.entries;
     if !queue.is_empty() {
         queue.push_back(PendingPaneInput::Ready(ReadyPaneInput::Bytes(bytes)));
+    } else if let Some(link) = &pane.linked {
+        client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, true);
     } else {
         client.send_input(id, pane.pty_generation, local, bytes);
+    }
+}
+
+pub(crate) fn linked_tile(state: &State, id: PaneId, local: bool) -> Option<&LinkedPaneRef> {
+    find_pane_in_namespace(state, id, local)?.linked.as_ref()
+}
+
+/// The source terminal supplies the scroll position, alternate-screen flag and paste modes.
+pub(crate) fn input_screen(state: &State, id: PaneId, local: bool) -> Option<&Pane> {
+    let pane = find_pane_in_namespace(state, id, local)?;
+    match &pane.linked {
+        Some(link) => state.linked_screen(link).ok().map(|(_, _, source)| source),
+        None => Some(pane),
+    }
+}
+
+/// Resolve visible pane IDs for commands that operate on terminal content, keeping the
+/// tile's own ID for focus, selections, and search results.
+pub(crate) fn pane_screen(state: &State, id: PaneId) -> Option<&Pane> {
+    input_screen(state, id, pane_is_local(state, id))
+}
+
+pub(crate) fn pane_screen_mut(state: &mut State, id: PaneId) -> Option<&mut Pane> {
+    let local = pane_is_local(state, id);
+    input_screen_mut(state, id, local)
+}
+
+fn input_screen_mut(state: &mut State, id: PaneId, local: bool) -> Option<&mut Pane> {
+    if let Some(link) = linked_tile(state, id, local) {
+        let (epoch, _, pane) = state.linked_screen(link).ok()?;
+        let source = pane.id;
+        state.attachment_for_epoch_mut(epoch)?.find_pane_mut(source)
+    } else {
+        find_pane_in_namespace_mut(state, id, local)
+    }
+}
+
+/// Never authorize a linked tile using the foreground session's permissions or client.
+pub(crate) fn linked_client(
+    state: &State,
+    link: &LinkedPaneRef,
+) -> std::result::Result<(AttachmentId, SessionClient), &'static str> {
+    let (epoch, source, pane) = state.linked_screen(link)?;
+    if let Some(reason) = source.pane_input_block_reason() {
+        return Err(reason);
+    }
+    if !pane.terminal.is_running() {
+        return Err("The linked pane is not running");
+    }
+    let client = source
+        .session_client
+        .as_ref()
+        .filter(|client| client.supports(crate::session::protocol::Capability::LinkedWorkspaces))
+        .ok_or("Linked input is unavailable")?;
+    Ok((epoch, client.clone()))
+}
+
+/// The source owns key modes and scrollback. Held keys and clipboard requests belong
+/// to the view that initiated them, so removing that tile also discards its pending input.
+fn linked_keyboard_input(
+    state: &mut State,
+    id: PaneId,
+    link: &LinkedPaneRef,
+    typing: bool,
+    respect_paste_queue: bool,
+    encode: impl FnOnce(&mut Pane, TerminalKeyModes) -> Option<Vec<u8>>,
+) -> std::result::Result<bool, &'static str> {
+    let (epoch, client) = linked_client(state, link)?;
+    let source = state
+        .attachment_for_epoch_mut(epoch)
+        .ok_or("Session disconnected")?;
+    let pane = source
+        .find_pane_mut(link.pane_id)
+        .ok_or("The linked pane closed")?;
+    let modes = pane.terminal.screen_handle().key_modes();
+    let scrolled = typing && pane.terminal.set_scrollback(0);
+    if typing {
+        source.engaged = true;
+    }
+    let tile = find_pane_in_namespace_mut(state, id, false)
+        .filter(|tile| !tile.closing && tile.linked.as_ref() == Some(link))
+        .ok_or("The linked tile closed")?;
+    if let Some(bytes) = encode(tile, modes) {
+        if respect_paste_queue {
+            send_or_queue_bytes(tile, &client, id, false, bytes);
+        } else {
+            client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, true);
+        }
+    }
+    Ok(scrolled)
+}
+
+fn linked_update(
+    ctx: &mut Context<AppRoot>,
+    result: std::result::Result<bool, &'static str>,
+) -> Update {
+    match result {
+        Ok(true) => Update::full(),
+        Ok(false) => Update::none(),
+        Err(reason) => super::notify_on(ctx, ToastChannel::InputState, None, reason).update(),
     }
 }
 
@@ -89,12 +196,13 @@ pub(crate) fn forward_key_to_pane(ctx: &mut Context<AppRoot>, id: PaneId, key: K
         forward_key_release(&mut ctx.state, key);
         return Update::none();
     }
-    forward_keyboard_input(ctx, id, key.is_dispatched(), |pane| {
-        pane.terminal.encode_key(pane.pty_generation, key)
+    forward_keyboard_input(ctx, id, key.is_dispatched(), |pane, modes| match modes {
+        Some(modes) => pane.terminal.encode_key_with_modes(key, modes),
+        None => pane.terminal.encode_key(pane.pty_generation, key),
     })
 }
 
-fn forward_key_release(state: &mut crate::state::State, key: KeyEvent) {
+fn forward_key_release(state: &mut State, key: KeyEvent) {
     let allowed = state.pane_input_block_reason().is_none();
     let client = state.current().session_client.clone();
     let scratch_client = state.scratch_client();
@@ -103,13 +211,30 @@ fn forward_key_release(state: &mut crate::state::State, key: KeyEvent) {
 
     // Each encoder admits releases for its own presses. Visit the whole attachment so a
     // workspace switch or a change to synchronization cannot hide a press from its release.
+    let mut links = Vec::new();
     for pane in state
         .current_mut()
         .workspaces
         .iter_mut()
         .flat_map(|ws| &mut ws.panes)
     {
-        release_pane_key(pane, key, false, client);
+        if let Some(link) = &pane.linked {
+            if !pane.closing && pane.terminal.key_encoder.is_some() {
+                links.push((pane.id, link.clone()));
+            }
+        } else {
+            release_pane_key(pane, key, false, client);
+        }
+    }
+    for (id, link) in links {
+        if linked_keyboard_input(state, id, &link, false, true, |tile, modes| {
+            tile.terminal.encode_key_with_modes(key, modes)
+        })
+        .is_err()
+            && let Some(tile) = find_pane_in_namespace_mut(state, id, false)
+        {
+            tile.terminal.clear_held_keys();
+        }
     }
     if let Some(pane) = &mut state.popup {
         release_pane_key(pane, key, true, client);
@@ -119,12 +244,7 @@ fn forward_key_release(state: &mut crate::state::State, key: KeyEvent) {
     }
 }
 
-fn release_pane_key(
-    pane: &mut crate::state::Pane,
-    key: KeyEvent,
-    local: bool,
-    client: Option<&crate::session::client::SessionClient>,
-) {
+fn release_pane_key(pane: &mut Pane, key: KeyEvent, local: bool, client: Option<&SessionClient>) {
     if !pane.closing
         && let Some(bytes) = pane.terminal.encode_key(pane.pty_generation, key)
         && let Some(client) = client
@@ -138,20 +258,32 @@ fn forward_keyboard_input(
     ctx: &mut Context<AppRoot>,
     source: PaneId,
     typing: bool,
-    mut encode: impl FnMut(&mut crate::state::Pane) -> Option<Vec<u8>>,
+    mut encode: impl FnMut(&mut Pane, Option<TerminalKeyModes>) -> Option<Vec<u8>>,
 ) -> Update {
-    if let Some(blocked) = input_blocked(ctx) {
-        return blocked.notified.update();
-    }
     if crate::ops::spatial::is_preview(&ctx.state, source) {
         return Update::none();
+    }
+    if let Some(link) = linked_tile(&ctx.state, source, pane_is_local(&ctx.state, source)).cloned()
+    {
+        let result = linked_keyboard_input(
+            &mut ctx.state,
+            source,
+            &link,
+            typing,
+            true,
+            |tile, modes| encode(tile, Some(modes)),
+        );
+        return linked_update(ctx, result);
+    }
+    if let Some(blocked) = input_blocked(ctx) {
+        return blocked.notified.update();
     }
     if typing {
         crate::ops::focus::acknowledge_pane_input(&mut ctx.state, source);
     }
     let mut repaint = false;
     for id in synchronized_key_targets(&ctx.state, source) {
-        let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+        let local = pane_is_local(&ctx.state, id);
         let scratch = crate::scratchpad::contains(&ctx.state, id);
         let client = ctx.state.pty_client_for_pane(id);
         if typing && !scratch {
@@ -161,7 +293,7 @@ fn forward_keyboard_input(
             continue;
         };
         if let Some(client) = client {
-            if let Some(bytes) = encode(pane) {
+            if let Some(bytes) = encode(pane, None) {
                 send_or_queue_bytes(pane, &client, id, local, bytes);
                 if typing && pane.terminal.set_scrollback(0) {
                     repaint = true;
@@ -186,7 +318,7 @@ pub(crate) fn send_pane_bytes(
     id: PaneId,
     bytes: Vec<u8>,
 ) -> std::result::Result<(), String> {
-    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    let local = pane_is_local(&ctx.state, id);
     send_pane_bytes_inner(ctx, id, local, bytes, true)
 }
 
@@ -207,6 +339,18 @@ fn send_pane_bytes_inner(
     bytes: Vec<u8>,
     respect_paste_queue: bool,
 ) -> std::result::Result<(), String> {
+    if let Some(link) = linked_tile(&ctx.state, id, local).cloned() {
+        return linked_keyboard_input(
+            &mut ctx.state,
+            id,
+            &link,
+            true,
+            respect_paste_queue,
+            |_, _| Some(bytes),
+        )
+        .map(|_| ())
+        .map_err(str::to_string);
+    }
     if let Some(blocked) = input_blocked(ctx) {
         return Err(blocked.reason);
     }
@@ -230,7 +374,7 @@ fn send_pane_bytes_inner(
     Ok(())
 }
 
-pub(crate) fn synchronized_key_targets(state: &crate::state::State, source: PaneId) -> Vec<PaneId> {
+pub(crate) fn synchronized_key_targets(state: &State, source: PaneId) -> Vec<PaneId> {
     if crate::scratchpad::contains(state, source) {
         return vec![source];
     }
@@ -241,14 +385,14 @@ pub(crate) fn synchronized_key_targets(state: &crate::state::State, source: Pane
     if !workspace
         .panes
         .iter()
-        .any(|pane| pane.id == source && !pane.floating && !pane.closing)
+        .any(|pane| pane.id == source && !pane.floating && !pane.closing && pane.linked.is_none())
     {
         return vec![source];
     }
     workspace
         .panes
         .iter()
-        .filter(|pane| !pane.floating && !pane.closing)
+        .filter(|pane| !pane.floating && !pane.closing && pane.linked.is_none())
         .map(|pane| pane.id)
         .collect()
 }
@@ -265,16 +409,28 @@ pub(crate) fn handle_pane_input(
             if ctx.state.mode != crate::state::Mode::Normal {
                 return Update::none();
             }
-            return forward_keyboard_input(ctx, id, true, |_| Some(input.bytes.to_vec()));
+            return forward_keyboard_input(ctx, id, true, |_, _| Some(input.bytes.to_vec()));
         }
         TerminalInputKind::Paste => return paste_pane_bytes(ctx, id, input.bytes.to_vec()),
         TerminalInputKind::FocusIn | TerminalInputKind::FocusOut => {}
+    }
+    let local = pane_is_local(&ctx.state, id);
+    if let Some(link) = linked_tile(&ctx.state, id, local) {
+        if let Ok((_, client)) = linked_client(&ctx.state, link) {
+            client.send_linked_input(
+                link.pane_id,
+                link.generation,
+                link.launch,
+                input.bytes.to_vec(),
+                true,
+            );
+        }
+        return Update::none();
     }
     if let Some(blocked) = input_blocked(ctx) {
         return blocked.notified.update();
     }
     let client = ctx.state.pty_client_for_pane(id);
-    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
     if let Some(pane) = find_pane_mut(&mut ctx.state, id) {
         if let Some(client) = client {
             client.send_input(id, pane.pty_generation, local, input.bytes.to_vec());
@@ -293,30 +449,19 @@ pub(crate) fn prepare_pane_paste_in_namespace(
     ctx: &mut Context<AppRoot>,
     id: PaneId,
     local: bool,
-) -> std::result::Result<(crate::session::client::SessionClient, bool), Update> {
-    if crate::ops::spatial::is_preview(&ctx.state, id) {
-        return Err(Update::none());
-    }
-    // Copy mode owns the pane: like its keys, a middle-click or right-click paste reaches neither
-    // the program nor the live view.
-    if ctx
-        .state
-        .copy_mode
-        .as_ref()
-        .is_some_and(|copy| copy.target == id)
-    {
+) -> std::result::Result<(SessionClient, bool), Update> {
+    // The attachment upload protocol takes native pane ids only.
+    if paste_suppressed(&ctx.state, id) || linked_tile(&ctx.state, id, local).is_some() {
         return Err(Update::none());
     }
     if let Some(blocked) = input_blocked(ctx) {
         return Err(blocked.notified.update());
     }
-    if crate::pane::lifecycle::find_pane_in_namespace(&ctx.state, id, local).is_none() {
+    if find_pane_in_namespace(&ctx.state, id, local).is_none() {
         return Err(Update::none());
     }
     let Some(client) = ctx.state.pty_client_in_namespace(id, local) else {
-        if let Some(pane) =
-            crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
-        {
+        if let Some(pane) = find_pane_in_namespace_mut(&mut ctx.state, id, local) {
             pane.terminal.status = ManagedTerminalStatus::Error("session disconnected".into());
         }
         crate::pane::pty_events::notify_error(ctx, "Paste failed", "session disconnected");
@@ -328,13 +473,13 @@ pub(crate) fn prepare_pane_paste_in_namespace(
     }
     let acknowledged =
         crate::ops::focus::acknowledge_pane_input_in_namespace(&mut ctx.state, id, local);
-    let scrolled = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+    let scrolled = find_pane_in_namespace_mut(&mut ctx.state, id, local)
         .is_some_and(|pane| pane.terminal.set_scrollback(0));
     Ok((client, acknowledged || scrolled))
 }
 
 pub(crate) fn paste_pane_bytes(ctx: &mut Context<AppRoot>, id: PaneId, bytes: Vec<u8>) -> Update {
-    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    let local = pane_is_local(&ctx.state, id);
     paste_pane_bytes_in_namespace(ctx, id, local, bytes)
 }
 
@@ -356,6 +501,15 @@ pub(crate) fn paste_pane_bytes_in_namespace_now(
     paste_pane_bytes_inner(ctx, id, local, bytes, false)
 }
 
+// Copy mode owns the pane. A paste reaches neither the program nor the live view.
+fn paste_suppressed(state: &State, id: PaneId) -> bool {
+    crate::ops::spatial::is_preview(state, id)
+        || state
+            .copy_mode
+            .as_ref()
+            .is_some_and(|copy| copy.target == id)
+}
+
 fn paste_pane_bytes_inner(
     ctx: &mut Context<AppRoot>,
     id: PaneId,
@@ -363,12 +517,26 @@ fn paste_pane_bytes_inner(
     bytes: Vec<u8>,
     respect_paste_queue: bool,
 ) -> Update {
+    if let Some(link) = linked_tile(&ctx.state, id, local).cloned() {
+        if paste_suppressed(&ctx.state, id) {
+            return Update::none();
+        }
+        let result = linked_keyboard_input(
+            &mut ctx.state,
+            id,
+            &link,
+            true,
+            respect_paste_queue,
+            |_, _| Some(bytes),
+        );
+        return linked_update(ctx, result);
+    }
     let (client, repaint) = match prepare_pane_paste_in_namespace(ctx, id, local) {
         Ok(accepted) => accepted,
         Err(update) => return update,
     };
-    let pane = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
-        .expect("accepted paste has a pane");
+    let pane =
+        find_pane_in_namespace_mut(&mut ctx.state, id, local).expect("accepted paste has a pane");
     if respect_paste_queue {
         send_or_queue_bytes(pane, &client, id, local, bytes);
     } else {
@@ -378,6 +546,14 @@ fn paste_pane_bytes_inner(
         Update::full()
     } else {
         Update::none()
+    }
+}
+
+fn send_pointer(client: &SessionClient, pane: &Pane, local: bool, bytes: Vec<u8>) {
+    if let Some(link) = &pane.linked {
+        client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, false);
+    } else {
+        client.send_continuous_input(pane.id, pane.pty_generation, local, bytes);
     }
 }
 
@@ -416,17 +592,21 @@ pub(crate) fn handle_pane_mouse(
     // Forwarded activity also means the pointer is over this pane, so re-apply the hover policy.
     let hover = crate::ops::focus::hover_focus_pane(ctx, id, event.mods);
     let hover = if acknowledged { Update::full() } else { hover };
-    if let Some(blocked) = input_blocked(ctx) {
-        // Pointer motion arrives continuously; a renewed rejection draws nothing new, so fall back
-        // to whatever focus already asked for.
-        return match blocked.notified {
-            Notified::Pushed => Update::full(),
-            Notified::Renewed => hover,
-        };
-    }
-
-    let client = ctx.state.pty_client_for_pane(id);
-    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    let local = pane_is_local(&ctx.state, id);
+    let client = if let Some(link) = linked_tile(&ctx.state, id, local) {
+        match linked_client(&ctx.state, link) {
+            Ok((_, client)) => Some(client),
+            Err(reason) => return hover.merge(linked_update(ctx, Err(reason))),
+        }
+    } else {
+        if let Some(blocked) = input_blocked(ctx) {
+            return match blocked.notified {
+                Notified::Pushed => Update::full(),
+                Notified::Renewed => hover,
+            };
+        }
+        ctx.state.pty_client_for_pane(id)
+    };
     let interval = crate::pane::pty_events::pointer_flow::interval_for_frame_rate(
         ctx.state.runtime_frame_rate(),
     );
@@ -436,7 +616,7 @@ pub(crate) fn handle_pane_mouse(
             // Motion is sampled at the active client frame cadence; state changes always go. See
             // `pty_events::pointer_flow`.
             if let Some(bytes) = pane.terminal.pointer_flow.admit(event, interval) {
-                client.send_continuous_input(id, pane.pty_generation, local, bytes);
+                send_pointer(&client, pane, local, bytes);
             } else {
                 hold = pane.terminal.pointer_flow.arm(interval);
             }
@@ -462,8 +642,13 @@ pub(crate) fn arm_pointer_flow(ctx: &mut Context<AppRoot>, id: PaneId, after: Du
 pub(crate) fn pointer_flow_tick(ctx: &mut Context<AppRoot>, id: PaneId) -> Update {
     use crate::pane::pty_events::pointer_flow::Paced;
 
-    let client = ctx.state.pty_client_for_pane(id);
-    let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
+    let local = pane_is_local(&ctx.state, id);
+    let client = match linked_tile(&ctx.state, id, local) {
+        Some(link) => linked_client(&ctx.state, link)
+            .ok()
+            .map(|(_, client)| client),
+        None => ctx.state.pty_client_for_pane(id),
+    };
     let interval = crate::pane::pty_events::pointer_flow::interval_for_frame_rate(
         ctx.state.runtime_frame_rate(),
     );
@@ -472,7 +657,7 @@ pub(crate) fn pointer_flow_tick(ctx: &mut Context<AppRoot>, id: PaneId) -> Updat
         match pane.terminal.pointer_flow.paced(interval) {
             Paced::Send(bytes) => {
                 if let Some(client) = client {
-                    client.send_continuous_input(id, pane.pty_generation, local, bytes);
+                    send_pointer(&client, pane, local, bytes);
                 }
             }
             Paced::Retry(after) => retry = Some(after),
@@ -487,10 +672,8 @@ pub(crate) fn pointer_flow_tick(ctx: &mut Context<AppRoot>, id: PaneId) -> Updat
 }
 
 pub(crate) fn handle_pane_scroll(ctx: &mut Context<AppRoot>, id: PaneId, offset: usize) -> Update {
-    let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
-    let scrolled =
-        find_pane_mut(&mut ctx.state, id).is_some_and(|pane| pane.terminal.set_scrollback(offset));
-    finish_pane_scroll(ctx, id, offset, acknowledged, scrolled)
+    let local = pane_is_local(&ctx.state, id);
+    scroll_pane_in_namespace(ctx, id, local, offset)
 }
 
 /// Move the scrollback of the pane `id` in the namespace focus resolved it in (`local` for the
@@ -502,8 +685,8 @@ pub(crate) fn scroll_pane_in_namespace(
     offset: usize,
 ) -> Update {
     let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
-    let scrolled = crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
-        .is_some_and(|pane| pane.terminal.set_scrollback(offset));
+    let pane = input_screen_mut(&mut ctx.state, id, local);
+    let scrolled = pane.is_some_and(|pane| pane.terminal.set_scrollback(offset));
     finish_pane_scroll(ctx, id, offset, acknowledged, scrolled)
 }
 
@@ -532,7 +715,7 @@ fn finish_pane_scroll(
 /// Whether the view itself reads what `id` shows, so moving its scrollback needs a rebuild rather
 /// than a repaint. Search highlights, hint labels, and the copy-mode cursor are all placed in the
 /// rows on screen.
-fn scroll_offset_shapes_view(state: &crate::state::State, id: PaneId) -> bool {
+fn scroll_offset_shapes_view(state: &State, id: PaneId) -> bool {
     let searched = state
         .search
         .as_ref()

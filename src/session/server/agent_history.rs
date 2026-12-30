@@ -680,13 +680,19 @@ impl SessionServer {
         client: ClientId,
         message: &ClientMessage,
     ) -> bool {
-        let ClientMessage::MarkedInput {
+        let (ClientMessage::MarkedInput {
             pane_id,
             local: false,
             generation,
             bytes,
             ..
-        } = message
+        }
+        | ClientMessage::LinkedInput {
+            pane_id,
+            generation,
+            bytes,
+            ..
+        }) = message
         else {
             return false;
         };

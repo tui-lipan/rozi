@@ -630,6 +630,7 @@ pub(super) fn validate_service(
     // `ROZI_TERMINAL` is not promised to an extension, but no extension process runs in a pane.
     for reserved in RESERVED_EXTENSION_ENV.iter().chain([
         &crate::pane::TERMINAL_MARKER_ENV,
+        &crate::pane::LAUNCH_ID_ENV,
         &crate::pane::NATIVE_PANE_ENV,
     ]) {
         if raw.env.contains_key(*reserved) {

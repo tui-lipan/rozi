@@ -538,7 +538,44 @@ impl AgentLocation {
     }
 }
 
-/// A stable session identity, rather than an index into a changing tab strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentPickerFilter {
+    #[default]
+    Session,
+    Project,
+    Status,
+}
+
+impl AgentPickerFilter {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Session => Self::Project,
+            Self::Project => Self::Status,
+            Self::Status => Self::Session,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentSection {
+    NeedsYou,
+    Working,
+    Idle,
+}
+
+impl AgentSection {
+    pub fn title(self) -> &'static str {
+        use crate::view::vocabulary::{AGENTS_IDLE, AGENTS_NEED_YOU, AGENTS_WORKING};
+        match self {
+            Self::NeedsYou => AGENTS_NEED_YOU,
+            Self::Working => AGENTS_WORKING,
+            Self::Idle => AGENTS_IDLE,
+        }
+    }
+}
+
+/// A stable identity as live reports change the order and counts of tabs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AgentPickerTab {
     #[default]
@@ -547,12 +584,16 @@ pub enum AgentPickerTab {
         target: Option<crate::session::remote::RemoteTarget>,
         session: String,
     },
+    Project(String),
+    Status(AgentSection),
 }
 
 impl AgentPickerTab {
     pub fn label(&self, state: &super::State) -> String {
         match self {
             Self::All => "All".into(),
+            Self::Project(name) => name.clone(),
+            Self::Status(section) => section.title().into(),
             Self::Session { target, session } => {
                 let host = target
                     .as_ref()
@@ -1431,6 +1472,15 @@ impl SaveProfileState {
             pending_overwrite: false,
         }
     }
+}
+
+pub(crate) struct TransferPicker {
+    pub source: crate::control::LinkedPaneRef,
+    pub sessions: Option<Vec<(String, usize)>>,
+    pub query: String,
+    pub destination: Option<String>,
+    pub follow: bool,
+    pub creating: bool,
 }
 
 /// The open layout-mode picker. The list is the fixed [`crate::layout::model::LayoutKind::all`] set, so this

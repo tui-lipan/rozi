@@ -957,7 +957,7 @@ pub static SETTINGS: &[SettingSpec] = {
             CycleCursorTrailAnimation,
             G::CursorTrail,
             "Mode",
-            "Draw a trail when focus moves, or on every big cursor jump. Leave it off if your editor draws its own.",
+            "Draw a trail on focus changes, large cursor jumps within a pane, or both.",
             &["smear", "trail", "animation", "focus", "jump"],
             Choice(&EnumChoice::new(
                 "Cursor trail",

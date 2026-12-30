@@ -714,17 +714,17 @@ fn the_cursor_trail_rows_reach_the_runtime() {
                 .position(|style| *style == wanted)
                 .expect("offered")
         };
-        let jump = CursorTrailMode::all()
-            .iter()
-            .position(|mode| *mode == CursorTrailMode::Jump)
-            .expect("All jumps is offered");
-        pick(&mut backend, CycleCursorTrailAnimation, jump);
         let expected = CursorTrail::new().trigger(CursorTrailTrigger::jump());
-        assert_eq!(
-            backend.cursor_trail(),
-            Some(expected),
-            "a smear in the cursor's own color by default"
-        );
+        for mode in [CursorTrailMode::Jump, CursorTrailMode::JumpsOnly] {
+            let choice = CursorTrailMode::all()
+                .iter()
+                .position(|candidate| *candidate == mode)
+                .expect("jump mode is offered");
+            pick(&mut backend, CycleCursorTrailAnimation, choice);
+            assert_eq!(backend.cursor_trail(), Some(expected), "{mode:?}");
+            let saved = rozi::config::load_config().config.animations.cursor_trail;
+            assert_eq!(saved.mode, mode);
+        }
         assert_eq!(
             CycleCursorTrailStyle.disabled_reason(&backend.state().config),
             None
@@ -749,7 +749,7 @@ fn the_cursor_trail_rows_reach_the_runtime() {
         let saved = rozi::config::load_config().config.animations.cursor_trail;
         assert_eq!(
             (saved.mode, saved.style),
-            (CursorTrailMode::Jump, CursorTrailStyle::Sparks),
+            (CursorTrailMode::JumpsOnly, CursorTrailStyle::Sparks),
             "both rows persist"
         );
 

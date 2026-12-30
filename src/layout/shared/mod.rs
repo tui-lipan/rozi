@@ -193,6 +193,7 @@ pub type SharedSplitAxis = SerializedSplitAxis;
 pub(super) mod test_support;
 
 mod edit;
+mod linked;
 mod ownership;
 mod placement;
 mod project;

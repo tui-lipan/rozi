@@ -174,7 +174,8 @@ pub enum ClientMessage {
     },
     /// Borrow a shared pane's grid: run its program at `cols` by `rows` until the client releases
     /// it, leaves, or someone else types in the pane. Placement in the layout does not change.
-    /// Repeating it changes the borrowed size; naming another pane gives the first one back.
+    /// Clients negotiating linked-workspaces may fit multiple panes. For other clients,
+    /// fitting another pane releases the previous one.
     /// Answered by [`ServerMessage::PaneFitChanged`], or [`ServerMessage::Error`] when refused.
     FitPane {
         pane_id: PaneId,
@@ -427,6 +428,15 @@ pub enum ClientMessage {
     Pong {
         seq: u64,
     },
+    /// Input from a linked view. A replacement program in a kept-open pane
+    /// can have the same generation, so each chunk also names the launch.
+    LinkedInput {
+        pane_id: PaneId,
+        generation: u64,
+        launch: u64,
+        bytes: Vec<u8>,
+        latency_sensitive: bool,
+    },
     /// Pane input that also asks for [`ServerMessage::InputMarked`] with the same `token`.
     ///
     /// The server writes the bytes and queues the answer in one step, before it looks at the pane's
@@ -515,6 +525,8 @@ pub enum ClientMessage {
     /// End the session's panes and discard its snapshot, leaving its deployments for whatever
     /// starts under this name next.
     ShutdownForRestart,
+    /// Stop the session with a final snapshot and keep deployments for the replacement.
+    ShutdownForUpgrade,
     /// One row update from a `publish` stream the session server holds, on the connection that
     /// opened it with [`ClientMessage::SessionControl`]. The stream already names its pane,
     /// generation, and publisher, so the update carries only what changed.
@@ -1228,6 +1240,7 @@ impl ClientMessage {
             | ClientMessage::Detach
             | ClientMessage::Shutdown
             | ClientMessage::ShutdownForRestart => None,
+            ClientMessage::ShutdownForUpgrade => Some(super::Capability::ShutdownForUpgrade),
             ClientMessage::RequestRuntimeMetrics => Some(super::Capability::RuntimeMetrics),
             ClientMessage::RequestPaneReplay { .. } => Some(super::Capability::NativePaneSnapshot1),
             ClientMessage::ReadGitDiff { .. } => Some(super::Capability::GitDiff),
@@ -1244,6 +1257,7 @@ impl ClientMessage {
             ClientMessage::ReportAgentSession { .. } => {
                 Some(super::Capability::AgentSessionReports)
             }
+            ClientMessage::LinkedInput { .. } => Some(super::Capability::LinkedWorkspaces),
             ClientMessage::SendMouse { .. } => Some(super::Capability::SendMouse),
             ClientMessage::FitPane { .. } | ClientMessage::ReleasePaneFit { .. } => {
                 Some(super::Capability::PaneFit)
@@ -1310,6 +1324,7 @@ impl ClientMessage {
             | ClientMessage::ReportAgentSession { .. }
             | ClientMessage::ReportPaneRows { .. }
             | ClientMessage::MarkedInput { .. }
+            | ClientMessage::LinkedInput { .. }
             | ClientMessage::SendMouse { .. }
             | ClientMessage::Attachment { .. }
             | ClientMessage::DragAndDrop { .. }
@@ -1326,7 +1341,8 @@ impl ClientMessage {
             | ClientMessage::SetSessionOrigin { .. }
             | ClientMessage::Rename { .. }
             | ClientMessage::Shutdown
-            | ClientMessage::ShutdownForRestart => Permission::Admin,
+            | ClientMessage::ShutdownForRestart
+            | ClientMessage::ShutdownForUpgrade => Permission::Admin,
             ClientMessage::ListDirectory { .. }
             | ClientMessage::ListChanges { .. }
             | ClientMessage::ReadGitDiff { .. }

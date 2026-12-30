@@ -121,7 +121,7 @@ impl Rig {
         let mut server = SessionServer::new_named("history-test");
         server.settings.agents = catalog_from(agents);
         let mut pane = test_pane(7);
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         pane.cols = 30;
         pane.rows = 8;
         pane.terminal.resize(8, 30);
@@ -602,7 +602,7 @@ fn replacement_and_disconnected_requester_release_the_lease() {
 }
 
 #[test]
-fn lease_rejects_headless_input_and_ignores_unchanged_geometry() {
+fn lease_rejects_headless_input_and_transfer_and_ignores_unchanged_geometry() {
     let mut rig = Rig::new("bottom");
     rig.begin(true);
     let replies = rig.server.handle_resize_with(
@@ -621,30 +621,41 @@ fn lease_rejects_headless_input_and_ignores_unchanged_geometry() {
     assert!(replies.is_empty());
     assert!(!rig.server.agent_history[&3].cancelled);
     assert!(rig.server.has_conflicting_prompt(&rig.reference, false));
-    let messages = rig.server.handle_session_control(
-        999,
-        "history-test".into(),
-        PROTOCOL_VERSION,
-        PROTOCOL_VERSION,
-        None,
-        crate::control::ControlRequest {
-            command: crate::control::ControlCommand::SendText {
-                target: Some(3),
-                text: "bad".into(),
-                wait: None,
-                capture: None,
-                scale: None,
-            },
-            source_pane: None,
-            source_session: None,
-            caller_context: None,
-            extension: None,
-            credential: None,
+    rig.server.layout = Some(super::super::tests::shared_layout_for_panes(&[(3, 7)]));
+    for command in [
+        crate::control::ControlCommand::TransferPane {
+            target: 3,
+            reference: None,
+            session: "other".into(),
+            workspace: 1,
         },
-    );
-    assert!(messages.iter().any(|(_, message)| matches!(message,
-        ServerMessage::SessionControlResult { response, .. }
-            if response.code == Some(crate::control::ControlErrorCode::Conflict))));
+        crate::control::ControlCommand::SendText {
+            target: Some(3),
+            text: "bad".into(),
+            wait: None,
+            capture: None,
+            scale: None,
+        },
+    ] {
+        let messages = rig.server.handle_session_control(
+            999,
+            "history-test".into(),
+            PROTOCOL_VERSION,
+            PROTOCOL_VERSION,
+            Some(protocol::Capabilities::current()),
+            crate::control::ControlRequest {
+                command,
+                source_pane: None,
+                source_session: None,
+                caller_context: None,
+                extension: None,
+                credential: None,
+            },
+        );
+        assert!(messages.iter().any(|(_, message)| matches!(message,
+            ServerMessage::SessionControlResult { response, .. }
+                if response.code == Some(crate::control::ControlErrorCode::Conflict))));
+    }
     assert!(!rig.scratch.path().join("input").exists());
     rig.server.cancel_client_history(rig.client);
     rig.finish();

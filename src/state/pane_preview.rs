@@ -45,7 +45,7 @@ impl PanePreview {
     }
 }
 
-fn find<'a>(
+pub(super) fn find<'a>(
     state: &'a State,
     epoch: AttachmentId,
     id: PaneId,

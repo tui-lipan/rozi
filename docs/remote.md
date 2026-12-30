@@ -644,6 +644,9 @@ terminal with `rozi ports list`, `rozi ports forward <PORT>`, and `rozi ports cl
 configure automatic link forwarding and port selection under
 [`[remote.ports]`](configuration.md#remoteports).
 
+If rozi picks a different local port, the **Ports…** row shows the mapping. A toast gives you the
+new address when the row is out of view.
+
 ## Cross-machine agent peers
 
 Configure a peer identity and trusted peers under `[remote]` when agents on different machines need

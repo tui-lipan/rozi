@@ -206,7 +206,11 @@ pub(crate) fn activity(ctx: &mut Context<AppRoot>, key: PaneRef, mods: Option<Ke
             .active_workspace_ref()
             .panes
             .iter()
-            .any(|pane| pane.id == key.pane_id && pane.pty_generation == key.generation)
+            .any(|pane| {
+                pane.linked.is_none()
+                    && pane.id == key.pane_id
+                    && pane.pty_generation == key.generation
+            })
     {
         return Update::none();
     }
@@ -244,6 +248,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) -> Update {
             if pane.terminal_active
                 && !pane.opening
                 && !pane.closing
+                && pane.linked.is_none()
                 && !pane.minimized
                 && (!fullscreen || pane.fullscreen)
                 && pane.terminal.is_ready()

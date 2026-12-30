@@ -227,6 +227,12 @@ impl SessionServer {
             recover_restored_screen(&mut screen, seed);
         }
         screen.set_output_transaction_recording(true);
+        let (launch_id, launch_route) = launch_id::stamp(
+            &mut request.env,
+            owner.is_none().then_some(&self.instance_id),
+            id,
+            generation,
+        );
         stamp_session_instance(
             &mut request.env,
             owner.is_none().then_some(&self.instance_id),
@@ -295,11 +301,7 @@ impl SessionServer {
         let queue = Arc::clone(&self.events);
         let start = |config| {
             let events = Arc::clone(&queue);
-            TerminalPty::spawn(config, move |event| {
-                let event = ServerEvent::Pty(owner, id, generation, event);
-                let bytes = event.payload_bytes();
-                let _ = events.push_blocking_with(event, bytes, ServerEvent::coalesce_output);
-            })
+            ServerPty::spawn(config, events, owner, id, generation)
         };
 
         // A native agent resume runs in place of the pane's launch intent without becoming it, so
@@ -383,6 +385,8 @@ impl SessionServer {
                     owner,
                     id,
                     ServerPane {
+                        launch_id,
+                        launch_route,
                         scrollback,
                         generation,
                         title: request.title,
@@ -444,6 +448,8 @@ impl SessionServer {
                         owner,
                         id,
                         ServerPane {
+                            launch_id,
+                            launch_route: None,
                             scrollback,
                             generation,
                             title: request.title,
@@ -513,7 +519,7 @@ impl SessionServer {
             if let Some(pty) = &pane.pty
                 && !pane.graphics_pacer.transport_held()
             {
-                pty.read_gate().resume();
+                pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
             }
         }
         self.write_pane_input(owner, pane_id, generation, bytes);
@@ -577,7 +583,7 @@ impl SessionServer {
         pane.graphics_pacer.input(Instant::now());
         let pty = pane.pty.as_ref().expect("checked above");
         if !pane.graphics_pacer.transport_held() {
-            pty.read_gate().resume();
+            pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
         }
         pty.write(bytes).map_err(|err| {
             control::ControlResponse::error_with(
@@ -780,6 +786,7 @@ impl SessionServer {
                         pane.command.finish(Some(code));
                         Self::forget_pane_drag_and_drop(pane);
                         pane.pty = None;
+                        pane.launch_route = None;
                         pane.pty_resize_pending = false;
                         // A launch intent is what divides this from the client's
                         // `[pane] hold_on_exit`: a pane launched with a command is held here, as a
@@ -990,7 +997,13 @@ impl SessionServer {
         let cwd = pane.spawnable_cwd();
         let (cols, rows) = (pane.cols, pane.rows);
         let cwd = cwd.filter(|cwd| Path::new(cwd).is_dir());
-        let (shell, env, cell) = (pane.shell.clone(), pane.env.clone(), pane.cell);
+        let (shell, mut env, cell) = (pane.shell.clone(), pane.env.clone(), pane.cell);
+        let (launch_id, launch_route) = launch_id::stamp(
+            &mut env,
+            owner.is_none().then_some(&self.instance_id),
+            id,
+            generation,
+        );
         let login_shell = self.settings.login_shell;
         let events = Arc::clone(&self.events);
         let runtime_marker = crate::platform::process::new_pane_marker();
@@ -1013,11 +1026,7 @@ impl SessionServer {
             }
             let config = with_runtime_marker(config, runtime_marker.as_deref());
             let events = Arc::clone(&events);
-            TerminalPty::spawn(config, move |event| {
-                let event = ServerEvent::Pty(owner, id, generation, event);
-                let bytes = event.payload_bytes();
-                let _ = events.push_blocking_with(event, bytes, ServerEvent::coalesce_output);
-            })
+            ServerPty::spawn(config, events, owner, id, generation)
         };
         let attached = match attach.as_ref().map(|launch| start(Some(launch))) {
             Some(Ok(pty)) => Some(pty),
@@ -1046,6 +1055,9 @@ impl SessionServer {
 
         let pane = self.pane_mut(owner, id)?;
         if spawned.is_ok() {
+            pane.launch_id = launch_id;
+            pane.launch_route = launch_route;
+            pane.env = env;
             pane.screen_without_change()
                 .set_program_resume_token(resume_token);
             // What the old process tree reported, and its probation, went with it. A record kept
@@ -1109,6 +1121,10 @@ impl SessionServer {
             Err(_) => pane.exited = Some(code),
         }
         let died = pane.exited;
+        if died.is_none() {
+            // The screen survives, but a link to the old command must stop accepting input.
+            pane.runtime.link_launch = None;
+        }
 
         if owner.is_none() {
             self.mark_dirty();
@@ -1226,7 +1242,12 @@ impl SessionServer {
         }
     }
 
-    fn insert_owned_pane(&mut self, owner: Option<ClientId>, id: PaneId, pane: ServerPane) {
+    pub(super) fn insert_owned_pane(
+        &mut self,
+        owner: Option<ClientId>,
+        id: PaneId,
+        pane: ServerPane,
+    ) {
         match owner {
             Some(owner) => {
                 self.local_panes.insert((owner, id), pane);
@@ -1293,7 +1314,7 @@ impl SessionServer {
             cols: pane.cols,
             rows: pane.rows,
             fit: pane.wire_fit(),
-            pid: pane.pty.as_ref().and_then(TerminalPty::pid),
+            pid: pane.pty.as_ref().and_then(ServerPty::pid),
             title: pane.effective_title(),
             program_title: pane.program_title(),
             original_user: Some(crate::platform::user::current_user_label()),

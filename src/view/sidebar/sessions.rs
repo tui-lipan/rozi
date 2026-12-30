@@ -6,7 +6,11 @@ use crate::state::{HostEntry, HostStatus, State};
 use crate::view::vocabulary::{self, SessionPresence};
 
 /// One live session row: name, its standing with this client, then panes, agents, and origin.
-fn session_row(state: &State, entry: &DiscoveredSession) -> SidebarRow {
+fn session_row(
+    state: &State,
+    entry: &DiscoveredSession,
+    links: vocabulary::SessionLinks,
+) -> SidebarRow {
     let presence =
         vocabulary::session_presence_for(state, &entry.name, entry.remote_target.as_ref())
             .discovered(&entry.status);
@@ -21,7 +25,12 @@ fn session_row(state: &State, entry: &DiscoveredSession) -> SidebarRow {
     // without its picker marker: at the narrowest width the marker's two cells would clip it.
     let others = vocabulary::other_clients(entry, presence);
     let shared = (others > 0).then(|| format!("{}{others}", state.config.shared_clients_icon()));
-    let badge = vocabulary::fields([presence.label(), shared.as_deref().unwrap_or_default()]);
+    let links = links.badge(state.config.nerd_icons);
+    let badge = vocabulary::fields([
+        presence.label(),
+        &links,
+        shared.as_deref().unwrap_or_default(),
+    ]);
     let mut row = Row::new(label)
         .priority(Priority::Balanced)
         .active(presence == SessionPresence::Current)
@@ -29,7 +38,7 @@ fn session_row(state: &State, entry: &DiscoveredSession) -> SidebarRow {
         .badge_text(badge, muted);
     // The badge already counts the other clients; the detail carries the rest.
     let agents = vocabulary::host_agent_label(state, entry);
-    let detail = vocabulary::session_facts(entry, agents.as_deref(), 0);
+    let detail = vocabulary::session_facts(entry, agents.as_deref(), 0, Default::default());
     if !detail.is_empty() {
         row = row.detail(detail, muted);
     }
@@ -66,7 +75,7 @@ fn cached_session_row(
     let muted = super::super::fg_only(&state.theme.muted);
     // A cached row is a memory of a session on a host nothing can reach, so there is no monitor
     // snapshot to draw an agent token from — the pane count alone is the whole line.
-    let detail = vocabulary::session_facts(&entry, None, 0);
+    let detail = vocabulary::session_facts(&entry, None, 0, Default::default());
     SidebarRow::item(
         Row::new(cached.name.clone())
             .title_style(muted)
@@ -162,6 +171,7 @@ fn empty_row(state: &State, text: &str) -> SidebarRow {
 /// The Sessions tab as a tree: each host is a heading, with its sessions and the way to start
 /// another beneath it.
 pub(super) fn sessions_rows(state: &State) -> Vec<SidebarRow> {
+    let links = vocabulary::SessionLinkRows::new(state);
     let mut rows = Vec::new();
 
     // Local group: always present, always available.
@@ -173,7 +183,7 @@ pub(super) fn sessions_rows(state: &State) -> Vec<SidebarRow> {
     let mut any_local = false;
     for entry in state.sidebar.sessions.iter().filter(|e| e.host.is_none()) {
         rows.push(
-            session_row(state, entry)
+            session_row(state, entry, links.get(entry))
                 .at(1)
                 .keyed(format!("session:local:{}", entry.name)),
         );
@@ -230,7 +240,7 @@ pub(super) fn sessions_rows(state: &State) -> Vec<SidebarRow> {
                 } else {
                     for entry in sessions {
                         rows.push(
-                            session_row(state, entry)
+                            session_row(state, entry, links.get(entry))
                                 .at(1)
                                 .keyed(format!("session:{id}:{}", entry.name)),
                         );

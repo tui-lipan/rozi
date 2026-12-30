@@ -67,8 +67,9 @@ recordings but not start, stop, or mark one.
 
 The pane commands appear only when the focused pane can be recorded: the UI is attached to a session, it
 is not attached read-only, and the pane is not a scratch or popup pane. **Mark pane recording…** also
-needs the pane to be recording. When the mark lands, a toast says so and the recording dot flashes,
-unless `[animations] enabled = false` or `focus_chrome = false`.
+needs the pane to be recording. The recording dot flashes to confirm a mark. A toast confirms it
+instead if you've moved away from the pane, the dot is hidden, or you've turned off animations
+with `[animations] enabled = false` or `focus_chrome = false`.
 
 When a recording starts or stops, the toast shows the file path beneath its status. Right-click it
 to copy the full path. When stopping several recordings, it copies all paths, one per line. For a

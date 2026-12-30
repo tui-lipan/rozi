@@ -407,12 +407,11 @@ fn finish_install(
                 }
                 warn_about_key_conflicts(ctx, &id);
             }
-            if !waiting {
-                // The new row alone may go unseen by someone who moved on.
-                notify_info(ctx, &format!("Installed `{id}`"));
-            }
             if let Some(warning) = outcome.warning {
                 notify_warning(ctx, "Extension installed", warning);
+            } else if !waiting {
+                // The new row alone may go unseen by someone who moved on.
+                notify_info(ctx, &format!("Installed `{id}`"));
             }
             update
         }
@@ -757,7 +756,12 @@ fn report_update_results(
         report_update_result(ctx, id, result, results.len() > 1);
     }
     let failed = results.iter().any(|(_, result)| result.is_err());
+    // The reload warning already names the updated extension. Keep batch totals.
+    let warned = results
+        .iter()
+        .any(|(_, result)| matches!(result, Ok(outcome) if outcome.warning.is_some()));
     match (changed, results) {
+        ([_], _) if warned => {}
         ([id], _) => notify_info(ctx, &format!("Updated `{id}`")),
         ([], [(id, _)]) if !failed => notify_info(ctx, &format!("`{id}` is up to date")),
         ([], _) if !failed => notify_info(ctx, "Extensions are up to date"),
@@ -775,7 +779,7 @@ fn report_update_result(
     match result {
         Ok(outcome) => {
             if let Some(warning) = &outcome.warning {
-                notify_warning(ctx, "Extension updated", format!("`{id}`: {warning}"));
+                notify_warning(ctx, "Extension updated", warning);
             }
         }
         Err(error) => {
@@ -2184,6 +2188,55 @@ mod tests {
     };
     use crate::config::ReportTone;
     use crate::state::ExtensionUpdateCheck;
+
+    #[test]
+    fn background_extension_warnings_replace_success_toasts() {
+        crate::test_support::on_large_stack(|| {
+            let _guard = crate::test_support::lock_config_file();
+            let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+            backend.state_mut().extension_install = Some(crate::state::ExtensionInstall {
+                repository: None,
+                label: "demo".into(),
+                detail: None,
+            });
+            backend
+                .dispatch(crate::Msg::ExtensionsInstallFinished(Ok(
+                    crate::msg::ExtensionInstallOutcome {
+                        id: "demo".into(),
+                        warning: Some("Installed demo, reload failed".into()),
+                    },
+                )))
+                .unwrap();
+            backend.state_mut().extension_update = Some(crate::state::ExtensionUpdateRun {
+                id: 1,
+                pending: Default::default(),
+            });
+            backend
+                .dispatch(crate::Msg::ExtensionsUpdatesFinished {
+                    run: 1,
+                    results: vec![(
+                        "demo".into(),
+                        Ok(crate::msg::ExtensionUpdateOutcome {
+                            changed: true,
+                            warning: Some("Updated demo, reload failed".into()),
+                        }),
+                    )],
+                })
+                .unwrap();
+            let messages: Vec<_> = backend
+                .state()
+                .replaceable_toasts
+                .values()
+                .map(|toast| toast.content())
+                .collect();
+            assert_eq!(messages.len(), 2, "{messages:?}");
+            assert!(
+                messages
+                    .iter()
+                    .all(|message| message.contains("reload failed"))
+            );
+        });
+    }
 
     fn catalog_entry() -> crate::extension_catalog::CatalogEntry {
         serde_json::from_value(serde_json::json!({

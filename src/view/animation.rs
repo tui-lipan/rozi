@@ -1880,12 +1880,12 @@ mod tests {
         });
     }
 
-    /// Switching workspace or session replaces the whole screen, so the cursor arrives without a
-    /// trail; a focus move inside a workspace keeps its trail.
+    /// Screen switches always skip the trail. Within a workspace the selected mode decides.
     #[test]
-    fn only_a_screen_switch_skips_the_cursor_trail() {
+    fn cursor_trail_skips_screen_switches_and_optional_focus_changes() {
         use crate::Msg;
         use crate::input::Action;
+        use crate::layout::anim::CursorTrailMode;
         use crate::layout::model::Direction;
         use crate::layout::tiling::append_tiled_window;
         use crate::state::Pane;
@@ -1901,15 +1901,23 @@ mod tests {
             });
             {
                 let state = backend.state_mut();
+                state.config.animations.enabled = true;
+                state.config.animations.cursor_trail.mode = CursorTrailMode::Jump;
+                let first = &mut state.current_mut().workspaces[0].panes[0];
+                first.opening = false;
+                first.terminal_active = true;
                 for (workspace, id) in [(0, 2), (1, 3)] {
                     let mut pane = Pane::new(id, 100, FloatRect::default());
                     pane.opening = false;
+                    pane.terminal_active = true;
                     let workspace = &mut state.current_mut().workspaces[workspace];
                     workspace.panes.push(pane);
                     append_tiled_window(workspace, id);
                 }
             }
             backend.render();
+            assert!(backend.focus_key(&crate::view::pane_terminal_key(1).into()));
+            backend.pump().unwrap();
             backend.take_cursor_trail_skip();
 
             let before = backend.state().current().focused_pane;
@@ -1917,6 +1925,7 @@ mod tests {
                 .dispatch(Msg::RunAction(Action::Focus(Direction::Right)))
                 .expect("focus");
             backend.render();
+            backend.pump().unwrap();
             assert_ne!(
                 backend.state().current().focused_pane,
                 before,
@@ -1924,9 +1933,31 @@ mod tests {
             );
             assert!(
                 !backend.take_cursor_trail_skip(),
-                "a focus move inside the workspace keeps its trail"
+                "All jumps keeps the trail between panes"
             );
 
+            backend.state_mut().config.animations.cursor_trail.mode = CursorTrailMode::JumpsOnly;
+            backend
+                .dispatch(Msg::RunAction(Action::Focus(Direction::Left)))
+                .expect("focus back");
+            backend.render();
+            backend.pump().unwrap();
+            assert_eq!(backend.state().current().focused_pane, before);
+            assert!(
+                backend.take_cursor_trail_skip(),
+                "Jumps only skips the focus move"
+            );
+            backend.render();
+            assert!(!backend.take_cursor_trail_skip(), "later moves may trail");
+
+            backend
+                .dispatch(Msg::RunAction(Action::RenamePane))
+                .unwrap();
+            assert!(backend.take_cursor_trail_skip(), "entering a prompt");
+            backend.dispatch(Msg::CloseRenamePane).unwrap();
+            assert!(backend.take_cursor_trail_skip(), "returning to the pane");
+
+            backend.state_mut().config.animations.cursor_trail.mode = CursorTrailMode::Jump;
             backend
                 .dispatch(Msg::RunAction(Action::SwitchWorkspace(1)))
                 .expect("switch workspace");

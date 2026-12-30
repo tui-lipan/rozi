@@ -81,6 +81,18 @@ pub enum HostMsg {
 }
 
 #[derive(Clone)]
+pub enum LinkedMsg {
+    CancelPick,
+    /// Capture the action shown on the row. A refresh cannot reverse a queued choice.
+    Pick {
+        epoch: crate::state::AttachmentId,
+        workspace: usize,
+        link: control::LinkedPaneRef,
+        unlink: Option<PaneId>,
+    },
+}
+
+#[derive(Clone)]
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
     WindowPlaced(String),
@@ -644,6 +656,7 @@ pub enum Msg {
     Host(HostMsg),
     CloseAgentPicker,
     PreviewPane(crate::state::AgentLocation),
+    Linked(LinkedMsg),
     ClosePanePreview,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),
@@ -659,6 +672,7 @@ pub enum Msg {
     AgentConversationsBack,
     /// Focus an agent's pane and close the view.
     AgentConversationsGoTo(crate::pane::id::PaneId),
+    AgentPickerCycleFilter,
     AgentPickerTab(usize),
     AgentPickerQueryChanged(String),
     /// Move the Agents view's cursor. Carries the row's location rather than its index: the list is
@@ -1319,6 +1333,7 @@ pub enum Msg {
     Peers(crate::ops::peers::PeerMsg),
     /// Open, act on, or close the right-click menu.
     ContextMenu(crate::ops::context_menu::ContextMenuMsg),
+    Transfer(crate::update::transfer::Msg),
     /// In-app session sharing picker actions.
     Sharing(crate::update::sharing::Msg),
     /// The dialog that lets a phone in.

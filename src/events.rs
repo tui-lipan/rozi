@@ -200,6 +200,7 @@ fn hook_command(
         .args(runner.args)
         .arg(command)
         .env_remove(crate::pane::TERMINAL_MARKER_ENV)
+        .env_remove(crate::pane::LAUNCH_ID_ENV)
         .env_remove(crate::pane::NATIVE_PANE_ENV)
         .env_remove(tui_lipan::program_resume::TOKEN_ENV)
         .envs(env)

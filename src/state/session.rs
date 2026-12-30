@@ -49,6 +49,7 @@ pub enum PendingSessionAction {
 /// on exactly the same rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingAgentJump {
+    pub exact: Option<crate::session::protocol::PaneRef>,
     pub target: Option<crate::session::remote::RemoteTarget>,
     pub session: String,
     pub pane: PaneId,
@@ -494,6 +495,8 @@ pub(crate) struct SharedSpawnInFlight {
     pub failed: bool,
 }
 
+type ProcessIdentity = (Option<u32>, Option<u64>);
+
 /// Client-side state for an attached shared session: the layout-control lease, revision
 /// bookkeeping, serialized shared creation, canonical canvas, and reconciliation buffers.
 pub struct SharedSessionState {
@@ -532,7 +535,7 @@ pub struct SharedSessionState {
     pub layout_commit_scheduled: bool,
     pub pane_scrollback: HashMap<(PaneId, u64), usize>,
     /// Metadata for a server-created PTY can arrive before the layout adds it.
-    pub(crate) orphan_child_pids: HashMap<(PaneId, u64), Option<u32>>,
+    pub(crate) orphan_processes: HashMap<(PaneId, u64), ProcessIdentity>,
     pub(crate) spawn_in_flight: Option<SharedSpawnInFlight>,
     /// The desktop window this client draws, when it owns workspaces apart from the main view.
     pub window: Option<crate::layout::shared::WindowToken>,
@@ -560,7 +563,7 @@ impl SharedSessionState {
             orphan_geometry: HashMap::new(),
             layout_commit_scheduled: false,
             pane_scrollback: HashMap::new(),
-            orphan_child_pids: HashMap::new(),
+            orphan_processes: HashMap::new(),
             spawn_in_flight: None,
             window: None,
             left_in_control: false,

@@ -355,6 +355,15 @@ mod tests {
         assert!(armed_text.contains("again to close"), "{armed_text}");
 
         backend
+            .send_key(KeyEvent::new(KeyCode::Char('k'), KeyMods::CTRL))
+            .unwrap();
+        backend.render();
+        let closed = backend.capture_frame().plain_text();
+        assert!(closed.contains("Forwarded ports"), "{closed}");
+        assert!(!closed.contains("localhost:5173"), "{closed}");
+        assert!(backend.state().replaceable_toasts.is_empty(), "{closed}");
+
+        backend
             .dispatch(crate::Msg::Ports(PortMsg::OpenAddForm))
             .unwrap();
         backend.render();

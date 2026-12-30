@@ -26,7 +26,8 @@ pub(crate) fn cursor_trail(config: &Config, theme: &Theme) -> Option<CursorTrail
         _ if !animations.enabled => return None,
         CursorTrailMode::Off => return None,
         CursorTrailMode::Focus => CursorTrailTrigger::FocusChange,
-        CursorTrailMode::Jump => CursorTrailTrigger::jump(),
+        // AppRoot::on_focus_changed skips the focus move for JumpsOnly.
+        CursorTrailMode::Jump | CursorTrailMode::JumpsOnly => CursorTrailTrigger::jump(),
     };
     let mut trail = CursorTrail::new()
         .trigger(trigger)

@@ -26,14 +26,16 @@ A fit never changes the layout document, its revision, focus or layout control.
   (`Permission::Layout`), which for a guest means the controller role.
 - Layout control itself is not needed. A parked client may borrow, because a phone attaches parked
   so that it can never be given the layout.
-- Shared panes only, from 20×5 to 500×200. One borrower per pane and one pane per client. A new
-  request moves the client's fit, and one from another client replaces the holder but not the base.
+- Shared panes only, from 20×5 to 500×200. A pane has one borrower. A request from a different
+  client changes the holder and keeps the base.
+- Clients that negotiate `linked-workspaces` may hold a fit for each visible linked pane on a
+  session. For other clients a new request releases the previous pane.
 
 ## How it ends
 
 | Event | Reason |
 | --- | --- |
-| The holder sends `ReleasePaneFit`, or fits another pane | `released` |
+| The holder sends `ReleasePaneFit`, or a single-pane borrower fits another pane | `released` |
 | The holder detaches, drops or times out | `holder-left` |
 | Another client types, pastes or clicks in the pane | `input` |
 | A client that may arrange the session sends `ReleasePaneFit` (**Restore pane size**) | `restored` |
@@ -67,6 +69,18 @@ A client that takes layout control publishes the grid each of its panes has
 (`publish_controller_geometry`), which for a borrowed pane is the borrowed one. The server therefore
 ignores a `Resize` equal to the fit, apart from its cell size. This is wrong only if that client's
 tile really has the phone's grid, and then lasts until the tile next changes.
+
+## Linked tiles
+
+[Linked panes](../docs/sessions.md#linked-workspace) use ordinary workspace tiles. Each widget
+reports its viewport to the local tile. [Fit synchronization](../src/ops/linked_fit.rs) requests
+that size on the source connection, including when it is parked. Only the server’s ordered
+`Resized` changes the source screen. The tile’s local id stays out of `Resize` and presentation
+reports.
+
+Hiding or removing the tile releases its fit. When another viewer takes the size back, the
+client remembers the last requested size until the tile changes size or becomes visible again.
+That prevents two clients from repeatedly taking the pane back from each other.
 
 ## Desktop
 

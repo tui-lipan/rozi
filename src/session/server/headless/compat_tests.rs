@@ -228,3 +228,246 @@ fn headless_capability_probe_refuses_a_missing_feature_before_sending() {
     )
     .unwrap();
 }
+
+#[test]
+fn linked_sets_share_only_references_and_only_the_owner_can_overwrite_them() {
+    let server = LiveServer::start();
+    let link = control::LinkedPaneRef {
+        session_instance: protocol::SessionInstanceId::for_test("another-session"),
+        pane_id: 3,
+        generation: 4,
+        launch: 9,
+    };
+    let save = |links| {
+        request(ControlCommand::Linked {
+            operation: LinkedAction::Save {
+                name: "work".into(),
+                links: Some(links),
+            },
+        })
+    };
+    let headless = |req| crate::session::headless::run_session_control(&server.name, req).unwrap();
+    let mut old =
+        SessionControlConnection::with_capabilities(&server.name, Capabilities::default()).unwrap();
+    assert!(
+        old.run(save(vec![link.clone()]))
+            .unwrap_err()
+            .to_string()
+            .contains("missing linked-workspaces")
+    );
+    assert!(headless(save(vec![link.clone()])).ok);
+    // Duplicate references fail before changing the previously saved set.
+    assert_eq!(
+        headless(save(vec![link.clone(), link.clone()])).code,
+        Some(ControlErrorCode::InvalidArgument)
+    );
+    let mut stream = server.connect();
+    protocol::write_frame(
+        &mut stream,
+        &ClientMessage::Attach {
+            session: server.name.clone(),
+            protocol_version: PROTOCOL_VERSION,
+            min_protocol_version: protocol::MIN_SUPPORTED_PROTOCOL,
+            capabilities: Some(Capabilities::current()),
+            label: "viewer".into(),
+            read_only: true,
+            shares_filesystem: true,
+            expected_server_nonce: None,
+            handoff_token: None,
+            window: None,
+        },
+    )
+    .unwrap();
+    read_until(&mut stream, |m| matches!(m, ServerMessage::Attached { .. }));
+    let mut viewer = |request_id, operation| {
+        protocol::write_frame(
+            &mut stream,
+            &ClientMessage::AttachedControl {
+                request_id,
+                request: request(ControlCommand::Linked { operation }),
+            },
+        )
+        .unwrap();
+        let ServerMessage::AttachedControlResult { response, .. } = read_until(
+            &mut stream,
+            |m| matches!(m, ServerMessage::AttachedControlResult { request_id: n, .. } if *n == request_id),
+        ) else {
+            unreachable!()
+        };
+        response
+    };
+    let delete = LinkedAction::Delete {
+        name: "work".into(),
+    };
+    assert!(matches!(
+        viewer(1, delete.clone()).code,
+        Some(ControlErrorCode::ReadOnly | ControlErrorCode::NotPermitted)
+    ));
+    let loaded = viewer(
+        2,
+        LinkedAction::Load {
+            name: "work".into(),
+        },
+    );
+    assert_eq!(loaded.data, Some(serde_json::json!({"links":[link]})));
+    assert!(headless(request(ControlCommand::Linked { operation: delete })).ok);
+    assert_eq!(
+        viewer(3, LinkedAction::Saved).data,
+        Some(serde_json::json!({"names":[],"links":[]}))
+    );
+}
+
+#[test]
+fn live_transfer_rolls_back_a_refusal_and_seeds_an_attached_destination() {
+    use crate::control::{PaneWait, TransferResult};
+    use crate::session::headless::run_session_control;
+
+    let source = LiveServer::start();
+    let destination = LiveServer::start();
+    let run =
+        |server: &LiveServer, command| run_session_control(&server.name, request(command)).unwrap();
+    let spawned = run(
+        &source,
+        ControlCommand::NewPane {
+            command: None,
+            argv: Some(vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "printf 'before-move\\n'; read -r line; printf 'after-%s\\n' \"$line\"; read -r line".into(),
+            ]),
+            local_cwd: None,
+            cwd: None,
+            title: Some("worker".into()),
+            keep_open: false,
+            focus: false,
+            workspace: None,
+            size: None,
+            target: None,
+            split_ratio: None,
+            direction: None,
+        },
+    );
+    assert!(spawned.ok, "{spawned:?}");
+    let target: NewPaneAccepted = serde_json::from_value(spawned.data.unwrap()).unwrap();
+    let wait = |text: &str| {
+        Some(PaneWait {
+            text: Some(text.into()),
+            timeout_ms: 5000,
+            settle_ms: None,
+        })
+    };
+    let screen = run(
+        &source,
+        ControlCommand::CapturePane {
+            target: Some(target.id),
+            wait: wait("before-move"),
+            render: CaptureRender::Text,
+            scrollback: None,
+            image_pixels: false,
+            scale: None,
+        },
+    );
+    assert!(screen.ok, "{screen:?}");
+
+    let mut stream = destination.connect();
+    protocol::write_frame(
+        &mut stream,
+        &protocol::attach_message(&destination.name, "watcher", false, true),
+    )
+    .unwrap();
+    read_until(&mut stream, |message| {
+        matches!(message, ServerMessage::Attached { .. })
+    });
+    let lock = |stream: &mut IpcConnection, locked| {
+        protocol::write_frame(stream, &ClientMessage::SetInputLock { locked }).unwrap();
+        read_until(stream, |message| {
+            matches!(
+                message, ServerMessage::ClientsChanged { input_locked, .. } if *input_locked == locked
+            )
+        });
+    };
+    let transfer = |reference| ControlCommand::TransferPane {
+        target: target.id,
+        session: destination.name.clone(),
+        workspace: 4,
+        reference,
+    };
+    let mut stale: control::LinkedPaneRef = serde_json::from_value(
+        run(&source, ControlCommand::ListPanes).data.unwrap()[0]["link"].clone(),
+    )
+    .unwrap();
+    stale.launch += 1;
+    assert_eq!(
+        run(&source, transfer(Some(stale))).code,
+        Some(ControlErrorCode::StaleReference),
+    );
+    lock(&mut stream, true);
+    assert_eq!(
+        run(&source, transfer(None)).code,
+        Some(ControlErrorCode::InputLocked)
+    );
+    lock(&mut stream, false);
+    let response = run(&source, transfer(None));
+    assert!(response.ok, "{response:?}");
+    let moved: TransferResult = serde_json::from_value(response.data.unwrap()).unwrap();
+    assert_eq!(moved.workspace, 4);
+    assert_eq!(
+        run(&source, ControlCommand::ListPanes).data,
+        Some(serde_json::json!([]))
+    );
+    drop(source);
+
+    let mut metadata = false;
+    let mut layout = false;
+    let mut bytes = Vec::new();
+    let mut decoder = protocol::FrameDecoder::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !String::from_utf8_lossy(&bytes).contains("before-move") {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the transferred screen"
+        );
+        if let Some(frame) = decoder.next_frame::<ServerMessage>().unwrap() {
+            match frame {
+                Frame::Control(ServerMessage::PaneMetadata { meta, .. }) => {
+                    assert_eq!(meta.pane_id, moved.pane.pane_id);
+                    assert_eq!(meta.generation, moved.pane.generation);
+                    assert_eq!(meta.title.as_deref(), Some("worker"));
+                    metadata = true;
+                }
+                Frame::Control(ServerMessage::LayoutCommitted { layout: doc, .. }) => {
+                    assert!(metadata);
+                    assert!(doc.workspaces.iter().any(|ws| {
+                        ws.index == 3
+                            && ws
+                                .panes
+                                .iter()
+                                .any(|pane| pane.pane_id == moved.pane.pane_id)
+                    }));
+                    layout = true;
+                }
+                Frame::PaneOutput { bytes: chunk, .. } => {
+                    assert!(layout);
+                    bytes.extend(chunk);
+                }
+                _ => {}
+            }
+        } else {
+            assert!(matches!(
+                decoder.read_from_status(&mut stream).unwrap(),
+                protocol::FrameReadStatus::Read(_)
+            ));
+        }
+    }
+    let typed = run(
+        &destination,
+        ControlCommand::SendText {
+            target: Some(moved.pane.pane_id),
+            text: "move\n".into(),
+            wait: wait("after-move"),
+            capture: None,
+            scale: None,
+        },
+    );
+    assert!(typed.ok, "{typed:?}");
+}

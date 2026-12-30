@@ -18,6 +18,8 @@ fn test_palette() -> WirePalette {
 /// A 20x5 pane with no PTY behind it, for tests that only exercise server-side pane bookkeeping.
 pub(super) fn test_pane(generation: u64) -> ServerPane {
     ServerPane {
+        launch_id: String::new(),
+        launch_route: None,
         scrollback: 100,
         generation,
         title: None,
@@ -4546,10 +4548,16 @@ fn a_shared_pane_is_told_its_session_instance_and_a_local_pane_is_told_none() {
     let mut server = SessionServer::new_named("dev");
     let (owner, _stream) = attach_client(&mut server);
     let forged = || {
-        vec![(
-            protocol::SESSION_INSTANCE_ENV.to_string(),
-            "not-this-server".to_string(),
-        )]
+        vec![
+            (
+                protocol::SESSION_INSTANCE_ENV.to_string(),
+                "not-this-server".to_string(),
+            ),
+            (
+                crate::pane::LAUNCH_ID_ENV.to_string(),
+                "not-this-pane".to_string(),
+            ),
+        ]
     };
     for local in [false, true] {
         let mut message = colliding_spawn(1, local, 1, "true");
@@ -4572,6 +4580,17 @@ fn a_shared_pane_is_told_its_session_instance_and_a_local_pane_is_told_none() {
         instance(&server.local_panes[&(owner, 1)].env),
         [String::new()]
     );
+    let shared = &server.panes[&1];
+    assert!(launch_id::valid(&shared.launch_id));
+    let launch_ids = |pane: &ServerPane| {
+        pane.env
+            .iter()
+            .filter(|(key, _)| key == crate::pane::LAUNCH_ID_ENV)
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(launch_ids(shared), std::slice::from_ref(&shared.launch_id));
+    assert!(launch_ids(&server.local_panes[&(owner, 1)]).is_empty());
 }
 
 fn drain_pty_events(server: &mut SessionServer) {
@@ -5594,6 +5613,8 @@ fn exited_pane_can_be_respawned() {
     server.panes.insert(
         1,
         ServerPane {
+            launch_id: String::new(),
+            launch_route: None,
             scrollback: 100,
             generation: 2,
             title: None,
@@ -5822,6 +5843,8 @@ fn attach_streams_full_osc_stores_under_frame_and_backlog_limits() {
 fn attach_reports_layout_and_panes() {
     let mut server = SessionServer::new_named("dev");
     let mut pane = ServerPane {
+        launch_id: String::new(),
+        launch_route: None,
         scrollback: 100,
         generation: 8,
         title: Some("editor".into()),
@@ -6008,6 +6031,8 @@ fn semantic_runtime_change_is_queued_after_its_raw_output() {
     server.panes.insert(
         1,
         ServerPane {
+            launch_id: String::new(),
+            launch_route: None,
             scrollback: 100,
             generation: 2,
             title: None,
@@ -6103,6 +6128,8 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
         server.panes.insert(
             id,
             ServerPane {
+                launch_id: String::new(),
+                launch_route: None,
                 scrollback: 100,
                 generation: id as u64,
                 title: Some(format!("pane-{id}")),
@@ -6169,7 +6196,10 @@ fn snapshot_round_trip_skips_exited_panes_and_refreshes_generations() {
     // rather than a freshly exported one. Reuse is the path that could silently drop scrollback,
     // so the round trip has to cover it, not just the first write.
     assert_eq!(
-        server.persisted_replays.get(&1),
+        server.persisted_replays.get(&PaneSeedKey {
+            pane_id: 1,
+            generation: 1
+        }),
         Some(&server.panes[&1].content_generation),
         "the second snapshot must be eligible to reuse pane 1, or this round trip is vacuous"
     );
@@ -6337,6 +6367,7 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         ServerMessage::SpawnResult { ok: true, .. }
     ));
 
+    let first_launch = server.panes[&1].runtime.link_launch.unwrap();
     // Drain PTY events until the command has exited and the replacement shell is running.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut saw_exit_broadcast = false;
@@ -6373,6 +6404,7 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         pane.command_completed,
         "the keep-open replacement never ran"
     );
+    assert_ne!(pane.runtime.link_launch.unwrap(), first_launch);
     // A command that merely exits keeps its launch intent: a pane created to run something
     // restores by running it again. Only a failed conversation resume clears it.
     assert_eq!(pane.launch, Some(launch));

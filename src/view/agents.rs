@@ -7,7 +7,7 @@
 //! boundary between the two is decided.
 
 use crate::session::protocol::pane_status;
-use crate::state::{AgentLocation, State};
+use crate::state::{AgentLocation, AgentPickerFilter, AgentPickerTab, AgentSection, State};
 
 /// The Git checkout an agent works in, as its session server placed it: what the Agents tab groups
 /// by and Projects counts under. Paths, not names, so two repositories that share a directory name
@@ -162,19 +162,41 @@ fn pull_request_of(
 
 impl GlobalAgentRow {
     /// The host and session identity a tab uses, including the attached session's target.
-    pub fn session_tab(&self, state: &State) -> crate::state::AgentPickerTab {
+    pub fn session_tab(&self, state: &State) -> AgentPickerTab {
         let target = match &self.location {
             AgentLocation::Here { .. } => state.current().remote_target.clone(),
             AgentLocation::OtherSession { target, .. } => target.clone(),
         };
-        crate::state::AgentPickerTab::Session {
+        AgentPickerTab::Session {
             target,
             session: self.session.clone(),
         }
     }
 
-    pub fn in_tab(&self, state: &State, tab: &crate::state::AgentPickerTab) -> bool {
-        *tab == crate::state::AgentPickerTab::All || self.session_tab(state) == *tab
+    /// Like the mobile inbox, collect equally named projects across sessions and hosts.
+    pub fn project_tab_name(&self) -> &str {
+        self.project.as_deref().unwrap_or(&self.session)
+    }
+
+    /// Follows the attention order of [`Self::rank`], so each section is one run of rows.
+    pub fn section(&self) -> AgentSection {
+        use crate::session::protocol::ActivityState;
+        if self.needs_attention() {
+            return AgentSection::NeedsYou;
+        }
+        match ActivityState::from_status(self.display_status()) {
+            ActivityState::Working | ActivityState::Custom => AgentSection::Working,
+            _ => AgentSection::Idle,
+        }
+    }
+
+    pub fn in_tab(&self, state: &State, tab: &AgentPickerTab) -> bool {
+        match tab {
+            AgentPickerTab::All => true,
+            AgentPickerTab::Session { .. } => self.session_tab(state) == *tab,
+            AgentPickerTab::Project(name) => self.project_tab_name() == name,
+            AgentPickerTab::Status(section) => self.section() == *section,
+        }
     }
 
     /// The status this agent presents in the UI: `done` while a finish is unseen, `idle` once
@@ -307,6 +329,87 @@ impl GlobalAgentRow {
         parts.extend(self.place());
         crate::view::vocabulary::fields(parts)
     }
+}
+
+/// Tab identities are stable when the counts and attention markers change. Always derive them
+/// from the full list, so typing a query does not move or remove tabs.
+pub(crate) fn picker_tabs(state: &State, rows: &[GlobalAgentRow]) -> Vec<(AgentPickerTab, String)> {
+    let Some(picker) = &state.agent_picker else {
+        return Vec::new();
+    };
+    let mut tabs = match state.agent_picker_filter {
+        AgentPickerFilter::Session => {
+            let mut sessions = Vec::new();
+            for row in rows {
+                let tab = row.session_tab(state);
+                if !sessions.contains(&tab) {
+                    sessions.push(tab);
+                }
+            }
+            if picker.tab != AgentPickerTab::All && !sessions.contains(&picker.tab) {
+                sessions.push(picker.tab.clone());
+            }
+            sessions.sort_by_key(|tab| {
+                (
+                    matches!(
+                        tab,
+                        AgentPickerTab::Session {
+                            target: Some(_),
+                            ..
+                        }
+                    ),
+                    tab.label(state),
+                )
+            });
+            sessions
+                .into_iter()
+                .map(|tab| {
+                    let label = tab.label(state);
+                    (tab, label)
+                })
+                .collect::<Vec<_>>()
+        }
+        AgentPickerFilter::Project => {
+            let mut projects = std::collections::BTreeMap::new();
+            for row in rows {
+                let (count, attention) =
+                    projects.entry(row.project_tab_name()).or_insert((0, false));
+                *count += 1;
+                *attention |= row.needs_attention();
+            }
+            if let AgentPickerTab::Project(name) = &picker.tab {
+                projects.entry(name).or_default();
+            }
+            let mut projects = projects.into_iter().collect::<Vec<_>>();
+            projects.sort_by_key(|(name, (_, attention))| (!attention, name.to_lowercase()));
+            projects
+                .into_iter()
+                .map(|(name, (count, attention))| {
+                    let marker = if attention { "● " } else { "" };
+                    (
+                        AgentPickerTab::Project(name.to_owned()),
+                        format!("{marker}{name} {count}"),
+                    )
+                })
+                .collect()
+        }
+        AgentPickerFilter::Status => [
+            AgentSection::NeedsYou,
+            AgentSection::Working,
+            AgentSection::Idle,
+        ]
+        .into_iter()
+        .map(|section| {
+            let count = rows.iter().filter(|row| row.section() == section).count();
+            (
+                AgentPickerTab::Status(section),
+                format!("{} {count}", section.title()),
+            )
+        })
+        .collect(),
+    };
+    tabs.push((AgentPickerTab::All, AgentPickerTab::All.label(state)));
+    tabs
 }
 
 /// The repository an Activity row works in, named after its primary checkout when it is a linked

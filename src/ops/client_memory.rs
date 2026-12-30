@@ -1,10 +1,11 @@
-//! Client-local dock memory. Read once at launch and written only when the client leaves.
+//! Client-local UI choices. Read once at launch and written only when the client leaves.
 
 use std::io;
 
 use crate::platform::{paths, persist};
 
-const FILE_NAME: &str = "sidebar-docks.json";
+const DOCKS: &str = "sidebar-docks.json";
+const AGENT_FILTER: &str = "agent-picker-filter.json";
 
 fn persist_io<T>(f: impl FnOnce() -> T) -> T {
     #[cfg(test)]
@@ -17,41 +18,57 @@ fn persist_io<T>(f: impl FnOnce() -> T) -> T {
     }
 }
 
-pub(crate) fn load() -> io::Result<Option<[bool; 2]>> {
+fn read<T: serde::de::DeserializeOwned>(name: &str) -> io::Result<Option<T>> {
     persist_io(|| {
         let env = paths::PlatformEnv::from_process();
         let Some(dir) = paths::state_dir_if_available(&env) else {
             return Ok(None);
         };
-        let text = match std::fs::read_to_string(dir.join(FILE_NAME)) {
+        let text = match std::fs::read_to_string(dir.join(name)) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let docks: [bool; 2] = serde_json::from_str(&text)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        // An old or hand-edited empty value must not defeat first-run restoration.
-        Ok(docks.iter().any(|shown| *shown).then_some(docks))
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     })
 }
 
-pub(crate) fn save(docks: Option<[bool; 2]>) -> io::Result<()> {
+fn write(name: &str, value: impl serde::Serialize) -> io::Result<()> {
     persist_io(|| {
-        let Some(docks) = docks.filter(|docks| docks.iter().any(|shown| *shown)) else {
-            return Ok(());
-        };
         let env = paths::PlatformEnv::from_process();
         if paths::state_dir_if_available(&env).is_none() {
             return Ok(());
         }
         let dir = paths::private_state_dir(&env)?;
-        persist::replace_file(&dir.join(FILE_NAME), serde_json::to_vec(&docks)?)
+        persist::replace_file(&dir.join(name), serde_json::to_vec(&value)?)
     })
+}
+
+pub(crate) fn load_docks() -> io::Result<Option<[bool; 2]>> {
+    // An old or hand-edited empty value must not defeat first-run restoration.
+    Ok(read::<[bool; 2]>(DOCKS)?.filter(|docks| docks.iter().any(|shown| *shown)))
+}
+
+pub(crate) fn save_docks(docks: Option<[bool; 2]>) -> io::Result<()> {
+    if let Some(docks) = docks.filter(|docks| docks.iter().any(|shown| *shown)) {
+        write(DOCKS, docks)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn load_agent_filter() -> io::Result<crate::state::AgentPickerFilter> {
+    Ok(read(AGENT_FILTER)?.unwrap_or_default())
 }
 
 pub(crate) fn save_for_exit(state: &crate::state::State) {
     // Like last-session memory, failure must not prevent detaching from running sessions.
-    let _ = save(state.sidebar.remembered_docks());
+    let _ = save_docks(state.sidebar.remembered_docks());
+    // An untouched window may have started before another one saved a newer choice.
+    if state.agent_picker_filter_changed {
+        let _ = write(AGENT_FILTER, state.agent_picker_filter);
+    }
 }
 
 #[cfg(test)]
@@ -69,7 +86,7 @@ pub(crate) mod tests {
     impl MemoryFile {
         pub(crate) fn new() -> Self {
             let dir = paths::private_state_dir(&paths::PlatformEnv::from_process()).unwrap();
-            let path = dir.join(FILE_NAME);
+            let path = dir.join(DOCKS);
             let original = std::fs::read(&path).ok();
             let _ = std::fs::remove_file(&path);
             Self { path, original }
@@ -90,28 +107,28 @@ pub(crate) mod tests {
     fn memory_is_nonempty_atomic_and_last_writer_wins() {
         let _persist = crate::test_support::lock_persisted_state();
         let file = MemoryFile::new();
-        assert_eq!(load().unwrap(), None);
-        save(Some([true, false])).unwrap();
-        assert_eq!(load().unwrap(), Some([true, false]));
-        save(None).unwrap();
-        save(Some([false, false])).unwrap();
-        assert_eq!(load().unwrap(), Some([true, false]));
-        save(Some([false, true])).unwrap();
-        assert_eq!(load().unwrap(), Some([false, true]));
+        assert_eq!(load_docks().unwrap(), None);
+        save_docks(Some([true, false])).unwrap();
+        assert_eq!(load_docks().unwrap(), Some([true, false]));
+        save_docks(None).unwrap();
+        save_docks(Some([false, false])).unwrap();
+        assert_eq!(load_docks().unwrap(), Some([true, false]));
+        save_docks(Some([false, true])).unwrap();
+        assert_eq!(load_docks().unwrap(), Some([false, true]));
         std::fs::write(&file.path, "[false, false]").unwrap();
-        assert_eq!(load().unwrap(), None);
+        assert_eq!(load_docks().unwrap(), None);
         std::fs::write(&file.path, "broken").unwrap();
-        assert_eq!(load().unwrap_err().kind(), io::ErrorKind::InvalidData);
-        save(Some([true, true])).unwrap();
-        assert_eq!(load().unwrap(), Some([true, true]));
+        assert_eq!(load_docks().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        save_docks(Some([true, true])).unwrap();
+        assert_eq!(load_docks().unwrap(), Some([true, true]));
         // A failed replacement leaves the destination intact and can be retried later.
         std::fs::remove_file(&file.path).unwrap();
         std::fs::create_dir(&file.path).unwrap();
-        assert!(save(Some([true, false])).is_err());
+        assert!(save_docks(Some([true, false])).is_err());
         assert!(file.path.is_dir());
         std::fs::remove_dir(&file.path).unwrap();
-        save(Some([true, false])).unwrap();
-        assert_eq!(load().unwrap(), Some([true, false]));
+        save_docks(Some([true, false])).unwrap();
+        assert_eq!(load_docks().unwrap(), Some([true, false]));
     }
 
     #[test]
@@ -142,7 +159,7 @@ pub(crate) mod tests {
                             "unchanged until exit"
                         );
                         backend.dispatch(exit.clone()).unwrap();
-                        assert_eq!(load().unwrap(), Some(remembered));
+                        assert_eq!(load_docks().unwrap(), Some(remembered));
                     }
                 }
             }

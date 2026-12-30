@@ -1209,6 +1209,19 @@ fn agent_picker() {
         backend.render();
         write_png(&mut backend, &format!("agent-picker-{width}x{height}"));
     }
+    for mode in ["project", "status"] {
+        backend.dispatch(Msg::AgentPickerCycleFilter).unwrap();
+        for (width, height) in [(64, 22), (100, 30)] {
+            backend.set_viewport(viewport(width, height));
+            backend.dispatch(Msg::RefreshPaintLayers).unwrap();
+            backend.render();
+            write_png(
+                &mut backend,
+                &format!("agent-picker-{mode}-{width}x{height}"),
+            );
+        }
+    }
+    backend.dispatch(Msg::AgentPickerCycleFilter).unwrap();
     backend.state_mut().agent_picker.as_mut().unwrap().tab = AgentPickerTab::Session {
         target: None,
         session: "eph-1234".into(),

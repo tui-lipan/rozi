@@ -21,7 +21,9 @@ Tiling behavior, animations, and keyboard flow take their cues from the
 - Split the focused pane and let the current layout place the new pane.
 - Choose between dwindle, master, grid, columns, rows, scrollable, monocle, and spatial layouts.
 - Move, swap, resize, float, minimize, or fullscreen panes.
+- [Move a running program to another session](sessions.md#move-a-running-pane-to-another-session) on the same machine.
 - Organize panes across nine workspaces.
+- [Link a live pane](sessions.md#linked-workspace) from another workspace or session, including over SSH.
 - Save views and navigate by minimap on a [Spatial canvas](layouts-and-panes.md#spatial).
 - Use the mouse for focus, split resizing, floating pane movement, right-click menus, and overlay
   footer hints.
@@ -68,7 +70,7 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
 - [Preview a live pane](sidebar.md#preview-a-pane) without leaving your current workspace.
 - Jump to panes that need input and show alerts in pane borders or workspace tabs.
 - See which agents want attention on a connected remote host, without attaching to a session there.
-- List every agent on every connected machine in one view, and go to any of them with one key.
+- Filter agents across connected machines by session, project, or status and jump to any of them.
 - Keep every agent in sight in the sidebar's Agents tab, listed under the checkout it works in on
   each machine, and step to the next one that needs you with one key.
 - See every repository you work in, on every machine, in the sidebar's Projects tab: its checkouts

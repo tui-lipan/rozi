@@ -543,6 +543,10 @@ impl From<TerminalCommandPhase> for PaneCommandPhase {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct PaneRuntimeState {
+    /// Unique within the server instance, even when a client reuses a generation or
+    /// a keep-open pane replaces a command with its shell. Older peers omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_launch: Option<u64>,
     pub cwd: Option<String>,
     pub cwd_host: Option<String>,
     /// Server-computed compact cwd for pane chrome: project-qualified when inside a detected Git

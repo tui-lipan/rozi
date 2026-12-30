@@ -40,6 +40,8 @@ the active model when the agent reliably supplies it. Never infer a default from
   and restore. Preserve [wire compatibility](dev/wire-compatibility.md) across releases.
 - Put new OS-specific behavior behind `src/platform/`. Consider Linux, macOS, Windows and NetBSD.
   Check server and client pane state together when output or replay changes.
+- Show each outcome once, where the user is looking. Before adding a toast, check
+  [what the UI already shows](.agents/skills/rozi-ui/SKILL.md#feedback-and-copy) when the action finishes.
 - Update user docs with changed behavior, CLI, configuration and workflows. A fix that matches
   existing docs needs no new prose. For a visible UI change, use `rozi-visual` and attach an
   isolated PNG to the PR or handoff. Keep hostnames and personal paths out of it.
@@ -56,8 +58,8 @@ Use Cargo with Rust 1.96+. Run Cargo commands serially to avoid build-lock conte
 - Focused example — `cargo test --test pane_suite pane_slide_smoke`.
 - Rust application handoff — `sh tools/check` runs the [local baseline](CONTRIBUTING.md#development-workflow).
   Also run `cargo build` for broader features. CI features and platforms vary by job.
-- UI flow at two sizes, half a second once built — `tools/ui-scenarios/lipan verify --scenario
-  tools/ui-scenarios/pickers.yaml`. [Set up `lipan`](.agents/instructions/development.md#lipan-commands) first.
+- UI flow at two sizes, half a second once built — `tools/ui-scenarios/lipan verify --accessibility
+  --scenario tools/ui-scenarios/pickers.yaml`. [Set up `lipan`](.agents/instructions/development.md#lipan-commands) first.
 - Agent guidance — `python3 tools/conformance/agent_guides.py`.
 
 ## Read before editing
@@ -85,7 +87,7 @@ Without native skill support, open the linked `.agents/skills/<name>/SKILL.md`.
 
 | When | Skill |
 | --- | --- |
-| Component wiring, focus, dialogs, overlays, prompts, toasts or animation | [rozi-ui](.agents/skills/rozi-ui/SKILL.md) |
+| Component wiring, focus, dialogs, overlays, prompts, feedback, toasts or animation | [rozi-ui](.agents/skills/rozi-ui/SKILL.md) |
 | Headless sketches and captures, UI scenarios, width sweeps or invisible panes | [rozi-ui-snapshot](.agents/skills/rozi-ui-snapshot/SKILL.md) |
 | Live UI review, pane previews, PNGs or recordings | [rozi-visual](.agents/skills/rozi-visual/SKILL.md) |
 | Agent detection rules or real screen fixtures | [agent-screens](.agents/skills/agent-screens/SKILL.md) |

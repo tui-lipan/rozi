@@ -345,7 +345,7 @@ pub(crate) fn text_arrived(
             .data
             .and_then(|data| serde_json::from_value::<AgentRequestInfo>(data).ok())
         {
-            Some(info) => RequestText::Loaded(Box::new(info)),
+            Some(info) => RequestText::Loaded(info.into()),
             None => RequestText::Unavailable("the session server sent no request".into()),
         }
     } else {

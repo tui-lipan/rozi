@@ -1,0 +1,10 @@
+{
+  "bytes": [
+    65
+  ],
+  "generation": 1,
+  "latency_sensitive": true,
+  "launch": 1,
+  "pane_id": 1,
+  "type": "linked-input"
+}

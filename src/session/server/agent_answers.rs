@@ -366,7 +366,7 @@ mod tests {
             .unwrap();
             let mut pane = super::super::tests::test_pane(1);
             pane.screen_mut().resize(30, 100);
-            pane.pty = Some(pty);
+            pane.pty = Some(pty.into());
             pane.runtime.detected_agent = Some(protocol::DetectedAgent {
                 blocker: None,
                 agent: protocol::AgentIdentity::new("claude", "Claude Code").into(),

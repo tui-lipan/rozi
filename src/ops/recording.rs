@@ -2,9 +2,8 @@
 //! recording shares.
 //!
 //! A recording lives in the session server, so these send `record-*` down this UI's own attachment
-//! ([`crate::ops::attached_control`]) and show the server's answer as a toast. They name no file:
-//! the server picks the name and the directory, from its own `[recording]` settings, on its own
-//! host.
+//! ([`crate::ops::attached_control`]). The server picks the name and directory from its own
+//! `[recording]` settings on its own host.
 
 use std::time::Duration;
 
@@ -305,10 +304,10 @@ pub(crate) fn answered(
             }
         }
         RecordingAction::Mark(pane) => {
-            notify_info(ctx, "Recording marked");
-            if let Some(end) = blink(ctx, pane) {
+            if let Some(end) = blink(ctx, epoch, pane) {
                 return Update::full_with_command(end);
             }
+            notify_info(ctx, "Recording marked");
         }
     }
     Update::full()
@@ -369,10 +368,17 @@ fn where_shown(state: &State, epoch: u64) -> (impl Fn(&str) -> String + use<>, S
     (shown, on_host)
 }
 
-/// Highlight `pane`'s recording dot for a moment. The blink is chrome feedback, so it follows the
-/// same switches as the focus chrome fades; with them off the mark lands without it.
-fn blink(ctx: &mut Context<AppRoot>, pane: PaneId) -> Option<Command> {
-    if !crate::layout::anim::screenshot_flash_enabled(ctx.state.config.animations) {
+/// Only flash a dot the user can see. A delayed reply may belong to another
+/// session, even when the focused pane has the same ID.
+fn blink(ctx: &mut Context<AppRoot>, epoch: u64, pane: PaneId) -> Option<Command> {
+    let state = &ctx.state;
+    if epoch != state.runtime_epoch
+        || !state.is_pane_attended(pane)
+        || state.has_modal_overlay()
+        || !target_is_recording(state)
+        || !crate::view::pane_chrome_shows_recording(&state.pane_config_for(pane))
+        || !crate::layout::anim::screenshot_flash_enabled(state.config.animations)
+    {
         return None;
     }
     let blink = &mut ctx.state.recording_mark_blink;
@@ -797,7 +803,7 @@ mod tests {
             );
 
             answer(&mut backend, request_id, serde_json::json!({ "ids": [1] }));
-            assert!(toasts(&backend).contains(&"Recording marked".to_string()));
+            assert!(toasts(&backend).is_empty());
             let blink = &backend.state().recording_mark_blink;
             assert_eq!(blink.pane, Some(focused));
             let revision = blink.revision;
@@ -820,6 +826,7 @@ mod tests {
             backend.dispatch(Msg::SubmitRecordingMark).unwrap();
             let [(request_id, _)] = sent(&outbound).try_into().unwrap();
             answer(&mut backend, request_id, serde_json::json!({ "ids": [1] }));
+            assert!(toasts(&backend).contains(&"Recording marked".to_string()));
             assert_eq!(
                 backend.state().recording_mark_blink.pane,
                 None,

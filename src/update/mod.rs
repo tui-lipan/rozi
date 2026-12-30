@@ -18,6 +18,7 @@ mod services;
 pub(crate) mod session;
 pub(crate) mod sharing;
 pub(crate) mod sidebar;
+pub(crate) mod transfer;
 pub(crate) mod workbar;
 
 use tui_lipan::UpdateLevel;
@@ -107,6 +108,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::Peers(msg) => crate::ops::peers::handle(ctx, msg),
         Msg::ContextMenu(msg) => crate::ops::context_menu::handle(ctx, msg),
         Msg::Sharing(msg) => sharing::handle(ctx, msg),
+        Msg::Transfer(msg) => transfer::handle(ctx, msg),
         Msg::PhonePairing(msg) => phone_pairing::handle(ctx, msg),
         Msg::LocalAgentMetadata(snapshot) => local_agents::apply(ctx, snapshot),
         Msg::PullRequests {
@@ -594,8 +596,10 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         }
         Msg::Host(msg) => crate::ops::session::remotes::handle(ctx, msg),
         Msg::SessionPickerNameCurrent => prompts::session_picker_name_current(ctx),
+        Msg::AgentPickerCycleFilter => crate::ops::agents::cycle_filter(ctx),
         Msg::AgentPickerTab(index) => crate::ops::agents::select_tab(ctx, index),
         Msg::PreviewPane(location) => crate::ops::pane_preview::open(ctx, location),
+        Msg::Linked(msg) => crate::ops::linked::handle(ctx, msg),
         Msg::ClosePanePreview => crate::ops::pane_preview::close(ctx),
         Msg::CloseAgentPicker => crate::ops::agents::close_agent_picker(ctx),
         Msg::CloseAgentConversations => crate::ops::agent_conversations::close(ctx),
@@ -1469,6 +1473,7 @@ pub(crate) fn sync_modifier_key_reporting(ctx: &mut Context<AppRoot>) {
         Some(
             "collaboration"
                 | "sharing"
+                | "transfer"
                 | "agent-picker"
                 | "remote-picker"
                 | "session-picker"
@@ -1535,6 +1540,9 @@ fn post_update_sync(
 
     // Repairs: which panes the session is told this client is showing, after focus, workspace,
     // layout or attachment changes.
+    if ctx.state.has_linked_panes() || !ctx.state.linked.fits.is_empty() {
+        crate::ops::linked_fit::sync(ctx);
+    }
     session::presentation::sync_interest(ctx);
     #[cfg(all(unix, feature = "native-pane"))]
     {

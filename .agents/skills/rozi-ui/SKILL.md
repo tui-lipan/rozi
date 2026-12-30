@@ -2,7 +2,7 @@
 name: rozi-ui
 description: >-
   Build rozi components and wire state, messages, callbacks and focus. Use when changing
-  tui-lipan views, dialogs, overlays, prompts, palettes, toasts or animation in rozi, and
+  tui-lipan views, dialogs, overlays, prompts, palettes, feedback, toasts or animation in rozi, and
   before designing any new screen: it shows the shared dialogs to reuse.
 ---
 
@@ -52,7 +52,7 @@ Change a helper when every dialog of that kind should change.
 | A question answered by choosing | `dialog_overlay` with `DialogChrome` and `DialogButton` | `choice-dialog` (Reset all keybindings) |
 | An answer that takes a while to carry out | `TaskCard` in `ops::task_card` | `progress-dialog` (installing rozi on a host) |
 | A card of prose with key actions | `styled_modal`, `overlay_hints`, `overlay_interceptor` | `card` (Words and keys, behind Welcome) |
-| An outcome off-screen or a failure | `notify_error`, `notify_warning`, `notify_info` in `pane::pty_events` | `toast` |
+| A result or problem the user cannot see [in place](#feedback-and-copy) | `notify_error`, `notify_warning`, `notify_info` in `pane::pty_events` | `toast` |
 
 A modal opened over another overlay is layered: build it with `nested_action_palette_modal`,
 `view::stack_modal`, or a prompt or dialog given `parent_reserve_percent`. Each pins the card
@@ -79,10 +79,10 @@ call `ops::task_card::start` before sending the answer, and report by the questi
 - Name real steps and show bytes when the work can count them. Never add a delay to show a step.
 - On success the frame fades to the success color, light runs out once from the last step, and the
   card closes itself. Warnings and failures stay, with the reason in full, until closed.
-- `Run in background` and `Esc` put the card away without stopping the work. Tell a later failure
-  in a toast, and a success too when nothing else on screen shows it. Tell each outcome once.
+- `Run in background` and `Esc` put the card away without stopping the work. Apply the
+  [feedback rules](#feedback-and-copy) when it finishes.
 - Prompts that ssh needs answered go over the card. Offers that can wait use `task_card::hold`.
-- Keep instant actions silent, and leave work nobody is waiting for to a row's spinner or a toast.
+- Skip progress for instant actions. A row spinner can show work continuing in the background.
 
 ## Add a picker
 
@@ -106,6 +106,18 @@ For a text prompt wrap [prompt_overlay](../../../src/view/overlays/prompts.rs). 
 
 ## Feedback and copy
 
+- Let a changed row, selection or badge confirm success. In **Ports…**, the first `Ctrl+K`
+  arms the row and the second removes it. No toast is needed for either press.
+- Confirm destructive actions before they run. Use a confirmation toast only when there is
+  no inline cue or dialog. Keep lossless config normalization silent.
+- Show failures, rejections and warnings in the relevant field, row or task card when it can
+  explain the problem. Otherwise use a toast. If a warning also reports success, skip the
+  separate success toast.
+- Toast useful results the user cannot see, such as a clipboard write or a saved file's path.
+  For async work, check visibility when the result arrives. The user may have filtered out
+  the row, closed the picker or switched sessions.
+- Check the same action with motion off. If a flash is the only confirmation, provide a
+  fallback when the indicator is hidden or animations are disabled.
 - Use rows, badges, terse labels and footer hints. Show `Enabled` or `Disabled` for booleans,
   grey unavailable rows with `disabled_reason`, and avoid checkbox glyphs.
 - Add shared words, markers and separators to [vocabulary.rs](../../../src/view/vocabulary.rs).
@@ -113,9 +125,8 @@ For a text prompt wrap [prompt_overlay](../../../src/view/overlays/prompts.rs). 
   built-in statuses (`Running`, `Stale lock`). Use lowercase for actions, counts and provenance.
   Preserve custom spelling. Join fields with ` · `, status first. Show remote sessions as
   `session@host`. Short forms such as `ctrl`, `follow` and `ro` fit compact status rows.
-- Toast failures, rejections, destructive confirmations and useful off-screen results. Keep
-  visible successes and lossless config normalization silent. Wrap typeable names in backticks,
-  use `ToastBody::new(message).hint(...)` for the next action and `ToastBody::verbatim` for paths.
+- Wrap typeable names in backticks. Use `ToastBody::new(message).hint(...)` for the next
+  action and `ToastBody::verbatim` for paths.
 
 ## Motion
 

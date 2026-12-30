@@ -359,6 +359,7 @@ fn guest_cannot_shutdown_rename_browse_files_or_manage_shares_even_as_controller
     for msg in [
         ClientMessage::Shutdown,
         ClientMessage::ShutdownForRestart,
+        ClientMessage::ShutdownForUpgrade,
         ClientMessage::Rename {
             name: "pwned".into(),
         },
@@ -950,7 +951,7 @@ fn editor_downgraded_mid_upload_gets_the_refusal_as_an_attachment_ack() {
     )
     .unwrap();
     let mut pane = test_pane(2);
-    pane.pty = Some(pty);
+    pane.pty = Some(pty.into());
     server.panes.insert(1, pane);
     grant_user(&mut server, bob_uid(), "bob", SessionRole::Editor);
     let (bob, _stream) = attach_guest(&mut server, bob_uid(), "alice/dev", false);

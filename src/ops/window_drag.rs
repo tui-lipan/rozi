@@ -300,7 +300,7 @@ fn payload(state: &State, id: PaneId) -> Option<Payload> {
         .active_workspace_ref()
         .panes
         .iter()
-        .find(|pane| pane.id == id && !pane.closing)?;
+        .find(|pane| pane.id == id && !pane.closing && pane.linked.is_none())?;
     Some(Payload {
         session: attachment.session_instance.clone()?,
         pane: id,
@@ -609,7 +609,10 @@ fn take(ctx: &mut Context<AppRoot>, payload: &Payload, x: u16, y: u16) -> bool {
     }
     let Some(source) = ctx.state.current().workspaces.iter().position(|workspace| {
         workspace.panes.iter().any(|pane| {
-            pane.id == payload.pane && !pane.closing && pane.pty_generation == payload.generation
+            pane.id == payload.pane
+                && pane.linked.is_none()
+                && !pane.closing
+                && pane.pty_generation == payload.generation
         })
     }) else {
         return false;

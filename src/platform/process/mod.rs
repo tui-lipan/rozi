@@ -408,6 +408,41 @@ pub mod tree;
 #[cfg(windows)]
 pub mod windows;
 
+/// The two process identifiers needed for inspection. After a pane move the
+/// terminal master is held by a relay on the same host.
+pub trait PtyProcess {
+    fn pid(&self) -> Option<u32>;
+    fn foreground_process_group_id(&self) -> Option<i32>;
+}
+
+impl PtyProcess for TerminalPty {
+    fn pid(&self) -> Option<u32> {
+        self.pid()
+    }
+    fn foreground_process_group_id(&self) -> Option<i32> {
+        #[cfg(unix)]
+        {
+            self.foreground_process_group_id()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+}
+
+pub(crate) fn line_input(pty: &TerminalPty) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        pty.line_input()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pty;
+        None
+    }
+}
+
 /// Best-effort native view of a pane's working directory and foreground executable.
 ///
 /// Runtime tracking reconciles this with shell-integration reports: the shell preserves logical
@@ -416,11 +451,11 @@ pub mod windows;
 /// receiver.
 pub trait ProcessInspector {
     /// The PTY child's current working directory, if the platform can determine one.
-    fn cwd(&self, pty: &TerminalPty) -> Option<PathBuf>;
+    fn cwd(&self, pty: &dyn PtyProcess) -> Option<PathBuf>;
     /// The process group of a job the PTY child started that now holds the terminal, such as a
     /// program run from a shell. `None` while the child itself holds it, at a prompt or as the
     /// pane's own command, and wherever the platform has no process groups.
-    fn shell_job(&self, _pty: &TerminalPty) -> Option<u32> {
+    fn shell_job(&self, _pty: &dyn PtyProcess) -> Option<u32> {
         None
     }
     /// The current working directory of process `pid`, where the platform can read another
@@ -430,12 +465,12 @@ pub trait ProcessInspector {
     }
     /// The normalized basename of the process currently in the PTY's foreground process group, if
     /// the platform can determine one. Never a full command line.
-    fn foreground_program(&self, pty: &TerminalPty) -> Option<String>;
+    fn foreground_program(&self, pty: &dyn PtyProcess) -> Option<String>;
     /// Group leader identity and invocation read as one observation.
     ///
     /// Platform backends should override this when separate name/launch reads can race a process
     /// group transition. The default preserves compatibility for lightweight/test inspectors.
-    fn foreground_process(&self, pty: &TerminalPty) -> Option<ForegroundProcess> {
+    fn foreground_process(&self, pty: &dyn PtyProcess) -> Option<ForegroundProcess> {
         let name = self.foreground_program(pty)?;
         let launch = self.foreground_launch(pty).unwrap_or_default();
         Some(ForegroundProcess {
@@ -459,10 +494,10 @@ pub trait ProcessInspector {
     /// Both halves come from the same process and are only meaningful together, so they are read
     /// in one call: an executable path that belongs to a different process than the arguments
     /// would compose into a command nobody ran.
-    fn foreground_launch(&self, _pty: &TerminalPty) -> Option<ForegroundLaunch> {
+    fn foreground_launch(&self, _pty: &dyn PtyProcess) -> Option<ForegroundLaunch> {
         None
     }
-    fn foreground_job(&self, _pty: &TerminalPty) -> Option<ForegroundJob> {
+    fn foreground_job(&self, _pty: &dyn PtyProcess) -> Option<ForegroundJob> {
         None
     }
 
@@ -471,7 +506,7 @@ pub trait ProcessInspector {
     /// Implementations that enumerate the process table should override this and read `scan`
     /// instead of walking again; the default ignores it, which is correct for platforms that
     /// resolve the group leader directly.
-    fn foreground_job_in(&self, pty: &TerminalPty, scan: &ProcessScan) -> Option<ForegroundJob> {
+    fn foreground_job_in(&self, pty: &dyn PtyProcess, scan: &ProcessScan) -> Option<ForegroundJob> {
         let _ = scan;
         self.foreground_job(pty)
     }
@@ -484,7 +519,7 @@ pub trait ProcessInspector {
     /// this to return the pane's descendant tree from `scan` instead.
     fn agent_processes_in(
         &self,
-        pty: &TerminalPty,
+        pty: &dyn PtyProcess,
         scan: &ProcessScan,
         foreground_job: Option<&ForegroundJob>,
     ) -> Option<AgentProcessSet> {
@@ -547,10 +582,10 @@ pub struct NullProcessInspector;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl ProcessInspector for NullProcessInspector {
-    fn cwd(&self, _pty: &TerminalPty) -> Option<PathBuf> {
+    fn cwd(&self, _pty: &dyn PtyProcess) -> Option<PathBuf> {
         None
     }
-    fn foreground_program(&self, _pty: &TerminalPty) -> Option<String> {
+    fn foreground_program(&self, _pty: &dyn PtyProcess) -> Option<String> {
         None
     }
 }

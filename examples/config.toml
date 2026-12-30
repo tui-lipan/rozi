@@ -296,8 +296,8 @@
 #scale_from = 0.9
 #portal_origin = [0.5, 0.5]
 #scan_direction = "top-left"
-# A smear that follows the cursor when it jumps. mode: "off", "focus" when focus moves to another
-# pane or prompt, or "jump" to also follow long moves inside one pane. style: "smear" draws it
+# Leave the trail "off" or choose "focus" for moves between panes and prompts, "jumps-only"
+# for long moves inside one pane or prompt, or "jump" for both. The "smear" style draws it
 # with smooth edges and draws the cursor itself while it moves, "sparks" adds sparks, "tint" is a
 # fainter smear that colors the background behind text and leaves text and cursor alone. motion:
 # "spring" stretches and snaps it with the spring values below, which mean what they mean in

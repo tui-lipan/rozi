@@ -2816,7 +2816,8 @@ fn update_row_resume_on_launch(
 }
 
 fn runtime_state_changed(candidate: &PaneRuntimeState, current: &PaneRuntimeState) -> bool {
-    !cwd_unchanged(&candidate.cwd, &current.cwd)
+    candidate.link_launch != current.link_launch
+        || !cwd_unchanged(&candidate.cwd, &current.cwd)
         || candidate.cwd_host != current.cwd_host
         || candidate.display_path != current.display_path
         || candidate.project_root != current.project_root
@@ -2985,7 +2986,16 @@ fn compute_pane_runtime(
         .program
         .as_deref()
         .is_some_and(|program| is_pane_shell(pane, program));
+    // Generation belongs to the layout. A link needs the identity of this particular
+    // process, allocated by the server and unchanged by subsequent runtime polls.
+    static NEXT_LAUNCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let link_launch = pane.runtime.link_launch.or_else(|| {
+        pane.pty
+            .as_ref()
+            .map(|_| NEXT_LAUNCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    });
     let mut candidate = PaneRuntimeState {
+        link_launch,
         cwd: path.cwd,
         cwd_host: path.cwd_host,
         display_path: path.display_path,
@@ -3075,12 +3085,12 @@ pub(super) fn witnessed_command_phase(
 }
 
 #[cfg(unix)]
-fn foreground_group(pty: &tui_lipan::TerminalPty) -> Option<i32> {
+fn foreground_group(pty: &super::ServerPty) -> Option<i32> {
     pty.foreground_process_group_id()
 }
 
 #[cfg(not(unix))]
-fn foreground_group(_pty: &tui_lipan::TerminalPty) -> Option<i32> {
+fn foreground_group(_pty: &super::ServerPty) -> Option<i32> {
     None
 }
 
@@ -3248,7 +3258,7 @@ fn remember_process_probe(
 }
 
 fn inspect_foreground_leader(
-    pty: &tui_lipan::TerminalPty,
+    pty: &super::ServerPty,
     inspector: &impl ProcessInspector,
 ) -> Option<ForegroundJob> {
     let process = inspector.foreground_process(pty)?;
@@ -4878,6 +4888,8 @@ mod tests {
 
     fn make_pane() -> ServerPane {
         ServerPane {
+            launch_id: String::new(),
+            launch_route: None,
             scrollback: 100,
             generation: 1,
             title: None,
@@ -5862,10 +5874,16 @@ mod tests {
 
     struct StubInspector;
     impl ProcessInspector for StubInspector {
-        fn cwd(&self, _pty: &TerminalPty) -> Option<std::path::PathBuf> {
+        fn cwd(
+            &self,
+            _pty: &dyn crate::platform::process::PtyProcess,
+        ) -> Option<std::path::PathBuf> {
             None
         }
-        fn foreground_program(&self, _pty: &TerminalPty) -> Option<String> {
+        fn foreground_program(
+            &self,
+            _pty: &dyn crate::platform::process::PtyProcess,
+        ) -> Option<String> {
             None
         }
     }
@@ -6174,7 +6192,7 @@ mod tests {
         .expect("spawn foreground job");
         let inspector = crate::platform::process::linux::LinuxProcessInspector;
         let mut pane = make_pane();
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         let job = |pane: &ServerPane| inspector.shell_job(pane.pty.as_ref().unwrap());
         let deadline = Instant::now() + Duration::from_secs(5);
         while job(&pane).is_none() {
@@ -6212,7 +6230,7 @@ mod tests {
             )
             .expect("spawn foreground process");
             std::thread::sleep(Duration::from_millis(200));
-            pane.pty = Some(pty);
+            pane.pty = Some(pty.into());
             pane.terminal
                 .process_bytes(b"\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07\x1b]133;D;0\x07");
             compute_runtime_state(
@@ -6274,7 +6292,8 @@ mod tests {
                         .arg(format!("{setup} exec tail -f /dev/null 'a b'")),
                     |_| {},
                 )
-                .expect("spawn foreground process"),
+                .expect("spawn foreground process")
+                .into(),
             );
             let deadline = Instant::now() + Duration::from_secs(5);
             while inspector
@@ -6307,7 +6326,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
 
         let mut pane = make_pane();
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         pane.terminal.process_bytes(b"\x1b]133;C;rozi_exe=n\x07");
         let mut first_scan = LazyProcessScan::default();
         let state = compute_runtime_state(
@@ -8444,10 +8463,16 @@ mod tests {
 
         struct Escaped(Option<Vec<ObservedProcess>>, Cell<usize>);
         impl ProcessInspector for Escaped {
-            fn cwd(&self, _pty: &TerminalPty) -> Option<std::path::PathBuf> {
+            fn cwd(
+                &self,
+                _pty: &dyn crate::platform::process::PtyProcess,
+            ) -> Option<std::path::PathBuf> {
                 None
             }
-            fn foreground_program(&self, _pty: &TerminalPty) -> Option<String> {
+            fn foreground_program(
+                &self,
+                _pty: &dyn crate::platform::process::PtyProcess,
+            ) -> Option<String> {
                 None
             }
             fn marked_processes_in(

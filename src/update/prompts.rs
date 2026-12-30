@@ -578,6 +578,8 @@ pub(crate) fn focus_beneath_ssh_prompts(ctx: &mut Context<AppRoot>) {
         crate::ops::focus::request_release_notes_focus(ctx);
     } else if ctx.state.saved_picker.is_some() {
         crate::ops::focus::focus_key(ctx, crate::ops::saved::KEY);
+    } else if ctx.state.linked.picking {
+        crate::ops::linked::request_focus(ctx);
     } else if ctx.state.pane_preview.is_some() {
         ctx.request_focus(crate::view::PANE_PREVIEW_KEYS);
     } else if ctx

@@ -1218,11 +1218,41 @@ pub(super) fn format_control_text(
     match command {
         control::ControlCommand::ListPanes => format_panes_text(data, styles),
         control::ControlCommand::ListAttachedPanes => format_attached_panes_text(data, styles),
+        control::ControlCommand::Linked { .. } => {
+            let Some(data) = data else {
+                return String::new();
+            };
+            if let Some(names) = data.get("names").and_then(serde_json::Value::as_array) {
+                return names
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|name| format!("{}\n", name.escape_default()))
+                    .collect();
+            }
+            data.get("links")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|link| format!("{link}\n"))
+                .collect()
+        }
         control::ControlCommand::LayoutGet { .. } => format_layout_text(data, styles),
         control::ControlCommand::LayoutSet { .. }
         | control::ControlCommand::PaneSet { .. }
         | control::ControlCommand::PaneMove { .. }
         | control::ControlCommand::PaneSwap { .. } => format_layout_change_text(data, styles),
+        control::ControlCommand::AdoptPane { .. }
+        | control::ControlCommand::TransferPane { .. } => data
+            .and_then(|data| {
+                <control::TransferResult as serde::Deserialize>::deserialize(data).ok()
+            })
+            .map(|result| {
+                format!(
+                    "Pane {} in workspace {}\n",
+                    result.pane.pane_id, result.workspace
+                )
+            })
+            .unwrap_or_default(),
         control::ControlCommand::PaneClose { .. } => format_pane_closed_text(data, styles),
         control::ControlCommand::PaneReveal { target } => {
             let changed = data

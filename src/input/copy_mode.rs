@@ -7,6 +7,7 @@ use tui_lipan::{
 use crate::AppRoot;
 use crate::ops::focus::request_current_pane_focus;
 use crate::pane::lifecycle::find_pane_mut;
+use crate::pane::pty_events::input::{pane_screen, pane_screen_mut};
 use crate::state::{CopyModeState, Mode};
 
 /// Enter copy mode on the focused pane: seed tui-lipan's navigator at the live cursor position
@@ -22,6 +23,9 @@ pub(crate) fn enter(ctx: &mut Context<AppRoot>) -> Update {
         return Update::full();
     };
     pane.mouse_selection = None;
+    let Some(pane) = pane_screen(&ctx.state, target) else {
+        return Update::full();
+    };
     let (cursor_row, cursor_col) = pane.terminal.cursor_position();
     let bottom_row = usize::from(pane.terminal.rows).saturating_sub(1);
     let (cursor_row, cursor_col) = if cursor_row > bottom_row {
@@ -61,7 +65,7 @@ pub(crate) fn exit(ctx: &mut Context<AppRoot>, copy: bool) -> Update {
 
     let mut copied_selection = None;
     if copy {
-        let prepared = find_pane_mut(&mut ctx.state, state.target).and_then(|pane| {
+        let prepared = pane_screen(&ctx.state, state.target).and_then(|pane| {
             let total = pane.terminal.total_scrollback_rows();
             let selection = state.navigation.selection(total)?;
             let text = copy_text(&pane.terminal, &selection)?;
@@ -87,7 +91,7 @@ pub(crate) fn exit(ctx: &mut Context<AppRoot>, copy: bool) -> Update {
     }
 
     if copied_selection.is_none()
-        && let Some(pane) = find_pane_mut(&mut ctx.state, state.target)
+        && let Some(pane) = pane_screen_mut(&mut ctx.state, state.target)
     {
         pane.terminal.set_scrollback(0);
     }
@@ -110,15 +114,36 @@ fn copy_text(
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-pub(crate) fn clear_copy_feedback(ctx: &mut Context<AppRoot>) {
-    ctx.state.copy_feedback_epoch = ctx.state.copy_feedback_epoch.wrapping_add(1);
-    if let Some((attachment, target)) = ctx.state.copy_feedback_target.take()
-        && let Some(pane) = ctx
-            .state
-            .attachment_for_epoch_mut(attachment)
-            .and_then(|attachment| attachment.find_pane_mut(target))
+// Keep the tile identity until the timer fires. A relaunch in the meantime must
+// not scroll a replacement process back to its live output.
+fn reset_copy_scroll(
+    state: &mut crate::state::State,
+    attachment: u64,
+    target: crate::pane::id::PaneId,
+) {
+    let Some(tile) = state
+        .attachment_for_epoch_mut(attachment)
+        .and_then(|a| a.find_pane_mut(target))
+    else {
+        return;
+    };
+    let Some(link) = tile.linked.clone() else {
+        tile.terminal.set_scrollback(0);
+        return;
+    };
+    if let Ok((epoch, _, _)) = state.linked_screen(&link)
+        && let Some(pane) = state
+            .attachment_for_epoch_mut(epoch)
+            .and_then(|a| a.find_pane_mut(link.pane_id))
     {
         pane.terminal.set_scrollback(0);
+    }
+}
+
+pub(crate) fn clear_copy_feedback(ctx: &mut Context<AppRoot>) {
+    ctx.state.copy_feedback_epoch = ctx.state.copy_feedback_epoch.wrapping_add(1);
+    if let Some((attachment, target)) = ctx.state.copy_feedback_target.take() {
+        reset_copy_scroll(&mut ctx.state, attachment, target);
     }
 }
 
@@ -156,13 +181,7 @@ pub(crate) fn expire_copy_feedback(
         return Update::none();
     }
     ctx.state.copy_feedback_target = None;
-    if let Some(pane) = ctx
-        .state
-        .attachment_for_epoch_mut(attachment)
-        .and_then(|attachment| attachment.find_pane_mut(target))
-    {
-        pane.terminal.set_scrollback(0);
-    }
+    reset_copy_scroll(&mut ctx.state, attachment, target);
     Update::full()
 }
 
@@ -190,7 +209,9 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Opti
         .map(|copy| copy.navigation.cursor().0)
         .unwrap_or(0);
     let (rows, cols, total_scrollback_rows, row_text, prompt_lines) = {
-        let pane = find_pane_mut(&mut ctx.state, target)?;
+        let Some(pane) = pane_screen(&ctx.state, target) else {
+            return Some(exit(ctx, false));
+        };
         let snapshot = pane.terminal.snapshot();
         let row_text = snapshot
             .text
@@ -239,7 +260,7 @@ pub(crate) fn handle_copy_key(ctx: &mut Context<AppRoot>, key: KeyEvent) -> Opti
                 .as_ref()
                 .map(|copy| copy.navigation.scrollback_offset())
                 .unwrap_or(0);
-            if let Some(pane) = find_pane_mut(&mut ctx.state, target) {
+            if let Some(pane) = pane_screen_mut(&mut ctx.state, target) {
                 pane.terminal.set_scrollback(offset);
             }
             Some(Update::full())
@@ -257,7 +278,7 @@ pub(crate) fn handle_selection(
     if ctx.state.copy_mode.as_ref().map(|copy| copy.target) != Some(id) {
         return Update::none();
     }
-    let Some(pane) = find_pane_mut(&mut ctx.state, id) else {
+    let Some(pane) = pane_screen(&ctx.state, id) else {
         return Update::none();
     };
     let viewport = CopyModeViewport {
@@ -277,7 +298,7 @@ pub(crate) fn handle_selection(
     let selecting = copy.navigation.anchor().is_some();
     announce_selection(ctx, selecting_before, selecting);
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
-    if let Some(pane) = find_pane_mut(&mut ctx.state, id) {
+    if let Some(pane) = pane_screen_mut(&mut ctx.state, id) {
         pane.terminal.set_scrollback(offset);
     }
     Update::full()
@@ -354,7 +375,7 @@ pub(crate) fn apply_copy_search_match(
         announce(ctx, format!("Match {index} of {matches}"));
     }
     crate::ops::focus::acknowledge_pane_input(&mut ctx.state, target);
-    if let Some(pane) = find_pane_mut(&mut ctx.state, target) {
+    if let Some(pane) = pane_screen_mut(&mut ctx.state, target) {
         pane.terminal.set_scrollback(matched.offset);
     }
 }

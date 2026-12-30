@@ -2,6 +2,7 @@
 
 use crate::pane::id::PaneId;
 use crate::pane::lifecycle::{find_pane_in_namespace, pane_is_local};
+use crate::pane::pty_events::input::{input_screen, linked_tile};
 use crate::session::client::attachments::Source;
 use crate::state::State;
 use crate::{AppRoot, Msg};
@@ -12,7 +13,9 @@ use tui_lipan::{
 };
 
 pub(crate) fn bridge_enabled(state: &State, id: PaneId) -> bool {
-    state.current().remote_target.is_some() && !crate::scratchpad::contains(state, id)
+    state.current().remote_target.is_some()
+        && !crate::scratchpad::contains(state, id)
+        && linked_tile(state, id, false).is_none()
 }
 
 pub(crate) fn paste(ctx: &mut Context<AppRoot>, id: PaneId, event: TerminalPasteEvent) -> Update {
@@ -50,11 +53,16 @@ fn paste_in_namespace_inner(
         return Update::none();
     };
     let generation = pane.pty_generation;
-    let modes = pane.terminal.snapshot().key_modes;
+    let linked = pane.linked.is_some();
+    let Some(screen) = input_screen(&ctx.state, id, local) else {
+        return Update::none();
+    };
+    let modes = screen.terminal.snapshot().key_modes;
     if let ClipboardContent::Text(text) = &content {
         // Recognize an image path only in terminal-emitted text. Clipboard text
         // remains literal even when a local image exists at the copied path.
-        if local
+        if linked
+            || local
             || ctx.state.current().remote_target.is_none()
             || dropped_image_path(text, origin).is_none()
         {
@@ -65,6 +73,10 @@ fn paste_in_namespace_inner(
                 crate::pane::pty_events::paste_pane_bytes_in_namespace_now(ctx, id, local, bytes)
             };
         }
+    }
+    if linked {
+        crate::pane::pty_events::notify_error(ctx, "Paste failed", "Linked panes accept text only");
+        return Update::full();
     }
     let fallback = match &content {
         ClipboardContent::Text(text) => Some((text.clone(), modes)),

@@ -10,6 +10,16 @@ pub(crate) fn handle_pane_resize(
     cols: u16,
     rows: u16,
 ) -> Update {
+    // A linked tile's viewport is local. The source server alone can resize
+    // its PTY, through a fit reconciled after this update. Keep its actual
+    // terminal untouched until that server broadcasts the ordered resize.
+    if let Some(tile) = find_pane_mut(&mut ctx.state, id)
+        && tile.linked.is_some()
+    {
+        tile.terminal.cols = cols;
+        tile.terminal.rows = rows;
+        return Update::none();
+    }
     // Followers never drive shared PTY size: they letterbox to the controller's canonical canvas
     // and their screens reshape only via the server's broadcast `Resized`. Owner-local panes
     // (scratch/popup) do not affect canonical shared sizing, so their owner may resize them.
@@ -161,6 +171,7 @@ pub(crate) fn flush_pending_resizes(ctx: &mut Context<AppRoot>, generation: u64)
     for ((local, id), (cols, rows)) in pending {
         if let Some(pane) =
             crate::pane::lifecycle::find_pane_in_namespace_mut(&mut ctx.state, id, local)
+            && pane.linked.is_none()
         {
             client.resize(id, pane.pty_generation, local, cols.max(1), rows.max(1));
         }
@@ -202,6 +213,9 @@ pub(crate) fn publish_controller_geometry(ctx: &mut Context<AppRoot>) {
         }
         let spatial = workspace.layout_kind == crate::layout::model::LayoutKind::Spatial;
         for pane in &workspace.panes {
+            if pane.linked.is_some() {
+                continue;
+            }
             let key = (false, pane.id);
             if spatial
                 && !pane.floating

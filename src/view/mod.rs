@@ -716,6 +716,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     if let Some(preview) = &ctx.state.pane_preview {
         root = root.child(overlays::pane_preview_overlay(ctx, preview));
     }
+    if ctx.state.linked.picking {
+        root = root.child(overlays::linked::picker(ctx));
+    }
     if ctx.state.agent_conversations.is_some() {
         root = root.child(overlays::agent_conversations_overlay(ctx));
     }
@@ -724,6 +727,9 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     }
     if ctx.state.collaboration.is_some() {
         root = root.child(collaboration_overlay(ctx));
+    }
+    if let Some(picker) = &ctx.state.transfer {
+        root = root.child(overlays::transfer_overlay(ctx, picker));
     }
     if ctx.state.sharing.is_some() {
         root = root.child(sharing_overlay(ctx));

@@ -160,7 +160,7 @@ pub(super) enum RecordArgs {
     },
 }
 
-pub(super) fn parse(args: Vec<String>) -> Result<RecordArgs, String> {
+pub(super) fn parse(args: Vec<String>, cli: &mut super::CliArgs) -> Result<RecordArgs, String> {
     let mut iter = args.into_iter();
     let subcommand = iter.next().ok_or_else(|| {
         "record requires a subcommand (start, pane, list, mark, stop, export, or play)".to_string()
@@ -175,9 +175,9 @@ pub(super) fn parse(args: Vec<String>) -> Result<RecordArgs, String> {
                 rest.remove(0);
                 return parse_start_ui(rest);
             }
-            parse_start(rest, false)
+            parse_start(rest, false, cli)
         }
-        "pane" => parse_start(rest, true),
+        "pane" => parse_start(rest, true, cli),
         "list" => {
             let mut iter = rest.into_iter();
             let mut format = None;
@@ -210,7 +210,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<RecordArgs, String> {
                             "--id requires a recording id",
                         )?)?)
                     }
-                    "--target" => target = Some(parse_target(&mut iter)?),
+                    "--target" => target = Some(super::parse_target(&mut iter, cli)?),
                     "--" => label = iter.next(),
                     _ if label.is_none() && !arg.starts_with("--") => label = Some(arg),
                     other => {
@@ -246,7 +246,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<RecordArgs, String> {
                             "--id requires a recording id",
                         )?)?)
                     }
-                    "--target" => target = Some(parse_target(&mut iter)?),
+                    "--target" => target = Some(super::parse_target(&mut iter, cli)?),
                     other => {
                         return Err(format!("unexpected argument `{other}` after record stop"));
                     }
@@ -291,7 +291,11 @@ struct StartOptions {
     hide_indicator: bool,
 }
 
-fn parse_start(args: Vec<String>, foreground: bool) -> Result<RecordArgs, String> {
+fn parse_start(
+    args: Vec<String>,
+    foreground: bool,
+    cli: &mut super::CliArgs,
+) -> Result<RecordArgs, String> {
     let name = if foreground {
         "record pane"
     } else {
@@ -305,7 +309,7 @@ fn parse_start(args: Vec<String>, foreground: bool) -> Result<RecordArgs, String
         max_bytes,
         force,
         ..
-    } = parse_start_options(args, name, true)?;
+    } = parse_start_options(args, name, Some(cli))?;
     if force && output.is_none() {
         return Err(format!(
             "{name} --force replaces the file --output names; a file the session names is always new"
@@ -335,7 +339,7 @@ fn parse_start_ui(args: Vec<String>) -> Result<RecordArgs, String> {
         force,
         hide_indicator,
         ..
-    } = parse_start_options(args, "record start ui", false)?;
+    } = parse_start_options(args, "record start ui", None)?;
     if force && output.is_none() {
         return Err(
             "record start ui --force replaces the file --output names; a file the UI names is always new"
@@ -359,7 +363,7 @@ fn parse_start_ui(args: Vec<String>) -> Result<RecordArgs, String> {
 fn parse_start_options(
     args: Vec<String>,
     name: &str,
-    takes_target: bool,
+    mut pane: Option<&mut super::CliArgs>,
 ) -> Result<StartOptions, String> {
     let mut iter = args.into_iter();
     let mut options = StartOptions::default();
@@ -374,7 +378,9 @@ fn parse_start_options(
     } = &mut options;
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--target" if takes_target => *target = Some(parse_target(&mut iter)?),
+            "--target" if let Some(cli) = pane.as_deref_mut() => {
+                *target = Some(super::parse_target(&mut iter, cli)?)
+            }
             "--output" | "-o" => {
                 *output = Some(require_value(&mut iter, "--output requires a file")?)
             }
@@ -397,7 +403,7 @@ fn parse_start_options(
                 *max_bytes = Some(parse_size(&value)?);
             }
             "--force" => *force = true,
-            "--hide-indicator" if !takes_target => *hide_indicator = true,
+            "--hide-indicator" if pane.is_none() => *hide_indicator = true,
             "--hide-indicator" => {
                 return Err(
                     "--hide-indicator applies to record start ui; a pane recording holds no REC chip"
@@ -514,12 +520,6 @@ fn parse_play(args: Vec<String>) -> Result<RecordCli, String> {
         speed,
         from,
     })
-}
-
-fn parse_target(iter: &mut impl Iterator<Item = String>) -> Result<u32, String> {
-    require_value(iter, "--target requires a pane id")?
-        .parse()
-        .map_err(|_| "--target requires a numeric pane id".to_string())
 }
 
 fn one_selector(id: Option<u64>, target: Option<u32>) -> Result<(), String> {

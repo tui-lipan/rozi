@@ -277,6 +277,9 @@ ends with **+ New pane**, which opens a pane on that workspace.
 Right-click a pane in another workspace to go to it or manage it without switching: rename it,
 move it to another workspace, open its directory, or copy its pane ID.
 
+Typing or pasting clears the hover highlight and hides the hover-only close button
+until you move the pointer, click or scroll. The keyboard selection stays visible.
+
 To close a pane, hover its row and click `x` twice, or select the row in a focused sidebar and press
 `x` twice. This confirmation always applies, whatever your `[confirm]` settings.
 
@@ -294,7 +297,9 @@ for a live session this client is not attached to. `Reconnecting` and `Offline` 
 connections that are unavailable, and `Session lost` one whose session no longer exists on its
 host. Stopped sessions with saved snapshots show `Restorable`;
 offline hosts' cached sessions show `Last seen`. When other clients share a session, their
-number follows its state, such as `Current · 󰍺 1`. Agent activity is shown separately.
+number follows its state, such as `Current · 󰍺 1`. The chain icon counts live linked tiles
+that the session displays or supplies in this window. Open [Sessions](sessions.md#linked-workspace)
+to see the direction of each link. Agent activity is shown separately.
 
 Remote hosts add these rows:
 

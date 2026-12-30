@@ -81,9 +81,12 @@ pub(super) fn parse_layout_args(iter: &mut impl Iterator<Item = String>) -> Pars
 ///
 /// `set` takes `[--floating B] [--fullscreen B] [--minimized B] [--rect X,Y,W,H]
 /// [--rect-fraction X,Y,W,H] [--place X,Y,COLS,ROWS]`,
-/// `move` takes `--workspace <1-9>`, and `swap` takes `--with <ID>`. Every one but `reveal`, which
+/// `move` takes `--workspace <1-9>` or `--to-session NAME`, and `swap` takes `--with <ID>`. Every one but `reveal`, which
 /// changes only this UI's view, takes `[--if-revision N]`.
-pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed {
+pub(super) fn parse_pane_args(
+    iter: &mut impl Iterator<Item = String>,
+    cli: &mut super::CliArgs,
+) -> Parsed {
     let subcommand = iter.next().ok_or_else(|| {
         "pane requires a subcommand (set, move, swap, close, or reveal)".to_string()
     })?;
@@ -102,6 +105,8 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
     let mut flags = Flags::new(command);
     let mut target: Option<PaneId> = None;
     let mut with: Option<PaneId> = None;
+    let mut destination = None;
+    let mut reference = None;
     let mut floating = None;
     let mut fullscreen = None;
     let mut minimized = None;
@@ -113,9 +118,23 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
     let setting = command == "pane set";
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--target" => once(&mut target, parse_pane_id(iter, "--target")?, "--target")?,
+            "--target" => once(&mut target, super::parse_target(iter, cli)?, "--target")?,
             "--with" if command == "pane swap" => {
                 once(&mut with, parse_pane_id(iter, "--with")?, "--with")?
+            }
+            "--to-session" if command == "pane move" => {
+                let name = require_value(iter, "--to-session requires a session name")?;
+                if !crate::session::discovery::valid_session_name(&name) {
+                    return Err("invalid destination session name".into());
+                }
+                once(&mut destination, name, "--to-session")?;
+            }
+            "--ref" if command == "pane move" => {
+                let value = require_value(iter, "--ref requires a link from list-panes")?;
+                let link: crate::control::LinkedPaneRef = serde_json::from_str(&value)
+                    .map_err(|_| "expected the link object from list-panes")?;
+                once(&mut target, link.pane_id, "--target or --ref")?;
+                reference = Some(link);
             }
             "--workspace" if command == "pane move" => flags.workspace(iter)?,
             "--floating" if setting => {
@@ -157,6 +176,23 @@ pub(super) fn parse_pane_args(iter: &mut impl Iterator<Item = String>) -> Parsed
     // focus would reshape whichever pane happened to be nearest.
     let target = target.ok_or_else(|| format!("{command} requires --target <PANE_ID>"))?;
     let if_revision = flags.if_revision;
+    if let Some(session) = destination {
+        if if_revision.is_some() {
+            return Err("--if-revision applies only to moves within a session".into());
+        }
+        return Ok((
+            ControlCommand::TransferPane {
+                target,
+                session,
+                workspace: flags.workspace.unwrap_or(1),
+                reference,
+            },
+            flags.format,
+        ));
+    }
+    if reference.is_some() {
+        return Err("--ref requires --to-session".into());
+    }
     let command = match command {
         "pane set" => ControlCommand::PaneSet {
             target,
@@ -329,4 +365,67 @@ fn parse_fraction_rect(iter: &mut impl Iterator<Item = String>) -> Result<Fracti
         width: parse(&parts[2])?,
         height: parse(&parts[3])?,
     })
+}
+
+/// Exact references come from `list-panes --scope attached`. Numbers alone are
+/// meaningful only when adding a pane of the current attachment.
+pub(super) fn parse_linked_args(iter: &mut impl Iterator<Item = String>) -> Parsed {
+    use crate::control::{LinkedAction, LinkedTarget};
+    let op = require_value(iter, "linked requires a subcommand")?;
+    let mut flags = Flags::new("linked");
+    let mut target = None;
+    let mut links = Vec::new();
+    let mut name = None;
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--format" => flags.format(iter)?,
+            "--ref" if matches!(op.as_str(), "add" | "remove" | "save") => {
+                let raw = require_value(iter, "--ref requires a pane reference")?;
+                let link = serde_json::from_str(&raw)
+                    .map_err(|error| format!("invalid pane reference: {error}"))?;
+                links.push(link);
+            }
+            "--target" if op == "add" => {
+                once(&mut target, parse_pane_id(iter, "--target")?, "--target")?
+            }
+            value
+                if matches!(op.as_str(), "save" | "load" | "delete") && !value.starts_with('-') =>
+            {
+                once(&mut name, arg, "name")?
+            }
+            _ => return Err(format!("unexpected argument `{arg}` after linked {op}")),
+        }
+    }
+    let name = || name.ok_or_else(|| format!("linked {op} requires a name"));
+    let operation = match op.as_str() {
+        "list" => LinkedAction::List,
+        "show" => LinkedAction::Show,
+        "hide" => LinkedAction::Hide,
+        "saved" => LinkedAction::Saved,
+        "load" => LinkedAction::Load { name: name()? },
+        "delete" => LinkedAction::Delete { name: name()? },
+        "save" => LinkedAction::Save {
+            name: name()?,
+            links: (!links.is_empty()).then_some(links),
+        },
+        "add" => LinkedAction::Add {
+            target: match (target, links.as_slice()) {
+                (Some(id), []) => LinkedTarget::Pane(id),
+                (None, [link]) => LinkedTarget::Reference(link.clone()),
+                _ => {
+                    return Err("linked add requires one --target <ID> or --ref <JSON>".to_string());
+                }
+            },
+        },
+        "remove" if links.len() == 1 => LinkedAction::Remove {
+            reference: links.remove(0),
+        },
+        "remove" => return Err("linked remove requires one --ref <JSON>".to_string()),
+        _ => {
+            return Err(
+                "linked expects list, show, hide, add, remove, save, load, saved or delete".into(),
+            );
+        }
+    };
+    Ok((ControlCommand::Linked { operation }, flags.format))
 }

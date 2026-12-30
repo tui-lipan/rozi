@@ -503,13 +503,14 @@ mode = "jump"
 style = "sparks"
 ```
 
-With `"jump"`, every jump starts its smear at once. A positive `settle_ms` makes jumps to another
-line or to the start of the line wait for the cursor to hold still. A move to another pane always
-draws at once.
+Choose **Jumps only** (`"jumps-only"`) to follow long cursor moves inside a pane or prompt
+without drawing a trail when focus changes. A long move spans at least 8 columns or 2 rows.
+With either jump mode, a positive `settle_ms` makes jumps to another line or to the start of the
+line wait for the cursor to hold still. Trails on focus changes always start immediately.
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `mode` | string | `"off"` | `"off"`, `"focus"`, or `"jump"`, case-insensitive. `"focus"` draws a smear when focus moves to another pane or prompt; `"jump"` also draws one when the cursor moves at least 8 columns or 2 rows inside a pane. In Settings: Motion › Cursor trail › Mode. |
+| `mode` | string | `"off"` | `"off"` disables the trail, `"focus"` follows focus changes, `"jumps-only"` follows long moves within a pane or prompt, and `"jump"` follows both. Case-insensitive. |
 | `style` | string | `"smear"` | `"smear"` is a solid smear in the trail color; `"sparks"` is the smear throwing sparks; `"tint"` is a fainter smear that never covers text or the cursor. In Settings: Motion › Cursor trail › Style. |
 | `motion` | string | `"spring"` | `"spring"` stretches the smear out behind the cursor and snaps it in; `"glide"` keeps the front on the cursor and eases the tail in over `glide_ms`. |
 | `color` | string | `"cursor"` | `"cursor"` uses the cursor's color (the theme's [`caret`](themes.md#top-level-fields), else the terminal's cursor color, else its text color); `"accent"` uses the theme's focused-border color; or give a `"#rrggbb"` value. |

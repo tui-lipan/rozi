@@ -6,7 +6,7 @@ use crate::AppRoot;
 use crate::layout::anim::GeometryAnimation;
 use crate::ops::focus::{focus_pane, request_search_focus, switch_workspace};
 use crate::pane::id::PaneId;
-use crate::pane::lifecycle::{find_pane, find_pane_mut};
+use crate::pane::pty_events::input::{pane_screen, pane_screen_mut};
 use crate::state::{
     MAX_MATCHES, ScrollbackMatch, ScrollbackSearchScan, ScrollbackSearchState, SearchScope, State,
 };
@@ -30,7 +30,7 @@ pub(crate) fn open_search(ctx: &mut Context<AppRoot>) -> Update {
 fn scope_history_loading(state: &State, target: PaneId, scope: SearchScope) -> bool {
     panes_in_scope(state, target, scope)
         .into_iter()
-        .any(|id| find_pane(state, id).is_some_and(|pane| pane.terminal.is_history_loading()))
+        .any(|id| pane_screen(state, id).is_some_and(|pane| pane.terminal.is_history_loading()))
 }
 
 pub(crate) fn open_search_in(
@@ -87,7 +87,8 @@ pub(crate) fn cycle_search_scope(ctx: &mut Context<AppRoot>) -> Update {
 fn panes_in_scope(state: &State, target: PaneId, scope: SearchScope) -> Vec<PaneId> {
     let mut panes = Vec::new();
     let mut push = |pane_id| {
-        if !panes.contains(&pane_id) && find_pane(state, pane_id).is_some_and(|pane| !pane.closing)
+        if !panes.contains(&pane_id)
+            && pane_screen(state, pane_id).is_some_and(|pane| !pane.closing)
         {
             panes.push(pane_id);
         }
@@ -132,7 +133,7 @@ fn purge_missing_search_matches(state: &mut State) -> bool {
     }
     let missing = pane_ids
         .into_iter()
-        .filter(|pane_id| find_pane(state, *pane_id).is_none())
+        .filter(|pane_id| pane_screen(state, *pane_id).is_none())
         .collect::<Vec<_>>();
     if missing.is_empty() {
         return false;
@@ -186,7 +187,8 @@ fn recompute_search_inner(ctx: &mut Context<AppRoot>, refresh_after_output: bool
         let pane_ends = panes
             .iter()
             .map(|pane_id| {
-                find_pane(&ctx.state, *pane_id).map_or(0, |pane| pane.terminal.search_line_count())
+                pane_screen(&ctx.state, *pane_id)
+                    .map_or(0, |pane| pane.terminal.search_line_count())
             })
             .collect::<Vec<_>>();
         (panes, pane_ends)
@@ -243,18 +245,42 @@ pub(crate) fn restart_search_after_pane_output(
     ctx: &mut Context<AppRoot>,
     pane_id: PaneId,
 ) -> Option<Update> {
-    if let Some(copy) = ctx.state.copy_mode.as_mut()
-        && copy.target == pane_id
-        && !copy.search_matches.is_empty()
+    let epoch = ctx.state.runtime_epoch;
+    restart_search_after_output(ctx, epoch, pane_id)
+}
+
+pub(crate) fn restart_search_after_output(
+    ctx: &mut Context<AppRoot>,
+    epoch: u64,
+    pane_id: PaneId,
+) -> Option<Update> {
+    let affected_tile = |id| {
+        if let Some(link) = crate::pane::pty_events::input::linked_tile(&ctx.state, id, false) {
+            return link.pane_id == pane_id
+                && ctx
+                    .state
+                    .linked_screen(link)
+                    .is_ok_and(|(source, _, _)| source == epoch);
+        }
+        ctx.state.runtime_epoch == epoch && id == pane_id
+    };
+    let affected = ctx.state.search.as_ref().is_some_and(|search| {
+        panes_in_scope(&ctx.state, search.target, search.scope)
+            .into_iter()
+            .any(affected_tile)
+    });
+    if ctx
+        .state
+        .copy_mode
+        .as_ref()
+        .is_some_and(|copy| !copy.search_matches.is_empty() && affected_tile(copy.target))
+        && let Some(copy) = ctx.state.copy_mode.as_mut()
     {
         copy.search_matches.clear();
         copy.search_current = 0;
         copy.search_truncated = false;
     }
 
-    let affected = ctx.state.search.as_ref().is_some_and(|search| {
-        panes_in_scope(&ctx.state, search.target, search.scope).contains(&pane_id)
-    });
     if !affected {
         return None;
     }
@@ -311,7 +337,7 @@ fn scan_search_lines(
         // Consume newest lines first. The terminal range API itself scans ascending.
         let range_end = pane_end - scan.line_cursor;
         let range_start = range_end.saturating_sub(line_budget);
-        let Some(pane) = find_pane(state, pane_id) else {
+        let Some(pane) = pane_screen(state, pane_id) else {
             scan.pane_index += 1;
             scan.line_cursor = 0;
             continue;
@@ -579,7 +605,7 @@ pub(crate) fn jump_to_search_match(ctx: &mut Context<AppRoot>) {
         focus_pane(&mut ctx.state, matched.pane);
     }
 
-    if let Some(pane) = find_pane_mut(&mut ctx.state, matched.pane) {
+    if let Some(pane) = pane_screen_mut(&mut ctx.state, matched.pane) {
         pane.terminal.set_scrollback(matched.offset);
     }
 }
@@ -631,7 +657,7 @@ pub(crate) fn finish_copy_mode_search(ctx: &mut Context<AppRoot>, apply_current:
         None
     };
     if let Some((target, offset)) = restore
-        && let Some(pane) = find_pane_mut(&mut ctx.state, target)
+        && let Some(pane) = pane_screen_mut(&mut ctx.state, target)
     {
         pane.terminal.set_scrollback(offset);
     }
@@ -644,6 +670,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::pane::lifecycle::{find_pane, find_pane_mut};
     use crate::state::{CopyModeState, Pane};
     use tui_lipan::{FloatRect, TerminalCopyMode};
 
@@ -679,7 +706,7 @@ mod tests {
         let pane_ends = panes
             .iter()
             .map(|pane_id| {
-                find_pane(state, *pane_id).map_or(0, |pane| pane.terminal.search_line_count())
+                pane_screen(state, *pane_id).map_or(0, |pane| pane.terminal.search_line_count())
             })
             .collect::<Vec<_>>();
         search.scan = Some(ScrollbackSearchScan {

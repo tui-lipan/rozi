@@ -56,6 +56,9 @@ pub(crate) struct CliArgs {
     /// would let one trailing word change what the command *is*. `--session` says it outright.
     pub(crate) session_flag_target: bool,
     pub(crate) here: bool,
+    /// The parser accepted an explicit `--target self`. Bind the pane only after
+    /// checking the calling process's exact identity, even with no foreground UI.
+    pub(crate) target_self: bool,
     /// Force the startup session picker, overriding whatever `[session] startup` selects. A target
     /// wins over it, and `--remote` skips it: the session lives on the far host, which local
     /// discovery does not describe.
@@ -158,6 +161,8 @@ pub(crate) enum ControlEndpoint {
     Ui(Option<PathBuf>),
     /// Resolve and verify the calling pane before issuing a control command.
     Here,
+    /// Like `--here` with an explicit target, bound to the verified pane at dispatch.
+    HereSelf,
     /// Report caller identity even when its environment is absent or stale.
     CallerContext,
     /// The named session server, reached with no UI in the picture (`--session <NAME>`).
@@ -191,6 +196,7 @@ impl ControlEndpoint {
                 | Self::Peer { .. }
                 | Self::OwnSession(_)
                 | Self::Here
+                | Self::HereSelf
         )
     }
 }
@@ -864,7 +870,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 }
                 if args.first().is_some_and(|arg| arg == "launch") {
                     let (agent, command, output_format) =
-                        parse_agent_launch(args.into_iter().skip(1))?;
+                        parse_agent_launch(&mut cli, args.into_iter().skip(1))?;
                     return Ok(ParsedCli::AgentLaunch {
                         control: ControlCli {
                             config_path: cli.config_path.clone(),
@@ -877,12 +883,18 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     });
                 }
                 let agents::ParsedAgents {
-                    command,
+                    mut command,
                     format: output_format,
                     await_ms,
                     require_reply,
                     attachments,
-                } = agents::parse_agents(args)?;
+                } = agents::parse_agents(args, &mut cli)?;
+                if let Some(target) = command.agent_target_mut()
+                    && matches!(target, control::AgentTarget::Handle(name) if name == "self")
+                {
+                    cli.target_self = true;
+                    *target = control::AgentTarget::Pane(0);
+                }
                 let endpoint = control_endpoint(&cli, socket, &command)?;
                 let request = control_request(command);
                 let command = &request.command;
@@ -929,7 +941,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 if record::wants_help(&args) {
                     return Ok(ParsedCli::RecordHelp);
                 }
-                return match record::parse(args)? {
+                return match record::parse(args, &mut cli)? {
                     record::RecordArgs::Offline(command) => {
                         if cli.attach_session.is_some()
                             || cli.remote.is_some()
@@ -977,11 +989,14 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                     output: None,
                 }));
             }
-            "layout" | "pane" => {
-                let (command, output_format) = if arg == "layout" {
-                    layout::parse_layout_args(&mut iter)?
-                } else {
-                    layout::parse_pane_args(&mut iter)?
+            // Keep a bare `rozi linked` available to a session or profile named linked.
+            "layout" | "pane" | "linked"
+                if arg != "linked" || iter.peek().is_some_and(|next| !next.starts_with('-')) =>
+            {
+                let (command, output_format) = match arg.as_str() {
+                    "layout" => layout::parse_layout_args(&mut iter)?,
+                    "linked" => layout::parse_linked_args(&mut iter)?,
+                    _ => layout::parse_pane_args(&mut iter, &mut cli)?,
                 };
                 return Ok(ParsedCli::Control(ControlCli {
                     config_path: cli.config_path.clone(),
@@ -1034,7 +1049,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                         continue;
                     }
                     match next.as_str() {
-                        "--target" => target = Some(parse_target(&mut iter)?),
+                        "--target" => target = Some(parse_target(&mut iter, &mut cli)?),
                         _ if text.is_none() => text = Some(next),
                         other => {
                             return Err(format!("unexpected argument `{other}` after send-text"));
@@ -1077,7 +1092,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                             continue;
                         }
                         if arg == "--target" && keys.is_empty() {
-                            target = Some(parse_target(&mut iter)?);
+                            target = Some(parse_target(&mut iter, &mut cli)?);
                             continue;
                         }
                         if wait.take(&arg, &mut iter, "send-keys")?
@@ -1126,7 +1141,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                         if target.is_some() {
                             return Err("send-mouse --target specified more than once".to_string());
                         }
-                        target = Some(parse_target(&mut iter)?);
+                        target = Some(parse_target(&mut iter, &mut cli)?);
                         continue;
                     }
                     if wait.take(&arg, &mut iter, "send-mouse")?
@@ -1367,7 +1382,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 while let Some(arg) = iter.next() {
                     match arg.as_str() {
                         "--target" => {
-                            if target.replace(parse_target(&mut iter)?).is_some() {
+                            if target.replace(parse_target(&mut iter, &mut cli)?).is_some() {
                                 return Err("status --target specified more than once".to_string());
                             }
                         }
@@ -1645,7 +1660,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                 }));
             }
             "split" => {
-                let (command, output_format) = parse_new_pane(iter.by_ref(), "split")?;
+                let (command, output_format) = parse_new_pane(iter.by_ref(), "split", &mut cli)?;
                 return Ok(ParsedCli::Control(ControlCli {
                     config_path: cli.config_path.clone(),
                     endpoint: control_endpoint(&cli, socket, &command)?,
@@ -1746,7 +1761,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                         continue;
                     }
                     match next.as_str() {
-                        "--target" => target = Some(parse_target(&mut iter)?),
+                        "--target" => target = Some(parse_target(&mut iter, &mut cli)?),
                         "--scale" => scale = Some(parse_capture_scale(&mut iter)?),
                         "--image-pixels" => image_pixels = true,
                         "--render" => {
@@ -1991,8 +2006,17 @@ fn take_launch_option(
 /// The pane id after a `--target` flag, shared by every control command that accepts one.
 pub(super) fn parse_target(
     iter: &mut impl Iterator<Item = String>,
+    cli: &mut CliArgs,
 ) -> std::result::Result<crate::pane::id::PaneId, String> {
     let value = require_value(iter, "--target requires a pane id")?;
+    if cli.target_self {
+        return Err("--target specified more than once".into());
+    }
+    if value == "self" {
+        // The endpoint, never a magic pane number on the wire, identifies this selector.
+        cli.target_self = true;
+        return Ok(0);
+    }
     value
         .parse()
         .map_err(|_| "--target requires a numeric pane id".to_string())
@@ -2303,6 +2327,7 @@ fn parse_args_json(text: String) -> std::result::Result<serde_json::Value, Strin
 fn parse_new_pane(
     mut iter: impl Iterator<Item = String>,
     verb: &str,
+    cli: &mut CliArgs,
 ) -> std::result::Result<(control::ControlCommand, Option<ListFormat>), String> {
     let mut command = None;
     let mut argv = None;
@@ -2322,13 +2347,7 @@ fn parse_new_pane(
             "--" if !passthrough => passthrough = true,
             "--focus" if !passthrough => focus = true,
             "--target" if !passthrough && target.is_none() => {
-                let value =
-                    require_value(&mut iter, &format!("{verb} --target requires a pane id"))?;
-                target = Some(
-                    value
-                        .parse()
-                        .map_err(|_| format!("{verb} --target requires a numeric pane id"))?,
-                );
+                target = Some(parse_target(&mut iter, cli)?);
             }
             "--target" if !passthrough => {
                 return Err(format!("{verb} --target specified more than once"));
@@ -2445,10 +2464,11 @@ fn parse_new_pane(
 
 /// `agents launch <ID>` with `split`'s placement flags: the agent, and the pane to put it in.
 fn parse_agent_launch(
+    cli: &mut CliArgs,
     args: impl Iterator<Item = String>,
 ) -> std::result::Result<(String, control::ControlCommand, Option<ListFormat>), String> {
     const VERB: &str = "agents launch";
-    let (mut pane, output_format) = parse_new_pane(args, VERB)?;
+    let (mut pane, output_format) = parse_new_pane(args, VERB, cli)?;
     let control::ControlCommand::NewPane { command, argv, .. } = &mut pane else {
         unreachable!("parse_new_pane gives a new-pane");
     };
@@ -2489,15 +2509,20 @@ pub(super) fn control_endpoint(
     if let Some(offender) = offender {
         return Err(format!("{offender} does not apply to control commands"));
     }
-    if cli.here {
+    if cli.here || cli.target_self {
         if cli.attach_session.is_some()
             || cli.remote.is_some()
             || cli.peer.is_some()
             || socket.is_some()
         {
-            return Err(
-                "--here cannot be combined with --session, --remote, --peer or --socket".into(),
-            );
+            let option = if cli.target_self {
+                "--target self"
+            } else {
+                "--here"
+            };
+            return Err(format!(
+                "{option} cannot be combined with --session, --remote, --peer or --socket"
+            ));
         }
         // A UI-only command goes to the UI showing the caller's session, when one does.
         if let Some(reason) = crate::session::server::session_control_unsupported(command)
@@ -2505,7 +2530,11 @@ pub(super) fn control_endpoint(
         {
             return Err(reason.to_string());
         }
-        return Ok(ControlEndpoint::Here);
+        return Ok(if cli.target_self {
+            ControlEndpoint::HereSelf
+        } else {
+            ControlEndpoint::Here
+        });
     }
     if cli.remote.is_some() && cli.peer.is_some() {
         return Err("--peer and --remote cannot be combined".to_string());
@@ -2835,6 +2864,36 @@ mod tests {
         assert!(
             parse_cli_args(vec!["update".into(), "--rollback".into(), "--check".into()]).is_err()
         );
+    }
+
+    #[test]
+    fn linked_cli_preserves_session_launch_and_never_resolves_a_foreign_number() {
+        let parse =
+            |args: &[&str]| parse_cli_args(args.iter().map(|arg| arg.to_string()).collect());
+        let target = expect_run(parse(&["linked", "--read-only"]).unwrap());
+        assert_eq!(target.attach_session.as_deref(), Some("linked"));
+        assert!(parse(&["--session", "work", "linked", "add", "--target", "2"]).is_err());
+        assert!(parse(&["--session", "work", "linked", "save", "watch"]).is_err());
+        let reference = r#"{"session_instance":"other","pane_id":2,"generation":5,"launch":6}"#;
+        let ParsedCli::Control(save) = parse(&[
+            "--session",
+            "work",
+            "linked",
+            "save",
+            "watch",
+            "--ref",
+            reference,
+        ])
+        .unwrap() else {
+            panic!("expected control request");
+        };
+        assert_eq!(
+            serde_json::to_value(save.request.command).unwrap(),
+            serde_json::json!({
+                "cmd":"linked","operation":{"op":"save","name":"watch","links":[{"session_instance":"other","pane_id":2,"generation":5,"launch":6}]}
+            })
+        );
+        assert!(parse(&["linked", "add", "--target", "2", "--ref", reference]).is_err());
     }
 
     #[test]

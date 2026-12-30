@@ -228,7 +228,7 @@ mod tests {
         )
         .unwrap();
         let mut pane = super::super::tests::test_pane(1);
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         server.panes.insert(3, pane);
         let mut seen = Vec::new();
         echoed(&received, &mut seen, Some(b"ready"), Duration::from_secs(1));
@@ -295,7 +295,7 @@ mod tests {
         .unwrap();
         let mut pane = super::super::tests::test_pane(1);
         pane.screen_mut().process_bytes(b"\x1b[?1000h\x1b[?1006h");
-        pane.pty = Some(pty);
+        pane.pty = Some(pty.into());
         server.panes.insert(3, pane);
         let (attached_id, attached_stream) = super::super::tests::attach_client(&mut server);
         (server, received, attached_id, attached_stream)

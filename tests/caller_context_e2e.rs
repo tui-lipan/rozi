@@ -40,6 +40,7 @@ fn cli() -> Command {
     for key in [
         "ROZI",
         "ROZI_PANE",
+        "ROZI_PANE_UUID",
         "ROZI_SESSION_INSTANCE",
         "ROZI_CONFIG",
         "ROZI_EXTENSION",
@@ -127,6 +128,36 @@ fn caller_identity_and_here_work_without_a_ui_and_reject_stale_hints() {
         own_capture["id"], pane["id"],
         "an omitted pane target means the caller in a many-pane session"
     );
+    let explicit_self = data(
+        caller()
+            .args(["capture-pane", "--target", "self"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(explicit_self["id"], pane["id"]);
+    // A vanished transfer route cannot fall back to the original, still live pane.
+    let retired = caller()
+        .env("ROZI_PANE_UUID", "feed".repeat(8))
+        .args(["capture-pane", "--target", "self"])
+        .output()
+        .unwrap();
+    assert!(!retired.status.success());
+    assert!(String::from_utf8_lossy(&retired.stderr).contains("no longer registered"));
+    // An explicit session command has no dependence on that retired caller.
+    let directed = data(
+        caller()
+            .env("ROZI_PANE_UUID", "feed".repeat(8))
+            .args([
+                "--session",
+                server.session(),
+                "capture-pane",
+                "--target",
+                &id,
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(directed["id"], pane["id"]);
     let recordings = tempfile::tempdir().unwrap();
     let recording = data(
         caller()
@@ -153,6 +184,29 @@ fn caller_identity_and_here_work_without_a_ui_and_reject_stale_hints() {
     );
     let listed = data(caller().args(["--here", "list-panes"]).output().unwrap());
     assert_eq!(listed[0]["session"], server.session());
+    assert!(
+        !caller()
+            .args([
+                "--session",
+                other.session(),
+                "pane",
+                "close",
+                "--target",
+                "self"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !cli()
+            .args(["capture-pane", "--target", "self"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
     let stale = data(
         caller()
             .env("ROZI_PANE", u32::MAX.to_string())
@@ -637,6 +691,7 @@ fn server_panes_never_inherit_the_starting_panes_rozi_environment() {
     rozi::test_support::isolate_user_dirs();
     let planted = [
         ("ROZI_PANE", "4242"),
+        ("ROZI_PANE_UUID", "planted-id"),
         ("ROZI_SESSION_INSTANCE", "planted-instance"),
         ("ROZI_SOCKET", "/planted/ui.sock"),
         ("ROZI_BIN", "/planted/rozi"),
@@ -652,6 +707,7 @@ fn server_panes_never_inherit_the_starting_panes_rozi_environment() {
         command.env(key, value);
     }
     let env = headless_pane_environment("inherited-env", command);
+    assert_eq!(env["ROZI_PANE_UUID"].len(), 32);
     assert_eq!(env.get("ROZI").map(String::as_str), Some("1"));
     for (key, value) in planted {
         assert_ne!(

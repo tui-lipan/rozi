@@ -55,6 +55,7 @@ pub enum Action {
     ToggleMinimizeAll,
     ToggleFullscreen,
     RenamePane,
+    MovePaneToSession,
     RenameWorkspace,
     Paste,
     Zoom(WindowZoom),
@@ -96,6 +97,9 @@ pub enum Action {
     /// Walk this client's focus history forward (true) or back.
     Jump(bool),
     OpenPorts,
+    LinkPane,
+    GoToLinkedSource,
+    OpenLinkedWorkspace,
     /// The global Agents view: every agent this client knows about, here and on every connected
     /// host, with `Enter` landing on the one under the cursor.
     OpenAgentPicker,
@@ -259,6 +263,7 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::ToggleMinimizeAll,
     Action::ToggleFullscreen,
     Action::RenamePane,
+    Action::MovePaneToSession,
     Action::RenameWorkspace,
     Action::Paste,
     Action::Zoom(WindowZoom::In),
@@ -294,6 +299,9 @@ const BINDABLE_ACTIONS: &[Action] = &[
     Action::Jump(false),
     Action::Jump(true),
     Action::OpenPorts,
+    Action::LinkPane,
+    Action::GoToLinkedSource,
+    Action::OpenLinkedWorkspace,
     Action::OpenAgentPicker,
     Action::OpenAgentConversations,
     Action::OpenAgentPeers,
@@ -433,6 +441,7 @@ impl Action {
             Action::ToggleMinimizeAll => "toggle-minimize-all",
             Action::ToggleFullscreen => "toggle-fullscreen",
             Action::RenamePane => "rename-pane",
+            Action::MovePaneToSession => "move-pane-to-session",
             Action::RenameWorkspace => "rename-workspace",
             Action::Paste => "paste",
             Action::Zoom(WindowZoom::In) => "zoom-in",
@@ -468,6 +477,9 @@ impl Action {
             Action::Jump(false) => "jump-back",
             Action::Jump(true) => "jump-forward",
             Action::OpenPorts => "ports",
+            Action::LinkPane => "link-pane",
+            Action::GoToLinkedSource => "go-to-linked-source",
+            Action::OpenLinkedWorkspace => "linked-workspace",
             Action::OpenAgentPicker => "agents",
             Action::OpenAgentConversations => "agent-conversations",
             Action::OpenAgentPeers => "agent-peers",
@@ -587,6 +599,7 @@ impl Action {
             Action::OpenAgentConversations => {
                 Some(crate::session::protocol::Capability::AgentRequestUpdates)
             }
+            Action::MovePaneToSession => Some(crate::session::protocol::Capability::PaneTransfer),
             Action::OpenSharing => Some(crate::session::protocol::Capability::SessionSharing),
             // An older server drops the flag, so the pane would come straight back.
             Action::MinimizePane | Action::RestoreMinimized | Action::ToggleMinimizeAll => {
@@ -646,6 +659,9 @@ impl Action {
             | Action::PreviousSession
             | Action::Jump(_)
             | Action::OpenPorts
+            | Action::LinkPane
+            | Action::GoToLinkedSource
+            | Action::OpenLinkedWorkspace
             | Action::OpenAgentPicker
             | Action::OpenAgentPeers
             | Action::FocusNextAgentNeedingAttention

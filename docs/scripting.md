@@ -16,9 +16,10 @@ variables:
 | --- | --- |
 | `ROZI_BIN` | The path of the running `rozi` executable. |
 | `ROZI_SOCKET` | How to reach the rozi window this pane belongs to. The CLI reads it for you. |
-| `ROZI_PANE` | The id of the pane the script runs in, when there is one. |
+| `ROZI_PANE` | Pane number at launch. Use `--target self` to follow a move. |
 | `ROZI_TERMINAL` | `1` when the script's terminal is a rozi pane. |
-| `ROZI_SESSION_INSTANCE` | Which running session the pane belongs to, as an opaque id. The CLI reads it for you. Empty in a scratch or popup pane. |
+| `ROZI_PANE_UUID` | Stable identity of a running pane that can move between sessions. |
+| `ROZI_SESSION_INSTANCE` | Opaque id of the session that launched the pane. The CLI reads it for you. Empty in a scratch or popup pane. |
 | `TUI_LIPAN_PANE` | Private socket path for [local app rendering](layouts-and-panes.md#native-applications-in-rozi-desktop) in ordinary Unix panes. Leave it scoped to the pane. |
 
 Prefer `ROZI_BIN` so the script uses the same version of rozi that is running:
@@ -169,7 +170,9 @@ rozi --session dev capture-pane --target 3 --scrollback full --format text
 ```
 
 With `--session`, always name the pane with `--target`; the script's own `ROZI_PANE` belongs to a
-different session. A pane addressing its own session passes `--target "$ROZI_PANE"`. Commands that
+different session. For the calling pane itself use `--target self` without `--session`.
+The server gives a movable pane a stable `ROZI_PANE_UUID`. Its original pane number may
+belong to another program after a [move](control.md#move-between-sessions). Commands that
 need a screen — `focus`, `run-action`, `notify`, `pick`, `prompt`, and switching workspaces —
 say so instead of running. Add `--remote <HOST>` to reach a session on another machine. See
 [Two endpoints](control.md#two-endpoints).

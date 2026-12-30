@@ -407,8 +407,8 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
   or ask again. A late explicit reply still counts in either case. Check `delivery`
   in JSON for `typed`, `shown` (id seen on screen), or `read` (acknowledged by the agent).
 - **Now.** `--now` types the request in at once, even while the agent works or answers another
-  request; Claude Code, Codex, and Antigravity take it as a follow-up. Use it for an addendum to
-  work already under way. It is refused while the agent shows a dialog, someone is typing into
+  request. Check for `"follow_ups": true` in `agents list --format json` before sending an addendum
+  to work already under way. It is refused while the agent shows a dialog, someone is typing into
   its pane, or its prompt holds unsent text; ask again later, or without `--now` to queue it.
 - Without `--wait`, `ask` returns the request and its `id` at once; `rozi agents await <ID>
   --timeout <DUR>` waits for it later. A timeout leaves the request in place, so await again.

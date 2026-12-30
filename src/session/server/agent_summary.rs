@@ -80,13 +80,7 @@ impl SessionServer {
             if pane.exited.is_some() {
                 continue;
             }
-            let pane_ref = protocol::PaneRef {
-                session_instance: self.instance_id.clone(),
-                pane_id: *id,
-                generation: pane.generation,
-            };
-            let runtimes =
-                protocol::effective_agent_runtimes(&pane.runtime, &pane.agent.records(pane_ref));
+            let runtimes = self.agent_runtimes_for(*id, pane);
             let title = pane.effective_title();
             for runtime in
                 crate::control::AgentListing::Conversations.runtimes(runtimes, &pane.runtime.rows)
@@ -119,6 +113,7 @@ impl SessionServer {
                     held: runtime.held,
                     awaiting: runtime.awaiting,
                     helper: runtime.helper,
+                    follow_ups: runtime.follow_ups,
                     changed_at: pane.agent.summary_changed_at,
                     handle: runtime.handle,
                     numbered: false,

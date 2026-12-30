@@ -201,6 +201,13 @@
             "null"
           ]
         },
+        "follow_ups": {
+          "description": "Whether the agent accepts mid-turn input, according to the server's definition.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "handle": {
           "description": "What other agents and `--target` call this agent, such as `codex-2`; written\n`rozi:codex-2` in free text. Absent from a session that predates handles.",
           "type": [
@@ -1009,6 +1016,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "follow_ups": {
+          "description": "Whether the agent accepts mid-turn input, according to the server's definition.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "handle": {
           "description": "The agent's handle, such as `codex-2`, written `rozi:codex-2` in free text. Absent from\nservers that predate handles, and for a moment after an agent is first seen.",
@@ -7411,6 +7425,13 @@
           "description": "The branch checked out where the agent works.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "follow_ups": {
+          "description": "Whether the agent accepts mid-turn input, according to the server's definition.",
+          "type": [
+            "boolean",
             "null"
           ]
         },

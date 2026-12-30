@@ -1638,6 +1638,7 @@ fn list_agents(
                     held: runtime.held,
                     awaiting: runtime.awaiting,
                     helper: runtime.helper,
+                    follow_ups: runtime.follow_ups,
                     cwd: crate::session::protocol::occupant_cwd(
                         &pane.terminal.published_rows,
                         runtime.reference.slot.as_ref(),

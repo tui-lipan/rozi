@@ -105,6 +105,7 @@ pub(crate) struct GlobalAgentRow {
     pub awaited_replies: Option<u32>,
     /// Another agent's request started its current or latest run.
     pub helper: bool,
+    pub follow_ups: Option<bool>,
     /// The time the row shows, by the Agents tab's rule: how long a working or blocked state has
     /// held, what a finished run cost, and nothing for an idle agent. See
     /// [`crate::view::sidebar::agents::elapsed`].
@@ -480,6 +481,7 @@ fn summary_row(
         finished_unseen: state.agent_attention.summary_finished_unseen(agent),
         awaited_replies: agent.awaited_replies(),
         helper: agent.helper,
+        follow_ups: agent.follow_ups,
         elapsed: None,
         project: checkout.map(|checkout| project_name(checkout.repository_root())),
         branch: checkout.and_then(|checkout| checkout.branch.clone()),
@@ -670,6 +672,7 @@ fn live_attachment_rows(
             finished_unseen: row.finished_unseen,
             awaited_replies: row.awaited_replies,
             helper: row.helper,
+            follow_ups: row.follow_ups,
             elapsed,
             project,
             branch,
@@ -716,6 +719,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            follow_ups: None,
             seen: None,
             changed_at: 0,
             handle: None,
@@ -1024,6 +1028,7 @@ mod tests {
             handle: None,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
             task: Some("fix login redirect".into()),
             screen_title: None,
             host: None,
@@ -1076,6 +1081,7 @@ mod tests {
             handle: None,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
         };
         assert_eq!(
             row_project(&agent_row),

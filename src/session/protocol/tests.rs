@@ -1429,6 +1429,7 @@ fn a_closed_vocabulary_on_the_wire_reads_a_newer_value_neutrally() {
         held: 0,
         awaiting: 0,
         helper: false,
+        follow_ups: None,
         seen: None,
         source: AgentAuthority::Reported,
         handle: None,

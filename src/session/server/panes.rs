@@ -1306,11 +1306,7 @@ impl SessionServer {
             pane_id: id,
             generation: pane.generation,
             scrollback: pane.scrollback,
-            agents: pane.agent.records(protocol::PaneRef {
-                session_instance: self.instance_id.clone(),
-                pane_id: id,
-                generation: pane.generation,
-            }),
+            agents: self.agent_records(owner, id),
             cols: pane.cols,
             rows: pane.rows,
             fit: pane.wire_fit(),

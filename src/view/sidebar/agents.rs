@@ -58,6 +58,7 @@ pub(crate) struct AgentRow {
     pub awaited_replies: Option<u32>,
     /// See [`crate::session::protocol::AgentRecord::helper`].
     pub helper: bool,
+    pub follow_ups: Option<bool>,
 }
 
 /// A row's identity within a pane that publishes several agents or activities.
@@ -490,6 +491,7 @@ pub(crate) fn attachment_agent_rows(
                                 handle,
                                 awaited_replies,
                                 helper,
+                                follow_ups: runtime.and_then(|runtime| runtime.follow_ups),
                             }
                         })
                 })
@@ -580,6 +582,7 @@ fn command_row(
         handle: None,
         awaited_replies: None,
         helper: false,
+        follow_ups: None,
     })
 }
 
@@ -3205,6 +3208,7 @@ mod tests {
             handle: None,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
         };
         // A live state reports how long it has held, and keeps advancing.
         assert_eq!(
@@ -3285,6 +3289,7 @@ mod tests {
             handle: None,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
         };
         assert_eq!(row_duration(&row), None);
     }
@@ -3451,6 +3456,7 @@ mod tests {
             handle: None,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
         };
         let child = ClusterChild {
             label: "a task title long enough to fill the sidebar".into(),
@@ -3518,6 +3524,7 @@ mod tests {
             handle: None,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
         };
         let later = member(2, None);
         let titled = member(0, Some("✳ fix login"));

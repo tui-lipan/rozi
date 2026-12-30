@@ -732,6 +732,7 @@ impl AgentScratch {
                 held: tracked.held,
                 awaiting: tracked.awaiting,
                 helper: tracked.helper,
+                follow_ups: None,
                 request_task: tracked.request_task.clone(),
                 task_updated_at_unix_ms: tracked.task_updated_at_unix_ms,
                 handle: tracked.handle.clone(),
@@ -1332,11 +1333,20 @@ impl SessionServer {
         let Some(pane) = self.pane(owner, pane_id) else {
             return Vec::new();
         };
-        pane.agent.records(protocol::PaneRef {
+        let mut records = pane.agent.records(protocol::PaneRef {
             session_instance: self.instance_id.clone(),
             pane_id,
             generation: pane.generation,
-        })
+        });
+        for record in &mut records {
+            let tracked = &pane.agent.references[&record.reference.slot];
+            record.follow_ups = self
+                .settings
+                .agents
+                .by_id(&tracked.identity)
+                .map(|agent| agent.follow_ups);
+        }
+        records
     }
 
     /// Mark finished runs of `reference` as looked at, returning the resulting `(seen, noticed)`
@@ -2326,35 +2336,49 @@ impl SessionServer {
         if agents == self.settings.agents {
             return;
         }
-        self.settings.agents = agents;
+        let previous = std::mem::replace(&mut self.settings.agents, agents);
         let tracks_snapshot_agents = self.settings.resurrect
             && self.settings.resurrect_agents != crate::config::RestoreMode::Never;
-        // Captured before clearing `detected_agent`, so a catalog reload that stops recognizing an
+        // Captured before resetting detection, so a catalog reload that stops recognizing an
         // agent still dirties a clean snapshot carrying a row-derived resume target.
         let mut previous_resumes = Vec::new();
         for (&id, pane) in &mut self.panes {
             if tracks_snapshot_agents {
                 previous_resumes.push((id, super::resurrect::resume_target(pane)));
             }
-            pane.agent.clear_runtime_identity();
+            // Keep the old runtime and references as the baseline. Observation reconciles
+            // occupants that actually changed and keeps surviving agents' run histories.
+            let changed_at = pane.agent.summary_changed_at;
             pane.agent.reset_detection();
+            pane.agent.summary_changed_at = changed_at;
             // Whatever is named next was running before this reload; holding back its work as a
             // launch would end a run in flight.
             pane.agent.adopting = true;
-            pane.runtime.detected_agent = None;
         }
         let mut scan = LazyProcessScan::default();
-        // Every pane, not only the ones with a live PTY the way [`Self::poll_pane_runtime`] does.
-        // The loop above already cleared each pane's held agent, so a pane skipped here would keep
-        // that clearing server-side while its clients went on showing the identity it used to have.
-        // A recompute only broadcasts when something actually changed, so the extra panes are free.
+        let support =
+            |catalog: &AgentCatalog, id: &str| catalog.by_id(id).map(|agent| agent.follow_ups);
         let panes: Vec<_> = self
             .panes
             .iter()
-            .map(|(&id, pane)| (id, pane.generation))
+            .map(|(&id, pane)| (id, pane.generation, pane.runtime.sequence))
             .collect();
-        for (id, generation) in panes {
+        for (id, generation, sequence) in panes {
             self.sync_pane_runtime_inner(None, id, generation, true, &mut scan);
+            // A runtime change already sent the new records. A definition-only change
+            // needs its own sequence so attached clients accept the update.
+            let pane = self.panes.get_mut(&id).unwrap();
+            if pane.runtime.sequence == sequence
+                && pane.agent.references.values().any(|tracked| {
+                    support(&previous, &tracked.identity)
+                        != support(&self.settings.agents, &tracked.identity)
+                })
+            {
+                pane.runtime.sequence = sequence.wrapping_add(1);
+                let state = pane.runtime.clone();
+                let message = self.finish_pane_runtime_change(None, id, generation, state, None);
+                self.broadcast_control(&message);
+            }
         }
         if previous_resumes.into_iter().any(|(id, before)| {
             self.panes

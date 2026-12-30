@@ -178,6 +178,9 @@ pub struct AgentRecord {
     /// Another agent's request started the agent's current run, or its latest one while it rests.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
+    /// Whether the agent accepts mid-turn input, according to the server's definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<bool>,
     /// The most recently delivered request's task label, while no newer published row task has
     /// superseded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,6 +304,7 @@ impl From<AgentRef> for AgentRecord {
             held: 0,
             awaiting: 0,
             helper: false,
+            follow_ups: None,
             request_task: None,
             task_updated_at_unix_ms: None,
             handle: None,
@@ -358,6 +362,9 @@ pub struct AgentRuntime {
     /// [`AgentRecord::helper`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
+    /// Whether the agent accepts mid-turn input, according to the server's definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<bool>,
     #[serde(deserialize_with = "super::tolerant::deserialize")]
     #[cfg_attr(feature = "schema-gen", schemars(with = "AgentAuthority"))]
     pub source: AgentAuthority,
@@ -682,6 +689,7 @@ pub fn effective_agent_runtimes(
                 held: record.held,
                 awaiting: record.awaiting,
                 helper: record.helper,
+                follow_ups: record.follow_ups,
                 source: occupant.source,
                 handle: record.handle.clone(),
             })
@@ -1026,6 +1034,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            follow_ups: None,
             seen: None,
             source: AgentAuthority::Published,
             handle: None,

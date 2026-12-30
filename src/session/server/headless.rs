@@ -1939,6 +1939,7 @@ impl SessionServer {
                     held: runtime.held,
                     awaiting: runtime.awaiting,
                     helper: runtime.helper,
+                    follow_ups: runtime.follow_ups,
                     cwd: protocol::occupant_cwd(
                         &pane.runtime.rows,
                         runtime.reference.slot.as_ref(),
@@ -4859,6 +4860,26 @@ mod tests {
             messages.as_slice(),
             [(Target::Sender, ServerMessage::Error { code, .. })] if code == crate::session::protocol::PROTOCOL_MISMATCH_ERROR_CODE
         ));
+    }
+
+    #[test]
+    fn follow_ups_use_the_session_definition() {
+        let mut server = SessionServer::new_named("dev");
+        pane_with_agent(&mut server, 7);
+        assert_eq!(server.agent_summaries()[0].follow_ups, Some(true));
+        server.settings.agents = super::super::tests::catalog_from(
+            r#"[[agents]]
+            id = "claude"
+            match = { names = ["claude"] }
+            follow_ups = false"#,
+        );
+        let (listed, _) = control(&mut server, ControlCommand::AgentsList);
+        assert_eq!(listed.data.unwrap()[0]["follow_ups"], false);
+        assert_eq!(
+            server.pane_metadata(None, 7).unwrap().agents[0].follow_ups,
+            Some(false)
+        );
+        assert_eq!(server.agent_summaries()[0].follow_ups, Some(false));
     }
 
     /// A script that was not watching still learns a run ended, from the session endpoint alone.

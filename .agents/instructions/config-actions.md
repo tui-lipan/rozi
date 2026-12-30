@@ -4,6 +4,8 @@
 
 - Define `Action`, `Action::id()` and `BINDABLE_ACTIONS` in [input/mod.rs](../../src/input/mod.rs).
   Add labels, groups and defaults to [BUILTIN_COMMANDS](../../src/commands/catalog.rs).
+  Entries sit in `CommandGroup` order, which Commands and Keybindings display. The which-key strip
+  truncates, so it ranks groups separately in `section_priority`.
   `cargo test --lib every_bindable_action_has_exactly_one_builtin_command` checks parity.
   Keep binding resolution and availability in [the registry](../../src/commands/registry.rs)
   for Help and palettes. Parse `[keys]` run/send commands in [config/input.rs](../../src/config/input.rs).
@@ -11,11 +13,13 @@
   modifier. A key that needs no prefix, such as `Shift+PageUp`, is a literal chord from
   `binding_exprs` (see `scroll_binding` and `zoom_bindings`). Adding a bound action changes the
   row count `help_filter_uses_picker_style_body_chrome` expects.
-- Every bindable action appears in the Keybindings dialog (`Ctrl+A ?`). Its Global, Modes, Unbound
+- Every bindable action appears in the Keybindings dialog (`Ctrl+B ?`). Its Global, Modes, Unbound
   and All tabs show and change every key and write `[keys]`. A command with no default key is
   found and bound there, so it needs no palette row to be discoverable.
-- The palette lists a built-in only with `palette: true` in the catalog. Toggles and preferences
-  stay behind **Settings…**, whose aliases in `command_palette_aliases` answer their names, and
+- A catalog entry's `PaletteListing` says where the palette offers it. `Listed` is a row while
+  browsing. `SearchOnly` is a row only once the user types, for a family too large to browse such as
+  the four swaps. `Hidden` is never a row. `palette_listing` covers the generated `workspace.*` ids,
+  which `Action::from_id` cannot resolve. Preferences stay behind **Settings…**, whose aliases in `command_palette_aliases` answer their names, and
   `preferences_are_grouped_behind_settings` enforces it. When the palette shows a row, use the
   narrowest of the registry's three rules:
   - `command_available` disables the action itself. Its key no longer matches and falls through

@@ -2557,9 +2557,13 @@ mod tests {
     fn branch_chooser_rejects_checked_out_branches_and_previews_available_ones() {
         crate::test_support::on_large_stack(|| {
             use crate::git::worktrees::WorktreeBranch;
+            use tui_lipan::{KeyCode, KeyEvent, KeyMods};
             let (mut backend, outbound) = reads_backend();
             backend.dispatch(Msg::WorktreeNew).unwrap();
-            backend.dispatch(Msg::WorktreeBranchesOpen).unwrap();
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('b'), KeyMods::CTRL))
+                .expect("the form owns Ctrl+B while the global prefix is inactive");
             let id = backend
                 .state()
                 .worktree_picker

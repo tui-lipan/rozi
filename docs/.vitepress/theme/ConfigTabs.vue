@@ -47,13 +47,13 @@ geometry_ms = 220`,
 [keys]
 copy-mode = "b"                       # replace a default
 search = "scheme:ctrl-f"              # still follows the prefix scheme
-save-profile = ["ctrl-a z", "alt-z"]
+save-profile = ["ctrl-b z", "alt-z"]
 spawn = { add = "super-enter" }       # keep the defaults as well
 scratchpad = []                       # unbind it entirely
 
 g = { run = "lazygit", label = "Git UI", keep_open = false }
 alt-t = { run = "btop" }
-"ctrl-a e" = { send = "ls -la\\n" }
+"ctrl-b e" = { send = "ls -la\\n" }
 u = { exec = "rozi run-action toggle-float" }
 f = { popup = "fzf", label = "Find" }`,
   },

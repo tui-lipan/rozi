@@ -512,8 +512,8 @@ function say(text: string) {
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 const WORDS: Record<string, string> = {
   ghostty: "Ghostty draws the window. rozi runs the panes.",
-  exit: "No need. Ctrl+A d detaches, and a named session keeps running.",
-  tmux: "Muscle memory? Set [input] prefix = \"ctrl-b\". We won't tell.",
+  exit: "No need. Ctrl+B d detaches, and a named session keeps running.",
+  tmux: "Muscle memory? Ctrl+B works here too.",
 };
 let keys: string[] = [];
 function setParty(on: boolean) {

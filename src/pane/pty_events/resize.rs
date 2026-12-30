@@ -25,6 +25,15 @@ pub(crate) fn handle_pane_resize(
     // (scratch/popup) do not affect canonical shared sizing, so their owner may resize them.
     let local = crate::pane::lifecycle::pane_is_local(&ctx.state, id);
     if follower_resize_is_suppressed(&ctx.state, local) {
+        // Hold the size in case control follows. A session switched back to draws its first frame
+        // before the server answers the request for control, and that frame's report is the only
+        // one an unchanged viewport makes. See [`publish_controller_geometry`].
+        if find_pane_mut(&mut ctx.state, id).is_some() {
+            ctx.state
+                .current_mut()
+                .pending_resizes
+                .insert((false, id), (cols.max(1), rows.max(1)));
+        }
         return Update::none();
     }
     if let Some(update) = resize_scratch_pane(ctx, id, cols, rows) {
@@ -195,6 +204,7 @@ fn panes_arranged_elsewhere(state: &crate::state::State) -> Vec<crate::pane::id:
 /// A follower never reports shared pane sizes, and the widget reports a viewport only when it
 /// changes. So a client that takes control of panes whose grid already matches its own would never
 /// tell the server its cell size, and the PTYs would keep the previous controller's pixel geometry.
+/// A viewport reported while following is pending and wins over the size the program has now.
 /// A spatial tile always returns to its place's grid, even if a legacy controller sized it
 /// as a Grid pane and this client never mounts it, e.g. while in overview.
 pub(crate) fn publish_controller_geometry(ctx: &mut Context<AppRoot>) {

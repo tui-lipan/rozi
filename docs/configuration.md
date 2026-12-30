@@ -223,7 +223,7 @@ instead on Linux with a systemd user session.
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `modifier` | string | `"alt"` | `"alt"` or `"super"`. `option` and `mod` are aliases for Alt; `cmd`, `command`, `meta`, `logo`, `win`, and `windows` are aliases for Super. |
-| `prefix` | string | `"ctrl-a"` | One key step in [config key syntax](keybindings.md#key-notation), such as `"ctrl-b"`. |
+| `prefix` | string | `"ctrl-b"` | One key step in [config key syntax](keybindings.md#key-notation), such as `"ctrl-a"`. |
 | `modifier_shortcuts` | bool | `true` | Mirrors the generated prefix bindings onto held-modifier chords. |
 | `which_key` | string | `"short"` | Delay before the which-key strip appears: `"off"`, `"instant"`, `"short"` (500 ms), or `"long"` (1000 ms). |
 | `scroll_multiplier` | integer | `3` | Multiplies the wheel scrolling your terminal sends in panes and scrollable lists, `1` to `50`. It stacks with the terminal's own multiplier. |
@@ -328,7 +328,8 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, window padding, effects, rounded tiles, and floating opacity changes apply immediately.
+height adjustment. Font, background opacity, window padding, effects, rounded tiles,
+floating opacity and native pane permissions apply immediately.
 Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
@@ -345,6 +346,8 @@ Relaunch for the other desktop settings.
 | `translucent_cells` | string | `"surfaces"` | Which cell backgrounds `background_opacity` reaches. `"window-background"` uses only the window background color. `"surfaces"` adds colors close to it, such as panels, selections and diff tints. Accent colors stay opaque so text on highlights, pills and title bars stays readable. `"all"` covers every cell background. Text stays opaque. Blocks, half blocks and powerline caps follow the surface they belong to. Relaunch to apply it. |
 | `window_padding` | `[horizontal, vertical]` | `[0, 0]` | Logical-pixel padding around the terminal grid. Applies immediately. |
 | `bold_is_bright` | bool | `false` | Use bright ANSI palette slots for bold text in standard colors. Relaunch to apply it. |
+| `native_pane_accessibility` | bool | `false` | Let [trusted local native apps](layouts-and-panes.md#native-applications-in-rozi-desktop) share a read-only outline of visible controls with assistive technology. |
+| `native_pane_drag_and_drop` | bool | `false` | Send text or local file paths and the drop position to a visible native app that accepts direct drops. Requires `[clipboard].drag_and_drop`. |
 | `window_size` | `[columns, rows]` | unset | By default, rozi starts at `100×32` cells and remembers the last window size and position where supported. Set two positive values to start at a fixed size in cells on every launch. |
 
 On Windows 11 the caption tracks the current Rozi background. On Wayland, the launcher and
@@ -1299,7 +1302,7 @@ rows = 20
 
 Run `rozi extensions check <path>` to see the settings an extension declares and their defaults.
 
-Extension commands may suggest a default key after the prefix and `x` — `Ctrl+A`, then `x`, then a
+Extension commands may suggest a default key after the prefix and `x` — `Ctrl+B`, then `x`, then a
 key, with the default prefix. A `[keys]` entry for the command overrides the suggestion.
 
 See [Extensions](extensions.md).
@@ -1367,6 +1370,6 @@ stable ID, so `rozi run-action` cannot call them; use [`[[commands]]`](#commands
 ```toml
 [keys]
 g = { run = "lazygit", label = "Git UI", keep_open = false }
-"ctrl-a e" = { send = "ls -la\n" }
+"ctrl-b e" = { send = "ls -la\n" }
 u = { exec = "rozi run-action toggle-float", label = "Float pane" }
 ```

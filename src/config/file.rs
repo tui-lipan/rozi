@@ -154,6 +154,8 @@ struct DesktopFileConfig {
     translucent_cells: Option<String>,
     window_padding: Option<Vec<u16>>,
     bold_is_bright: Option<bool>,
+    native_pane_accessibility: bool,
+    native_pane_drag_and_drop: bool,
     window_size: Option<Vec<u16>>,
     font: DesktopFontFileConfig,
 }
@@ -1106,6 +1108,8 @@ fn load_config_for_client(
     if let Some(bold_is_bright) = parsed.desktop.bold_is_bright {
         config.desktop_bold_is_bright = bold_is_bright;
     }
+    config.desktop_native_pane_accessibility = parsed.desktop.native_pane_accessibility;
+    config.desktop_native_pane_drag_and_drop = parsed.desktop.native_pane_drag_and_drop;
     if let Some(size) = parsed.desktop.window_size {
         if let [columns, rows] = size.as_slice()
             && *columns > 0
@@ -2285,6 +2289,24 @@ mod file_tests {
     }
 
     #[test]
+    fn desktop_native_pane_permissions_are_separate_opt_ins() {
+        for (settings, accessibility, drops) in [
+            ("", false, false),
+            ("native_pane_accessibility = true", true, false),
+            ("native_pane_drag_and_drop = true", false, true),
+        ] {
+            let text = format!("[desktop]\n{settings}");
+            let loaded = load_config_from_text(&text, Path::new("config.toml"));
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(
+                loaded.config.desktop_native_pane_accessibility,
+                accessibility
+            );
+            assert_eq!(loaded.config.desktop_native_pane_drag_and_drop, drops);
+        }
+    }
+
+    #[test]
     fn desktop_window_options_parse_clamp_and_validate() {
         let loaded = load_config_from_text(
             "[desktop]\nbackground_opacity = 0.85\ntranslucent_cells = \"all\"\nwindow_padding = [12, 8]\nbold_is_bright = true\nwindow_size = [120, 36]",
@@ -2669,7 +2691,7 @@ mod file_tests {
     #[test]
     fn top_level_input_aliases_are_ignored_with_a_warning() {
         let loaded = load_config_from_text(
-            "prefix = \"ctrl-b\"\nmodifier = \"super\"",
+            "prefix = \"ctrl-a\"\nmodifier = \"super\"",
             Path::new("config.toml"),
         );
         assert!(!loaded.rejected);
@@ -4146,7 +4168,7 @@ label = "Nothing"
                 (
                     "spawn".to_string(),
                     Some(super::super::KeyOverrideSpec::replace(
-                        ["enter", "scheme:ctrl-t", "prefix:x", "mod:y", "ctrl-b z"]
+                        ["enter", "scheme:ctrl-t", "prefix:x", "mod:y", "ctrl-a z"]
                             .map(|source| super::super::BindingExpr::parse(source).unwrap())
                             .to_vec(),
                     )),
@@ -4159,7 +4181,7 @@ label = "Nothing"
                     }),
                 ),
             ],
-            prefix: Some(KeyBinding::from_str("ctrl-b").unwrap()),
+            prefix: Some(KeyBinding::from_str("ctrl-a").unwrap()),
             modifier: Some(WmModifier::Super),
             modifier_shortcuts: Some(true),
             ..Default::default()
@@ -4179,13 +4201,13 @@ label = "Nothing"
         assert_eq!(
             resolved(&config, "spawn"),
             [
-                "ctrl+b enter",
+                "ctrl+a enter",
                 "super+enter",
-                "ctrl+b ctrl+t",
+                "ctrl+a ctrl+t",
                 "ctrl+super+t",
-                "ctrl+b x",
+                "ctrl+a x",
                 "super+y",
-                "ctrl+b z"
+                "ctrl+a z"
             ]
         );
         assert!(resolved(&config, "close").ends_with(&["super+q".to_string()]));
@@ -4193,7 +4215,7 @@ label = "Nothing"
 
     #[test]
     fn keymap_edit_clears_prefix_and_modifier_keys() {
-        let source = "[input]\nprefix = \"ctrl-b\"\nmodifier = \"super\"\nmodifier_shortcuts = false\nwhich_key = \"long\"\n";
+        let source = "[input]\nprefix = \"ctrl-a\"\nmodifier = \"super\"\nmodifier_shortcuts = false\nwhich_key = \"long\"\n";
         let text = super::super::apply_keymap_edit(
             source,
             &super::super::KeymapEdit {
@@ -4213,17 +4235,17 @@ label = "Nothing"
     fn half_scheme_forms_follow_only_their_half() {
         let text = "[keys]\nspawn = \"prefix:n\"\nclose = \"mod:q\"\n";
         let default = keymap(text);
-        assert_eq!(resolved(&default, "spawn"), ["ctrl+a n"]);
+        assert_eq!(resolved(&default, "spawn"), ["ctrl+b n"]);
         assert_eq!(resolved(&default, "close"), ["alt+q"]);
 
         let moved = keymap(&format!(
-            "[input]\nprefix = \"ctrl-b\"\nmodifier = \"super\"\n{text}"
+            "[input]\nprefix = \"ctrl-a\"\nmodifier = \"super\"\n{text}"
         ));
-        assert_eq!(resolved(&moved, "spawn"), ["ctrl+b n"]);
+        assert_eq!(resolved(&moved, "spawn"), ["ctrl+a n"]);
         assert_eq!(resolved(&moved, "close"), ["super+q"]);
 
         let mod_off = keymap(&format!("[input]\nmodifier_shortcuts = false\n{text}"));
-        assert_eq!(resolved(&mod_off, "spawn"), ["ctrl+a n"]);
+        assert_eq!(resolved(&mod_off, "spawn"), ["ctrl+b n"]);
         assert!(resolved(&mod_off, "close").is_empty());
         // Turning Mod off keeps the remembered modifier.
         let super_off = keymap("[input]\nmodifier = \"super\"\nmodifier_shortcuts = false\n");
@@ -4247,7 +4269,7 @@ label = "Nothing"
             })
             .collect::<Vec<_>>();
         assert!(
-            bindings.contains(&vec!["ctrl+a g".to_string()]),
+            bindings.contains(&vec!["ctrl+b g".to_string()]),
             "{bindings:?}"
         );
         assert!(
@@ -4279,10 +4301,10 @@ label = "Nothing"
                 .iter()
                 .any(|(first, second)| first == owner || second == owner)
         };
-        let workspace = collision_owners("", "[keys]\nclose = \"ctrl-a 1\"\n");
+        let workspace = collision_owners("", "[keys]\nclose = \"ctrl-b 1\"\n");
         assert!(involves(&workspace, "workspace.switch.1"), "{workspace:?}");
 
-        let forward = collision_owners("", "[keys]\nclose = \"ctrl-a ctrl-a\"\n");
+        let forward = collision_owners("", "[keys]\nclose = \"ctrl-b ctrl-b\"\n");
         assert!(
             involves(&forward, crate::commands::FORWARD_PREFIX_COMMAND_ID),
             "{forward:?}"
@@ -4320,12 +4342,12 @@ label = "Nothing"
     /// both of its chords.
     #[test]
     fn only_new_collisions_block() {
-        let existing = "[keys]\nclose = \"ctrl-b 1\"\ncopy-mode = \"ctrl-b 1\"\n";
+        let existing = "[keys]\nclose = \"ctrl-a 1\"\ncopy-mode = \"ctrl-a 1\"\n";
         assert!(collision_owners(existing, existing).is_empty());
         assert!(
             collision_owners(
                 "[keys]\nclose = \"prefix:1\"\ncopy-mode = \"prefix:1\"\n",
-                "[input]\nprefix = \"ctrl-b\"\n[keys]\nclose = \"prefix:1\"\ncopy-mode = \"prefix:1\"\n",
+                "[input]\nprefix = \"ctrl-a\"\n[keys]\nclose = \"prefix:1\"\ncopy-mode = \"prefix:1\"\n",
             )
             .is_empty()
         );
@@ -4333,15 +4355,15 @@ label = "Nothing"
         // An existing conflict between two commands does not hide a new one on another binding.
         let masked = collision_owners(
             "[keys]\nclose = \"ctrl-x\"\ncopy-mode = \"ctrl-x\"\n",
-            "[keys]\nclose = [\"ctrl-x\", \"ctrl-b x\"]\ncopy-mode = [\"ctrl-x\", \"ctrl-b x\"]\n",
+            "[keys]\nclose = [\"ctrl-x\", \"ctrl-a x\"]\ncopy-mode = [\"ctrl-x\", \"ctrl-a x\"]\n",
         );
         assert_eq!(masked.len(), 1, "{masked:?}");
 
         // Nor a Prefix change that newly lines a literal up with a scheme binding of the same pair.
         let moved = collision_owners(
-            "[keys]\nclose = [\"ctrl-x\", \"ctrl-b f5\"]\ncopy-mode = [\"ctrl-x\", \"prefix:f5\"]\n",
-            "[input]\nprefix = \"ctrl-b\"\n\
-             [keys]\nclose = [\"ctrl-x\", \"ctrl-b f5\"]\ncopy-mode = [\"ctrl-x\", \"prefix:f5\"]\n",
+            "[keys]\nclose = [\"ctrl-x\", \"ctrl-a f5\"]\ncopy-mode = [\"ctrl-x\", \"prefix:f5\"]\n",
+            "[input]\nprefix = \"ctrl-a\"\n\
+             [keys]\nclose = [\"ctrl-x\", \"ctrl-a f5\"]\ncopy-mode = [\"ctrl-x\", \"prefix:f5\"]\n",
         );
         assert_eq!(moved.len(), 1, "{moved:?}");
     }
@@ -4352,16 +4374,16 @@ label = "Nothing"
     fn mod_off_drops_only_mod_halves_and_restores_them_from_source() {
         let keys = "[keys]\ncopy-mode = \"x\"\nsearch = \"scheme:ctrl-x\"\nspawn = \"prefix:x\"\nclose = \"mod:x\"\n";
         let off = keymap(&format!("[input]\nmodifier_shortcuts = false\n{keys}"));
-        assert_eq!(resolved(&off, "copy-mode"), ["ctrl+a x"]);
-        assert_eq!(resolved(&off, "search"), ["ctrl+a ctrl+x"]);
-        assert_eq!(resolved(&off, "spawn"), ["ctrl+a x"]);
+        assert_eq!(resolved(&off, "copy-mode"), ["ctrl+b x"]);
+        assert_eq!(resolved(&off, "search"), ["ctrl+b ctrl+x"]);
+        assert_eq!(resolved(&off, "spawn"), ["ctrl+b x"]);
         assert!(resolved(&off, "close").is_empty());
 
         let on = keymap(keys);
         assert_eq!(on.key_sources, off.key_sources, "the source is untouched");
-        assert_eq!(resolved(&on, "copy-mode"), ["ctrl+a x", "alt+x"]);
-        assert_eq!(resolved(&on, "search"), ["ctrl+a ctrl+x", "ctrl+alt+x"]);
-        assert_eq!(resolved(&on, "spawn"), ["ctrl+a x"]);
+        assert_eq!(resolved(&on, "copy-mode"), ["ctrl+b x", "alt+x"]);
+        assert_eq!(resolved(&on, "search"), ["ctrl+b ctrl+x", "ctrl+alt+x"]);
+        assert_eq!(resolved(&on, "spawn"), ["ctrl+b x"]);
         assert_eq!(resolved(&on, "close"), ["alt+x"]);
     }
 
@@ -4409,7 +4431,7 @@ label = "Nothing"
         );
         assert!(remaining.contains(&"mod:m".to_string()), "{remaining:?}");
         assert!(
-            !remaining.iter().any(|source| source.contains("ctrl+a")),
+            !remaining.iter().any(|source| source.contains("ctrl+b")),
             "{remaining:?}"
         );
     }
@@ -4440,7 +4462,7 @@ label = "Nothing"
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         let granted = &loaded.config.extension_key_defaults["tasks.run"];
-        assert_eq!(granted[0].canonical_lowercase(), "ctrl+a x g r");
+        assert_eq!(granted[0].canonical_lowercase(), "ctrl+b x g r");
     }
 
     /// The weakest claim in the system: anything that already answers to the chord keeps it, and the
@@ -4450,7 +4472,7 @@ label = "Nothing"
         // A user binding inside the extension space still outranks a suggestion.
         let temp = tempfile::tempdir().unwrap();
         let loaded = load_config_from_text_with_extensions(
-            "[keys]\ntoggle-sidebar = \"ctrl-a x g r\"\n",
+            "[keys]\ntoggle-sidebar = \"ctrl-b x g r\"\n",
             Path::new("config.toml"),
             scan_with(temp.path(), KEY_MANIFEST),
             Vec::new(),
@@ -4484,7 +4506,7 @@ label = "Nothing"
         // would fire the other command before the second arrived.
         let temp = tempfile::tempdir().unwrap();
         let loaded = load_config_from_text_with_extensions(
-            "[keys]\ntoggle-sidebar = \"ctrl-a x g\"\n",
+            "[keys]\ntoggle-sidebar = \"ctrl-b x g\"\n",
             Path::new("config.toml"),
             scan_with(temp.path(), KEY_MANIFEST),
             Vec::new(),

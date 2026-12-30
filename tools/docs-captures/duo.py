@@ -11,7 +11,7 @@ OUT_A and OUT_B.
 
 STEPS are separated by newlines. A step that targets one window starts with `a:` or `b:`:
 
-  a:key:NAME    one key to window A, as `rozi send-keys` names it: Enter, C-a, M-Enter
+  a:key:NAME    one key to window A, as `rozi send-keys` names it: Enter, C-b, M-Enter
   b:type:TEXT   literal text to window B, one character every 45 ms
   sleep:MS      wait
   run:COMMAND   run a shell command and wait for it

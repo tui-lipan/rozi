@@ -181,13 +181,6 @@ pub(crate) fn switch_to_parked(
     ctx.state.commands_dirty = true;
     // Snap to the restored session's geometry rather than interpolating from the previous view.
     ctx.state.animation = crate::layout::anim::GeometryAnimation::None;
-    // A transition still under way when this session was parked lost any timer that fired while it
-    // was. One that had not fired yet stays valid alongside its replacement; every stage is a no-op
-    // the second time. Taken before the missed layout is applied: panes it adds come with timers of
-    // their own.
-    let rearmed = crate::pane::lifecycle::rearm_pane_transitions(ctx.link(), &ctx.state);
-    // The layout carries the open timers of panes added while parked; without them those panes
-    // never finish opening, so they stay hidden and cannot take focus.
     let mut update = Update::full();
     if let Some((rev, layout)) = ctx.state.current_mut().pending_background_layout.take() {
         update = update.merge(crate::layout::shared::apply_shared_layout(
@@ -195,6 +188,9 @@ pub(crate) fn switch_to_parked(
         ));
         ctx.state.animation = crate::layout::anim::GeometryAnimation::None;
     }
+    // Panes the layout added or removed, and any caught mid-transition when this session was
+    // parked, are shown as they are: nobody was here to see them open or close.
+    update = update.merge(crate::pane::lifecycle::finish_pane_transitions(ctx));
     // A disconnected session closes them once its reconnect lands, under the new epoch.
     if ctx.state.current().session_attached {
         apply_pending_background_closes(ctx);
@@ -207,15 +203,14 @@ pub(crate) fn switch_to_parked(
     }
     if !ctx.state.current().session_attached {
         if ctx.state.current().remote_session_lost {
-            return update.merge(rearmed);
+            return update;
         }
         // One may be under way from the background. This one replaces it, because the user is here
         // now to answer a prompt.
         cancel_pending_reconnect(ctx);
-        // The reconnect arms them again under the epoch it starts.
         return update.merge(reconnect_current_session(ctx));
     }
-    update.merge(rearmed)
+    update
 }
 
 /// Go back to the session this client left most recently. The one on screen takes its place, so
@@ -293,6 +288,7 @@ pub(crate) fn apply_pending_background_closes(ctx: &mut Context<AppRoot>) {
         return;
     }
     let pending = std::mem::take(&mut ctx.state.current_mut().pending_background_closes);
+    let animation = ctx.state.animation;
     for crate::state::DeferredClose {
         pane_id,
         generation,
@@ -315,6 +311,8 @@ pub(crate) fn apply_pending_background_closes(ctx: &mut Context<AppRoot>) {
                 pane_id,
                 generation,
             ));
+            // Its neighbours take the room at once too, instead of gliding into it.
+            ctx.state.animation = animation;
         }
     }
 }

@@ -7,13 +7,13 @@ it, what each tab shows, and how to configure tabs or add your own.
 The sidebar belongs to your client. It is never part of a shared session layout.
 
 <CaptureGallery title="~/src/rozi — web">
-<img src="./assets/captures/sidebar.webp" alt="The sidebar on the left showing the Panes tab, listing each pane in the workspace beside the panes themselves" data-caption="The Panes tab lists every pane in the session. Ctrl+A, then PageDown moves to the next tab.">
+<img src="./assets/captures/sidebar.webp" alt="The sidebar on the left showing the Panes tab, listing each pane in the workspace beside the panes themselves" data-caption="The Panes tab lists every pane in the session. Ctrl+B, then PageDown moves to the next tab.">
 <img src="./assets/captures/sidebar-docks.webp" alt="Left and right sidebar docks with three independently sized panels each" data-label="Two docks" data-caption="Both docks share space with the workspace; panel assignments survive compaction.">
 </CaptureGallery>
 
 ## Open the sidebar
 
-Press `Ctrl+A`, then `b` to show or hide the sidebar. Press `Ctrl+A`, then `B` to show it and move
+Press `Ctrl+B`, then `b` to show or hide the sidebar. Press `Ctrl+B`, then `B` to show it and move
 keyboard focus into its rows. `Esc` returns focus to the pane.
 
 While the sidebar is visible, these command keys work without focusing it:
@@ -175,7 +175,7 @@ a pane, switch to that session. Programs can report their own progress here; see
 [Program status](terminal.md#program-status).
 
 Activity covers the session on screen. For agents in other local sessions and on connected hosts,
-use the [Agents](#agents) tab or the [Agents view](sessions.md#go-to-an-agent) (`Ctrl+A`, then
+use the [Agents](#agents) tab or the [Agents view](sessions.md#go-to-an-agent) (`Ctrl+B`, then
 `a`).
 
 rozi ships definitions for common coding-agent CLIs. To add or override one, see

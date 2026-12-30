@@ -9,7 +9,7 @@
               │  │ workspace      │ a screen of panes; nine per session           │  │
               │  ╰────────────────┴───────────────────────────────────────────────╯  │
               │                                                                      │
-              │  Keyboard: tap Ctrl+A, then a key below (pause for hints) — or       │
+              │  Keyboard: tap Ctrl+B, then a key below (pause for hints) — or       │
               │  hold Alt+key.                                                       │
               │  Mouse: point or click to focus · Ctrl+RMB for menu · Alt+drag to    │
               │  move.                                                               │

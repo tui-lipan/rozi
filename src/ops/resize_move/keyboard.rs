@@ -202,7 +202,7 @@ mod tests {
                 .expect("enter resize mode");
             // The second key of a blocked focus chord is also a valid resize key on its own.
             for (code, mods) in [
-                (KeyCode::Char('a'), KeyMods::CTRL),
+                (KeyCode::Char('b'), KeyMods::CTRL),
                 (KeyCode::Char('l'), KeyMods::NONE),
             ] {
                 backend

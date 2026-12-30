@@ -173,7 +173,7 @@ impl Default for InputConfig {
     fn default() -> Self {
         Self {
             frontend: InputFrontend::Terminal,
-            prefix: KeyBinding::from_str("ctrl-a").expect("default prefix key parses"),
+            prefix: KeyBinding::from_str("ctrl-b").expect("default prefix key parses"),
             modifier: WmModifier::Alt,
             modifier_shortcuts: true,
             which_key: WhichKey::default(),
@@ -1628,6 +1628,10 @@ pub struct Config {
     pub desktop_window_padding: [u16; 2],
     /// Whether bold text in normal ANSI colors uses the bright palette slots in the desktop app.
     pub desktop_bold_is_bright: bool,
+    /// Request read-only accessibility outlines from trusted local native apps.
+    pub desktop_native_pane_accessibility: bool,
+    /// Let trusted local native apps receive drops when clipboard drag and drop is enabled.
+    pub desktop_native_pane_drag_and_drop: bool,
     /// Optional initial desktop window size as `(columns, rows)`.
     pub desktop_window_size: Option<(u16, u16)>,
     pub cursor: super::CursorConfig,
@@ -2937,6 +2941,8 @@ impl Default for Config {
             desktop_translucent_cells: DesktopTranslucentCells::default(),
             desktop_window_padding: [0, 0],
             desktop_bold_is_bright: false,
+            desktop_native_pane_accessibility: false,
+            desktop_native_pane_drag_and_drop: false,
             desktop_window_size: None,
             cursor: super::CursorConfig::default(),
             input: InputConfig::default(),

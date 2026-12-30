@@ -4,14 +4,14 @@ This page covers how to open, arrange, and resize panes, how each layout places 
 workspaces, floating panes, popups, and the scratchpad fit around the layout. For what panes,
 workspaces, and layouts are, see [Core concepts](core-concepts.md#panes-workspaces-and-layouts).
 
-Each workspace has its own layout. The default is Dwindle. Press `Ctrl+A`, then `m` to cycle
+Each workspace has its own layout. The default is Dwindle. Press `Ctrl+B`, then `m` to cycle
 layouts, or use the `M` command key to open **Layouts**, which previews each one. Press `Ctrl+F` in
 **Layouts** to make the highlighted layout the default for new workspaces. Profiles can set a layout
 per workspace; see [Profiles](profiles.md).
 
 ## Work with panes
 
-Press these command keys after the `Ctrl+A` prefix, or hold `Alt` while pressing them. See
+Press these command keys after the `Ctrl+B` prefix, or hold `Alt` while pressing them. See
 [Keybindings](keybindings.md) for the full reference.
 
 | Task | Command key |
@@ -61,6 +61,22 @@ popup panes and the scratchpad use terminal rendering.
 The terminal stays live for copy mode, search and selection. If you close
 Desktop and attach to the same named session later, a running app can reconnect
 without losing its place.
+
+If you trust the local apps you run, you can grant either permission in
+[`[desktop]`](configuration.md#desktop) in `config.toml`. Both permissions are off by default and apply
+to all eligible native panes.
+
+- Set `native_pane_accessibility = true` to let a screen reader explore controls
+  the app shares while its native view is visible. An app built with tui-lipan 0.63
+  or older keeps its native view, and the screen reader gets the terminal text.
+- Set `native_pane_drag_and_drop = true` and keep [drag and drop](terminal.md#drag-and-drop)
+  enabled. If the app under the pointer accepts direct drops, it receives the
+  text or local file paths and the position within its pane.
+
+The usual terminal behavior applies when the native view is unavailable, the
+app doesn't advertise direct drops, or it registers for terminal drops. If a
+native transfer has already started and the app disconnects or refuses it,
+rozi cancels the drop without pasting its contents into the shell.
 
 ## Compare layouts
 
@@ -150,7 +166,7 @@ To maximize one pane briefly without changing the workspace layout, use fullscre
 
 ### Spatial
 
-Press `Ctrl+A`, then `M` and choose **Spatial**. The first time, panes spread out from their
+Press `Ctrl+B`, then `M` and choose **Spatial**. The first time, panes spread out from their
 current positions, keeping their sizes. Monocle panes spread into a grid. You can switch to another
 layout and come back to the same places.
 
@@ -172,7 +188,7 @@ Borderless tiles still scroll with the mouse wheel and keep the last column for 
 In `rozi-desktop` tiles look like floating panes, with rounded corners, a shadow and the same
 [opacity settings](configuration.md#desktop), and the canvas follows the pointer smoothly.
 
-Press `Ctrl+A`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
+Press `Ctrl+B`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
 and press `Enter` to work in it. The overview shows pane titles and status. In a terminal it shows
 rows around each cursor at normal text size. In `rozi-desktop` use `+` and `-` to zoom.
 Panning and zooming keep programs at their original sizes. A zoomed-out tile receives no typing

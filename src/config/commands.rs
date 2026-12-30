@@ -72,7 +72,7 @@ pub(crate) fn build_named_commands(
             id,
             label,
             action,
-            category: "Custom".to_string(),
+            category: crate::commands::CUSTOM_CATEGORY.to_string(),
             env: Vec::new(),
             hidden: false,
         });

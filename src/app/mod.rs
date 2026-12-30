@@ -950,7 +950,7 @@ mod tests {
             send_hosted_key(&mut app, KeyCode::Char('+'), KeyMods::CTRL);
             assert_eq!(given(), [13.0]);
 
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             key(&mut app, KeyCode::Char('p'));
             text(&mut app, "settings");
             key(&mut app, KeyCode::Enter);
@@ -1007,7 +1007,7 @@ mod tests {
             audit(&mut hosted);
             let send = send_hosted_key;
             let prefix =
-                |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('a'), KeyMods::CTRL);
+                |app: &mut HostedApp<AppRoot>| send(app, KeyCode::Char('b'), KeyMods::CTRL);
             let command = |app: &mut HostedApp<AppRoot>, ch| {
                 prefix(app);
                 send(app, KeyCode::Char(ch), KeyMods::NONE);
@@ -1135,7 +1135,7 @@ mod tests {
                 app.advance_clock(Duration::from_millis(600));
                 app.advance().expect("settle startup");
                 present_hosted_frame(&mut app);
-                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
                 app.dispatch(HostEvent::Key(KeyEvent::new(
                     KeyCode::Char('p'),
                     KeyMods::NONE,
@@ -1187,7 +1187,7 @@ mod tests {
                 }
                 send_hosted_key(app, KeyCode::Enter, KeyMods::NONE);
             };
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('p'), KeyMods::NONE);
             type_text(&mut app, "Settings");
             for ch in "titlebar layout".chars() {
@@ -1484,7 +1484,7 @@ mod tests {
                     app.presented(generation, PresentOutcome::Presented);
                 }
                 let toggle_fullscreen = |app: &mut HostedApp<AppRoot>| {
-                    send_hosted_key(app, KeyCode::Char('a'), KeyMods::CTRL);
+                    send_hosted_key(app, KeyCode::Char('b'), KeyMods::CTRL);
                     send_hosted_key(app, KeyCode::Char('f'), KeyMods::NONE);
                 };
                 toggle_fullscreen(&mut app);
@@ -2495,6 +2495,165 @@ mod tests {
             let after_press = rect(&backend);
             backend.send_key_repeat(swap_down).expect("repeat swap");
             assert!(rect(&backend).y > after_press.y);
+        });
+    }
+
+    #[test]
+    fn command_palette_lists_its_sections_in_order_with_extensions_and_custom_last() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 96,
+                h: 140,
+            });
+            let command = |id: &str, category: &str| crate::config::NamedCommand {
+                id: id.to_string(),
+                label: Some(format!("Probe {id}")),
+                action: crate::config::UserCommandAction::Send("x".to_string()),
+                category: category.to_string(),
+                env: Vec::new(),
+                default_key: None,
+                hidden: false,
+            };
+            backend.state_mut().config.commands = vec![
+                command("mine", "Custom"),
+                // Titled like a built-in section, which it must not slip into.
+                command("theirs", "Agents"),
+            ];
+            backend.state_mut().commands_dirty = true;
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::TogglePalette))
+                .expect("open command palette");
+            backend.render();
+
+            let frame = backend.capture_frame().to_fixed_grid_lines();
+            let rows: Vec<_> = frame
+                .iter()
+                .filter_map(|line| {
+                    Some(line.trim().strip_prefix('│')?.trim_end_matches('│').trim())
+                })
+                .collect();
+            let headings: Vec<_> = rows
+                .iter()
+                .enumerate()
+                // A heading follows a blank line, or the rule under the search field.
+                .filter(|(index, row)| {
+                    *index > 0
+                        && !row.is_empty()
+                        && (rows[index - 1].is_empty() || rows[index - 1].starts_with('─'))
+                })
+                .map(|(_, row)| *row)
+                .collect();
+            assert_eq!(
+                headings,
+                [
+                    "Panes",
+                    "Workspaces",
+                    "Text and scrollback",
+                    "Sessions",
+                    "Agents",
+                    "Capture",
+                    "Sidebar",
+                    "App",
+                    "Agents",
+                    "Custom",
+                ],
+                "{}",
+                frame.join("\n")
+            );
+            let last = |heading: &str| rows.iter().rposition(|row| *row == heading).unwrap();
+            assert_eq!(rows[last("Agents") + 1], "Probe theirs");
+            assert_eq!(rows[last("Custom") + 1], "Probe mine");
+        });
+    }
+
+    #[test]
+    fn command_palette_finds_commands_it_does_not_list() {
+        crate::test_support::on_large_stack(|| {
+            let mut backend = TestBackend::new(AppRoot::default());
+            backend.state_mut().config.animations.picker =
+                crate::layout::anim::PickerAnimationStyle::Off;
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 96,
+                h: 60,
+            });
+            backend
+                .dispatch(Msg::RunAction(crate::input::Action::Spawn))
+                .expect("second pane");
+            backend.state_mut().current_mut().workspaces[2].name = Some("api".to_string());
+
+            let open = |backend: &mut TestBackend<AppRoot>| {
+                backend
+                    .dispatch(Msg::RunAction(crate::input::Action::TogglePalette))
+                    .expect("open command palette");
+                backend.render();
+            };
+            let press = |backend: &mut TestBackend<AppRoot>, key: KeyCode| {
+                backend
+                    .send_key(KeyEvent::new(key, KeyMods::NONE))
+                    .expect("key");
+                backend.render();
+            };
+            let frame = |backend: &TestBackend<AppRoot>| {
+                backend.capture_frame().to_fixed_grid_lines().join("\n")
+            };
+            // The first result, two lines under the search field.
+            let first = |backend: &TestBackend<AppRoot>| {
+                let frame = frame(backend);
+                let mut lines = frame.lines().skip_while(|line| !line.contains("Commands"));
+                lines.nth(3).unwrap_or_default().to_string()
+            };
+
+            // One key is enough to bring in the search-only rows, and Enter runs the first of
+            // them, not what one key had matched in the browsable list.
+            open(&mut backend);
+            assert!(!frame(&backend).contains("Swap pane"));
+            press(&mut backend, KeyCode::Char('m'));
+            assert!(first(&backend).contains("Move pane"), "{}", frame(&backend));
+            press(&mut backend, KeyCode::Enter);
+            assert!(!backend.state().show_palette);
+            assert_eq!(backend.state().mode, crate::state::Mode::Normal);
+            assert!(!backend.state().has_modal_overlay());
+
+            // Clearing the query goes back to browsing.
+            open(&mut backend);
+            for ch in "swap".chars() {
+                press(&mut backend, KeyCode::Char(ch));
+            }
+            assert!(first(&backend).contains("Swap pane"), "{}", frame(&backend));
+            for _ in 0..4 {
+                press(&mut backend, KeyCode::Backspace);
+            }
+            assert!(!frame(&backend).contains("Swap pane"));
+            press(&mut backend, KeyCode::Esc);
+
+            // A workspace answers to its name, and going there comes before sending the pane.
+            open(&mut backend);
+            for ch in "api".chars() {
+                press(&mut backend, KeyCode::Char(ch));
+            }
+            let row = first(&backend);
+            assert!(
+                row.contains("Switch to workspace 3:api"),
+                "{}",
+                frame(&backend)
+            );
+            let frame = frame(&backend);
+            let mover = frame
+                .lines()
+                .find(|line| line.contains("Move pane to workspace 3:api"));
+            assert!(
+                mover.is_some_and(|line| line.contains("Shift+3")),
+                "{frame}"
+            );
+            press(&mut backend, KeyCode::Enter);
+            assert_eq!(backend.state().current().active_workspace, 2);
         });
     }
 
@@ -3748,8 +3907,8 @@ mod tests {
                     .collect::<Vec<_>>()
             };
 
-            // Invoke prefix paste (`Ctrl+A` then `v`), leaving the host reply pending.
-            send_hosted_key(&mut hosted, KeyCode::Char('a'), KeyMods::CTRL);
+            // Invoke prefix paste (`Ctrl+B` then `v`), leaving the host reply pending.
+            send_hosted_key(&mut hosted, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut hosted, KeyCode::Char('v'), KeyMods::NONE);
             assert_eq!(
                 host.pending.borrow().len(),
@@ -3986,7 +4145,7 @@ mod tests {
 
             // 1. Open Command Palette with Fade: verify GPU surface, see-through fade opacity,
             // rounded corners, soft shadow, and GPU backdrop dim.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             app.dispatch(HostEvent::Key(KeyEvent::new(
                 KeyCode::Char('p'),
                 KeyMods::NONE,
@@ -4180,10 +4339,10 @@ mod tests {
             app.advance().expect("settle after drag");
             present_hosted_frame(&mut app);
 
-            // 4. Toggle floating on pane 1 (`Ctrl+A t`), settle the lift-off animation, verify
+            // 4. Toggle floating on pane 1 (`Ctrl+B t`), settle the lift-off animation, verify
             // floating drag is pixel-smooth, then resize its UpperLeft corner pixel-by-pixel
             // across a full cell height and verify the bottom edge pixel never flickers.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('t'), KeyMods::NONE);
             let mut resized_float_frames = 0;
             for _ in 0..10 {
@@ -4394,7 +4553,7 @@ mod tests {
             }
 
             // Focus leaves the floating pane: it turns translucent.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('l'), KeyMods::NONE);
             {
                 let unfocused = settle_frames(&mut app, "without focus");
@@ -4405,7 +4564,7 @@ mod tests {
                     unfocused.opacity
                 );
             }
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('h'), KeyMods::NONE);
             app.advance_clock(Duration::from_millis(300));
             app.advance().expect("refocus float");
@@ -4414,7 +4573,7 @@ mod tests {
             // A workspace slide moves the whole page on one surface; the floating pane on it
             // keeps its own surface, shadow and all, for the whole slide.
             for (digit, settle) in [('2', false), ('1', true)] {
-                send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+                send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
                 send_hosted_key(&mut app, KeyCode::Char(digit), KeyMods::NONE);
                 let mut sliding_frames = 0;
                 for _ in 0..12 {
@@ -4547,7 +4706,7 @@ mod tests {
 
             // Pinning a tiled pane moves it to the pinned layer. Its surface starts afresh there,
             // and must glide over from the tile rather than jump.
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('l'), KeyMods::NONE);
             app.advance_clock(Duration::from_millis(300));
             app.advance().expect("focus tile");
@@ -4571,7 +4730,7 @@ mod tests {
                 drop(frame);
                 app.presented(generation, PresentOutcome::Presented);
             }
-            send_hosted_key(&mut app, KeyCode::Char('a'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
             send_hosted_key(&mut app, KeyCode::Char('T'), KeyMods::SHIFT);
             let mut pinned_origins = Vec::new();
             for _ in 0..20 {

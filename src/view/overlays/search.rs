@@ -156,10 +156,8 @@ fn scrollback_search_group_label(
         let pane_label = format!("Pane {pane_number}");
         let title = pane.titlebar_title(remote);
         return if scope == SearchScope::All {
-            let workspace_label = match workspace.name.as_deref() {
-                Some(name) if !name.is_empty() => format!("{}:{name}", workspace_index + 1),
-                _ => (workspace_index + 1).to_string(),
-            };
+            let workspace_label =
+                crate::view::vocabulary::workspace_slot(workspace_index, workspace.name.as_deref());
             format!("Workspace {workspace_label} · {pane_label} · {title}")
         } else {
             format!("{pane_label} · {title}")

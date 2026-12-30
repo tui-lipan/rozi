@@ -4662,15 +4662,15 @@ fn guest_role_mirrors_roster_live_and_renamed_keeps_owner_prefix() {
     });
 }
 
-/// With both panes on screen, the receiving pane's ripple follows the sending pane's, so the light
-/// reads as passing from one to the other. A sender off screen leaves nothing to follow, so its
-/// receiver lights at once rather than after a ripple nobody saw.
+/// With both panes on screen, the receiving pane's ripple starts just after the sending pane's, so
+/// the light reads as passing from one to the other. A sender off screen leaves nothing to follow,
+/// so its receiver lights at once rather than after a ripple nobody saw.
 #[test]
 fn a_receiver_ripples_after_its_sender_only_when_both_are_on_screen() {
     use crate::control::{AgentRequestState, AgentRequestSummary};
     use crate::session::protocol::{AgentRecord, AgentRef};
     use crate::state::HandoffDirection::{Receive, Send};
-    use crate::view::pane_particles::HANDOFF_RIPPLE_TICKS;
+    use crate::view::pane_particles::HANDOFF_STAGGER_TICKS;
     crate::test_support::on_large_stack(|| {
         crate::test_support::isolate_user_dirs();
         let mut backend = TestBackend::new(crate::AppRoot::default());
@@ -4768,8 +4768,8 @@ fn a_receiver_ripples_after_its_sender_only_when_both_are_on_screen() {
         };
         assert_eq!(
             ripple(&backend, answerer),
-            Some((sent + u64::from(HANDOFF_RIPPLE_TICKS), Receive)),
-            "the answerer's ripple starts as the asker's ends"
+            Some((sent + u64::from(HANDOFF_STAGGER_TICKS), Receive)),
+            "the answerer's ripple starts shortly after the asker's"
         );
 
         change(

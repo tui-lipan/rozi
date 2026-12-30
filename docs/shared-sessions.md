@@ -54,9 +54,9 @@ Followers can still:
 - use copy, search, hints, overlays, and the sidebar
 - request layout control
 
-Press `Ctrl+A`, then `g` to take or request control. With `[session] allow_takeover = true`, the
+Press `Ctrl+B`, then `g` to take or request control. With `[session] allow_takeover = true`, the
 default, control moves immediately. When it is `false`, the controller receives a request and can
-grant it with `Ctrl+A`, then `e`, or through [Collaborators](#collaborators).
+grant it with `Ctrl+B`, then `e`, or through [Collaborators](#collaborators).
 The same policy applies to `on_attach = "take"` and `sessions attach --take-control`. With
 immediate takeover disabled, the joining client follows while its request waits for approval.
 
@@ -67,7 +67,7 @@ that is already running.
 When the controller switches to another session, it gives up control. A client waiting on a
 control request gets it; otherwise nobody receives it automatically. Coming back gives it control
 again if nobody took it meanwhile, so the panes do not resize twice when you only look at another
-session. While control is free, any writable client can take it with `Ctrl+A`, then `g`, without
+session. While control is free, any writable client can take it with `Ctrl+B`, then `g`, without
 approval, and a client that attaches gets it. If you come back after another client took control, a
 notice tells you who holds it.
 
@@ -161,7 +161,7 @@ rozi sessions unshare dev --all
 `--user` takes an account name or numeric id. `--role` defaults to `viewer`. Running `share` again
 for the same account changes its role.
 
-In rozi, run **Share session…** (`open-sharing`) from the command palette (`Ctrl+A`, then `p`) to
+In rozi, run **Share session…** (`open-sharing`) from the command palette (`Ctrl+B`, then `p`) to
 manage shares without leaving the session:
 
 | Key | Action |
@@ -200,7 +200,7 @@ identifies each guest by the account the operating system reports for the connec
 
 ## Collaborators
 
-Open **Collaborators** from the command palette (`Ctrl+A`, then `p`) when another client is
+Open **Collaborators** from the command palette (`Ctrl+B`, then `p`) when another client is
 attached. The list shows each client's role and, for guests, their operating-system account. Type
 to filter the list.
 

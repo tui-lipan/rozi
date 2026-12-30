@@ -59,7 +59,7 @@ pub(super) fn apply_input_config(
                 "Could not parse prefix `{prefix}`; prefix must be a single key"
             )),
             Err(_) => warnings.push(format!(
-                "Could not parse prefix `{prefix}`; try e.g. `ctrl-a`"
+                "Could not parse prefix `{prefix}`; try e.g. `ctrl-b`"
             )),
         }
     }
@@ -331,7 +331,7 @@ mod tests {
             &mut warnings,
         );
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!(overrides["branches"].contains(&KeyBinding::from_str("ctrl-a i").unwrap()));
+        assert!(overrides["branches"].contains(&KeyBinding::from_str("ctrl-b i").unwrap()));
         assert!(overrides["branches"].contains(&KeyBinding::from_str("alt-i").unwrap()));
     }
 
@@ -368,7 +368,7 @@ mod tests {
         let mut commands = Vec::new();
         let mut warnings = Vec::new();
         build_key_overrides(
-            keys("[keys]\n\"ctrl-a g\" = { run = \"lazygit\" }\nalt-g = { send = \"echo hi\\n\" }"),
+            keys("[keys]\n\"ctrl-b g\" = { run = \"lazygit\" }\nalt-g = { send = \"echo hi\\n\" }"),
             &InputConfig::default(),
             &HashSet::new(),
             &mut commands,
@@ -380,7 +380,7 @@ mod tests {
         // label: that is how someone pins a command to the prefix alone.
         assert!(commands.iter().any(|command| {
             command.action == UserCommandAction::run("lazygit")
-                && command.bindings == vec![KeyBinding::from_str("ctrl-a g").unwrap()]
+                && command.bindings == vec![KeyBinding::from_str("ctrl-b g").unwrap()]
                 && command.label() == "Run: lazygit"
         }));
         assert!(commands.iter().any(|command| {
@@ -391,7 +391,7 @@ mod tests {
 
     /// A bare key step means the same thing for a user command as for a rebound built-in: one
     /// entry, both spellings. Binding it literally used to make every user command prefix-only,
-    /// so `alt-i` did nothing and the palette advertised `ctrl+a i` where a built-in shows `i`.
+    /// so `alt-i` did nothing and the palette advertised `ctrl+b i` where a built-in shows `i`.
     #[test]
     fn a_bare_user_command_key_binds_both_the_prefix_and_the_modifier() {
         let mut commands = Vec::new();
@@ -409,7 +409,7 @@ mod tests {
         assert!(
             command
                 .bindings
-                .contains(&KeyBinding::from_str("ctrl-a i").unwrap()),
+                .contains(&KeyBinding::from_str("ctrl-b i").unwrap()),
             "prefix chord missing: {:?}",
             command.bindings
         );
@@ -543,18 +543,18 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             overrides["copy-mode"],
-            ["ctrl-a b", "alt-b"].map(|v| KeyBinding::from_str(v).unwrap())
+            ["ctrl-b b", "alt-b"].map(|v| KeyBinding::from_str(v).unwrap())
         );
         assert_eq!(
             overrides["close"],
-            ["ctrl-a shift-w", "alt-shift-w"].map(|v| KeyBinding::from_str(v).unwrap())
+            ["ctrl-b shift-w", "alt-shift-w"].map(|v| KeyBinding::from_str(v).unwrap())
         );
     }
 
     #[test]
     fn bare_key_override_follows_custom_scheme_and_mirror_toggle() {
         let mut input = InputConfig {
-            prefix: KeyBinding::from_str("ctrl-b").unwrap(),
+            prefix: KeyBinding::from_str("ctrl-a").unwrap(),
             modifier: WmModifier::Super,
             modifier_shortcuts: true,
             ..InputConfig::default()
@@ -563,13 +563,13 @@ mod tests {
         let (result, _) = overrides(text, &input);
         assert_eq!(
             result["copy-mode"],
-            ["ctrl-b b", "super-b"].map(|v| KeyBinding::from_str(v).unwrap())
+            ["ctrl-a b", "super-b"].map(|v| KeyBinding::from_str(v).unwrap())
         );
         input.modifier_shortcuts = false;
         let (overrides, warnings) = overrides(text, &input);
         assert_eq!(
             overrides["copy-mode"],
-            vec![KeyBinding::from_str("ctrl-b b").unwrap()]
+            vec![KeyBinding::from_str("ctrl-a b").unwrap()]
         );
         assert!(warnings.is_empty(), "{warnings:?}");
     }
@@ -583,7 +583,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             result["spawn"],
-            ["ctrl-a n", "alt-n", "super-enter"].map(|v| KeyBinding::from_str(v).unwrap())
+            ["ctrl-b n", "alt-n", "super-enter"].map(|v| KeyBinding::from_str(v).unwrap())
         );
         assert_eq!(
             result["focus-left"],
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(
             bindings
                 .iter()
-                .filter(|binding| **binding == KeyBinding::from_str("ctrl-a enter").unwrap())
+                .filter(|binding| **binding == KeyBinding::from_str("ctrl-b enter").unwrap())
                 .count(),
             1
         );
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn scheme_marker_expands_modified_keys_and_rejects_chords() {
         let input = InputConfig {
-            prefix: KeyBinding::from_str("ctrl-b").unwrap(),
+            prefix: KeyBinding::from_str("ctrl-a").unwrap(),
             modifier: WmModifier::Super,
             modifier_shortcuts: true,
             ..InputConfig::default()
@@ -626,7 +626,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             result["copy-mode"],
-            ["ctrl-b ctrl-t", "super-ctrl-t"].map(|v| KeyBinding::from_str(v).unwrap())
+            ["ctrl-a ctrl-t", "super-ctrl-t"].map(|v| KeyBinding::from_str(v).unwrap())
         );
 
         let (result, warnings) = overrides(

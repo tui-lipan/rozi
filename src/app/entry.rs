@@ -680,7 +680,7 @@ pub(super) fn client_app(config: &Config) -> App {
         .frame_rate(config.frame_rate)
         .mouse(true)
         .scroll_wheel_multiplier(config.input.scroll_multiplier)
-        // Leader chords (`ctrl-a c`) and WM-modifier chords (`alt-c`) are executable command
+        // Leader chords (`ctrl-b c`) and WM-modifier chords (`alt-c`) are executable command
         // shortcuts (see `commands/`), not a framework keymap file - resolve them ahead of
         // focused widgets/terminal passthrough so they win regardless of what has focus.
         .key_dispatch_policy(KeyDispatchPolicy::AppCommandsFirst)
@@ -767,7 +767,7 @@ mod tests {
                     .unwrap();
             }
             backend
-                .send_key(KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL))
+                .send_key(KeyEvent::new(KeyCode::Char('b'), KeyMods::CTRL))
                 .unwrap();
             backend
                 .send_key(KeyEvent::new(KeyCode::Char('v'), KeyMods::NONE))

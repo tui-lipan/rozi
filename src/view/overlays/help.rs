@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::{CommandGroup, CommandSection};
 use tui_lipan::ListItemRole;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,9 +15,60 @@ enum SchemeRow {
     Modifier,
 }
 
+/// The headings of the dialog: every section Commands has, and the reference rows that belong to no
+/// command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HelpSection {
+    /// The prefix and modifier rows, which lead without a heading.
+    Scheme,
+    Commands(CommandSection),
+    Mouse,
+    CopyMode,
+    SidebarFocused,
+    KeybindingsOpen,
+}
+
+impl HelpSection {
+    fn title(&self) -> &str {
+        match self {
+            Self::Scheme => "",
+            Self::Commands(section) => section.title(),
+            Self::Mouse => "Mouse",
+            Self::CopyMode => "Copy mode · DIRECT",
+            Self::SidebarFocused => "Sidebar focused · DIRECT",
+            Self::KeybindingsOpen => "Keybindings open · DIRECT",
+        }
+    }
+
+    /// The order Commands uses, with each reference section after the group it explains.
+    fn rank(&self) -> (u8, u8, bool) {
+        let after = |group: CommandGroup| {
+            let (kind, order) = CommandSection::Builtin(group).rank();
+            (kind + 1, order, true)
+        };
+        match self {
+            Self::Scheme => (0, 0, false),
+            Self::Commands(section) => {
+                let (kind, order) = section.rank();
+                (kind + 1, order, false)
+            }
+            Self::Mouse => after(CommandGroup::Workspaces),
+            Self::CopyMode => after(CommandGroup::Text),
+            Self::SidebarFocused => after(CommandGroup::Sidebar),
+            Self::KeybindingsOpen => after(CommandGroup::App),
+        }
+    }
+}
+
+impl From<CommandGroup> for HelpSection {
+    fn from(group: CommandGroup) -> Self {
+        Self::Commands(CommandSection::Builtin(group))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HelpRow {
-    category: String,
+    section: HelpSection,
     keys: String,
     label: String,
     kind: HelpKind,
@@ -28,9 +80,9 @@ struct HelpRow {
 }
 
 impl HelpRow {
-    fn global(category: &str, keys: &str, label: &str) -> Self {
+    fn global(section: impl Into<HelpSection>, keys: &str, label: &str) -> Self {
         Self {
-            category: category.to_string(),
+            section: section.into(),
             keys: keys.to_string(),
             label: label.to_string(),
             kind: HelpKind::Global,
@@ -42,16 +94,16 @@ impl HelpRow {
         }
     }
 
-    fn unbound(category: &str, label: &str) -> Self {
+    fn unbound(section: impl Into<HelpSection>, label: &str) -> Self {
         Self {
             extra: "unbound".to_string(),
-            ..Self::global(category, "", label)
+            ..Self::global(section, "", label)
         }
     }
 
-    fn direct(category: &str, keys: &str, label: &str, extra: &str) -> Self {
+    fn direct(section: impl Into<HelpSection>, keys: &str, label: &str, extra: &str) -> Self {
         Self {
-            category: category.to_string(),
+            section: section.into(),
             keys: keys.to_string(),
             label: label.to_string(),
             kind: HelpKind::Direct,
@@ -85,14 +137,22 @@ fn help_rows(ctx: &Context<AppRoot>) -> Vec<HelpRow> {
         })
         .map(|entry| {
             let edit = editable.get(entry.id.as_str());
-            let category = entry.category.as_deref().unwrap_or("Other");
+            let section = HelpSection::Commands(CommandSection::of(&entry));
             let keys = entry.keybinding_hint.as_deref().unwrap_or("");
             let label = entry.label.as_ref();
             let mut row = if keys.is_empty() {
-                HelpRow::unbound(category, label)
+                HelpRow::unbound(section, label)
             } else {
-                HelpRow::global(category, keys, label)
+                HelpRow::global(section, keys, label)
             };
+            // Names these commands were once grouped under, which people still look for.
+            match entry.id.as_str() {
+                "worktrees" => row.extra.push_str(" git"),
+                _ if row.section == CommandGroup::Sharing.into() => {
+                    row.extra.push_str(" collaboration");
+                }
+                _ => {}
+            }
             if let Some((config_id, overridden, default_keys)) = edit {
                 row.config_id = Some(config_id.clone());
                 row.overridden = *overridden;
@@ -103,25 +163,29 @@ fn help_rows(ctx: &Context<AppRoot>) -> Vec<HelpRow> {
         .collect::<Vec<_>>();
     rows.splice(0..0, scheme_rows(&ctx.state.config.input));
     rows.extend([
-        HelpRow::global("Workspaces", "1-9", "Switch to workspace"),
-        HelpRow::global("Workspaces", "Shift+1-9", "Move pane to workspace (follow)"),
+        HelpRow::global(CommandGroup::Workspaces, "1-9", "Switch to workspace"),
         HelpRow::global(
-            "Workspaces",
+            CommandGroup::Workspaces,
+            "Shift+1-9",
+            "Move pane to workspace (follow)",
+        ),
+        HelpRow::global(
+            CommandGroup::Workspaces,
             "Ctrl+Shift+1-9",
             "Move workspace to workspace (follow)",
         ),
-        HelpRow::global("Mouse", "drag", "Move pane (left-drag)"),
-        HelpRow::global("Mouse", "right-drag", "Resize pane from corner"),
-        HelpRow::global("Mouse", "drag gap", "Resize a tiled split"),
+        HelpRow::global(HelpSection::Mouse, "drag", "Move pane (left-drag)"),
+        HelpRow::global(HelpSection::Mouse, "right-drag", "Resize pane from corner"),
+        HelpRow::global(HelpSection::Mouse, "drag gap", "Resize a tiled split"),
     ]);
     rows.extend(direct_mode_rows());
     rows
 }
 
 fn direct_mode_rows() -> Vec<HelpRow> {
-    const COPY: &str = "Copy mode · DIRECT";
-    const SIDEBAR: &str = "Sidebar focused · DIRECT";
-    const HELP: &str = "Keybindings open · DIRECT";
+    const COPY: HelpSection = HelpSection::CopyMode;
+    const SIDEBAR: HelpSection = HelpSection::SidebarFocused;
+    const HELP: HelpSection = HelpSection::KeybindingsOpen;
     const COPY_EXTRA: &str = "direct copy mode context selection";
     const SIDEBAR_EXTRA: &str = "direct sidebar focused context tree files git panel";
     const HELP_EXTRA: &str = "direct keybindings help overlay context tabs edit";
@@ -249,9 +313,9 @@ fn filtered_help_groups(
     rows: impl IntoIterator<Item = HelpRow>,
     tab: crate::state::HelpTab,
     query: &str,
-) -> Vec<(String, Vec<HelpRow>)> {
+) -> Vec<(HelpSection, Vec<HelpRow>)> {
     let query = normalize_help_query(query);
-    let mut groups: Vec<(String, Vec<HelpRow>)> = Vec::new();
+    let mut groups: Vec<(HelpSection, Vec<HelpRow>)> = Vec::new();
     for row in rows {
         let include = match tab {
             crate::state::HelpTab::Global => row.kind == HelpKind::Global && !row.keys.is_empty(),
@@ -267,13 +331,13 @@ fn filtered_help_groups(
         }
         match groups
             .iter_mut()
-            .find(|(category, _)| *category == row.category)
+            .find(|(section, _)| *section == row.section)
         {
             Some((_, entries)) => entries.push(row),
-            None => groups.push((row.category.clone(), vec![row])),
+            None => groups.push((row.section.clone(), vec![row])),
         }
     }
-    groups.sort_by_key(|(category, _)| help_category_priority(category));
+    groups.sort_by_key(|(section, _)| section.rank());
     groups
 }
 
@@ -315,7 +379,8 @@ fn help_row_matches(row: &HelpRow, query: &str) -> bool {
 fn help_row_haystack(row: &HelpRow) -> String {
     collapse_ws(&format!(
         "{} {} {} {}",
-        row.category
+        row.section
+            .title()
             .to_ascii_lowercase()
             .replace(['·', '+', '/'], " "),
         normalize_help_keys(&crate::view::keys_display::format_keys(&row.keys)),
@@ -381,7 +446,7 @@ fn scheme_row(
         scheme: Some(scheme),
         overridden: keys != default_keys,
         default_keys,
-        ..HelpRow::global("", &keys, label)
+        ..HelpRow::global(HelpSection::Scheme, &keys, label)
     }
 }
 
@@ -548,12 +613,17 @@ impl RowEdit {
 }
 
 fn help_row_id(row: &HelpRow) -> String {
-    row.config_id
-        .clone()
-        .unwrap_or_else(|| format!("{}\u{1f}{}\u{1f}{}", row.category, row.label, row.keys))
+    row.config_id.clone().unwrap_or_else(|| {
+        format!(
+            "{}\u{1f}{}\u{1f}{}",
+            row.section.title(),
+            row.label,
+            row.keys
+        )
+    })
 }
 
-fn help_group_row_count(groups: &[(String, Vec<HelpRow>)]) -> usize {
+fn help_group_row_count(groups: &[(HelpSection, Vec<HelpRow>)]) -> usize {
     groups.iter().map(|(_, rows)| rows.len()).sum()
 }
 
@@ -579,13 +649,13 @@ pub(crate) fn help_overlay(
     let matches = help_group_row_count(&groups);
     let mut items = Vec::new();
     let mut targets = Vec::new();
-    for (group_index, (category, rows)) in groups.iter().enumerate() {
-        if !category.is_empty() {
+    for (group_index, (section, rows)) in groups.iter().enumerate() {
+        if *section != HelpSection::Scheme {
             if group_index > 0 {
                 items.push(ListItem::spacer());
                 targets.push(None);
             }
-            items.push(help_section_item(category, theme));
+            items.push(help_section_item(section.title(), theme));
             targets.push(None);
         }
         for row in rows {
@@ -1363,28 +1433,6 @@ fn help_list_rows(ctx: &Context<AppRoot>, rows: usize) -> u16 {
     u16::try_from(rows).unwrap_or(u16::MAX).clamp(1, cap)
 }
 
-fn help_category_priority(category: &str) -> usize {
-    match category {
-        "" => 0,
-        "App" => 1,
-        "Session" => 2,
-        "Collaboration" => 3,
-        "Panes" => 4,
-        "Focus" => 5,
-        "Workspace" => 6,
-        "Workspaces" => 7,
-        "Copy mode · DIRECT" => 8,
-        "Profile" => 9,
-        "Settings" => 10,
-        "Mouse" => 11,
-        "Sidebar" => 12,
-        "Sidebar focused · DIRECT" => 13,
-        "Keybindings open · DIRECT" => 14,
-        "Custom" => usize::MAX,
-        _ => 15,
-    }
-}
-
 fn help_section_item(title: &str, theme: &Theme) -> ListItem {
     ListItem::from_spans([Span::new(title.to_uppercase()).style(rozi_fg(theme).bold())])
         .role(ListItemRole::Header)
@@ -1439,7 +1487,8 @@ fn help_key_spans(row: &HelpRow, theme: &Theme) -> Vec<Span> {
 #[cfg(test)]
 mod palette_alias_tests {
     use super::super::commands::{command_entries_with_groups, command_palette_aliases};
-    use super::{HelpRow, filtered_help_groups, help_category_priority, scheme_rows};
+    use super::{HelpRow, HelpSection, filtered_help_groups, scheme_rows};
+    use crate::commands::{CommandGroup, CommandSection};
     use crate::state::HelpTab;
     use std::str::FromStr;
     use tui_lipan::SearchEntry;
@@ -1548,33 +1597,43 @@ mod palette_alias_tests {
     }
 
     #[test]
-    fn help_categories_put_custom_last() {
-        let categories = [
-            "Settings",
-            "Workspace",
-            "Session",
-            "Collaboration",
-            "App",
-            "Panes",
-            "Profile",
-            "Sidebar",
-            "Custom",
-            "Other",
-        ];
-        let mut sorted = categories;
-        sorted.sort_by_key(|category| help_category_priority(category));
+    fn sections_follow_commands_with_each_reference_after_its_group() {
+        let extension =
+            |title: &str| HelpSection::Commands(CommandSection::Extension(title.to_string()));
+        let rows = [
+            HelpSection::Commands(CommandSection::Custom),
+            // Named like a built-in group, and still a section of its own.
+            extension("Agents"),
+            HelpSection::KeybindingsOpen,
+            CommandGroup::App.into(),
+            extension("Zed"),
+            CommandGroup::Agents.into(),
+            HelpSection::CopyMode,
+            HelpSection::Mouse,
+            CommandGroup::Text.into(),
+            CommandGroup::Workspaces.into(),
+            CommandGroup::Panes.into(),
+            HelpSection::Scheme,
+        ]
+        .map(|section| HelpRow::unbound(section, "row"));
+        let titles: Vec<_> = filtered_help_groups(rows, HelpTab::All, "")
+            .iter()
+            .map(|(section, _)| section.title().to_string())
+            .collect();
         assert_eq!(
-            sorted,
+            titles,
             [
-                "App",
-                "Session",
-                "Collaboration",
+                "",
                 "Panes",
-                "Workspace",
-                "Profile",
-                "Settings",
-                "Sidebar",
-                "Other",
+                "Workspaces",
+                "Mouse",
+                "Text and scrollback",
+                "Copy mode · DIRECT",
+                "Agents",
+                "App",
+                "Keybindings open · DIRECT",
+                "Agents",
+                "Zed",
                 "Custom",
             ]
         );
@@ -1583,11 +1642,11 @@ mod palette_alias_tests {
     #[test]
     fn unbound_tab_keeps_empty_keys_out_of_global() {
         let rows = vec![
-            HelpRow::unbound("App", "Edit scrollback"),
-            HelpRow::unbound("App", "Open config file"),
-            HelpRow::unbound("Workspace", "Kill workspace"),
-            HelpRow::global("Panes", "Enter", "New pane"),
-            HelpRow::direct("Copy mode · DIRECT", "Esc / q", "Exit copy mode", "direct"),
+            HelpRow::unbound(CommandGroup::App, "Edit scrollback"),
+            HelpRow::unbound(CommandGroup::App, "Open config file"),
+            HelpRow::unbound(CommandGroup::Workspaces, "Kill workspace"),
+            HelpRow::global(CommandGroup::Panes, "Enter", "New pane"),
+            HelpRow::direct(HelpSection::CopyMode, "Esc / q", "Exit copy mode", "direct"),
         ];
         let unbound = filtered_help_groups(rows.clone(), HelpTab::Unbound, "");
         let global = filtered_help_groups(rows.clone(), HelpTab::Global, "");
@@ -1615,7 +1674,7 @@ mod palette_alias_tests {
     #[test]
     fn scrollback_filter_finds_an_unbound_row() {
         let groups = filtered_help_groups(
-            [HelpRow::unbound("App", "Edit scrollback")],
+            [HelpRow::unbound(CommandGroup::App, "Edit scrollback")],
             HelpTab::Unbound,
             "SCROLLBACK",
         );
@@ -1625,14 +1684,14 @@ mod palette_alias_tests {
     #[test]
     fn search_matches_keys_groups_and_mode_names() {
         let rows = vec![
-            HelpRow::global("Panes", "Shift+Enter", "New floating pane"),
+            HelpRow::global(CommandGroup::Panes, "Shift+Enter", "New floating pane"),
             HelpRow::direct(
-                "Sidebar focused · DIRECT",
+                HelpSection::SidebarFocused,
                 "Alt+←",
                 "Reorder the active tab",
                 "direct sidebar focused",
             ),
-            HelpRow::unbound("App", "Open config file"),
+            HelpRow::unbound(CommandGroup::App, "Open config file"),
         ];
         let floating = filtered_help_groups(rows.clone(), HelpTab::Global, "shift enter");
         assert_eq!(floating[0].1[0].label, "New floating pane");
@@ -1651,7 +1710,11 @@ mod palette_alias_tests {
         let rows = super::direct_mode_rows();
         let mut actions = std::collections::HashSet::new();
         for row in &rows {
-            assert!(actions.insert((&row.category, &row.label)), "{}", row.label);
+            assert!(
+                actions.insert((row.section.title(), &row.label)),
+                "{}",
+                row.label
+            );
             for (index, _) in row.keys.match_indices('/') {
                 assert!(
                     row.keys[..index].ends_with(' ') && row.keys[index + 1..].starts_with(' '),
@@ -1669,8 +1732,8 @@ mod palette_alias_tests {
 
     #[test]
     fn reference_rows_with_the_same_label_have_distinct_selection_ids() {
-        let arrow = HelpRow::direct("Sidebar", "Ctrl+↑", "Focus panel", "");
-        let vim = HelpRow::direct("Sidebar", "Ctrl+k", "Focus panel", "");
+        let arrow = HelpRow::direct(CommandGroup::Sidebar, "Ctrl+↑", "Focus panel", "");
+        let vim = HelpRow::direct(CommandGroup::Sidebar, "Ctrl+k", "Focus panel", "");
         assert_ne!(super::help_row_id(&arrow), super::help_row_id(&vim));
     }
 
@@ -1682,21 +1745,24 @@ mod palette_alias_tests {
     #[test]
     fn scheme_rows_lead_global_and_all_without_a_group() {
         let rows = scheme_rows(&crate::config::InputConfig::default());
-        assert_eq!(rows[0].category, "");
-        assert_eq!(rows[0].keys, "Ctrl+A");
+        assert_eq!(rows[0].section, HelpSection::Scheme);
+        assert_eq!(rows[0].keys, "Ctrl+B");
         assert_eq!(rows[0].label, "Prefix · then key");
         assert_eq!(rows[1].label, "Mod · hold + key");
         assert_eq!(rows[1].keys, "Alt");
         assert!(!rows[0].overridden);
         assert!(!rows[1].overridden);
-        assert_eq!(rows[0].default_keys, "Ctrl+A");
+        assert_eq!(rows[0].default_keys, "Ctrl+B");
         assert_eq!(rows[1].default_keys, "Alt");
         let global = filtered_help_groups(rows.clone(), HelpTab::Global, "");
-        assert_eq!(global[0].0, "");
+        assert_eq!(global[0].0, HelpSection::Scheme);
         assert_eq!(global[0].1.len(), 2);
         assert!(filtered_help_groups(rows.clone(), HelpTab::Modes, "").is_empty());
         assert!(filtered_help_groups(rows.clone(), HelpTab::Unbound, "").is_empty());
-        assert_eq!(filtered_help_groups(rows, HelpTab::All, "")[0].0, "");
+        assert_eq!(
+            filtered_help_groups(rows, HelpTab::All, "")[0].0,
+            HelpSection::Scheme
+        );
     }
 
     #[test]
@@ -1731,14 +1797,14 @@ mod palette_alias_tests {
     #[test]
     fn scheme_rows_mark_non_default_prefix_and_mod_as_overrides() {
         let input = crate::config::InputConfig {
-            prefix: tui_lipan::KeyBinding::from_str("ctrl-b").unwrap(),
+            prefix: tui_lipan::KeyBinding::from_str("ctrl-a").unwrap(),
             modifier: crate::config::WmModifier::Super,
             ..crate::config::InputConfig::default()
         };
         let rows = scheme_rows(&input);
-        assert_eq!(rows[0].keys, "Ctrl+B");
+        assert_eq!(rows[0].keys, "Ctrl+A");
         assert!(rows[0].overridden);
-        assert_eq!(rows[0].default_keys, "Ctrl+A");
+        assert_eq!(rows[0].default_keys, "Ctrl+B");
         assert_eq!(rows[1].keys, "Super");
         assert!(rows[1].overridden);
         assert_eq!(rows[1].default_keys, "Alt");
@@ -1748,6 +1814,7 @@ mod palette_alias_tests {
 #[cfg(test)]
 mod row_fit_tests {
     use super::{HelpRow, editable_help_row};
+    use crate::commands::CommandGroup;
     use tui_lipan::TestBackend;
     use tui_lipan::prelude::*;
 
@@ -1795,12 +1862,12 @@ mod row_fit_tests {
     #[test]
     fn a_long_key_list_leaves_the_action_name_readable() {
         let mut row = HelpRow::global(
-            "Panes",
+            CommandGroup::Panes,
             "Ctrl+Shift+h/Ctrl+Shift+Left/Alt+h",
             "Move focus left",
         );
         row.overridden = true;
-        row.default_keys = "Ctrl+A h".into();
+        row.default_keys = "Ctrl+B h".into();
         let line = rendered(&row);
         assert!(line.ends_with("Move focus left"), "{line}");
         let keys = line.split("  Move").next().unwrap_or_default();

@@ -129,7 +129,7 @@ pub(crate) fn open_pick_stream(
     ctx.state.command_palette_handoff = None;
     ctx.state.keybindings = None;
     ctx.state.show_palette = false;
-    ctx.state.command_palette_sidebar_query = false;
+    ctx.state.command_palette_query = Default::default();
     ctx.state.show_theme_picker = false;
     ctx.state.show_layout_picker = false;
     ctx.state.search = None;

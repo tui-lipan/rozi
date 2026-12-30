@@ -10,7 +10,7 @@ through a bare pseudo-terminal, keys reach the focused pane but never rozi's own
 
 STEPS are separated by newlines:
 
-  key:NAME      one key as `rozi send-keys` names it: Enter, Escape, C-a, M-l, Up
+  key:NAME      one key as `rozi send-keys` names it: Enter, Escape, C-b, M-l, Up
   type:TEXT     literal text, one character every 45 ms
   mouse:KIND,X,Y  left-button down, drag, or up at zero-based terminal cells
   float:X,Y,MS  Alt-drag the floating pane on screen so its centre lands on cell X,Y over MS

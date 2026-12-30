@@ -1923,6 +1923,17 @@ fn switch_back_to_a_session_that_gained_a_pane(
     tui_lipan::TestBackend<crate::AppRoot>,
     crate::layout::shared::SharedLayout,
 ) {
+    switch_back_to_a_session_holding_exits(false, while_parked)
+}
+
+/// [`switch_back_to_a_session_that_gained_a_pane`] with `hold_on_exit` set.
+fn switch_back_to_a_session_holding_exits(
+    hold_on_exit: bool,
+    while_parked: Vec<crate::Msg>,
+) -> (
+    tui_lipan::TestBackend<crate::AppRoot>,
+    crate::layout::shared::SharedLayout,
+) {
     use crate::session::client::SessionClient;
     use crate::state::{Attachment, ConnectionState};
 
@@ -1931,6 +1942,7 @@ fn switch_back_to_a_session_that_gained_a_pane(
     let (other_client, _other_rx) = SessionClient::test_channel();
     let layout = {
         let state = backend.state_mut();
+        state.config.pane.hold_on_exit = hold_on_exit;
         let mut layout = crate::layout::shared::shared_layout_from_state(state, (100, 28));
         let mut added = layout.workspaces[0].panes[0].clone();
         added.pane_id = 2;
@@ -1991,25 +2003,268 @@ fn parked_disconnect() -> crate::Msg {
     }
 }
 
-/// A pane another client added while this session was parked opens when the session comes back:
-/// it finishes its open transition and takes input, rather than staying invisible and unfocusable.
+/// A pane another client added while this session was parked is there when the session comes back,
+/// already open and taking input. One closed meanwhile is gone. Neither animates: it is old news.
 #[test]
 fn a_pane_added_while_parked_opens_when_the_session_returns() {
     crate::test_support::on_large_stack(|| {
-        let (mut backend, _) = switch_back_to_a_session_that_gained_a_pane(Vec::new());
-        // The batch timer runs on the virtual clock; each pane's own timer on the wall clock.
-        backend.advance(std::time::Duration::from_secs(2));
-        backend
-            .settle(std::time::Duration::from_millis(500))
-            .expect("open timers");
-
+        let (backend, mut layout) = switch_back_to_a_session_that_gained_a_pane(Vec::new());
         let pane = crate::pane::lifecycle::find_pane(backend.state(), 2).expect("added pane");
         assert!(
-            !pane.opening && pane.terminal_active,
+            !crate::layout::anim::pane_opening_transition(pane) && pane.terminal_active,
             "opening: {}, terminal_active: {}",
             pane.opening,
             pane.terminal_active
         );
+
+        layout.workspaces[0].panes.retain(|pane| pane.pane_id != 1);
+        let (backend, _) =
+            switch_back_to_a_session_that_gained_a_pane(vec![crate::Msg::SessionLayoutCommitted {
+                epoch: 2,
+                rev: 6,
+                author: 9,
+                layout,
+                live: false,
+            }]);
+        let panes: Vec<_> = backend.state().current().workspaces[0]
+            .panes
+            .iter()
+            .map(|pane| pane.id)
+            .collect();
+        assert_eq!(panes, [2]);
+        assert_eq!(
+            backend.state().animation,
+            crate::layout::anim::GeometryAnimation::None
+        );
+    });
+}
+
+/// A pane that opened and exited while its session was parked never existed here when its exit
+/// arrived. It closes once control returns, like any pane that exits. A new program the server
+/// announced under the same id since is left alone, and `hold_on_exit` keeps the pane, exited.
+#[test]
+fn a_pane_that_opened_and_exited_while_parked_closes_when_control_returns() {
+    use crate::Msg;
+    use tui_lipan::prelude::ManagedTerminalStatus;
+
+    crate::test_support::on_large_stack(|| {
+        for (replaced, hold, left) in [
+            (false, false, None),
+            (true, false, Some(ManagedTerminalStatus::Ready)),
+            (false, true, Some(ManagedTerminalStatus::Exited(3))),
+        ] {
+            let mut while_parked = vec![Msg::SessionExited {
+                epoch: 2,
+                pane_id: 2,
+                local: false,
+                generation: 7,
+                code: 3,
+            }];
+            if replaced {
+                while_parked.push(Msg::SessionPaneMetadata {
+                    epoch: 2,
+                    local: false,
+                    meta: crate::session::protocol::PaneMeta::for_test(2, 7, 1000),
+                    cell_width: 0,
+                    cell_height: 0,
+                });
+            }
+            let (mut backend, _) = switch_back_to_a_session_holding_exits(hold, while_parked);
+            backend
+                .dispatch(Msg::SessionControllerChanged {
+                    epoch: 2,
+                    controller: Some(1),
+                    reason: crate::session::protocol::ControllerChangeReason::Granted,
+                })
+                .expect("the server grants control");
+            let status = |id| {
+                crate::pane::lifecycle::find_pane(backend.state(), id)
+                    .filter(|pane| !pane.closing)
+                    .map(|pane| pane.terminal.status.clone())
+            };
+            assert_eq!(status(2), left, "replaced: {replaced}, hold: {hold}");
+            assert!(status(1).is_some(), "the pane that kept running stays");
+        }
+    });
+}
+
+/// The server reports a pane's agent once and then only when it changes. For a pane that opened
+/// while its session was parked, that report comes before the pane exists here. Its handoffs light
+/// it all the same once the session returns.
+#[test]
+fn an_agent_in_a_pane_added_while_parked_is_known_when_the_session_returns() {
+    use crate::control::AgentRequestState::{Active, Queued};
+    use crate::session::protocol::{
+        AgentIdentity, AgentRecord, AgentRef, DetectedAgent, DetectedAgentState, PaneRuntimeState,
+    };
+
+    crate::test_support::on_large_stack(|| {
+        let runtime = |generation, sequence, name: &str| crate::Msg::SessionPaneRuntimeChanged {
+            epoch: 2,
+            pane_id: 2,
+            local: false,
+            generation,
+            agents: vec![AgentRecord::from(AgentRef::for_test(2, 1, None))],
+            state: PaneRuntimeState {
+                sequence,
+                detected_agent: Some(DetectedAgent {
+                    blocker: None,
+                    agent: AgentIdentity::new(name, name).into(),
+                    state: DetectedAgentState::Working,
+                }),
+                ..Default::default()
+            },
+        };
+        let (mut backend, _) = switch_back_to_a_session_that_gained_a_pane(vec![
+            runtime(6, 9, "replaced"),
+            runtime(7, 2, "codex"),
+            runtime(7, 1, "overtaken"),
+        ]);
+        let pane = crate::pane::lifecycle::find_pane(backend.state(), 2).expect("added pane");
+        assert_eq!(
+            pane.terminal
+                .detected_agent
+                .as_ref()
+                .map(|agent| agent.agent.label.as_str()),
+            Some("codex")
+        );
+
+        backend.state_mut().config.animations.enabled = true;
+        backend.state_mut().config.animations.agent_handoff = true;
+        for state in [Queued, Active] {
+            let request = crate::control::AgentRequestSummary {
+                id: "rq_1".into(),
+                root: "rq_1".into(),
+                conversation: None,
+                parent: None,
+                from: None,
+                from_label: None,
+                from_handle: None,
+                to: AgentRef::for_test(2, 1, None),
+                to_label: None,
+                to_handle: None,
+                from_address: None,
+                no_reply: false,
+                state,
+                reason: None,
+                response_source: None,
+                response_complete: None,
+                response_truncated: None,
+                created_at_unix_ms: 1000,
+                updated_at_unix_ms: 1000,
+                delivered_at_unix_ms: None,
+                to_session: None,
+                earlier_evicted: false,
+            };
+            backend
+                .update_level(crate::Msg::AgentRequestsChanged {
+                    epoch: 2,
+                    requests: vec![request],
+                    server_now_unix_ms: 1000,
+                })
+                .expect("the request moves on");
+        }
+        let ripple = backend
+            .state()
+            .agent_handoff
+            .ripple(crate::state::HandoffTarget {
+                attachment: 2,
+                pane: 2,
+                pty_generation: 7,
+            });
+        assert!(ripple.is_some(), "the receiving pane lights up");
+    });
+}
+
+/// A pane whose neighbours closed while its session was parked is drawn larger as soon as the
+/// session returns, before the server answers the request for layout control. The widget reports
+/// that size once, so its program must get it when control arrives rather than the size it had.
+#[test]
+fn a_pane_that_grew_while_parked_resizes_its_program_once_control_returns() {
+    use crate::Msg;
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use crate::session::protocol::{ClientMessage, ControllerChangeReason};
+    use crate::state::{Attachment, ConnectionState};
+
+    crate::test_support::on_large_stack(|| {
+        let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+        backend.set_viewport(tui_lipan::prelude::Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 28,
+        });
+        let (dev_client, sent) = SessionClient::test_channel();
+        {
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            state.config.pane = crate::config::PaneConfig::default();
+            state.config.pane.resize_debounce_ms = 0;
+            // The same terminal arranged this session before, so nothing moves when control returns.
+            let canvas = (100, 27);
+            let layout = crate::layout::shared::shared_layout_from_state(state, canvas);
+
+            let dev = state.current_mut();
+            dev.session_name = Some("dev".into());
+            dev.session_attached = true;
+            dev.connection = ConnectionState::Connected;
+            dev.session_client = Some(dev_client);
+            dev.pending_session_attach = None;
+            // The size the pane had beside the neighbour that is gone now.
+            dev.workspaces[0].panes[0]
+                .terminal
+                .apply_server_resize(38, 11);
+            let mut shared = SharedSessionState::new(1);
+            shared.canonical_canvas = Some(canvas);
+            shared.last_committed_layout = Some(layout);
+            dev.shared = Some(shared);
+
+            let mut other = Attachment::new();
+            other.session_name = Some("other".into());
+            other.session_attached = true;
+            other.connection = ConnectionState::Connected;
+            other.session_client = Some(SessionClient::test_channel().0);
+            state.park_current(2, other);
+            state.runtime_epoch = 1;
+            state.current_mut().epoch = 1;
+            state.session_picker = Some(SessionPickerState::new(vec![session_row("dev", None)]));
+            state.show_session_picker = true;
+        }
+        backend.render();
+        backend
+            .dispatch(Msg::SessionPickerActivate(0))
+            .expect("switch back to the parked session");
+        backend.render();
+        backend
+            .settle(std::time::Duration::from_millis(100))
+            .expect("the first frame's reports");
+
+        let sizes = || -> Vec<(u16, u16)> {
+            sent.try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::Resize {
+                        pane_id: 1,
+                        cols,
+                        rows,
+                        ..
+                    }) => Some((cols, rows)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(sizes(), [], "a client without control must not size panes");
+
+        backend
+            .dispatch(Msg::SessionControllerChanged {
+                epoch: 2,
+                controller: Some(1),
+                reason: ControllerChangeReason::Granted,
+            })
+            .expect("the server grants control");
+        backend
+            .settle(std::time::Duration::from_millis(100))
+            .expect("reports after the grant");
+        assert_eq!(sizes(), [(98, 23)]);
     });
 }
 

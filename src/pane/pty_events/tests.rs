@@ -254,7 +254,7 @@ fn an_unbound_key_after_the_prefix_reaches_no_pane() {
         backend.focus_next();
         while rx.try_recv().is_ok() {}
 
-        let prefix = key(KeyCode::Char('a'), KeyMods::CTRL);
+        let prefix = key(KeyCode::Char('b'), KeyMods::CTRL);
         backend.send_key(prefix).expect("prefix enters chord");
         // `y` is deliberately unbound as a prefix chord: nothing should reach the pane.
         backend
@@ -304,7 +304,7 @@ fn an_unbound_key_after_the_prefix_reaches_no_pane() {
 }
 
 #[test]
-fn double_prefix_forwards_one_prefix_key() {
+fn ctrl_a_reaches_the_pane_and_double_prefix_forwards_one_ctrl_b() {
     use crate::session::client::{ClientOutbound, SessionClient};
     use tui_lipan::TestBackend;
 
@@ -326,7 +326,10 @@ fn double_prefix_forwards_one_prefix_key() {
         backend.focus_next();
         while rx.try_recv().is_ok() {}
 
-        let prefix = key(KeyCode::Char('a'), KeyMods::CTRL);
+        let prefix = key(KeyCode::Char('b'), KeyMods::CTRL);
+        backend
+            .send_key(key(KeyCode::Char('a'), KeyMods::CTRL))
+            .expect("Ctrl+A goes directly to the pane");
         backend.send_key(prefix).expect("first prefix enters chord");
         backend
             .send_key(prefix)
@@ -339,16 +342,14 @@ fn double_prefix_forwards_one_prefix_key() {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            inputs,
-            vec![ClientOutbound::PaneInput {
-                latency_sensitive: true,
-                pane_id: 1,
-                local: false,
-                generation: 0,
-                bytes: vec![1],
-            }]
-        );
+        let pane_input = |byte| ClientOutbound::PaneInput {
+            latency_sensitive: true,
+            pane_id: 1,
+            local: false,
+            generation: 0,
+            bytes: vec![byte],
+        };
+        assert_eq!(inputs, [pane_input(0x01), pane_input(0x02)]);
     });
 }
 
@@ -490,13 +491,16 @@ fn a_press_forwarded_to_a_mouse_tracking_child_answers_the_mark() {
 #[cfg(all(unix, feature = "native-pane"))]
 #[test]
 fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
+    use crate::ops::native_panes::Activity;
     use crate::session::protocol::{PaneRef, SessionInstanceId};
     use tui_lipan::TestBackend;
 
     crate::test_support::on_large_stack(|| {
         let mut backend = TestBackend::new(AppRoot::default());
         let session_instance = SessionInstanceId::for_test("native");
+        backend.state_mut().config.input.frontend = crate::config::InputFrontend::Desktop;
         let attachment = backend.state_mut().current_mut();
+        attachment.session_attached = true;
         attachment.session_instance = Some(session_instance.clone());
         attachment.engaged = false;
         let pane = &mut attachment.workspaces[0].panes[0];
@@ -511,7 +515,7 @@ fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
             ..key.clone()
         };
         backend
-            .dispatch(crate::Msg::NativePaneActivity(stale, Some(KeyMods::NONE)))
+            .dispatch(crate::Msg::NativePaneActivity(stale, Activity::Drop))
             .unwrap();
         assert!(
             backend.state().current().workspaces[0].panes[0]
@@ -521,7 +525,7 @@ fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
         backend
             .dispatch(crate::Msg::NativePaneActivity(
                 key.clone(),
-                Some(KeyMods::NONE),
+                Activity::Pointer(KeyMods::NONE),
             ))
             .unwrap();
         assert!(
@@ -531,7 +535,7 @@ fn native_pane_activity_answers_marks_only_for_the_presented_pty() {
         );
         assert!(!backend.state().current().engaged);
         backend
-            .dispatch(crate::Msg::NativePaneActivity(key, None))
+            .dispatch(crate::Msg::NativePaneActivity(key, Activity::Commit))
             .unwrap();
         assert!(backend.state().current().engaged);
     });
@@ -953,6 +957,27 @@ fn follower_resize_is_suppressed_and_controller_resize_debounces() {
             resizes(&follower_rx).is_empty(),
             "a follower must not forward pane resizes"
         );
+        // The size waits for control, unless the client in control sizes the pane meanwhile.
+        let held = |backend: &TestBackend<AppRoot>| {
+            let current = backend.state().current();
+            current.pending_resizes.get(&(false, 1)).copied()
+        };
+        assert_eq!(held(&backend), Some((40, 12)));
+        let generation = crate::pane::lifecycle::find_pane(backend.state(), 1)
+            .expect("pane")
+            .pty_generation;
+        backend
+            .dispatch(Msg::SessionResized {
+                epoch: 0,
+                pane_id: 1,
+                local: false,
+                generation,
+                cols: 52,
+                rows: 14,
+                cell: None,
+            })
+            .expect("dispatch the controller's resize");
+        assert_eq!(held(&backend), None);
 
         // Controller: rapid resizes coalesce; the flush sends only the latest size.
         let mut backend = TestBackend::new(AppRoot::default());
@@ -1164,6 +1189,18 @@ fn follower_resize_is_suppressed_and_controller_resize_debounces() {
             Some(&parked_size),
             "foreground follower retains geometry until control returns"
         );
+        // The restored view reports the size it draws, which replaces the one from before parking.
+        backend
+            .settle(std::time::Duration::from_millis(50))
+            .expect("restored view reports its size");
+        let drawn_size = *backend
+            .state()
+            .current()
+            .pending_resizes
+            .get(&(false, 1))
+            .expect("the drawn size waits for control");
+        assert_ne!(drawn_size, parked_size);
+        assert!(resizes(&parked_rx).is_empty());
         backend
             .dispatch(Msg::SessionControllerChanged {
                 epoch: 7,
@@ -1173,8 +1210,8 @@ fn follower_resize_is_suppressed_and_controller_resize_debounces() {
             .expect("dispatch control reacquisition");
         assert_eq!(
             resizes(&parked_rx),
-            vec![parked_size],
-            "parked geometry reaches the PTY after foreground control returns"
+            vec![drawn_size],
+            "held geometry reaches the PTY after foreground control returns"
         );
     });
 }
@@ -1192,17 +1229,40 @@ fn gaining_control_publishes_this_clients_cells_for_an_unchanged_grid() {
     crate::test_support::on_large_stack(|| {
         let mut backend = TestBackend::new(AppRoot::default());
         let (client, rx) = SessionClient::test_channel();
-        let (pane_id, size) = {
+        let pane_id = {
             let state = backend.state_mut();
             state.runtime_epoch = 7;
             state.current_mut().session_client = Some(client);
             let mut shared = SharedSessionState::new(1);
             shared.controller = Some(2);
             state.current_mut().shared = Some(shared);
-            let pane_id = state.current().focused_pane.expect("focused pane");
-            let pane = crate::pane::lifecycle::find_pane_mut(state, pane_id).expect("pane");
-            (pane_id, (pane.terminal.cols, pane.terminal.rows))
+            state.current().focused_pane.expect("focused pane")
         };
+        // The controller's grid for the pane is the one this client draws.
+        backend.render();
+        backend
+            .settle(std::time::Duration::from_millis(50))
+            .expect("first frame");
+        let size = *backend
+            .state()
+            .current()
+            .pending_resizes
+            .get(&(false, pane_id))
+            .expect("drawn size");
+        let generation = crate::pane::lifecycle::find_pane(backend.state(), pane_id)
+            .expect("pane")
+            .pty_generation;
+        backend
+            .dispatch(Msg::SessionResized {
+                epoch: 7,
+                pane_id,
+                local: false,
+                generation,
+                cols: size.0,
+                rows: size.1,
+                cell: None,
+            })
+            .expect("dispatch the controller's resize");
         assert!(backend.state().current().pending_resizes.is_empty());
 
         backend

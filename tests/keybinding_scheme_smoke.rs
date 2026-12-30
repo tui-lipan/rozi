@@ -125,47 +125,47 @@ fn taking_half_of_a_scheme_binding_rewrites_the_rest_semantically(
     assert!(text.contains("spawn = \"prefix:enter\""), "{text}");
     assert!(text.contains("close = \"alt-enter\""), "{text}");
     assert!(
-        !text.contains("ctrl-a enter"),
+        !text.contains("ctrl-b enter"),
         "a physical chord was frozen:\n{text}"
     );
-    assert_eq!(resolved(backend, "spawn"), ["ctrl+a enter"]);
+    assert_eq!(resolved(backend, "spawn"), ["ctrl+b enter"]);
     assert_eq!(resolved(backend, "close"), ["alt+enter"]);
 }
 
 fn a_prefix_change_moves_scheme_bindings_and_keeps_literals(backend: &mut TestBackend<AppRoot>) {
     load(
         backend,
-        "[keys]\ncopy-mode = \"f6\"\nfocus-left = \"ctrl-a f5\"\nclose = \"mod:f7\"\n",
+        "[keys]\ncopy-mode = \"f6\"\nfocus-left = \"ctrl-b f5\"\nclose = \"mod:f7\"\n",
     );
     backend
         .dispatch(rozi::Msg::KeybindingCapturePrefix)
         .expect("record prefix");
-    press(backend, KeyCode::Char('b'), KeyMods::CTRL);
+    press(backend, KeyCode::Char('a'), KeyMods::CTRL);
     let review = frame(backend);
     assert!(review.contains("Change prefix"), "{review}");
     assert!(
-        review.contains("1 fixed binding stay on Ctrl+A"),
+        review.contains("1 fixed binding stay on Ctrl+B"),
         "{review}"
     );
     assert!(review.contains("convert Tab"), "{review}");
     press(backend, KeyCode::Enter, KeyMods::NONE);
 
-    assert!(config_text().contains("prefix = \"ctrl-b\""));
-    assert_eq!(resolved(backend, "copy-mode"), ["ctrl+b f6", "alt+f6"]);
-    assert_eq!(resolved(backend, "focus-left"), ["ctrl+a f5"]);
+    assert!(config_text().contains("prefix = \"ctrl-a\""));
+    assert_eq!(resolved(backend, "copy-mode"), ["ctrl+a f6", "alt+f6"]);
+    assert_eq!(resolved(backend, "focus-left"), ["ctrl+b f5"]);
     assert_eq!(resolved(backend, "close"), ["alt+f7"]);
     assert_eq!(
         backend.state().config.input.prefix.canonical_lowercase(),
-        "ctrl+b"
+        "ctrl+a"
     );
 }
 
 fn converting_literals_is_explicit(backend: &mut TestBackend<AppRoot>) {
-    load(backend, "[keys]\nfocus-left = \"ctrl-a f5\"\n");
+    load(backend, "[keys]\nfocus-left = \"ctrl-b f5\"\n");
     backend
         .dispatch(rozi::Msg::KeybindingCapturePrefix)
         .expect("record prefix");
-    press(backend, KeyCode::Char('b'), KeyMods::CTRL);
+    press(backend, KeyCode::Char('a'), KeyMods::CTRL);
     press(backend, KeyCode::Tab, KeyMods::NONE);
     let review = frame(backend);
     assert!(
@@ -176,16 +176,16 @@ fn converting_literals_is_explicit(backend: &mut TestBackend<AppRoot>) {
     press(backend, KeyCode::Enter, KeyMods::NONE);
 
     assert!(config_text().contains("focus-left = \"prefix:f5\""));
-    assert_eq!(resolved(backend, "focus-left"), ["ctrl+b f5"]);
+    assert_eq!(resolved(backend, "focus-left"), ["ctrl+a f5"]);
 }
 
 fn a_colliding_prefix_is_refused(backend: &mut TestBackend<AppRoot>) {
-    let text = "[keys]\nfocus-left = \"ctrl-b\"\n";
+    let text = "[keys]\nfocus-left = \"ctrl-a\"\n";
     load(backend, text);
     backend
         .dispatch(rozi::Msg::KeybindingCapturePrefix)
         .expect("record prefix");
-    press(backend, KeyCode::Char('b'), KeyMods::CTRL);
+    press(backend, KeyCode::Char('a'), KeyMods::CTRL);
     let conflict = frame(backend);
     assert!(conflict.contains("Collides:"), "{conflict}");
     assert!(conflict.contains("Focus left"), "{conflict}");
@@ -225,9 +225,9 @@ fn a_mod_change_moves_scheme_bindings_and_off_keeps_the_modifier(
     press(backend, KeyCode::Enter, KeyMods::NONE);
 
     assert!(config_text().contains("modifier = \"super\""));
-    assert_eq!(resolved(backend, "copy-mode"), ["ctrl+a f6", "super+f6"]);
+    assert_eq!(resolved(backend, "copy-mode"), ["ctrl+b f6", "super+f6"]);
     assert_eq!(resolved(backend, "focus-left"), ["alt+f5"]);
-    assert_eq!(resolved(backend, "close"), ["ctrl+a f7"]);
+    assert_eq!(resolved(backend, "close"), ["ctrl+b f7"]);
 
     backend
         .dispatch(rozi::Msg::KeybindingEditModifier)
@@ -240,7 +240,7 @@ fn a_mod_change_moves_scheme_bindings_and_off_keeps_the_modifier(
         text.contains("modifier = \"super\""),
         "Off keeps the modifier:\n{text}"
     );
-    assert_eq!(resolved(backend, "copy-mode"), ["ctrl+a f6"]);
+    assert_eq!(resolved(backend, "copy-mode"), ["ctrl+b f6"]);
     assert_eq!(
         ModifierChoice::from_input(&backend.state().config.input),
         ModifierChoice::Off
@@ -273,10 +273,10 @@ fn prefix_and_mod_reset_restore_defaults(backend: &mut TestBackend<AppRoot>) {
     }
     load(
         backend,
-        "[input]\nprefix = \"ctrl-b\"\nmodifier = \"super\"\nmodifier_shortcuts = false\n",
+        "[input]\nprefix = \"ctrl-a\"\nmodifier = \"super\"\nmodifier_shortcuts = false\n",
     );
     let list = frame(backend);
-    assert!(list.contains("Ctrl+B ← Ctrl+A"), "{list}");
+    assert!(list.contains("Ctrl+A ← Ctrl+B"), "{list}");
     assert!(list.contains("Off ← Alt"), "{list}");
     assert!(list.contains("reset Ctrl+D"), "{list}");
     assert!(!list.contains("unbind Ctrl+U"), "{list}");
@@ -291,14 +291,14 @@ fn prefix_and_mod_reset_restore_defaults(backend: &mut TestBackend<AppRoot>) {
     );
     assert_eq!(
         backend.state().config.input.prefix.canonical_lowercase(),
-        "ctrl+a"
+        "ctrl+b"
     );
     let prefix_restored = frame(backend);
     assert!(
-        !prefix_restored.contains("Ctrl+B ← Ctrl+A"),
+        !prefix_restored.contains("Ctrl+A ← Ctrl+B"),
         "{prefix_restored}"
     );
-    assert!(prefix_restored.contains("Ctrl+A"), "{prefix_restored}");
+    assert!(prefix_restored.contains("Ctrl+B"), "{prefix_restored}");
     assert!(prefix_restored.contains("Off ← Alt"), "{prefix_restored}");
     assert!(
         !prefix_restored.contains("reset Ctrl+D"),

@@ -654,7 +654,7 @@ exec = ["python", "{extension_dir}/bin/tasks.py", "run"]
 key = "r"
 ```
 
-With the default prefix, that command answers to `Ctrl+A`, then `x`, then `r`. `rozi` binds nothing
+With the default prefix, that command answers to `Ctrl+B`, then `x`, then `r`. `rozi` binds nothing
 to `x` itself, so a suggestion never collides with a built-in and a later release cannot take it
 away.
 
@@ -664,7 +664,7 @@ directly. An explicit `[keys]` entry for the command always wins and silences th
 
 ```toml
 [keys]
-"tasks.run" = "ctrl-a t"
+"tasks.run" = "ctrl-b t"
 ```
 
 ### Suggest a key for a core action

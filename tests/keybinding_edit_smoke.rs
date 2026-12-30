@@ -68,7 +68,7 @@ fn body() {
     assert!(editor.contains("Global"), "{editor}");
     assert!(editor.contains("Search keybindings…"), "{editor}");
     assert!(editor.contains("Prefix · then key"), "{editor}");
-    assert!(editor.contains("APP"), "{editor}");
+    assert!(editor.contains("PANES"), "{editor}");
     assert!(!editor.contains("← w"), "{editor}");
     assert_eq!(
         backend.focused_key().map(|key| key.as_ref()),
@@ -241,7 +241,7 @@ fn body() {
             .expect("propose and confirm conflicting binding");
         backend.render();
     }
-    let expanded_enter = ["ctrl+a enter", "alt+enter"]
+    let expanded_enter = ["ctrl+b enter", "alt+enter"]
         .map(|binding| KeyBinding::from_str(binding).unwrap())
         .to_vec();
     assert_eq!(
@@ -356,7 +356,7 @@ fn recording_the_prefix_names_prefix_not_every_command() {
             .dispatch(rozi::Msg::KeybindingCapture("close".to_string()))
             .expect("capture close");
         frame(&mut backend);
-        send_ctrl(&mut backend, 'a');
+        send_ctrl(&mut backend, 'b');
         let conflict = frame(&mut backend);
         assert!(conflict.contains("Already bound to Prefix"), "{conflict}");
         assert!(conflict.contains("Keybinding unavailable"), "{conflict}");
@@ -419,7 +419,7 @@ fn mouse_input_is_recorded_saved_and_run() {
                 MouseKind::ScrollDown,
                 KeyMods::NONE,
                 "WheelDown",
-                vec!["ctrl-a wheeldown", "alt-wheeldown"],
+                vec!["ctrl-b wheeldown", "alt-wheeldown"],
             ),
             ("help", back, KeyMods::NONE, "MouseBack", vec!["mouseback"]),
         ] {

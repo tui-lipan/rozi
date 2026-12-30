@@ -83,7 +83,13 @@ pub(crate) fn particle_pane(
         ));
     }
     if let Some(handoff) = handoff {
-        scope = scope.effect(handoff_ripple(inner, handoff, theme.border_active));
+        let color = match handoff.direction {
+            crate::state::HandoffDirection::Send => theme.border_active,
+            crate::state::HandoffDirection::Receive => {
+                crate::ops::theme::handoff_receive_color(theme)
+            }
+        };
+        scope = scope.effect(handoff_ripple(inner, handoff, color));
     }
     let outer = FloatRect {
         x: f32::from(left),
@@ -108,10 +114,15 @@ pub(crate) struct PaneHandoff {
 /// How long a handoff ripple runs, in effect ticks of 16 ms.
 pub(crate) const HANDOFF_RIPPLE_TICKS: u32 = 54;
 
+/// How long after its sender's ripple a receiver's starts, in effect ticks of 16 ms. The message is
+/// already in the receiving pane by then, so the two overlap: the light still reads as passing from
+/// one pane to the other without trailing far behind the text it stands for.
+pub(crate) const HANDOFF_STAGGER_TICKS: u32 = 14;
+
 /// Light running along `pane`'s border, anchored below the request marks in its top right. A pane
 /// that sent a request or an answer lets it run outward from the marks; the pane that received it
-/// gathers it inward into them, at full strength, once the sender's has run, so the light reads
-/// as passing from one pane to the other.
+/// gathers it inward into them, at full strength and in a color of its own, starting shortly after
+/// the sender's, so the light reads as passing from one pane to the other.
 fn handoff_ripple(pane: Rect, handoff: PaneHandoff, color: Color) -> VisualEffect {
     use crate::state::HandoffDirection;
     let PaneHandoff {

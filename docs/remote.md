@@ -45,7 +45,7 @@ identity file, extra `ssh` arguments, or a fixed binary path.
 
 ## Connect from inside rozi
 
-Open **Sessions** (`Ctrl+A`, then `s`), type a host, and press `Enter`:
+Open **Sessions** (`Ctrl+B`, then `s`), type a host, and press `Enter`:
 
 ```text
 ╭Sessions───────────────────────────────────────────────╮
@@ -153,9 +153,9 @@ session there:
 
 ```text
 ╭─REMOTE · workbox──────────────────────────╮
-│ Enter / Ctrl+A Enter  shell on workbox    │
-│ Ctrl+A s              pick a session      │
-│ Ctrl+A q / Ctrl+A d   leave               │
+│ Enter / Ctrl+B Enter  shell on workbox    │
+│ Ctrl+B s              pick a session      │
+│ Ctrl+B q / Ctrl+B d   leave               │
 ╰───────────────────────────────────────────╯
 ```
 
@@ -529,7 +529,7 @@ listed session names or else its terminal title, how many runs the agent has fin
 state last changed.
 Terminal contents, scrollback, working directories, and layout need an attached session.
 
-The [Agents view](sessions.md#go-to-an-agent) (`Ctrl+A`, then `a`) lists these alongside local
+The [Agents view](sessions.md#go-to-an-agent) (`Ctrl+B`, then `a`) lists these alongside local
 agents, most urgent first, placed in the project and branch the host's
 [project summaries](#projects-on-a-machine-you-are-not-in) report. The sidebar's
 [Agents tab](sidebar.md#agents) lists them under the checkouts they work in. `Enter` on a remote row attaches to that session and focuses the agent's

@@ -201,6 +201,8 @@ and its border lights up while you drag over it. Dropping focuses that pane.
   the drop itself, as it would in a terminal of its own. It decides what it accepts and can read
   dropped files even when it runs in a remote session. Losing permission to type in the pane
   cancels an active drag or drop.
+- In Desktop you can also let a [native app](layouts-and-panes.md#native-applications-in-rozi-desktop)
+  receive text and file paths directly at the drop position.
 - Any other program receives the dropped files as their paths, quoted for a shell, or the dropped
   text, as a paste. A pane in a remote session receives uploaded copies of the files instead, as
   [pasting copied files](#select-copy-and-paste) does, with the same limits.
@@ -213,7 +215,7 @@ support, a drop arrives the way that terminal sends it, usually as pasted text.
 
 ### Copy mode
 
-Press `Ctrl+A`, then `[` to enter copy mode. It lets you move a cursor with the keyboard, select
+Press `Ctrl+B`, then `[` to enter copy mode. It lets you move a cursor with the keyboard, select
 text, jump between shell prompts, and copy the last command's output. Press `/` in copy mode to
 search the focused pane. See [Keybindings](keybindings.md#copy-mode) for every key. The copy-mode
 cursor is your terminal's own cursor, in its usual shape. With the

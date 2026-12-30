@@ -245,10 +245,7 @@ fn move_to_menu(ctx: &Context<AppRoot>, source: usize) -> ContextMenuEntry {
         .enumerate()
         .filter(|(slot, _)| *slot != source)
         .map(|(slot, workspace)| {
-            let label = match workspace.name.as_deref().filter(|name| !name.is_empty()) {
-                Some(name) => format!("{}:{name}", slot + 1),
-                None => (slot + 1).to_string(),
-            };
+            let label = crate::view::vocabulary::workspace_slot(slot, workspace.name.as_deref());
             let entry =
                 ContextMenuEntry::action(format!("{}{slot}", pane_entries::MOVE_TO_PREFIX), label)
                     .disabled(

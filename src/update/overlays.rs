@@ -68,7 +68,7 @@ pub(super) fn run_action(ctx: &mut Context<AppRoot>, action: Action) -> Update {
         }
     } else if !cycle_layout_in_palette {
         ctx.state.show_palette = false;
-        ctx.state.command_palette_sidebar_query = false;
+        ctx.state.command_palette_query = Default::default();
         ctx.state.command_palette_handoff = None;
     }
     let update = if from_palette {
@@ -176,7 +176,7 @@ pub(super) fn command_palette_handoff_finished(ctx: &mut Context<AppRoot>, epoch
     ctx.state.command_palette_handoff = None;
     if ctx.state.show_palette && !ctx.state.show_pick {
         ctx.state.show_palette = false;
-        ctx.state.command_palette_sidebar_query = false;
+        ctx.state.command_palette_query = Default::default();
         ctx.state.commands_dirty = true;
         request_current_pane_focus(ctx);
         return Update::full();
@@ -186,7 +186,7 @@ pub(super) fn command_palette_handoff_finished(ctx: &mut Context<AppRoot>, epoch
 
 pub(super) fn close_palette(ctx: &mut Context<AppRoot>) -> Update {
     ctx.state.show_palette = false;
-    ctx.state.command_palette_sidebar_query = false;
+    ctx.state.command_palette_query = Default::default();
     ctx.state.command_palette_handoff = None;
     ctx.state.commands_dirty = true;
     request_current_pane_focus(ctx);
@@ -194,11 +194,11 @@ pub(super) fn close_palette(ctx: &mut Context<AppRoot>) -> Update {
 }
 
 pub(super) fn command_palette_query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update {
-    let sidebar_query = query.trim().eq_ignore_ascii_case("sidebar");
-    if ctx.state.command_palette_sidebar_query == sidebar_query {
+    let query = crate::state::CommandPaletteQuery::of(&query);
+    if ctx.state.command_palette_query == query {
         return Update::none();
     }
-    ctx.state.command_palette_sidebar_query = sidebar_query;
+    ctx.state.command_palette_query = query;
     Update::full()
 }
 
@@ -1611,7 +1611,7 @@ mod tests {
                     .unwrap_or_else(|| panic!("missing {label}"))
             };
             backend.render();
-            let (col, row) = locate(&backend, "Copy mode");
+            let (col, row) = locate(&backend, "New pane");
             let open = backend.capture_frame().cell(col, row).fg;
             let (x, y) = locate(&backend, "reset all");
             for kind in [
@@ -1831,14 +1831,14 @@ mod tests {
             assert!(!frame.contains("Keybindings · Edit"));
             assert!(frame.contains("Search"));
             assert!(frame.contains("Global"));
-            assert!(frame.contains("Ctrl+A"));
+            assert!(frame.contains("Ctrl+B"));
             assert!(frame.contains("Prefix · then key"));
             assert!(frame.contains("Alt"));
             assert!(frame.contains("Mod · hold + key"));
             assert!(!frame.contains("Prefix keys with"));
             assert!(!frame.contains("Mod Alt"));
             assert!(
-                !frame.contains("Edit scrollback"),
+                !frame.contains("Split down"),
                 "Global tab hides unbound commands: {frame}"
             );
             assert!(
@@ -1872,7 +1872,7 @@ mod tests {
                 .expect("show unbound bindings");
             backend.render();
             let unbound = backend.capture_frame().to_fixed_grid_lines().join("\n");
-            assert!(unbound.contains("Edit scrollback"));
+            assert!(unbound.contains("Split down"));
             assert!(unbound.contains("—"));
             assert!(!unbound.contains("not set"));
             assert!(unbound.contains("change Enter"), "{unbound}");
@@ -1882,7 +1882,7 @@ mod tests {
                 .expect("show all bindings");
             backend.render();
             let all = backend.capture_frame().to_fixed_grid_lines().join("\n");
-            assert!(all.contains("Edit scrollback"));
+            assert!(all.contains("Split down"));
             assert!(all.contains("Prefix · then key"));
             assert!(all.contains("Mod · hold + key"));
             assert_eq!(help_state(&mut backend).tab, crate::state::HelpTab::All);

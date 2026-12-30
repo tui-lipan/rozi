@@ -6,7 +6,7 @@ Keep watchers on a separate `CARGO_TARGET_DIR` so they cannot hold the main buil
 
 ## Isolated run
 
-Run from the root after `cargo build`. In a terminal, detach with `Ctrl+A`, then `d`.
+Run from the root after `cargo build`. In a terminal, detach with `Ctrl+B`, then `d`.
 
 ```sh
 lab=$(mktemp -d /tmp/rz.XXXXXX)

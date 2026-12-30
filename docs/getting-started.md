@@ -60,19 +60,19 @@ again, choose **Interactive tutorial…** in the command palette.
 
 ## 4. Work with panes
 
-Most rozi commands start with the **prefix**, `Ctrl+A` by default. Press `Ctrl+A`, release it,
+Most rozi commands start with the **prefix**, `Ctrl+B` by default. Press `Ctrl+B`, release it,
 then press the command key.
 
 Split the screen to open a second pane:
 
 ```text
-Ctrl+A, then Enter
+Ctrl+B, then Enter
 ```
 
 Move focus with:
 
 ```text
-Ctrl+A, then h, j, k, or l
+Ctrl+B, then h, j, k, or l
 ```
 
 The directions follow Vim: left, down, up, and right. Holding `Alt` and pressing the command key
@@ -84,7 +84,7 @@ resizing, floating panes, and fullscreen.
 Leave the named session running:
 
 ```text
-Ctrl+A, then d
+Ctrl+B, then d
 ```
 
 rozi exits, but the shells in `dev` keep running in the background.
@@ -99,15 +99,15 @@ You return to the same live panes and scrollback.
 
 ## 7. Find commands and keys
 
-Open the command palette with `Ctrl+A`, then `p`, or by clicking the `rozi` badge. Open the
-keybinding help with `Ctrl+A`, then `?`.
+Open the command palette with `Ctrl+B`, then `p`, or by clicking the `rozi` badge. Open the
+keybinding help with `Ctrl+B`, then `?`.
 Both show your active configuration, including any rebinding.
 
-If you pause after pressing `Ctrl+A`, rozi shows the keys you can press next.
+If you pause after pressing `Ctrl+B`, rozi shows the keys you can press next.
 
 <CaptureGallery title="~/src/rozi — api">
-<img src="./assets/captures/which-key.webp" alt="The which-key hint listing the command keys available after Ctrl+A" data-label="After Ctrl+A" data-caption="Pausing after the prefix lists every command key and what it does.">
-<img src="./assets/captures/palette.webp" alt="The command palette listing rozi commands with their keys" data-label="Command palette" data-caption="The command palette searches every command, and shows its key if it has one.">
+<img src="./assets/captures/which-key.webp" alt="The which-key hint listing the command keys available after Ctrl+B" data-label="After Ctrl+B" data-caption="Pausing after the prefix lists every command key and what it does.">
+<img src="./assets/captures/palette.webp" alt="The command palette listing rozi commands with their keys" data-label="Command palette" data-caption="Type in the command palette to find a command. It shows the key if there is one.">
 </CaptureGallery>
 
 ## Next

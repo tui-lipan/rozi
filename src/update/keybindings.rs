@@ -725,8 +725,8 @@ mod tests {
     #[test]
     fn occupying_the_prefix_conflicts_with_prefix_not_every_command() {
         let input = crate::config::InputConfig::default();
-        assert_eq!(input.prefix.canonical_lowercase(), "ctrl+a");
-        assert!(captured_binding(KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL)) == input.prefix);
+        assert_eq!(input.prefix.canonical_lowercase(), "ctrl+b");
+        assert!(captured_binding(KeyEvent::new(KeyCode::Char('b'), KeyMods::CTRL)) == input.prefix);
         let conflict = KeybindingConflict::prefix();
         assert_eq!(conflict.label, "Prefix");
         assert!(conflict.is_prefix());
@@ -753,9 +753,9 @@ mod tests {
             vec![BindingExpr::Literal(KeyBinding::from_str("alt-w").unwrap())]
         );
         assert_eq!(
-            edit("ctrl-a"),
+            edit("ctrl-b"),
             vec![BindingExpr::Literal(
-                KeyBinding::from_str("ctrl-a").unwrap()
+                KeyBinding::from_str("ctrl-b").unwrap()
             )]
         );
     }

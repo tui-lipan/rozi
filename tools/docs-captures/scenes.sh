@@ -136,23 +136,23 @@ for layout in dwindle master grid columns scrollable monocle; do
 done
 
 # The keybinding editor, as a four-step story.
-open_keys="key:ctrl+a; type:?; wait:500; type:new pane; wait:400"
+open_keys="key:ctrl+b; type:?; wait:500; type:new pane; wait:400"
 PROFILE=api scene keys-find "$focus" 4000 "$open_keys"
 PROFILE=api scene keys-record "$focus" 4000 "$open_keys; key:enter; wait:400; key:ctrl+alt+n; wait:400"
 PROFILE=api scene keys-conflict "$focus" 4000 "$open_keys; key:enter; wait:400; key:alt+w; wait:400"
 PROFILE=api scene keys-saved "$focus" 4000 "$open_keys; key:enter; wait:400; key:ctrl+alt+n; wait:400; key:enter; wait:600"
 
 # Overlays.
-open_settings="key:ctrl+a; type:p; wait:500; type:settings; wait:300; key:enter; wait:600"
+open_settings="key:ctrl+b; type:p; wait:500; type:settings; wait:300; key:enter; wait:600"
 PROFILE=api scene settings "$focus" 4000 "$open_settings"
 PROFILE=api scene settings-theme-preview "$focus" 4000 "$open_settings; key:enter; wait:500; type:tokyo; wait:800"
-PROFILE=api scene which-key "$focus" 4000 "key:ctrl+a; wait:800"
-PROFILE=api scene palette "$focus" 4000 "key:ctrl+a; type:p; wait:600"
+PROFILE=api scene which-key "$focus" 4000 "key:ctrl+b; wait:800"
+PROFILE=api scene palette "$focus" 4000 "key:ctrl+b; type:p; wait:600"
 # Panes is the third tab of the default upper panel, after Activity and Agents.
-PROFILE=web scene sidebar "$wide" 4500 "key:ctrl+a; type:b; wait:600; key:ctrl+a; key:pagedown; wait:300; key:ctrl+a; key:pagedown; wait:600"
+PROFILE=web scene sidebar "$wide" 4500 "key:ctrl+b; type:b; wait:600; key:ctrl+b; key:pagedown; wait:300; key:ctrl+b; key:pagedown; wait:600"
 # Projects is the last tab of the default lower panel: focus it, move down, and step back to it,
 # which skips Worktrees and the PR status lookup it would start.
-PROFILE=web scene sidebar-projects "$wide" 4500 "key:ctrl+a; type:b; wait:600; key:ctrl+a; key:shift+b; wait:300; key:ctrl+j; wait:200; key:shift+tab; wait:600"
+PROFILE=web scene sidebar-projects "$wide" 4500 "key:ctrl+b; type:b; wait:600; key:ctrl+b; key:shift+b; wait:300; key:ctrl+j; wait:200; key:shift+tab; wait:600"
 
 # Independent docks and visibility controls, using the same saved placement.
 sidebar_docks='[sidebar]
@@ -180,18 +180,18 @@ PROFILE=web scene sidebar-manager-compact 80x24 4500 "$open_settings; type:sideb
 PROFILE=web scene sidebar-settings "$focus" 4500 "$open_settings; type:sidebar; wait:400" "$sidebar_visibility"
 PROFILE=web scene sidebar-panels "$focus" 4500 "$open_settings; type:left panels; key:enter; wait:400" "$sidebar_visibility"
 PROFILE=web scene sidebar-startup "$focus" 4500 "$open_settings; type:open at startup; key:enter; wait:400" "$sidebar_visibility"
-PROFILE=web scene sidebar-commands "$focus" 4500 "key:ctrl+a; type:p; wait:300; type:sidebar; wait:400" "$sidebar_visibility"
-PROFILE=web scene sidebar-keys "$focus" 4500 "key:ctrl+a; key:shift+b; type:?; wait:400" "$sidebar_visibility"
+PROFILE=web scene sidebar-commands "$focus" 4500 "key:ctrl+b; type:p; wait:300; type:sidebar; wait:400" "$sidebar_visibility"
+PROFILE=web scene sidebar-keys "$focus" 4500 "key:ctrl+b; key:shift+b; type:?; wait:400" "$sidebar_visibility"
 # Focus Right, return to the pane, hide Right, then focus the still-shown Left dock.
-PROFILE=web scene sidebar-focus-visible "$wide" 4500 "key:ctrl+a; key:shift+b; wait:300; key:ctrl+right; wait:300; click:60,15; wait:300; key:ctrl+a; type:p; wait:300; type:right sidebar; key:enter; wait:300; key:ctrl+a; key:shift+b; wait:600" "$sidebar_visibility"
+PROFILE=web scene sidebar-focus-visible "$wide" 4500 "key:ctrl+b; key:shift+b; wait:300; key:ctrl+right; wait:300; click:60,15; wait:300; key:ctrl+b; type:p; wait:300; type:right sidebar; key:enter; wait:300; key:ctrl+b; key:shift+b; wait:600" "$sidebar_visibility"
 # Hide each dock separately, then restore only the one that was visible last.
-PROFILE=web scene sidebar-restore "$wide" 4500 "key:ctrl+a; type:p; type:right sidebar; key:enter; wait:300; key:ctrl+a; type:p; type:left sidebar; key:enter; wait:300; key:ctrl+a; type:b; wait:600" "$sidebar_visibility"
+PROFILE=web scene sidebar-restore "$wide" 4500 "key:ctrl+b; type:p; type:right sidebar; key:enter; wait:300; key:ctrl+b; type:p; type:left sidebar; key:enter; wait:300; key:ctrl+b; type:b; wait:600" "$sidebar_visibility"
 
 
 
 # Recording indicators. Animations are off so the blinking dots hold steady; the long wait lets
 # each start's toast expire.
-run_palette() { echo "key:ctrl+a; type:p; wait:500; type:$1; wait:300; key:enter; sleep:1500"; }
+run_palette() { echo "key:ctrl+b; type:p; wait:500; type:$1; wait:300; key:enter; sleep:1500"; }
 steady='[animations]
 enabled = false'
 start_pane="key:alt+l; wait:300; $(run_palette 'start pane recording')"
@@ -204,7 +204,7 @@ PROFILE=api scene recording-fullscreen "$focus" 4000 "$start_pane; $start_ui; ke
 # then a pane recording started, marked, and stopped from that shell.
 PROFILE=api POSTER=13.8 clip record-demo "$focus" 5000 "
 sleep:800
-key:C-a
+key:C-b
 sleep:150
 type:p
 sleep:600
@@ -250,7 +250,7 @@ for style in scale slide portal scan particles; do
   PROFILE=api clip "pane-$style" "$focus" 5000 "sleep:500
 run:rozi split --focus --argv nvim \"\$HOME/src/rozi/src/layout/geometry.rs\" >/dev/null
 sleep:1600
-key:C-a
+key:C-b
 key:w
 sleep:1800" "[animations]
 pane_open_style = \"$style\"
@@ -259,25 +259,25 @@ done
 
 # Workspaces sliding past one another: 1, 2, 3, and back to 1.
 PROFILE=workspaces clip workspace-switch "$wide" 6000 "sleep:700
-key:C-a
+key:C-b
 key:2
 sleep:1100
-key:C-a
+key:C-b
 key:3
 sleep:1100
-key:C-a
+key:C-b
 key:1
 sleep:1300"
 
 # Real images through effects: the logo beside the live site in terminal-browser, both dimmed
 # behind the palette, then the browser pane closed with particles. The settle lets the site load.
 PROFILE=media POSTER=0.5 clip image-effects "$wide" 17000 "sleep:800
-key:C-a
+key:C-b
 type:p
 sleep:1400
 key:Escape
 sleep:900
-key:C-a
+key:C-b
 key:w
 sleep:2400
 run:terminal-browser shutdown >/dev/null 2>&1 || true" '[animations]
@@ -375,7 +375,7 @@ sleep:900
 b:type:git status --short
 b:key:Enter
 sleep:2000
-b:key:C-a
+b:key:C-b
 b:type:g
 sleep:2200
 b:key:M-m
@@ -391,7 +391,7 @@ key:PageDown
 sleep:1100
 key:PageDown
 sleep:1300
-key:C-a
+key:C-b
 type:p
 sleep:1500
 key:Escape

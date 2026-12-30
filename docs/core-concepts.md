@@ -58,7 +58,7 @@ See [Sessions](sessions.md) for naming, recovery, and shutdown.
 ## Attach, detach, and kill
 
 - **Attaching** connects a client to a running session.
-- **Detaching** closes the client but leaves a named session running. The default key is `Ctrl+A`,
+- **Detaching** closes the client but leaves a named session running. The default key is `Ctrl+B`,
   then `d`.
 - **Killing** a session stops it and every program in its panes.
 
@@ -76,8 +76,8 @@ See [Profiles](profiles.md).
 
 ## The prefix and the modifier
 
-Most commands start with the **prefix**, `Ctrl+A` by default: press it, release it, then press a
-**command key**. For example, `Ctrl+A`, then `Enter` opens another pane.
+Most commands start with the **prefix**, `Ctrl+B` by default: press it, release it, then press a
+**command key**. For example, `Ctrl+B`, then `Enter` opens another pane.
 
 Most command keys also work with a held modifier, `Alt` by default, so `Alt+Enter` does the same
 thing. The prefix works in every terminal and leaves ordinary typing to the focused program. Both

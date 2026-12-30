@@ -155,7 +155,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         }
         let checking = frame(&mut backend);
         // The running check spins on its row beside the version; the tab only counts results.
-        assert!(!checking.contains("Installed ·"), "{checking}");
+        assert!(!checking.contains('↑'), "{checking}");
         let row = checking
             .lines()
             .find(|line| line.contains("fixture-direct"))
@@ -179,7 +179,7 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
         let list = frame(&mut backend);
         assert!(list.contains("Active"), "{list}");
         assert!(list.contains("fixture-direct"), "{list}");
-        assert!(list.contains("· 1 update"), "{list}");
+        assert!(list.contains(" ↑1"), "{list}");
         assert!(list.contains("0.2.1 → 0.2.2 · git"), "{list}");
         let (original, fixture) = {
             let state = backend.state().extensions.as_ref().unwrap();
@@ -501,7 +501,14 @@ fn extensions_manager_lists_toggles_and_opens_shared_diagnostics() {
             h: 200,
         });
         let detail = frame(&mut backend);
-        for group in ["Overview", "Commands", "Suggested keybindings", "Settings"] {
+        assert!(detail.contains("Disabled · 0.2.1"), "{detail}");
+        for group in [
+            "Commands",
+            "Suggested keybindings",
+            "Settings",
+            "Technical",
+            "Launch",
+        ] {
             assert!(detail.contains(group), "missing {group}:\n{detail}");
         }
         assert!(detail.contains("suppressed"), "{detail}");
@@ -769,6 +776,26 @@ fn extensions_manager_browses_catalog_entries_without_hiding_installed_managemen
         backend
             .dispatch(rozi::Msg::ExtensionsOpenDetail)
             .expect("open catalog detail");
+        // The user can install without scrolling. Keep the access warning in that first frame.
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        });
+        let compact = frame(&mut backend);
+        assert!(
+            compact.contains("Unsandboxed · runs as you")
+                && compact.contains("install Enter")
+                && compact.contains("0.2.1 · Compatible · All platforms"),
+            "{compact}"
+        );
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 110,
+            h: 45,
+        });
         let detail = frame(&mut backend);
         assert!(
             detail.contains("Install extension · Vim and Neovim navigator"),
@@ -778,6 +805,11 @@ fn extensions_manager_browses_catalog_entries_without_hiding_installed_managemen
         assert!(!detail.contains("Not audited"), "{detail}");
         assert!(detail.contains("Unsandboxed · runs as you"), "{detail}");
         assert!(detail.contains("External tools may require"), "{detail}");
+        assert!(
+            detail.contains("1 navigation target · 4 suggested keys"),
+            "{detail}"
+        );
+        assert!(detail.contains("5b5c8b9323e2"), "{detail}");
         assert!(detail.contains("install Enter"), "{detail}");
 
         backend
@@ -1207,10 +1239,10 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         };
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
         backend.state_mut().config.nerd_icons = false;
-        backend.state_mut().extensions.as_mut().unwrap().entries = vec![
-            installed_info("catalog-owned"),
-            installed_info("local-source"),
-        ];
+        let mut owned = installed_info("catalog-owned");
+        owned.description = Some("Installed manifest description".into());
+        backend.state_mut().extensions.as_mut().unwrap().entries =
+            vec![owned, installed_info("local-source")];
         load_catalog(
             &mut backend,
             serde_json::json!([
@@ -1234,12 +1266,29 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
             all.contains("catalog-owned") && !all.contains("Owned fixture"),
             "{all}"
         );
+        let catalog_description = "Catalog lifecycle fixture";
+        assert!(
+            all.split_once("local-source")
+                .is_some_and(|(rows, footer)| !rows.contains(catalog_description)
+                    && footer.contains(catalog_description)),
+            "{all}"
+        );
 
         press(&mut backend, KeyCode::Down);
+        let selected = frame(&mut backend);
+        assert!(
+            selected.contains("Installed manifest description")
+                && !selected.contains(catalog_description),
+            "{selected}"
+        );
         press(&mut backend, KeyCode::Enter);
         let installed_report = frame(&mut backend);
         assert!(
-            installed_report.contains("Extensions · catalog-owned"),
+            installed_report.contains("Extensions · catalog-owned")
+                && installed_report
+                    .split_once("Installed manifest description")
+                    .is_some_and(|(_, rest)| rest.contains("Loaded · 0.1.0"))
+                && !installed_report.contains(catalog_description),
             "{installed_report}"
         );
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
@@ -1249,15 +1298,25 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Installed);
         let installed = frame(&mut backend);
         assert!(
-            installed.contains("catalog-owned") && !installed.contains("Fresh fixture"),
+            installed.contains("catalog-owned")
+                && installed.contains("Installed manifest description")
+                && !installed.contains("Fresh fixture"),
             "{installed}"
+        );
+        press(&mut backend, KeyCode::Down);
+        let undescribed = frame(&mut backend);
+        assert!(
+            !undescribed.contains("Installed manifest description"),
+            "{undescribed}"
         );
 
         press(&mut backend, KeyCode::Tab);
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Available);
         let available = frame(&mut backend);
         assert!(
-            available.contains("Fresh fixture ✓") && !available.contains("catalog-owned"),
+            available.contains("Fresh fixture ✓")
+                && available.contains(catalog_description)
+                && !available.contains("catalog-owned"),
             "{available}"
         );
         for character in "owned".chars() {
@@ -1265,7 +1324,9 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         }
         let searching = frame(&mut backend);
         assert!(
-            searching.contains("0/1") && searching.contains("No matches"),
+            searching.contains("0/1")
+                && searching.contains("No matches")
+                && !searching.contains(catalog_description),
             "{searching}"
         );
         for _ in 0.."owned".len() {
@@ -1391,6 +1452,7 @@ fn extensions_manager_checks_and_updates_every_git_installation() {
             .update_checks
             .insert("update-beta".to_string(), available());
         let two = frame(&mut backend);
+        assert!(two.contains(" ↑2"), "{two}");
         assert!(two.contains("update all Ctrl+Y"), "{two}");
 
         // A run in progress: each row settles when its own update finishes. The run itself
@@ -2000,8 +2062,10 @@ fn installed_report_removes_its_extension_and_returns_to_the_list() {
         backend.set_viewport(Rect {
             x: 0,
             y: 0,
-            w: 110,
-            h: 45,
+            // The command hints wrap here. The last action and its confirmation must
+            // remain visible while the report scrolls.
+            w: 58,
+            h: 24,
         });
         backend
             .dispatch(rozi::Msg::RunAction(rozi::input::Action::OpenExtensions))

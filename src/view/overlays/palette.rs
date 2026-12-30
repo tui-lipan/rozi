@@ -16,6 +16,43 @@ pub(super) fn picker_description(description: impl AsRef<str>) -> ItemDescriptio
     ItemDescription::new().right(description.as_ref().to_string())
 }
 
+/// Leave eight list rows before making room for the selection's description. Reserve the
+/// gap and both lines even for a short or missing description so navigation keeps the list still.
+pub(super) fn picker_list_layout(
+    ctx: &Context<AppRoot>,
+    modal_width: u16,
+    chrome_rows: u16,
+    rows: usize,
+    description: Option<&str>,
+) -> (u16, Option<Element>) {
+    const ROOMY_LIST: u16 = 8;
+    const DESCRIPTION_ROWS: u16 = 1 + 2;
+    let viewport = ctx.viewport();
+    let mut cap =
+        (viewport.h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100).saturating_sub(chrome_rows);
+    let summary = if viewport.w >= modal_width && cap >= ROOMY_LIST + DESCRIPTION_ROWS {
+        cap -= DESCRIPTION_ROWS;
+        let mut block = HStack::new()
+            .height(Length::Px(DESCRIPTION_ROWS))
+            .padding((1, 1, 0, 1));
+        if let Some(text) = description {
+            block = block.child(picker_description_text(&ctx.state.theme, text));
+        }
+        Some(block.into())
+    } else {
+        None
+    };
+    let list_rows = u16::try_from(rows).unwrap_or(u16::MAX).clamp(1, cap.max(3));
+    (list_rows, summary)
+}
+
+pub(super) fn picker_description_text(theme: &Theme, text: &str) -> Text {
+    Text::new(text)
+        .overflow(Overflow::Wrap)
+        .width(Length::Flex(1))
+        .style(fg_only(&theme.muted).italic())
+}
+
 pub(super) fn picker_row(
     label: impl IntoIterator<Item = Span>,
     description: impl Into<Arc<str>>,

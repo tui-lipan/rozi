@@ -114,7 +114,7 @@ bin="$PWD/target/debug/rozi"
 ```
 
 Close the outer shell pane so the client fills the window. Then use `send-keys` and
-`capture-pane` on the client's pane. Keys use tmux names such as `C-a`, `S-PageUp` and `Escape`,
+`capture-pane` on the client's pane. Keys use tmux names such as `C-b`, `S-PageUp` and `Escape`,
 and `--settle` needs `--timeout`. `--no-resurrect` works only with `--detach`, so leave it off
 the attached inner client. Open any dialog with `"$bin" --runtime-dir "$inner" run-action <id>`.
 The welcome card appears once per state directory; reopen it with `run-action tutorial`. Stop

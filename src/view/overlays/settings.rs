@@ -4,6 +4,7 @@ use tui_lipan::{PointerShape, SearchEntry, SearchMatchMode};
 use crate::state::SettingControl;
 
 const SETTINGS_MODAL_WIDTH: u16 = 64;
+const SETTINGS_CHROME_ROWS: u16 = 7;
 const SETTINGS_CHOICE_WIDTH: u16 = 40;
 
 /// Width that fits the modal frame and every visible Settings tab without overflow when the
@@ -210,32 +211,6 @@ fn settings_section_item(title: &str, theme: &Theme) -> ListItem {
     ListItem::header(title).style(rozi_fg(theme).bold())
 }
 
-/// Rows under the list for the highlighted setting's description: a gap and two lines, reserved
-/// whatever the text's length so the list never moves.
-const DESCRIPTION_LINES: u16 = 2;
-const DESCRIPTION_ROWS: u16 = DESCRIPTION_LINES + 1;
-
-/// The most rows the list may take, and whether the description fits under it. A short or narrow
-/// window leaves the description out, because the list needs the room more.
-fn settings_list_room(viewport: Rect, modal_width: u16) -> (u16, bool) {
-    const ABOVE_LIST: u16 = 7;
-    const ROOMY_LIST: u16 = 8;
-    let cap = (viewport.h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100).saturating_sub(ABOVE_LIST);
-    if viewport.w >= modal_width && cap >= ROOMY_LIST + DESCRIPTION_ROWS {
-        (cap - DESCRIPTION_ROWS, true)
-    } else {
-        (cap.max(3), false)
-    }
-}
-
-/// What a setting does, as Settings and the tour's setup card both show it.
-pub(super) fn setting_description(theme: &Theme, action: SettingsAction) -> Text {
-    Text::new(action.spec().description)
-        .overflow(Overflow::Wrap)
-        .width(Length::Flex(1))
-        .style(fg_only(&theme.muted).italic())
-}
-
 fn settings_key_handler(
     ctx: &Context<AppRoot>,
     targets: Arc<[Option<SettingsAction>]>,
@@ -383,10 +358,13 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
     let activate_targets = targets.clone();
     let visible_tabs = crate::state::SettingsTab::visible(ctx.state.config.input.frontend);
     let modal_width = settings_modal_width(&visible_tabs);
-    let (list_cap, describe) = settings_list_room(ctx.viewport(), modal_width);
-    let list_rows = u16::try_from(targets.len())
-        .unwrap_or(u16::MAX)
-        .clamp(1, list_cap);
+    let (list_rows, description) = super::palette::picker_list_layout(
+        ctx,
+        modal_width,
+        SETTINGS_CHROME_ROWS,
+        targets.len(),
+        selected.map(|action| action.spec().description),
+    );
     let page = isize::from(i16::try_from(list_rows.saturating_sub(1).max(1)).unwrap_or(i16::MAX));
     let keys = settings_key_handler(ctx, targets, selected_index, page, &actions);
     let search = settings_search(ctx, matches, total, keys);
@@ -450,13 +428,7 @@ pub(crate) fn settings_overlay(ctx: &Context<AppRoot>) -> Element {
         .child(tabs)
         .child(Spacer::new().height(Length::Px(1)))
         .child(list);
-    if describe {
-        let mut description = HStack::new()
-            .height(Length::Px(DESCRIPTION_ROWS))
-            .padding((1, 1, 0, 1));
-        if let Some(action) = selected {
-            description = description.child(setting_description(theme, action));
-        }
+    if let Some(description) = description {
         body = body.child(description);
     }
     let panel = super::palette::tabbed_picker_panel(ctx, "Settings", Length::Auto, body.into());

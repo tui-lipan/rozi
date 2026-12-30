@@ -19,7 +19,9 @@ pub(crate) use spawn::{
     split_pane,
 };
 pub use timers::{LOCAL_PANE_EPOCH, lifecycle_epoch};
-pub(crate) use timers::{open_timers_batch_command, open_timers_command, rearm_pane_transitions};
+pub(crate) use timers::{
+    finish_pane_transitions, open_timers_batch_command, open_timers_command, rearm_pane_transitions,
+};
 
 #[cfg(test)]
 pub(crate) mod tests;

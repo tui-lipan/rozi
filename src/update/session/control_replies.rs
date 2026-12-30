@@ -132,10 +132,12 @@ fn store_pane_metadata(
     {
         pane.terminal.use_server_scrollback(meta.scrollback);
         pane.terminal.child_pid = meta.pid;
+        pane.link_launch = meta.runtime.link_launch;
     } else if let Some(shared) = attachment.shared.as_mut() {
-        shared
-            .orphan_child_pids
-            .insert((meta.pane_id, meta.generation), meta.pid);
+        shared.orphan_processes.insert(
+            (meta.pane_id, meta.generation),
+            (meta.pid, meta.runtime.link_launch),
+        );
     }
 }
 
@@ -229,10 +231,11 @@ fn keep_own_workspaces(ctx: &Context<AppRoot>, mut layout: SharedLayout) -> Shar
 }
 
 fn preview_update(state: &crate::state::State, epoch: u64) -> Update {
-    if state
-        .pane_preview
-        .as_ref()
-        .is_some_and(|p| p.epoch == epoch)
+    if state.linked.visible
+        || state
+            .pane_preview
+            .as_ref()
+            .is_some_and(|p| p.epoch == epoch)
     {
         Update::full()
     } else {

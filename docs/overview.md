@@ -22,6 +22,7 @@ Tiling behavior, animations, and keyboard flow take their cues from the
 - Choose between dwindle, master, grid, columns, rows, scrollable, monocle, and spatial layouts.
 - Move, swap, resize, float, minimize, or fullscreen panes.
 - Organize panes across nine workspaces.
+- [See panes from several sessions together](sessions.md#linked-workspace), including over SSH.
 - Save views and navigate by minimap on a [Spatial canvas](layouts-and-panes.md#spatial).
 - Use the mouse for focus, split resizing, floating pane movement, right-click menus, and overlay
   footer hints.

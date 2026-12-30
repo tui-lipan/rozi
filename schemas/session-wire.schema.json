@@ -2640,6 +2640,51 @@
           "type": "object"
         },
         {
+          "description": "Input from a linked view. A replacement program in a kept-open pane\ncan have the same generation, so each chunk also names the launch.",
+          "properties": {
+            "bytes": {
+              "items": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "latency_sensitive": {
+              "type": "boolean"
+            },
+            "launch": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pane_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "linked-input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pane_id",
+            "generation",
+            "launch",
+            "bytes",
+            "latency_sensitive"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Pane input that also asks for [`ServerMessage::InputMarked`] with the same `token`.\n\nThe server writes the bytes and queues the answer in one step, before it looks at the pane's\noutput again. Everything the pane forwarded before the answer was produced before this input\nreached it, and everything after may be the input's own response - which is how a UI tells a\nprogram's answer from what was already on screen. A separate mark frame could not say this:\nthe server may drain the answer to the input between reading the two.",
           "properties": {
             "bytes": {
@@ -3280,6 +3325,23 @@
           },
           "required": [
             "cmd"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Manage a linked workspace or a named set of exact references on this session.",
+          "properties": {
+            "cmd": {
+              "const": "linked",
+              "type": "string"
+            },
+            "operation": {
+              "$ref": "#/$defs/LinkedAction"
+            }
+          },
+          "required": [
+            "cmd",
+            "operation"
           ],
           "type": "object"
         },
@@ -6119,6 +6181,191 @@
       ],
       "type": "object"
     },
+    "LinkedAction": {
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "show",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "hide",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Resolve a numeric target in the displayed session only.",
+          "properties": {
+            "op": {
+              "const": "add",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/LinkedTarget"
+            }
+          },
+          "required": [
+            "op",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "remove",
+              "type": "string"
+            },
+            "reference": {
+              "$ref": "#/$defs/LinkedPaneRef"
+            }
+          },
+          "required": [
+            "op",
+            "reference"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Publish this client's current grid, or an explicit ordered set of pane references.",
+          "properties": {
+            "links": {
+              "items": {
+                "$ref": "#/$defs/LinkedPaneRef"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "save",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "load",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "saved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "delete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LinkedPaneRef": {
+      "description": "An exact link to one terminal launch. The same session may reuse both\na pane number and its generation after the original pane closes.",
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "launch": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pane_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_instance": {
+          "$ref": "#/$defs/SessionInstanceId"
+        }
+      },
+      "required": [
+        "session_instance",
+        "pane_id",
+        "generation",
+        "launch"
+      ],
+      "type": "object"
+    },
+    "LinkedTarget": {
+      "anyOf": [
+        {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/LinkedPaneRef"
+        }
+      ]
+    },
     "MouseAction": {
       "description": "One synthetic mouse gesture to encode and deliver to a pane's application.",
       "oneOf": [
@@ -6698,6 +6945,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkedPaneRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Exact reference for `linked add --ref`, available only for launches identified by the server."
+        },
         "minimized": {
           "description": "The pane floats and shows only as a pill in the corner tray until it is restored.",
           "type": "boolean"
@@ -7185,6 +7443,15 @@
         "last_exit_status": {
           "description": "The most recently observed exit status, from either an `OSC 133;D` report or the PTY child\nitself exiting. Sticky across the next command's `Prompt`/`Input` phases so callers can\nstill show \"last command exited N\" at a fresh prompt.",
           "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "link_launch": {
+          "description": "Unique within the server instance, even when a client reuses a generation or\na keep-open pane replaces a command with its shell. Older peers omit this.",
+          "format": "uint64",
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -11227,6 +11494,7 @@
     "git-diff",
     "git-diff-context",
     "graphics-root-frame-edits",
+    "linked-workspaces",
     "minimized-panes",
     "native-pane-snapshot-1",
     "pane-fit",

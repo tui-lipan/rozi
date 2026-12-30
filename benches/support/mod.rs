@@ -163,6 +163,7 @@ pub fn attached_message() -> ServerMessage {
                 exited: None,
                 logging: pane.pane_id.is_multiple_of(3),
                 runtime: PaneRuntimeState {
+                    link_launch: None,
                     cwd: pane.cwd.clone(),
                     cwd_host: None,
                     display_path: pane.cwd.clone(),

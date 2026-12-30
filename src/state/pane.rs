@@ -34,6 +34,7 @@ impl Pane {
 pub struct Pane {
     pub id: PaneId,
     pub pty_generation: u64,
+    pub(crate) link_launch: Option<u64>,
     pub title: String,
     pub identity: PaneIdentity,
     /// Latest actual terminal allocation, including reports while a popup's command is running.
@@ -247,6 +248,7 @@ impl Pane {
         Self {
             id,
             pty_generation: 0,
+            link_launch: None,
             title: "shell".to_string(),
             identity: PaneIdentity::default(),
             popup_viewport: None,
@@ -285,6 +287,7 @@ impl Pane {
     /// Start over as a new process the server runs in this pane's place.
     pub(crate) fn restart_on_server(&mut self, generation: u64) {
         self.pty_generation = generation;
+        self.link_launch = None;
         self.terminal.bind_server_backend(self.id, generation);
         self.terminal.status = ManagedTerminalStatus::Ready;
         self.activity = PaneActivity::default();

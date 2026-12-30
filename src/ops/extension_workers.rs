@@ -142,6 +142,7 @@ pub(crate) fn gate(command: &ControlCommand) -> Gate {
         | ControlCommand::Notify { .. }
         | ControlCommand::CommandVisibility { .. }
         | ControlCommand::Subscribe { .. } => Gate::Ui,
+        ControlCommand::Linked { .. } => Gate::Denied("linked workspaces span this client’s sessions"),
         ControlCommand::ListAttachedPanes => Gate::Attached,
         ControlCommand::ListPanes
         | ControlCommand::LayoutGet { .. }

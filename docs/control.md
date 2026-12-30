@@ -522,6 +522,39 @@ for a consumer that renders ANSI color from a pipe. JSON, `publish` and `subscri
 version output are never styled. The one-shot detach summary uses the same palette when rozi
 restores the terminal.
 
+## Linked workspaces
+
+Use [Linked workspace](sessions.md#linked-workspace) to view panes from several sessions in one
+client. To add a pane in the session on screen, use its ID. For a pane in another open session,
+pass the whole `link` object from `list-panes --scope attached --format json`. A link names
+a specific launch. If the pane lacks a `link`, update the session server before linking it.
+
+```sh
+rozi linked add --target 3
+rozi linked add --ref "$reference"
+rozi linked show
+rozi linked list --format json
+rozi linked save builds
+rozi linked hide
+rozi linked remove --ref "$reference"
+```
+
+The owner can save up to 64 named grids on a running session. Each holds up to 64 links.
+Saving under the same name replaces that grid. Names use 1 to 64 letters, digits, underscores
+or hyphens. The session keeps only pane references. Anyone who can view the session can
+load the grid, and each client needs its own attachments to see or use the panes.
+
+```sh
+rozi linked saved
+rozi linked load builds
+rozi linked show
+rozi linked delete builds
+```
+
+Loading replaces this client's grid and leaves its visibility unchanged. With `--session`,
+`load` returns the references and `save` requires one `--ref` per pane. The session also
+answers `saved` and `delete`. Named grids last until that server exits.
+
 ## JSON schema
 
 Every shape on this page is described by

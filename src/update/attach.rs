@@ -50,6 +50,7 @@ fn apply_pane_meta(
     pane.opening = false;
     pane.terminal_active = true;
     pane.pty_generation = meta.generation;
+    pane.link_launch = meta.runtime.link_launch;
     pane.agents.clone_from(&meta.agents);
     pane.terminal.cols = meta.cols.max(1);
     pane.terminal.rows = meta.rows.max(1);

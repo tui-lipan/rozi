@@ -224,6 +224,26 @@ pub(super) const HELP_SECTIONS: &[HelpSection] = &[
                 "List live panes; JSON when piped",
             ),
             row(
+                "linked list|show|hide",
+                "Read or toggle the UI's linked grid",
+            ),
+            row(
+                "linked add (--target <ID>|--ref <JSON>)",
+                "Link a pane by ID here or by exact reference",
+            ),
+            row(
+                "linked remove --ref <JSON>",
+                "Unlink a pane without stopping it",
+            ),
+            row(
+                "linked save <NAME> [--ref <JSON>]...",
+                "Share the current grid or given references",
+            ),
+            row(
+                "linked saved|load <NAME>|delete <NAME>",
+                "List, load or delete shared grids",
+            ),
+            row(
                 "layout get [--workspace <1-9>] [--format text|json]",
                 "Show workspaces and where each pane sits",
             ),

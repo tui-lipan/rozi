@@ -6337,6 +6337,7 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         ServerMessage::SpawnResult { ok: true, .. }
     ));
 
+    let first_launch = server.panes[&1].runtime.link_launch.unwrap();
     // Drain PTY events until the command has exited and the replacement shell is running.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut saw_exit_broadcast = false;
@@ -6373,6 +6374,7 @@ fn keep_open_replaces_the_pty_after_the_command_exits_preserving_status_and_scro
         pane.command_completed,
         "the keep-open replacement never ran"
     );
+    assert_ne!(pane.runtime.link_launch.unwrap(), first_launch);
     // A command that merely exits keeps its launch intent: a pane created to run something
     // restores by running it again. Only a failed conversation resume clears it.
     assert_eq!(pane.launch, Some(launch));

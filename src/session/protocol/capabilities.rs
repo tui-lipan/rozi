@@ -117,6 +117,8 @@ pub enum Capability {
     MinimizedPanes,
     /// The server keeps fixed cell positions and enforces non-overlap for spatial workspaces.
     SpatialLayout,
+    /// A session holds named linked workspaces, accessible through the linked control command.
+    LinkedWorkspaces,
     /// The server may hand a pane's layout write to the client holding layout control, as
     /// [`super::ServerMessage::RelayedControl`], and the client answers with
     /// [`super::ClientMessage::RelayedControlResult`]. Lets an agent on a session's host split
@@ -149,7 +151,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability this build knows, in wire-name order.
-    pub const ALL: [Capability; 38] = [
+    pub const ALL: [Capability; 39] = [
         Capability::AgentAnswers,
         Capability::AgentAskNoReply,
         Capability::AgentAskNow,
@@ -171,6 +173,7 @@ impl Capability {
         Capability::GitDiff,
         Capability::GitDiffContext,
         Capability::GraphicsRootFrameEdits,
+        Capability::LinkedWorkspaces,
         Capability::MinimizedPanes,
         Capability::NativePaneSnapshot1,
         Capability::PaneFit,
@@ -223,6 +226,7 @@ impl Capability {
             Capability::GitDiff => "git-diff",
             Capability::GitDiffContext => "git-diff-context",
             Capability::SpatialLayout => "spatial-layout",
+            Capability::LinkedWorkspaces => "linked-workspaces",
             Capability::SplitDirection => "split-direction",
             Capability::WindowWorkspaces => "window-workspaces",
             Capability::RemoteAskerAddress => "remote-asker-address",
@@ -266,9 +270,11 @@ impl Capability {
             | Self::AgentAnswers
             | Self::AgentReplies
             | Self::GitDiffContext => "0.5.2",
-            Self::AgentLaunch | Self::AgentSeen | Self::Presence | Self::WorktreeRemoveIgnored => {
-                "0.5.3"
-            }
+            Self::LinkedWorkspaces
+            | Self::AgentLaunch
+            | Self::AgentSeen
+            | Self::Presence
+            | Self::WorktreeRemoveIgnored => "0.5.3",
         }
     }
 
@@ -366,6 +372,11 @@ pub struct GatedValue {
 
 /// Every vocabulary value added within this generation. Empty at the start of a generation.
 pub const GATED_VOCABULARY: &[GatedValue] = &[
+    GatedValue {
+        vocabulary: "ControlRequest",
+        value: "linked",
+        capability: Capability::LinkedWorkspaces,
+    },
     GatedValue {
         vocabulary: "ControlLayoutKind",
         value: "spatial",

@@ -893,6 +893,37 @@ impl SessionClient {
         });
     }
 
+    /// Guard every chunk of a linked paste against a switch to another program.
+    pub fn send_linked_input(
+        &self,
+        pane_id: PaneId,
+        generation: u64,
+        launch: u64,
+        bytes: Vec<u8>,
+        latency_sensitive: bool,
+    ) {
+        // A byte in a JSON array can occupy four bytes including its comma.
+        const CHUNK: usize = 64 * 1024;
+        let send = |bytes| {
+            self.send_control(ClientMessage::LinkedInput {
+                pane_id,
+                generation,
+                launch,
+                bytes,
+                latency_sensitive,
+            })
+        };
+        if bytes.len() <= CHUNK {
+            send(bytes);
+        } else {
+            for chunk in bytes.chunks(CHUNK) {
+                if !send(chunk.to_vec()) {
+                    break;
+                }
+            }
+        }
+    }
+
     pub fn send_input(&self, pane_id: PaneId, generation: u64, local: bool, bytes: Vec<u8>) {
         self.send(ClientOutbound::PaneInput {
             latency_sensitive: true,
@@ -1161,6 +1192,18 @@ impl SessionClient {
     pub fn evict_client(&self, target: ClientId) {
         self.send_control(ClientMessage::EvictClient { target });
     }
+    /// Borrow this pane’s grid without changing its layout or its base size.
+    pub(crate) fn fit_pane(&self, pane_id: PaneId, generation: u64, cols: u16, rows: u16) -> bool {
+        self.send_control(ClientMessage::FitPane {
+            pane_id,
+            generation,
+            cols,
+            rows,
+            cell_width: self.cell.width,
+            cell_height: self.cell.height,
+        })
+    }
+
     /// Give a pane someone borrowed its own size back.
     pub fn release_pane_fit(&self, pane_id: PaneId, generation: u64) {
         self.send_control(ClientMessage::ReleasePaneFit {

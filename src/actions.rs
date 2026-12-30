@@ -366,6 +366,7 @@ pub(crate) fn is_blocked_by_scratchpad(state: &crate::state::State, action: Acti
                 | Action::PreviousSession
                 | Action::Jump(_)
                 | Action::OpenAgentPane
+                | Action::OpenLinkedWorkspace
                 | Action::OpenAgentPicker
                 | Action::OpenAgentConversations
                 | Action::FocusNextAgentNeedingAttention
@@ -706,6 +707,7 @@ fn dispatch_action(
         Action::Jump(forward) => crate::ops::focus::jump(ctx, forward),
         Action::OpenPorts => crate::ops::ports::open_overlay(ctx),
         Action::OpenAgentPane => crate::ops::context_menu::agents::open_picker(ctx),
+        Action::OpenLinkedWorkspace => crate::ops::linked::open(ctx),
         Action::OpenAgentPicker => crate::ops::agents::open_agent_picker(ctx),
         Action::OpenAgentConversations => crate::ops::agent_conversations::open(ctx),
         Action::OpenAgentPeers => crate::ops::peers::open_overlay(ctx),
@@ -906,6 +908,7 @@ fn closes_settings(action: Action) -> bool {
             | Action::OpenPorts
             | Action::OpenAgentPane
             | Action::OpenAgentPicker
+            | Action::OpenLinkedWorkspace
             | Action::OpenAgentConversations
             | Action::OpenAgentPeers
             | Action::OpenCollaborators
@@ -961,6 +964,7 @@ pub(crate) fn clear_non_settings_overlays(ctx: &mut Context<AppRoot>) {
     ctx.state.session_picker = None;
     ctx.state.session_picker_epoch = ctx.state.session_picker_epoch.wrapping_add(1);
     ctx.state.agent_picker = None;
+    crate::ops::linked::dismiss(ctx);
     ctx.state.pane_preview = None;
     ctx.state.agent_conversations = None;
     ctx.state.extensions = None;

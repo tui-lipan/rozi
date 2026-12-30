@@ -595,6 +595,7 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::AgentPickerCycleFilter => crate::ops::agents::cycle_filter(ctx),
         Msg::AgentPickerTab(index) => crate::ops::agents::select_tab(ctx, index),
         Msg::PreviewPane(location) => crate::ops::pane_preview::open(ctx, location),
+        Msg::Linked(msg) => crate::ops::linked::handle(ctx, msg),
         Msg::ClosePanePreview => crate::ops::pane_preview::close(ctx),
         Msg::CloseAgentPicker => crate::ops::agents::close_agent_picker(ctx),
         Msg::CloseAgentConversations => crate::ops::agent_conversations::close(ctx),
@@ -1534,6 +1535,9 @@ fn post_update_sync(
 
     // Repairs: which panes the session is told this client is showing, after focus, workspace,
     // layout or attachment changes.
+    if ctx.state.linked.visible && crate::ops::linked::sync(ctx) {
+        update = update.merge(Update::full());
+    }
     session::presentation::sync_interest(ctx);
     #[cfg(all(unix, feature = "native-pane"))]
     {

@@ -427,6 +427,15 @@ pub enum ClientMessage {
     Pong {
         seq: u64,
     },
+    /// Input from a linked view. A replacement program in a kept-open pane
+    /// can have the same generation, so each chunk also names the launch.
+    LinkedInput {
+        pane_id: PaneId,
+        generation: u64,
+        launch: u64,
+        bytes: Vec<u8>,
+        latency_sensitive: bool,
+    },
     /// Pane input that also asks for [`ServerMessage::InputMarked`] with the same `token`.
     ///
     /// The server writes the bytes and queues the answer in one step, before it looks at the pane's
@@ -1244,6 +1253,7 @@ impl ClientMessage {
             ClientMessage::ReportAgentSession { .. } => {
                 Some(super::Capability::AgentSessionReports)
             }
+            ClientMessage::LinkedInput { .. } => Some(super::Capability::LinkedWorkspaces),
             ClientMessage::SendMouse { .. } => Some(super::Capability::SendMouse),
             ClientMessage::FitPane { .. } | ClientMessage::ReleasePaneFit { .. } => {
                 Some(super::Capability::PaneFit)
@@ -1310,6 +1320,7 @@ impl ClientMessage {
             | ClientMessage::ReportAgentSession { .. }
             | ClientMessage::ReportPaneRows { .. }
             | ClientMessage::MarkedInput { .. }
+            | ClientMessage::LinkedInput { .. }
             | ClientMessage::SendMouse { .. }
             | ClientMessage::Attachment { .. }
             | ClientMessage::DragAndDrop { .. }

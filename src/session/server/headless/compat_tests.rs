@@ -228,3 +228,91 @@ fn headless_capability_probe_refuses_a_missing_feature_before_sending() {
     )
     .unwrap();
 }
+
+#[test]
+fn linked_sets_share_only_references_and_only_the_owner_can_overwrite_them() {
+    let server = LiveServer::start();
+    let link = control::LinkedPaneRef {
+        session_instance: protocol::SessionInstanceId::for_test("another-session"),
+        pane_id: 3,
+        generation: 4,
+        launch: 9,
+    };
+    let save = |links| {
+        request(ControlCommand::Linked {
+            operation: LinkedAction::Save {
+                name: "work".into(),
+                links: Some(links),
+            },
+        })
+    };
+    let headless = |req| crate::session::headless::run_session_control(&server.name, req).unwrap();
+    let mut old =
+        SessionControlConnection::with_capabilities(&server.name, Capabilities::default()).unwrap();
+    assert!(
+        old.run(save(vec![link.clone()]))
+            .unwrap_err()
+            .to_string()
+            .contains("missing linked-workspaces")
+    );
+    assert!(headless(save(vec![link.clone()])).ok);
+    // Duplicate references fail before changing the previously saved set.
+    assert_eq!(
+        headless(save(vec![link.clone(), link.clone()])).code,
+        Some(ControlErrorCode::InvalidArgument)
+    );
+    let mut stream = server.connect();
+    protocol::write_frame(
+        &mut stream,
+        &ClientMessage::Attach {
+            session: server.name.clone(),
+            protocol_version: PROTOCOL_VERSION,
+            min_protocol_version: protocol::MIN_SUPPORTED_PROTOCOL,
+            capabilities: Some(Capabilities::current()),
+            label: "viewer".into(),
+            read_only: true,
+            shares_filesystem: true,
+            expected_server_nonce: None,
+            handoff_token: None,
+            window: None,
+        },
+    )
+    .unwrap();
+    read_until(&mut stream, |m| matches!(m, ServerMessage::Attached { .. }));
+    let mut viewer = |request_id, operation| {
+        protocol::write_frame(
+            &mut stream,
+            &ClientMessage::AttachedControl {
+                request_id,
+                request: request(ControlCommand::Linked { operation }),
+            },
+        )
+        .unwrap();
+        let ServerMessage::AttachedControlResult { response, .. } = read_until(
+            &mut stream,
+            |m| matches!(m, ServerMessage::AttachedControlResult { request_id: n, .. } if *n == request_id),
+        ) else {
+            unreachable!()
+        };
+        response
+    };
+    let delete = LinkedAction::Delete {
+        name: "work".into(),
+    };
+    assert!(matches!(
+        viewer(1, delete.clone()).code,
+        Some(ControlErrorCode::ReadOnly | ControlErrorCode::NotPermitted)
+    ));
+    let loaded = viewer(
+        2,
+        LinkedAction::Load {
+            name: "work".into(),
+        },
+    );
+    assert_eq!(loaded.data, Some(serde_json::json!({"links":[link]})));
+    assert!(headless(request(ControlCommand::Linked { operation: delete })).ok);
+    assert_eq!(
+        viewer(3, LinkedAction::Saved).data,
+        Some(serde_json::json!({"names":[],"links":[]}))
+    );
+}

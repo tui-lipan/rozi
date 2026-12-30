@@ -215,6 +215,33 @@ fn output_frame_update(
     }
 }
 
+fn record_output(
+    attachment: &mut crate::state::Attachment,
+    terminal_id: u64,
+    pane_id: PaneId,
+    local: bool,
+    generation: u64,
+    sequence: u64,
+) {
+    let bindings = &mut attachment.presentation_bindings;
+    let progress = bindings
+        .entry(terminal_id)
+        .or_insert(crate::state::PresentationProgress {
+            output: crate::session::protocol::PresentationAck {
+                local,
+                pane_id,
+                generation,
+                sequence: 0,
+            },
+            acknowledged: 0,
+        });
+    if progress.output.generation != generation {
+        progress.output.generation = generation;
+        progress.acknowledged = 0;
+    }
+    progress.output.sequence = sequence;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn output(
     ctx: &mut Context<AppRoot>,
@@ -228,19 +255,27 @@ pub(crate) fn output(
 ) -> Update {
     let media = media.map_or_else(Vec::new, |m| m.acquired);
     if epoch != ctx.state.runtime_epoch {
-        // The preview is the only background screen this client can be drawing.
         apply_stale_output(ctx, epoch, pane_id, local, generation, &bytes, media);
-        return if !local
-            && ctx
-                .state
-                .pane_preview
-                .as_ref()
-                .is_some_and(|p| p.matches(epoch, pane_id, generation))
+        if local || !ctx.state.background_visible(epoch, pane_id, generation) {
+            return Update::none();
+        }
+        if metadata.sequence != 0
+            && let Some(source) = ctx.state.background.get_mut(&epoch)
+            && let Some(pane) = source.find_pane_mut(pane_id)
+            && pane.pty_generation == generation
         {
-            Update::terminal_paint()
-        } else {
-            Update::none()
-        };
+            pane.terminal.set_presentation_token(metadata.sequence);
+            let terminal_id = pane.terminal.stable_terminal_id();
+            record_output(
+                source,
+                terminal_id,
+                pane_id,
+                false,
+                generation,
+                metadata.sequence,
+            );
+        }
+        return Update::terminal_paint();
     }
     let focused = ctx.state.focused_pane();
     // Activity/bell indicators are workspace-agnostic (the workbar counts them across every
@@ -277,24 +312,14 @@ pub(crate) fn output(
         let terminal_id = find_pane_in_namespace_mut(&mut ctx.state, pane_id, local)
             .map(|pane| pane.terminal.stable_terminal_id());
         if let Some(terminal_id) = terminal_id {
-            let bindings = &mut ctx.state.current_mut().presentation_bindings;
-            let progress =
-                bindings
-                    .entry(terminal_id)
-                    .or_insert(crate::state::PresentationProgress {
-                        output: crate::session::protocol::PresentationAck {
-                            local,
-                            pane_id,
-                            generation,
-                            sequence: 0,
-                        },
-                        acknowledged: 0,
-                    });
-            if progress.output.generation != generation {
-                progress.output.generation = generation;
-                progress.acknowledged = 0;
-            }
-            progress.output.sequence = metadata.sequence;
+            record_output(
+                ctx.state.current_mut(),
+                terminal_id,
+                pane_id,
+                local,
+                generation,
+                metadata.sequence,
+            );
         }
     }
     relay_output_clipboard(ctx, effects.clipboard_events);
@@ -355,11 +380,7 @@ pub(crate) fn resized(
         // switch-back.
         if let Some(attachment) = ctx.state.background.get_mut(&epoch)
             && apply_or_hold_geometry(attachment, pane_id, generation, geometry)
-            && ctx
-                .state
-                .pane_preview
-                .as_ref()
-                .is_some_and(|p| p.matches(epoch, pane_id, generation))
+            && ctx.state.background_visible(epoch, pane_id, generation)
         {
             return Update::full();
         }
@@ -404,6 +425,12 @@ pub(crate) fn pane_fit_changed(
     let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch) else {
         return Update::none();
     };
+    let mine = fit.as_ref().is_some_and(|fit| {
+        attachment
+            .shared
+            .as_ref()
+            .is_some_and(|s| s.client_id == fit.client)
+    });
     let borrowed = fit.map(|fit| attachment.borrowed_grid(fit));
     let Some(pane) = attachment
         .find_pane_mut(pane_id)
@@ -412,7 +439,16 @@ pub(crate) fn pane_fit_changed(
         return Update::none();
     };
     pane.terminal.borrowed = borrowed;
-    if current {
+    // Another viewer borrowing this pane supersedes our fit. Closing the grid must leave
+    // their size alone.
+    if !mine
+        && ctx.state.linked.fit.as_ref().is_some_and(|(id, link)| {
+            *id == epoch && link.pane_id == pane_id && link.generation == generation
+        })
+    {
+        ctx.state.linked.fit = None;
+    }
+    if current || ctx.state.background_visible(epoch, pane_id, generation) {
         ctx.state.commands_dirty = true;
         return Update::full();
     }
@@ -563,12 +599,7 @@ pub(crate) fn exited(
                 });
             }
         }
-        if ctx
-            .state
-            .pane_preview
-            .as_ref()
-            .is_some_and(|p| p.matches(epoch, pane_id, generation))
-        {
+        if ctx.state.background_visible(epoch, pane_id, generation) {
             return Update::full();
         }
         return Update::none();

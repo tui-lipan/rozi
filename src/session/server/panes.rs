@@ -1109,6 +1109,10 @@ impl SessionServer {
             Err(_) => pane.exited = Some(code),
         }
         let died = pane.exited;
+        if died.is_none() {
+            // The screen survives, but a link to the old command must stop accepting input.
+            pane.runtime.link_launch = None;
+        }
 
         if owner.is_none() {
             self.mark_dirty();

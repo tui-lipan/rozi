@@ -694,11 +694,12 @@ fn drain_orphan_output(
     let Some(shared) = shared else {
         return Vec::new();
     };
-    if let Some(pid) = shared
-        .orphan_child_pids
+    if let Some((pid, launch)) = shared
+        .orphan_processes
         .remove(&(shared_pane.pane_id, shared_pane.generation))
     {
         pane.terminal.child_pid = pid;
+        pane.link_launch = launch;
     }
     // Geometry the server reported before this layout created the pane comes first: the buffered
     // output was written against it, pictures included.

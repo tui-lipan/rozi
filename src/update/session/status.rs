@@ -163,6 +163,7 @@ pub(crate) fn apply_pane_runtime_state(
     } else {
         (previous_agent_status, previous_age, previous_blocked)
     };
+    pane.link_launch = state.link_launch;
     pane.terminal.agent_launch = state.agent_launch;
     pane.terminal.runtime_sequence = state.sequence;
     pane.terminal.cwd = state.cwd;

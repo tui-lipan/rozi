@@ -107,6 +107,7 @@ fn handle_request(ctx: &mut Context<AppRoot>, envelope: ControlEnvelope, relayed
     let response = match envelope.request.command {
         ControlCommand::Unknown => ControlResponse::unsupported_command(false),
         ControlCommand::ListPanes => list_panes(ctx, attribution.as_ref()),
+        ControlCommand::Linked { .. } => return crate::ops::linked_store::control(ctx, envelope),
         ControlCommand::ListAttachedPanes => list_attached_panes(ctx, attribution.as_ref()),
         ControlCommand::LayoutGet { workspace } => layout_report(ctx, workspace),
         ControlCommand::LayoutSet {
@@ -669,6 +670,14 @@ impl PaneInfo {
                 session_instance: session_instance.clone(),
                 pane_id: pane.id,
                 generation: pane.pty_generation,
+            }),
+            link: session_instance.and_then(|instance| {
+                crate::control::LinkedPaneRef::from_launch(
+                    instance,
+                    pane.id,
+                    pane.pty_generation,
+                    pane.link_launch,
+                )
             }),
             on_screen: true,
             agent_ref: session_instance

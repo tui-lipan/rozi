@@ -22,6 +22,7 @@ mod extension_workers;
 pub(crate) mod git_diff;
 mod identity;
 mod keybindings;
+mod linked;
 mod menu_streams;
 mod mode;
 mod navigation;
@@ -62,6 +63,7 @@ pub use extension_runtime::*;
 pub use extension_workers::*;
 pub use identity::*;
 pub use keybindings::*;
+pub(crate) use linked::{LinkedGrid, LinkedWorkspace};
 pub use menu_streams::*;
 pub use mode::*;
 pub use pane::*;
@@ -448,6 +450,7 @@ pub struct State {
     /// The tab grouping survives closing the picker and switching sessions.
     pub(crate) agent_picker_filter: AgentPickerFilter,
     pub(crate) agent_picker_filter_changed: bool,
+    pub(crate) linked: LinkedWorkspace,
     pub(crate) pane_preview: Option<PanePreview>,
     /// The requests between the session's agents, as a list or one chain's diagram.
     pub agent_conversations: Option<AgentConversationsState>,
@@ -727,6 +730,11 @@ pub struct PendingAttachedControl {
 pub enum AttachedReply {
     /// A control-socket caller.
     Control(std::sync::mpsc::Sender<crate::control::ControlResponse>),
+    /// Replace the linked grid only if it still shows the requested base.
+    LoadLinks {
+        reply: std::sync::mpsc::Sender<crate::control::ControlResponse>,
+        before: Vec<crate::control::LinkedPaneRef>,
+    },
     /// One of this UI's own recording commands, answered on screen.
     Action(RecordingAction),
     /// A deployed action run from the palette, answered on screen.
@@ -953,6 +961,7 @@ impl State {
             agent_picker: None,
             agent_picker_filter: AgentPickerFilter::default(),
             agent_picker_filter_changed: false,
+            linked: LinkedWorkspace::default(),
             pane_preview: None,
             agent_conversations: None,
             local_agent_snapshot: None,
@@ -1633,6 +1642,7 @@ impl State {
             .pane_preview
             .as_ref()
             .is_some_and(|preview| preview.epoch == self.runtime_epoch && preview.pane == id)
+            || self.linked.includes(self.current(), id, None)
             || self.scratch.panes.iter().any(|pane| pane.id == id)
             || self.popup.as_ref().is_some_and(|pane| pane.id == id)
         {
@@ -1941,6 +1951,8 @@ impl State {
             (self.sharing.is_some(), "sharing"),
             (self.saved_picker.is_some(), "saved-picker"),
             (self.phone_pairing.is_some(), "phone-pairing"),
+            (self.linked.picking, "link-pane"),
+            (self.linked.visible, "linked-workspace"),
             (self.pane_preview.is_some(), "pane-preview"),
             (self.agent_picker.is_some(), "agent-picker"),
             (self.agent_conversations.is_some(), "agent-conversations"),

@@ -81,6 +81,29 @@ pub enum HostMsg {
 }
 
 #[derive(Clone)]
+pub enum LinkedMsg {
+    Close,
+    Pick,
+    CancelPick,
+    Add(control::LinkedPaneRef),
+    Select(control::LinkedPaneRef),
+    Unlink,
+    Jump,
+    Type,
+    Browse,
+    Fit,
+    Input(control::LinkedPaneRef, LinkedInput),
+}
+
+#[derive(Clone)]
+pub enum LinkedInput {
+    Key(KeyEvent),
+    Text(TerminalInputEvent),
+    Mouse(Vec<u8>),
+    Scroll(usize),
+}
+
+#[derive(Clone)]
 pub enum Msg {
     DesktopFontApplied(tui_lipan::host::ServiceResult<Vec<String>>),
     WindowPlaced(String),
@@ -644,6 +667,7 @@ pub enum Msg {
     Host(HostMsg),
     CloseAgentPicker,
     PreviewPane(crate::state::AgentLocation),
+    Linked(LinkedMsg),
     ClosePanePreview,
     CloseAgentConversations,
     AgentConversationsQueryChanged(String),

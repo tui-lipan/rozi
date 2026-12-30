@@ -1382,6 +1382,45 @@ impl SessionServer {
                 self.pump_agent_requests();
                 vec![(Target::Broadcast, self.clients_changed())]
             }
+            ClientMessage::LinkedInput {
+                pane_id,
+                generation,
+                launch,
+                bytes,
+                latency_sensitive,
+            } => {
+                if self.client(client_id).is_some_and(|client| {
+                    client
+                        .capabilities
+                        .supports(protocol::Capability::LinkedWorkspaces)
+                }) && self.panes.get(&pane_id).is_some_and(|pane| {
+                    pane.generation == generation && pane.runtime.link_launch == Some(launch)
+                }) {
+                    if self.agent_history.contains_key(&pane_id)
+                        && self.defer_history_marked_input(
+                            client_id,
+                            &ClientMessage::LinkedInput {
+                                pane_id,
+                                generation,
+                                launch,
+                                bytes: bytes.clone(),
+                                latency_sensitive,
+                            },
+                        )
+                    {
+                        return Vec::new();
+                    }
+                    self.accept_pane_input(
+                        client_id,
+                        pane_id,
+                        false,
+                        generation,
+                        &bytes,
+                        latency_sensitive,
+                    );
+                }
+                Vec::new()
+            }
             ClientMessage::MarkedInput {
                 pane_id,
                 local,

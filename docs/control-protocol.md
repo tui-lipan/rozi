@@ -189,6 +189,7 @@ The shape inside `data` depends on `cmd`. The CLI's JSON output keeps this envel
 | --- | --- |
 | `list-panes` | Array of pane objects. |
 | `layout-get` | A layout report; see [Control CLI](control.md#layout). |
+| `linked` | `LinkedReport` with `links` and, where applicable, `visible` or `names`. See [Linked workspaces](control.md#linked-workspaces). |
 | `layout-set`, `pane-set`, `pane-move`, `pane-swap` | `{ "changed": bool, "revision": number or null, "committed": bool, "workspace": object }`; see [Changing the layout](control.md#changing-the-layout). |
 | `pane-close` | `{ "id": number, "revision": number or null, "committed": bool, "workspace": object or absent }` |
 | `pane-reveal` | `{ "changed": bool, "workspace": number }`; see [Changing the layout](control.md#changing-the-layout). |
@@ -539,6 +540,8 @@ An image in a recorded frame has an `id` naming the `image` event that holds its
 {"cmd":"pane-set","target":7,"fullscreen":false,"if_revision":19}
 {"cmd":"pane-set","target":7,"split_ratio":0.6}
 {"cmd":"layout-set","workspace":2,"master_ratio":0.65}
+{"cmd":"linked","operation":{"op":"add","target":7}}
+{"cmd":"linked","operation":{"op":"save","name":"builds"}}
 {"cmd":"pane-move","target":7,"workspace":3}
 {"cmd":"pane-swap","target":7,"with":4}
 {"cmd":"pane-close","target":7,"if_revision":21}

@@ -1218,6 +1218,24 @@ pub(super) fn format_control_text(
     match command {
         control::ControlCommand::ListPanes => format_panes_text(data, styles),
         control::ControlCommand::ListAttachedPanes => format_attached_panes_text(data, styles),
+        control::ControlCommand::Linked { .. } => {
+            let Some(data) = data else {
+                return String::new();
+            };
+            if let Some(names) = data.get("names").and_then(serde_json::Value::as_array) {
+                return names
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|name| format!("{}\n", name.escape_default()))
+                    .collect();
+            }
+            data.get("links")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|link| format!("{link}\n"))
+                .collect()
+        }
         control::ControlCommand::LayoutGet { .. } => format_layout_text(data, styles),
         control::ControlCommand::LayoutSet { .. }
         | control::ControlCommand::PaneSet { .. }

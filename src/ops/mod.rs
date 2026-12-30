@@ -25,6 +25,8 @@ pub(crate) mod identity;
 pub(crate) mod key_login;
 pub(crate) mod last_output;
 pub(crate) mod layout_picker;
+pub(crate) mod linked;
+pub(crate) mod linked_store;
 pub(crate) mod links;
 pub(crate) mod menu_streams;
 pub(crate) mod minimize;

@@ -37,6 +37,7 @@ mod git_diff;
 pub(crate) use git_diff::{GIT_DIFF_CONTENT, git_diff_overlay};
 mod help;
 mod layout;
+pub(crate) mod linked;
 mod palette;
 mod pane_preview;
 pub(crate) use pane_preview::{PANE_PREVIEW_KEYS, pane_preview_overlay};

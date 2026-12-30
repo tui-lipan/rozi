@@ -480,6 +480,11 @@ rozi move-to-workspace <1-9>
 rozi run-action <ACTION_ID>                  # never guess an id
 ```
 
+When asked to show several panes together, use `rozi linked add --target <PANE_ID>` for a
+pane on screen or `rozi linked add --ref '<JSON>'` for the exact `link` from
+`list-panes --scope attached --format json`. `rozi linked show` opens the grid. `rozi linked hide`
+leaves the links in place. `rozi linked remove --ref '<JSON>'` removes one without closing it.
+
 ## Record a pane or the UI
 
 To watch a pane over time rather than sample it, record it:

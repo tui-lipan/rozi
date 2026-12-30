@@ -402,6 +402,9 @@ fn answer(
             let _ = reply.send(response);
             Update::none()
         }
+        AttachedReply::LoadLinks { reply, before } => {
+            crate::ops::linked_store::loaded(ctx, epoch, reply, before, response)
+        }
         AttachedReply::Action(action) => {
             crate::ops::recording::answered(ctx, epoch, action, response)
         }
@@ -449,7 +452,7 @@ pub(crate) fn fail_epoch(state: &mut State, epoch: u64, message: &str) {
         .collect::<Vec<_>>();
     for id in ended {
         if let Some(PendingAttachedControl {
-            reply: AttachedReply::Control(reply),
+            reply: AttachedReply::Control(reply) | AttachedReply::LoadLinks { reply, .. },
             ..
         }) = state.pending_attached_controls.remove(&id)
         {
@@ -596,6 +599,71 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn linked_load_waits_for_the_host_and_never_redirects_or_replaces_new_edits() {
+        use crate::control::{LinkedAction, LinkedPaneRef, LinkedTarget};
+        crate::test_support::on_large_stack(|| {
+            let _guard = crate::test_support::lock_persisted_state();
+            let _reset = crate::test_support::empty_persisted_state();
+            let mut backend = TestBackend::new(AppRoot::default());
+            let (client, outbound) = SessionClient::test_channel();
+            attach(backend.state_mut().current_mut(), client, "current");
+            let epoch = backend.state().runtime_epoch;
+            let load = || ControlCommand::Linked {
+                operation: LinkedAction::Load {
+                    name: "work".into(),
+                },
+            };
+            let link = LinkedPaneRef {
+                session_instance: SessionInstanceId::for_test("other"),
+                pane_id: 1,
+                generation: 2,
+                launch: 7,
+            };
+            let answer = |request_id| crate::Msg::SessionAttachedControlResult {
+                epoch,
+                request_id,
+                response: ControlResponse::ok(serde_json::json!({"links":[link]})),
+            };
+            let reply = ask(&mut backend, load());
+            let [(id, _)] = forwarded(&outbound).try_into().unwrap();
+            backend.dispatch(answer(id)).unwrap();
+            assert!(reply.try_recv().unwrap().ok);
+            assert!(backend.state().linked_screen(&link).is_err());
+            let mut reopened = TestBackend::new(AppRoot::default());
+            let list = ask(
+                &mut reopened,
+                ControlCommand::Linked {
+                    operation: LinkedAction::List,
+                },
+            );
+            assert_eq!(
+                list.try_recv().unwrap().data,
+                Some(serde_json::json!({"links":[link], "visible":false}))
+            );
+            let reply = ask(&mut backend, load());
+            let [(id, _)] = forwarded(&outbound).try_into().unwrap();
+            let remove = ControlCommand::Linked {
+                operation: LinkedAction::Remove {
+                    reference: link.clone(),
+                },
+            };
+            assert!(ask(&mut backend, remove).try_recv().unwrap().ok);
+            backend.dispatch(answer(id)).unwrap();
+            assert_eq!(code(&reply), Some(ControlErrorCode::Conflict));
+            assert!(backend.state().linked.links.is_empty());
+            let add = ControlCommand::Linked {
+                operation: LinkedAction::Add {
+                    target: LinkedTarget::Reference(link),
+                },
+            };
+            assert_eq!(
+                code(&ask(&mut backend, add)),
+                Some(ControlErrorCode::StaleReference)
+            );
+        });
     }
 
     /// Sessions outlive an update, so a new UI often shows one whose server is older.

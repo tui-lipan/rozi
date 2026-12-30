@@ -81,6 +81,7 @@ const REPLY_PAYLOADS: &[(&str, &[&str])] = &[
     ("invoke", &["InvocationResult"]),
     ("layout-get", &["LayoutReport"]),
     ("layout-set", &["LayoutChange"]),
+    ("linked", &["LinkedReport"]),
     ("list-attached-panes", &["PaneListPayload"]),
     ("list-panes", &["PaneListPayload"]),
     ("metrics", &["SessionMetricsReport", "RuntimeMetrics"]),

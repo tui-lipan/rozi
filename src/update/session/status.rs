@@ -271,6 +271,24 @@ pub(crate) fn pane_runtime_changed(
     agents: Vec<crate::session::protocol::AgentRecord>,
     state: PaneRuntimeState,
 ) -> Update {
+    // The layout that creates this pane has not arrived, or waits until its session is on screen
+    // again.
+    if !local
+        && let Some(attachment) = ctx.state.attachment_for_epoch_mut(epoch)
+        && attachment
+            .find_pane_mut(pane_id)
+            .is_none_or(|pane| pane.pty_generation < generation)
+        && let Some(shared) = attachment.shared.as_mut()
+    {
+        shared.hold_orphan_runtime(
+            pane_id,
+            generation,
+            crate::state::OrphanRuntime {
+                agents: agents.clone(),
+                state: state.clone(),
+            },
+        );
+    }
     if epoch != ctx.state.runtime_epoch {
         if local {
             return Update::none();

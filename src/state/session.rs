@@ -531,6 +531,9 @@ pub struct SharedSessionState {
     /// `orphan_output` and applied before that output is parsed. One entry per pane: a newer
     /// generation replaces an older one.
     orphan_geometry: HashMap<PaneId, (u64, PaneGeometry)>,
+    /// The latest runtime of a pane the layout has not created yet, kept like `orphan_geometry`.
+    /// The server sends it again only when it changes.
+    orphan_runtimes: HashMap<PaneId, (u64, OrphanRuntime)>,
     /// Whether a trailing-edge `Msg::FlushLayoutCommit` is already in flight.
     pub layout_commit_scheduled: bool,
     pub pane_scrollback: HashMap<(PaneId, u64), usize>,
@@ -561,6 +564,7 @@ impl SharedSessionState {
             orphan_output: OrphanOutputStore::default(),
             orphan_replay_required: false,
             orphan_geometry: HashMap::new(),
+            orphan_runtimes: HashMap::new(),
             layout_commit_scheduled: false,
             pane_scrollback: HashMap::new(),
             orphan_processes: HashMap::new(),
@@ -719,6 +723,44 @@ impl SharedSessionState {
         let (_, geometry) = self.orphan_geometry.remove(&pane_id)?;
         (held == generation).then_some(geometry)
     }
+
+    /// Hold the runtime of a pane the layout has not created yet, unless a later one is held.
+    pub(crate) fn hold_orphan_runtime(
+        &mut self,
+        pane_id: PaneId,
+        generation: u64,
+        runtime: OrphanRuntime,
+    ) {
+        let order = (generation, runtime.state.sequence);
+        if self
+            .orphan_runtimes
+            .get(&pane_id)
+            .is_none_or(|(held, kept)| (*held, kept.state.sequence) < order)
+        {
+            self.orphan_runtimes.insert(pane_id, (generation, runtime));
+        }
+    }
+
+    /// The held runtime of this pane generation, taken like [`Self::take_orphan_geometry`].
+    pub(crate) fn take_orphan_runtime(
+        &mut self,
+        pane_id: PaneId,
+        generation: u64,
+    ) -> Option<OrphanRuntime> {
+        let (held, _) = self.orphan_runtimes.get(&pane_id)?;
+        if *held > generation {
+            return None;
+        }
+        let (held, runtime) = self.orphan_runtimes.remove(&pane_id)?;
+        (held == generation).then_some(runtime)
+    }
+}
+
+/// What the server last said about a pane this client does not have yet.
+#[derive(Clone, Debug)]
+pub(crate) struct OrphanRuntime {
+    pub(crate) agents: Vec<crate::session::protocol::AgentRecord>,
+    pub(crate) state: crate::session::protocol::PaneRuntimeState,
 }
 
 /// A pane's size and cell size as the server reports them.

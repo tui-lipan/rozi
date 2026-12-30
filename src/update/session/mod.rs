@@ -23,7 +23,7 @@ pub(crate) use pane_events::{
     exited, flush_pane_resizes, history_hydration_tick, output, pane_fit_changed,
     pane_history_fallback, pane_history_snapshot, pane_logging_changed, pane_reset, resized,
 };
-pub(crate) use status::pane_runtime_changed;
+pub(crate) use status::{apply_pane_runtime_state, pane_runtime_changed};
 
 pub(crate) fn session_event(
     ctx: &mut Context<crate::app::AppRoot>,

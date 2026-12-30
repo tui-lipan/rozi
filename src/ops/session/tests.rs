@@ -2013,6 +2013,94 @@ fn a_pane_added_while_parked_opens_when_the_session_returns() {
     });
 }
 
+/// The server reports a pane's agent once and then only when it changes. For a pane that opened
+/// while its session was parked, that report comes before the pane exists here. Its handoffs light
+/// it all the same once the session returns.
+#[test]
+fn an_agent_in_a_pane_added_while_parked_is_known_when_the_session_returns() {
+    use crate::control::AgentRequestState::{Active, Queued};
+    use crate::session::protocol::{
+        AgentIdentity, AgentRecord, AgentRef, DetectedAgent, DetectedAgentState, PaneRuntimeState,
+    };
+
+    crate::test_support::on_large_stack(|| {
+        let runtime = |generation, sequence, name: &str| crate::Msg::SessionPaneRuntimeChanged {
+            epoch: 2,
+            pane_id: 2,
+            local: false,
+            generation,
+            agents: vec![AgentRecord::from(AgentRef::for_test(2, 1, None))],
+            state: PaneRuntimeState {
+                sequence,
+                detected_agent: Some(DetectedAgent {
+                    blocker: None,
+                    agent: AgentIdentity::new(name, name).into(),
+                    state: DetectedAgentState::Working,
+                }),
+                ..Default::default()
+            },
+        };
+        let (mut backend, _) = switch_back_to_a_session_that_gained_a_pane(vec![
+            runtime(6, 9, "replaced"),
+            runtime(7, 2, "codex"),
+            runtime(7, 1, "overtaken"),
+        ]);
+        let pane = crate::pane::lifecycle::find_pane(backend.state(), 2).expect("added pane");
+        assert_eq!(
+            pane.terminal
+                .detected_agent
+                .as_ref()
+                .map(|agent| agent.agent.label.as_str()),
+            Some("codex")
+        );
+
+        backend.state_mut().config.animations.enabled = true;
+        backend.state_mut().config.animations.agent_handoff = true;
+        for state in [Queued, Active] {
+            let request = crate::control::AgentRequestSummary {
+                id: "rq_1".into(),
+                root: "rq_1".into(),
+                conversation: None,
+                parent: None,
+                from: None,
+                from_label: None,
+                from_handle: None,
+                to: AgentRef::for_test(2, 1, None),
+                to_label: None,
+                to_handle: None,
+                from_address: None,
+                no_reply: false,
+                state,
+                reason: None,
+                response_source: None,
+                response_complete: None,
+                response_truncated: None,
+                created_at_unix_ms: 1000,
+                updated_at_unix_ms: 1000,
+                delivered_at_unix_ms: None,
+                to_session: None,
+                earlier_evicted: false,
+            };
+            backend
+                .update_level(crate::Msg::AgentRequestsChanged {
+                    epoch: 2,
+                    requests: vec![request],
+                    server_now_unix_ms: 1000,
+                })
+                .expect("the request moves on");
+        }
+        let ripple = backend
+            .state()
+            .agent_handoff
+            .ripple(crate::state::HandoffTarget {
+                attachment: 2,
+                pane: 2,
+                pty_generation: 7,
+            });
+        assert!(ripple.is_some(), "the receiving pane lights up");
+    });
+}
+
 /// A pane whose neighbours closed while its session was parked is drawn larger as soon as the
 /// session returns, before the server answers the request for layout control. The widget reports
 /// that size once, so its program must get it when control arrives rather than the size it had.

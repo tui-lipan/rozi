@@ -1131,7 +1131,7 @@ mod tests {
                 .unwrap();
             backend.dispatch(Msg::SelfUpdateHide).unwrap();
 
-            let prefix = KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL);
+            let prefix = KeyEvent::new(KeyCode::Char('b'), KeyMods::CTRL);
             let strip = |backend: &mut TestBackend<AppRoot>| {
                 backend.send_key(prefix).unwrap();
                 let shown = screen(backend);

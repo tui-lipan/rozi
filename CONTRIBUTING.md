@@ -23,7 +23,7 @@ Optionally enable the repository's Git hooks. They add your DCO sign-off automat
 git config core.hooksPath .githooks
 ```
 
-Start a development session with `cargo run -- dev`. Detach from the TUI with `Ctrl+A`, then `d`.
+Start a development session with `cargo run -- dev`. Detach from the TUI with `Ctrl+B`, then `d`.
 
 The documentation site requires Node.js 22 or newer. Install its locked dependencies, then run or
 build it:

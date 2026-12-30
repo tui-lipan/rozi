@@ -68,10 +68,9 @@ pub(crate) fn editable_commands(ctx: &Context<AppRoot>) -> Vec<EditableCommand> 
 
 /// Whether app command chords should currently match at all: only in `Mode::Normal` with no
 /// modal overlay focused. Scratch is a real pane workspace and keeps pane commands active.
-/// Gating the whole registry (rather than special-casing each handler) means a leading
-/// `Ctrl+A` never even becomes a pending chord while, say, a rename prompt's `Input` wants
-/// that key for select-all, and `Resize`/`Copy` mode's own plain keys are never shadowed by
-/// a chord.
+/// Gating the whole registry lets overlays use their own shortcuts, such as `Ctrl+B` for
+/// branches in the worktree picker. It also keeps chords from shadowing plain keys in
+/// `Resize` and `Copy` modes.
 pub(crate) fn commands_active(state: &State) -> bool {
     // One list, not two. This used to enumerate every overlay again beside
     // `State::has_modal_overlay`, and the two drifted: an overlay added to one and forgotten in the
@@ -695,7 +694,7 @@ fn workspace_row_applies(state: &State, index: usize) -> bool {
             .is_some_and(|workspace| in_use(workspace) || next_empty() == Some(index))
 }
 
-/// The display chord for a built-in command's first current binding (e.g. `ctrl+a e`), read live
+/// The display chord for a built-in command's first current binding (e.g. `ctrl+b e`), read live
 /// from the registry so `[keys]` overrides are honored. `None` when the command is unbound. Prefer
 /// this over hardcoding keys in toasts/hints, since every binding is user-configurable.
 pub(crate) fn command_prefix_chord(ctx: &Context<AppRoot>, id: &str) -> Option<String> {
@@ -1438,8 +1437,8 @@ mod tests {
         assert!(
             shortcuts
                 .iter()
-                .any(|binding| binding.matches_sequence(&[ctrl('a'), plain('c')])),
-            "expected a ctrl-a c leader chord in {shortcuts:?}"
+                .any(|binding| binding.matches_sequence(&[ctrl('b'), plain('c')])),
+            "expected a ctrl-b c leader chord in {shortcuts:?}"
         );
 
         // Disabled: only leader chords remain, no Alt mirror anywhere.
@@ -1449,7 +1448,7 @@ mod tests {
         assert!(
             shortcuts
                 .iter()
-                .any(|binding| binding.matches_sequence(&[ctrl('a'), plain('c')])),
+                .any(|binding| binding.matches_sequence(&[ctrl('b'), plain('c')])),
             "leader chord must remain when modifier_shortcuts is off: {shortcuts:?}"
         );
         assert!(
@@ -1530,8 +1529,8 @@ mod tests {
         assert!(
             picker
                 .iter()
-                .any(|binding| binding.matches_sequence(&[ctrl('a'), shift('m')])),
-            "expected a ctrl-a shift-m leader chord in {picker:?}"
+                .any(|binding| binding.matches_sequence(&[ctrl('b'), shift('m')])),
+            "expected a ctrl-b shift-m leader chord in {picker:?}"
         );
         assert!(
             picker
@@ -1546,7 +1545,7 @@ mod tests {
         let mut config = Config::default();
         config.key_overrides.insert(
             "spawn".to_string(),
-            vec![KeyBinding::from_str("ctrl-b c").unwrap()],
+            vec![KeyBinding::from_str("ctrl-a c").unwrap()],
         );
 
         let shortcuts = resolve_shortcuts(&config, "spawn", &["enter"]);
@@ -1555,7 +1554,7 @@ mod tests {
             shortcuts
                 .primary()
                 .unwrap()
-                .matches_sequence(&[ctrl('b'), plain('c')])
+                .matches_sequence(&[ctrl('a'), plain('c')])
         );
     }
 
@@ -1663,7 +1662,7 @@ mod tests {
 
         config.key_overrides.insert(
             "smart-focus-left".to_string(),
-            vec![KeyBinding::from_str("ctrl-b h").unwrap()],
+            vec![KeyBinding::from_str("ctrl-a h").unwrap()],
         );
         let overridden = resolve_shortcuts(&config, "smart-focus-left", &[]);
         assert_eq!(overridden.len(), 1);
@@ -1681,7 +1680,7 @@ mod tests {
 
         // Some terminals report Ctrl+Shift+3 as the shifted symbol with only ctrl set…
         assert!(shortcuts.iter().any(|binding| binding.matches_sequence(&[
-            ctrl('a'),
+            ctrl('b'),
             KeyEvent::new(
                 KeyCode::Char('#'),
                 KeyMods {
@@ -1692,7 +1691,7 @@ mod tests {
         ])));
         // …and others as the base digit with both ctrl and shift set.
         assert!(shortcuts.iter().any(|binding| binding.matches_sequence(&[
-            ctrl('a'),
+            ctrl('b'),
             KeyEvent::new(
                 KeyCode::Char('3'),
                 KeyMods {

@@ -262,7 +262,7 @@ other action:
 
 ```toml
 [keys]
-"git-tools.branches" = "ctrl-a b"
+"git-tools.branches" = "ctrl-b b"
 ```
 
 A binding may name an extension that is not loaded. It becomes active when that extension loads and

@@ -1800,7 +1800,7 @@ mod tests {
             assert!(!frame.contains("Keybindings · Edit"));
             assert!(frame.contains("Search"));
             assert!(frame.contains("Global"));
-            assert!(frame.contains("Ctrl+A"));
+            assert!(frame.contains("Ctrl+B"));
             assert!(frame.contains("Prefix · then key"));
             assert!(frame.contains("Alt"));
             assert!(frame.contains("Mod · hold + key"));

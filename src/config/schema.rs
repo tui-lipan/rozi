@@ -173,7 +173,7 @@ impl Default for InputConfig {
     fn default() -> Self {
         Self {
             frontend: InputFrontend::Terminal,
-            prefix: KeyBinding::from_str("ctrl-a").expect("default prefix key parses"),
+            prefix: KeyBinding::from_str("ctrl-b").expect("default prefix key parses"),
             modifier: WmModifier::Alt,
             modifier_shortcuts: true,
             which_key: WhichKey::default(),

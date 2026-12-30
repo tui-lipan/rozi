@@ -51,7 +51,7 @@ Add variables to the snapshot invocation. The framework's `cargo snap` alias is 
 | --- | --- |
 | Several sizes | `TUI_LIPAN_SNAPSHOT_VIEWPORTS=80x24,140x40` overrides the single viewport |
 | Initial subprocess output and reveal | `TUI_LIPAN_SNAPSHOT_SETTLE_MS` waits in real time before the script |
-| Input | `TUI_LIPAN_SNAPSHOT_SCRIPT='key:ctrl+a; key:s; wait:400'` |
+| Input | `TUI_LIPAN_SNAPSHOT_SCRIPT='key:ctrl+b; key:s; wait:400'` |
 | Async work started in the script | `sleep:500` pumps messages for 500 real milliseconds |
 | Animation or framework timer | `wait:200` advances virtual time. `TUI_LIPAN_SNAPSHOT_ADVANCE_MS` runs last |
 | Tree and focus | Set the output to `$lab/tree.md` and `TUI_LIPAN_SNAPSHOT_DIAGNOSTIC=1` |
@@ -72,14 +72,14 @@ version: 1
 viewports: [60x20, 100x30]
 steps:
   - act: 'wait-for:exists,@terminal,4000'
-  - act: 'key:ctrl+a; key:s; wait:600; wait-for:exists,@list-item=lab,2000'
+  - act: 'key:ctrl+b; key:s; wait:600; wait-for:exists,@list-item=lab,2000'
   - expect: { id: rozi-session-picker, visible: true, unclipped: true }
 ```
 
 ```sh
 tools/ui-scenarios/lipan verify --scenario /absolute/scratch/flow.yaml --json
 tools/ui-scenarios/lipan diagnose --scenario /absolute/scratch/flow.yaml --sweep 40..120:10x24 --json
-printf '%s\n' 'act key:ctrl+a; key:s; wait:600' 'tree @dialog' 'inspect focused' |
+printf '%s\n' 'act key:ctrl+b; key:s; wait:600' 'tree @dialog' 'inspect focused' |
   tools/ui-scenarios/lipan debug --viewport 80x24 --json
 ```
 

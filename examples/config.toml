@@ -75,8 +75,8 @@
 [input]
 # Held window-manager modifier: "alt" or "super".
 #modifier = "alt"
-# Leader chord. One key, tui-lipan syntax: ctrl-a, ctrl-b, alt-space, f12.
-#prefix = "ctrl-a"
+# Leader chord. One key, tui-lipan syntax: ctrl-b, ctrl-a, alt-space, f12.
+#prefix = "ctrl-b"
 # Mirror every built-in default onto <modifier>+<key> alongside its <prefix> <key> chord.
 # Set false to drop the held-modifier layer so Alt/Super chords reach the focused pane.
 #modifier_shortcuts = true
@@ -852,7 +852,7 @@
 #   "scheme:ctrl-t"  a modified key that still expands through the [input] scheme
 #   "prefix:w"       only <prefix> w; follows prefix changes
 #   "mod:v"          only <modifier>-v; follows modifier changes, dormant while it is off
-#   "ctrl-a c"       literal binding, never mirrored or rewritten
+#   "ctrl-b c"       literal binding, never mirrored or rewritten
 #   "alt-wheelup"    the wheel; also wheeldown, wheelleft and wheelright
 #   "mouseback"      a mouse button, which needs no prefix; also mouseforward and mousemiddle
 # Configuring an action replaces all of its defaults; `{ add = … }` keeps them. An empty
@@ -860,7 +860,7 @@
 [keys]
 #copy-mode = "b"
 #search = "scheme:ctrl-f"
-#save-profile = ["ctrl-a z", "alt-z"]
+#save-profile = ["ctrl-b z", "alt-z"]
 #spawn = { add = "super-enter" }
 #spawn-float = "alt-shift-n"
 #split-right = "%"
@@ -872,7 +872,7 @@
 #scratchpad = []
 # A trigger mapped to a table defines a new command instead of rebinding one. A bare key
 # expands through the [input] scheme like a built-in does, so `g` answers to both <prefix> g
-# and <modifier>-g; a literal chord ("ctrl-a e", alt-t) binds only itself. Exactly one of run
+# and <modifier>-g; a literal chord ("ctrl-b e", alt-t) binds only itself. Exactly one of run
 # (new pane), send (text to the focused PTY), popup (centered transient pane), or exec (no
 # pane at all, output discarded, a failure raises a toast). label names
 # it in the palette and help overlay instead of a truncated copy of the command. keep_open
@@ -880,5 +880,5 @@
 # that should take its pane down with it.
 #g = { run = "lazygit", label = "Git UI", keep_open = false }
 #alt-t = { run = "btop" }
-#"ctrl-a e" = { send = "ls -la\n" }
+#"ctrl-b e" = { send = "ls -la\n" }
 #u = { exec = "rozi run-action toggle-float", label = "Float pane" }

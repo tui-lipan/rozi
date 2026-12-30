@@ -632,43 +632,43 @@ mod tests {
         let default = InputConfig::default();
         assert_eq!(
             expr("enter").resolve(&default),
-            bindings(&["ctrl-a enter", "alt-enter"])
+            bindings(&["ctrl-b enter", "alt-enter"])
         );
         assert_eq!(
             expr("wheelup").resolve(&default),
-            bindings(&["ctrl-a wheelup", "alt-wheelup"])
+            bindings(&["ctrl-b wheelup", "alt-wheelup"])
         );
         assert_eq!(
             expr("scheme:ctrl-t").resolve(&default),
-            bindings(&["ctrl-a ctrl-t", "alt-ctrl-t"])
+            bindings(&["ctrl-b ctrl-t", "alt-ctrl-t"])
         );
-        assert_eq!(expr("prefix:x").resolve(&default), bindings(&["ctrl-a x"]));
+        assert_eq!(expr("prefix:x").resolve(&default), bindings(&["ctrl-b x"]));
         assert_eq!(expr("mod:x").resolve(&default), bindings(&["alt-x"]));
-        assert_eq!(expr("ctrl-b x").resolve(&default), bindings(&["ctrl-b x"]));
+        assert_eq!(expr("ctrl-a x").resolve(&default), bindings(&["ctrl-a x"]));
 
-        let mod_off = input("ctrl-a", WmModifier::Alt, false);
-        assert_eq!(expr("enter").resolve(&mod_off), bindings(&["ctrl-a enter"]));
+        let mod_off = input("ctrl-b", WmModifier::Alt, false);
+        assert_eq!(expr("enter").resolve(&mod_off), bindings(&["ctrl-b enter"]));
         assert!(expr("mod:x").resolve(&mod_off).is_empty());
-        assert_eq!(expr("prefix:x").resolve(&mod_off), bindings(&["ctrl-a x"]));
+        assert_eq!(expr("prefix:x").resolve(&mod_off), bindings(&["ctrl-b x"]));
     }
 
     #[test]
     fn a_prefix_change_moves_scheme_and_prefix_forms_only() {
-        let moved = input("ctrl-b", WmModifier::Alt, true);
-        assert_eq!(expr("x").resolve(&moved), bindings(&["ctrl-b x", "alt-x"]));
-        assert_eq!(expr("prefix:x").resolve(&moved), bindings(&["ctrl-b x"]));
+        let moved = input("ctrl-a", WmModifier::Alt, true);
+        assert_eq!(expr("x").resolve(&moved), bindings(&["ctrl-a x", "alt-x"]));
+        assert_eq!(expr("prefix:x").resolve(&moved), bindings(&["ctrl-a x"]));
         assert_eq!(expr("mod:x").resolve(&moved), bindings(&["alt-x"]));
-        assert_eq!(expr("ctrl-a x").resolve(&moved), bindings(&["ctrl-a x"]));
+        assert_eq!(expr("ctrl-b x").resolve(&moved), bindings(&["ctrl-b x"]));
     }
 
     #[test]
     fn a_mod_change_moves_scheme_and_mod_forms_only() {
-        let moved = input("ctrl-a", WmModifier::Super, true);
+        let moved = input("ctrl-b", WmModifier::Super, true);
         assert_eq!(
             expr("x").resolve(&moved),
-            bindings(&["ctrl-a x", "super-x"])
+            bindings(&["ctrl-b x", "super-x"])
         );
-        assert_eq!(expr("prefix:x").resolve(&moved), bindings(&["ctrl-a x"]));
+        assert_eq!(expr("prefix:x").resolve(&moved), bindings(&["ctrl-b x"]));
         assert_eq!(expr("mod:x").resolve(&moved), bindings(&["super-x"]));
         assert_eq!(expr("alt-x").resolve(&moved), bindings(&["alt-x"]));
     }
@@ -682,11 +682,11 @@ mod tests {
             Some(expr("prefix:enter"))
         );
         assert_eq!(
-            scheme.without(&default, &bindings(&["ctrl-a enter"])),
+            scheme.without(&default, &bindings(&["ctrl-b enter"])),
             Some(expr("mod:enter"))
         );
         assert_eq!(
-            scheme.without(&default, &bindings(&["ctrl-a enter", "alt-enter"])),
+            scheme.without(&default, &bindings(&["ctrl-b enter", "alt-enter"])),
             None
         );
         assert_eq!(
@@ -699,7 +699,7 @@ mod tests {
             Some(expr("prefix:enter"))
         );
         assert_eq!(
-            expr("prefix:enter").without(&default, &bindings(&["ctrl-a enter"])),
+            expr("prefix:enter").without(&default, &bindings(&["ctrl-b enter"])),
             None
         );
         assert_eq!(
@@ -713,15 +713,15 @@ mod tests {
     fn literals_convert_only_when_structurally_equivalent() {
         let default = InputConfig::default();
         assert_eq!(
-            expr("ctrl-a x").prefix_equivalent(&default),
+            expr("ctrl-b x").prefix_equivalent(&default),
             Some(expr("prefix:x"))
         );
         assert_eq!(
-            expr("ctrl-a shift-x").prefix_equivalent(&default),
+            expr("ctrl-b shift-x").prefix_equivalent(&default),
             Some(expr("prefix:shift-x"))
         );
-        assert_eq!(expr("ctrl-b x").prefix_equivalent(&default), None);
-        assert_eq!(expr("ctrl-a x y").prefix_equivalent(&default), None);
+        assert_eq!(expr("ctrl-a x").prefix_equivalent(&default), None);
+        assert_eq!(expr("ctrl-b x y").prefix_equivalent(&default), None);
         assert_eq!(expr("prefix:x").prefix_equivalent(&default), None);
 
         assert_eq!(expr("alt-w").mod_equivalent(&default), Some(expr("mod:w")));

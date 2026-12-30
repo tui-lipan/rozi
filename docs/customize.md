@@ -19,7 +19,7 @@ configuration in place. See [Invalid configuration](configuration.md#invalid-con
 
 The two ways mix freely. Anything you set in rozi appears in the file, and anything you write in the
 file appears in rozi. To open the file from rozi, run **Open config file** from the command palette
-(`Ctrl+A`, then `p`).
+(`Ctrl+B`, then `p`).
 
 ## Use the Settings picker
 
@@ -129,7 +129,7 @@ Dwindle.
 <img src="./assets/captures/layout-monocle.webp" alt="One pane filling the workspace in the monocle layout" data-label="monocle" data-caption="One pane at a time, filling the workspace." data-code='[layout]\ndefault = "monocle"'>
 </CaptureGallery>
 
-Press `Ctrl+A`, then `M` to open **Layouts**, which previews each one.
+Press `Ctrl+B`, then `M` to open **Layouts**, which previews each one.
 Press `Ctrl+F` there to make the highlighted layout the default. Or set it in the file:
 
 ```toml
@@ -232,7 +232,7 @@ Segments can also be fixed text or the output of a shell command, such as
 segment.
 
 The sidebar holds tabs for agent activity, panes, sessions, files, Git changes, and worktrees.
-Toggle it with `Ctrl+A`, then `b`. rozi remembers its width, tab order, and panel split when you
+Toggle it with `Ctrl+B`, then `b`. rozi remembers its width, tab order, and panel split when you
 change them with the mouse or keys. It remembers the last shown dock combination on exit.
 Enable automatic opening of that combination at startup, or leave it hidden until you toggle it:
 
@@ -278,12 +278,12 @@ Each pane style has its own timing and motion curve. See
 
 ## Change keybindings
 
-Most rozi commands have a command key that you press after the prefix `Ctrl+A`, or while holding
-`Alt`. For example, `Ctrl+A`, then `w` and `Alt+W` both close a pane.
+Most rozi commands have a command key that you press after the prefix `Ctrl+B`, or while holding
+`Alt`. For example, `Ctrl+B`, then `w` and `Alt+W` both close a pane.
 
 ### In the Keybindings overlay
 
-Press `Ctrl+A`, then `?` to open **Keybindings**. It lists every binding in effect, and you can
+Press `Ctrl+B`, then `?` to open **Keybindings**. It lists every binding in effect, and you can
 change any of them in place:
 
 1. Type to filter, then select the command you want.
@@ -295,7 +295,7 @@ If the key already belongs to another command, the card lists the conflict. Pres
 the key anyway, or `Esc` to choose a different one.
 
 <CaptureGallery mode="steps" title="Keybindings">
-<img src="./assets/captures/keys-find.webp" alt="The Keybindings overlay filtered to new pane, with the New pane command selected" data-label="Find the command" data-caption="Ctrl+A, then ?, opens Keybindings. Typing new pane narrows the list to the command.">
+<img src="./assets/captures/keys-find.webp" alt="The Keybindings overlay filtered to new pane, with the New pane command selected" data-label="Find the command" data-caption="Ctrl+B, then ?, opens Keybindings. Typing new pane narrows the list to the command.">
 <img src="./assets/captures/keys-record.webp" alt="The recording card showing the chord Ctrl+Alt+N as the new key" data-label="Press the new key" data-caption="Enter starts recording. Pressing Ctrl+Alt+N shows the chord on the card before anything is saved.">
 <img src="./assets/captures/keys-conflict.webp" alt="The recording card warning that Alt+W is already bound to Close pane" data-label="See conflicts" data-caption="A key that is already taken says so. Here Alt+W already closes the pane, so the card asks before taking it.">
 <img src="./assets/captures/keys-saved.webp" alt="The Keybindings list showing New pane bound to Ctrl+Alt+N" data-label="Saved" data-caption="Enter saves the binding to config.toml, and it works at once. The row shows the new chord next to the default.">
@@ -309,11 +309,11 @@ held modifier; every command key moves with them. See
 ### In config.toml
 
 Bind a built-in action by its ID under `[keys]`. A bare key follows the prefix and modifier, so
-`","` below works as both `Ctrl+A`, then `,` and `Alt+,`. A full chord is used exactly as written.
+`","` below works as both `Ctrl+A`, then `,` and `Super+,`. A full chord is used exactly as written.
 
 ```toml
 [input]
-prefix = "ctrl-b"
+prefix = "ctrl-a"
 modifier = "super"
 
 [keys]

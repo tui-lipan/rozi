@@ -84,7 +84,7 @@ rather than that it stopped.
 
 They have no default keys. Bind `toggle-pane-recording`, `mark-pane-recording`,
 `toggle-ui-recording`, or `mark-ui-recording` under
-[`[keys]`](keybindings.md#rebind-a-command), for example to `Ctrl+A`, then `Shift+R`:
+[`[keys]`](keybindings.md#rebind-a-command), for example to `Ctrl+B`, then `Shift+R`:
 
 ```toml
 [keys]

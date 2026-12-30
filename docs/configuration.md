@@ -223,7 +223,7 @@ instead on Linux with a systemd user session.
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `modifier` | string | `"alt"` | `"alt"` or `"super"`. `option` and `mod` are aliases for Alt; `cmd`, `command`, `meta`, `logo`, `win`, and `windows` are aliases for Super. |
-| `prefix` | string | `"ctrl-a"` | One key step in [config key syntax](keybindings.md#key-notation), such as `"ctrl-b"`. |
+| `prefix` | string | `"ctrl-b"` | One key step in [config key syntax](keybindings.md#key-notation), such as `"ctrl-a"`. |
 | `modifier_shortcuts` | bool | `true` | Mirrors the generated prefix bindings onto held-modifier chords. |
 | `which_key` | string | `"short"` | Delay before the which-key strip appears: `"off"`, `"instant"`, `"short"` (500 ms), or `"long"` (1000 ms). |
 | `scroll_multiplier` | integer | `3` | Multiplies the wheel scrolling your terminal sends in panes and scrollable lists, `1` to `50`. It stacks with the terminal's own multiplier. |
@@ -1299,7 +1299,7 @@ rows = 20
 
 Run `rozi extensions check <path>` to see the settings an extension declares and their defaults.
 
-Extension commands may suggest a default key after the prefix and `x` — `Ctrl+A`, then `x`, then a
+Extension commands may suggest a default key after the prefix and `x` — `Ctrl+B`, then `x`, then a
 key, with the default prefix. A `[keys]` entry for the command overrides the suggestion.
 
 See [Extensions](extensions.md).
@@ -1367,6 +1367,6 @@ stable ID, so `rozi run-action` cannot call them; use [`[[commands]]`](#commands
 ```toml
 [keys]
 g = { run = "lazygit", label = "Git UI", keep_open = false }
-"ctrl-a e" = { send = "ls -la\n" }
+"ctrl-b e" = { send = "ls -la\n" }
 u = { exec = "rozi run-action toggle-float", label = "Float pane" }
 ```

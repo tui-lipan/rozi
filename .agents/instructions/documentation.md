@@ -19,7 +19,7 @@ The site deploys from a release tag. Document features with the change, without 
 - Write rozi in lowercase, `rozi` for the command, “temporary session” in prose and `ephemeral`
   for a literal value. Explain terms or link to [core concepts](../../docs/core-concepts.md).
   Use a spaced em dash for a sentence break.
-- Follow [key notation](../../docs/keybindings.md#key-notation). Write `Ctrl+A`, then `s` on
+- Follow [key notation](../../docs/keybindings.md#key-notation). Write `Ctrl+B`, then `s` on
   first use. Later mentions can say “the `s` command key”.
 
 ## Pages and links

@@ -26,7 +26,7 @@ palette lists it only while a pane other than the focused one is blocked.
 
 ## Open an agent
 
-Press `Ctrl+A`, then `p` and choose **Launch pane…**. Type to filter installed agents and
+Press `Ctrl+B`, then `p` and choose **Launch pane…**. Type to filter installed agents and
 saved commands on the session host. Press `Enter` to open one beside the focused pane.
 You can also keep the [Launchers tab](sidebar.md#launchers) open in the sidebar.
 To jump to an agent already running, use [Agents](sessions.md#go-to-an-agent).
@@ -37,7 +37,7 @@ a saved command. It opens beside that pane in its directory, or at that spot in 
 The scratchpad's menu does not offer it.
 
 Highlight a launcher and press `Ctrl+E` to edit it. You can also choose **Launch pane →
-Configure launchers** from the pane menu (`Ctrl+A`, then `c`).
+Configure launchers** from the pane menu (`Ctrl+B`, then `c`).
 
 - For an installed agent, enter just the arguments, such as `--model opus`. Single or double
   quotes group words into one argument. Backslashes are literal. Clear the field to reset.

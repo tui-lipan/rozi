@@ -108,7 +108,7 @@ const showcase = [
     blurb: "Two windows or two people on one session, each with their own view.",
     lead: "Attach a second window, or a teammate, to the same session. Everyone sees the same panes, and each keeps their own focus, theme, and scrollback.",
     points: [
-      ["One arranges, the others follow:", "the workbar shows CTRL or FOLLOW, and Ctrl+A then g takes control."],
+      ["One arranges, the others follow:", "the workbar shows CTRL or FOLLOW, and Ctrl+B then g takes control."],
       ["Share with another account", "on Linux and macOS as a viewer, editor, or controller; over SSH they log in as themselves."],
       ["Watch without touching:", "--read-only joins without typing or changing the layout."],
     ],
@@ -187,7 +187,7 @@ const features = [
 const firstSteps: [string[], string][] = [
   [["rozi"], "The session picker opens"],
   [["dev", "Ctrl+N"], "A named session starts, with a shell"],
-  [["Ctrl+A", "d"], "Leave; its panes keep running"],
+  [["Ctrl+B", "d"], "Leave; its panes keep running"],
   [["rozi sessions attach dev"], "Come back to them as you left them"],
 ];
 
@@ -868,7 +868,7 @@ restart = "on-failure"`);
             </p>
             <h3 class="lp-h3">Your keys</h3>
             <p class="lp-lead">
-              <kbd>Ctrl+A</kbd> then <kbd>?</kbd> lists every key in effect.
+              <kbd>Ctrl+B</kbd> then <kbd>?</kbd> lists every key in effect.
               Pick a command and press a new chord to rebind it; rozi shows
               any command that already uses it before saving. Or hold
               <kbd>Super</kbd> instead of <kbd>Alt</kbd>.

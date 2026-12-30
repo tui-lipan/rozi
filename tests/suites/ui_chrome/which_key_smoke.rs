@@ -21,7 +21,7 @@ const VIEWPORT: Rect = Rect {
 };
 
 fn prefix() -> KeyEvent {
-    KeyEvent::new(KeyCode::Char('a'), KeyMods::CTRL)
+    KeyEvent::new(KeyCode::Char('b'), KeyMods::CTRL)
 }
 
 fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {

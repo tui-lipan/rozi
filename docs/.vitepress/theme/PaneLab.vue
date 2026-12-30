@@ -4,7 +4,7 @@ import { withBase } from "vitepress";
 
 /**
  * "First five minutes": the starter keys beside a small rozi that answers
- * them. Focus the diagram and press the real keys - `Ctrl+A`, then a key, or
+ * them. Focus the diagram and press the real keys - `Ctrl+B`, then a key, or
  * the key with `Alt` - or click a row of the list. Until the visitor touches
  * it, it plays the keys itself while it is on screen.
  *
@@ -12,7 +12,7 @@ import { withBase } from "vitepress";
  * page, and it models only what the list names: a new pane splits the focused
  * one along its longer side (Dwindle, the default layout), focus moves to the
  * nearest pane in a direction, `f` fills the workspace with the focused pane,
- * `t` floats it, `Alt`-drag or `Ctrl+A` then drag moves a pane (a tiled one
+ * `t` floats it, `Alt`-drag or `Ctrl+B` then drag moves a pane (a tiled one
  * lands beside the pane it is dropped on, on the nearest side, as in
  * `drop_tiled_pane_at`), each workspace keeps its own panes and slides in a
  * whole width the way rozi switches them, an empty workspace shows rozi's
@@ -315,7 +315,7 @@ function grab(e: PointerEvent, id: number) {
   const float = ws.floating.includes(id);
   const from = float ? ws.spots[id] : rects(ws.tree).get(id)!;
   drag.value = { id, float, from, at: from, pointer: local(e), target: null };
-  shown.value = prefix.value ? ["Ctrl+A", "drag"] : ["Alt+drag"];
+  shown.value = prefix.value ? ["Ctrl+B", "drag"] : ["Alt+drag"];
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 }
 
@@ -323,7 +323,7 @@ let hold: [number, number] | null = null;
 function pull(e: PointerEvent) {
   if (hold && Math.hypot(e.clientX - hold[0], e.clientY - hold[1]) > 8) {
     hold = null;
-    nag("# hold Alt, or Ctrl+A first, to move a pane");
+    nag("# hold Alt, or Ctrl+B first, to move a pane");
   }
   const d = drag.value;
   if (!d) return;
@@ -453,10 +453,11 @@ function keydown(e: KeyboardEvent) {
     keys(["rozi sessions attach dev"]);
     return;
   }
-  if (e.ctrlKey && e.code === "KeyA") {
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && e.code === "KeyB") {
     e.preventDefault();
-    arm(true);
-    keys(["Ctrl+A"]);
+    if (e.repeat) return;
+    arm(!prefix.value);
+    keys(prefix.value ? ["Ctrl+B"] : ["Ctrl+B", "Ctrl+B"]);
     return;
   }
   if (e.key === "Escape") {
@@ -471,7 +472,7 @@ function keydown(e: KeyboardEvent) {
     e.preventDefault();
     arm(false);
     if (what) {
-      keys(["Ctrl+A", label(e)]);
+      keys(["Ctrl+B", label(e)]);
       run(...what);
     }
     return;
@@ -488,7 +489,7 @@ function keydown(e: KeyboardEvent) {
   }
   if (what && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
-    nag("# Ctrl+A first, or hold Alt");
+    nag("# Ctrl+B first, or hold Alt");
   }
 }
 
@@ -504,12 +505,12 @@ function press(row: (typeof KEYS)[number]) {
   takeOver();
   if (detached.value && row.act !== "detach") detached.value = false;
   arm(true);
-  shown.value = ["Ctrl+A"];
+  shown.value = ["Ctrl+B"];
   setTimeout(() => {
     arm(false);
     const key = row.act === "focus" ? "l" : row.act === "ws" ? (current.value === 0 ? "2" : "1") : row.key.split(" ")[0];
     if (row.act === "drag") arm(true);
-    shown.value = ["Ctrl+A", key];
+    shown.value = ["Ctrl+B", key];
     if (row.act === "detach" && detached.value) {
       detached.value = false;
       return;
@@ -567,11 +568,11 @@ function tick() {
   }
   const [act, arg] = SCRIPT[step++];
   arm(true);
-  shown.value = ["Ctrl+A"];
+  shown.value = ["Ctrl+B"];
   // The first press of each round holds the prefix long enough for the hint.
   demoTimer = window.setTimeout(() => {
     if (act !== "drag") arm(false);
-    shown.value = ["Ctrl+A", arg ?? KEY_OF[act]];
+    shown.value = ["Ctrl+B", arg ?? KEY_OF[act]];
     run(act, arg);
     demoTimer = window.setTimeout(tick, 1250);
   }, step === 1 ? 1500 : 380);
@@ -658,13 +659,13 @@ const tabs = computed(() =>
   <div class="lp-two lab">
     <div>
       <p class="lp-lead">
-        Every command works two ways: press <kbd>Ctrl+A</kbd>, let go, then
+        Every command works two ways: press <kbd>Ctrl+B</kbd>, let go, then
         the key, or hold <kbd>Alt</kbd> with the key. Click the small rozi
         here and try them, or click a row.
       </p>
       <div class="lab-keys" role="group" aria-label="Starter keys">
         <div class="lab-keyhead" aria-hidden="true">
-          <span>Ctrl+A, then</span><span class="lp-modhead">or hold Alt</span><span></span>
+          <span>Ctrl+B, then</span><span class="lp-modhead">or hold Alt</span><span></span>
         </div>
         <button
           v-for="row in KEYS"
@@ -680,7 +681,7 @@ const tabs = computed(() =>
         </button>
       </div>
       <p class="lp-lead lp-after-table">
-        Pause after <kbd>Ctrl+A</kbd> and rozi lists the keys you can press
+        Pause after <kbd>Ctrl+B</kbd> and rozi lists the keys you can press
         next.
       </p>
       <a class="lp-more" :href="withBase('/getting-started')">Getting started →</a>
@@ -700,7 +701,7 @@ const tabs = computed(() =>
         tabindex="0"
         role="application"
         aria-roledescription="playground"
-        aria-label="A rozi session to try the keys in. Press Control A, then Enter to open a pane, h j k l to move focus, f for fullscreen, t to float, 1 to 9 for workspaces, w to close, d to detach."
+        aria-label="A rozi session to try the keys in. Press Control B, then Enter to open a pane, h j k l to move focus, f for fullscreen, t to float, 1 to 9 for workspaces, w to close, d to detach."
         @keydown="keydown"
         @pointerdown="takeOver"
         @focus="focused = true"
@@ -740,7 +741,7 @@ const tabs = computed(() =>
               <div v-if="!panes.length" class="lab-empty">
                 <span class="lab-title">Empty workspace</span>
                 <p>No panes here yet.</p>
-                <p>Press Alt+Enter or Ctrl+A Enter to spawn a shell.</p>
+                <p>Press Alt+Enter or Ctrl+B Enter to spawn a shell.</p>
               </div>
             </div>
           </Transition>

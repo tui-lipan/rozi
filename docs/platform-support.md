@@ -101,7 +101,7 @@ pass `Super` or Windows-key combinations to terminal applications, so the prefix
 choice there.
 
 Windows Terminal and the classic console also keep some `Alt` chords for themselves, such as
-`Alt+Enter` for fullscreen, and those never reach rozi. Use the `Ctrl+A` prefix, unbind the host
+`Alt+Enter` for fullscreen, and those never reach rozi. Use the `Ctrl+B` prefix, unbind the host
 shortcut, or rebind the command in rozi.
 
 `Ctrl+C` goes to the program in the focused pane on every platform. It does not quit rozi.

@@ -54,7 +54,7 @@ checkout are never read or written.
 ## Add a scene
 
 Call `scene NAME VIEWPORT SETTLE_MS SCRIPT [EXTRA_CONFIG]` in `scenes.sh`. `SCRIPT` uses the
-`TUI_LIPAN_SNAPSHOT_SCRIPT` steps, such as `key:ctrl+a; type:?; wait:500`. `EXTRA_CONFIG` is TOML
+`TUI_LIPAN_SNAPSHOT_SCRIPT` steps, such as `key:ctrl+b; type:?; wait:500`. `EXTRA_CONFIG` is TOML
 appended to the generated `config.toml`; start it with a table header. Set `PROFILE`, `LAYOUT`,
 `STARTUP`, or `SETUP` in front of the call to change the workspace; `capture.sh` documents each.
 
@@ -73,7 +73,7 @@ left-button drag at zero-based terminal cells, including several moves before re
 
 | Step | Effect |
 | --- | --- |
-| `key:C-a` | One key as `rozi send-keys` names it: `Enter`, `Escape`, `C-l`, `M-l`, `Up` |
+| `key:C-b` | One key as `rozi send-keys` names it: `Enter`, `Escape`, `C-l`, `M-l`, `Up` |
 | `type:TEXT` | Types `TEXT`, one character every 45 ms |
 | `sleep:MS` | Waits |
 | `run:COMMAND` | Runs a shell command in the sandbox, where `rozi` is this build |

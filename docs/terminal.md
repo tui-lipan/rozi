@@ -213,7 +213,7 @@ support, a drop arrives the way that terminal sends it, usually as pasted text.
 
 ### Copy mode
 
-Press `Ctrl+A`, then `[` to enter copy mode. It lets you move a cursor with the keyboard, select
+Press `Ctrl+B`, then `[` to enter copy mode. It lets you move a cursor with the keyboard, select
 text, jump between shell prompts, and copy the last command's output. Press `/` in copy mode to
 search the focused pane. See [Keybindings](keybindings.md#copy-mode) for every key. The copy-mode
 cursor is your terminal's own cursor, in its usual shape. With the

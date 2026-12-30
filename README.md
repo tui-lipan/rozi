@@ -119,16 +119,16 @@ Run `rozi`. The session picker opens; nothing starts until you choose.
 For work you want to return to, type a session name such as `dev` and press `Ctrl+N`. For a
 throwaway shell, press `Enter` while the list is empty, or `Ctrl+T` once it shows sessions.
 
-Most commands start with the prefix, `Ctrl+A` by default. Press it, release it, then press the
+Most commands start with the prefix, `Ctrl+B` by default. Press it, release it, then press the
 command key:
 
 | Keys | Action |
 | --- | --- |
-| `Ctrl+A`, `Enter` | Split the focused pane |
-| `Ctrl+A`, `h` / `j` / `k` / `l` | Move focus |
-| `Ctrl+A`, `p` | Open the command palette |
-| `Ctrl+A`, `?` | Show active keybindings |
-| `Ctrl+A`, `d` | Detach from a named session |
+| `Ctrl+B`, `Enter` | Split the focused pane |
+| `Ctrl+B`, `h` / `j` / `k` / `l` | Move focus |
+| `Ctrl+B`, `p` | Open the command palette |
+| `Ctrl+B`, `?` | Show active keybindings |
+| `Ctrl+B`, `d` | Detach from a named session |
 
 Attach to the named session again with:
 

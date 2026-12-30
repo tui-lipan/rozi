@@ -1610,10 +1610,6 @@ pub struct Config {
     /// Under full desktop effects and separate borders, round tiled panes and give them a soft
     /// shadow, as floating panes have.
     pub desktop_rounded_tiles: bool,
-    /// Ask trusted local apps for a read-only outline of visible controls.
-    pub desktop_native_pane_accessibility: bool,
-    /// Deliver targeted file drops directly to compatible local apps.
-    pub desktop_native_file_drops: bool,
     /// Under full desktop effects, the opacity of the focused floating pane (`1.0` is opaque).
     pub desktop_floating_active_opacity: f32,
     /// Under full desktop effects, the opacity of floating panes without focus and of a pane
@@ -2931,8 +2927,6 @@ impl Default for Config {
             desktop_second_instance: DesktopSecondInstance::default(),
             desktop_effects: DesktopEffects::default(),
             desktop_rounded_tiles: false,
-            desktop_native_pane_accessibility: false,
-            desktop_native_file_drops: false,
             desktop_floating_active_opacity: 1.0,
             desktop_floating_inactive_opacity: DEFAULT_FLOATING_INACTIVE_OPACITY,
             desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),

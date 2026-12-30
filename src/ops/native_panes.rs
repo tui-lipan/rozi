@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -17,7 +16,7 @@ use crate::config::InputFrontend;
 use crate::platform::ipc::{IpcConnection, ReadinessSet, ReadinessWatcher};
 use crate::platform::native_pane::{Listener, endpoint, matches_pty};
 use crate::session::protocol::PaneRef;
-use crate::state::{DropPane, Pane};
+use crate::state::Pane;
 use crate::{AppRoot, Msg};
 
 type Cell = (u16, u16);
@@ -28,25 +27,18 @@ type Writer = Weak<mpsc::SyncSender<PaneInput>>;
 struct Delivery {
     frame: Arc<PaneFrame>,
     writer: Writer,
-    accessibility: bool,
 }
 
 struct Mailbox {
     child_pid: u32,
-    accessibility: bool,
-    // Older clients reject the extended hello and reconnect. Offer them the
-    // original one on that retry, without downgrading the next app in this PTY.
-    retry_plain: AtomicBool,
     // None is an empty mailbox, Some(None) withdraws a previous frame at EOF.
     pending: Mutex<Option<Option<Delivery>>>,
 }
 
 impl Mailbox {
-    fn new(child_pid: u32, accessibility: bool) -> Self {
+    fn new(child_pid: u32) -> Self {
         Self {
             child_pid,
-            accessibility,
-            retry_plain: AtomicBool::new(false),
             pending: Mutex::new(None),
         }
     }
@@ -69,9 +61,6 @@ pub(crate) struct NativePanes {
     worker: Option<Worker>,
     cell: Cell,
     slots: HashMap<PaneRef, Slot>,
-    // Drop and URI payload arrive separately. Pin the receiving connection
-    // without holding a frame or keeping a retired socket open.
-    file_target: Option<(DropPane, Writer)>,
 }
 
 impl NativePanes {
@@ -91,8 +80,7 @@ impl NativePanes {
                     // EOF and a relaunch can coalesce in the same mailbox.
                     // Give each connection a new handle so input follows its frame.
                     slot.frame = frame.map(|delivery| {
-                        let handle = PaneFrameHandle::new(delivery.frame)
-                            .accessibility(delivery.accessibility);
+                        let handle = PaneFrameHandle::new(delivery.frame);
                         (handle, delivery.writer)
                     });
                     update = Update::full();
@@ -140,60 +128,6 @@ impl NativePanes {
             true
         }))
     }
-}
-
-fn drop_connection(
-    state: &crate::state::State,
-    target: DropPane,
-) -> Option<&(PaneFrameHandle, Writer)> {
-    if target.local
-        || !state.config.desktop_native_file_drops
-        || !state.config.clipboard.drag_and_drop
-        || !state.is_controller()
-        || state.scratch_visible
-    {
-        return None;
-    }
-    let key = PaneRef {
-        session_instance: state.current().session_instance.clone()?,
-        pane_id: target.pane_id,
-        generation: target.generation,
-    };
-    state.native_panes.slots.get(&key)?.frame.as_ref()
-}
-
-/// Remember the application under the drop while the host transfers its data.
-pub(crate) fn target_files(state: &mut crate::state::State, target: Option<DropPane>) {
-    state.native_panes.file_target = target.and_then(|target| {
-        let (_, writer) = drop_connection(state, target)?;
-        Some((target, writer.clone()))
-    });
-}
-
-/// None means an ordinary terminal drop. A rejected native drop must never
-/// type the paths into a shell that may have replaced the application.
-pub(crate) fn drop_files(
-    state: &mut crate::state::State,
-    target: DropPane,
-    files: &[std::path::PathBuf],
-) -> Option<bool> {
-    let (original, writer) = state.native_panes.file_target.take()?;
-    if original != target {
-        return None;
-    }
-    let Some((handle, current)) = drop_connection(state, target) else {
-        return Some(false);
-    };
-    if !writer.ptr_eq(current) {
-        return Some(false);
-    }
-    // A file drop always has a single recipient, even in a synchronized workspace.
-    let route = handle.clone().on_input(move |input| {
-        writer
-            .upgrade()
-            .is_some_and(|tx| tx.try_send(input).is_ok())
-    });
-    Some(route.drop_files(files))
 }
 
 /// Acknowledge input already accepted by the writer. Never replay it to the PTY.
@@ -272,14 +206,14 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) -> Update {
         )
     });
     let link = link.clone();
-    let accessibility = ctx.state.config.desktop_native_pane_accessibility;
     let panes = &mut ctx.state.native_panes;
     if panes.cell == cell
         && keys.len() == panes.slots.len()
         && keys.iter().all(|(key, pid)| {
-            panes.slots.get(key).is_some_and(|slot| {
-                slot.mailbox.child_pid == *pid && slot.mailbox.accessibility == accessibility
-            })
+            panes
+                .slots
+                .get(key)
+                .is_some_and(|slot| slot.mailbox.child_pid == *pid)
         })
     {
         return Update::none();
@@ -294,15 +228,12 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) -> Update {
         panes.slots.clear();
     }
     panes.slots.retain(|key, slot| {
-        keys.iter().any(|(visible, pid)| {
-            key == visible
-                && *pid == slot.mailbox.child_pid
-                && slot.mailbox.accessibility == accessibility
-        })
+        keys.iter()
+            .any(|(visible, pid)| key == visible && *pid == slot.mailbox.child_pid)
     });
     for (key, pid) in keys {
         panes.slots.entry(key).or_insert_with(|| Slot {
-            mailbox: Arc::new(Mailbox::new(pid, accessibility)),
+            mailbox: Arc::new(Mailbox::new(pid)),
             frame: None,
         });
     }
@@ -491,8 +422,6 @@ fn serve(
 
 fn read_frames(mut stream: IpcConnection, cell: Cell, mailbox: &Mailbox, notify: &impl Fn()) {
     let mut hello = *b"LIPN\x02\0\0\0\0\0\0\0";
-    let extended = mailbox.accessibility && !mailbox.retry_plain.swap(false, Ordering::Relaxed);
-    hello[5] = u8::from(extended);
     hello[8..10].copy_from_slice(&cell.0.to_le_bytes());
     hello[10..].copy_from_slice(&cell.1.to_le_bytes());
     if stream.write_all(&hello).is_ok()
@@ -515,20 +444,14 @@ fn read_frames(mut stream: IpcConnection, cell: Cell, mailbox: &Mailbox, notify:
             })
             .is_ok()
         {
-            let mut received = false;
             while let Ok(frame) = PaneFrame::read_from(&mut stream) {
-                received = true;
                 mailbox.publish(
                     Delivery {
                         frame: Arc::new(frame),
-                        accessibility: extended,
                         writer: Arc::downgrade(&tx),
                     },
                     notify,
                 );
-            }
-            if extended && !received {
-                mailbox.retry_plain.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -541,10 +464,9 @@ mod tests {
     use crate::session::protocol::SessionInstanceId;
     use std::io::Read;
     use std::time::Instant;
-    use tui_lipan::ValueSensitivity;
-    use tui_lipan::host::{HostProfile, HostedApp, PixelSize, PresentOutcome};
+    use tui_lipan::host::{HostProfile, HostedApp, PixelSize};
 
-    struct Example(Option<PaneFrameHandle>);
+    struct Example;
 
     impl Component for Example {
         type Properties = ();
@@ -555,22 +477,12 @@ mod tests {
             Update::none()
         }
         fn view(&self, _: &Context<Self>) -> Element {
-            if let Some(handle) = &self.0 {
-                return Terminal::new()
-                    .screen(tui_lipan::TerminalScreenHandle::new(std::rc::Rc::new(
-                        std::cell::RefCell::new(tui_lipan::TerminalScreen::new(12, 32, 100)),
-                    )))
-                    .scrollbar(false)
-                    .h_scrollbar(false)
-                    .pane_frame(handle.clone())
-                    .into();
-            }
-            Element::from(Input::new("private").mask(Some('*'))).semantic_name("Passphrase")
+            Text::new("inside pane").into()
         }
     }
 
-    fn example(handle: Option<PaneFrameHandle>) -> HostedApp<Example> {
-        let mut profile = HostProfile::new(
+    fn frame() -> PaneFrame {
+        let profile = HostProfile::new(
             32,
             12,
             PixelSize {
@@ -578,82 +490,12 @@ mod tests {
                 height: 18,
             },
         );
-        profile.max_surfaces = 4;
-        HostedApp::new(tui_lipan::App::new(), Example(handle), (), profile, ()).unwrap()
-    }
-
-    fn frame() -> PaneFrame {
-        let mut app = example(None);
+        let mut app = HostedApp::new(tui_lipan::App::new(), Example, (), profile, ()).unwrap();
         app.advance().unwrap();
-        let mut frame = PaneFrame::capture(&app.frame().unwrap().unwrap()).unwrap();
-        assert!(frame.include_semantics(&app.semantics()));
-        frame
+        PaneFrame::capture(&app.frame().unwrap().unwrap()).unwrap()
     }
 
-    fn present(handle: PaneFrameHandle) -> HostedApp<Example> {
-        let mut parent = example(Some(handle));
-        parent.advance().unwrap();
-        let frame = parent.frame().unwrap().unwrap();
-        assert_eq!(frame.surfaces.len(), 2);
-        let generation = frame.generation;
-        parent.presented(generation, PresentOutcome::Presented);
-        parent
-    }
-
-    #[test]
-    fn native_drop_follows_the_presented_connection_and_never_its_replacement() {
-        crate::test_support::on_large_stack(|| {
-            crate::test_support::isolate_user_dirs();
-            let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
-            let state = backend.state_mut();
-            let instance = SessionInstanceId::generate();
-            state.current_mut().session_instance = Some(instance.clone());
-            state.config.clipboard.drag_and_drop = true;
-            let target = crate::ops::drag_and_drop::drop_pane(
-                state,
-                &state.current().workspaces[0].panes[0],
-            );
-            let key = PaneRef {
-                session_instance: instance,
-                pane_id: target.pane_id,
-                generation: target.generation,
-            };
-            let (tx, rx) = mpsc::sync_channel(1);
-            let tx = Arc::new(tx);
-            let handle = PaneFrameHandle::new(Arc::new(frame()));
-            state.native_panes.slots.insert(
-                key.clone(),
-                Slot {
-                    mailbox: Arc::new(Mailbox::new(std::process::id(), false)),
-                    frame: Some((handle.clone(), Arc::downgrade(&tx))),
-                },
-            );
-            let paths = [std::path::PathBuf::from("/tmp/drop example.txt")];
-            target_files(state, Some(target));
-            assert_eq!(drop_files(state, target, &paths), None);
-            state.config.desktop_native_file_drops = true;
-            target_files(state, Some(target));
-            assert_eq!(drop_files(state, target, &paths), Some(false), "hidden");
-            let _parent = present(handle);
-            target_files(state, Some(target));
-            assert_eq!(drop_files(state, target, &paths), Some(true));
-            target_files(state, Some(target));
-            assert_eq!(drop_files(state, target, &paths), Some(false), "full queue");
-            let mut packet = Vec::new();
-            rx.try_recv().unwrap().write_to(&mut packet).unwrap();
-            assert!(String::from_utf8_lossy(&packet).contains("/tmp/drop example.txt"));
-
-            target_files(state, Some(target));
-            let (replacement, next) = mpsc::sync_channel(1);
-            let replacement = Arc::new(replacement);
-            let slot = state.native_panes.slots.get_mut(&key).unwrap();
-            slot.frame.as_mut().unwrap().1 = Arc::downgrade(&replacement);
-            assert_eq!(drop_files(state, target, &paths), Some(false));
-            assert!(rx.try_recv().is_err() && next.try_recv().is_err());
-        });
-    }
-
-    fn connect(key: &PaneRef, extended: bool) -> IpcConnection {
+    fn connect(key: &PaneRef) -> IpcConnection {
         let endpoint =
             endpoint(key.session_instance.as_str(), key.pane_id, key.generation).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -669,9 +511,7 @@ mod tests {
             .unwrap();
         let mut hello = [0; 12];
         stream.read_exact(&mut hello).unwrap();
-        let mut expected = *b"LIPN\x02\0\0\0\x09\0\x12\0";
-        expected[5] = u8::from(extended);
-        assert_eq!(hello, expected);
+        assert_eq!(&hello, b"LIPN\x02\0\0\0\x09\0\x12\0");
         stream
     }
 
@@ -691,16 +531,12 @@ mod tests {
             pane_id: 2,
             ..first.clone()
         };
-        let a = Arc::new(Mailbox::new(std::process::id(), true));
-        let b = Arc::new(Mailbox::new(std::process::id(), false));
+        let a = Arc::new(Mailbox::new(std::process::id()));
+        let b = Arc::new(Mailbox::new(std::process::id()));
         let targets = HashMap::from([(first.clone(), a.clone()), (second.clone(), b.clone())]);
         worker.tx.send(Request::Visible(targets, (9, 18))).unwrap();
-        // A pre-accessibility app closes on the extended hello, then retries.
-        drop(connect(&first, true));
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(matches!(a.pending.lock().unwrap().take(), Some(None)));
-        let mut one = connect(&first, false);
-        let mut two = connect(&second, false);
+        let mut one = connect(&first);
+        let mut two = connect(&second);
         let socket = endpoint(
             first.session_instance.as_str(),
             first.pane_id,
@@ -724,20 +560,6 @@ mod tests {
             },
         );
         assert_eq!(panes.drain().level(), tui_lipan::UpdateLevel::Full);
-        let has_outline = |panes: &NativePanes| {
-            let handle = panes.slots[&first].frame.as_ref().unwrap().0.clone();
-            present(handle).semantics().nodes().any(|node| {
-                // The field is announced as masked, and its text never leaves the app.
-                node.name.as_deref() == Some("Passphrase")
-                    && node.value.as_ref().is_some_and(|value| {
-                        value.sensitivity == ValueSensitivity::Masked && value.text.is_none()
-                    })
-            })
-        };
-        assert!(
-            !has_outline(&panes),
-            "plain retry ignores an unsolicited outline"
-        );
         assert!(b.pending.lock().unwrap().is_none());
         sample.write_to(&mut one).unwrap();
         wait();
@@ -753,11 +575,10 @@ mod tests {
         assert!(panes.slots[&first].frame.is_none());
         let mut hello = [0; 12];
         relaunch.read_exact(&mut hello).unwrap();
-        assert_eq!(&hello[..8], b"LIPN\x02\x01\0\0");
+        assert_eq!(&hello[..4], b"LIPN");
         sample.write_to(&mut relaunch).unwrap();
         wait();
         assert_eq!(panes.drain().level(), tui_lipan::UpdateLevel::Full);
-        assert!(has_outline(&panes), "a new app can share its controls");
         sample.write_to(&mut two).unwrap();
         wait();
         assert!(matches!(b.pending.lock().unwrap().take(), Some(Some(_))));

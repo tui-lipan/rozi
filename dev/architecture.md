@@ -56,13 +56,6 @@ and input method events while the frame is visible. A bounded writer queue keeps
 socket writes off the UI thread. Keyboard shortcuts, focus, paste, selection and
 resize still use the terminal. Exit the application to return to the shell.
 
-With `desktop.native_pane_accessibility`, the desktop requests a read-only outline
-in the pane handshake. A disconnect before the first frame triggers a plain handshake
-on the next connection. With `desktop.native_file_drops`, a targeted file drop tracks
-the connection that owned the pane at drop time. Only that connection can receive
-the files when the host supplies the paths. The terminal drag protocol still takes
-precedence when the application registers for it.
-
 Use a fresh session server and PTY. On Unix the server names a private socket in
 `TUI_LIPAN_PANE` for each ordinary PTY, even when a CLI started the session. The
 [name](../src/platform/native_pane.rs) depends on the session instance, pane ID and

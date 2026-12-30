@@ -145,8 +145,6 @@ struct DesktopFileConfig {
     second_instance: Option<String>,
     effects: Option<String>,
     rounded_tiles: Option<bool>,
-    native_pane_accessibility: Option<bool>,
-    native_file_drops: Option<bool>,
     floating_active_opacity: Option<f32>,
     floating_inactive_opacity: Option<f32>,
     macos_option_as_alt: Option<String>,
@@ -1035,12 +1033,6 @@ fn load_config_for_client(
                 "Ignored desktop.effects {effects:?} (expected full or plain)"
             )),
         }
-    }
-    if let Some(enabled) = parsed.desktop.native_pane_accessibility {
-        config.desktop_native_pane_accessibility = enabled;
-    }
-    if let Some(enabled) = parsed.desktop.native_file_drops {
-        config.desktop_native_file_drops = enabled;
     }
     if let Some(rounded_tiles) = parsed.desktop.rounded_tiles {
         config.desktop_rounded_tiles = rounded_tiles;
@@ -2295,7 +2287,7 @@ mod file_tests {
     #[test]
     fn desktop_window_options_parse_clamp_and_validate() {
         let loaded = load_config_from_text(
-            "[desktop]\nbackground_opacity = 0.85\ntranslucent_cells = \"all\"\nwindow_padding = [12, 8]\nbold_is_bright = true\nwindow_size = [120, 36]\nnative_pane_accessibility = true\nnative_file_drops = true",
+            "[desktop]\nbackground_opacity = 0.85\ntranslucent_cells = \"all\"\nwindow_padding = [12, 8]\nbold_is_bright = true\nwindow_size = [120, 36]",
             Path::new("config.toml"),
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
@@ -2309,8 +2301,6 @@ mod file_tests {
         );
         assert_eq!(loaded.config.desktop_window_padding, [12, 8]);
         assert!(loaded.config.desktop_bold_is_bright);
-        assert!(loaded.config.desktop_native_pane_accessibility);
-        assert!(loaded.config.desktop_native_file_drops);
         assert_eq!(loaded.config.desktop_window_size, Some((120, 36)));
 
         let clamped = load_config_from_text(

@@ -104,9 +104,6 @@
 #effects = "full"
 # With full effects and separate borders, shadow each tile and follow its corner style.
 #rounded_tiles = false
-# For trusted local tui-lipan apps that support these features on Unix.
-#native_pane_accessibility = false
-#native_file_drops = false
 # Floating pane opacity under full effects. Dragging uses the inactive value.
 #floating_active_opacity = 1.0
 #floating_inactive_opacity = 0.9

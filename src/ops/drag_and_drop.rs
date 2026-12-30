@@ -150,23 +150,6 @@ fn paste_uri_list(
         .iter()
         .filter_map(|uri| tui_lipan::dnd::file_uri_path(uri))
         .collect();
-    #[cfg(all(unix, feature = "native-pane"))]
-    if !files.is_empty()
-        && files.len() == uris.len()
-        && let Some(accepted) = crate::ops::native_panes::drop_files(&mut ctx.state, pane, &files)
-    {
-        if accepted {
-            ctx.state.current_mut().engaged = true;
-            crate::ops::focus::acknowledge_pane_input(&mut ctx.state, pane.pane_id);
-        } else {
-            crate::pane::pty_events::notify_error(
-                ctx,
-                "File drop failed",
-                "The native pane could not receive these files",
-            );
-        }
-        return Update::full();
-    }
     if !files.is_empty()
         && files.len() == uris.len()
         && !pane.local

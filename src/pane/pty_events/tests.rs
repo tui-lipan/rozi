@@ -2077,12 +2077,17 @@ fn predictive_echo_only_decorates_the_remote_view_until_the_host_replies() {
 
         backend.state_mut().current_mut().remote_target = Some(RemoteTarget::Alias("box".into()));
         type_keys(&mut backend, "gi");
-        backend.dispatch(out(b"gi")).unwrap();
+        // A light editor may set both colors on its input line in a dark rozi window.
+        backend
+            .dispatch(out(b"\x1b[38;2;12;20;36;48;2;250;250;250mgi    \x1b[4D"))
+            .unwrap();
         let before = backend.capture_frame().cursor.unwrap();
         type_keys(&mut backend, "tx");
         let frame = backend.capture_frame();
         let (x, y) = (before.x, before.y);
         assert_eq!(frame.cell(x, y).symbol, "t");
+        assert_eq!(frame.cell(x, y).bg, Color::rgb(250, 250, 250));
+        assert_eq!(frame.cell(x, y).fg, Color::rgb(12, 20, 36));
         assert!(frame.cell(x, y).modifiers.underline.is_some());
         assert_eq!(frame.cursor.unwrap().x, x + 2);
         let pane = &backend.state().current().workspaces[0].panes[0];

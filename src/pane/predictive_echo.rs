@@ -50,6 +50,7 @@ pub(crate) struct PredictiveEcho {
     shape: Option<tui_lipan::CaretShape>,
     history_epoch: u64,
     prefix: String,
+    fg: Option<Paint>,
     bg: Option<Paint>,
     pending: VecDeque<(char, Instant)>,
     timeout_seq: u64,
@@ -207,10 +208,12 @@ impl PredictiveEcho {
             self.shape = Some(snapshot.cursor_shape);
             self.history_epoch = snapshot.history_epoch;
             self.prefix = columns(spans, 0, col);
-            self.bg =
-                tui_lipan::utils::spans::slice_columns(spans, col.into(), usize::from(col) + 1)
-                    .first()
-                    .and_then(|span| span.style.bg);
+            // Keep the application's color pair, including when its theme is the
+            // opposite of ours. Erased cells can carry only a background.
+            let cell =
+                tui_lipan::utils::spans::slice_columns(spans, col.into(), usize::from(col) + 1);
+            self.bg = cell.first().and_then(|span| span.style.bg);
+            self.fg = cell.first().and_then(|span| span.style.fg);
             self.timeout_seq = self.timeout_seq.wrapping_add(1);
         }
         self.pending.push_back((ch, now));
@@ -306,7 +309,13 @@ impl PredictiveEcho {
         let cursor = (self.row, self.col + self.pending.len() as u16);
         let mut style = Style::new().underline();
         if let Some(bg) = self.bg {
-            style = style.bg(bg);
+            let fg = tui_lipan::utils::color_contrast::readable_text_color(
+                self.fg.map(|paint| paint.color()),
+                bg.color(),
+            );
+            style = style.bg(bg).fg(fg);
+        } else if let Some(fg) = self.fg {
+            style = style.fg(fg);
         }
         let decoration = TerminalDecoration::overlay(
             self.row.into(),
